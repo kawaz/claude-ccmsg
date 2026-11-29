@@ -38,6 +38,10 @@ import { sessionConn, type TestClient } from "../../daemon/test/helpers.ts";
 import { BROWSERS, E2E_TIMEOUT_MS, skipsEngine, startWebui, type Webui } from "./harness.ts";
 
 const COMMENTED = "この関数は呼び出し側で null を返すことがある";
+/** The part of COMMENTED the comment was made on, and what stands either side. */
+const CHOSEN_BEFORE = "この関数は呼び出し側で ";
+const CHOSEN = "null";
+const CHOSEN_AFTER = " を返すことがある";
 /** Longer than any line the page has room for. */
 const QUESTION = `全く同じではありません。この会話にとどいた${"長い問いの文。".repeat(60)}`;
 const ANSWER = "そう、呼び出し側が **null** を返す時は `undefined` になる\n\n二段落目の説明。";
@@ -73,7 +77,16 @@ async function startSession(n: number): Promise<string> {
     author: "user",
     cid: "c0001",
     session_id: sid,
-    anchor: { kind: "message", uuid: id(2), msg_start_with: COMMENTED },
+    // A comment on a choice of the answer's text: its quote stands before
+    // its text (kawaz 2026-11-30: the folded line was the quote's).
+    anchor: {
+      kind: "selection",
+      uuid: id(2),
+      msg_start_with: COMMENTED,
+      before: CHOSEN_BEFORE,
+      text: CHOSEN,
+      after: CHOSEN_AFTER,
+    },
     body: QUESTION,
     written: { at: "2020-01-01T00:00:03.000Z", after_uuid: id(2) },
     sent: { at: "2020-01-01T00:00:03.000Z", after_uuid: id(2) },
@@ -115,6 +128,9 @@ async function startSession(n: number): Promise<string> {
       commentBlockText({
         comment: "c0001",
         on: { kind: "msg_start_with", value: COMMENTED },
+        before: CHOSEN_BEFORE,
+        select: CHOSEN,
+        after: CHOSEN_AFTER,
         body: QUESTION,
       }),
       { ...head, uuid: id(3), timestamp: "2020-01-01T00:00:03.000Z" },
@@ -291,7 +307,7 @@ for (const [n, engine] of BROWSERS.entries()) {
             border: style.borderTopStyle,
             hidden: [
               ...element.querySelectorAll(
-                ".tl-comment-on, .tl-comment-reply-row, .tl-bubble-footer",
+                ".tl-comment-on, .tl-comment-selection, .tl-comment-reply-row, .tl-bubble-footer",
               ),
             ].every((part) => part.getBoundingClientRect().height === 0),
           };

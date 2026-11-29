@@ -45,6 +45,7 @@ function mount(folded: boolean) {
       <div class="tl-bubble tl-bubble-right tl-bubble-comment" data-comment-kind="comment" data-resolved="">
         <div class="tl-bubble-body">
           <div class="tl-comment-on"><span class="tl-comment-label">💬 コメント</span></div>
+          <blockquote class="tl-comment-selection">選んだ字</blockquote>
           <div class="tl-comment-body"><div class="md"><p>済んだ話</p><p>二段落目</p></div></div>
           <div class="tl-comment-reply-row"><button type="button" class="tl-comment-resolve">✅解決済み</button></div>
         </div>
@@ -84,6 +85,9 @@ describe("an item, folded", () => {
     // below; here, that it cuts.
     expect(getComputedStyle(part(".tl-comment-body")).overflow).toBe("clip");
     expect(getComputedStyle(part(".tl-comment-on")).display).toBe("none");
+    // The selected text a comment quotes is before its text: the one line is
+    // the comment's own, not the quote's (kawaz 2026-11-30).
+    expect(getComputedStyle(part(".tl-comment-selection")).display).toBe("none");
     expect(getComputedStyle(part(".tl-comment-reply-row")).display).toBe("none");
     const footer = getComputedStyle(part(".tl-bubble-footer"));
     expect(footer.height).toBe("0px");
@@ -107,6 +111,7 @@ describe("an item, folded", () => {
     const frame = getComputedStyle(part(".tl-bubble-body"));
     expect(frame.height).not.toBe("var(--tl-item-fold-height)");
     expect(getComputedStyle(part(".tl-comment-on")).display).not.toBe("none");
+    expect(getComputedStyle(part(".tl-comment-selection")).display).not.toBe("none");
     expect(getComputedStyle(part(".tl-comment-reply-row")).display).not.toBe("none");
     expect(getComputedStyle(part(".tl-bubble-footer")).visibility).not.toBe("hidden");
     // No rule gives it an opacity: happy-dom says so with "" (not the

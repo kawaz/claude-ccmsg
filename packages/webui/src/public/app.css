@@ -13266,7 +13266,8 @@ select.sidebar-globals-userscript-state.is-disabled {
  * - 枠 (吹き出しの地と縁を持つ要素: .tl-bubble-body、say は .say) の高さを 1 行と余白と
  *   上下の縁 (--tl-item-fold-height) にする。本文の箱 (枠の直下で本文を持つ要素) は
  *   1 行で切って行末を「…」にし (-webkit-line-clamp)、2 行目以降は描いたまま隠す
- * - 本文の前の頭の行 (何への返信か、許可依頼の帯と見出し、say の送り手) と、本文の後の
+ * - 本文の前の頭の行 (何への返信か、範囲を選んで付けたコメントの選んだ字の引用、許可依頼の
+ *   帯と見出し、say の送り手) と、本文の後の
  *   もの (中のボタンの行、2 つ目以降の本文の箱) は出さない
  * - 枠の下の行 (時刻、翻訳と md | source のタブ) と、btw の答えの吹き出しは高さを 0 に
  *   縮めて隠す (伸び縮みの動きで跳ねないように、display: none にしない)
@@ -13340,12 +13341,15 @@ select.sidebar-globals-userscript-state.is-disabled {
   > .tl-bubble-body
   > :is(.tl-search-unit, [data-comment-text], .tl-comment-body, .permit-content)
   ~ *,
-.tl-item[data-folded] > .tl-bubble > .tl-bubble-body > :is(.tl-comment-on, .tl-bubble-from),
+.tl-item[data-folded]
+  > .tl-bubble
+  > .tl-bubble-body
+  > :is(.tl-comment-on, .tl-comment-selection, .tl-bubble-from),
 .tl-item[data-folded]
   > .tl-btw
   > .tl-bubble:first-child
   > .tl-bubble-body
-  > :is(.tl-comment-on, .tl-bubble-from),
+  > :is(.tl-comment-on, .tl-comment-selection, .tl-bubble-from),
 .tl-item[data-folded] > .tl-bubble-permit .permit-heading,
 .tl-item[data-folded] > .say > :is(.say-meta, .say-footer) {
   display: none;
