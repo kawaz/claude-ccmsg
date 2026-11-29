@@ -135,7 +135,6 @@ import {
 } from "./request-transcripts.ts";
 import {
   ClaudeUpdateRequestSchema,
-  LlmKeepalivePauseRequestSchema,
   LlmStatsRequestSchema,
   LlmStatusRequestSchema,
   LlmUsageRequestSchema,
@@ -243,7 +242,6 @@ const OP_REQUEST_SCHEMAS = [
   LlmUsageRequestSchema,
   LlmStatsRequestSchema,
   LlmStatusRequestSchema,
-  LlmKeepalivePauseRequestSchema,
   ClaudeUpdateRequestSchema,
   FsListRequestSchema,
   FsReadRequestSchema,

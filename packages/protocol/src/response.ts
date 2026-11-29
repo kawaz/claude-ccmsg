@@ -33,7 +33,6 @@ import {
   SandboxRevokeResponseSchema,
 } from "./response-files.ts";
 import {
-  LlmKeepalivePauseResponseSchema,
   ClaudeUpdateResponseSchema,
   LlmStatsResponseSchema,
   LlmStatusResponseSchema,
@@ -214,7 +213,6 @@ export const RESPONSE_SCHEMAS = {
   llm_usage: LlmUsageResponseSchema,
   llm_stats: LlmStatsResponseSchema,
   llm_status: LlmStatusResponseSchema,
-  llm_keepalive_pause: LlmKeepalivePauseResponseSchema,
   claude_update: ClaudeUpdateResponseSchema,
   fs_list: FsListResponseSchema,
   fs_read: FsReadResponseSchema,

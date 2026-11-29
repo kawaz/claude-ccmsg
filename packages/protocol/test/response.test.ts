@@ -245,7 +245,6 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
       llm_usage_available: true,
       llm_stats_available: true,
       llm_status_available: true,
-      llm_keepalive_pause_available: true,
       sandbox_available: true,
       launch_available: true,
     },
@@ -677,7 +676,6 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
       },
     },
   ],
-  llm_keepalive_pause: [{ ok: true }],
   claude_update: [{ ok: true, version: "2.1.312", exit_code: 0 }],
   llm_status: [
     {

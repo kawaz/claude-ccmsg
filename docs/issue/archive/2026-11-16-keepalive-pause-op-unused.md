@@ -1,6 +1,6 @@
 ---
 title: keepalive の停止の op (llm_keepalive_pause) を呼ぶものが webui に無くなった
-status: open
+status: resolved
 category: task
 created: 2026-11-16
 ---
@@ -26,3 +26,7 @@ SESSIONS の行の keepalive の停止ボタンを消した (kawaz 2026-11-16「
 
 - [ ] 上の裁定が出ている
 - [ ] 裁定どおりに、消すか、呼ぶ場所を持つかのどちらかになっている (呼ぶものの無い op が残っていない)
+
+## 結末
+
+機能ごと消した (kawaz 2026-11-30「一度削除して良い。llm-gateway との連携法を変える予定があるので」)。
