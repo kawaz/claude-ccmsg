@@ -37,11 +37,16 @@ describe("agyTimelineLines", () => {
     expect(new Set(offsets).size).toBe(offsets.length);
   });
 
-  test("the request and the answer are the two bubbles, the rest folds between", () => {
+  // The request is the calling session's, not a person's prompt: it is drawn
+  // as an agent's spawn prompt is, in the fold group before the answer
+  // (kawaz 2026-11-30).
+  test("the request is a spawn prompt in the fold; the answer is the bubble after it", () => {
     const groups = groupTimelineLines(lines, offsets);
     expect(
       groups.map((g) => (g.kind === "fold" ? "fold" : classifyBoundaryLine(g.line)?.kind)),
-    ).toEqual(["user-prompt", "fold", "assistant-response"]);
+    ).toEqual(["fold", "assistant-response"]);
+    const first = lines[0];
+    expect(first?.kind === "turn" ? first.userMessageKind : undefined).toBe("spawn-prompt");
     const [request] = segmentsOf(lines);
     expect(request).toEqual({
       kind: "text",

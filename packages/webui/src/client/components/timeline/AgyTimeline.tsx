@@ -1,8 +1,9 @@
 // An agy conversation's Timeline (DR-0066): what the session that started it
 // asked, and what agy did and answered, read from the transcript agy itself
 // keeps (agy-transcript.ts) and drawn with the Timeline's own parts: the
-// asker's and the agent's bubbles, and between them the fold group of
-// thinking and tool cards. Followed while it is open (the daemon's
+// asker's request as an agent's spawn prompt is (a message from the parent,
+// in the fold group; no person writes into a conversation the tool started),
+// the fold group of thinking and tool cards, and the agent's bubbles. Followed while it is open (the daemon's
 // agy_transcript_subscribe: the transcript whole, then the lines it grows
 // by). A tool's output agy cut short in its transcript is read whole from the
 // daemon and shown in its card.
@@ -23,11 +24,17 @@ import { useStoreState } from "../../useStore.ts";
 import { ErrorView } from "../ErrorView.tsx";
 import { agyEngineLabel } from "../agent-tree-view.ts";
 import type { ItemRawLookup } from "./useTranscriptModel.ts";
-import { FileToolSidContext, ItemRawContext } from "./context.ts";
+import { FileToolSidContext, ItemRawContext, TimelineAutoOpenContext } from "./context.ts";
 import { AssistantBubble, UserPromptBubble } from "./bubbles.tsx";
 import { MemoFoldGroup } from "./folds.tsx";
 import { ItemRawToggle } from "./raw.tsx";
 import { useTranslationAvailability } from "./translation.ts";
+import { defaultTimelineAutoOpen } from "../../timeline-auto-open.ts";
+
+/** The folds open as an agent's Timeline opens them (its agent messages, among
+ * them the request from the session that called agy, open; its thinking
+ * closed): an agy conversation is one the session handed work to. */
+const AGY_AUTO_OPEN = { settings: defaultTimelineAutoOpen(true), revision: 0 };
 
 /** Each Timeline line's raw step, for its jsonl toggle: the line's key to its
  * step's index, and the step's line of agy's transcript. */
@@ -137,73 +144,75 @@ export function AgyTimeline({
   const now = useNow();
   return (
     <FileToolSidContext.Provider value={sid}>
-      <ItemRawContext.Provider value={model?.raw ?? null}>
-        <div class="timeline-view">
-          <div class="tl-agent-header">
-            <span class="tl-agent-header-label" title={agyid}>
-              agy: {agyName(agyid)}
-              {conversation !== undefined ? ` ${agyEngineLabel(conversation)}` : ""}
-            </span>
-            <a class="tl-agent-header-back" href={timelineHref(sid)}>
-              親セッションへ戻る
-            </a>
-          </div>
-          {failure !== null ? (
-            <ErrorView
-              mark="!"
-              tone="danger"
-              title="agy の transcript を読み込めませんでした"
-              detail={failure}
-            />
-          ) : model === null ? (
-            <p class="tl-loading">読み込み中…</p>
-          ) : (
-            <div class="tl-lines">
-              {model.groups.length === 0 ? (
-                <p class="tl-empty">(空の transcript)</p>
-              ) : (
-                model.groups.map((group) => {
-                  if (group.kind === "fold") {
-                    return (
-                      <MemoFoldGroup
-                        key={group.entries[0].offset}
-                        entries={group.entries}
-                        translationAvailability={translationAvailability}
-                        searchCtx={undefined}
-                      />
-                    );
-                  }
-                  const { line, offset } = group;
-                  if (line.kind !== "turn") return null;
-                  const boundary = classifyBoundaryLine(line);
-                  return (
-                    <ItemRawToggle key={offset} offset={offset}>
-                      {boundary?.kind === "user-prompt" ? (
-                        <UserPromptBubble
-                          line={line}
-                          offsetKey={offset}
-                          translationAvailability={translationAvailability}
-                          now={now}
-                          searchCtx={undefined}
-                        />
-                      ) : (
-                        <AssistantBubble
-                          line={line}
-                          offset={offset}
-                          translationAvailability={translationAvailability}
-                          now={now}
-                          searchCtx={undefined}
-                          actions={undefined}
-                        />
-                      )}
-                    </ItemRawToggle>
-                  );
-                })
-              )}
+      <TimelineAutoOpenContext.Provider value={AGY_AUTO_OPEN}>
+        <ItemRawContext.Provider value={model?.raw ?? null}>
+          <div class="timeline-view">
+            <div class="tl-agent-header">
+              <span class="tl-agent-header-label" title={agyid}>
+                agy: {agyName(agyid)}
+                {conversation !== undefined ? ` ${agyEngineLabel(conversation)}` : ""}
+              </span>
+              <a class="tl-agent-header-back" href={timelineHref(sid)}>
+                親セッションへ戻る
+              </a>
             </div>
-          )}
-        </div>
-      </ItemRawContext.Provider>
+            {failure !== null ? (
+              <ErrorView
+                mark="!"
+                tone="danger"
+                title="agy の transcript を読み込めませんでした"
+                detail={failure}
+              />
+            ) : model === null ? (
+              <p class="tl-loading">読み込み中…</p>
+            ) : (
+              <div class="tl-lines">
+                {model.groups.length === 0 ? (
+                  <p class="tl-empty">(空の transcript)</p>
+                ) : (
+                  model.groups.map((group) => {
+                    if (group.kind === "fold") {
+                      return (
+                        <MemoFoldGroup
+                          key={group.entries[0].offset}
+                          entries={group.entries}
+                          translationAvailability={translationAvailability}
+                          searchCtx={undefined}
+                        />
+                      );
+                    }
+                    const { line, offset } = group;
+                    if (line.kind !== "turn") return null;
+                    const boundary = classifyBoundaryLine(line);
+                    return (
+                      <ItemRawToggle key={offset} offset={offset}>
+                        {boundary?.kind === "user-prompt" ? (
+                          <UserPromptBubble
+                            line={line}
+                            offsetKey={offset}
+                            translationAvailability={translationAvailability}
+                            now={now}
+                            searchCtx={undefined}
+                          />
+                        ) : (
+                          <AssistantBubble
+                            line={line}
+                            offset={offset}
+                            translationAvailability={translationAvailability}
+                            now={now}
+                            searchCtx={undefined}
+                            actions={undefined}
+                          />
+                        )}
+                      </ItemRawToggle>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
+        </ItemRawContext.Provider>
+      </TimelineAutoOpenContext.Provider>
     </FileToolSidContext.Provider>
   );
 }

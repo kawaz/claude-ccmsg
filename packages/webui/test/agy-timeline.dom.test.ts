@@ -72,7 +72,13 @@ describe("AgyTimeline", () => {
     expect(root.querySelector(".tl-agent-header-label")?.textContent).toBe(
       "agy: agyid:0f1e2d3c (gemini-4-neon-high)",
     );
-    expect(root.querySelector(".tl-bubble-right")?.textContent).toContain("README を添削して");
+    // The request: the agent card from the parent, opened in the fold group.
+    expect(root.querySelector(".tl-bubble-right")).toBeNull();
+    const fold = root.querySelector(".tl-fold-group-body .tl-agent-fold");
+    expect(fold?.querySelector(".tl-fold-label")?.textContent).toBe("spawn prompt ← 親");
+    expect(fold?.hasAttribute("open")).toBe(true);
+    const card = fold?.querySelector(".tl-bubble-agent-inbound");
+    expect(card?.textContent).toContain("README を添削して");
     expect(root.querySelector(".tl-bubble-assistant")?.textContent).toContain(
       "README を書き換えた",
     );
