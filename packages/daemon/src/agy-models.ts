@@ -207,6 +207,17 @@ export class AgyModels {
     return this.series;
   }
 
+  /** Whether a conversation recorded with model id `id` may go on: its series
+   * is one the tool offers. A conversation started on another series before
+   * the tool offered only these does not go on (kawaz 2026-11-30: hydrogen,
+   * neon and carbon, and none of the others). */
+  offers(id: string): boolean {
+    const names = this.deps.offered;
+    if (names === "all") return true;
+    const series = agyIdParts(id)?.series;
+    return series !== undefined && names.includes(series);
+  }
+
   /** Why there is no list, in words. */
   missing(): string {
     if (this.deps.config === undefined) return "config に agy の節が無い";

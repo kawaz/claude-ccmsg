@@ -14,7 +14,7 @@ import {
   type AgyTo,
   placeholderProcessView,
 } from "../src/agy.ts";
-import { AgyModels } from "../src/agy-models.ts";
+import { AGY_OFFERED_SERIES, AgyModels } from "../src/agy-models.ts";
 
 const FAKE_AGY = fileURLToPath(new URL("./fake-agy.ts", import.meta.url));
 
@@ -146,14 +146,19 @@ function modelsFile(): string {
 
 /** The list of agy's models of the stand-in, kept in the state dir. */
 function models(
-  over: { env?: Record<string, string>; config?: AgyDeps["config"] } = {},
+  over: {
+    env?: Record<string, string>;
+    config?: AgyDeps["config"];
+    offered?: readonly string[] | "all";
+  } = {},
 ): AgyModels {
   return new AgyModels({
     file: modelsFile(),
     config: "config" in over ? over.config : FAKE_CONFIG,
-    // Every series of the fixture, so the tests reach those the daemon does
-    // not offer (flash, pro-orchestrator, oss-120b) for their efforts.
-    offered: "all",
+    // Every series of the fixture unless a test says, so the tests reach
+    // those the daemon does not offer (flash, pro-orchestrator, oss-120b) for
+    // their efforts.
+    offered: over.offered ?? "all",
     baseEnv: { PATH: process.env.PATH, HOME: process.env.HOME, ...over.env },
     now: () => Date.now(),
     log: { info: () => {}, error: () => {} },
@@ -663,6 +668,23 @@ describe("the daemon's end and the next daemon (§10)", () => {
     await deliveries.until(1);
     expect(body(deliveries.got[0])).toMatchObject({ seq: 1, response: "echo:sleep:400:a" });
     expect(deliveries.got[0]?.mark).toBe(`agyid:${taken.agyid} から:`);
+  });
+
+  test("a conversation recorded on a series the tool no longer offers does not go on (kawaz 2026-11-30)", async () => {
+    const first = conversations();
+    const taken = await newRun(first, "a");
+    await deliveries.until(1);
+    await first.shutdown();
+    await waitGone(starts()[0]?.pid ?? 0);
+    await first.endsRecorded();
+    const second = conversations({ models: models({ offered: AGY_OFFERED_SERIES }) });
+    await second.load();
+    const more = await second.run("sid-1", { agyid: taken.agyid, prompt: "b" }, undefined, workDir);
+    expect(more.ok ? "ok" : [more.code, more.msg]).toEqual([
+      "invalid_args",
+      "この会話の model gemini-3.8-flash-medium は今の agy の tool では使えない。hydrogen / neon / carbon で新しい会話を始める",
+    ]);
+    expect(starts()).toHaveLength(1);
   });
 
   test("an earlier daemon's process that ends after the next daemon took it over: the next run starts a new process (§10)", async () => {

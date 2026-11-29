@@ -16,6 +16,7 @@ import {
   countRunsErrors,
   dotProps,
   groupByModel,
+  listModelName,
   isRunLive,
   runDotProps,
   type NodeStateResolver,
@@ -416,6 +417,17 @@ describe("answersNoTurn (the mark at the end of a Timeline)", () => {
 // medium・low・分からないもの)、同じ effort の中は渡された順。見出しの語は行の
 // model の表示と同じ (shortModel: `claude-` を落とし、`[1m]` は残す)。effort は
 // 実際に答えた model (running_model) と同じ行の値だけで、無ければ分からない。
+describe("listModelName", () => {
+  test("claude は claude- を外した綴り、gpt は提供元と版の語を外した名前、ほかはそのまま", () => {
+    expect(listModelName("claude-opus-5-5")).toBe("opus-5-5");
+    expect(listModelName("gpt-6-sol")).toBe("sol");
+    expect(listModelName("gpt-5.6-luna")).toBe("luna");
+    expect(listModelName("gpt-6")).toBe("gpt-6");
+    expect(listModelName("astra-2")).toBe("astra-2");
+    expect(listModelName("haiku")).toBe("haiku");
+  });
+});
+
 describe("groupByModel", () => {
   const view = (groups: ReturnType<typeof groupByModel>) =>
     groups.map((g) => [g.model ?? null, g.rows.map((r) => [r.item.agent_id, r.effort ?? null])]);
@@ -449,7 +461,7 @@ describe("groupByModel", () => {
       ["sonnet-5-5", [["s1", "low"]]],
       ["haiku", [["h1", null]]],
       ["astra-2", [["a1", "low"]]],
-      ["gpt-5.6-sol", [["x1", "high"]]],
+      ["sol", [["x1", "high"]]],
       [null, [["u1", null]]],
     ]);
   });

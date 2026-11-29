@@ -83,15 +83,29 @@ function groupRowsByModel<T>(
   });
 }
 
+/** 一覧の model の見出しの語。claude の model は `shortModel` の綴り
+ * (`opus-5-5`)。gpt の model (`gpt-6-sol`) は agy の系列名と同じく、提供元の語
+ * と版の語を外した名前 (`sol`。kawaz 2026-11-30「何で sol じゃねーの？」)。
+ * それ以外 (`astra-2`、alias の `haiku`) はそのまま。 */
+export function listModelName(model: string): string {
+  if (!model.startsWith("gpt-")) return shortModel(model);
+  const name = model
+    .split("-")
+    .slice(1)
+    .filter((w) => !/^[0-9][0-9.]*$/.test(w))
+    .join("-");
+  return name === "" ? model : name;
+}
+
 /** Agents の区画の行を model の見出しで分ける。model は `agentEngineLabel` と
  * 同じく running_model、無ければ meta.json の model で、見出しの語は
- * `shortModel` の綴り。effort は running_model と同じ行の値。 */
+ * `listModelName` の綴り。effort は running_model と同じ行の値。 */
 export function groupByModel(nodes: readonly AgentTreeNode[]): ModelGroup<AgentTreeNode>[] {
   return groupRowsByModel(nodes, (node) => {
     const raw = node.running_model ?? node.model;
     const effort = node.running_model !== undefined ? node.effort : undefined;
     return {
-      ...(raw !== undefined ? { model: shortModel(raw) } : {}),
+      ...(raw !== undefined ? { model: listModelName(raw) } : {}),
       ...(effort !== undefined ? { effort } : {}),
     };
   });

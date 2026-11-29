@@ -40,7 +40,7 @@ import {
 } from "@ccmsg/protocol/agy";
 import { JsonValueSchema } from "@ccmsg/protocol/json-value";
 import { errorText, jsonText, type Output, parseWith } from "@ccmsg/protocol/parse";
-import type { AgyModels } from "./agy-models.ts";
+import { AGY_OFFERED_SERIES, type AgyModels } from "./agy-models.ts";
 import type { AgyConfig } from "./config.ts";
 import { withoutEnvPatterns } from "./env-patterns.ts";
 import { userTempDir, withTmpdir } from "./user-temp-dir.ts";
@@ -653,6 +653,12 @@ export class AgyConversations {
     to: AgyTo,
     run: AgyRunMore,
   ): Promise<AgyAnswer<AgyRunResponse>> {
+    if (!this.deps.models.offers(c.record.model)) {
+      return refused(
+        "invalid_args",
+        `この会話の model ${c.record.model} は今の agy の tool では使えない。${AGY_OFFERED_SERIES.join(" / ")} で新しい会話を始める`,
+      );
+    }
     // An earlier daemon's process is not this daemon's child, so its end is
     // not seen when it comes: it is asked for here before it refuses a run.
     if (c.live === undefined && c.record.process !== undefined) await this.dropGone(c);
