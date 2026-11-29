@@ -1,17 +1,18 @@
 // The 中断 button beside the Timeline's 応答中 (DR-0044 §4): offered only while the
-// main loop answers a turn, it asks turn_abort once, stays disabled until the
-// reply, and says what came of it in this tab alone.
-import { afterEach, describe, expect, jest, test } from "bun:test";
+// main loop answers a turn, it asks the person first, then turn_abort once,
+// stays disabled until the reply, and says what came of it in this tab alone.
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import type { ErrorResponse, TurnAbortResponse } from "@ccmsg/protocol";
 import {
+  TURN_ABORT_CONFIRM,
   TURN_ABORTED_NOTICE_MS,
   TurnResponding,
   turnAbortFailureText,
 } from "../src/client/components/timeline/TurnResponding.tsx";
 import { withDom } from "./dom.ts";
-import { instanceOf } from "./helpers.ts";
+import { instanceOf, stubProperty } from "./helpers.ts";
 
 withDom();
 
@@ -19,6 +20,24 @@ const SINCE = "2026-10-28T03:04:05.000Z";
 const NEXT = "2026-10-28T03:09:00.000Z";
 
 let roots: HTMLElement[] = [];
+const restores: Array<() => void> = [];
+/** What window.confirm was asked, and what it answers (yes unless a test says). */
+let asked: string[] = [];
+let answer = true;
+
+beforeEach(() => {
+  asked = [];
+  answer = true;
+  restores.push(
+    stubProperty(window, "confirm", {
+      value: (message: string) => {
+        asked.push(message);
+        return answer;
+      },
+      configurable: true,
+    }),
+  );
+});
 
 afterEach(async () => {
   for (const root of roots) {
@@ -26,6 +45,7 @@ afterEach(async () => {
     root.remove();
   }
   roots = [];
+  for (const restore of restores.splice(0)) restore();
   jest.useRealTimers();
 });
 
@@ -92,13 +112,25 @@ describe("the 応答中 row's 中断 button", () => {
     expect(idle.root.textContent).toBe("");
   });
 
-  // No confirmation, one request however often it is pressed meanwhile.
-  test("pressed, it asks once and stays disabled until the reply", async () => {
+  // One request however often it is pressed meanwhile.
+  test("pressed and confirmed, it asks once and stays disabled until the reply", async () => {
     const m = await mount(SINCE);
     await act(() => abortButton(m.root)?.click());
     await act(() => abortButton(m.root)?.click());
+    expect(asked).toEqual([TURN_ABORT_CONFIRM]);
     expect(m.presses()).toBe(1);
     expect(abortButton(m.root)?.disabled).toBe(true);
+    expect(resultText(m.root)).toBe("");
+  });
+
+  // A mistaken press wastes the turn the context was spent on (kawaz 2026-11-30).
+  test("pressed and not confirmed, nothing is asked of the daemon and the button stays", async () => {
+    const m = await mount(SINCE);
+    answer = false;
+    await act(() => abortButton(m.root)?.click());
+    expect(asked).toEqual([TURN_ABORT_CONFIRM]);
+    expect(m.presses()).toBe(0);
+    expect(abortButton(m.root)?.disabled).toBe(false);
     expect(resultText(m.root)).toBe("");
   });
 

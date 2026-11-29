@@ -17,6 +17,9 @@ type AbortState =
   | { kind: "aborted"; turn: string }
   | { kind: "failed"; turn: string; text: string };
 
+/** What 中断 asks before it stops the turn. */
+export const TURN_ABORT_CONFIRM = "応答を中断しますか?";
+
 /** What a turn_abort error says to the person. */
 export function turnAbortFailureText(error: ErrorBody): string {
   switch (error.code) {
@@ -56,6 +59,9 @@ export function TurnResponding({
   }, [state]);
 
   const press = async (turn: string): Promise<void> => {
+    // Asked first: a mistaken press throws away the turn the context was
+    // already spent on (DR-0044 §4, kawaz 2026-11-30).
+    if (!window.confirm(TURN_ABORT_CONFIRM)) return;
     setState({ kind: "pending", turn });
     // The request is refused before it is sent when the connection is not
     // open; every other failure is the reply's error.

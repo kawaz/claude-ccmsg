@@ -54,7 +54,7 @@ webui (user role) → daemon の op `turn_abort { session_id }` → daemon が�
 ### 4. webui
 
 - ボタンは文字ラベル `中断` (アイコンにしない) で、TL の末尾の「応答中…12s」の行の中、表示のすぐ横に置く。出るのはその行が出ている間 (module が main の turn を走らせていると言っている間) だけ。accessible name は見えているラベルのまま `中断`、hover の説明は「応答を中断」
-- 押したらその `中断` ボタンを disabled にする。確認ダイアログは出さない (Esc と同じく、会話は続き、次の prompt で続けられる操作なので)
+- 押したら確認ダイアログ (`window.confirm`、「応答を中断しますか?」) を出し、OK の時だけ依頼して `中断` ボタンを disabled にする。会話は続く操作だが、押し間違えると turn に使った context が無駄になる (kawaz 2026-11-30「間違えて押しちゃってコンテキスト無駄にしちゃうことがあるので alert とかで確認入れる様にして」)
 - 返事の後:
   - `ok`: 応答中の行の位置に「中断しました」を 4 秒出す。応答中の行は module の `turn.complete` で facts が idle になった時に、`中断` ボタンごと消える
   - error: code ごとの短い文を応答中の行の位置に出す (`no_turn` は「中断する応答がありませんでした (既に終わっていた)」、`no_module` は「このセッションには hooks module が無いので中断できません」、`session_not_found` は「セッションが見つかりません」、`abort_failed` と他の code は msg を添える)。次に `中断` ボタンを押すか、別のセッションに移るまで出しておく
@@ -80,8 +80,6 @@ webui (user role) → daemon の op `turn_abort { session_id }` → daemon が�
   - 不採用理由: 遅い op は 1 応答の相関 RPC で答え、同じ接続の他の依頼は並行の dispatch が待たせない (DR-0029 追補で 2 段の応答を撤去した理由と同じ)。止まったかは module が `$.turn.abort` の resolve で知り、5 秒の期限の中で答えられる
 - 案: 中断を daemon が記録して全タブに push する、または transcript に印を足す
   - 不採用理由: kawaz の指定は「保存しない」。`$.turn.abort` が中断マーカーを残さない以上、記録は ccmsg が独自に作る事実になり、transcript と食い違う
-- 案: 押した時に確認ダイアログを出す
-  - 不採用理由: Esc と同じく取り返しの付く操作で、会話は続く。終了 (DR-0028) のように不可逆ではない
 
 ## Consequences
 
