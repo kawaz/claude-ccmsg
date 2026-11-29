@@ -394,7 +394,14 @@ allow を足したプロジェクトでは、筋 2〜6 は塞がらない。ほ�
 | `dirs` | `write: true` の `path` を `--add-dir` で足す | `write: false` と `containerpath` を受ける |
 | 書ける範囲の囲い、資格情報の渡し方 | 無い。ホストの agy のサインインを使う | `agy.command` がコンテナで起こす。実験で決める (M12) |
 
-最初の版だけで目的は果たせる (依頼・非同期の応答・続き・引き継ぎ・中断が揃う)。最初の版に入れないのは、`--agent` と `--json-schema` (Q9)、プロセスの数の上限 (Q8)、webui の画面 (agy の会話は webui に出ず、人が見られるのは daemon.log の行)。
+最初の版だけで目的は果たせる (依頼・非同期の応答・続き・引き継ぎ・中断が揃う)。最初の版に入れないのは、`--agent` と `--json-schema` (Q9)、プロセスの数の上限 (Q8)。
+
+webui での見え方 (kawaz 2026-11-29、issue [2026-11-29-agy-in-timeline](../issue/2026-11-29-agy-in-timeline.md)):
+
+- 本体の TL は、run の依頼と足された応答を SendMessage と同じ agent の吹き出しで描き、本文 `.` だけの起こす文は描かない (K17)。file に逃がした応答の全文は、daemon の op `agy_response_read { agyid, seq }` で `<stateDir>/agy/<agyid>/response-<seq>.txt` だけを読む
+- エージェントの一覧は、session_status の `agy_conversations` (daemon の会話の記録のうち `created_by` がそのセッションのもの) を載せる
+- agy の会話の TL は、agy 自身が会話ごとに残す transcript (`<agy の HOME>/.gemini/antigravity-cli/brain/<agyid>/.system_generated/logs/transcript_full.jsonl`、1 行が 1 step) を、daemon の op `agy_transcript_read { agyid }` で読んで描く。daemon が読むのは、自分の会話の記録がある agyid の、そのファイルだけ。agy の HOME は §2 の agy に継がせる環境の `HOME`
+- どの op も user role だけが使える
 
 ### 13. skill と案内
 
