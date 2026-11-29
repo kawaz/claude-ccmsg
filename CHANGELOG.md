@@ -2,6 +2,13 @@
 
 claude-ccmsg の版ごとの変更点。新しい版が上。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、1 版を数行の箇条書きにする。版の見出しは `## v<版> <a id="v<版>"></a>` の形で、その下の 1 行目に日付を書く。web UI の版の表示はこのアンカー (`#v<版>`) へのリンクになっている。最も下の節より前の版は載せていないので、git の履歴の `Release v<版>` の commit を見る。
 
+## v0.437.0 <a id="v0.437.0"></a>
+
+2026-11-29
+
+- tool `agy` の `model` を agy のモデルの系列名 (`carbon`・`neon`・`flash` 等)、`effort` を強さにし、どちらも schema の選択肢から選ぶ形にした。正確なモデル名は daemon が `agy models` の一覧から、その系列の最新の版を選んで組み立てる。effort を省くと medium、系列に無い強さは使える強さを並べて断る
+- daemon は起動時に agy のモデルの一覧を読んで残し、一覧が変わると次の turn から tool の選択肢も変わる
+
 ## v0.436.0 <a id="v0.436.0"></a>
 
 2026-11-28
