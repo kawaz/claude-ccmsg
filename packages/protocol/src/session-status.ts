@@ -3,6 +3,7 @@
 // to `session_status` / `session_status_subscribe` and pushed as
 // `ev:"session_status"`.
 import * as v from "valibot";
+import { AgyConversationSummarySchema } from "./agy-view.ts";
 import type { Output } from "./parse.ts";
 import { SessionTurnStateSchema } from "./sidecar.ts";
 
@@ -431,6 +432,9 @@ export const SessionStatusSnapshotSchema = v.object({
    * state ごとの区画分けは UI 側で行い、daemon は state を保持して
    * そのまま返す。 */
   agent_tree: v.optional(AgentTreeGroupsSchema),
+  /** The agy conversations the session started (DR-0066), newest first.
+   * Left out when it started none. */
+  agy_conversations: v.optional(v.array(AgyConversationSummarySchema)),
   /** DR-0024: the files the transcript names (file tools, file attachments,
    * `! <cmd>` sidecars), each once. Files inside the containment root are
    * root-relative; the rest are absolute — realpaths for existing targets, a

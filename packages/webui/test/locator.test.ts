@@ -247,11 +247,12 @@ describe("real-path locators", () => {
     });
   });
 
-  test("the three agent kinds are symmetric and round-trip", () => {
+  test("the agent kinds and an agy conversation are symmetric and round-trip", () => {
     for (const ref of [
       { teammate: "some/mate" },
       { agentId: "a123" },
       { runId: "wf/1", agentId: "a456" },
+      { agyid: "0f1e2d3c-4b5a-4968-8776-655443322110" },
     ]) {
       const href = agentTimelineHref("s1", ref);
       const url = new URL(href, "http://localhost");

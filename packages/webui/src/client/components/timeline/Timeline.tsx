@@ -24,6 +24,7 @@ import { miniSummaryLines, respondingSince } from "../../session-status-view.ts"
 import { ContextLine } from "../RequestOverridePicker.tsx";
 import {
   agentEngineLabelsByName,
+  agyEngineLabelsByName,
   agentSayerLabel,
   agentTimelineHrefsByName,
   answersNoTurn,
@@ -1772,7 +1773,11 @@ export function Timeline({
   );
 
   const agentEngineLabels = useMemo(
-    () => agentEngineLabelsByName(sessionStatus?.agent_tree),
+    () =>
+      new Map([
+        ...agentEngineLabelsByName(sessionStatus?.agent_tree),
+        ...agyEngineLabelsByName(sessionStatus?.agy_conversations),
+      ]),
     [sessionStatus],
   );
 

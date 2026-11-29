@@ -8,7 +8,10 @@
 // one directory right under it (`.` and `..` are no such name).
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { errorText } from "@ccmsg/protocol/parse";
+import * as v from "valibot";
+import type { AgyConversationSummary } from "@ccmsg/protocol";
+import { JsonValueSchema } from "@ccmsg/protocol/json-value";
+import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
 
 /** A read answered, or refused with the wire's code and why. */
 export type AgyViewAnswer<T> = { ok: true; value: T } | { ok: false; code: string; msg: string };
@@ -42,4 +45,89 @@ export async function readAgyResponse(
     }
     return { ok: false, code: "internal", msg: errorText(error) };
   }
+}
+
+/** A conversation's record (agy.ts's), read for the fields the session's
+ * status lists. */
+const ConversationRecordTextSchema = jsonText(
+  v.object({
+    agyid: v.string(),
+    created_at: v.string(),
+    created_by: v.string(),
+    model: v.string(),
+    effort: v.optional(v.string()),
+    last_at: v.string(),
+    process: v.optional(JsonValueSchema),
+  }),
+);
+
+/** A request's record, read for whether it has an end yet: written whole and
+ * with neither a result nor another end is a request agy is answering. */
+const RequestRecordTextSchema = jsonText(
+  v.object({
+    written: v.string(),
+    result: v.optional(JsonValueSchema),
+    end: v.optional(JsonValueSchema),
+  }),
+);
+
+async function readText(file: string): Promise<string | null> {
+  try {
+    return await fs.promises.readFile(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** How many of a conversation's requests have no end yet. */
+async function pendingRequests(dir: string): Promise<number> {
+  let names: string[];
+  try {
+    names = await fs.promises.readdir(dir);
+  } catch {
+    return 0;
+  }
+  let pending = 0;
+  for (const name of names) {
+    if (!/^request-\d+\.json$/.test(name)) continue;
+    const text = await readText(path.join(dir, name));
+    const read = text === null ? null : parseWith(RequestRecordTextSchema, text);
+    if (!read?.ok) continue;
+    const r = read.value;
+    if (r.written === "yes" && r.result === undefined && r.end === undefined) pending++;
+  }
+  return pending;
+}
+
+/** The agy conversations session `sid` started, newest first. A conversation
+ * whose record does not read is left out, as one being written or removed. */
+export async function listAgyConversations(
+  agyDir: string,
+  sid: string,
+): Promise<AgyConversationSummary[]> {
+  let names: string[];
+  try {
+    names = await fs.promises.readdir(agyDir);
+  } catch {
+    return [];
+  }
+  const found: AgyConversationSummary[] = [];
+  for (const name of names) {
+    if (name.startsWith(".")) continue;
+    const dir = path.join(agyDir, name);
+    const text = await readText(path.join(dir, "conversation.json"));
+    const read = text === null ? null : parseWith(ConversationRecordTextSchema, text);
+    if (!read?.ok || read.value.created_by !== sid || read.value.agyid !== name) continue;
+    const record = read.value;
+    found.push({
+      agyid: record.agyid,
+      created_at: record.created_at,
+      last_at: record.last_at,
+      model: record.model,
+      ...(record.effort !== undefined ? { effort: record.effort } : {}),
+      process: record.process !== undefined ? "running" : "none",
+      pending: await pendingRequests(dir),
+    });
+  }
+  return found.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }

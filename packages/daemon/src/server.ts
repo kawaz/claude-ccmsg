@@ -89,7 +89,7 @@ import { launchOutcomeNotice, launchSession, type SessionLaunchOutcome } from ".
 import { pruneLaunchOutputs } from "./launch-output.ts";
 import { SESSION_ENV_CLEAN, SESSION_ENV_KEEP, withoutEnvPatterns } from "./env-patterns.ts";
 import { createForkOriginCache } from "./fork-origin.ts";
-import { readAgyResponse } from "./agy-view.ts";
+import { listAgyConversations, readAgyResponse } from "./agy-view.ts";
 import { productionKillDeps, sessionKill } from "./session-kill.ts";
 import {
   productionSessionRenameDeps,
@@ -714,6 +714,7 @@ export function createDaemon(host: DaemonHost): Daemon {
     sessionStatus: createSessionStatusStore(host.home, {
       inputReadiness: (sid) => readinessOf(daemon, sid),
       facts: (sid) => daemon.sessionFacts.get(sid),
+      agyConversations: (sid) => listAgyConversations(agyDirOf(daemon), sid),
       // A session that is not live has its says and its requests for
       // permission found on the read that answers its status, which a tab
       // opening it asks for (DR-0045 §7, DR-0040 §5).

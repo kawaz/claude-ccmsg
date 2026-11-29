@@ -26,6 +26,7 @@ import {
   WorkflowToolResultSchema,
   type AgentMeta,
   type AgentTreeGroups,
+  type AgyConversationSummary,
   type AgentTreeNode,
   type AgentTreeWorkflowGroup,
   type AgentTreeWorkflowPhase,
@@ -1879,6 +1880,9 @@ export interface SessionStatusSnapshotSources {
   /** What the session's hooks module last said of it (session-facts.ts),
    * laid over the transcript's fold (withFacts). */
   facts?: (sid: string) => SessionFacts | undefined;
+  /** The agy conversations `sid` started (DR-0066), read anew for each
+   * snapshot: the daemon writes their records outside the transcript. */
+  agyConversations?: (sid: string) => Promise<AgyConversationSummary[]>;
   /** What also reads `sid`'s transcript when its status is a one-shot read
    * (a session that is not live, or whose fold has not landed). */
   oneShotReader?: (sid: string) => OneShotLineReader;
@@ -2143,9 +2147,13 @@ async function fullSnapshot(
     await snapshot(state, sidDir, cwd ? { cwd, home: store.home } : undefined),
     store.facts?.(sid),
   );
+  const agy = (await store.agyConversations?.(sid)) ?? [];
   const readiness = store.inputReadiness?.(sid);
-  if (readiness === undefined) return data;
-  return { ...data, input_readiness: readiness };
+  return {
+    ...data,
+    ...(agy.length > 0 ? { agy_conversations: agy } : {}),
+    ...(readiness !== undefined ? { input_readiness: readiness } : {}),
+  };
 }
 
 /** Push the followed sessions whose input readiness moved since their last

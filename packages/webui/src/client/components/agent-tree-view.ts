@@ -3,11 +3,13 @@
 // (timeline-item-markdown.ts と同じ分離)。
 import type {
   AgentTreeGroups,
+  AgyConversationSummary,
   AgentTreeNode,
   AgentTreeWorkflowGroup,
   AgentTreeWorkflowPhase,
   SessionStatusSnapshot,
 } from "@ccmsg/protocol";
+import { agyName } from "../agy-note.ts";
 import { agentTimelineHref, type AgentRef } from "../locator.ts";
 import { dedupeWorkflowRunsByRunId, shortModel } from "../session-status-view.ts";
 
@@ -158,6 +160,28 @@ export function workingAgentCount(tree: AgentTreeGroups | undefined): number {
   return agents + tree.workflows.filter(isRunLive).length;
 }
 
+/** agy の会話の行と吹き出しが名前の右に出す model と effort の綴り
+ * (`(gemini-4-neon-high/high)`)。会話の記録の、始めた時の値。 */
+export function agyEngineLabel(conversation: AgyConversationSummary): string {
+  const effort = conversation.effort !== undefined ? `/${conversation.effort}` : "";
+  return `(${conversation.model}${effort})`;
+}
+
+/** agy の会話の行が入る区画: 答えを待っている依頼があれば active、
+ * プロセスが居れば idle、どちらも無ければ completed (次の依頼で起こし直す)。 */
+export function agySection(conversation: AgyConversationSummary): AgentListSection {
+  if (conversation.pending > 0) return "active";
+  return conversation.process === "running" ? "idle" : "completed";
+}
+
+/** agy の会話の名前 (`agyName`) → `agyEngineLabel`。TL の agy の吹き出しが
+ * 名前で引く。 */
+export function agyEngineLabelsByName(
+  conversations: readonly AgyConversationSummary[] | undefined,
+): ReadonlyMap<string, string> {
+  return new Map((conversations ?? []).map((c) => [agyName(c.agyid), agyEngineLabel(c)]));
+}
+
 /** 名前 (spawn の name、teammate の名前) → `agentEngineLabel`。バブルは名前
  * (SendMessage の宛先、spawn の name、relay の送り手) で agent を引く。同じ
  * 名前の agent が複数いれば last_activity_ms の新しい方。 */
@@ -189,6 +213,10 @@ export function agentTimelineHrefsByName(
 ): ReadonlyMap<string, string> {
   const hrefs = new Map<string, string>();
   if (!sessionStatus) return hrefs;
+
+  for (const conversation of sessionStatus.agy_conversations ?? []) {
+    hrefs.set(agyName(conversation.agyid), agentTimelineHref(sid, { agyid: conversation.agyid }));
+  }
 
   const teammateNames = new Set<string>();
   for (const teammate of sessionStatus.teammates ?? []) {

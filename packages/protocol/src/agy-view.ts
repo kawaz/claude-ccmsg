@@ -23,3 +23,18 @@ export const AgyResponseReadResponseSchema = v.object({
   text: v.string(),
 });
 export type AgyResponseReadResponse = Output<typeof AgyResponseReadResponseSchema>;
+
+/** One of the agy conversations a session started (DR-0066 §4's record,
+ * `created_by`), as the session's status lists them: what it started with,
+ * when it was last asked or answered, whether its process runs, and how many
+ * requests have no result yet (the words of status, §8). */
+export const AgyConversationSummarySchema = v.object({
+  agyid: AgyIdSchema,
+  created_at: v.string(),
+  last_at: v.string(),
+  model: v.string(),
+  effort: v.optional(v.string()),
+  process: v.picklist(["running", "none"]),
+  pending: v.number(),
+});
+export type AgyConversationSummary = Output<typeof AgyConversationSummarySchema>;

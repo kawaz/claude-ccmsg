@@ -4,10 +4,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, test } from "bun:test";
-import { ErrorCode } from "@ccmsg/protocol";
+import { ErrorCode, type JsonObject } from "@ccmsg/protocol";
+import { listAgyConversations } from "../src/agy-view.ts";
 import type { Conn } from "../src/server.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
 import { requestError, requestOk, stubDaemon } from "./drive-request.ts";
+import { sessionConn, startTestDaemon, stopTestDaemon, userConn } from "./helpers.ts";
 
 const tmpDir = perTestTmpDir();
 
@@ -70,5 +72,88 @@ describe("agy_response_read", () => {
       seq: 1,
     });
     expect(reply.error.code).toBe(ErrorCode.bad_request);
+  });
+});
+
+/** A conversation's record as agy.ts writes it (only what a test sets). */
+function record(agyid: string, fields: JsonObject = {}): string {
+  return JSON.stringify({
+    agyid,
+    created_at: "2026-11-29T00:00:00.000Z",
+    created_by: "s1",
+    model: "gemini-4-neon-high",
+    cwd: "/w",
+    dirs: [],
+    last_at: "2026-11-29T00:01:00.000Z",
+    ...fields,
+  });
+}
+
+describe("listAgyConversations", () => {
+  test("the session's conversations, newest first, with their process and pending requests", async () => {
+    const dir = tmpDir("ccmsg-agy-list-");
+    const files: Record<string, string> = {
+      "c1/conversation.json": record("c1", { effort: "low" }),
+      "c1/request-1.json": JSON.stringify({ seq: 1, written: "yes", result: { at: "t" } }),
+      "c2/conversation.json": record("c2", {
+        created_at: "2026-11-29T02:00:00.000Z",
+        process: { pid: 1, argv: [], run: "run-1", offset: 0 },
+      }),
+      "c2/request-1.json": JSON.stringify({ seq: 1, written: "yes", result: { at: "t" } }),
+      "c2/request-2.json": JSON.stringify({ seq: 2, written: "yes" }),
+      "c3/conversation.json": record("c3", { created_by: "another" }),
+      ".writing/x": "",
+    };
+    for (const [name, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+      fs.writeFileSync(path.join(dir, name), text);
+    }
+    expect(await listAgyConversations(dir, "s1")).toEqual([
+      {
+        agyid: "c2",
+        created_at: "2026-11-29T02:00:00.000Z",
+        last_at: "2026-11-29T00:01:00.000Z",
+        model: "gemini-4-neon-high",
+        process: "running",
+        pending: 1,
+      },
+      {
+        agyid: "c1",
+        created_at: "2026-11-29T00:00:00.000Z",
+        last_at: "2026-11-29T00:01:00.000Z",
+        model: "gemini-4-neon-high",
+        effort: "low",
+        process: "none",
+        pending: 0,
+      },
+    ]);
+  });
+
+  test("no agy directory is no conversations", async () => {
+    expect(await listAgyConversations(path.join(tmpDir("ccmsg-agy-none-"), "agy"), "s1")).toEqual(
+      [],
+    );
+  });
+});
+
+describe("agy_conversations on session_status", () => {
+  test("the snapshot lists the conversations the session started", async () => {
+    const ctx = await startTestDaemon();
+    const sid = "11111111-2222-4333-8444-555555555555";
+    const transcript = path.join(ctx.base, `${sid}.jsonl`);
+    fs.writeFileSync(transcript, "");
+    const convDir = path.join(ctx.stateDir, "agy", "c1");
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.writeFileSync(path.join(convDir, "conversation.json"), record("c1", { created_by: sid }));
+    try {
+      const session = await sessionConn(ctx, sid, { transcript_path: transcript });
+      const user = await userConn(ctx);
+      const status = await user.requestOk({ op: "session_status", sid });
+      expect(status.agy_conversations?.map((c) => c.agyid)).toEqual(["c1"]);
+      user.close();
+      session.close();
+    } finally {
+      await stopTestDaemon(ctx);
+    }
   });
 });

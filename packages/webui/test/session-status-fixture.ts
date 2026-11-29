@@ -51,6 +51,17 @@ export function fullSessionStatusSnapshot(): Required<SessionStatusSnapshot> {
       ],
       workflows: [],
     },
+    agy_conversations: [
+      {
+        agyid: "c1",
+        created_at: "2026-07-17T00:00:00.000Z",
+        last_at: "2026-07-17T00:01:00.000Z",
+        model: "gemini-4-neon-high",
+        effort: "high",
+        process: "running",
+        pending: 1,
+      },
+    ],
     touched_files: [
       { path: "/external/shared.md", origin: "read" },
       { path: "src/index.ts", origin: "edit" },

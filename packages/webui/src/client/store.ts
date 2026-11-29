@@ -1029,7 +1029,7 @@ export function foldRoomLog(id: string, events: readonly StorageEvent[]): RoomSt
  * stays pure, effects live in components/ws.ts). */
 function agentRefKey(agent: AgentRef | null | undefined): string {
   if (!agent) return "";
-  return `${agent.runId ?? ""}|${agent.agentId ?? ""}|${agent.teammate ?? ""}`;
+  return `${agent.runId ?? ""}|${agent.agentId ?? ""}|${agent.teammate ?? ""}|${agent.agyid ?? ""}`;
 }
 
 function applyLocatorChanged(state: AppState, locator: Locator): AppState {

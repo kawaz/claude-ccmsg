@@ -22,6 +22,7 @@ import { paneRatioFromPointer, parsePaneRatio } from "../utils.ts";
 import { AgentTreePanel } from "./AgentTreePanel.tsx";
 import { PaneSplitter } from "./PaneSplitter.tsx";
 import { PaneHideButton } from "./PaneTreeToggle.tsx";
+import { AgyTimeline } from "./timeline/AgyTimeline.tsx";
 import { Timeline } from "./timeline/Timeline.tsx";
 import { readLayoutStorage, writeLayoutStorage } from "../storage.ts";
 
@@ -95,6 +96,7 @@ export function TimelinePanes({
             sid={sid}
             tree={agentTree ?? NO_AGENT_TREE}
             workflows={sessionStatus?.workflows}
+            agyConversations={sessionStatus?.agy_conversations}
             currentAgent={agent}
           />
         </div>
@@ -104,17 +106,26 @@ export function TimelinePanes({
         <PaneSplitter class="session-splitter" ariaOrientation="vertical" onDrag={onSplitterDrag} />
       ) : null}
       <div class="session-pane session-pane-viewer" style={{ flex: "1 1 0" }}>
-        <Timeline
-          key={sid}
-          sid={sid}
-          timeline={timeline}
-          search={search}
-          sessionStatus={sessionStatus}
-          agent={agent}
-          active={active}
-          visible={visible}
-          agentListId={treeId}
-        />
+        {agent?.agyid !== undefined ? (
+          <AgyTimeline
+            key={agent.agyid}
+            sid={sid}
+            agyid={agent.agyid}
+            conversation={sessionStatus?.agy_conversations?.find((c) => c.agyid === agent.agyid)}
+          />
+        ) : (
+          <Timeline
+            key={sid}
+            sid={sid}
+            timeline={timeline}
+            search={search}
+            sessionStatus={sessionStatus}
+            agent={agent}
+            active={active}
+            visible={visible}
+            agentListId={treeId}
+          />
+        )}
       </div>
     </div>
   );

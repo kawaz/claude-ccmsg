@@ -15,6 +15,9 @@ export interface AgentRef {
   agentId?: string;
   runId?: string;
   teammate?: string;
+  /** An agy conversation the session started (DR-0066), by its agyid: its
+   * Timeline reads agy's own transcript, not a Claude Code one. */
+  agyid?: string;
 }
 
 export type SessionTab = "files" | "timeline" | "terminal" | "status";
@@ -191,6 +194,12 @@ export function parseUrl(pathname: string, search = ""): Locator {
         ? { view: "timeline", tab: "timeline", sid, position: "head", agent: { agentId } }
         : { view: "unknown", pathname };
     }
+    if (kind === "agy" && segments.length === 6) {
+      const agyid = decodeNonEmpty(segments[5] ?? "");
+      return agyid
+        ? { view: "timeline", tab: "timeline", sid, position: "head", agent: { agyid } }
+        : { view: "unknown", pathname };
+    }
     if (kind === "wf" && segments.length === 7) {
       const runId = decodeNonEmpty(segments[5] ?? "");
       const agentId = decodeNonEmpty(segments[6] ?? "");
@@ -314,6 +323,7 @@ export function statusHref(sid: string): string {
 export function agentTimelineHref(sid: string, ref: AgentRef): string {
   const base = `${sessionHref(sid)}/timeline/agent`;
   if (ref.teammate !== undefined) return `${base}/tm/${encodeURIComponent(ref.teammate)}`;
+  if (ref.agyid !== undefined) return `${base}/agy/${encodeURIComponent(ref.agyid)}`;
   if (ref.agentId !== undefined) {
     const agent = encodeURIComponent(ref.agentId);
     return ref.runId !== undefined

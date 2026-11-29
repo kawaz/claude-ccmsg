@@ -278,3 +278,58 @@ describe("agent tree の区画", () => {
     expect(toggles(root)).toEqual(["▽ active (1)"]);
   });
 });
+
+describe("agy の会話の行", () => {
+  test("新しい順に名前・model・経過時間を出し、押すとその会話の TL、今の会話は印", async () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    container = root;
+    const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+    await act(() =>
+      render(
+        h(AgentTreePanel, {
+          sid: "s1",
+          tree: { agents: [], workflows: [] },
+          agyConversations: [
+            {
+              agyid: "bbbbbbbb-0000-4000-8000-000000000002",
+              created_at: at(5),
+              last_at: at(1),
+              model: "gemini-4-neon-high",
+              process: "running",
+              pending: 1,
+            },
+            {
+              agyid: "aaaaaaaa-0000-4000-8000-000000000001",
+              created_at: at(60),
+              last_at: at(50),
+              model: "gemini-3.8-flash",
+              effort: "low",
+              process: "none",
+              pending: 0,
+            },
+          ],
+          currentAgent: { agyid: "aaaaaaaa-0000-4000-8000-000000000001" },
+        }),
+        root,
+      ),
+    );
+    const header = [...root.querySelectorAll(".agent-tree-group-header")].map((e) => e.textContent);
+    expect(header).toEqual(["agy (1 live / 2)"]);
+    const rows = [...root.querySelectorAll(".agent-tree-row")].slice(1);
+    expect(rows.map((r) => r.querySelector(".agent-tree-label")?.textContent)).toEqual([
+      "agyid:bbbbbbbb",
+      "agyid:aaaaaaaa",
+    ]);
+    expect(rows.map((r) => r.querySelector(".agent-tree-model")?.textContent)).toEqual([
+      "(gemini-4-neon-high)",
+      "(gemini-3.8-flash/low)",
+    ]);
+    expect(rows[1]?.querySelector("a")?.getAttribute("href")).toBe(
+      "/s/s1/timeline/agent/agy/aaaaaaaa-0000-4000-8000-000000000001",
+    );
+    expect(rows.map((r) => r.getAttribute("aria-current"))).toEqual([null, "true"]);
+    expect(rows[0]?.querySelector(".status-teammate-dot-active")).not.toBeNull();
+    expect(rows[1]?.querySelector(".status-teammate-dot-stopped")).not.toBeNull();
+  });
+});

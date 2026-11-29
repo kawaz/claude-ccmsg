@@ -18,6 +18,7 @@
 // 種別バッジ・description 併記は廃止。
 import type {
   AgentTreeGroups,
+  AgyConversationSummary,
   AgentTreeNode,
   AgentTreeWorkflowGroup,
   AgentTreeWorkflowPhase,
@@ -25,7 +26,8 @@ import type {
 } from "@ccmsg/protocol";
 import { createContext } from "preact";
 import { useContext, useState } from "preact/hooks";
-import { timelineHref, type AgentRef } from "../locator.ts";
+import { agyName } from "../agy-note.ts";
+import { agentTimelineHref, timelineHref, type AgentRef } from "../locator.ts";
 import { useSecondTick } from "../useSecondTick.ts";
 import { formatDuration } from "../utils.ts";
 import {
@@ -35,6 +37,8 @@ import {
   countRunErrors,
   countRunsErrors,
   agentListSection,
+  agyEngineLabel,
+  agySection,
   dotProps,
   groupByModel,
   isRunLive,
@@ -285,6 +289,61 @@ function AgentsGroup({ sid, nodes }: { sid: string; nodes: readonly AgentTreeNod
   );
 }
 
+/** そのセッションが始めた agy の会話 (DR-0066) の節。行は新しい順で、点の色は
+ * 区画 (`agySection`) の色。名前は TL の agy の吹き出しと同じ `agyName` で、押すと
+ * その会話の TL を開く。 */
+function AgyGroup({
+  sid,
+  conversations,
+}: {
+  sid: string;
+  conversations: readonly AgyConversationSummary[];
+}) {
+  const current = useContext(CurrentAgentContext);
+  if (conversations.length === 0) return null;
+  const liveCount = conversations.filter((c) => agySection(c) !== "completed").length;
+  return (
+    <section class="agent-tree-group">
+      <h3 class="agent-tree-group-header">
+        agy
+        <span class="agent-tree-group-count">
+          {" "}
+          ({liveCount} live / {conversations.length})
+        </span>
+      </h3>
+      <ul class="agent-tree-root">
+        {conversations.map((c) => {
+          const here = current?.agyid === c.agyid;
+          const section = agySection(c);
+          const lastAt = Date.parse(c.last_at);
+          return (
+            <li key={c.agyid} class="agent-tree-node">
+              <div
+                class={"agent-tree-row" + (here ? " agent-tree-row-current" : "")}
+                aria-current={here ? "true" : undefined}
+              >
+                <span class="agent-tree-caret agent-tree-caret-empty" aria-hidden="true" />
+                <span {...dotProps(section)} aria-hidden="true">
+                  ●
+                </span>
+                <a
+                  class="agent-tree-label"
+                  href={agentTimelineHref(sid, { agyid: c.agyid })}
+                  title={c.agyid}
+                >
+                  {agyName(c.agyid)}
+                </a>
+                <span class="agent-tree-model">{agyEngineLabel(c)}</span>
+                <LastActivity atMs={Number.isNaN(lastAt) ? undefined : lastAt} />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 /** member 行の state 表示と同じ優先順位 (drilldown 由来 → node.state) を
  * 祖先行の error 集計にも使うための resolver。 */
 function makeStateResolver(
@@ -507,10 +566,13 @@ export function AgentTreePanel({
   sid,
   tree,
   workflows,
+  agyConversations,
   currentAgent,
 }: {
   sid: string;
   tree: AgentTreeGroups;
+  /** そのセッションが始めた agy の会話 (session_status の `agy_conversations`)。 */
+  agyConversations?: readonly AgyConversationSummary[];
   /** issue 2026-07-21 (workflow TUI parity): Status タブの workflow drilldown と
    * 同じ SessionWorkflowStatus[] を渡すと、workflow member 行に model / tokens /
    * state 注記が付く (無ければ従来通り [dot label] だけ)。 */
@@ -551,6 +613,7 @@ export function AgentTreePanel({
           </ul>
           <AgentsGroup sid={sid} nodes={tree.agents} />
           <WorkflowsGroup sid={sid} runs={tree.workflows} drillLookup={drillLookup} />
+          <AgyGroup sid={sid} conversations={agyConversations ?? []} />
         </div>
       </NowContext.Provider>
     </CurrentAgentContext.Provider>
