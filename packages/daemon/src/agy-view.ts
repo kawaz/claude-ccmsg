@@ -135,16 +135,14 @@ export async function listAgyConversations(
 /** Where agy keeps its own conversations under the HOME it runs with. */
 const AGY_BRAIN_DIR = [".gemini", "antigravity-cli", "brain"] as const;
 
-/** The transcript agy itself keeps of conversation `agyid`, one step a line
- * (`.system_generated/logs/transcript_full.jsonl`, the whole text of every
- * step), read from the brain directory under `agyHome`, the HOME agy runs
- * with. Only a conversation the daemon has a record of under `agyDir` is
- * read. */
-export async function readAgyTranscript(
+/** The directory agy keeps conversation `agyid` in under `agyHome`, the HOME
+ * agy runs with: for a conversation the daemon has a record of under
+ * `agyDir` only. */
+async function brainDirOf(
   agyDir: string,
   agyHome: string | undefined,
   agyid: string,
-): Promise<AgyViewAnswer<string[]>> {
+): Promise<AgyViewAnswer<string>> {
   const dir = conversationDir(agyDir, agyid);
   if (dir === null) return { ok: false, code: "bad_request", msg: `agyid ${agyid}` };
   if ((await readText(path.join(dir, "conversation.json"))) === null) {
@@ -155,13 +153,63 @@ export async function readAgyTranscript(
   }
   const brain = conversationDir(path.join(agyHome, ...AGY_BRAIN_DIR), agyid);
   if (brain === null) return { ok: false, code: "bad_request", msg: `agyid ${agyid}` };
-  const file = path.join(brain, ".system_generated", "logs", "transcript_full.jsonl");
+  return { ok: true, value: brain };
+}
+
+/** The transcript agy itself keeps of conversation `agyid`, one step a line
+ * (`.system_generated/logs/transcript_full.jsonl`, the whole text of every
+ * step), read from the brain directory under `agyHome`, the HOME agy runs
+ * with. Only a conversation the daemon has a record of under `agyDir` is
+ * read. */
+export async function readAgyTranscript(
+  agyDir: string,
+  agyHome: string | undefined,
+  agyid: string,
+): Promise<AgyViewAnswer<string[]>> {
+  const brain = await brainDirOf(agyDir, agyHome, agyid);
+  if (!brain.ok) return brain;
+  const file = path.join(brain.value, ".system_generated", "logs", "transcript_full.jsonl");
   try {
     const text = await fs.promises.readFile(file, "utf8");
     return { ok: true, value: text.split("\n").filter((line) => line !== "") };
   } catch (error) {
     if (isNotFound(error)) {
       return { ok: false, code: "not_found", msg: `agyid ${agyid} の agy の transcript が無い` };
+    }
+    return { ok: false, code: "internal", msg: errorText(error) };
+  }
+}
+
+/** The whole output of the tool call agy cut short in step `step` of
+ * conversation `agyid` (`.system_generated/steps/<step>/output.txt`), for a
+ * conversation the daemon has a record of. A file whose real path leaves the
+ * conversation's `steps/` (a link agy's tools could make) is not read. */
+export async function readAgyStepOutput(
+  agyDir: string,
+  agyHome: string | undefined,
+  agyid: string,
+  step: number,
+): Promise<AgyViewAnswer<string>> {
+  const brain = await brainDirOf(agyDir, agyHome, agyid);
+  if (!brain.ok) return brain;
+  const steps = path.join(brain.value, ".system_generated", "steps");
+  const file = path.join(steps, String(step), "output.txt");
+  try {
+    const [realSteps, realFile] = await Promise.all([
+      fs.promises.realpath(steps),
+      fs.promises.realpath(file),
+    ]);
+    if (!realFile.startsWith(realSteps + path.sep)) {
+      return { ok: false, code: "bad_request", msg: `agyid ${agyid} の step ${String(step)}` };
+    }
+    return { ok: true, value: await fs.promises.readFile(realFile, "utf8") };
+  } catch (error) {
+    if (isNotFound(error)) {
+      return {
+        ok: false,
+        code: "not_found",
+        msg: `agyid ${agyid} の step ${String(step)} の出力が無い`,
+      };
     }
     return { ok: false, code: "internal", msg: errorText(error) };
   }

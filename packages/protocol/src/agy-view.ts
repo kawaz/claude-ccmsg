@@ -54,3 +54,22 @@ export const AgyTranscriptReadResponseSchema = v.object({
   lines: v.array(v.string()),
 });
 export type AgyTranscriptReadResponse = Output<typeof AgyTranscriptReadResponseSchema>;
+
+/** The whole output of a tool call agy cut short in its transcript (the
+ * step's content says "The tool's output was truncated … file://…/brain/
+ * <agyid>/.system_generated/steps/<n>/output.txt"), named by the step `n` the
+ * file is kept under. The daemon reads `steps/<n>/output.txt` of a
+ * conversation it has a record of, and nothing else under agy's brain. */
+export const AgyStepOutputReadRequestSchema = v.object({
+  op: v.literal("agy_step_output_read"),
+  agyid: AgyIdSchema,
+  step: v.pipe(v.number(), v.integer("step は整数"), v.minValue(0, "step は 0 から")),
+});
+export type AgyStepOutputReadRequest = Output<typeof AgyStepOutputReadRequestSchema>;
+
+/** The file's text as agy wrote it. */
+export const AgyStepOutputReadResponseSchema = v.object({
+  ok: v.literal(true),
+  text: v.string(),
+});
+export type AgyStepOutputReadResponse = Output<typeof AgyStepOutputReadResponseSchema>;

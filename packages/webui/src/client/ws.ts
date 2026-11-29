@@ -401,6 +401,9 @@ export interface WsHandle {
   /** Read the transcript agy itself keeps of a conversation the daemon has a
    * record of (user role only). */
   agyTranscriptRead(agyid: string): Promise<ReplyOf<"agy_transcript_read">>;
+  /** The whole output of a tool call agy cut short in conversation `agyid`'s
+   * transcript, by the step it is kept under (DR-0066 §12). */
+  agyStepOutputRead(agyid: string, step: number): Promise<ReplyOf<"agy_step_output_read">>;
   /** Write `sid`'s dump to a file on the daemon host and answer where it
    * landed (user role only). Slow for the same reason as sessionSearch:
    * dumping reads the whole transcript plus its agent transcripts. `params`
@@ -1459,6 +1462,7 @@ export function createWsClient(
     forkOrigin: (sid) => send({ op: "fork_origin", sid }),
     agyResponseRead: (agyid, seq) => send({ op: "agy_response_read", agyid, seq }),
     agyTranscriptRead: (agyid) => send({ op: "agy_transcript_read", agyid }),
+    agyStepOutputRead: (agyid, step) => send({ op: "agy_step_output_read", agyid, step }),
     sessionDumpFile: (params) => send({ op: "session_dump_file", ...params }),
     ping: () => send({ op: "ping" }),
     translate: (texts) => send({ op: "translate", texts }),

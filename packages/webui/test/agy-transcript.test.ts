@@ -6,7 +6,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, test } from "bun:test";
-import { agyTimelineLines } from "../src/client/agy-transcript.ts";
+import {
+  agyTimelineLines,
+  truncatedOutputStep,
+  truncatedOutputSteps,
+} from "../src/client/agy-transcript.ts";
 import {
   classifyBoundaryLine,
   groupTimelineLines,
@@ -18,13 +22,14 @@ const RAWS = fs
   .readFileSync(path.join(import.meta.dir, "fixtures", "agy-transcript-full.jsonl"), "utf8")
   .split("\n")
   .filter((line) => line !== "");
+const AGYID = "0f1e2d3c-4b5a-4968-8776-655443322110";
 
 function segmentsOf(lines: readonly ParsedLine[]): Segment[] {
   return lines.flatMap((line) => (line.kind === "turn" ? line.segments : []));
 }
 
 describe("agyTimelineLines", () => {
-  const { lines, offsets, steps } = agyTimelineLines(RAWS);
+  const { lines, offsets, steps } = agyTimelineLines(RAWS, AGYID);
 
   test("one key and one step per line, the keys unique", () => {
     expect(offsets).toHaveLength(lines.length);
@@ -113,15 +118,78 @@ describe("agyTimelineLines", () => {
   });
 
   test("a line that is not a step reads as unreadable", () => {
-    const read = agyTimelineLines(["not json"]);
+    const read = agyTimelineLines(["not json"], AGYID);
     expect(read.lines.map((l) => l.kind)).toEqual(["broken"]);
   });
 
   test("calls whose results never came keep no result", () => {
     const [call] = RAWS;
     const planner = RAWS[1] ?? "";
-    const read = agyTimelineLines([call ?? "", planner]);
+    const read = agyTimelineLines([call ?? "", planner], AGYID);
     const bash = segmentsOf(read.lines).find((s) => s.kind === "bash-use");
     expect(bash?.kind === "bash-use" ? bash.result : "missing").toBeNull();
+  });
+});
+
+/** A run_command whose output agy cut short (as agy writes it: the time lines,
+ * the note naming the file, then a preview), at step 2 of conversation
+ * `agyid`. */
+function truncatedRun(agyid: string): string[] {
+  const file = `file:///home/u/.gemini/antigravity-cli/brain/${agyid}/.system_generated/steps/2/output.txt`;
+  return [
+    JSON.stringify({
+      step_index: 1,
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      tool_calls: [{ name: "run_command", args: { CommandLine: "find .", toolSummary: "List" } }],
+    }),
+    JSON.stringify({
+      step_index: 2,
+      type: "GENERIC",
+      status: "DONE",
+      content:
+        "Created At: 2026-11-29T20:57:54+09:00\nCompleted At: 2026-11-29T20:57:56+09:00\n" +
+        `The tool's output was truncated due to being too long. You can find the full output in a file at ${file}.\n\n` +
+        "Here is a preview with the middle of the output truncated:\n./a\n...\n./z\n",
+    }),
+  ];
+}
+
+const WHOLE =
+  "Created At: 2026-11-29T20:57:54+09:00\nCompleted At: 2026-11-29T20:57:56+09:00\n" +
+  "Command exited with code 0.\n\nCommand output:\n./a\n./b\n./z\n";
+
+describe("a tool's output agy cut short", () => {
+  test("names the step whose file keeps it, for this conversation only", () => {
+    const raws = truncatedRun(AGYID);
+    expect(truncatedOutputSteps(raws, AGYID)).toEqual([2]);
+    expect(truncatedOutputSteps(raws, "another")).toEqual([]);
+    expect(truncatedOutputSteps(RAWS, AGYID)).toEqual([]);
+    expect(truncatedOutputStep("Command output:\nok", AGYID)).toBeNull();
+  });
+
+  test("the card shows the whole output once read, the preview till then", () => {
+    const raws = truncatedRun(AGYID);
+    const bashOf = (lines: readonly ParsedLine[]) => {
+      const bash = segmentsOf(lines).find((s) => s.kind === "bash-use");
+      return bash?.kind === "bash-use" ? bash.result?.text : undefined;
+    };
+    expect(bashOf(agyTimelineLines(raws, AGYID).lines)).toContain("Here is a preview");
+    const read = agyTimelineLines(raws, AGYID, new Map([[2, { kind: "text", text: WHOLE }]]));
+    expect(bashOf(read.lines)).toBe(
+      "Command exited with code 0.\n\nCommand output:\n./a\n./b\n./z\n",
+    );
+  });
+
+  test("an output that could not be read keeps the preview and says why", () => {
+    const read = agyTimelineLines(
+      truncatedRun(AGYID),
+      AGYID,
+      new Map([[2, { kind: "failed", reason: "出力が無い" }]]),
+    );
+    const bash = segmentsOf(read.lines).find((s) => s.kind === "bash-use");
+    const text = bash?.kind === "bash-use" ? (bash.result?.text ?? "") : "";
+    expect(text).toContain("Here is a preview");
+    expect(text).toContain("(全文を読めなかった: 出力が無い)");
   });
 });

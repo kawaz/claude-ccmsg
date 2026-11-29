@@ -60,6 +60,10 @@ export class FakeTranscriptWs {
   readonly agyTranscriptReads: string[] = [];
   /** agy_transcript_read の答えの行 (agyid ごと)。無ければ not_found。 */
   agyTranscripts = new Map<string, readonly string[]>();
+  /** agy_step_output_read の要求 (送られた順)。 */
+  readonly agyStepOutputReads: Array<{ agyid: string; step: number }> = [];
+  /** agy_step_output_read の答えの本文 (`<agyid>|<step>` ごと)。無ければ not_found。 */
+  agyStepOutputs = new Map<string, string>();
   /** fork_origin の答え (既定は fork ではない)。 */
   origin: ForkOrigin | null = null;
   /** notification_list を聞かれた sid (聞かれた順)。 */
@@ -131,6 +135,15 @@ export class FakeTranscriptWs {
           lines === undefined
             ? { ok: false, error: { code: "not_found", msg: `${agyid} の transcript が無い` } }
             : { ok: true, lines: [...lines] },
+        );
+      },
+      agyStepOutputRead: (agyid, step) => {
+        this.agyStepOutputReads.push({ agyid, step });
+        const text = this.agyStepOutputs.get(`${agyid}|${String(step)}`);
+        return Promise.resolve(
+          text === undefined
+            ? { ok: false, error: { code: "not_found", msg: `step ${String(step)} の出力が無い` } }
+            : { ok: true, text },
         );
       },
       agyResponseRead: (agyid, seq) => {

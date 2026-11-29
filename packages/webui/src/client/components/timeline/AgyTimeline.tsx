@@ -2,12 +2,13 @@
 // asked, and what agy did and answered, read from the transcript agy itself
 // keeps (agy-transcript.ts) and drawn with the Timeline's own parts: the
 // asker's and the agent's bubbles, and between them the fold group of
-// thinking and tool cards. Read once when it opens.
+// thinking and tool cards. Read once when it opens. A tool's output agy cut
+// short in its transcript is read whole from the daemon and shown in its card.
 import type { AgyConversationSummary } from "@ccmsg/protocol";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { useApp } from "../../context.ts";
 import { agyName } from "../../agy-note.ts";
-import { agyTimelineLines } from "../../agy-transcript.ts";
+import { agyTimelineLines, type StepOutput, truncatedOutputSteps } from "../../agy-transcript.ts";
 import { timelineHref } from "../../locator.ts";
 import {
   classifyBoundaryLine,
@@ -63,16 +64,37 @@ export function AgyTimeline({
 }) {
   const { ws } = useApp();
   const [read, setRead] = useState<TranscriptRead>({ kind: "loading" });
+  // The whole outputs of the tool calls agy cut short, by the step they are
+  // kept under: asked once the lines that name them are in.
+  const [outputs, setOutputs] = useState<ReadonlyMap<number, StepOutput>>(new Map());
   useEffect(() => {
     let live = true;
+    const settle = (step: number, output: StepOutput) => {
+      if (live) setOutputs((before) => new Map(before).set(step, output));
+    };
+    const readOutputs = (raws: readonly string[]) => {
+      for (const step of truncatedOutputSteps(raws, agyid)) {
+        ws.agyStepOutputRead(agyid, step).then(
+          (reply) =>
+            settle(
+              step,
+              reply.ok
+                ? { kind: "text", text: reply.text }
+                : { kind: "failed", reason: reply.error.msg },
+            ),
+          (error: unknown) => settle(step, { kind: "failed", reason: String(error) }),
+        );
+      }
+    };
     ws.agyTranscriptRead(agyid).then(
       (reply) => {
         if (!live) return;
-        setRead(
-          reply.ok
-            ? { kind: "lines", raws: reply.lines }
-            : { kind: "failed", reason: reply.error.msg },
-        );
+        if (!reply.ok) {
+          setRead({ kind: "failed", reason: reply.error.msg });
+          return;
+        }
+        setRead({ kind: "lines", raws: reply.lines });
+        readOutputs(reply.lines);
       },
       (error: unknown) => {
         if (live) setRead({ kind: "failed", reason: String(error) });
@@ -85,9 +107,9 @@ export function AgyTimeline({
   const raws = read.kind === "lines" ? read.raws : null;
   const model = useMemo(() => {
     if (raws === null) return null;
-    const { lines, offsets, steps } = agyTimelineLines(raws);
+    const { lines, offsets, steps } = agyTimelineLines(raws, agyid, outputs);
     return { groups: groupTimelineLines(lines, offsets), raw: rawLookup(raws, offsets, steps) };
-  }, [raws]);
+  }, [raws, agyid, outputs]);
   const translationAvailability = useTranslationAvailability();
   const now = useNow();
   return (

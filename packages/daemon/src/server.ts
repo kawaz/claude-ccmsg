@@ -89,7 +89,12 @@ import { launchOutcomeNotice, launchSession, type SessionLaunchOutcome } from ".
 import { pruneLaunchOutputs } from "./launch-output.ts";
 import { SESSION_ENV_CLEAN, SESSION_ENV_KEEP, withoutEnvPatterns } from "./env-patterns.ts";
 import { createForkOriginCache } from "./fork-origin.ts";
-import { listAgyConversations, readAgyResponse, readAgyTranscript } from "./agy-view.ts";
+import {
+  listAgyConversations,
+  readAgyResponse,
+  readAgyStepOutput,
+  readAgyTranscript,
+} from "./agy-view.ts";
 import { productionKillDeps, sessionKill } from "./session-kill.ts";
 import {
   productionSessionRenameDeps,
@@ -2794,6 +2799,7 @@ const IDENTITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
   "session_dump_file",
   "agy_response_read",
   "agy_transcript_read",
+  "agy_step_output_read",
   "agents",
   "transcript_subscribe",
   "transcript_unsubscribe",
@@ -4482,6 +4488,22 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       const read = await readAgyTranscript(agyDirOf(daemon), agyHomeOf(daemon), req.agyid);
       if (!read.ok) sendErr(conn, read.code, read.msg);
       else send(conn, { ok: true, lines: read.value });
+      return;
+    }
+
+    case "agy_step_output_read": {
+      if (conn.identity?.role !== "user") {
+        sendErr(conn, ErrorCode.bad_request, "op 'agy_step_output_read' requires user role");
+        return;
+      }
+      const read = await readAgyStepOutput(
+        agyDirOf(daemon),
+        agyHomeOf(daemon),
+        req.agyid,
+        req.step,
+      );
+      if (!read.ok) sendErr(conn, read.code, read.msg);
+      else send(conn, { ok: true, text: read.value });
       return;
     }
 

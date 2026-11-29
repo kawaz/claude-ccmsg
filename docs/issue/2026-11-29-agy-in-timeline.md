@@ -25,13 +25,13 @@ origin: "kawaz 2026-11-29: 「agy ツールについて今は tl に何も出な
 2. エージェントの一覧に、そのセッションが始めた agy の会話を載せ、選ぶとその会話の TL を開ける
 3. agy の会話の TL: agy 自身の `transcript_full.jsonl` を正本として、今の TL の部品 (本文・thinking・道具の呼び出しと結果) に写して描く。走っている途中でまだ transcript に載っていない分は daemon の `stdout.jsonl` から出す。道具ごとの対応 (`run_command` を Bash のカードに等) は部分的に、少しずつ増やす
 
-## 済んだこと (v0.440.0)
+## 済んだこと
 
-- 段階 1・2 と、段階 3 の最初の版 (transcript を開いた時に 1 度読む。`run_command` / `read_file` / `write_file` / `edit_file` を Bash / Read / Write / Edit のカードに、ほかは汎用のカード)
+- v0.440.0: 段階 1・2 と、段階 3 の最初の版 (transcript を開いた時に 1 度読む。`run_command` / `read_file` / `write_file` / `edit_file` を Bash / Read / Write / Edit のカードに、ほかは汎用のカード)
+- 切り詰められた道具の出力: transcript が `steps/<n>/output.txt` に逃がした出力を、daemon の op `agy_step_output_read` で読んで道具のカードに全文で出す (読めるまでは agy の preview、読めなければ preview と理由)
 
 ## 残り
 
-- 切り詰められた道具の出力を `brain/<agyid>/.system_generated/steps/<n>/output.txt` から読む
 - 走っている会話の追従 (transcript の伸びに合わせて読み直す、または `stdout.jsonl` で途中の分を出す)
 - 道具の対応を増やす (`invoke_subagent` / `send_message` を agent のカードに等)
 - WebKit の e2e を流す (画面が消えていて流れていない)

@@ -401,6 +401,7 @@ webui での見え方 (kawaz 2026-11-29、issue [2026-11-29-agy-in-timeline](../
 - 本体の TL は、run の依頼と足された応答を SendMessage と同じ agent の吹き出しで描き、本文 `.` だけの起こす文は描かない (K17)。file に逃がした応答の全文は、daemon の op `agy_response_read { agyid, seq }` で `<stateDir>/agy/<agyid>/response-<seq>.txt` だけを読む
 - エージェントの一覧は、session_status の `agy_conversations` (daemon の会話の記録のうち `created_by` がそのセッションのもの) を載せる
 - agy の会話の TL は、agy 自身が会話ごとに残す transcript (`<agy の HOME>/.gemini/antigravity-cli/brain/<agyid>/.system_generated/logs/transcript_full.jsonl`、1 行が 1 step) を、daemon の op `agy_transcript_read { agyid }` で読んで描く。daemon が読むのは、自分の会話の記録がある agyid の、そのファイルだけ。agy の HOME は §2 の agy に継がせる環境の `HOME`
+- agy が transcript で切り詰めた道具の出力 (step の content が「The tool's output was truncated … file://…/brain/<agyid>/.system_generated/steps/<n>/output.txt」) は、webui がその会話の agyid の時だけ `n` を取り、daemon の op `agy_step_output_read { agyid, step }` で全文を読んで道具のカードに出す。daemon が読むのは、記録がある agyid の `brain/<agyid>/.system_generated/steps/<step>/output.txt` だけで、実体のパスが同じ会話の `steps/` の外を指すもの (リンク) は読まない
 - どの op も user role だけが使える
 
 ### 13. skill と案内

@@ -24,10 +24,14 @@ const RAWS = fs
   .split("\n")
   .filter((line) => line !== "");
 
-async function open(transcripts: ReadonlyMap<string, readonly string[]>) {
+async function open(
+  transcripts: ReadonlyMap<string, readonly string[]>,
+  outputs: ReadonlyMap<string, string> = new Map(),
+) {
   const store = timelineStore();
   const ws = new FakeTranscriptWs(store);
   ws.agyTranscripts = new Map(transcripts);
+  ws.agyStepOutputs = new Map(outputs);
   const root = await mounted.mount(
     store,
     ws.handle,
@@ -77,6 +81,43 @@ describe("AgyTimeline", () => {
     expect(labels.some((l) => l?.includes("Edit /work/repo/package.json"))).toBe(true);
     expect(labels.some((l) => l?.includes("tool_use: manage_task"))).toBe(true);
     expect(labels.some((l) => l?.includes("SYSTEM_MESSAGE"))).toBe(true);
+  });
+
+  test("a tool's output agy cut short is read whole and shown in its card", async () => {
+    const file = `file:///home/u/.gemini/antigravity-cli/brain/${AGYID}/.system_generated/steps/2/output.txt`;
+    const raws = [
+      JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "一覧を出して" }),
+      JSON.stringify({
+        step_index: 1,
+        type: "PLANNER_RESPONSE",
+        tool_calls: [{ name: "run_command", args: { CommandLine: "find .", toolSummary: "List" } }],
+      }),
+      JSON.stringify({
+        step_index: 2,
+        type: "GENERIC",
+        content: `Created At: x\nThe tool's output was truncated due to being too long. You can find the full output in a file at ${file}.\n\nHere is a preview:\n./a\n`,
+      }),
+      JSON.stringify({ step_index: 3, type: "PLANNER_RESPONSE", content: "出した" }),
+    ];
+    const { root, ws } = await open(
+      new Map([[AGYID, raws]]),
+      new Map([[`${AGYID}|2`, "Created At: x\nCommand output:\n./a\n./middle-of-the-list\n./z\n"]]),
+    );
+    expect(ws.agyStepOutputReads).toEqual([{ agyid: AGYID, step: 2 }]);
+    for (const details of root.querySelectorAll("details")) {
+      await act(() => {
+        details.open = true;
+        details.dispatchEvent(new Event("toggle"));
+      });
+    }
+    for (const details of root.querySelectorAll("details")) {
+      await act(() => {
+        details.open = true;
+        details.dispatchEvent(new Event("toggle"));
+      });
+    }
+    expect(root.textContent).toContain("./middle-of-the-list");
+    expect(root.textContent).not.toContain("Here is a preview");
   });
 
   test("a transcript that cannot be read says why", async () => {

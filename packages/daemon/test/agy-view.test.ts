@@ -211,3 +211,83 @@ describe("agy_transcript_read", () => {
     expect(session.error.code).toBe(ErrorCode.bad_request);
   });
 });
+
+describe("agy_step_output_read", () => {
+  const steps = (agyid: string, step: string) =>
+    `../home/.gemini/antigravity-cli/brain/${agyid}/.system_generated/steps/${step}/output.txt`;
+
+  test("answers the whole output agy kept for a step of a conversation the daemon keeps", async () => {
+    const daemon = daemonWith({
+      "agy/c1/conversation.json": record("c1"),
+      [steps("c1", "2")]: "Created At: x\nCommand output:\n全部\n",
+    });
+    const reply = await requestOk(daemon, USER, {
+      op: "agy_step_output_read",
+      request_id: "r1",
+      agyid: "c1",
+      step: 2,
+    });
+    expect(reply).toEqual({ ok: true, text: "Created At: x\nCommand output:\n全部\n" });
+  });
+
+  test("a conversation the daemon has no record of is not read", async () => {
+    const daemon = daemonWith({ [steps("c9", "2")]: "x" });
+    const reply = await requestError(daemon, USER, {
+      op: "agy_step_output_read",
+      request_id: "r1",
+      agyid: "c9",
+      step: 2,
+    });
+    expect(reply.error.code).toBe(ErrorCode.not_found);
+  });
+
+  test("a step agy kept no output for is not_found", async () => {
+    const daemon = daemonWith({
+      "agy/c1/conversation.json": record("c1"),
+      [steps("c1", "2")]: "x",
+    });
+    const reply = await requestError(daemon, USER, {
+      op: "agy_step_output_read",
+      request_id: "r1",
+      agyid: "c1",
+      step: 3,
+    });
+    expect(reply.error.code).toBe(ErrorCode.not_found);
+  });
+
+  test("an output that links out of the conversation's steps is not read", async () => {
+    const daemon = daemonWith({
+      "agy/c1/conversation.json": record("c1"),
+      [steps("c1", "2")]: "x",
+      "../outside.txt": "steps の外",
+    });
+    const file = path.join(daemon.paths.stateDir, steps("c1", "4"));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.symlinkSync(path.join(daemon.paths.stateDir, "../outside.txt"), file);
+    const reply = await requestError(daemon, USER, {
+      op: "agy_step_output_read",
+      request_id: "r1",
+      agyid: "c1",
+      step: 4,
+    });
+    expect(reply.error.code).toBe(ErrorCode.bad_request);
+  });
+
+  test("an agyid of .. and a session are refused", async () => {
+    const daemon = daemonWith({ "agy/c1/conversation.json": record("c1") });
+    const dots = await requestError(daemon, USER, {
+      op: "agy_step_output_read",
+      request_id: "r1",
+      agyid: "..",
+      step: 2,
+    });
+    expect(dots.error.code).toBe(ErrorCode.bad_request);
+    const session = await requestError(daemon, SESSION, {
+      op: "agy_step_output_read",
+      request_id: "r2",
+      agyid: "c1",
+      step: 2,
+    });
+    expect(session.error.code).toBe(ErrorCode.bad_request);
+  });
+});

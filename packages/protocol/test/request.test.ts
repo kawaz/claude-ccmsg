@@ -390,6 +390,15 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
     ok: { op: "agy_transcript_read", agyid: "c1" },
     bad: [{ op: "agy_transcript_read" }, { op: "agy_transcript_read", agyid: "a/b" }],
   },
+  agy_step_output_read: {
+    ok: { op: "agy_step_output_read", agyid: "c1", step: 2 },
+    bad: [
+      { op: "agy_step_output_read", agyid: "c1" },
+      { op: "agy_step_output_read", agyid: "c1", step: -1 },
+      { op: "agy_step_output_read", agyid: "c1", step: 1.5 },
+      { op: "agy_step_output_read", agyid: "a/b", step: 2 },
+    ],
+  },
   agy_response_read: {
     ok: { op: "agy_response_read", agyid: "c1", seq: 1 },
     bad: [

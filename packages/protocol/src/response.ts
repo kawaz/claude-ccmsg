@@ -12,7 +12,11 @@ import {
   AgyRunResponseSchema,
   AgyStatusResponseSchema,
 } from "./agy.ts";
-import { AgyResponseReadResponseSchema, AgyTranscriptReadResponseSchema } from "./agy-view.ts";
+import {
+  AgyResponseReadResponseSchema,
+  AgyStepOutputReadResponseSchema,
+  AgyTranscriptReadResponseSchema,
+} from "./agy-view.ts";
 import type { Output } from "./parse.ts";
 import type { RequestOp } from "./request.ts";
 import type { ErrorResponse } from "./response-error.ts";
@@ -168,6 +172,7 @@ export const RESPONSE_SCHEMAS = {
   agy_models: AgyModelsResponseSchema,
   agy_response_read: AgyResponseReadResponseSchema,
   agy_transcript_read: AgyTranscriptReadResponseSchema,
+  agy_step_output_read: AgyStepOutputReadResponseSchema,
   session_kill: SessionKillResponseSchema,
   session_restart: SessionRestartResponseSchema,
   session_rename: SessionRenameResponseSchema,

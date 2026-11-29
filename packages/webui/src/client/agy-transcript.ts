@@ -13,7 +13,11 @@
 //   answered in order by the GENERIC steps that follow it, up to the next
 //   PLANNER_RESPONSE (every conversation but one, whose turn was cut off
 //   between). `content` starts with the call's `Created At:` / `Completed At:`
-//   lines, `status` is `ERROR` for a call that failed, with `error`
+//   lines, `status` is `ERROR` for a call that failed, with `error`. A long
+//   result is cut short: its content says the whole output is in
+//   `file://…/brain/<agyid>/.system_generated/steps/<n>/output.txt` (`n` the
+//   GENERIC step's own index, 13 of 13 such steps) and goes on with a preview.
+//   The file holds the content as it would have been, time lines first
 // - SYSTEM_MESSAGE, CHECKPOINT, ERROR_MESSAGE: what agy's harness added
 import * as v from "valibot";
 import {
@@ -74,11 +78,52 @@ function resultText(content: string): string {
   return lines.slice(start).join("\n");
 }
 
-function callResult(step: Step): CallResult {
-  return {
-    text: resultText(step.content ?? step.error ?? ""),
-    isError: step.status === "ERROR",
-  };
+/** The whole output of a tool call agy cut short, as read from the daemon
+ * (`agy_step_output_read`): the file's text, or why it could not be read. */
+export type StepOutput = { kind: "text"; text: string } | { kind: "failed"; reason: string };
+
+const TRUNCATED_OUTPUT =
+  /The tool's output was truncated due to being too long\. You can find the full output in a file at file:\/\/\S*?\/brain\/([^/\s]+)\/\.system_generated\/steps\/(\d+)\/output\.txt\./;
+
+/** The step whose `steps/<n>/output.txt` holds the whole output a GENERIC
+ * step's `content` was cut short of, or null when it was not cut short or
+ * names a file of another conversation than `agyid`. */
+export function truncatedOutputStep(content: string, agyid: string): number | null {
+  const match = TRUNCATED_OUTPUT.exec(content);
+  if (match === null || match[1] !== agyid) return null;
+  return Number(match[2]);
+}
+
+/** The steps of transcript `raws` of conversation `agyid` whose whole output
+ * is kept in a file (truncatedOutputStep), in the transcript's order. */
+export function truncatedOutputSteps(raws: readonly string[], agyid: string): number[] {
+  const found: number[] = [];
+  for (const raw of raws) {
+    const read = parseWith(StepTextSchema, raw);
+    if (!read.ok || read.value.type !== "GENERIC") continue;
+    const step = truncatedOutputStep(read.value.content ?? "", agyid);
+    if (step !== null) found.push(step);
+  }
+  return found;
+}
+
+function callResult(
+  step: Step,
+  agyid: string,
+  outputs: ReadonlyMap<number, StepOutput>,
+): CallResult {
+  const isError = step.status === "ERROR";
+  const content = step.content ?? step.error ?? "";
+  const kept = truncatedOutputStep(content, agyid);
+  const output = kept === null ? undefined : outputs.get(kept);
+  if (output?.kind === "text") return { text: resultText(output.text), isError };
+  if (output?.kind === "failed") {
+    return {
+      text: `${resultText(content)}\n\n(全文を読めなかった: ${output.reason})`,
+      isError,
+    };
+  }
+  return { text: resultText(content), isError };
 }
 
 const RunCommandArgsSchema = v.looseObject({
@@ -214,13 +259,19 @@ function stepMeta(step: Step, raw: string): ParsedLine {
 }
 
 /**
- * The lines of agy's transcript `raws` as the Timeline draws them: what agy
- * was asked as the asker's bubble, its thinking, its words to the asker as
- * the agent's bubble, each tool call with its result as a card, and what
- * agy's harness added as a fold. A line that does not read as a step is
- * shown as unreadable.
+ * The lines of agy's transcript `raws` of conversation `agyid` as the
+ * Timeline draws them: what agy was asked as the asker's bubble, its
+ * thinking, its words to the asker as the agent's bubble, each tool call with
+ * its result as a card, and what agy's harness added as a fold. A result agy
+ * cut short is its whole output from `outputs` (by the step it is kept
+ * under) once read, and agy's preview till then. A line that does not read as
+ * a step is shown as unreadable.
  */
-export function agyTimelineLines(raws: readonly string[]): AgyTimelineLines {
+export function agyTimelineLines(
+  raws: readonly string[],
+  agyid: string,
+  outputs: ReadonlyMap<number, StepOutput> = new Map(),
+): AgyTimelineLines {
   const steps = raws.map((raw) => parseWith(StepTextSchema, raw));
   // Each call's result: the GENERIC steps after a PLANNER_RESPONSE answer its
   // calls in order.
@@ -235,7 +286,7 @@ export function agyTimelineLines(raws: readonly string[]): AgyTimelineLines {
     } else if (step.type === "GENERIC") {
       const id = waiting.shift();
       if (id === undefined) return;
-      results.set(id, callResult(step));
+      results.set(id, callResult(step, agyid, outputs));
       answered.add(i);
     } else {
       waiting = [];
