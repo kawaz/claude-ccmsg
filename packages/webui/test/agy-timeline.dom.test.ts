@@ -1,7 +1,8 @@
-// An agy conversation's Timeline (AgyTimeline): it reads agy's own transcript
-// of the conversation from the daemon once it opens, and draws the request and
-// the answer as bubbles with the tool cards folded between; a transcript that
-// cannot be read says why.
+// An agy conversation's Timeline (AgyTimeline): it follows agy's own
+// transcript of the conversation from the daemon while it is open, and draws
+// the request and the answer as bubbles with the tool cards folded between;
+// the lines the transcript grows by are drawn after; a transcript that cannot
+// be read says why.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -9,7 +10,7 @@ import { h } from "preact";
 import { act } from "preact/test-utils";
 import { AgyTimeline } from "../src/client/components/timeline/AgyTimeline.tsx";
 import { withDom } from "./dom.ts";
-import { FakeTranscriptWs, Mounted, SID, timelineStore } from "./timeline-harness.ts";
+import { endOf, FakeTranscriptWs, Mounted, SID, timelineStore } from "./timeline-harness.ts";
 
 withDom();
 
@@ -48,16 +49,26 @@ async function open(
       },
     }),
   );
-  await act(async () => {
-    await Promise.resolve();
-  });
-  return { root, ws };
+  await ws.answerAgySubscribe();
+  return { root, ws, store };
+}
+
+/** Each `details` of the Timeline opened, the ones inside opened ones too. */
+async function openAll(root: HTMLElement): Promise<void> {
+  for (let round = 0; round < 2; round++) {
+    for (const details of root.querySelectorAll("details")) {
+      await act(() => {
+        details.open = true;
+        details.dispatchEvent(new Event("toggle"));
+      });
+    }
+  }
 }
 
 describe("AgyTimeline", () => {
   test("reads the conversation's transcript and draws the request, the cards and the answer", async () => {
     const { root, ws } = await open(new Map([[AGYID, RAWS]]));
-    expect(ws.agyTranscriptReads).toEqual([AGYID]);
+    expect(ws.agySubscribes.map((p) => p.agyid)).toEqual([AGYID]);
     expect(root.querySelector(".tl-agent-header-label")?.textContent).toBe(
       "agy: agyid:0f1e2d3c (gemini-4-neon-high)",
     );
@@ -104,20 +115,73 @@ describe("AgyTimeline", () => {
       new Map([[`${AGYID}|2`, "Created At: x\nCommand output:\n./a\n./middle-of-the-list\n./z\n"]]),
     );
     expect(ws.agyStepOutputReads).toEqual([{ agyid: AGYID, step: 2 }]);
-    for (const details of root.querySelectorAll("details")) {
-      await act(() => {
-        details.open = true;
-        details.dispatchEvent(new Event("toggle"));
-      });
-    }
-    for (const details of root.querySelectorAll("details")) {
-      await act(() => {
-        details.open = true;
-        details.dispatchEvent(new Event("toggle"));
-      });
-    }
+    await openAll(root);
     expect(root.textContent).toContain("./middle-of-the-list");
     expect(root.textContent).not.toContain("Here is a preview");
+  });
+
+  test("the lines the transcript grows by are drawn after, and a tool's result fills its card", async () => {
+    const first = [
+      JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "一覧を出して" }),
+      JSON.stringify({
+        step_index: 1,
+        type: "PLANNER_RESPONSE",
+        tool_calls: [{ name: "run_command", args: { CommandLine: "ls", toolSummary: "List" } }],
+      }),
+    ];
+    const grown = [
+      JSON.stringify({ step_index: 2, type: "GENERIC", content: "Command output:\nfiles-listed" }),
+      JSON.stringify({ step_index: 3, type: "PLANNER_RESPONSE", content: "出し終えた" }),
+    ];
+    const { root, store } = await open(new Map([[AGYID, first]]));
+    expect(root.querySelector(".tl-bubble-assistant")).toBeNull();
+    await act(() => {
+      store.dispatch({
+        type: "agy-transcript/tail",
+        agyid: AGYID,
+        lines: grown,
+        start: endOf(first, 0),
+        end: endOf(grown, endOf(first, 0)),
+      });
+    });
+    expect(root.querySelector(".tl-bubble-assistant")?.textContent).toContain("出し終えた");
+    await openAll(root);
+    expect(root.textContent).toContain("files-listed");
+  });
+
+  test("lines that do not start where the drawn ones end are not drawn", async () => {
+    const first = [JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "一覧を出して" })];
+    const { root, store } = await open(new Map([[AGYID, first]]));
+    await act(() => {
+      store.dispatch({
+        type: "agy-transcript/tail",
+        agyid: AGYID,
+        lines: [JSON.stringify({ step_index: 5, type: "PLANNER_RESPONSE", content: "飛んだ" })],
+        start: endOf(first, 0) + 10,
+        end: endOf(first, 0) + 60,
+      });
+    });
+    expect(root.textContent).not.toContain("飛んだ");
+  });
+
+  test("closing it stops following and lets its lines go", async () => {
+    const { ws, store } = await open(new Map([[AGYID, RAWS]]));
+    expect(store.getState().agyTranscripts.has(AGYID)).toBe(true);
+    await mounted.unmount();
+    expect(ws.agyUnsubscribes).toEqual([AGYID]);
+    expect(store.getState().agyTranscripts.has(AGYID)).toBe(false);
+  });
+
+  test("a new connection follows it again", async () => {
+    const { ws, store } = await open(new Map([[AGYID, RAWS]]));
+    await act(() => {
+      store.dispatch({ type: "conn/status", status: "disconnected" });
+    });
+    expect(ws.agyUnsubscribes).toEqual([AGYID]);
+    await act(() => {
+      store.dispatch({ type: "conn/status", status: "connected" });
+    });
+    expect(ws.agySubscribes.map((p) => p.agyid)).toEqual([AGYID, AGYID]);
   });
 
   test("a transcript that cannot be read says why", async () => {

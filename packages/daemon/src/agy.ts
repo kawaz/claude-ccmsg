@@ -240,6 +240,9 @@ export interface AgyDeps {
   /** Append `text` under `mark` into the conversation `to`, then wake it
    * (§7). */
   deliver(to: AgyTo, mark: string, text: string): Promise<AgyDelivery>;
+  /** agy wrote a line of conversation `agyid`'s output: what follows the
+   * conversation's transcript reads it on (agy-transcript-follow.ts). */
+  wrote(agyid: string): void;
   processes: AgyProcessView;
   /** agy's models: what a new run's series and effort go to agy as (K2). */
   models: AgyModels;
@@ -1047,6 +1050,7 @@ export class AgyConversations {
    * request's, delivered before the read point moves past it (§7: a daemon
    * that falls between delivers it again rather than lose it). */
   private async onLine(c: Conversation, line: string, endOffset: number): Promise<void> {
+    this.deps.wrote(c.record.agyid);
     const read = parseWith(ResultLineTextSchema, line);
     if (read.ok) await this.onResult(c, read.value.result, endOffset);
     else this.advance(c, endOffset);

@@ -429,10 +429,11 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
   agy_models: [{ ok: true, models: ["carbon", "pro-orchestrator"], efforts: ["low", "medium"] }],
   agy_response_read: [{ ok: true, text: "全文" }],
   agy_step_output_read: [{ ok: true, text: "道具の出力の全文" }],
-  agy_transcript_read: [
-    { ok: true, lines: [] },
-    { ok: true, lines: ["{}"] },
+  agy_transcript_subscribe: [
+    { ok: true, agyid: "c1", lines: [], end: 0 },
+    { ok: true, agyid: "c1", lines: ["{}"], end: 3 },
   ],
+  agy_transcript_unsubscribe: [{ ok: true, agyid: "c1" }],
   session_kill: [{ ok: true, terminated: false }],
   session_restart: [
     { ok: true, restarted: true, session_id: SID, exit_code: 0, stdout: "o", stderr: "" },

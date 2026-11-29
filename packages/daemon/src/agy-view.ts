@@ -158,26 +158,20 @@ async function brainDirOf(
 
 /** The transcript agy itself keeps of conversation `agyid`, one step a line
  * (`.system_generated/logs/transcript_full.jsonl`, the whole text of every
- * step), read from the brain directory under `agyHome`, the HOME agy runs
- * with. Only a conversation the daemon has a record of under `agyDir` is
- * read. */
-export async function readAgyTranscript(
+ * step), in the brain directory under `agyHome`, the HOME agy runs with: for
+ * a conversation the daemon has a record of under `agyDir` only. Followed by
+ * agy-transcript-follow.ts. */
+export async function agyTranscriptFile(
   agyDir: string,
   agyHome: string | undefined,
   agyid: string,
-): Promise<AgyViewAnswer<string[]>> {
+): Promise<AgyViewAnswer<string>> {
   const brain = await brainDirOf(agyDir, agyHome, agyid);
   if (!brain.ok) return brain;
-  const file = path.join(brain.value, ".system_generated", "logs", "transcript_full.jsonl");
-  try {
-    const text = await fs.promises.readFile(file, "utf8");
-    return { ok: true, value: text.split("\n").filter((line) => line !== "") };
-  } catch (error) {
-    if (isNotFound(error)) {
-      return { ok: false, code: "not_found", msg: `agyid ${agyid} の agy の transcript が無い` };
-    }
-    return { ok: false, code: "internal", msg: errorText(error) };
-  }
+  return {
+    ok: true,
+    value: path.join(brain.value, ".system_generated", "logs", "transcript_full.jsonl"),
+  };
 }
 
 /** The whole output of the tool call agy cut short in step `step` of

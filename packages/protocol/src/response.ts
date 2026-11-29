@@ -15,7 +15,8 @@ import {
 import {
   AgyResponseReadResponseSchema,
   AgyStepOutputReadResponseSchema,
-  AgyTranscriptReadResponseSchema,
+  AgyTranscriptSubscribeResponseSchema,
+  AgyTranscriptUnsubscribeResponseSchema,
 } from "./agy-view.ts";
 import type { Output } from "./parse.ts";
 import type { RequestOp } from "./request.ts";
@@ -171,7 +172,8 @@ export const RESPONSE_SCHEMAS = {
   agy_abort: AgyAbortResponseSchema,
   agy_models: AgyModelsResponseSchema,
   agy_response_read: AgyResponseReadResponseSchema,
-  agy_transcript_read: AgyTranscriptReadResponseSchema,
+  agy_transcript_subscribe: AgyTranscriptSubscribeResponseSchema,
+  agy_transcript_unsubscribe: AgyTranscriptUnsubscribeResponseSchema,
   agy_step_output_read: AgyStepOutputReadResponseSchema,
   session_kill: SessionKillResponseSchema,
   session_restart: SessionRestartResponseSchema,

@@ -172,6 +172,7 @@ function conversations(
     now: () => Date.now(),
     log: { info: () => {}, error: () => {} },
     deliver: deliveries.deliver,
+    wrote: () => {},
     processes: placeholderProcessView(),
     models: models({ config, ...(env !== undefined ? { env } : {}) }),
     ...rest,
@@ -223,6 +224,15 @@ describe("run (§6)", () => {
       status: "SUCCESS",
       response: "echo:hello",
     });
+  });
+
+  test("each line of agy's output is told to what follows the conversation's transcript", async () => {
+    const wrote: string[] = [];
+    const c = conversations({ wrote: (agyid) => wrote.push(agyid) });
+    const taken = await newRun(c);
+    await deliveries.until(1);
+    // The turn's step_update and its result (the start reads init itself).
+    expect(wrote).toEqual([taken.agyid, taken.agyid]);
   });
 
   test("agy is started with stream-json, full permission, and the one model id of the series and the effort, medium when none is written, without --effort (§2, K2)", async () => {

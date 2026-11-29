@@ -2,10 +2,12 @@
 // asked, and what agy did and answered, read from the transcript agy itself
 // keeps (agy-transcript.ts) and drawn with the Timeline's own parts: the
 // asker's and the agent's bubbles, and between them the fold group of
-// thinking and tool cards. Read once when it opens. A tool's output agy cut
-// short in its transcript is read whole from the daemon and shown in its card.
+// thinking and tool cards. Followed while it is open (the daemon's
+// agy_transcript_subscribe: the transcript whole, then the lines it grows
+// by). A tool's output agy cut short in its transcript is read whole from the
+// daemon and shown in its card.
 import type { AgyConversationSummary } from "@ccmsg/protocol";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useApp } from "../../context.ts";
 import { agyName } from "../../agy-note.ts";
 import { agyTimelineLines, type StepOutput, truncatedOutputSteps } from "../../agy-transcript.ts";
@@ -17,6 +19,7 @@ import {
   type RawTranscriptRow,
 } from "../../transcript-model.ts";
 import { useNow } from "../../useNow.ts";
+import { useStoreState } from "../../useStore.ts";
 import { ErrorView } from "../ErrorView.tsx";
 import { agyEngineLabel } from "../agent-tree-view.ts";
 import type { ItemRawLookup } from "./useTranscriptModel.ts";
@@ -25,12 +28,6 @@ import { AssistantBubble, UserPromptBubble } from "./bubbles.tsx";
 import { MemoFoldGroup } from "./folds.tsx";
 import { ItemRawToggle } from "./raw.tsx";
 import { useTranslationAvailability } from "./translation.ts";
-
-/** What the read of agy's transcript came to. */
-type TranscriptRead =
-  | { kind: "loading" }
-  | { kind: "lines"; raws: readonly string[] }
-  | { kind: "failed"; reason: string };
 
 /** Each Timeline line's raw step, for its jsonl toggle: the line's key to its
  * step's index, and the step's line of agy's transcript. */
@@ -62,49 +59,75 @@ export function AgyTimeline({
    * status is not in, or for a conversation it does not list. */
   conversation: AgyConversationSummary | undefined;
 }) {
-  const { ws } = useApp();
-  const [read, setRead] = useState<TranscriptRead>({ kind: "loading" });
-  // The whole outputs of the tool calls agy cut short, by the step they are
-  // kept under: asked once the lines that name them are in.
-  const [outputs, setOutputs] = useState<ReadonlyMap<number, StepOutput>>(new Map());
+  const { store, ws } = useApp();
+  const connStatus = useStoreState(store, (s) => s.connStatus);
+  const transcript = useStoreState(store, (s) => s.agyTranscripts.get(agyid));
+  // Why the subscribe was refused, or null while it was not.
+  const [failure, setFailure] = useState<string | null>(null);
+  // Followed while the connection is up; a new connection subscribes again
+  // and its reply replaces the lines.
   useEffect(() => {
+    if (connStatus !== "connected") return;
     let live = true;
-    const settle = (step: number, output: StepOutput) => {
-      if (live) setOutputs((before) => new Map(before).set(step, output));
-    };
-    const readOutputs = (raws: readonly string[]) => {
-      for (const step of truncatedOutputSteps(raws, agyid)) {
-        ws.agyStepOutputRead(agyid, step).then(
-          (reply) =>
-            settle(
-              step,
-              reply.ok
-                ? { kind: "text", text: reply.text }
-                : { kind: "failed", reason: reply.error.msg },
-            ),
-          (error: unknown) => settle(step, { kind: "failed", reason: String(error) }),
-        );
-      }
-    };
-    ws.agyTranscriptRead(agyid).then(
+    ws.agyTranscriptSubscribe(agyid).then(
       (reply) => {
         if (!live) return;
         if (!reply.ok) {
-          setRead({ kind: "failed", reason: reply.error.msg });
+          setFailure(reply.error.msg);
           return;
         }
-        setRead({ kind: "lines", raws: reply.lines });
-        readOutputs(reply.lines);
+        setFailure(null);
+        store.dispatch({
+          type: "agy-transcript/loaded",
+          agyid,
+          lines: reply.lines,
+          end: reply.end,
+        });
       },
       (error: unknown) => {
-        if (live) setRead({ kind: "failed", reason: String(error) });
+        if (live) setFailure(String(error));
       },
     );
     return () => {
       live = false;
+      void ws.agyTranscriptUnsubscribe(agyid).catch(() => {});
     };
-  }, [agyid, ws]);
-  const raws = read.kind === "lines" ? read.raws : null;
+  }, [agyid, connStatus, store, ws]);
+  // The lines go with the Timeline, not with a connection.
+  useEffect(
+    () => () => {
+      store.dispatch({ type: "agy-transcript/cleared", agyid });
+    },
+    [agyid, store],
+  );
+  const raws = transcript?.raws ?? null;
+  // The whole outputs of the tool calls agy cut short, by the step they are
+  // kept under, each asked once while the Timeline is open: agy writes a
+  // step's output file once.
+  const truncated = useMemo(
+    () => (raws === null ? [] : truncatedOutputSteps(raws, agyid)),
+    [raws, agyid],
+  );
+  const [outputs, setOutputs] = useState<ReadonlyMap<number, StepOutput>>(new Map());
+  const asked = useRef(new Set<number>());
+  useEffect(() => {
+    const settle = (step: number, output: StepOutput) =>
+      setOutputs((before) => new Map(before).set(step, output));
+    for (const step of truncated) {
+      if (asked.current.has(step)) continue;
+      asked.current.add(step);
+      ws.agyStepOutputRead(agyid, step).then(
+        (reply) =>
+          settle(
+            step,
+            reply.ok
+              ? { kind: "text", text: reply.text }
+              : { kind: "failed", reason: reply.error.msg },
+          ),
+        (error: unknown) => settle(step, { kind: "failed", reason: String(error) }),
+      );
+    }
+  }, [agyid, truncated, ws]);
   const model = useMemo(() => {
     if (raws === null) return null;
     const { lines, offsets, steps } = agyTimelineLines(raws, agyid, outputs);
@@ -125,18 +148,18 @@ export function AgyTimeline({
               親セッションへ戻る
             </a>
           </div>
-          {read.kind === "loading" ? (
-            <p class="tl-loading">読み込み中…</p>
-          ) : read.kind === "failed" ? (
+          {failure !== null ? (
             <ErrorView
               mark="!"
               tone="danger"
               title="agy の transcript を読み込めませんでした"
-              detail={read.reason}
+              detail={failure}
             />
+          ) : model === null ? (
+            <p class="tl-loading">読み込み中…</p>
           ) : (
             <div class="tl-lines">
-              {model === null || model.groups.length === 0 ? (
+              {model.groups.length === 0 ? (
                 <p class="tl-empty">(空の transcript)</p>
               ) : (
                 model.groups.map((group) => {

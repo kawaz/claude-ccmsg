@@ -386,9 +386,13 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
       { op: "agy_abort", abort: { agyid: "" } },
     ],
   },
-  agy_transcript_read: {
-    ok: { op: "agy_transcript_read", agyid: "c1" },
-    bad: [{ op: "agy_transcript_read" }, { op: "agy_transcript_read", agyid: "a/b" }],
+  agy_transcript_subscribe: {
+    ok: { op: "agy_transcript_subscribe", agyid: "c1" },
+    bad: [{ op: "agy_transcript_subscribe" }, { op: "agy_transcript_subscribe", agyid: "a/b" }],
+  },
+  agy_transcript_unsubscribe: {
+    ok: { op: "agy_transcript_unsubscribe", agyid: "c1" },
+    bad: [{ op: "agy_transcript_unsubscribe" }, { op: "agy_transcript_unsubscribe", agyid: "a/b" }],
   },
   agy_step_output_read: {
     ok: { op: "agy_step_output_read", agyid: "c1", step: 2 },

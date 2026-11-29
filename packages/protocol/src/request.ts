@@ -27,7 +27,8 @@ import {
 import {
   AgyResponseReadRequestSchema,
   AgyStepOutputReadRequestSchema,
-  AgyTranscriptReadRequestSchema,
+  AgyTranscriptSubscribeRequestSchema,
+  AgyTranscriptUnsubscribeRequestSchema,
 } from "./agy-view.ts";
 import { JsonTextSchema, type ParseFailure, parseWith, type Output } from "./parse.ts";
 import { HelloRequestSchema, OtherMajorHelloRequestSchema } from "./request-sessions.ts";
@@ -199,7 +200,8 @@ const OP_REQUEST_SCHEMAS = [
   AgyAbortRequestSchema,
   AgyModelsRequestSchema,
   AgyResponseReadRequestSchema,
-  AgyTranscriptReadRequestSchema,
+  AgyTranscriptSubscribeRequestSchema,
+  AgyTranscriptUnsubscribeRequestSchema,
   AgyStepOutputReadRequestSchema,
   SessionKillRequestSchema,
   SessionRestartRequestSchema,

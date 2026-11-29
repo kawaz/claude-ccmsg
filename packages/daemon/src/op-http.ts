@@ -52,6 +52,8 @@ const CONNECTION_OPS = [
   "transcript_unsubscribe",
   "session_status_subscribe",
   "session_status_unsubscribe",
+  "agy_transcript_subscribe",
+  "agy_transcript_unsubscribe",
 ] as const satisfies readonly RequestOp[];
 
 const ConnectionOpSchema = v.object({ op: v.picklist(CONNECTION_OPS) });

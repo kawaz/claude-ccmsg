@@ -158,7 +158,7 @@ describe("agy_conversations on session_status", () => {
   });
 });
 
-describe("agy_transcript_read", () => {
+describe("agy_transcript_subscribe", () => {
   const brain = (agyid: string) =>
     `../home/.gemini/antigravity-cli/brain/${agyid}/.system_generated/logs/transcript_full.jsonl`;
 
@@ -168,29 +168,34 @@ describe("agy_transcript_read", () => {
       [brain("c1")]: '{"step_index":0}\n{"step_index":1}\n',
     });
     const reply = await requestOk(daemon, USER, {
-      op: "agy_transcript_read",
+      op: "agy_transcript_subscribe",
       request_id: "r1",
       agyid: "c1",
     });
-    expect(reply).toEqual({ ok: true, lines: ['{"step_index":0}', '{"step_index":1}'] });
+    expect(reply).toEqual({
+      ok: true,
+      agyid: "c1",
+      lines: ['{"step_index":0}', '{"step_index":1}'],
+      end: 34,
+    });
+  });
+
+  test("a conversation agy has not written a transcript of yet is empty", async () => {
+    const daemon = daemonWith({ "agy/c1/conversation.json": record("c1") });
+    const reply = await requestOk(daemon, USER, {
+      op: "agy_transcript_subscribe",
+      request_id: "r1",
+      agyid: "c1",
+    });
+    expect(reply).toEqual({ ok: true, agyid: "c1", lines: [], end: 0 });
   });
 
   test("a conversation the daemon has no record of is not read", async () => {
     const daemon = daemonWith({ [brain("c9")]: '{"step_index":0}\n' });
     const reply = await requestError(daemon, USER, {
-      op: "agy_transcript_read",
+      op: "agy_transcript_subscribe",
       request_id: "r1",
       agyid: "c9",
-    });
-    expect(reply.error.code).toBe(ErrorCode.not_found);
-  });
-
-  test("a conversation agy kept no transcript of is not_found", async () => {
-    const daemon = daemonWith({ "agy/c1/conversation.json": record("c1") });
-    const reply = await requestError(daemon, USER, {
-      op: "agy_transcript_read",
-      request_id: "r1",
-      agyid: "c1",
     });
     expect(reply.error.code).toBe(ErrorCode.not_found);
   });
@@ -198,17 +203,15 @@ describe("agy_transcript_read", () => {
   test("an agyid of .. and a session are refused", async () => {
     const daemon = daemonWith({ "agy/c1/conversation.json": record("c1") });
     const dots = await requestError(daemon, USER, {
-      op: "agy_transcript_read",
+      op: "agy_transcript_subscribe",
       request_id: "r1",
       agyid: "..",
     });
     expect(dots.error.code).toBe(ErrorCode.bad_request);
-    const session = await requestError(daemon, SESSION, {
-      op: "agy_transcript_read",
-      request_id: "r2",
-      agyid: "c1",
-    });
-    expect(session.error.code).toBe(ErrorCode.bad_request);
+    for (const op of ["agy_transcript_subscribe", "agy_transcript_unsubscribe"] as const) {
+      const session = await requestError(daemon, SESSION, { op, request_id: "r2", agyid: "c1" });
+      expect(session.error.code).toBe(ErrorCode.bad_request);
+    }
   });
 });
 

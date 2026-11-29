@@ -400,7 +400,8 @@ webui での見え方 (kawaz 2026-11-29、issue [2026-11-29-agy-in-timeline](../
 
 - 本体の TL は、run の依頼と足された応答を SendMessage と同じ agent の吹き出しで描き、本文 `.` だけの起こす文は描かない (K17)。file に逃がした応答の全文は、daemon の op `agy_response_read { agyid, seq }` で `<stateDir>/agy/<agyid>/response-<seq>.txt` だけを読む
 - エージェントの一覧は、session_status の `agy_conversations` (daemon の会話の記録のうち `created_by` がそのセッションのもの) を載せる
-- agy の会話の TL は、agy 自身が会話ごとに残す transcript (`<agy の HOME>/.gemini/antigravity-cli/brain/<agyid>/.system_generated/logs/transcript_full.jsonl`、1 行が 1 step) を、daemon の op `agy_transcript_read { agyid }` で読んで描く。daemon が読むのは、自分の会話の記録がある agyid の、そのファイルだけ。agy の HOME は §2 の agy に継がせる環境の `HOME`
+- agy の会話の TL は、agy 自身が会話ごとに残す transcript (`<agy の HOME>/.gemini/antigravity-cli/brain/<agyid>/.system_generated/logs/transcript_full.jsonl`、1 行が 1 step) を、開いている間 daemon の op `agy_transcript_subscribe { agyid }` で追って描く。返事がその時の全行と読んだ所の byte offset、その後は伸びた分の完全な行が `ev:"agy_transcript"` (`start` / `end`) で来て、webui は前の `end` から始まる分だけ足す。閉じる時は `agy_transcript_unsubscribe`、接続が切れたら次の接続で購読し直して全行を取り直す。daemon が読むのは、自分の会話の記録がある agyid の、そのファイルだけ。agy の HOME は §2 の agy に継がせる環境の `HOME`
+- 伸びを知る道は agy の出力の行 (§5 の読み): daemon は会話の出力を 1 行読むたびに、その会話を追っている購読ごとに transcript を前に読んだ所から読み直す。Claude Code の TL が、module の `transcript_push` を合図に transcript を読み直し、ファイルを watch しないのと同じ形。agy は step の行を transcript に書いてから、その step の終わりの行を出力に書く (1 turn の 4 step で、transcript の行が出力の行より 0〜15 ms 先。2026-11-30)。daemon が出力を読んでいない会話 (プロセスが無い) の transcript は伸びない前提で、追う道を持たない
 - agy が transcript で切り詰めた道具の出力 (step の content が「The tool's output was truncated … file://…/brain/<agyid>/.system_generated/steps/<n>/output.txt」) は、webui がその会話の agyid の時だけ `n` を取り、daemon の op `agy_step_output_read { agyid, step }` で全文を読んで道具のカードに出す。daemon が読むのは、記録がある agyid の `brain/<agyid>/.system_generated/steps/<step>/output.txt` だけで、実体のパスが同じ会話の `steps/` の外を指すもの (リンク) は読まない
 - どの op も user role だけが使える
 

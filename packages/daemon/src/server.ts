@@ -90,11 +90,12 @@ import { pruneLaunchOutputs } from "./launch-output.ts";
 import { SESSION_ENV_CLEAN, SESSION_ENV_KEEP, withoutEnvPatterns } from "./env-patterns.ts";
 import { createForkOriginCache } from "./fork-origin.ts";
 import {
+  agyTranscriptFile,
   listAgyConversations,
   readAgyResponse,
   readAgyStepOutput,
-  readAgyTranscript,
 } from "./agy-view.ts";
+import { AgyTranscriptFollows } from "./agy-transcript-follow.ts";
 import { productionKillDeps, sessionKill } from "./session-kill.ts";
 import {
   productionSessionRenameDeps,
@@ -442,6 +443,9 @@ export interface Daemon {
   /** agy's conversations through the tool `agy` (DR-0066), kept in
    * `<stateDir>/agy/`. */
   agy: AgyConversations;
+  /** The tabs that follow an agy conversation's Timeline (DR-0066 §12):
+   * read on as `agy` reads the conversation's output. */
+  agyTranscripts: AgyTranscriptFollows<Conn>;
   /** agy's models, the series and efforts the tool `agy` offers (DR-0066
    * §3), kept in `<stateDir>/agy-models.json`. */
   agyModels: AgyModels;
@@ -707,8 +711,14 @@ export function createDaemon(host: DaemonHost): Daemon {
       now: Date.now,
       log: { info: (msg) => log.info(msg), error: (msg) => log.error(msg) },
       deliver: (to, mark, text) => deliverAgyResponse(daemon, to, mark, text),
+      wrote: (agyid) => daemon.agyTranscripts.wrote(agyid),
       processes: placeholderProcessView(),
       models: agyModels,
+    }),
+    agyTranscripts: new AgyTranscriptFollows<Conn>({
+      fileOf: (agyid) => agyTranscriptFile(agyDirOf(daemon), agyHomeOf(daemon), agyid),
+      push: (conn, agyid, read) => send(conn, { ev: "agy_transcript", agyid, ...read }),
+      log: { error: (msg) => log.error(msg) },
     }),
     agyModels,
     agentsPoller: createAgentsPoller(),
@@ -1903,6 +1913,7 @@ export function removeConn(daemon: Daemon, conn: Conn): void {
   // A sidecar's connection closing is its run going.
   if (daemon.sidecarRuns.leave(conn)) refreshReadiness(daemon);
   sessionStatusUnsubscribeAll(daemon.sessionStatus, conn);
+  daemon.agyTranscripts.unsubscribeAll(conn);
   daemon.comments.unwatchAll(conn);
   daemon.sessionSearches.stop(conn);
   for (const timeline of relayUnsubscribeAll(daemon.transcriptRelay, conn)) {
@@ -2798,7 +2809,8 @@ const IDENTITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
   "fork_origin",
   "session_dump_file",
   "agy_response_read",
-  "agy_transcript_read",
+  "agy_transcript_subscribe",
+  "agy_transcript_unsubscribe",
   "agy_step_output_read",
   "agents",
   "transcript_subscribe",
@@ -4480,14 +4492,26 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       return;
     }
 
-    case "agy_transcript_read": {
+    case "agy_transcript_subscribe": {
       if (conn.identity?.role !== "user") {
-        sendErr(conn, ErrorCode.bad_request, "op 'agy_transcript_read' requires user role");
+        sendErr(conn, ErrorCode.bad_request, "op 'agy_transcript_subscribe' requires user role");
         return;
       }
-      const read = await readAgyTranscript(agyDirOf(daemon), agyHomeOf(daemon), req.agyid);
-      if (!read.ok) sendErr(conn, read.code, read.msg);
-      else send(conn, { ok: true, lines: read.value });
+      const agyid = req.agyid;
+      await daemon.agyTranscripts.subscribe(agyid, conn, (read) => {
+        if (!read.ok) sendErr(conn, read.code, read.msg);
+        else send(conn, { ok: true, agyid, lines: read.value.lines, end: read.value.end });
+      });
+      return;
+    }
+
+    case "agy_transcript_unsubscribe": {
+      if (conn.identity?.role !== "user") {
+        sendErr(conn, ErrorCode.bad_request, "op 'agy_transcript_unsubscribe' requires user role");
+        return;
+      }
+      daemon.agyTranscripts.unsubscribe(req.agyid, conn);
+      send(conn, { ok: true, agyid: req.agyid });
       return;
     }
 

@@ -1883,6 +1883,34 @@ describe("createWsClient transcript live-tail push (U2)", () => {
   });
 });
 
+// DR-0066 §12: the lines a followed agy conversation's transcript grew by,
+// relayed as agy-transcript/tail.
+describe("createWsClient agy transcript push", () => {
+  test("ev:'agy_transcript' push dispatches agy-transcript/tail with the wire fields", () => {
+    const actions: Action[] = [];
+    const handle = createWsClient((a) => actions.push(a));
+    openHandles.push(handle);
+    handle.connect();
+    const ws1 = defined(instances[0], "the first socket");
+    ws1.readyState = MockWebSocket.OPEN;
+    actions.length = 0;
+
+    ws1.triggerMessage(
+      JSON.stringify({
+        ev: "agy_transcript",
+        agyid: "c1",
+        lines: ['{"step_index":3}'],
+        start: 40,
+        end: 57,
+      }),
+    );
+
+    expect(actions).toEqual([
+      { type: "agy-transcript/tail", agyid: "c1", lines: ['{"step_index":3}'], start: 40, end: 57 },
+    ]);
+  });
+});
+
 // DR-0020 Phase 2: ev:"session_status" pushes relayed as session-status/loaded
 // actions, mirroring the ev:"transcript" coverage above. The push carries the
 // snapshot fields inline (ev/sid + status snapshot); the relay hands every

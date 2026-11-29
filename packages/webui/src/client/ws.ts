@@ -398,9 +398,14 @@ export interface WsHandle {
   /** Read the whole text of an agy response the delivered note names by its
    * file (`output is <N> bytes, file: <path>`, user role only). */
   agyResponseRead(agyid: string, seq: number): Promise<ReplyOf<"agy_response_read">>;
-  /** Read the transcript agy itself keeps of a conversation the daemon has a
-   * record of (user role only). */
-  agyTranscriptRead(agyid: string): Promise<ReplyOf<"agy_transcript_read">>;
+  /** Follow the transcript agy itself keeps of a conversation the daemon has a
+   * record of (user role only, DR-0066 §12): the reply carries its lines (the
+   * caller dispatches `agy-transcript/loaded`), and the lines it grows by come
+   * as `ev:"agy_transcript"` pushes (folded into the store as
+   * `agy-transcript/tail`) until agyTranscriptUnsubscribe of the same agyid,
+   * or disconnect. Ordered per agyid like sessionStatusSubscribe. */
+  agyTranscriptSubscribe(agyid: string): Promise<ReplyOf<"agy_transcript_subscribe">>;
+  agyTranscriptUnsubscribe(agyid: string): Promise<ReplyOf<"agy_transcript_unsubscribe">>;
   /** The whole output of a tool call agy cut short in conversation `agyid`'s
    * transcript, by the step it is kept under (DR-0066 §12). */
   agyStepOutputRead(agyid: string, step: number): Promise<ReplyOf<"agy_step_output_read">>;
@@ -1228,6 +1233,18 @@ export function createWsClient(
       trace?.noteStoreDispatch(streamEv.sid, streamEv.end);
       return;
     }
+    // The lines a followed agy conversation's transcript grew by (DR-0066
+    // §12): the reducer keeps them only when they start where its lines end.
+    if (streamEv.ev === "agy_transcript") {
+      dispatch({
+        type: "agy-transcript/tail",
+        agyid: streamEv.agyid,
+        lines: streamEv.lines,
+        start: streamEv.start,
+        end: streamEv.end,
+      });
+      return;
+    }
     // Live-tail push for a session's folded status (DR-0020 Phase 1/2
     // session_status_subscribe): folds straight into `session-status/loaded`,
     // the same action sessionStatusSubscribe's own resolved response
@@ -1365,6 +1382,17 @@ export function createWsClient(
     },
     ({ sid, agent }) => transcriptTargetKey(sid, agent),
   );
+  const agyTranscriptSubscriptions = orderSubscriptions<
+    ReplyOf<"agy_transcript_subscribe">,
+    ReplyOf<"agy_transcript_unsubscribe">
+  >(
+    {
+      subscribe: (agyid) => send({ op: "agy_transcript_subscribe", agyid }),
+      unsubscribe: (agyid) => send({ op: "agy_transcript_unsubscribe", agyid }),
+      superseded: (agyid) => ({ ok: true, agyid }),
+    },
+    (agyid) => agyid,
+  );
   const sessionStatusSubscriptions = orderSubscriptions<
     ReplyOf<"session_status_subscribe">,
     ReplyOf<"session_status_unsubscribe">
@@ -1461,7 +1489,8 @@ export function createWsClient(
     sessionSearch: (params) => send({ op: "session_search", ...params }),
     forkOrigin: (sid) => send({ op: "fork_origin", sid }),
     agyResponseRead: (agyid, seq) => send({ op: "agy_response_read", agyid, seq }),
-    agyTranscriptRead: (agyid) => send({ op: "agy_transcript_read", agyid }),
+    agyTranscriptSubscribe: (agyid) => agyTranscriptSubscriptions.subscribe(agyid),
+    agyTranscriptUnsubscribe: (agyid) => agyTranscriptSubscriptions.unsubscribe(agyid),
     agyStepOutputRead: (agyid, step) => send({ op: "agy_step_output_read", agyid, step }),
     sessionDumpFile: (params) => send({ op: "session_dump_file", ...params }),
     ping: () => send({ op: "ping" }),

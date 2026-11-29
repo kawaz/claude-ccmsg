@@ -37,6 +37,12 @@ export interface PendingRead {
   answer(reply: ReplyOf<"transcript_read">): Promise<void>;
 }
 
+export interface PendingAgySubscribe {
+  agyid: string;
+  /** その要求に応答を返す。reducer まで流し終えてから解決する。 */
+  answer(reply: ReplyOf<"agy_transcript_subscribe">): Promise<void>;
+}
+
 /** transcript 系の要求を記録する ws。それ以外の要求は接続していない本物の
  * client に任せる (送ると reject されるので、使われたらテストが気づく)。 */
 export class FakeTranscriptWs {
@@ -56,9 +62,11 @@ export class FakeTranscriptWs {
   readonly agyResponseReads: Array<{ agyid: string; seq: number }> = [];
   /** agy_response_read の答えの本文 (`<agyid>|<seq>` ごと)。無ければ not_found。 */
   agyResponses = new Map<string, string>();
-  /** agy_transcript_read を聞かれた agyid (聞かれた順)。 */
-  readonly agyTranscriptReads: string[] = [];
-  /** agy_transcript_read の答えの行 (agyid ごと)。無ければ not_found。 */
+  /** agy_transcript_subscribe の要求 (送られた順)。答えはテストが answer で返す。 */
+  readonly agySubscribes: PendingAgySubscribe[] = [];
+  /** agy_transcript_unsubscribe を聞かれた agyid (聞かれた順)。 */
+  readonly agyUnsubscribes: string[] = [];
+  /** answerAgySubscribe が返す行 (agyid ごと)。無ければ not_found。 */
   agyTranscripts = new Map<string, readonly string[]>();
   /** agy_step_output_read の要求 (送られた順)。 */
   readonly agyStepOutputReads: Array<{ agyid: string; step: number }> = [];
@@ -128,14 +136,25 @@ export class FakeTranscriptWs {
         this.forkOrigins.push(sid);
         return Promise.resolve({ ok: true, origin: this.origin });
       },
-      agyTranscriptRead: (agyid) => {
-        this.agyTranscriptReads.push(agyid);
-        const lines = this.agyTranscripts.get(agyid);
-        return Promise.resolve(
-          lines === undefined
-            ? { ok: false, error: { code: "not_found", msg: `${agyid} の transcript が無い` } }
-            : { ok: true, lines: [...lines] },
-        );
+      agyTranscriptSubscribe: (agyid) => {
+        let resolveReply: (reply: ReplyOf<"agy_transcript_subscribe">) => void = () => {};
+        const replied = new Promise<ReplyOf<"agy_transcript_subscribe">>((resolve) => {
+          resolveReply = resolve;
+        });
+        this.agySubscribes.push({
+          agyid,
+          // transcriptRead の answer と同じく、要求側の then の後に解決する。
+          answer: (reply) =>
+            act(async () => {
+              resolveReply(reply);
+              await replied;
+            }),
+        });
+        return replied;
+      },
+      agyTranscriptUnsubscribe: (agyid) => {
+        this.agyUnsubscribes.push(agyid);
+        return Promise.resolve({ ok: true, agyid });
       },
       agyStepOutputRead: (agyid, step) => {
         this.agyStepOutputReads.push({ agyid, step });
@@ -186,6 +205,19 @@ export class FakeTranscriptWs {
         });
       },
     };
+  }
+
+  /** 最後に出た agy_transcript_subscribe に、agyTranscripts の行 (`end` は
+   * 各行と改行の bytes の和) か not_found で答える。 */
+  async answerAgySubscribe(): Promise<void> {
+    const pending = this.agySubscribes.at(-1);
+    if (pending === undefined) throw new Error("expected an agy_transcript_subscribe, found none");
+    const lines = this.agyTranscripts.get(pending.agyid);
+    await pending.answer(
+      lines === undefined
+        ? { ok: false, error: { code: "not_found", msg: `${pending.agyid} の transcript が無い` } }
+        : { ok: true, agyid: pending.agyid, lines: [...lines], end: endOf(lines, 0) },
+    );
   }
 
   /** 最後に出た transcript_read。無ければテストを落とす。 */
