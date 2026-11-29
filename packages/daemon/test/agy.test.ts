@@ -14,6 +14,7 @@ import {
   type AgyTo,
   placeholderProcessView,
 } from "../src/agy.ts";
+import { AgyModels } from "../src/agy-models.ts";
 
 const FAKE_AGY = fileURLToPath(new URL("./fake-agy.ts", import.meta.url));
 
@@ -75,6 +76,13 @@ const StartSchema = v.pipe(
   v.object({ args: v.array(v.string()), env: v.array(v.string()), pid: v.number() }),
 );
 
+/** The kept list of agy's models (§3). */
+const KeptSchema = v.pipe(
+  v.string(),
+  v.parseJson(),
+  v.object({ ids: v.array(v.string()), read_at: v.string() }),
+);
+
 /** The part of a conversation's record the §10 test rewrites. */
 const RecordSchema = v.pipe(
   v.string(),
@@ -125,22 +133,44 @@ function starts() {
     .map((line) => v.parse(StartSchema, line));
 }
 
+const FAKE_CONFIG = {
+  command: [process.execPath, FAKE_AGY],
+  clean_env: ["CLAUDE*", "ANTHROPIC_*", "AI_AGENT"],
+  keep_env: ["CLAUDE_CONFIG_DIR"],
+} as const;
+
+/** Where the list of agy's models is kept (§3). */
+function modelsFile(): string {
+  return path.join(root, "state", "agy-models.json");
+}
+
+/** The list of agy's models of the stand-in, kept in the state dir. */
+function models(
+  over: { env?: Record<string, string>; config?: AgyDeps["config"] } = {},
+): AgyModels {
+  return new AgyModels({
+    file: modelsFile(),
+    config: "config" in over ? over.config : FAKE_CONFIG,
+    baseEnv: { PATH: process.env.PATH, HOME: process.env.HOME, ...over.env },
+    now: () => Date.now(),
+    log: { info: () => {}, error: () => {} },
+  });
+}
+
 function conversations(
   over: Partial<AgyDeps> & { env?: Record<string, string> } = {},
 ): AgyConversations {
   const { env, ...rest } = over;
+  const config = "config" in over ? over.config : FAKE_CONFIG;
   const made1 = new AgyConversations({
     dir: path.join(root, "state", "agy"),
-    config: {
-      command: [process.execPath, FAKE_AGY],
-      clean_env: ["CLAUDE*", "ANTHROPIC_*", "AI_AGENT"],
-      keep_env: ["CLAUDE_CONFIG_DIR"],
-    },
+    config,
     baseEnv: { PATH: process.env.PATH, HOME: process.env.HOME, FAKE_AGY_LOG: startLog, ...env },
     now: () => Date.now(),
     log: { info: () => {}, error: () => {} },
     deliver: deliveries.deliver,
     processes: placeholderProcessView(),
+    models: models({ config, ...(env !== undefined ? { env } : {}) }),
     ...rest,
   });
   made.push(made1);
@@ -148,12 +178,7 @@ function conversations(
 }
 
 async function newRun(c: AgyConversations, prompt = "hello", extra: object = {}) {
-  const run = await c.run(
-    "sid-1",
-    { prompt, model: "gemini-3.8-flash", ...extra },
-    undefined,
-    workDir,
-  );
+  const run = await c.run("sid-1", { prompt, model: "flash", ...extra }, undefined, workDir);
   if (!run.ok) throw new Error(`run refused: ${run.code} ${run.msg}`);
   return run.value;
 }
@@ -197,7 +222,7 @@ describe("run (§6)", () => {
     });
   });
 
-  test("agy is started with stream-json, full permission, the model, and effort only when written (§2)", async () => {
+  test("agy is started with stream-json, full permission, and the one model id of the series and the effort, medium when none is written, without --effort (§2, K2)", async () => {
     const c = conversations();
     const other = path.join(root, "other");
     fs.mkdirSync(other);
@@ -217,7 +242,7 @@ describe("run (§6)", () => {
       "stream-json",
       "--dangerously-skip-permissions",
       "--model",
-      "gemini-3.8-flash",
+      "gemini-3.8-flash-medium",
     ]);
     expect(second?.args).toEqual([
       "--input-format",
@@ -226,9 +251,7 @@ describe("run (§6)", () => {
       "stream-json",
       "--dangerously-skip-permissions",
       "--model",
-      "gemini-3.8-flash",
-      "--effort",
-      "low",
+      "gemini-3.8-flash-low",
       "--add-dir",
       other,
     ]);
@@ -274,7 +297,7 @@ describe("run (§6)", () => {
 
   test("refusals start nothing: no agy section, an unknown agyid, a dirs entry the host cannot keep, a cwd that is not a directory", async () => {
     const none = conversations({ config: undefined });
-    const a = await none.run("s", { prompt: "p", model: "m" }, undefined, workDir);
+    const a = await none.run("s", { prompt: "p", model: "flash" }, undefined, workDir);
     expect(a.ok ? "ok" : a.code).toBe("agy_not_configured");
     const c = conversations();
     const b = await c.run("s", { agyid: "never-seen", prompt: "p" }, undefined, workDir);
@@ -283,12 +306,12 @@ describe("run (§6)", () => {
       [{ path: workDir, write: false }],
       [{ path: workDir, write: true, containerpath: "/w" }],
     ]) {
-      const d = await c.run("s", { prompt: "p", model: "m", dirs }, undefined, workDir);
+      const d = await c.run("s", { prompt: "p", model: "flash", dirs }, undefined, workDir);
       expect(d.ok ? "ok" : d.code).toBe("agy_dirs_unsupported");
     }
     const e = await c.run(
       "s",
-      { prompt: "p", model: "m", cwd: path.join(root, "none") },
+      { prompt: "p", model: "flash", cwd: path.join(root, "none") },
       undefined,
       workDir,
     );
@@ -298,7 +321,7 @@ describe("run (§6)", () => {
 
   test("agy that fails before init: not started, with what agy said (A23)", async () => {
     const c = conversations({ env: { FAKE_AGY_MODE: "fail_before_init" } });
-    const run = await c.run("s", { prompt: "p", model: "m" }, undefined, workDir);
+    const run = await c.run("s", { prompt: "p", model: "flash" }, undefined, workDir);
     expect(run.ok).toBe(false);
     if (!run.ok) {
       expect(run.code).toBe("agy_not_started");
@@ -310,15 +333,130 @@ describe("run (§6)", () => {
 
   test("no init within the wait: the start is stopped and refused", async () => {
     const c = conversations({ env: { FAKE_AGY_MODE: "no_init" }, initWaitMs: 300 });
-    const run = await c.run("s", { prompt: "p", model: "m" }, undefined, workDir);
+    const run = await c.run("s", { prompt: "p", model: "flash" }, undefined, workDir);
     expect(run.ok ? "ok" : run.code).toBe("agy_not_started");
     // The group was sent SIGTERM: the stand-in ends.
     await waitGone(starts()[0]?.pid ?? 0);
   });
 });
 
+describe("agy's models (§3, K2)", () => {
+  /** The ids the stand-in's `agy models` prints, from a file a test rewrites. */
+  function listing(ids: readonly string[]): Record<string, string> {
+    const file = path.join(root, "model-ids");
+    fs.writeFileSync(file, ids.join("\n"));
+    return { FAKE_AGY_MODELS: file, FAKE_AGY_MODELS_LOG: path.join(root, "models.log") };
+  }
+  function modelReads(): number {
+    const log = path.join(root, "models.log");
+    return fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").length - 1 : 0;
+  }
+
+  test("an effort the series has not is refused before agy starts, naming the ones it has", async () => {
+    const c = conversations();
+    const run = await c.run(
+      "s",
+      { prompt: "p", model: "carbon", effort: "xhigh" },
+      undefined,
+      workDir,
+    );
+    expect(run.ok ? "ok" : [run.code, run.msg]).toEqual([
+      "invalid_args",
+      "carbon に effort xhigh は無い。low / medium / high のどれかにする",
+    ]);
+    expect(starts()).toHaveLength(0);
+  });
+
+  test("a series agy does not list is refused, naming the ones it does", async () => {
+    const c = conversations({ env: listing(["gemini-4-carbon-low", "claude-opus-5-5-high"]) });
+    const run = await c.run("s", { prompt: "p", model: "neon" }, undefined, workDir);
+    expect(run.ok ? "ok" : [run.code, run.msg]).toEqual([
+      "invalid_args",
+      "model neon は agy の一覧に無い。carbon / opus のどれかにする",
+    ]);
+    expect(starts()).toHaveLength(0);
+  });
+
+  test("without an effort: medium, or a series' one effort, or none for a series without", async () => {
+    const c = conversations({
+      env: listing(["gemini-4-carbon-low", "gemini-pro-orchestrator", "gpt-oss-120b-medium"]),
+    });
+    for (const model of ["carbon", "pro-orchestrator", "oss-120b"]) await newRun(c, "a", { model });
+    const ids = starts().map((st) => st.args[st.args.indexOf("--model") + 1]);
+    expect(ids).toEqual(["gemini-4-carbon-low", "gemini-pro-orchestrator", "gpt-oss-120b-medium"]);
+    const refused = await c.run(
+      "s",
+      { prompt: "p", model: "pro-orchestrator", effort: "high" },
+      undefined,
+      workDir,
+    );
+    expect(refused.ok ? "ok" : refused.msg).toBe(
+      "pro-orchestrator は effort を持たない。effort を外す",
+    );
+  });
+
+  test("the list is read once, kept, and read again before a series it has not is refused", async () => {
+    const env = listing(["gemini-4-carbon-low"]);
+    const c = conversations({ env });
+    await newRun(c, "a", { model: "carbon" });
+    expect(modelReads()).toBe(1);
+    await newRun(c, "b", { model: "carbon" });
+    expect(modelReads()).toBe(1);
+    expect(fs.readFileSync(modelsFile(), "utf8")).toContain("gemini-4-carbon-low");
+    listing(["gemini-4-carbon-low", "gemini-5-neon-high"]);
+    await newRun(c, "c", { model: "neon", effort: "high" });
+    expect(modelReads()).toBe(2);
+    expect(starts().at(-1)?.args).toContain("gemini-5-neon-high");
+  });
+
+  test("a list that cannot be read: the kept one is used, and with none kept agy is not used", async () => {
+    const failing = { FAKE_AGY_MODELS_MODE: "fail" };
+    const none = conversations({ env: failing });
+    const refused = await none.run("s", { prompt: "p", model: "flash" }, undefined, workDir);
+    expect(refused.ok ? "ok" : [refused.code, refused.msg]).toEqual([
+      "agy_models_unavailable",
+      expect.stringContaining("authentication required"),
+    ]);
+    expect(starts()).toHaveLength(0);
+    fs.mkdirSync(path.dirname(modelsFile()), { recursive: true });
+    fs.writeFileSync(
+      modelsFile(),
+      JSON.stringify({ ids: ["gemini-3.8-flash-low"], read_at: "2026-11-29T00:00:00.000Z" }),
+    );
+    const list = models({ env: failing });
+    await list.load();
+    const kept = conversations({ env: failing, models: list });
+    await newRun(kept, "a", { model: "flash" });
+    expect(starts()[0]?.args).toContain("gemini-3.8-flash-low");
+  });
+
+  test("load answers from the kept list while it reads agy models, and keeps what that gives", async () => {
+    const env = listing(["claude-opus-6-high"]);
+    fs.mkdirSync(path.join(root, "state"), { recursive: true });
+    fs.writeFileSync(
+      modelsFile(),
+      JSON.stringify({ ids: ["claude-opus-5-5-high"], read_at: "2026-11-29T00:00:00.000Z" }),
+    );
+    const list = models({ env });
+    await list.load();
+    expect([...((await list.list())?.keys() ?? [])]).toEqual(["opus"]);
+    await list.read();
+    expect(modelReads()).toBe(1);
+    expect(v.parse(KeptSchema, fs.readFileSync(modelsFile(), "utf8")).ids).toEqual([
+      "claude-opus-6-high",
+    ]);
+  });
+
+  test("no agy section: no list, and agy is not configured", async () => {
+    const list = models({ config: undefined });
+    await list.load();
+    expect(await list.list()).toBeUndefined();
+    expect(list.missing()).toBe("config に agy の節が無い");
+  });
+});
+
 describe("a conversation without a process (§6, §10)", () => {
-  test("goes on in a new process started with --conversation and the record's model and effort (K4)", async () => {
+  test("goes on in a new process started with --conversation and the record's model id (K4)", async () => {
     const first = conversations();
     const taken = await newRun(first, "a", { effort: "high" });
     await deliveries.until(1);
@@ -333,7 +471,39 @@ describe("a conversation without a process (§6, §10)", () => {
     expect(resumed).toContain("--conversation");
     expect(resumed).toContain(taken.agyid);
     const at = resumed.indexOf("--model");
+    expect(resumed.slice(at, at + 2)).toEqual(["--model", "gemini-3.8-flash-high"]);
+    expect(resumed).not.toContain("--effort");
+  });
+
+  // A record kept before the model ids were made of a series: its model and
+  // the effort beside it, both given again.
+  test("a record of a model and an effort beside it goes on with both (K4)", async () => {
+    const first = conversations();
+    const taken = await newRun(first, "a");
+    await deliveries.until(1);
+    await first.shutdown();
+    await waitGone(starts()[0]?.pid ?? 0);
+    // The first daemon's record of the end is on disk before it is rewritten.
+    await first.endsRecorded();
+    const file = path.join(root, "state", "agy", taken.agyid, "conversation.json");
+    const record = v.parse(RecordSchema, fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ ...record, model: "gemini-3.8-flash", effort: "high" }),
+    );
+    const second = conversations();
+    await second.load();
+    const run = await second.run("s", { agyid: taken.agyid, prompt: "b" }, undefined, workDir);
+    expect(run.ok ? run.value.seq : run.code).toBe(2);
+    await deliveries.until(2);
+    const resumed = starts()[1]?.args ?? [];
+    const at = resumed.indexOf("--model");
     expect(resumed.slice(at, at + 4)).toEqual(["--model", "gemini-3.8-flash", "--effort", "high"]);
+    const status = await second.status("s", { agyid: taken.agyid, verbose: true });
+    expect(status.ok ? status.value : status.code).toMatchObject({
+      model: "flash",
+      effort: "high",
+    });
   });
 
   test("a resume whose init names another conversation is stopped and refused (A1)", async () => {
@@ -410,7 +580,7 @@ describe("status (§8)", () => {
       pending: 0,
       undelivered: [],
       result: { seq: 1, status: "SUCCESS", response: "echo:a" },
-      model: "gemini-3.8-flash",
+      model: "flash",
       effort: "low",
       cwd: workDir,
       dirs: [{ path: workDir, write: true }],
@@ -422,7 +592,7 @@ describe("status (§8)", () => {
     const c = conversations();
     const a = await newRun(c, "a");
     const b = await newRun(c, "b");
-    await c.run("other-sid", { prompt: "c", model: "m" }, undefined, workDir);
+    await c.run("other-sid", { prompt: "c", model: "flash" }, undefined, workDir);
     const list = await c.status("sid-1", null);
     expect(
       list.ok && "conversations" in list.value ? list.value.conversations.map((x) => x.agyid) : [],

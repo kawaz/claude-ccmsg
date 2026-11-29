@@ -56,6 +56,7 @@ import {
   type AutoModeSections,
   ProjectAutoModeChangeSchema,
   type ProjectKey,
+  AGY_EFFORTS,
 } from "@ccmsg/protocol";
 import { Logger } from "./log.ts";
 import { wireLine } from "./wire-line.ts";
@@ -230,6 +231,7 @@ import {
 } from "./agent-send.ts";
 import { EMPTY_WAKE_TEXT } from "@ccmsg/protocol/sidecar";
 import { type AgyDelivery, AgyConversations, type AgyTo, placeholderProcessView } from "./agy.ts";
+import { AgyModels, agyEffortsOf } from "./agy-models.ts";
 import { abortTurn, productionTurnAbortDeps } from "./turn-abort.ts";
 import { inputReadiness, productionInputDeps, userPrompt } from "./user-prompt.ts";
 import {
@@ -434,6 +436,9 @@ export interface Daemon {
   /** agy's conversations through the tool `agy` (DR-0066), kept in
    * `<stateDir>/agy/`. */
   agy: AgyConversations;
+  /** agy's models, the series and efforts the tool `agy` offers (DR-0066
+   * §3), kept in `<stateDir>/agy-models.json`. */
+  agyModels: AgyModels;
   /** The agents rows, read from Claude Code's state files (agents.ts). */
   agentsPoller: AgentsPoller;
   /** Sessions the agents poll has listed, keyed by sid, valued by the config
@@ -646,6 +651,13 @@ export interface DaemonHost {
 export function createDaemon(host: DaemonHost): Daemon {
   const { paths, config, log } = host;
   const trace = new TraceWriter(paths.trace);
+  const agyModels = new AgyModels({
+    file: path.join(paths.stateDir, "agy-models.json"),
+    config: host.config.agy,
+    baseEnv: host.env,
+    now: Date.now,
+    log: { info: (msg) => log.info(msg), error: (msg) => log.error(msg) },
+  });
   const daemon: Daemon = {
     paths,
     config,
@@ -675,7 +687,9 @@ export function createDaemon(host: DaemonHost): Daemon {
       log: { info: (msg) => log.info(msg), error: (msg) => log.error(msg) },
       deliver: (to, mark, text) => deliverAgyResponse(daemon, to, mark, text),
       processes: placeholderProcessView(),
+      models: agyModels,
     }),
+    agyModels,
     agentsPoller: createAgentsPoller(),
     agentsSeen: new Map(),
     transcriptRelay: createTranscriptRelayStore(log, {
@@ -5160,6 +5174,33 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       return;
     }
 
+    case "agy_models": {
+      // The tool's choices, asked when the module registers it (DR-0066 §3).
+      if (conn.identity?.role !== "session") {
+        sendErr(conn, ErrorCode.bad_request, `op '${req.op}' requires session role`);
+        return;
+      }
+      const series = await daemon.agyModels.list();
+      if (series === undefined) {
+        const why = daemon.agyModels.missing();
+        sendErr(
+          conn,
+          daemon.config.agy === undefined
+            ? ErrorCode.agy_not_configured
+            : ErrorCode.agy_models_unavailable,
+          why,
+        );
+        return;
+      }
+      const efforts = new Set([...series.values()].flatMap((s) => agyEffortsOf(s)));
+      send(conn, {
+        ok: true,
+        models: [...series.keys()],
+        efforts: AGY_EFFORTS.filter((e) => efforts.has(e)),
+      });
+      return;
+    }
+
     case "agy_run":
     case "agy_status":
     case "agy_abort": {
@@ -5575,6 +5616,9 @@ export async function startDaemon(opts: StartOptions = {}): Promise<void> {
   // agy's conversations: the records past their lifetime go, and the
   // processes an earlier daemon started are read on (DR-0066 §4, §10).
   await daemon.agy.load();
+  // agy's models: the kept list now, `agy models` read in the background
+  // (DR-0066 §3).
+  await daemon.agyModels.load();
 
   // The pid file must exist by the time the socket accepts: a client that
   // connects and then reads the pid (the upgrade test does exactly this) would

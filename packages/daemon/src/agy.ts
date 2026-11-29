@@ -39,6 +39,7 @@ import {
 } from "@ccmsg/protocol/agy";
 import { JsonValueSchema } from "@ccmsg/protocol/json-value";
 import { errorText, jsonText, type Output, parseWith } from "@ccmsg/protocol/parse";
+import { type AgyModels, agyModelView } from "./agy-models.ts";
 import type { AgyConfig } from "./config.ts";
 import { withoutEnvPatterns } from "./env-patterns.ts";
 import { userTempDir, withTmpdir } from "./user-temp-dir.ts";
@@ -70,7 +71,10 @@ const ConversationRecordSchema = v.object({
   agyid: v.string(),
   created_at: v.string(),
   created_by: v.string(),
+  /** The model id agy was given (`--model`). */
   model: v.string(),
+  /** The `--effort` it was given beside it: only records of runs that gave
+   * one, which their resume gives again (K4). */
   effort: v.optional(AgyEffortSchema),
   cwd: v.string(),
   dirs: v.array(AgyDirSchema),
@@ -237,6 +241,8 @@ export interface AgyDeps {
    * (§7). */
   deliver(to: AgyTo, mark: string, text: string): Promise<AgyDelivery>;
   processes: AgyProcessView;
+  /** agy's models: what a new run's series and effort go to agy as (K2). */
+  models: AgyModels;
   initWaitMs?: number;
   abortWaitMs?: number;
 }
@@ -599,12 +605,12 @@ export class AgyConversations {
       if (stat?.isDirectory() !== true)
         return refused("invalid_args", `${dir} はディレクトリでない`);
     }
-    const settings = {
-      model: run.model,
-      ...(run.effort !== undefined ? { effort: run.effort } : {}),
-      cwd,
-      dirs,
-    };
+    const model = await this.deps.models.resolve(run.model, run.effort);
+    if (model === undefined)
+      return refused(AgyErrorCode.agy_models_unavailable, this.deps.models.missing());
+    if (!model.ok) return refused("invalid_args", model.msg);
+    // The one id agy lists, given alone: no `--effort` beside it (K2).
+    const settings = { model: model.id, cwd, dirs };
     const started = await this.start(config, settings, undefined);
     if (!started.ok) return started;
     const { agyid, live, tail, runName, pid, startedAt, argv } = started.value;
@@ -1253,8 +1259,7 @@ export class AgyConversations {
         ...(target !== undefined ? { result: await this.resultView(c, target, verbose) } : {}),
         ...(verbose
           ? {
-              model: record.model,
-              ...(record.effort !== undefined ? { effort: record.effort } : {}),
+              ...agyModelView(record.model, record.effort),
               cwd: record.cwd,
               dirs: record.dirs,
               created_at: record.created_at,

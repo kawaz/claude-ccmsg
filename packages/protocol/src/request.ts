@@ -18,7 +18,12 @@
 // the version it speaks. The fields the daemon reads are all typed, so a
 // field it does not read can do nothing.
 import * as v from "valibot";
-import { AgyAbortRequestSchema, AgyRunRequestSchema, AgyStatusRequestSchema } from "./agy.ts";
+import {
+  AgyAbortRequestSchema,
+  AgyModelsRequestSchema,
+  AgyRunRequestSchema,
+  AgyStatusRequestSchema,
+} from "./agy.ts";
 import { JsonTextSchema, type ParseFailure, parseWith, type Output } from "./parse.ts";
 import { HelloRequestSchema, OtherMajorHelloRequestSchema } from "./request-sessions.ts";
 import {
@@ -187,6 +192,7 @@ const OP_REQUEST_SCHEMAS = [
   AgyRunRequestSchema,
   AgyStatusRequestSchema,
   AgyAbortRequestSchema,
+  AgyModelsRequestSchema,
   SessionKillRequestSchema,
   SessionRestartRequestSchema,
   SessionRenameRequestSchema,

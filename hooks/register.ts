@@ -47,7 +47,12 @@
 // out as `$.noun.method(...)` with literal arguments where the engine
 // requires them, each hook is a function literal, and `$` is passed only to
 // functions declared at the top of a file, which the bundle keeps at its top.
-import { type AgyNoticeState, newAgyNoticeState } from "./agy.ts";
+import {
+  type AgyNoticeState,
+  type AgyToolState,
+  newAgyNoticeState,
+  newAgyToolState,
+} from "./agy.ts";
 import { registerBus, registerForkReports } from "./bus.ts";
 import type { On } from "./engine.ts";
 import { type FactsState, newFactsState } from "./facts.ts";
@@ -71,6 +76,7 @@ import { newTurnAbortState, type TurnAbortState } from "./turn-abort.ts";
 export type ModuleState = LifecycleState &
   SidecarState &
   AgyNoticeState &
+  AgyToolState &
   PromptSendState &
   FactsState &
   TurnAbortState &
@@ -83,6 +89,7 @@ export function newState(): ModuleState {
     ...newLifecycleState(),
     ...newSidecarState(),
     ...newAgyNoticeState(),
+    ...newAgyToolState(),
     ...newPromptSendState(),
     ...newFactsState(),
     ...newTurnAbortState(),

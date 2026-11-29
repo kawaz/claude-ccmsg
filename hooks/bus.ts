@@ -33,7 +33,12 @@
 // left, `next` failing or the budget running out.
 import type * as v from "valibot";
 import { errorText, type Output, parseWith } from "@ccmsg/protocol/parse";
-import { type AgyNoticeState, AgyTurnInputSchema, agyTurnStarted } from "./agy.ts";
+import {
+  type AgyNoticeState,
+  type AgyToolState,
+  AgyTurnInputSchema,
+  agyTurnStarted,
+} from "./agy.ts";
 import {
   AnyInputSchema,
   CommandRunInputSchema,
@@ -98,7 +103,7 @@ import {
   subagentTurnCompleted,
   subagentTurnStarted,
 } from "./subagents.ts";
-import { toolsAtStart } from "./tools.ts";
+import { agyToolAtTurn, toolsAtStart } from "./tools.ts";
 import {
   rowAppended,
   SessionAppendInputSchema,
@@ -215,6 +220,7 @@ export async function fanOut<E, R>(
 type BusState = LifecycleState &
   SidecarState &
   AgyNoticeState &
+  AgyToolState &
   ForkState &
   PromptSendState &
   FactsState &
@@ -370,6 +376,14 @@ export function registerBus(on: On, state: BusState): void {
       concern("agy", AgyTurnInputSchema, {
         when: subagent,
         before: (input) => agyTurnStarted($, state, input),
+      }),
+      // The tool's choices follow the daemon's list (DR-0066 §3); the turn
+      // does not wait for it.
+      concern("agy", AgyTurnInputSchema, {
+        when: mainThread,
+        after: () => {
+          void agyToolAtTurn($, state);
+        },
       }),
     ]),
   ).catch(async (_$, e, next) => next(e));

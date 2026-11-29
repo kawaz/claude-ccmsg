@@ -9,10 +9,18 @@
 // subagent refuses the append; its text is kept here and appended at that
 // agent's next `turn.start`, before `next` (K15), which the daemon's wake that
 // follows starts.
+//
+// The tool's `model` and `effort` are shown as the choices of the daemon's
+// list of agy's models (§3): the tool is registered once the daemon gives
+// the list, and registered again, replacing it, at a main turn's start when
+// the list changed. With no list the tool is not registered.
+import type { JsonSchema } from "@valibot/to-json-schema";
 import * as v from "valibot";
 import {
   AgyAbortResponseTextSchema,
   AgyFieldsSchema,
+  type AgyModelsResponse,
+  AgyModelsResponseTextSchema,
   AgyRunResponseTextSchema,
   AgyStatusResponseTextSchema,
   agyRefusalText,
@@ -33,6 +41,84 @@ export interface AgyNoticeState {
 
 export function newAgyNoticeState(): AgyNoticeState {
   return { agyHeld: new Map() };
+}
+
+/** The choices the tool was last registered with, as one text (§3). */
+export interface AgyToolState {
+  agyChoices: string | undefined;
+}
+
+export function newAgyToolState(): AgyToolState {
+  return { agyChoices: undefined };
+}
+
+/** The tool's schema with the list's choices laid over `model` and
+ * `effort`: still one object, no oneOf / anyOf (§3, DR-0018 §3.7). A list of
+ * series none of which has an effort shows no `effort`, an enum having to
+ * name one value at least. */
+export function agyToolInputSchema(base: JsonSchema, choices: AgyModelsResponse): JsonSchema {
+  const { effort: _effort, ...properties } = base.properties ?? {};
+  return {
+    ...base,
+    properties: {
+      ...properties,
+      model: { type: "string", enum: [...choices.models] },
+      ...(choices.efforts.length > 0
+        ? { effort: { type: "string", enum: [...choices.efforts] } }
+        : {}),
+    },
+  };
+}
+
+/** Register the tool `agy` with the daemon's list of agy's models, when the
+ * list differs from the one it was registered with (§3). Without a list the
+ * tool is left as it is (unregistered before the first list), and why is
+ * logged. Never rejects. */
+export async function registerAgyTool(
+  $: Engine,
+  state: AgyToolState,
+  base: JsonSchema,
+): Promise<void> {
+  const asked = await daemonOp($, { op: "agy_models" });
+  const why = agyChoicesOf(asked);
+  if (typeof why === "string") {
+    $.ui.log(`ccmsg: agy is not registered: ${why}`, { to: "debug" });
+    return;
+  }
+  const key = JSON.stringify(why);
+  if (key === state.agyChoices) return;
+  try {
+    await $.tool.register({
+      name: "agy",
+      description: "Ask an agy conversation",
+      inputSchema: agyToolInputSchema(base, why),
+      isDeferred: true,
+    });
+    state.agyChoices = key;
+  } catch (e) {
+    $.ui.log(`ccmsg: agy is not registered: ${errorText(e)}`, { to: "debug" });
+  }
+}
+
+/** The list the daemon answered, or why there is none, in words. */
+function agyChoicesOf(asked: DaemonOpOutcome): AgyModelsResponse | string {
+  switch (asked.kind) {
+    case "no_daemon":
+      return "ccmsg の daemon が居ない";
+    case "outdated":
+      return "ccmsg の daemon がこの plugin より古い";
+    case "unanswered":
+      return `ccmsg の daemon から返事が無かった: ${asked.reason}`;
+    case "answered":
+      break;
+  }
+  const answered = parseWith(AgyModelsResponseTextSchema, asked.text);
+  if (answered.ok) {
+    return answered.value.models.length > 0 ? answered.value : "agy の一覧に系列が無い";
+  }
+  const refusal = parseWith(RefusalTextSchema, asked.text);
+  if (refusal.ok) return `${refusal.value.error.code}: ${refusal.value.error.msg}`;
+  return `ccmsg の daemon が一覧を返さなかった: ${asked.text}`;
 }
 
 /** What Claude Code says when the id names no running loop (C10). */

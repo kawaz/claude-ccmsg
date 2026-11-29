@@ -360,7 +360,7 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
       op: "agy_run",
       run: {
         prompt: "p",
-        model: "gemini-3.8-flash",
+        model: "flash",
         effort: "low",
         cwd: "/w",
         dirs: [{ path: "/d", write: true }],
@@ -378,6 +378,7 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
     ok: { op: "agy_status", status: { agyid: "c1", seq: 2, verbose: true } },
     bad: [{ op: "agy_status" }, { op: "agy_status", status: { agyid: "c1", seq: 0 } }],
   },
+  agy_models: { ok: { op: "agy_models" }, bad: [] },
   agy_abort: {
     ok: { op: "agy_abort", abort: { agyid: "c1" } },
     bad: [

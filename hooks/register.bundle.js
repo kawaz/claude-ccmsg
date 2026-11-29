@@ -1216,6 +1216,13 @@ var AgyAbortRequestSchema = object({
   op: literal("agy_abort"),
   abort: AgyAbortSchema
 });
+var AgyModelsRequestSchema = object({ op: literal("agy_models") });
+var AgyModelsResponseSchema = object({
+  ok: literal(true),
+  models: array(string()),
+  efforts: array(AgyEffortSchema)
+});
+var AgyModelsResponseTextSchema = jsonText(AgyModelsResponseSchema);
 var AgyRunResponseSchema = object({
   ok: literal(true),
   agyid: AgyIdSchema,
@@ -1273,6 +1280,7 @@ var AgyAbortResponseSchema = object({
 var AgyAbortResponseTextSchema = jsonText(AgyAbortResponseSchema);
 var AgyErrorCode = {
   agy_not_configured: "agy_not_configured",
+  agy_models_unavailable: "agy_models_unavailable",
   agy_unknown_conversation: "agy_unknown_conversation",
   agy_dirs_unsupported: "agy_dirs_unsupported",
   agy_not_started: "agy_not_started",
@@ -1285,12 +1293,14 @@ function agyRefusalText(code, msg) {
   switch (code) {
     case AgyErrorCode.agy_not_configured:
       return `agy は設定されていない (${msg})。人が daemon の config に agy の節を足す`;
+    case AgyErrorCode.agy_models_unavailable:
+      return `agy の使えるモデルの一覧が取れていないので何もしていない: ${msg}。人が端末で agy を 1 回起こしてサインインする`;
     case AgyErrorCode.agy_unknown_conversation:
       return `この daemon が発行した agyid ではない (${msg})。agyid を確かめる (分からなければ agyid を付けない status)。新しい会話なら agyid を付けずに model (要れば effort も) を書く`;
     case AgyErrorCode.agy_dirs_unsupported:
       return `ホストで動く版では守れない dirs があるので何もしていない: ${msg}。書かれてよいなら write: true にし containerpath を外す。困るなら写しを作って渡す`;
     case AgyErrorCode.agy_not_started:
-      return `会話は始まっていない: ${msg}。利用枠なら時間を置いて短い依頼で確かめるか別の系統のモデルで始める (agy の言う戻りの時間は当てにならない)。authentication failed or timed out なら人が端末で agy を 1 回起こしてサインインする。invalid model selection 等なら model と effort の組み合わせを書き直す`;
+      return `会話は始まっていない: ${msg}。利用枠なら時間を置いて短い依頼で確かめるか別の系統のモデルで始める (agy の言う戻りの時間は当てにならない)。authentication failed or timed out なら人が端末で agy を 1 回起こしてサインインする。invalid model selection 等なら model と effort を schema の選択肢から選び直す`;
     case AgyErrorCode.agy_conversation_mismatch:
       return `agy がこの会話を見つけられなかった (${msg})。新しい会話として run し直す`;
     case AgyErrorCode.agy_conversation_busy:
@@ -1401,7 +1411,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 25 };
+var PROTOCOL_VERSION = { major: 2, minor: 26 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -1996,6 +2006,62 @@ async function forkReported($, state, e) {
 
 function newAgyNoticeState() {
   return { agyHeld: new Map };
+}
+function newAgyToolState() {
+  return { agyChoices: undefined };
+}
+function agyToolInputSchema(base, choices) {
+  const { effort: _effort, ...properties } = base.properties ?? {};
+  return {
+    ...base,
+    properties: {
+      ...properties,
+      model: { type: "string", enum: [...choices.models] },
+      ...choices.efforts.length > 0 ? { effort: { type: "string", enum: [...choices.efforts] } } : {}
+    }
+  };
+}
+async function registerAgyTool($, state, base) {
+  const asked = await daemonOp($, { op: "agy_models" });
+  const why = agyChoicesOf(asked);
+  if (typeof why === "string") {
+    $.ui.log(`ccmsg: agy is not registered: ${why}`, { to: "debug" });
+    return;
+  }
+  const key = JSON.stringify(why);
+  if (key === state.agyChoices)
+    return;
+  try {
+    await $.tool.register({
+      name: "agy",
+      description: "Ask an agy conversation",
+      inputSchema: agyToolInputSchema(base, why),
+      isDeferred: true
+    });
+    state.agyChoices = key;
+  } catch (e) {
+    $.ui.log(`ccmsg: agy is not registered: ${errorText(e)}`, { to: "debug" });
+  }
+}
+function agyChoicesOf(asked) {
+  switch (asked.kind) {
+    case "no_daemon":
+      return "ccmsg の daemon が居ない";
+    case "outdated":
+      return "ccmsg の daemon がこの plugin より古い";
+    case "unanswered":
+      return `ccmsg の daemon から返事が無かった: ${asked.reason}`;
+    case "answered":
+      break;
+  }
+  const answered = parseWith(AgyModelsResponseTextSchema, asked.text);
+  if (answered.ok) {
+    return answered.value.models.length > 0 ? answered.value : "agy の一覧に系列が無い";
+  }
+  const refusal = parseWith(RefusalTextSchema, asked.text);
+  if (refusal.ok)
+    return `${refusal.value.error.code}: ${refusal.value.error.msg}`;
+  return `ccmsg の daemon が一覧を返さなかった: ${asked.text}`;
 }
 var NO_RUNNING_LOOP = "no running loop";
 async function appendNotice($, state, args) {
@@ -3540,7 +3606,7 @@ var TOOL_INPUT_SCHEMAS = {
     ]
   }
 };
-async function registerTools($) {
+async function registerTools($, state) {
   const registered = await Promise.allSettled([
     $.tool.register({
       name: "send",
@@ -3578,12 +3644,7 @@ async function registerTools($) {
       inputSchema: TOOL_INPUT_SCHEMAS.comment_reply,
       isDeferred: true
     }),
-    $.tool.register({
-      name: "agy",
-      description: "Ask an agy conversation",
-      inputSchema: TOOL_INPUT_SCHEMAS.agy,
-      isDeferred: true
-    })
+    registerAgyTool($, state, TOOL_INPUT_SCHEMAS.agy)
   ]);
   for (const outcome of registered) {
     if (outcome.status === "rejected") {
@@ -3793,7 +3854,11 @@ async function commentReplyTool($, state, e) {
 }
 async function toolsAtStart($, state) {
   if (state.interactive)
-    await registerTools($);
+    await registerTools($, state);
+}
+async function agyToolAtTurn($, state) {
+  if (state.interactive)
+    await registerAgyTool($, state, TOOL_INPUT_SCHEMAS.agy);
 }
 function registerToolCalls(on, state) {
   on("tool.call", { tool: "mcp__ccmsg-v1__send" }, async ($, e) => ({
@@ -4029,6 +4094,12 @@ function registerBus(on, state) {
     concern("agy", AgyTurnInputSchema, {
       when: subagent,
       before: (input) => agyTurnStarted($, state, input)
+    }),
+    concern("agy", AgyTurnInputSchema, {
+      when: mainThread,
+      after: () => {
+        agyToolAtTurn($, state);
+      }
     })
   ])).catch(async (_$, e, next) => next(e));
   on("turn.complete", async ($, e, next) => fanOut($, e, next, "turn.complete", [
@@ -4087,6 +4158,7 @@ function newState() {
     ...newLifecycleState(),
     ...newSidecarState(),
     ...newAgyNoticeState(),
+    ...newAgyToolState(),
     ...newPromptSendState(),
     ...newFactsState(),
     ...newTurnAbortState(),

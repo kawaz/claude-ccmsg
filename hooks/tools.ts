@@ -41,7 +41,7 @@ import {
   PermitRequestResponseTextSchema,
   PermitToolInputSchema,
 } from "@ccmsg/protocol/permit-request";
-import { agyTool } from "./agy.ts";
+import { type AgyToolState, agyTool, registerAgyTool } from "./agy.ts";
 import { daemonOp } from "./daemon-op.ts";
 import type { Engine, On } from "./engine.ts";
 import { type ForkState, isBtwFork } from "./fork-ask.ts";
@@ -63,7 +63,7 @@ const TOOL_INPUT_SCHEMAS = toolInputSchemas();
  * an agent that has not read the skill is to keep too (DR-0062 §5).
  * Subagents and teammates see them too. A registration that fails is logged;
  * the session goes on without that tool. */
-async function registerTools($: Engine): Promise<void> {
+async function registerTools($: Engine, state: AgyToolState): Promise<void> {
   const registered = await Promise.allSettled([
     $.tool.register({
       name: "send",
@@ -101,13 +101,9 @@ async function registerTools($: Engine): Promise<void> {
       inputSchema: TOOL_INPUT_SCHEMAS.comment_reply,
       isDeferred: true,
     }),
-    // Answered at tool.run, after permission (DR-0066 §3, K12).
-    $.tool.register({
-      name: "agy",
-      description: "Ask an agy conversation",
-      inputSchema: TOOL_INPUT_SCHEMAS.agy,
-      isDeferred: true,
-    }),
+    // Answered at tool.run, after permission (DR-0066 §3, K12); its
+    // choices are the daemon's list of agy's models.
+    registerAgyTool($, state, TOOL_INPUT_SCHEMAS.agy),
   ]);
   for (const outcome of registered) {
     if (outcome.status === "rejected") {
@@ -401,9 +397,19 @@ async function commentReplyTool<E>($: Engine, state: ForkState, e: E): Promise<s
  * and /resume, so this is the one place. */
 export async function toolsAtStart(
   $: Engine,
-  state: Pick<LifecycleState, "interactive">,
+  state: Pick<LifecycleState, "interactive"> & AgyToolState,
 ): Promise<void> {
-  if (state.interactive) await registerTools($);
+  if (state.interactive) await registerTools($, state);
+}
+
+/** At a main turn's start: the tool `agy` registered again when the
+ * daemon's list of agy's models changed, or first when there was none at
+ * session.start (DR-0066 §3). */
+export async function agyToolAtTurn(
+  $: Engine,
+  state: Pick<LifecycleState, "interactive"> & AgyToolState,
+): Promise<void> {
+  if (state.interactive) await registerAgyTool($, state, TOOL_INPUT_SCHEMAS.agy);
 }
 
 /** The tools' calls, each by its tool's name; `state` tells a btw's fork's

@@ -149,6 +149,13 @@ type CommandRun = { exitCode: number; stdout: string; stderr: string };
 /** What the daemon's `POST /op` answers (DR-0046). */
 type OpAnswer = { status: number; text: string };
 
+/** The daemon's list of agy's models as the fake answers it (DR-0066 §3). */
+const AGY_CHOICES = {
+  ok: true,
+  models: ["neon", "carbon", "flash"],
+  efforts: ["low", "medium", "high", "xhigh"],
+};
+
 /** A `POST /op` body, as far as the fake daemon tells requests apart: the
  * op, and the session the hello names. */
 const OpRequestSchema = v.object({
@@ -192,6 +199,8 @@ interface Fake {
   /** How many times the module asked the daemon `ping`. Kept apart from
    * `asked` as the facts are: it goes with the guidance, before a prompt. */
   statuses: { count: number };
+  /** How many times the module asked the daemon for agy's models. */
+  agyModelsAsked: { count: number };
   /** The runs that asked the harness pid. */
   /** What each run got on standard input, by the index of the run. */
   stdins: (string | undefined)[];
@@ -309,6 +318,9 @@ function fakeEngine(
     /** What the daemon answers a `transcript_push` with, given the body: ok
      * when absent. */
     pushed?: (body: JsonObject) => Promise<{ status: number; text: string }>;
+    /** What the daemon answers `agy_models` with: AGY_CHOICES when absent,
+     * a function answering each ask in turn. */
+    agyModels?: () => OpAnswer;
   } = {},
 ): Fake {
   // HYOUI_NAMESPACE is still exported by environments set up for older hyoui;
@@ -323,6 +335,7 @@ function fakeEngine(
   const runs: string[][] = [];
   const checks: string[][] = [];
   const statuses = { count: 0 };
+  const agyModelsAsked = { count: 0 };
   const stdins: (string | undefined)[] = [];
   const spawns: Fake["spawns"] = [];
   const timers: Timer[] = [];
@@ -544,6 +557,18 @@ function fakeEngine(
             headers: { "content-type": "application/json" },
           };
         }
+        if (request.value.op === "agy_models") {
+          agyModelsAsked.count += 1;
+          const answered = options.agyModels?.() ?? {
+            status: 200,
+            text: JSON.stringify({ ...AGY_CHOICES, request_id: "op" }),
+          };
+          return {
+            ...answered,
+            ok: answered.status >= 200 && answered.status < 300,
+            headers: { "content-type": "application/json" },
+          };
+        }
         if (request.value.op === "ping") {
           statuses.count += 1;
           const webuiUrl = options.webuiUrl;
@@ -600,6 +625,7 @@ function fakeEngine(
     runs,
     checks,
     statuses,
+    agyModelsAsked,
     stdins,
     spawns,
     timers,
@@ -3517,7 +3543,8 @@ describe("the ccmsg tools", () => {
       ["agy", "Ask an agy conversation", true],
     ]);
     // agy's fields are one object of their types, no top-level oneOf / anyOf
-    // (DR-0066 §3, §14): which go together is the handler's to read.
+    // (DR-0066 §3, §14): which go together is the handler's to read. Its
+    // model and effort are the choices of the daemon's list of agy's models.
     expect(fake.tools[6]?.inputSchema).toEqual({
       type: "object",
       properties: {
@@ -3525,8 +3552,8 @@ describe("the ccmsg tools", () => {
         agyid: { type: "string", description: "Id a run returned" },
         seq: { type: "integer" },
         prompt: { type: "string" },
-        model: { type: "string" },
-        effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
+        model: { type: "string", enum: ["neon", "carbon", "flash"] },
+        effort: { type: "string", enum: ["low", "medium", "high", "xhigh"] },
         cwd: { type: "string" },
         dirs: {
           type: "array",
@@ -3603,6 +3630,84 @@ describe("the ccmsg tools", () => {
       type: "object",
       properties: { text: { type: "string", description: "日本語" } },
       required: ["text"],
+    });
+  });
+
+  // The tool agy's choices are the daemon's list (DR-0066 §3): without one
+  // the tool is not registered, and a main turn's start registers it again
+  // when the list changed.
+  describe("agy's registration follows the daemon's list of agy's models", () => {
+    const listing = (choices: object) => (): OpAnswer => ({
+      status: 200,
+      text: JSON.stringify({ ok: true, ...choices, request_id: "op" }),
+    });
+    const NO_LIST = (): OpAnswer => ({
+      status: 200,
+      text: JSON.stringify({
+        ok: false,
+        error: { code: "agy_models_unavailable", msg: "agy models をまだ読んでいない" },
+        request_id: "op",
+      }),
+    });
+    const agyRegistrations = (fake: Fake) => fake.tools.filter((t) => t.name === "agy");
+
+    test("no list: the other tools are registered and agy is not, and why is logged", async () => {
+      const fake = fakeEngine({ command: printing({}), agyModels: NO_LIST });
+      registerOn(fake);
+      await fire(fake, "session.start", START, async () => ({}));
+      expect(fake.tools.map((t) => t.name)).toEqual([
+        "send",
+        "say",
+        "peers",
+        "launch",
+        "permit",
+        "comment_reply",
+      ]);
+      expect(fake.logs).toContain(
+        "ccmsg: agy is not registered: agy_models_unavailable: agy models をまだ読んでいない",
+      );
+    });
+
+    test("a main turn's start registers it again when the list changed, and not when it did not", async () => {
+      let answer = listing({ models: ["carbon"], efforts: ["low"] });
+      const fake = fakeEngine({ command: printing({}), agyModels: () => answer() });
+      registerOn(fake);
+      await fire(fake, "session.start", START, async () => ({}));
+      await fire(fake, "turn.start", { text: "hi", turnId: "t1" }, async () => ({}));
+      await settle();
+      expect(agyRegistrations(fake)).toHaveLength(1);
+      answer = listing({ models: ["carbon", "neon"], efforts: ["low", "xhigh"] });
+      await fire(fake, "turn.start", { text: "hi", turnId: "t2" }, async () => ({}));
+      await settle();
+      const [, again] = agyRegistrations(fake);
+      expect(again?.inputSchema).toMatchObject({
+        properties: {
+          model: { type: "string", enum: ["carbon", "neon"] },
+          effort: { type: "string", enum: ["low", "xhigh"] },
+        },
+      });
+      // A subagent's turn does not ask.
+      const asked = fake.agyModelsAsked.count;
+      await fire(fake, "turn.start", { text: "", turnId: "t3", agentId: "a1" }, async () => ({}));
+      await settle();
+      expect(fake.agyModelsAsked.count).toBe(asked);
+    });
+
+    test("no list at session.start: registered at the first main turn's start that has one", async () => {
+      let answer = NO_LIST;
+      const fake = fakeEngine({ command: printing({}), agyModels: () => answer() });
+      registerOn(fake);
+      await fire(fake, "session.start", START, async () => ({}));
+      expect(agyRegistrations(fake)).toHaveLength(0);
+      answer = listing({ models: ["pro-orchestrator"], efforts: [] });
+      await fire(fake, "turn.start", { text: "hi", turnId: "t1" }, async () => ({}));
+      await settle();
+      const [registered] = agyRegistrations(fake);
+      // A list without efforts shows no effort.
+      expect(registered?.inputSchema).toMatchObject({
+        properties: { model: { type: "string", enum: ["pro-orchestrator"] } },
+      });
+      expect(registered?.inputSchema).not.toHaveProperty("properties.effort");
     });
   });
 
@@ -4500,7 +4605,7 @@ describe("the ccmsg tools", () => {
       const result = await runTool(fake, AGY, {
         op: "run",
         prompt: "p",
-        model: "gemini-3.8-flash",
+        model: "flash",
         effort: "low",
         tool: AGY,
         tool_use_id: "toolu_1",
@@ -4509,7 +4614,7 @@ describe("the ccmsg tools", () => {
       expect(fake.asked.map((a) => a.body)).toEqual([
         {
           op: "agy_run",
-          run: { prompt: "p", model: "gemini-3.8-flash", effort: "low" },
+          run: { prompt: "p", model: "flash", effort: "low" },
           agent_id: "a1",
           hello: HELLO,
         },

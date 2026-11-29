@@ -33,7 +33,7 @@ tool の裏では agy を起こし、stream-json で ccmsg が入出力する。
 本文はこれを前提にし、覆さない。
 
 - K1: run は非同期。agyid はすぐ返し、応答は後で知らせとして届ける
-- K2: 新規の時に model は必須、effort は任意で、書かれた時だけ `--effort` を agy に渡す (kawaz 2026-11-27)。強さ付きのモデル名だけの呼び出しと、強さの無い系列名 + effort の呼び出しの両方が通る
+- K2: 新規の時に model は必須、effort は任意。model は agy のモデルの系列名 (`carbon`)、effort は強さで、どちらも tool の schema の選択肢から選ぶ。どんな指定ができるかを呼び手に調べさせない。正確なモデル名との対応は daemon が `agy models` の一覧から作り、各系列の最新の版の `<モデル名>` (`gemini-4-carbon-high`) を `--model` だけで渡す (kawaz 2026-11-29、作り方は §3)
 - K3: 権限は全許可 (`--dangerously-skip-permissions`)。書ける範囲はコンテナで囲う前提。最初はホスト上で動かし、コンテナで動かす実験を並行して進め、使えそうになったら切り替える
 - K4: model を run ごとに替えない (cache が効かなくなる)
 - K5: agyid は起動したセッション以外も使ってよい (セッションの引き継ぎで agy の会話も引き継げる)
@@ -160,7 +160,7 @@ Claude Code のセッションのエージェントが、別の系統のモデ�
 
 ### 2. config と agy の起こし方
 
-daemon config に `agy` の節を足す。節が無い環境では tool は使えない。tool の登録は節の有無によらず行い、呼ばれた時に daemon が `agy_not_configured` で断る (`launch` の `launcher_not_configured` と同じ)。
+daemon config に `agy` の節を足す。節が無い環境では tool は使えない。daemon は `agy models` の一覧を読めないので、module は tool を登録しない (§3)。登録の後に節を外した daemon への呼び出しは `agy_not_configured` で断る (`launch` の `launcher_not_configured` と同じ)。
 
 ```ts
 agy: {
@@ -172,7 +172,7 @@ agy: {
 
 - **`command`**: agy を起こす argv の先頭。先頭の要素は `launch_command` と同じ規則で、config を読む時に絶対パスに固定する (DR-0018 §3.1)。daemon はこの後ろに agy の引数を足して shell を介さずに起こす。差し替えるコマンドの契約は 3 つ: 後ろの引数を agy に渡す、標準入力と標準出力を agy のものとしてそのまま継ぐ、受けた SIGINT を agy の本体に届ける (`agy` 自身は本体を exec する、A7。exec しない shell を挟むと pid 宛ての SIGINT は本体に届かない、A21。daemon が起こしたものへの SIGINT は process group に送る (Q23) ので、shell を挟んでも本体に届く)。コンテナで起こす版はここを差し替える (Q5)
 - **`clean_env` / `keep_env`**: agy に継がせる環境から落とすキーと残すキーのパターン (意味は DR-0018 §3.1)。既定は起動コマンドの `clean_env` / `keep_env` の既定と同じ (`packages/daemon/src/env-patterns.ts` の `SESSION_ENV_CLEAN` / `SESSION_ENV_KEEP`)。`CLAUDE*`・`ANTHROPIC_*`・`AI_AGENT` を落とすのは、daemon の環境にセッションの token 等が残っていることがあり (C9)、全許可の agy のモデルがそれを読めるから。`CLAUDE_CONFIG_DIR` はパスだけで資格情報を持たないので残す。`TMPDIR` は起動コマンドと同じく置き換える (DR-0002 §2)
-- daemon が足す引数は `--input-format stream-json --output-format stream-json --dangerously-skip-permissions --model <model>` と、`effort` が書かれた時だけ `--effort <effort>`、`dirs` の各 `path` の `--add-dir <path>`。プロセスの無い会話を再開する時は `--conversation <agyid>` を足し (A5)、model・effort (記録に有れば)・cwd・dirs は記録の値を使う (K4)。強さ付きのモデル名に違う強さの effort を足すと、agy は `init` の前にエラーで終わる (A24)
+- daemon が足す引数は `--input-format stream-json --output-format stream-json --dangerously-skip-permissions --model <モデル名>` と、`dirs` の各 `path` の `--add-dir <path>`。`<モデル名>` は `model` と `effort` から daemon が一覧で選んだ 1 つ (§3) で、`--effort` は渡さない (強さ付きのモデル名に違う強さの `--effort` を足すと、agy は `init` の前にエラーで終わる、A24)。プロセスの無い会話を再開する時は `--conversation <agyid>` を足し (A5)、モデル名・cwd・dirs は記録の値を使う (K4)。記録がモデル名の横に `effort` を持つ時は `--effort <effort>` も足す
 
 ### 3. tool の入力
 
@@ -183,8 +183,8 @@ op:      "run" | "status" | "abort"                                  (必須)
 agyid:   string                                                      # Id a run returned
 seq:     integer
 prompt:  string
-model:   string
-effort:  "low" | "medium" | "high" | "xhigh" | "max"
+model:   <daemon の一覧の系列名>                                     # "neon" | "carbon" | ...
+effort:  <daemon の一覧に出た強さ>                                   # "low" | "medium" | ...
 cwd:     string
 dirs:    { path: string, containerpath?: string, write: boolean }[]
 verbose: boolean
@@ -201,12 +201,20 @@ field の組み合わせは schema に書かず、handler が読む valibot の�
 | abort | `agyid` | none |
 
 - 表に無い field を書いた呼び出しは断る。続きの run に `model` 等を書いた時に黙って捨てると、呼び手が「効いた」と思い込む (DR-0018 §3.2 と同じ理由、K4)
-- `model` は agy のモデル名をそのまま受ける文字列 (A15)。強さの無い系列名 (`gemini-3.8-flash`) も agy は受ける (A24)。`effort` は任意で、書かれた時だけ `--effort` で渡す。値は agy の `--effort` の 5 つで、系列によって使えない値がある (`gemini-3.8-flash` に `max` は無い、A24)。名前と effort が agy に合わない時は、agy が `init` の前にエラーで終わるので、run は §6 の起こせなかった時の文で断られる
+- `model` は agy のモデルの系列名、`effort` は強さ (K2)。schema の `model` と `effort` は、daemon の一覧の系列名と、一覧に出た強さの全部の選択肢 (enum) で、下の「モデルの一覧と系列名」のとおり作る。系列に無い effort (`carbon` の `xhigh`) は、agy を起こす前に、その系列で使える effort を並べて断る。effort を省いた時は、その系列に `medium` があれば `medium`、強さが 1 つだけならそれ、強さの無い系列なら付けない (どれでもない系列は、使える effort を並べて断る)
 - `cwd` は絶対パスで、存在するディレクトリ。無ければ呼び手のセッションのプロジェクトのディレクトリ (daemon が持つそのセッションの cwd)。`dirs` が無ければ同じ 1 つ (`cwd` と同じなら足さない)。`[]` は「足さない」
 - `dirs` の `write` は必須。ホストで動く版が受けるのは `write: true` で `containerpath` の無い要素だけで、それ以外の要素のある run は断る (§11、Q4)
 - `seq` は依頼の番号 (§4)。`verbose` は結果の詳しさ (K7): run では後で届く応答の、status ではその返事の詳しさ
 
 module は入力を読んだ後、`op` ごとの daemon の op (`agy_run` / `agy_status` / `agy_abort`、session role だけ) に写して頼む。subagent からの呼び出しなら `agent_id` を添える。
+
+**モデルの一覧と系列名** (kawaz 2026-11-29):
+
+- **一覧の取り方**: daemon が `agy models` (`command` の後ろに `models`。§2 と同じ環境で起こす) を走らせ、標準出力の `<モデル名>\t<表示名>` の行の 1 つ目の欄を読む (`Fetching available models...` の行は標準エラーに出る)。daemon の起動時に裏で読み、結果を `<state dir>/agy-models.json` に残す。次の起動は、読み終えるまでそのファイルの一覧で答える。run が一覧に無い系列や effort を指した時は、断る前に 1 回だけ読み直す。時間を決めて読み直すことはしない。15 秒で終わらない `agy models` は止めて、読めなかったものとする
+- **系列名の作り方**: モデル名の末尾の `-<強さ>` (強さは agy の 5 つのどれか) を強さとして外し、残りの `-` 区切りの語から、先頭の提供元の語 (`gemini` / `claude` / `gpt` 等) と、数字と `.` だけの版の語を除いて `-` でつなぐ。2026-11-29 の一覧からは `neon` `carbon` `argon` `hydrogen` `pro-orchestrator-neon` `pro-orchestrator` `pro-orchestrator-argon` `flash` `opus` `sonnet` `oss-120b` ができる。末尾が強さでないモデル名 (`gemini-pro-orchestrator`) は、強さの無い系列 (effort を書いたら断る)。系列名の語が残らないモデル名は使わない
+- **最新の版の選び方**: 同じ系列名で版が違うものは、版の語を `.` でも区切った数の並びとして前から比べ、大きい方 (最新) の版のモデル名だけを使う。前から同じで長い方を新しいとする (`5-5` は `5` より新しい)。提供元が違って系列名と版が同じになったものは、強さごとに一覧で先に出た方を使う
+- **登録の時機**: module は session.start で daemon の op `agy_models` に系列名と強さを聞き、それを `model` と `effort` の選択肢にして tool を登録する。本体の turn の始まりにも聞き直し、前に登録した選択肢と違えば同じ名前で登録し直す (`$.tool.register` は同じ名前を置き換える)。subagent / teammate の turn では聞かない
+- **取れない時**: `agy models` が失敗した時 (サインインしていない、agy が無い) は、前に読んだ一覧 (メモリかファイル) を使い続ける。それも無ければ daemon は `agy_models` を `agy_models_unavailable` で断り、module は tool を登録せず、理由を debug の log に出す。model を自由な文字列にする等の代わりの形は持たない。一度も一覧が無かったセッションでも、後の本体の turn の始まりで一覧が取れれば、そこで登録する
 
 ### 4. 会話のキーと記録
 
@@ -217,7 +225,7 @@ module は入力を読んだ後、`op` ごとの daemon の op (`agy_run` / `agy
 
 | 置くもの | 中身 |
 |---|---|
-| 会話の記録 | `created_at`、`created_by` (頼んだセッション)<br>`model`・`effort`・`cwd`・`dirs` (最初の run の値。変わらない。`effort` は書かれなかった時は無し)<br>`usage_total` (会話の累計。`result` の `usage` が既に会話の累計なので (A18)、最後に受けた `result` の `usage`)<br>`process` (今のプロセス: pid、OS から読んだ起動時刻 (秒まで、Q22)、argv、出力の置き場、出力を読んだ所の byte offset。無ければプロセス無し) |
+| 会話の記録 | `created_at`、`created_by` (頼んだセッション)<br>`model` (agy に渡したモデル名、`gemini-4-carbon-high`)・`cwd`・`dirs` (最初の run の値。変わらない)。モデル名の横に `effort` を持つ記録は、その `--effort` も渡して再開する (§2)<br>`usage_total` (会話の累計。`result` の `usage` が既に会話の累計なので (A18)、最後に受けた `result` の `usage`)<br>`process` (今のプロセス: pid、OS から読んだ起動時刻 (秒まで、Q22)、argv、出力の置き場、出力を読んだ所の byte offset。無ければプロセス無し) |
 | 依頼の記録 (`seq` ごと) | 受けた時刻、応答の届け先 (セッションの id と、subagent なら agent id)、`verbose`<br>agy の標準入力に書き終えたかと、書き終えた時刻 (§6)<br>結果 (無ければ未完): `result` を受けた時刻と、`result` (A10) の `status`・`finished_reason`・`response`・`denied_actions`・`usage`・`duration_seconds` (`usage` と `duration_seconds` は会話の累計の値のまま、A18。依頼ごとの値は §7 で作る、Q20)、または `result` にならなかった終わり方 (応答せずに終わった: agy が出した文、分かる時は終了コード / agy に書けたか確かめられなかった)<br>届けた結果 (届いた / 届かなかった理由) |
 | 長い応答の実体 | 4096 bytes 以上の `response` (§7) |
 | プロセスの出力 | 起動ごとの `stdout.jsonl` と `stderr` (§5) |
@@ -265,9 +273,11 @@ Design rationale: 子の出力は pipe で読むのが普通で、`launch` も�
 |---|---|---|
 | config に `agy` の節が無い | agy は設定されていない | 人が config に節を足す |
 | 入力が形に合わない / `cwd`・`dirs` が存在しない | 何もしていない: 理由 | 書き直す |
+| 一覧に無い系列、系列に無い effort (一覧を 1 回読み直した後も) | 何もしていない: その系列で使える effort、または一覧の系列名 | 並んだものから選び直す |
+| `agy models` の一覧が一度も取れていない | agy の使えるモデルの一覧が取れていない: `agy models` の失敗の文 | 人が端末で `agy` を 1 回起こしてサインインする |
 | 知らない agyid | この daemon が発行した agyid ではない | agyid を確かめる (分からなければ agyid を付けない status)。新しい会話なら `agyid` を付けずに `model` (要れば `effort` も) を書く |
 | ホストで守れない `dirs` (§11) | どの要素か。何もしていない | 書かれてよいなら `write: true` にする。困るなら写しを作って渡す |
-| agy を起こせない、`init` が 15 秒の内に出ない、出る前に終わった | 会話は始まっていない。agy が出した文 (`init` の前の `result` の `error` と標準エラー) | 利用枠 (A13) なら時間を置いて短い依頼で確かめるか、別の系統のモデルで始める (agy の言う戻りの時間は当てにならない)。`authentication failed or timed out` ならサインインしていない (A23) ので、人が端末で `agy` を 1 回起こしてサインインする。`invalid model selection` 等なら model と effort の組み合わせを書き直す (A24) |
+| agy を起こせない、`init` が 15 秒の内に出ない、出る前に終わった | 会話は始まっていない。agy が出した文 (`init` の前の `result` の `error` と標準エラー) | 利用枠 (A13) なら時間を置いて短い依頼で確かめるか、別の系統のモデルで始める (agy の言う戻りの時間は当てにならない)。`authentication failed or timed out` ならサインインしていない (A23) ので、人が端末で `agy` を 1 回起こしてサインインする。`invalid model selection` 等なら model と effort を schema の選択肢から選び直す (A24) |
 | 再開で別の ID になった | agy がこの会話を見つけられなかった | 新しい会話として run し直す |
 | daemon が依頼を書けないプロセスがその会話を開いている | そのプロセスの pid と、ターン中かどうか | 前の daemon が起こしたものなら、応答が届くのを待って run し直す (急ぐなら abort)。ccmsg の外のものなら、それを終えてから run し直す |
 | 2 重に起きて、自分の起こした方が後だったので止めた (K13) | 依頼は書いていない | run し直す |
@@ -312,7 +322,7 @@ Design rationale: 子の出力は pipe で読むのが普通で、`launch` も�
 | 最低限 | `pending`: 数 | ターン中か (0 ならターン中でない)。今 run を投げると何件の後になるか |
 | 最低限 | `undelivered`: `seq` の列 | 届けられなかった応答があるか (引き継いだ時、受け損ねた時) |
 | 最低限 | `result`: `seq`・時刻・`status`・`finished_reason`・`response`・`error` | その依頼の結果は何か。`seq` を付ければその依頼、付けなければ最後に結果の出た依頼。`error` は、応答せずに終わったのか、agy に書けたか確かめられなかったのかを言う |
-| 詳細 | `model`・`effort` (書かれた時だけ)・`cwd`・`dirs`・`created_at` | この会話は何で動いているか |
+| 詳細 | `model` (系列名)・`effort` (強さ。強さの無い系列なら無し)・`cwd`・`dirs`・`created_at` | この会話は何で動いているか。`model` と `effort` は記録のモデル名から系列名の作り方 (§3) で読み、記録がモデル名の横に持つ `effort` があればそれを使う。系列名の作れないモデル名はそのまま返す |
 | 詳細 | `usage_total`、`result.usage` (`cache_read_tokens` を含む。§7 と同じく依頼ごとの値、Q20)・`result.duration_seconds` (§7 と同じく依頼ごとの値)・`result.denied_actions` | どれだけ使ったか、その依頼で cache がどれだけ効いたか |
 | 詳細 | `idle_seconds` (最後の結果からの経過) | 最後の依頼からどれだけ空いたか。次に cache が当たるかの予測には使えない (Gemini は間隔で決まらない、A11)。agy 経由の Claude のモデルでは 5 分前後が会話の分の目安 |
 | 詳細 | `quota`: agy が出した戻りまでの時間の文と、それが出た時刻 (最後の失敗が利用枠の時) | 利用枠切れだったか。agy の言う時間はそのまま返すが当てにならない (A13) ので、その時間まで待つ判断には使わない |
@@ -420,7 +430,8 @@ allow を足したプロジェクトでは、筋 2〜6 は塞がらない。ほ�
 - 照合できないプロセスに信号を送らない
 - 書けたか確かめられなかった依頼を、実行したとも実行していないとも返さない
 - 応答の本文を封筒や `agent.send` に載せない (本文は append だけ、起こす文の本文は `.` だけ。K14、K15)。足した時に相手が走っていたかで、起こす文を送るかを変えない (K16)。同じ応答を届け直さない (daemon が落ちた時の二重を除く、§7)
-- 続きの run は記録の model・effort・cwd・dirs で起こす。知らない agyid では何も起こさない
+- 続きの run は記録のモデル名・cwd・dirs (と、記録にあれば effort) で起こす。知らない agyid では何も起こさない
+- 新しい run は `--model` に一覧のモデル名 1 つだけを渡し、`--effort` を渡さない。系列に無い effort では agy を起こさない
 - tool の input schema は top-level に `oneOf` / `anyOf` を持たない
 
 ## 裁定 (kawaz 2026-11-28、AGY-Q8)
@@ -451,7 +462,6 @@ allow を足したプロジェクトでは、筋 2〜6 は塞がらない。ほ�
 本物の agy を呼んで確かめること (M18・M21〜M25 は Claude Code の側)。
 
 - M5: stream-json で起こした時の、利用枠が尽きている場合の出方 (標準出力か標準エラーか、JSON の行か、`init` の前か後か、時間)。終了コードが取れない時に、出力に残った行だけで利用枠切れを見分けられるか。サインインしていない時の `-p` の 60 秒待ち (A14) と stream-json の 0.2 秒 (A23) の違いが、標準入力が端末でないためか stream-json のためか。§6、§10
-- M6: 強さの無い系列名を `--effort` 無しで渡した時の出方。系列名 + `--effort low` と強さ付きの `-low` が同じ強さか (thinking_tokens のばらつきが大きく、1〜2 回では言えなかった)。§2、§3
 - M8: `result` の後に、agy の中の裏の処理が残る例があるか、あればその出方 (試した 3 種 6 回では無かった、A25)。Q8、§7
 - M12: Linux 版の agy がコンテナで動くか、資格情報をどう渡すか。§12
 - M15: 数百 KB を読ませる 10〜50 分の依頼 1 回で標準出力に書かれる量 (短いターンの量は A28)。§5

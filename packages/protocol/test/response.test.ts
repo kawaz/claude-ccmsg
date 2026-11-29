@@ -426,6 +426,7 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
     },
   ],
   agy_abort: [{ ok: true, outcome: "no_turn" }],
+  agy_models: [{ ok: true, models: ["carbon", "pro-orchestrator"], efforts: ["low", "medium"] }],
   session_kill: [{ ok: true, terminated: false }],
   session_restart: [
     { ok: true, restarted: true, session_id: SID, exit_code: 0, stdout: "o", stderr: "" },

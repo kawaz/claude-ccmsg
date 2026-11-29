@@ -193,7 +193,7 @@ auto mode の classifier に操作を止められた直後に、その操作を�
 agy (Antigravity の CLI) の会話に、チームメートに頼むのと同じ形で依頼する。別の系統のモデルの意見が要る時、長い調査や読み込みを任せる時に使う。Bash から `agy` を呼ばない。依頼を投げるとすぐ手が空き、応答は終わった時にこの会話に届く。同じ会話に続きを頼める。
 
 ```json
-{ "op": "run", "prompt": "<依頼>", "model": "gemini-3.8-flash", "effort": "low" }
+{ "op": "run", "prompt": "<依頼>", "model": "carbon", "effort": "high" }
 { "op": "run", "agyid": "<agyid>", "prompt": "<続きの依頼>" }
 { "op": "status", "agyid": "<agyid>" }
 { "op": "status", "agyid": "<agyid>", "seq": 2, "verbose": true }
@@ -201,7 +201,7 @@ agy (Antigravity の CLI) の会話に、チームメートに頼むのと同じ
 { "op": "abort", "agyid": "<agyid>" }
 ```
 
-- 新しい会話は `prompt` と `model` を書く。`effort` は書いた時だけ agy に渡る。強さ付きのモデル名 (`gemini-4-carbon-high`) には effort を書かないか同じ強さを書き、強さの無い系列名 (`gemini-3.8-flash`) なら effort で強さを選ぶ。`cwd` (絶対パス) と `dirs` (`[{ "path": "/abs", "write": true }]`) は新しい会話の時だけ書け、省くとこのセッションのプロジェクトのディレクトリになる
+- 新しい会話は `prompt` と `model` を書く。`model` は agy のモデルの系列名 (schema の選択肢) で、版は daemon が最新を選ぶ。`effort` は強さで、系列に無い強さは使える強さを並べて断られる。省くと `medium` (無ければその系列の既定)。`cwd` (絶対パス) と `dirs` (`[{ "path": "/abs", "write": true }]`) は新しい会話の時だけ書け、省くとこのセッションのプロジェクトのディレクトリになる
 - 続きは `agyid` と `prompt` だけを書く。model 等は最初の値のまま変わらない (書くと断られる)
 - `verbose: true` は、run なら後で届く応答に、status ならその返事に、使用量・時間・拒否された道具・会話の累計を足す
 - run の返事は `{ "agyid", "seq", "ahead" }` (`ahead` は前に書かれて終わっていない依頼の数)。応答は後で、頭に `agyid:<agyid> から:` の行の付いた JSON (`seq`・`status`・`response`、失敗なら `error`) として会話に足される。応答が足されるたびに本文が `.` だけの文も届き、止まっていた時はそれで起こされる。その `.` には返信せず、足された `agyid:` の文を読む。走っている時に届いた時も返信せず、今の作業を続ける

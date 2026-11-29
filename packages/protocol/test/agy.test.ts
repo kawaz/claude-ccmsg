@@ -17,7 +17,7 @@ describe("readAgyCall: the rows of §3's table", () => {
     const read = call({
       op: "run",
       prompt: "p",
-      model: "gemini-3.8-flash",
+      model: "flash",
       effort: "low",
       cwd: "/w",
       dirs: [{ path: "/d", write: true }],
@@ -29,7 +29,7 @@ describe("readAgyCall: the rows of §3's table", () => {
         op: "run",
         run: {
           prompt: "p",
-          model: "gemini-3.8-flash",
+          model: "flash",
           effort: "low",
           cwd: "/w",
           dirs: [{ path: "/d", write: true }],
@@ -42,6 +42,16 @@ describe("readAgyCall: the rows of §3's table", () => {
   test("a new run without model is refused (K2): effort is optional, model is not", () => {
     expect(call({ op: "run", prompt: "p" }).ok).toBe(false);
     expect(call({ op: "run", prompt: "p", model: "m" }).ok).toBe(true);
+  });
+
+  // Which series agy has, which efforts each has and the effort of a run
+  // without one are the daemon's list's (§3): the call keeps what it says.
+  test("a new run's series and effort are read as written; an effort not written stays so", () => {
+    expect(call({ op: "run", prompt: "p", model: "carbon" })).toEqual({
+      ok: true,
+      value: { op: "run", run: { prompt: "p", model: "carbon" } },
+    });
+    expect(call({ op: "run", prompt: "p", model: "carbon", effort: "huge" }).ok).toBe(false);
   });
 
   test("a run that goes on refuses model, effort, cwd and dirs rather than drop them (K4)", () => {

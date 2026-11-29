@@ -7,7 +7,8 @@ import * as v from "valibot";
 import { JsonValueSchema } from "./json-value.ts";
 import { jsonText, type Output, type Parsed, parseWith } from "./parse.ts";
 
-/** agy's `--effort` values (A15). */
+/** agy's efforts (A15): the strengths its model names end in
+ * (`gemini-4-carbon-high`). */
 export const AGY_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const AgyEffortSchema = v.picklist(AGY_EFFORTS);
 export type AgyEffort = Output<typeof AgyEffortSchema>;
@@ -52,7 +53,11 @@ export type AgyDir = Output<typeof AgyDirSchema>;
 
 const SeqSchema = v.pipe(v.number(), v.integer("seq は整数"), v.minValue(1, "seq は 1 から"));
 
-/** The tool's fields, each by its type: what the model is shown (§3). */
+/** The tool's fields, each by its type: what the model is shown (§3).
+ * `model` is a series of agy's models (`carbon`) and `effort` its strength;
+ * the choices the model is shown are the daemon's list of agy's models, laid
+ * over this shape when the tool is registered (`agyToolInputSchema`), and the
+ * daemon makes the model name agy takes of the two (K2). */
 export const AgyFieldsSchema = v.object({
   op: v.picklist(["run", "status", "abort"]),
   agyid: v.optional(AgyIdSchema),
@@ -68,7 +73,8 @@ export const AgyFieldsSchema = v.object({
 /** A field this call takes none of, named in the refusal. */
 const NOT_FOR_THIS_CALL = "この呼び出しには書けない field";
 
-/** run, a new conversation: `prompt` and `model` (K2). */
+/** run, a new conversation: `prompt` and `model` (K2). Whether agy has the
+ * series and the effort is the daemon's to read, from its list (§3). */
 export const AgyRunNewSchema = v.strictObject(
   {
     prompt: NonEmptySchema,
@@ -160,6 +166,19 @@ export const AgyAbortRequestSchema = v.object({
   abort: AgyAbortSchema,
 });
 export type AgyAbortRequest = Output<typeof AgyAbortRequestSchema>;
+
+/** The series and efforts agy's models have, the choices the tool's schema
+ * is registered with (§3). */
+export const AgyModelsRequestSchema = v.object({ op: v.literal("agy_models") });
+export type AgyModelsRequest = Output<typeof AgyModelsRequestSchema>;
+
+export const AgyModelsResponseSchema = v.object({
+  ok: v.literal(true),
+  models: v.array(v.string()),
+  efforts: v.array(AgyEffortSchema),
+});
+export type AgyModelsResponse = Output<typeof AgyModelsResponseSchema>;
+export const AgyModelsResponseTextSchema = jsonText(AgyModelsResponseSchema);
 
 /** A run taken: the request's number in the conversation, and how many
  * requests written before it have no result yet (§6). */
@@ -272,6 +291,9 @@ export const AGY_ABORT_WAIT_MS = 5_000;
 export const AgyErrorCode = {
   /** No `agy` section in the daemon config. */
   agy_not_configured: "agy_not_configured",
+  /** The daemon has no list of agy's models: `agy models` was never read
+   * (§3). */
+  agy_models_unavailable: "agy_models_unavailable",
   /** An agyid the daemon has no record of (Q12). */
   agy_unknown_conversation: "agy_unknown_conversation",
   /** A `dirs` entry the host version cannot keep (Q4). */
@@ -294,12 +316,14 @@ export function agyRefusalText(code: string, msg: string): string {
   switch (code) {
     case AgyErrorCode.agy_not_configured:
       return `agy は設定されていない (${msg})。人が daemon の config に agy の節を足す`;
+    case AgyErrorCode.agy_models_unavailable:
+      return `agy の使えるモデルの一覧が取れていないので何もしていない: ${msg}。人が端末で agy を 1 回起こしてサインインする`;
     case AgyErrorCode.agy_unknown_conversation:
       return `この daemon が発行した agyid ではない (${msg})。agyid を確かめる (分からなければ agyid を付けない status)。新しい会話なら agyid を付けずに model (要れば effort も) を書く`;
     case AgyErrorCode.agy_dirs_unsupported:
       return `ホストで動く版では守れない dirs があるので何もしていない: ${msg}。書かれてよいなら write: true にし containerpath を外す。困るなら写しを作って渡す`;
     case AgyErrorCode.agy_not_started:
-      return `会話は始まっていない: ${msg}。利用枠なら時間を置いて短い依頼で確かめるか別の系統のモデルで始める (agy の言う戻りの時間は当てにならない)。authentication failed or timed out なら人が端末で agy を 1 回起こしてサインインする。invalid model selection 等なら model と effort の組み合わせを書き直す`;
+      return `会話は始まっていない: ${msg}。利用枠なら時間を置いて短い依頼で確かめるか別の系統のモデルで始める (agy の言う戻りの時間は当てにならない)。authentication failed or timed out なら人が端末で agy を 1 回起こしてサインインする。invalid model selection 等なら model と effort を schema の選択肢から選び直す`;
     case AgyErrorCode.agy_conversation_mismatch:
       return `agy がこの会話を見つけられなかった (${msg})。新しい会話として run し直す`;
     case AgyErrorCode.agy_conversation_busy:
