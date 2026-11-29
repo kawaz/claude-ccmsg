@@ -756,7 +756,10 @@ export function StatusPanel({
         </div>
         <div class="status-gauge status-gauge-context">
           <dt>CONTEXT</dt>
-          <dd class="status-context" title={context?.title}>
+          <dd
+            class={`status-context${context?.tone !== undefined ? ` status-context-${context.tone}` : ""}`}
+            title={context?.title}
+          >
             {context ? (
               <>
                 <span class="status-context-fill">{context.fill}</span>

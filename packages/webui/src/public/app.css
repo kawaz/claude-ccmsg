@@ -9717,6 +9717,25 @@ a.tl-attachment-file-path {
   background: var(--accent);
 }
 
+/* Above 80% the warn colour, above 90% the danger colour, as the ctx line
+ * under the Timeline draws its fill (contextFillTone): the percent and the
+ * meter's value both. */
+.status-context-warn .status-context-fill {
+  color: var(--warn);
+}
+
+.status-context-warn .status-context-meter::-webkit-meter-optimum-value {
+  background: var(--warn);
+}
+
+.status-context-danger .status-context-fill {
+  color: var(--danger);
+}
+
+.status-context-danger .status-context-meter::-webkit-meter-optimum-value {
+  background: var(--danger);
+}
+
 /* The fold under セッション情報's table (ENV): the heading muted until opened,
  * closed until opened so a screen share does not surface secrets by accident.
  * The marker is drawn here (▶ / ▼, as the Timeline's folds draw theirs) in a

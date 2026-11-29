@@ -89,6 +89,7 @@ async function mountStatus(
   reply: (title: string) => Promise<ReplyOf<"session_rename">> = (title) =>
     Promise.resolve({ ok: true, title, outcome: "renamed" }),
   env: Record<string, string> = {},
+  snapshot: SessionStatusSnapshot = SNAPSHOT,
 ): Promise<Mounted> {
   const store = createStore(initialState());
   if (agent) store.dispatch({ type: "agents/loaded", agents: [agent] });
@@ -111,7 +112,7 @@ async function mountStatus(
     const restart = useSessionRestart(SID, onRestart);
     return h(StatusPanel, {
       shown: true,
-      snapshot: SNAPSHOT,
+      snapshot,
       loading: true,
       failure: null,
       sid: SID,
@@ -403,6 +404,18 @@ describe("Status tab CONTEXT gauge", () => {
     expect([meter.min, meter.max, meter.value]).toEqual([0, 1, 0.28]);
     expect(cell.title).toContain("56,000 tokens");
     expect(root.textContent).not.toContain("上限は推定");
+    expect(cell.className).toBe("status-context");
+  });
+
+  test("is drawn in the warn colour above 80% and the danger colour above 90%, as the ctx line under the Timeline", async () => {
+    const at = async (tokens: number) => {
+      const context = { tokens, window: 200_000, model: "claude-fable-5-1", timestamp: SINCE };
+      const { root } = await mountStatus(agentRow(), undefined, {}, { ...SNAPSHOT, context });
+      return metaCell(root, "CONTEXT").className;
+    };
+    expect(await at(160_000)).toBe("status-context");
+    expect(await at(170_000)).toBe("status-context status-context-warn");
+    expect(await at(190_000)).toBe("status-context status-context-danger");
   });
 });
 
