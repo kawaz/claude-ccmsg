@@ -22,6 +22,15 @@ export function layoutNarrow(): boolean {
   return flag.trim() === "1";
 }
 
+/** 横スクロールの位置が右端か。位置は整数に丸まることがあるので 1px のずれは
+ * 右端とみなす。横にスクロールしない (`maxScrollPx` が 0) なら右端でない。
+ * `#layout` なら sessions が隠れて本文だけが見えていること、左ペインと本文を
+ * 並べたスクロールの箱 (`.session-panes`、DR-0069) なら左ペインが見えなくなった
+ * こと。 */
+export function scrolledToEnd(scrollLeft: number, maxScrollPx: number): boolean {
+  return maxScrollPx > 0 && scrollLeft >= maxScrollPx - 1;
+}
+
 export function layoutScrollsX(el: Element | null): boolean {
   return el !== null && getComputedStyle(el).overflowX === "auto";
 }

@@ -4,7 +4,9 @@
 // 持ち方で、置き場はセッションのヘッダ (タブの並び) の左端 (kawaz 2026-11-26:
 // 右のペインのヘッダの左端では位置が動いて触りにくい)。ペインが消えている間も
 // ここに残るので、出し直す口が無くなることはない。
+import type { JSX } from "preact";
 import { useApp } from "../context.ts";
+import { scrolledToEnd } from "../layout-mode.ts";
 import type { SessionTab } from "../locator.ts";
 import { savePaneTreeOpen, type PaneTree } from "../pane-trees.ts";
 import { useStoreState } from "../useStore.ts";
@@ -29,6 +31,21 @@ export function usePaneTreeOpen(pane: PaneTree): {
     savePaneTreeOpen(pane, next);
   };
   return { open, toggle: () => set(!open), hide: () => set(false) };
+}
+
+/** 左ペインとその右 (TL・ファイルビューア) を並べた `.session-panes` の
+ * scrollend: スマホの幅で sessions が隠れている間、`.session-panes` は左ペインと
+ * 本文をスナップ点にした横スクロールの箱になる (app.css、DR-0069)。本文のスナップ
+ * 点 (右端) に着いたら、隠すボタンと同じ操作で左ペインを隠す。箱でない時は右端が
+ * 無い (横にスクロールしない) ので何もしない。 */
+export function usePaneHideOnScrollEnd(
+  pane: PaneTree,
+): (e: JSX.TargetedEvent<HTMLDivElement, Event>) => void {
+  const { hide } = usePaneTreeOpen(pane);
+  return (e) => {
+    const panes = e.currentTarget;
+    if (scrolledToEnd(panes.scrollLeft, panes.scrollWidth - panes.clientWidth)) hide();
+  };
 }
 
 /** 左ペインの中身の下に置く隠すボタン (DR-0025 §6)。中身の下に空きがあれば

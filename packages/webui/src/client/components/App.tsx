@@ -19,7 +19,7 @@ import { pushNavigation } from "../navigation.ts";
 import { reloadButtonClass, reloadButtonTitle } from "../version-guard.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { writeSessionStorage } from "../storage.ts";
-import { layoutScrollsX, useLayoutScrollsX } from "../layout-mode.ts";
+import { layoutScrollsX, scrolledToEnd, useLayoutScrollsX } from "../layout-mode.ts";
 import { nextSidebarSnapLeft, opensOnMain } from "../sidebar-panes.ts";
 import {
   sessionViewMountOrder,
@@ -172,6 +172,10 @@ export function App() {
   const initialSnapRef = useRef(false);
   // ラベルにだけ使う (押した瞬間の判定は下で読み直す)。
   const layoutScrolls = useLayoutScrollsX(layoutRef);
+  // 横スクロールで行き来する幅で、sessions が隠れている (Layout が右端まで
+  // スクロールしきっている) か。この間だけ、セッションの画面の左スワイプが
+  // 左ペインを隠す (app.css の data-sidebar-away、DR-0069)。
+  const [sidebarAway, setSidebarAway] = useState(false);
   // ソフトウェアキーボードが出ている間、画面を見える範囲に収める (#app と、
   // その中に浮いている入力パネル等がキーボードの上に来る)。
   useVisibleAreaFit();
@@ -331,7 +335,15 @@ export function App() {
           &#8635;
         </button>
       </header>
-      <div id="layout" ref={layoutRef}>
+      <div
+        id="layout"
+        ref={layoutRef}
+        data-sidebar-away={sidebarAway ? "" : undefined}
+        onScroll={(e) => {
+          const layout = e.currentTarget;
+          setSidebarAway(scrolledToEnd(layout.scrollLeft, layout.scrollWidth - layout.clientWidth));
+        }}
+      >
         {/* サイドバーは一覧もフォームも自分の中に持ち、幅を変える splitter も
          * 自分の右端に立てる (Sidebar.tsx)。本文と横に並びきるか、本文が
          * 幅いっぱいを占めて横スクロールで行き来するかは app.css が決める。 */}

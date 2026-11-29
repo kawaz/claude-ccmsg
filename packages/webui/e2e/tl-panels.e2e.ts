@@ -181,12 +181,20 @@ function expectSideBySide(tree: Box | null, viewer: Box | null): void {
   expect(tree?.bottom).toBe(viewer?.bottom);
 }
 
-/** The visible panes' container is no wider inside than it is: nothing in it
- * is reached by a sideways scroll. */
-function noSidewaysScroll(page: Page): Promise<boolean> {
+/** Everything in the visible panes' container is in sight: nothing scrolled,
+ * and the viewer ends at the container's right edge or before it. (At a
+ * phone's width with the sessions out of sight the container scrolls sideways
+ * past the viewer to hide the pane, DR-0069, so its scroll's extent is not what
+ * this looks at.) */
+function allInSight(page: Page): Promise<boolean> {
   return page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    return el !== null && el.scrollWidth <= el.clientWidth;
+    const panes = document.querySelector(sel);
+    const viewer = panes?.querySelector(":scope > .session-pane-viewer");
+    if (!panes || !viewer) return false;
+    return (
+      panes.scrollLeft === 0 &&
+      viewer.getBoundingClientRect().right <= panes.getBoundingClientRect().right + 0.5
+    );
   }, `${IN_VIEW} .session-panes`);
 }
 
@@ -299,8 +307,8 @@ for (const engine of BROWSERS) {
               const viewer = `${IN_VIEW} .session-pane-viewer`;
               const shown = await boxOf(page, viewer);
               expectSideBySide(await boxOf(page, `${IN_VIEW} .timeline-pane-tree`), shown);
-              // Shown and hidden by the ☰ alone: the panes never scroll sideways.
-              expect(await noSidewaysScroll(page)).toBe(true);
+              // Shown and hidden by the ☰ alone: everything in the panes stays in sight.
+              expect(await allInSight(page)).toBe(true);
 
               const toggle = page.locator(TOGGLE);
               await toggle.click();
@@ -519,7 +527,7 @@ for (const engine of BROWSERS) {
             // The tree's right edge is where the pointer was let go.
             const dragged = widthOf(await boxOf(page, TREE));
             expect(dragged).toBeCloseTo(to - (panes?.left ?? 0), 1);
-            expect(await noSidewaysScroll(page)).toBe(true);
+            expect(await allInSight(page)).toBe(true);
 
             await page.locator(TOGGLE).click();
             expect(await page.locator(TREE).isVisible()).toBe(false);
@@ -543,7 +551,7 @@ for (const engine of BROWSERS) {
               BODY_MIN_WIDTH,
               0,
             );
-            expect(await noSidewaysScroll(page)).toBe(true);
+            expect(await allInSight(page)).toBe(true);
           });
         },
         E2E_TIMEOUT_MS,

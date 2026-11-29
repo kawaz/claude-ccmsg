@@ -6,7 +6,8 @@
 // so the ratio is the tree's share of the container's width. The splitter is
 // drag-only; the tree is hidden and shown by the ☰ at the left of the
 // session's header (SessionPaneToggle), and hidden by the button under it
-// (PaneHideButton).
+// (PaneHideButton) or, at a phone's width with the sessions out of sight, by a
+// swipe to the left that scrolls the panes to the viewer (DR-0069).
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { PeerInfo, TouchedFile, WorkspaceFolder } from "@ccmsg/protocol";
 import type { SessionTreeState } from "../store.ts";
@@ -19,7 +20,7 @@ import { filesLayout } from "../files-sections.ts";
 import { FileTree } from "./FileTree.tsx";
 import { FileViewer } from "./FileViewer.tsx";
 import { PaneSplitter } from "./PaneSplitter.tsx";
-import { PaneHideButton } from "./PaneTreeToggle.tsx";
+import { PaneHideButton, usePaneHideOnScrollEnd } from "./PaneTreeToggle.tsx";
 import { FileCommentFormFloat } from "./FileComments.tsx";
 import { readLayoutStorage, writeLayoutStorage } from "../storage.ts";
 
@@ -111,12 +112,16 @@ export function FilesPanes({
   // Style: tree pane gets a flex-basis derived from the ratio, viewer gets
   // the remainder from a zero basis. The tree may shrink so the viewer keeps
   // its floor (app.css --pane-body-min); the zero basis keeps a viewer with
-  // wide content from taking the tree's room otherwise.
-  const treeStyle = { flex: `0 1 ${(ratio * 100).toFixed(4)}%` };
+  // wide content from taking the tree's room otherwise. The ratio goes in as a
+  // CSS variable on the panes and app.css's .session-pane-tree takes it: at a
+  // phone's width with the sessions out of sight the panes scroll sideways
+  // and the viewer's width comes from it too (DR-0069).
+  const panesStyle = { "--pane-tree-basis": `${(ratio * 100).toFixed(4)}%` };
+  const onScrollEnd = usePaneHideOnScrollEnd("files");
 
   return (
-    <div class="session-panes" ref={containerRef}>
-      <div class="session-pane session-pane-tree" style={treeStyle} hidden={!treeOpen}>
+    <div class="session-panes" ref={containerRef} style={panesStyle} onScrollEnd={onScrollEnd}>
+      <div class="session-pane session-pane-tree" hidden={!treeOpen}>
         {/* Keyed by the favorites root (the session's cwd, "" until the peer
          * is known): FileTree reads that root's favorites once at mount. */}
         <FileTree
@@ -132,7 +137,7 @@ export function FilesPanes({
       {treeOpen ? (
         <PaneSplitter class="session-splitter" ariaOrientation="vertical" onDrag={onSplitterDrag} />
       ) : null}
-      <div class="session-pane session-pane-viewer" style={{ flex: "1 1 0" }}>
+      <div class="session-pane session-pane-viewer">
         <FileViewer sid={sid} tree={paneTree} peer={peer} workspaceFolders={layout.routed} />
       </div>
       <FileCommentFormFloat sid={sid} />

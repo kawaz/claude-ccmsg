@@ -10,7 +10,8 @@
 // 1 回でも使うと現れる、という出方の違いをやめる)。agent_tree が無い間は
 // 先頭の main の行だけになる。消す / 出すのはセッションのヘッダの ☰
 // (SessionPaneToggle) と TL の末尾の active agents の行 (DR-0054 §4)、消すのは
-// 一覧の下の隠すボタン (PaneHideButton) で、消すのは hidden だけで要素は残す — サイドバーの .off と同じく、出し
+// 一覧の下の隠すボタン (PaneHideButton) と、スマホの幅で sessions が隠れている時の
+// 左スワイプ (.session-panes の横スクロール、DR-0069) で、消すのは hidden だけで要素は残す — サイドバーの .off と同じく、出し
 // 直した時にスクロール位置や開いた群がそのままであるように。
 import { useId, useRef, useState } from "preact/hooks";
 import { useApp } from "../context.ts";
@@ -21,7 +22,7 @@ import type { TimelineState } from "../store.ts";
 import { paneRatioFromPointer, parsePaneRatio } from "../utils.ts";
 import { AgentTreePanel } from "./AgentTreePanel.tsx";
 import { PaneSplitter } from "./PaneSplitter.tsx";
-import { PaneHideButton } from "./PaneTreeToggle.tsx";
+import { PaneHideButton, usePaneHideOnScrollEnd } from "./PaneTreeToggle.tsx";
 import { AgyTimeline } from "./timeline/AgyTimeline.tsx";
 import { Timeline } from "./timeline/Timeline.tsx";
 import { readLayoutStorage, writeLayoutStorage } from "../storage.ts";
@@ -81,16 +82,16 @@ export function TimelinePanes({
     savePaneRatio(next);
   };
 
-  const treeStyle = { flex: `0 1 ${(ratio * 100).toFixed(4)}%` };
+  const onScrollEnd = usePaneHideOnScrollEnd("timeline");
+
+  // 比率は CSS の変数で渡し、左ペインの幅は app.css の .session-pane-tree が
+  // 決める (スマホの幅で .session-panes が横スクロールの箱になる間は、本文の幅も
+  // 同じ変数から決まる、DR-0069)。
+  const panesStyle = { "--pane-tree-basis": `${(ratio * 100).toFixed(4)}%` };
 
   return (
-    <div class="session-panes" ref={containerRef}>
-      <div
-        id={treeId}
-        class="session-pane session-pane-tree timeline-pane-tree"
-        style={treeStyle}
-        hidden={!treeOpen}
-      >
+    <div class="session-panes" ref={containerRef} style={panesStyle} onScrollEnd={onScrollEnd}>
+      <div id={treeId} class="session-pane session-pane-tree timeline-pane-tree" hidden={!treeOpen}>
         <div class="timeline-pane-tree-scroll">
           <AgentTreePanel
             sid={sid}
@@ -105,7 +106,7 @@ export function TimelinePanes({
       {treeOpen ? (
         <PaneSplitter class="session-splitter" ariaOrientation="vertical" onDrag={onSplitterDrag} />
       ) : null}
-      <div class="session-pane session-pane-viewer" style={{ flex: "1 1 0" }}>
+      <div class="session-pane session-pane-viewer">
         {agent?.agyid !== undefined ? (
           <AgyTimeline
             key={agent.agyid}

@@ -332,6 +332,10 @@
    * (#sidebar-splitter)。サイドバーの幅がこの値を足し込んで決まるので、
    * 太さは 1 か所に持つ。 */
   --splitter-px: 7px;
+  /* セッションのタブの左ペインと本文の間のスプリッター (.session-splitter) の
+   * 太さ。スマホの幅で .session-panes が横スクロールの箱になる間の本文の幅の
+   * 計算 (DR-0069) も使う。 */
+  --session-splitter-px: 4px;
   /* 一覧の側 (サイドバーの一覧、Files のツリー、Timeline のエージェントの
    * リスト) をスプリッターで縮められる下限。5 文字ほどが読める幅 (kawaz
    * 2026-11-22)。意味の無い細さまで縮められる必要は無い — 要らない時は ☰ で消す。 */
@@ -3852,9 +3856,11 @@ button.session-tab {
 }
 
 .session-pane-tree {
-  /* The tree wrapper carries the persisted ratio's flex-basis inline
-   * (see FilesPanes.tsx) and the pane seam (border-right), which runs the
-   * pane's whole height below the tree and the hide button alike. */
+  /* The tree wrapper takes its flex-basis from the persisted ratio, which the
+   * component sets on .session-panes as --pane-tree-basis (see FilesPanes.tsx),
+   * and carries the pane seam (border-right), which runs the pane's whole
+   * height below the tree and the hide button alike. */
+  flex: 0 1 var(--pane-tree-basis);
   /* スプリッターで縮められる下限はサイドバーの一覧と同じ (--pane-list-min)。
    * 比率は JS が持ち、下限はここだけが持つ — 下限より手前へドラッグしても、
    * この幅で止まって見える。 */
@@ -3910,9 +3916,9 @@ button.session-tab {
 }
 
 /* 本体の幅の下限。ツリーの比率が残りを食い込む時は、ツリーの側が縮む
- * (ツリーは flex-shrink を持ち、本体は flex-basis 0 で残りを取る。
- * FilesPanes.tsx / TimelinePanes.tsx の inline style)。 */
+ * (ツリーは flex-shrink を持ち、本体は flex-basis 0 で残りを取る)。 */
 .session-pane-viewer {
+  flex: 1 1 0;
   min-width: var(--pane-body-min);
 }
 
@@ -3957,7 +3963,7 @@ button.session-tab {
  * being interpreted as scroll gestures. Drag-only — the pane fold buttons
  * were removed per kawaz (twin ◀/▶ read as noise). */
 .session-splitter {
-  flex: 0 0 4px;
+  flex: 0 0 var(--session-splitter-px);
   position: relative;
   background: var(--border);
   cursor: col-resize;
@@ -8717,6 +8723,60 @@ a.tl-attachment-file-path {
 
   #layout > * {
     scroll-snap-align: start;
+  }
+
+  /* sessions が隠れている間 (#layout が右端まで来ている、App.tsx の
+   * data-sidebar-away) に左ペインが出ていれば、セッションの画面 (.session-panes)
+   * を、左ペインと本文をスナップ点にした横スクロールの箱にする (DR-0069)。sessions
+   * の出し入れ (#layout の横スクロール) と同じく、指について動き、離した位置と
+   * 勢いでどちらかに止まる。本文のスナップ点 (右端) に着いたら左ペインを隠す
+   * (PaneTreeToggle.tsx の usePaneHideOnScrollEnd)。隠れると箱は横にスクロール
+   * しなくなり、右スワイプは外の #layout に渡って sessions が出る。sessions が
+   * 出ている間は箱にしないので、左スワイプは今のまま sessions を隠す。
+   *
+   * 止まっている間の見え方は箱でない時と同じ: 左ペインの幅は比率から決まり
+   * (下限 --pane-list-min、本文に --pane-body-min を残す上限)、本文は残りの幅。
+   * 本文の右に左ペインと同じ幅の空きを置いて、本文の左端を画面の左端まで
+   * スクロールできるようにする。中の横スクロールの区画 (ツリーの区画、TL の
+   * コードブロック等) は、端に着いた後の動きをこの箱に渡す (#layout * の
+   * contain を打ち消す)。箱は右スワイプを #layout に渡す。 */
+  #layout[data-sidebar-away] .session-panes:has(> .session-pane-tree:not([hidden])) {
+    --pane-tree-width: clamp(
+      var(--pane-list-min),
+      var(--pane-tree-basis),
+      100% - var(--pane-body-min) - var(--session-splitter-px)
+    );
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: auto;
+  }
+
+  #layout[data-sidebar-away] .session-panes:has(> .session-pane-tree:not([hidden])) * {
+    overscroll-behavior-x: auto;
+  }
+
+  #layout[data-sidebar-away]
+    .session-panes:has(> .session-pane-tree:not([hidden]))
+    > .session-pane-tree {
+    flex: 0 0 var(--pane-tree-width);
+    scroll-snap-align: start;
+  }
+
+  #layout[data-sidebar-away]
+    .session-panes:has(> .session-pane-tree:not([hidden]))
+    > .session-pane-viewer {
+    flex: 0 0 calc(100% - var(--pane-tree-width) - var(--session-splitter-px));
+    scroll-snap-align: start;
+  }
+
+  #layout[data-sidebar-away] .session-panes:has(> .session-pane-tree:not([hidden]))::after {
+    content: "";
+    flex: 0 0 calc(var(--pane-tree-width) + var(--session-splitter-px));
+  }
+
+  /* 空きは本文の続きに見せる (TL の地は .timeline-view の bg-alt)。 */
+  #layout[data-sidebar-away] .session-panes:has(> .timeline-pane-tree:not([hidden]))::after {
+    background: var(--bg-alt);
   }
 
   #layout > *:not(#sidebar) {
