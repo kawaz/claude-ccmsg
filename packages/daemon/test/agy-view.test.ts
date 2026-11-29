@@ -157,3 +157,57 @@ describe("agy_conversations on session_status", () => {
     }
   });
 });
+
+describe("agy_transcript_read", () => {
+  const brain = (agyid: string) =>
+    `../home/.gemini/antigravity-cli/brain/${agyid}/.system_generated/logs/transcript_full.jsonl`;
+
+  test("answers the lines of agy's own transcript of a conversation the daemon keeps", async () => {
+    const daemon = daemonWith({
+      "agy/c1/conversation.json": record("c1"),
+      [brain("c1")]: '{"step_index":0}\n{"step_index":1}\n',
+    });
+    const reply = await requestOk(daemon, USER, {
+      op: "agy_transcript_read",
+      request_id: "r1",
+      agyid: "c1",
+    });
+    expect(reply).toEqual({ ok: true, lines: ['{"step_index":0}', '{"step_index":1}'] });
+  });
+
+  test("a conversation the daemon has no record of is not read", async () => {
+    const daemon = daemonWith({ [brain("c9")]: '{"step_index":0}\n' });
+    const reply = await requestError(daemon, USER, {
+      op: "agy_transcript_read",
+      request_id: "r1",
+      agyid: "c9",
+    });
+    expect(reply.error.code).toBe(ErrorCode.not_found);
+  });
+
+  test("a conversation agy kept no transcript of is not_found", async () => {
+    const daemon = daemonWith({ "agy/c1/conversation.json": record("c1") });
+    const reply = await requestError(daemon, USER, {
+      op: "agy_transcript_read",
+      request_id: "r1",
+      agyid: "c1",
+    });
+    expect(reply.error.code).toBe(ErrorCode.not_found);
+  });
+
+  test("an agyid of .. and a session are refused", async () => {
+    const daemon = daemonWith({ "agy/c1/conversation.json": record("c1") });
+    const dots = await requestError(daemon, USER, {
+      op: "agy_transcript_read",
+      request_id: "r1",
+      agyid: "..",
+    });
+    expect(dots.error.code).toBe(ErrorCode.bad_request);
+    const session = await requestError(daemon, SESSION, {
+      op: "agy_transcript_read",
+      request_id: "r2",
+      agyid: "c1",
+    });
+    expect(session.error.code).toBe(ErrorCode.bad_request);
+  });
+});

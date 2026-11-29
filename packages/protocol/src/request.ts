@@ -24,7 +24,7 @@ import {
   AgyRunRequestSchema,
   AgyStatusRequestSchema,
 } from "./agy.ts";
-import { AgyResponseReadRequestSchema } from "./agy-view.ts";
+import { AgyResponseReadRequestSchema, AgyTranscriptReadRequestSchema } from "./agy-view.ts";
 import { JsonTextSchema, type ParseFailure, parseWith, type Output } from "./parse.ts";
 import { HelloRequestSchema, OtherMajorHelloRequestSchema } from "./request-sessions.ts";
 import {
@@ -195,6 +195,7 @@ const OP_REQUEST_SCHEMAS = [
   AgyAbortRequestSchema,
   AgyModelsRequestSchema,
   AgyResponseReadRequestSchema,
+  AgyTranscriptReadRequestSchema,
   SessionKillRequestSchema,
   SessionRestartRequestSchema,
   SessionRenameRequestSchema,

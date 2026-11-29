@@ -131,3 +131,38 @@ export async function listAgyConversations(
   }
   return found.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
+
+/** Where agy keeps its own conversations under the HOME it runs with. */
+const AGY_BRAIN_DIR = [".gemini", "antigravity-cli", "brain"] as const;
+
+/** The transcript agy itself keeps of conversation `agyid`, one step a line
+ * (`.system_generated/logs/transcript_full.jsonl`, the whole text of every
+ * step), read from the brain directory under `agyHome`, the HOME agy runs
+ * with. Only a conversation the daemon has a record of under `agyDir` is
+ * read. */
+export async function readAgyTranscript(
+  agyDir: string,
+  agyHome: string | undefined,
+  agyid: string,
+): Promise<AgyViewAnswer<string[]>> {
+  const dir = conversationDir(agyDir, agyid);
+  if (dir === null) return { ok: false, code: "bad_request", msg: `agyid ${agyid}` };
+  if ((await readText(path.join(dir, "conversation.json"))) === null) {
+    return { ok: false, code: "not_found", msg: `agyid ${agyid} はこの daemon の会話ではない` };
+  }
+  if (agyHome === undefined) {
+    return { ok: false, code: "not_found", msg: "agy に渡す HOME が無い" };
+  }
+  const brain = conversationDir(path.join(agyHome, ...AGY_BRAIN_DIR), agyid);
+  if (brain === null) return { ok: false, code: "bad_request", msg: `agyid ${agyid}` };
+  const file = path.join(brain, ".system_generated", "logs", "transcript_full.jsonl");
+  try {
+    const text = await fs.promises.readFile(file, "utf8");
+    return { ok: true, value: text.split("\n").filter((line) => line !== "") };
+  } catch (error) {
+    if (isNotFound(error)) {
+      return { ok: false, code: "not_found", msg: `agyid ${agyid} の agy の transcript が無い` };
+    }
+    return { ok: false, code: "internal", msg: errorText(error) };
+  }
+}

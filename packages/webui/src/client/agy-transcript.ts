@@ -1,0 +1,299 @@
+// agy's own transcript of a conversation (`transcript_full.jsonl`, one step a
+// line), read into the Timeline's model (transcript-model.ts's ParsedLine), so
+// an agy conversation's Timeline draws with the parts a Claude Code one does.
+// Pure: AgyTimeline groups and draws what this returns.
+//
+// A step is one of (measured 2026-11-29 over 189 conversations of agy 1.5):
+//
+// - USER_INPUT: what agy was asked. `content` holds it inside
+//   `<USER_REQUEST>`, with metadata agy adds after it
+// - PLANNER_RESPONSE: the model's turn: `thinking`, `content` (the words to the
+//   asker) and `tool_calls` (`{name, args}`), any of them
+// - GENERIC: the result of one tool call. The calls of a PLANNER_RESPONSE are
+//   answered in order by the GENERIC steps that follow it, up to the next
+//   PLANNER_RESPONSE (every conversation but one, whose turn was cut off
+//   between). `content` starts with the call's `Created At:` / `Completed At:`
+//   lines, `status` is `ERROR` for a call that failed, with `error`
+// - SYSTEM_MESSAGE, CHECKPOINT, ERROR_MESSAGE: what agy's harness added
+import * as v from "valibot";
+import {
+  JsonObjectSchema,
+  type JsonObject,
+  jsonText,
+  type Output,
+  parseWith,
+} from "@ccmsg/protocol";
+import type { FileToolResult, ParsedLine, Segment } from "./transcript-model.ts";
+
+const StepSchema = v.looseObject({
+  step_index: v.number(),
+  type: v.string(),
+  status: v.optional(v.string()),
+  created_at: v.optional(v.string()),
+  content: v.optional(v.string()),
+  thinking: v.optional(v.string()),
+  error: v.optional(v.string()),
+  tool_calls: v.optional(v.array(v.looseObject({ name: v.string(), args: JsonObjectSchema }))),
+});
+const StepTextSchema = jsonText(StepSchema);
+type Step = Output<typeof StepSchema>;
+type ToolCall = NonNullable<Step["tool_calls"]>[number];
+
+/** What a tool call was answered with: the text and whether the call failed. */
+interface CallResult {
+  text: string;
+  isError: boolean;
+}
+
+/** The lines of one agy conversation's Timeline, with a key each that stays
+ * the same across reads of a transcript that only grew (`offsets`, as
+ * groupTimelineLines takes them). */
+export interface AgyTimelineLines {
+  lines: ParsedLine[];
+  offsets: number[];
+  /** The index in the transcript of the step each line is drawn from. */
+  steps: number[];
+}
+
+/** How many Timeline lines one step can be at most (a key's room per step):
+ * thinking, the words, and each tool call. */
+const KEYS_PER_STEP = 1000;
+
+/** The text between `<USER_REQUEST>` and its end, or the whole content when
+ * agy did not wrap it. */
+function userRequest(content: string): string {
+  const match = /<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(content);
+  return match?.[1] ?? content;
+}
+
+/** A GENERIC step's content without the call's time lines agy puts first. */
+function resultText(content: string): string {
+  const lines = content.replaceAll("\r\n", "\n").split("\n");
+  let start = 0;
+  while (start < lines.length && /^(Created|Completed) At: /.test(lines[start] ?? "")) start++;
+  return lines.slice(start).join("\n");
+}
+
+function callResult(step: Step): CallResult {
+  return {
+    text: resultText(step.content ?? step.error ?? ""),
+    isError: step.status === "ERROR",
+  };
+}
+
+const RunCommandArgsSchema = v.looseObject({
+  CommandLine: v.string(),
+  toolSummary: v.optional(v.string()),
+});
+const PathArgsSchema = v.looseObject({
+  Path: v.string(),
+  StartLine: v.optional(v.number()),
+  EndLine: v.optional(v.number()),
+});
+const WriteFileArgsSchema = v.looseObject({ Path: v.string(), Content: v.string() });
+const EditFileArgsSchema = v.looseObject({
+  Path: v.string(),
+  Target: v.string(),
+  Replacement: v.string(),
+});
+
+/** A read_file result's text (`Showing lines <a>-<b> of <n>`, then each line
+ * as `<k>: <text>`) as the file's text and the lines it covers; null for any
+ * other text. */
+function readFileText(text: string): { content: string; start: number; end: number } | null {
+  const [head, ...rest] = text.split("\n");
+  const range = /^Showing lines (\d+)-(\d+) of \d+$/.exec(head ?? "");
+  if (range === null) return null;
+  const start = Number(range[1]);
+  const lines: string[] = [];
+  for (const [i, line] of rest.entries()) {
+    const prefix = `${String(start + i)}: `;
+    if (line.startsWith(prefix)) lines.push(line.slice(prefix.length));
+    else if (line === `${String(start + i)}:`) lines.push("");
+    else if (i === rest.length - 1 && line === "") break;
+    else return null;
+  }
+  return { content: lines.join("\n"), start, end: Number(range[2]) };
+}
+
+function readFileSegment(id: string, args: JsonObject, result: CallResult | null): Segment | null {
+  const read = parseWith(PathArgsSchema, args);
+  if (!read.ok) return null;
+  const { Path, StartLine, EndLine } = read.value;
+  const file = result === null || result.isError ? null : readFileText(result.text);
+  const offset = file?.start ?? StartLine ?? null;
+  const end = file?.end ?? EndLine;
+  const fileResult: FileToolResult | null =
+    result === null
+      ? null
+      : file !== null
+        ? { kind: "text", content: file.content }
+        : result.isError
+          ? { kind: "error", message: result.text }
+          : { kind: "text", content: result.text };
+  return {
+    kind: "file-read",
+    toolUseId: id,
+    path: Path,
+    offset,
+    limit: offset !== null && end !== undefined ? end - offset + 1 : null,
+    result: fileResult,
+  };
+}
+
+/** The segments one tool call is drawn as: the Timeline's card of the tool it
+ * is like (run_command as Bash, read_file / write_file / edit_file as Read /
+ * Write / Edit), or the card of a tool with no card of its own. A Write or
+ * Edit card shows no result, so one that failed has its result after it. */
+function callSegments(id: string, call: ToolCall, result: CallResult | null): Segment[] {
+  const generic: Segment = {
+    kind: "tool-use",
+    toolUseId: id,
+    name: call.name,
+    input: call.args,
+    result,
+  };
+  const failed: Segment[] =
+    result?.isError === true
+      ? [{ kind: "tool-result", toolUseId: id, isError: true, text: result.text }]
+      : [];
+  switch (call.name) {
+    case "run_command": {
+      const read = parseWith(RunCommandArgsSchema, call.args);
+      if (!read.ok) return [generic];
+      return [
+        {
+          kind: "bash-use",
+          toolUseId: id,
+          command: read.value.CommandLine,
+          description: read.value.toolSummary ?? "",
+          background: false,
+          result,
+          hasResult: result !== null,
+        },
+      ];
+    }
+    case "read_file":
+      return [readFileSegment(id, call.args, result) ?? generic];
+    case "write_file": {
+      const read = parseWith(WriteFileArgsSchema, call.args);
+      if (!read.ok) return [generic];
+      return [
+        { kind: "file-write", path: read.value.Path, content: read.value.Content },
+        ...failed,
+      ];
+    }
+    case "edit_file": {
+      const read = parseWith(EditFileArgsSchema, call.args);
+      if (!read.ok) return [generic];
+      return [
+        {
+          kind: "file-edit",
+          path: read.value.Path,
+          oldString: read.value.Target,
+          newString: read.value.Replacement,
+        },
+        ...failed,
+      ];
+    }
+    default:
+      return [generic];
+  }
+}
+
+/** A step drawn as a one-line fold with its text under it. */
+function stepMeta(step: Step, raw: string): ParsedLine {
+  const status = step.status !== undefined && step.status !== "DONE" ? `: ${step.status}` : "";
+  return {
+    kind: "meta",
+    ts: step.created_at ?? null,
+    type: step.type,
+    summary: `${step.type}${status}`,
+    raw: step.content ?? step.error ?? raw,
+  };
+}
+
+/**
+ * The lines of agy's transcript `raws` as the Timeline draws them: what agy
+ * was asked as the asker's bubble, its thinking, its words to the asker as
+ * the agent's bubble, each tool call with its result as a card, and what
+ * agy's harness added as a fold. A line that does not read as a step is
+ * shown as unreadable.
+ */
+export function agyTimelineLines(raws: readonly string[]): AgyTimelineLines {
+  const steps = raws.map((raw) => parseWith(StepTextSchema, raw));
+  // Each call's result: the GENERIC steps after a PLANNER_RESPONSE answer its
+  // calls in order.
+  const results = new Map<string, CallResult>();
+  const answered = new Set<number>();
+  let waiting: string[] = [];
+  steps.forEach((read, i) => {
+    if (!read.ok) return;
+    const step = read.value;
+    if (step.type === "PLANNER_RESPONSE") {
+      waiting = (step.tool_calls ?? []).map((_, j) => `${String(step.step_index)}-${String(j)}`);
+    } else if (step.type === "GENERIC") {
+      const id = waiting.shift();
+      if (id === undefined) return;
+      results.set(id, callResult(step));
+      answered.add(i);
+    } else {
+      waiting = [];
+    }
+  });
+
+  const lines: ParsedLine[] = [];
+  const offsets: number[] = [];
+  const stepOf: number[] = [];
+  let current = 0;
+  const push = (key: number, line: ParsedLine) => {
+    lines.push(line);
+    offsets.push(key);
+    stepOf.push(current);
+  };
+  steps.forEach((read, i) => {
+    const raw = raws[i] ?? "";
+    const base = i * KEYS_PER_STEP;
+    current = i;
+    if (!read.ok) {
+      push(base, { kind: "broken", raw, error: read.failure.summary });
+      return;
+    }
+    const step = read.value;
+    const ts = step.created_at ?? null;
+    switch (step.type) {
+      case "USER_INPUT":
+        push(base, {
+          kind: "turn",
+          ts,
+          role: "user",
+          segments: [{ kind: "text", role: "user", text: userRequest(step.content ?? "") }],
+          userMessageKind: "user-prompt",
+        });
+        return;
+      case "PLANNER_RESPONSE": {
+        const assistant = (key: number, segments: Segment[]) =>
+          push(base + key, { kind: "turn", ts, role: "assistant", segments });
+        if (step.thinking !== undefined && step.thinking.trim() !== "") {
+          assistant(0, [{ kind: "thinking", text: step.thinking }]);
+        }
+        if (step.content !== undefined && step.content.trim() !== "") {
+          assistant(1, [{ kind: "text", role: "assistant", text: step.content }]);
+        }
+        (step.tool_calls ?? []).forEach((call, j) => {
+          const id = `${String(step.step_index)}-${String(j)}`;
+          assistant(2 + j, callSegments(id, call, results.get(id) ?? null));
+        });
+        if (step.status === "ERROR")
+          push(base + 2 + (step.tool_calls?.length ?? 0), stepMeta(step, raw));
+        return;
+      }
+      case "GENERIC":
+        if (!answered.has(i)) push(base, stepMeta(step, raw));
+        return;
+      default:
+        push(base, stepMeta(step, raw));
+    }
+  });
+  return { lines, offsets, steps: stepOf };
+}

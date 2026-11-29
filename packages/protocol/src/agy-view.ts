@@ -38,3 +38,19 @@ export const AgyConversationSummarySchema = v.object({
   pending: v.number(),
 });
 export type AgyConversationSummary = Output<typeof AgyConversationSummarySchema>;
+
+/** The transcript agy itself keeps of a conversation the daemon has a record
+ * of (`<agy's HOME>/.gemini/antigravity-cli/brain/<agyid>/.system_generated/
+ * logs/transcript_full.jsonl`, one step a line), for its Timeline. */
+export const AgyTranscriptReadRequestSchema = v.object({
+  op: v.literal("agy_transcript_read"),
+  agyid: AgyIdSchema,
+});
+export type AgyTranscriptReadRequest = Output<typeof AgyTranscriptReadRequestSchema>;
+
+/** The transcript's lines as agy wrote them, without the newlines. */
+export const AgyTranscriptReadResponseSchema = v.object({
+  ok: v.literal(true),
+  lines: v.array(v.string()),
+});
+export type AgyTranscriptReadResponse = Output<typeof AgyTranscriptReadResponseSchema>;
