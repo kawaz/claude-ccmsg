@@ -114,6 +114,26 @@ export function agySeriesOf(ids: readonly string[]): Map<string, AgySeries> {
   return series;
 }
 
+/** The series the tool offers, of those agy has (kawaz 2026-11-29: hydrogen,
+ * neon and carbon, and none of the others). */
+export const AGY_OFFERED_SERIES: readonly string[] = ["hydrogen", "neon", "carbon"];
+
+/** The series of `ids` the tool offers: those named in `names`, in its
+ * order; every series when `names` is `"all"`. */
+export function agyOfferedSeriesOf(
+  ids: readonly string[],
+  names: readonly string[] | "all",
+): Map<string, AgySeries> {
+  const all = agySeriesOf(ids);
+  if (names === "all") return all;
+  const offered = new Map<string, AgySeries>();
+  for (const name of names) {
+    const s = all.get(name);
+    if (s !== undefined) offered.set(name, s);
+  }
+  return offered;
+}
+
 /** A series' efforts, in agy's order. */
 export function agyEffortsOf(s: AgySeries): AgyEffort[] {
   return AGY_EFFORTS.filter((e) => s.byEffort.has(e));
@@ -182,6 +202,8 @@ export interface AgyModelsDeps {
   /** The file the list is kept in. */
   file: string;
   config: AgyConfig | undefined;
+  /** The series the tool offers (AGY_OFFERED_SERIES), or `"all"`. */
+  offered: readonly string[] | "all";
   baseEnv: Readonly<Record<string, string | undefined>>;
   now(): number;
   log: { info(msg: string): void; error(msg: string): void };
@@ -205,7 +227,7 @@ export class AgyModels {
         ModelsFileTextSchema,
         await fs.promises.readFile(this.deps.file, "utf8"),
       );
-      if (kept.ok) this.series = agySeriesOf(kept.value.ids);
+      if (kept.ok) this.series = agyOfferedSeriesOf(kept.value.ids, this.deps.offered);
       else this.deps.log.error(`agy models: ${this.deps.file} unreadable: ${kept.failure.summary}`);
     } catch {
       // none kept yet
@@ -266,7 +288,7 @@ export class AgyModels {
       this.deps.log.error(`agy models: no model in its output`);
       return;
     }
-    this.series = agySeriesOf(ids);
+    this.series = agyOfferedSeriesOf(ids, this.deps.offered);
     this.lastFailure = undefined;
     this.deps.log.info(`agy models: ${String(ids.length)} ids, ${String(this.series.size)} series`);
     await this.save(ids);

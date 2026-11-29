@@ -231,7 +231,7 @@ import {
 } from "./agent-send.ts";
 import { EMPTY_WAKE_TEXT } from "@ccmsg/protocol/sidecar";
 import { type AgyDelivery, AgyConversations, type AgyTo, placeholderProcessView } from "./agy.ts";
-import { AgyModels, agyEffortsOf } from "./agy-models.ts";
+import { AGY_OFFERED_SERIES, AgyModels, agyEffortsOf } from "./agy-models.ts";
 import { abortTurn, productionTurnAbortDeps } from "./turn-abort.ts";
 import { inputReadiness, productionInputDeps, userPrompt } from "./user-prompt.ts";
 import {
@@ -654,6 +654,7 @@ export function createDaemon(host: DaemonHost): Daemon {
   const agyModels = new AgyModels({
     file: path.join(paths.stateDir, "agy-models.json"),
     config: host.config.agy,
+    offered: AGY_OFFERED_SERIES,
     baseEnv: host.env,
     now: Date.now,
     log: { info: (msg) => log.info(msg), error: (msg) => log.error(msg) },

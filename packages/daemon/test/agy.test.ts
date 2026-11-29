@@ -151,6 +151,9 @@ function models(
   return new AgyModels({
     file: modelsFile(),
     config: "config" in over ? over.config : FAKE_CONFIG,
+    // Every series of the fixture, so the tests reach those the daemon does
+    // not offer (flash, pro-orchestrator, oss-120b) for their efforts.
+    offered: "all",
     baseEnv: { PATH: process.env.PATH, HOME: process.env.HOME, ...over.env },
     now: () => Date.now(),
     log: { info: () => {}, error: () => {} },

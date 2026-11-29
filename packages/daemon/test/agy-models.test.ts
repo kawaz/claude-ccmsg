@@ -2,11 +2,13 @@
 // `agy models`' ids, each of its newest version.
 import { describe, expect, test } from "bun:test";
 import {
+  AGY_OFFERED_SERIES,
   agyEffortsOf,
   agyIdParts,
   agyModelFor,
   agyModelIds,
   agyModelView,
+  agyOfferedSeriesOf,
   agySeriesOf,
 } from "../src/agy-models.ts";
 import { AGY_MODEL_IDS } from "./agy-model-ids.ts";
@@ -75,6 +77,18 @@ describe("agySeriesOf: the series of agy's list", () => {
       ["sonnet", ["low", "medium", "high"], null],
       ["oss-120b", ["medium"], null],
     ]);
+  });
+
+  test("the tool offers hydrogen, neon and carbon of them, in that order (kawaz 2026-11-29)", () => {
+    const shown = (names: readonly string[] | "all") =>
+      [...agyOfferedSeriesOf(AGY_MODEL_IDS, names)].map(([name, s]) => [name, agyEffortsOf(s)]);
+    expect(shown(AGY_OFFERED_SERIES)).toEqual([
+      ["hydrogen", ["low", "medium", "high", "xhigh"]],
+      ["neon", ["low", "medium", "high", "xhigh"]],
+      ["carbon", ["low", "medium", "high"]],
+    ]);
+    expect(shown(["neon", "nonexistent"])).toEqual([["neon", ["low", "medium", "high", "xhigh"]]]);
+    expect(shown("all").map(([name]) => name)).toEqual([...agySeriesOf(AGY_MODEL_IDS).keys()]);
   });
 
   test("of two versions of a series, only the newer's ids, whichever comes first", () => {
