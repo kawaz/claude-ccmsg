@@ -355,19 +355,12 @@ describe("agy's models (§3, K2)", () => {
     return fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").length - 1 : 0;
   }
 
-  test("an effort the series has not is refused before agy starts, naming the ones it has", async () => {
+  test("an effort the series has not starts agy at the nearest it has (kawaz 2026-11-29)", async () => {
     const c = conversations();
-    const run = await c.run(
-      "s",
-      { prompt: "p", model: "carbon", effort: "xhigh" },
-      undefined,
-      workDir,
-    );
-    expect(run.ok ? "ok" : [run.code, run.msg]).toEqual([
-      "invalid_args",
-      "carbon に effort xhigh は無い。low / medium / high のどれかにする",
-    ]);
-    expect(starts()).toHaveLength(0);
+    await newRun(c, "a", { model: "carbon", effort: "xhigh" });
+    const st = starts()[0];
+    expect(st?.args[st.args.indexOf("--model") + 1]).toBe("gemini-4-carbon-high");
+    expect(st?.args).not.toContain("--effort");
   });
 
   test("a series agy does not list is refused, naming the ones it does", async () => {
@@ -387,15 +380,9 @@ describe("agy's models (§3, K2)", () => {
     for (const model of ["carbon", "pro-orchestrator", "oss-120b"]) await newRun(c, "a", { model });
     const ids = starts().map((st) => st.args[st.args.indexOf("--model") + 1]);
     expect(ids).toEqual(["gemini-4-carbon-low", "gemini-pro-orchestrator", "gpt-oss-120b-medium"]);
-    const refused = await c.run(
-      "s",
-      { prompt: "p", model: "pro-orchestrator", effort: "high" },
-      undefined,
-      workDir,
-    );
-    expect(refused.ok ? "ok" : refused.msg).toBe(
-      "pro-orchestrator は effort を持たない。effort を外す",
-    );
+    await newRun(c, "b", { model: "pro-orchestrator", effort: "high" });
+    const st = starts().at(-1);
+    expect(st?.args[st.args.indexOf("--model") + 1]).toBe("gemini-pro-orchestrator");
   });
 
   test("the list is read once, kept, and read again before a series it has not is refused", async () => {

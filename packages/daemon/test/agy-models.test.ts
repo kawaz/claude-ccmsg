@@ -9,8 +9,10 @@ import {
   agyModelIds,
   agyModelView,
   agyOfferedSeriesOf,
+  type AgySeries,
   agySeriesOf,
 } from "../src/agy-models.ts";
+import type { AgyEffort } from "@ccmsg/protocol/agy";
 import { AGY_MODEL_IDS } from "./agy-model-ids.ts";
 
 /** Each series with its efforts, as the tool offers them. */
@@ -139,22 +141,27 @@ describe("agyModelFor: the id a series and an effort go to agy as", () => {
     });
   });
 
-  test("refusals say what to write instead", () => {
-    expect(agyModelFor(series, "carbon", "xhigh")).toEqual({
-      ok: false,
-      msg: "carbon に effort xhigh は無い。low / medium / high のどれかにする",
-    });
-    expect(agyModelFor(series, "pro-orchestrator", "high")).toEqual({
-      ok: false,
-      msg: "pro-orchestrator は effort を持たない。effort を外す",
-    });
+  test("an effort the series has not goes as its nearest, the one below first (kawaz 2026-11-29)", () => {
+    const id = (s: ReadonlyMap<string, AgySeries>, model: string, effort?: AgyEffort) => {
+      const found = agyModelFor(s, model, effort);
+      return found.ok ? found.id : found.msg;
+    };
+    expect(id(series, "carbon", "xhigh")).toBe("gemini-4-carbon-high");
+    expect(id(series, "carbon", "max")).toBe("gemini-4-carbon-high");
+    expect(id(series, "neon", "max")).toBe("gemini-4-neon-xhigh");
+    const gap = agySeriesOf(["gemini-4-neon-low", "gemini-4-neon-high"]);
+    expect(id(gap, "neon", "medium")).toBe("gemini-4-neon-low");
+    expect(id(gap, "neon")).toBe("gemini-4-neon-low");
+    const high = agySeriesOf(["gemini-4-neon-high", "gemini-4-neon-xhigh"]);
+    expect(id(high, "neon", "low")).toBe("gemini-4-neon-high");
+    expect(id(series, "pro-orchestrator", "high")).toBe("gemini-pro-orchestrator");
+  });
+
+  test("a series not in the list is refused, naming the ones it has", () => {
     expect(agyModelFor(agySeriesOf(["gemini-4-carbon-high"]), "neon", "low")).toEqual({
       ok: false,
       msg: "model neon は agy の一覧に無い。carbon のどれかにする",
     });
-    expect(
-      agyModelFor(agySeriesOf(["gemini-4-neon-low", "gemini-4-neon-high"]), "neon", undefined),
-    ).toEqual({ ok: false, msg: "neon は effort を書く。low / high のどれかにする" });
   });
 });
 

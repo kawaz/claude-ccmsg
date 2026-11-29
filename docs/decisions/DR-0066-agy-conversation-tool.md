@@ -201,7 +201,7 @@ field の組み合わせは schema に書かず、handler が読む valibot の�
 | abort | `agyid` | none |
 
 - 表に無い field を書いた呼び出しは断る。続きの run に `model` 等を書いた時に黙って捨てると、呼び手が「効いた」と思い込む (DR-0018 §3.2 と同じ理由、K4)
-- `model` は agy のモデルの系列名、`effort` は強さ (K2)。schema の `model` と `effort` は、daemon の一覧の系列名と、一覧に出た強さの全部の選択肢 (enum) で、下の「モデルの一覧と系列名」のとおり作る。系列に無い effort (`carbon` の `xhigh`) は、agy を起こす前に、その系列で使える effort を並べて断る。effort を省いた時は、その系列に `medium` があれば `medium`、強さが 1 つだけならそれ、強さの無い系列なら付けない (どれでもない系列は、使える effort を並べて断る)
+- `model` は agy のモデルの系列名、`effort` は強さ (K2)。schema の `model` と `effort` は、daemon の一覧の系列名と、一覧に出た強さの全部の選択肢 (enum) で、下の「モデルの一覧と系列名」のとおり作る。effort を省いた時は `medium` とする。系列に無い effort は断らず、その系列にある最も近い強さで起こす (下の強さを先に見て、無ければ上。`carbon` の `xhigh` と `max` は `high`)。強さの無い系列は、effort を書いても無しで起こす (kawaz 2026-11-29「対応モデルがない effort はそのモデルで利用可能な上下 effort に cap して勝手に適用する。エラーを返すのは単なる往復コンテキストの無駄」)
 - `cwd` は絶対パスで、存在するディレクトリ。無ければ呼び手のセッションのプロジェクトのディレクトリ (daemon が持つそのセッションの cwd)。`dirs` が無ければ同じ 1 つ (`cwd` と同じなら足さない)。`[]` は「足さない」
 - `dirs` の `write` は必須。ホストで動く版が受けるのは `write: true` で `containerpath` の無い要素だけで、それ以外の要素のある run は断る (§11、Q4)
 - `seq` は依頼の番号 (§4)。`verbose` は結果の詳しさ (K7): run では後で届く応答の、status ではその返事の詳しさ
@@ -211,7 +211,7 @@ module は入力を読んだ後、`op` ごとの daemon の op (`agy_run` / `agy
 **モデルの一覧と系列名** (kawaz 2026-11-29):
 
 - **一覧の取り方**: daemon が `agy models` (`command` の後ろに `models`。§2 と同じ環境で起こす) を走らせ、標準出力の `<モデル名>\t<表示名>` の行の 1 つ目の欄を読む (`Fetching available models...` の行は標準エラーに出る)。daemon の起動時に裏で読み、結果を `<state dir>/agy-models.json` に残す。次の起動は、読み終えるまでそのファイルの一覧で答える。run が一覧に無い系列や effort を指した時は、断る前に 1 回だけ読み直す。時間を決めて読み直すことはしない。15 秒で終わらない `agy models` は止めて、読めなかったものとする
-- **系列名の作り方**: モデル名の末尾の `-<強さ>` (強さは agy の 5 つのどれか) を強さとして外し、残りの `-` 区切りの語から、先頭の提供元の語 (`gemini` / `claude` / `gpt` 等) と、数字と `.` だけの版の語を除いて `-` でつなぐ。2026-11-29 の一覧からは `neon` `carbon` `argon` `hydrogen` `pro-orchestrator-neon` `pro-orchestrator` `pro-orchestrator-argon` `flash` `opus` `sonnet` `oss-120b` ができる。末尾が強さでないモデル名 (`gemini-pro-orchestrator`) は、強さの無い系列 (effort を書いたら断る)。系列名の語が残らないモデル名は使わない
+- **系列名の作り方**: モデル名の末尾の `-<強さ>` (強さは agy の 5 つのどれか) を強さとして外し、残りの `-` 区切りの語から、先頭の提供元の語 (`gemini` / `claude` / `gpt` 等) と、数字と `.` だけの版の語を除いて `-` でつなぐ。2026-11-29 の一覧からは `neon` `carbon` `argon` `hydrogen` `pro-orchestrator-neon` `pro-orchestrator` `pro-orchestrator-argon` `flash` `opus` `sonnet` `oss-120b` ができる。末尾が強さでないモデル名 (`gemini-pro-orchestrator`) は、強さの無い系列。系列名の語が残らないモデル名は使わない
 - **出す系列**: tool に出すのは、できた系列のうち `hydrogen` `neon` `carbon` の 3 つだけ (この順。kawaz 2026-11-29「モデルは hydrogen、neon、carbon だけで良い。他のよくわからんのは要らん」)。3 つは daemon のコードの定数 (`AGY_OFFERED_SERIES`) で、agy の一覧に無いものは出さない。他の系列は、一覧にあっても run で指せない (一覧に無い系列と同じ断り)
 - **最新の版の選び方**: 同じ系列名で版が違うものは、版の語を `.` でも区切った数の並びとして前から比べ、大きい方 (最新) の版のモデル名だけを使う。前から同じで長い方を新しいとする (`5-5` は `5` より新しい)。提供元が違って系列名と版が同じになったものは、強さごとに一覧で先に出た方を使う
 - **登録の時機**: module は session.start で daemon の op `agy_models` に系列名と強さを聞き、それを `model` と `effort` の選択肢にして tool を登録する。本体の turn の始まりにも聞き直し、前に登録した選択肢と違えば同じ名前で登録し直す (`$.tool.register` は同じ名前を置き換える)。subagent / teammate の turn では聞かない
@@ -274,7 +274,7 @@ Design rationale: 子の出力は pipe で読むのが普通で、`launch` も�
 |---|---|---|
 | config に `agy` の節が無い | agy は設定されていない | 人が config に節を足す |
 | 入力が形に合わない / `cwd`・`dirs` が存在しない | 何もしていない: 理由 | 書き直す |
-| 一覧に無い系列、系列に無い effort (一覧を 1 回読み直した後も) | 何もしていない: その系列で使える effort、または一覧の系列名 | 並んだものから選び直す |
+| 一覧に無い系列 (一覧を 1 回読み直した後も) | 何もしていない: 一覧の系列名 | 並んだものから選び直す |
 | `agy models` の一覧が一度も取れていない | agy の使えるモデルの一覧が取れていない: `agy models` の失敗の文 | 人が端末で `agy` を 1 回起こしてサインインする |
 | 知らない agyid | この daemon が発行した agyid ではない | agyid を確かめる (分からなければ agyid を付けない status)。新しい会話なら `agyid` を付けずに `model` (要れば `effort` も) を書く |
 | ホストで守れない `dirs` (§11) | どの要素か。何もしていない | 書かれてよいなら `write: true` にする。困るなら写しを作って渡す |
@@ -432,7 +432,7 @@ allow を足したプロジェクトでは、筋 2〜6 は塞がらない。ほ�
 - 書けたか確かめられなかった依頼を、実行したとも実行していないとも返さない
 - 応答の本文を封筒や `agent.send` に載せない (本文は append だけ、起こす文の本文は `.` だけ。K14、K15)。足した時に相手が走っていたかで、起こす文を送るかを変えない (K16)。同じ応答を届け直さない (daemon が落ちた時の二重を除く、§7)
 - 続きの run は記録のモデル名・cwd・dirs (と、記録にあれば effort) で起こす。知らない agyid では何も起こさない
-- 新しい run は `--model` に一覧のモデル名 1 つだけを渡し、`--effort` を渡さない。系列に無い effort では agy を起こさない
+- 新しい run は `--model` に一覧のモデル名 1 つだけを渡し、`--effort` を渡さない。系列に無い effort は、その系列の最も近い強さで起こす
 - tool の input schema は top-level に `oneOf` / `anyOf` を持たない
 
 ## 裁定 (kawaz 2026-11-28、AGY-Q8)

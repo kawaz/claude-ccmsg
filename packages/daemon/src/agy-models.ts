@@ -140,8 +140,12 @@ export function agyEffortsOf(s: AgySeries): AgyEffort[] {
 }
 
 /** The model id a run of series `model` at `effort` goes to agy as, or why
- * there is none. Without an effort: `medium` when the series has it, its one
- * effort when it has one, its id without an effort when it has that. */
+ * there is none (a series not in the list). The effort, `medium` when none is
+ * written, is the series' own when it has it; when not, the nearest the
+ * series has, the one below before the one above (`carbon` at `xhigh` is
+ * `high`, at `max` too), so a run is not refused for its effort (kawaz
+ * 2026-11-29: a refusal is only a round trip). A series of no effort at all
+ * goes as its id without one. */
 export function agyModelFor(
   series: ReadonlyMap<string, AgySeries>,
   model: string,
@@ -154,25 +158,16 @@ export function agyModelFor(
       msg: `model ${model} は agy の一覧に無い。${[...series.keys()].join(" / ")} のどれかにする`,
     };
   }
-  const efforts = agyEffortsOf(s);
-  if (effort !== undefined) {
-    const id = s.byEffort.get(effort);
+  const want = AGY_EFFORTS.indexOf(effort ?? "medium");
+  const below = AGY_EFFORTS.slice(0, want + 1).toReversed();
+  const above = AGY_EFFORTS.slice(want + 1);
+  for (const e of [...below, ...above]) {
+    const id = s.byEffort.get(e);
     if (id !== undefined) return { ok: true, id };
-    return {
-      ok: false,
-      msg:
-        efforts.length === 0
-          ? `${model} は effort を持たない。effort を外す`
-          : `${model} に effort ${effort} は無い。${efforts.join(" / ")} のどれかにする`,
-    };
   }
-  const medium = s.byEffort.get("medium");
-  if (medium !== undefined) return { ok: true, id: medium };
-  const only =
-    efforts.length === 1 && efforts[0] !== undefined ? s.byEffort.get(efforts[0]) : undefined;
-  if (only !== undefined) return { ok: true, id: only };
   if (s.bare !== undefined) return { ok: true, id: s.bare };
-  return { ok: false, msg: `${model} は effort を書く。${efforts.join(" / ")} のどれかにする` };
+  // agySeriesOf makes no series without an id; this is for the type only.
+  return { ok: false, msg: `model ${model} は agy の一覧に無い` };
 }
 
 /** What a recorded model id says to a reader of status: its series and its
