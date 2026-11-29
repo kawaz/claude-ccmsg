@@ -1,6 +1,6 @@
 ---
 title: Files の編集の打鍵の重さを直す未取り込みの枝 (1 行 1 block の contenteditable、DR-0055 案) を取り込むか決める
-status: open
+status: discarded
 category: task
 created: 2026-11-20
 ---
@@ -27,3 +27,7 @@ created: 2026-11-20
 - v0.273.0 から main まで 28 版ぶん離れているので、今の main に載せ直して (rebase と衝突の解消)、findings の計測を今の main で取り直す
 - DR-0051 を置き換える設計の変更なので、DR-0055 の決定は kawaz の裁定を取ってから land する
 - 取り込まないなら、枝の commit を abandon して閉じる
+
+## 結末
+
+取り込まずに閉じた (kawaz 2026-11-30「いつまで残してんだよ。消せよ」)。枝の 4 つの commit (`wvpquuvy`・`xwwyqopt`・`tpzzowvv`・`kyzmlkvu`) は `jj abandon` した。
