@@ -16,11 +16,11 @@ origin: "kawaz 2026-11-29: 「agy ツールについて今は tl に何も出な
 
 - 依頼は `mcp__ccmsg-v1__agy` の tool 呼び出しとして transcript に残るが、TL では汎用の tool のカードになる
 - 応答は `agyid:<agyid> から:` の印の付いた plugin_note として会話に足される。4096 bytes 以上は `output is <N> bytes, file: <path>` になり、本文は TL に出ない
-- 会話の中身は daemon の置き場 `<stateDir>/agy/<agyid>/` にある: `conversation.json` (記録)、`request-<seq>.json` (依頼)、`response-<seq>.txt` (応答の全文)、`run-<…>/stdout.jsonl` (agy の stream-json。`init`・`step_update`・`result`)。`step_update` には `step_type` (`user_input` / `agent_response` / `tool`)、`text_delta`、`tool_name`・`tool_info` (`parameters`・`output`) が入る。プロセスの出力は終わって読み終えてから 7 日で消える (DR-0066 §4)
-- agy 自身の置き場は `~/.gemini/antigravity/conversations/<id>.pb` (protobuf) と `~/.gemini/antigravity-cli/brain/<agyid>/` (道具の長い出力)
+- agy 自身が会話ごとの transcript を `~/.gemini/antigravity-cli/brain/<agyid>/.system_generated/logs/` に残している。`transcript_full.jsonl` (全文) と `transcript.jsonl` (長い所を切り詰め、`truncated_fields` 付き) で、1 行が 1 step: `type` が `USER_INPUT` (依頼)・`PLANNER_RESPONSE` (`content`・`thinking`・`tool_calls`、step ごとの `model` と使用量)・`GENERIC` (道具の結果)。道具の長い出力は同じ会話の `.system_generated/steps/<n>/`、会話の DB は `~/.gemini/antigravity-cli/conversations/<agyid>.db`
+- daemon の置き場 `<stateDir>/agy/<agyid>/` には、`conversation.json` (記録)、`request-<seq>.json` (依頼)、`response-<seq>.txt` (応答の全文) と、走らせたプロセスの stream-json の写し `run-<…>/stdout.jsonl` (`step_update` は本文の差分 `text_delta` が 1 行ずつ並ぶ) がある
 
 ## 段階
 
 1. TL の本体の会話に、agy への依頼 (run) と応答を、SendMessage / ccmsg の send と同じ形の吹き出しで出す。応答は全文を出す (file に逃がした本文も daemon から読む)
 2. エージェントの一覧に、そのセッションが始めた agy の会話を載せ、選ぶとその会話の TL を開ける
-3. agy の会話の TL: `stdout.jsonl` の `step_update` を、今の TL の部品 (本文・道具の呼び出しと結果) に写して描く。道具ごとの対応 (`run_command` を Bash のカードに等) は部分的に、少しずつ増やす
+3. agy の会話の TL: agy 自身の `transcript_full.jsonl` を正本として、今の TL の部品 (本文・thinking・道具の呼び出しと結果) に写して描く。走っている途中でまだ transcript に載っていない分は daemon の `stdout.jsonl` から出す。道具ごとの対応 (`run_command` を Bash のカードに等) は部分的に、少しずつ増やす
