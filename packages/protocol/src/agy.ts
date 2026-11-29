@@ -13,6 +13,47 @@ export const AGY_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const AgyEffortSchema = v.picklist(AGY_EFFORTS);
 export type AgyEffort = Output<typeof AgyEffortSchema>;
 
+/** A word of an id that is a version: digits and dots alone. */
+const VERSION_WORD = /^[0-9][0-9.]*$/;
+
+function isEffort(word: string): word is AgyEffort {
+  return parseWith(AgyEffortSchema, word).ok;
+}
+
+/** What an id says: its series, its version's numbers and its effort. The
+ * last `-` word is the effort when it is one of agy's; of the words before
+ * it, the first (the provider: `gemini`, `claude`, `gpt`) and the version
+ * words are left out, and the rest joined by `-` is the series. An id with
+ * no word left for a series says none. */
+export function agyIdParts(
+  id: string,
+): { series: string; version: number[]; effort?: AgyEffort } | undefined {
+  const words = id.split("-");
+  const last = words.at(-1);
+  const effort = words.length > 1 && last !== undefined && isEffort(last) ? last : undefined;
+  const rest = (effort !== undefined ? words.slice(0, -1) : words).slice(1);
+  const version = rest
+    .filter((w) => VERSION_WORD.test(w))
+    .flatMap((w) => w.split("."))
+    .filter((n) => n !== "")
+    .map(Number);
+  const series = rest.filter((w) => !VERSION_WORD.test(w)).join("-");
+  if (series === "") return undefined;
+  return { series, version, ...(effort !== undefined ? { effort } : {}) };
+}
+
+/** What a recorded model id says to a reader (the tool's status, the webui's
+ * agent list): its series and its effort, the effort recorded beside it when
+ * the id has none. An id of no series is said as it is. */
+export function agyModelView<E extends string>(
+  id: string,
+  effort: E | undefined,
+): { model: string; effort?: AgyEffort | E } {
+  const parts = agyIdParts(id);
+  const shown = parts?.effort ?? effort;
+  return { model: parts?.series ?? id, ...(shown !== undefined ? { effort: shown } : {}) };
+}
+
 /** The longest agyid in bytes (§4). */
 export const AGYID_MAX_BYTES = 250;
 

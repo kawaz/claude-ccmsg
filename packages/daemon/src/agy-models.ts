@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as v from "valibot";
-import { AGY_EFFORTS, type AgyEffort, AgyEffortSchema } from "@ccmsg/protocol/agy";
+import { AGY_EFFORTS, type AgyEffort, agyIdParts } from "@ccmsg/protocol/agy";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
 import type { AgyConfig } from "./config.ts";
 import { withoutEnvPatterns } from "./env-patterns.ts";
@@ -35,35 +35,6 @@ export function agyModelIds(stdout: string): string[] {
     if (id !== "") ids.push(id);
   }
   return ids;
-}
-
-/** A word of an id that is a version: digits and dots alone. */
-const VERSION_WORD = /^[0-9][0-9.]*$/;
-
-function isEffort(word: string): word is AgyEffort {
-  return parseWith(AgyEffortSchema, word).ok;
-}
-
-/** What an id says: its series, its version's numbers and its effort. The
- * last `-` word is the effort when it is one of agy's; of the words before
- * it, the first (the provider: `gemini`, `claude`, `gpt`) and the version
- * words are left out, and the rest joined by `-` is the series. An id with
- * no word left for a series says none. */
-export function agyIdParts(
-  id: string,
-): { series: string; version: number[]; effort?: AgyEffort } | undefined {
-  const words = id.split("-");
-  const last = words.at(-1);
-  const effort = words.length > 1 && last !== undefined && isEffort(last) ? last : undefined;
-  const rest = (effort !== undefined ? words.slice(0, -1) : words).slice(1);
-  const version = rest
-    .filter((w) => VERSION_WORD.test(w))
-    .flatMap((w) => w.split("."))
-    .filter((n) => n !== "")
-    .map(Number);
-  const series = rest.filter((w) => !VERSION_WORD.test(w)).join("-");
-  if (series === "") return undefined;
-  return { series, version, ...(effort !== undefined ? { effort } : {}) };
 }
 
 /** The version `a` is newer than `b` by: positive when newer, 0 when the
@@ -168,18 +139,6 @@ export function agyModelFor(
   if (s.bare !== undefined) return { ok: true, id: s.bare };
   // agySeriesOf makes no series without an id; this is for the type only.
   return { ok: false, msg: `model ${model} は agy の一覧に無い` };
-}
-
-/** What a recorded model id says to a reader of status: its series and its
- * effort, the effort recorded beside it when the id has none. An id of no
- * series is said as it is. */
-export function agyModelView(
-  id: string,
-  effort: AgyEffort | undefined,
-): { model: string; effort?: AgyEffort } {
-  const parts = agyIdParts(id);
-  const shown = parts?.effort ?? effort;
-  return { model: parts?.series ?? id, ...(shown !== undefined ? { effort: shown } : {}) };
 }
 
 /** `agy models` started without a shell, its output read through pipes. */

@@ -11117,8 +11117,10 @@ a.tl-attachment-file-path {
   padding: 0;
 }
 
+/* 子の行の字下げ: 親の行の点から子の行の点まで、段差と見分けられる最小限の
+ * 0.5rem (kawaz 2026-11-30「インデントが無駄にデカすぎる」)。 */
 .agent-tree-children {
-  padding-left: var(--space-12);
+  padding-left: var(--space-8);
 }
 
 .agent-tree-node {
@@ -11132,9 +11134,11 @@ a.tl-attachment-file-path {
   padding: var(--space-1) 0;
 }
 
+/* caret の枠は ▽ / ▶ (font-size-sm) がちょうど収まる幅。子の無い行も同じ幅の
+ * 空の枠を置いて点の位置を揃えるので、この幅がそのまま字下げになる。 */
 .agent-tree-caret {
   flex: 0 0 auto;
-  width: 1rem;
+  width: var(--font-size-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -11212,16 +11216,14 @@ a.tl-attachment-file-path {
   opacity: 0.75;
 }
 
-/* 区画の中の model の見出し (開閉しない小見出し) と、その下の行の `[effort]`。 */
+/* 区画の中の model の見出し (開閉しない小見出し) と、その下の行の `[effort]`。
+ * 見出しは区画の開閉ボタンと同じ左端に置き、その下の行は字下げしない: 行の頭の
+ * caret の枠が見出しとの段差になる。 */
 .agent-tree-model-heading {
   font-size: var(--font-size-xs);
   color: var(--fg-muted);
-  padding: var(--space-1) 0 0 var(--space-5);
+  padding: var(--space-1) 0 0 0;
   white-space: nowrap;
-}
-
-.agent-tree-model-group > .agent-tree-root {
-  padding-left: var(--space-5);
 }
 
 .agent-tree-effort {

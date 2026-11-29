@@ -1,6 +1,7 @@
-// agent tree パネルの行 (kawaz 2026-11-06): 区画の中の model の見出しと
-// `[effort] 名前`、子の行の `(model/effort)`、最終活動からの経過時間、状態語なし、
-// idle 区画は既定で開。
+// agent tree パネルの行 (kawaz 2026-11-06, 2026-11-30): 区画の中の model の見出しと
+// `[effort] 経過時間 名前`、子の行の `経過時間 名前 (model/effort)`、経過時間は
+// 最も大きい単位 1 つ、状態語なし、idle 区画は既定で開。agy の会話の節も同じ
+// model の見出しと `[effort] 経過時間 名前`。
 import { afterEach, describe, expect, test } from "bun:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
@@ -24,6 +25,18 @@ function mate(over: Partial<AgentTreeNode> & Pick<AgentTreeNode, "agent_id">): A
   return { kind: "teammate", spawn_depth: 0, state: "idle", children: [], ...over };
 }
 
+/** 行の中身の並び (点と caret を除く): `effort` / `elapsed` / `label` / `model`。 */
+function partsOf(row: Element | null | undefined): string[] {
+  const parts: string[] = [];
+  for (const el of row?.children ?? []) {
+    const part = ["effort", "elapsed", "label", "model"].find((p) =>
+      el.classList.contains(`agent-tree-${p}`),
+    );
+    if (part !== undefined) parts.push(part);
+  }
+  return parts;
+}
+
 async function mount(tree: AgentTreeGroups): Promise<HTMLElement> {
   const root = document.createElement("div");
   document.body.appendChild(root);
@@ -33,7 +46,7 @@ async function mount(tree: AgentTreeGroups): Promise<HTMLElement> {
 }
 
 describe("agent tree の行", () => {
-  test("model の見出しの下に [effort] 名前 と経過時間を出し、状態語は出さない", async () => {
+  test("model の見出しの下に [effort] 経過時間 名前 の順で出し、状態語は出さない", async () => {
     const root = await mount({
       agents: [
         mate({ agent_id: "a2", teammate_name: "worker-b", model: "claude-opus-5-5" }),
@@ -59,7 +72,8 @@ describe("agent tree の行", () => {
     ]);
     expect(rows[0]?.querySelector(".agent-tree-effort")?.textContent).toBe("[high]");
     expect(rows[0]?.querySelector(".agent-tree-model")).toBeNull();
-    expect(rows[0]?.querySelector(".agent-tree-elapsed")?.textContent).toMatch(/^3m\d+s$/);
+    expect(rows[0]?.querySelector(".agent-tree-elapsed")?.textContent).toBe("3m");
+    expect(partsOf(rows[0])).toEqual(["effort", "elapsed", "label"]);
     expect(rows[0]?.querySelector(".agent-tree-state-note")).toBeNull();
     expect(rows[0]?.textContent).not.toContain("idle");
     expect(rows[1]?.querySelector(".agent-tree-effort")).toBeNull();
@@ -105,6 +119,7 @@ describe("agent tree の行", () => {
               description: "child",
               running_model: "claude-haiku-5-5",
               effort: "low",
+              last_activity_ms: Date.now() - 2 * 3_600_000 - 59 * 60_000,
             }),
           ],
         }),
@@ -118,6 +133,8 @@ describe("agent tree の行", () => {
     const child = root.querySelector(".agent-tree-children .agent-tree-row");
     expect(child?.querySelector(".agent-tree-model")?.textContent).toBe("(haiku-5-5/low)");
     expect(child?.querySelector(".agent-tree-effort")).toBeNull();
+    expect(partsOf(child)).toEqual(["elapsed", "label", "model"]);
+    expect(child?.querySelector(".agent-tree-elapsed")?.textContent).toBe("2h");
   });
 
   test("idle の区画は既定で開く、stopped は畳む", async () => {
@@ -280,7 +297,7 @@ describe("agent tree の区画", () => {
 });
 
 describe("agy の会話の行", () => {
-  test("新しい順に名前・model・経過時間を出し、押すとその会話の TL、今の会話は印", async () => {
+  test("系列名の見出しの下に [effort] 経過時間 名前、押すとその会話の TL、今の会話は印", async () => {
     const root = document.createElement("div");
     document.body.appendChild(root);
     container = root;
@@ -295,14 +312,22 @@ describe("agy の会話の行", () => {
               agyid: "bbbbbbbb-0000-4000-8000-000000000002",
               created_at: at(5),
               last_at: at(1),
-              model: "gemini-4-neon-high",
+              model: "gemini-4-neon-low",
               process: "running",
               pending: 1,
             },
             {
+              agyid: "cccccccc-0000-4000-8000-000000000003",
+              created_at: at(30),
+              last_at: at(20),
+              model: "gemini-4-neon-high",
+              process: "none",
+              pending: 0,
+            },
+            {
               agyid: "aaaaaaaa-0000-4000-8000-000000000001",
-              created_at: at(60),
-              last_at: at(50),
+              created_at: at(60 * 26),
+              last_at: at(60 * 25),
               model: "gemini-3.8-flash",
               effort: "low",
               process: "none",
@@ -315,21 +340,37 @@ describe("agy の会話の行", () => {
       ),
     );
     const header = [...root.querySelectorAll(".agent-tree-group-header")].map((e) => e.textContent);
-    expect(header).toEqual(["agy (1 live / 2)"]);
+    expect(header).toEqual(["agy (1 live / 3)"]);
+    const headings = [...root.querySelectorAll(".agent-tree-model-heading")].map(
+      (e) => e.textContent,
+    );
+    expect(headings).toEqual(["flash", "neon"]);
     const rows = [...root.querySelectorAll(".agent-tree-row")].slice(1);
     expect(rows.map((r) => r.querySelector(".agent-tree-label")?.textContent)).toEqual([
-      "agyid:bbbbbbbb",
       "agyid:aaaaaaaa",
+      "agyid:cccccccc",
+      "agyid:bbbbbbbb",
     ]);
-    expect(rows.map((r) => r.querySelector(".agent-tree-model")?.textContent)).toEqual([
-      "(gemini-4-neon-high)",
-      "(gemini-3.8-flash/low)",
+    expect(rows.map((r) => r.querySelector(".agent-tree-effort")?.textContent)).toEqual([
+      "[low]",
+      "[high]",
+      "[low]",
     ]);
-    expect(rows[1]?.querySelector("a")?.getAttribute("href")).toBe(
+    expect(rows.map((r) => r.querySelector(".agent-tree-elapsed")?.textContent)).toEqual([
+      "1d",
+      "20m",
+      "1m",
+    ]);
+    expect(rows.map(partsOf)).toEqual([
+      ["effort", "elapsed", "label"],
+      ["effort", "elapsed", "label"],
+      ["effort", "elapsed", "label"],
+    ]);
+    expect(rows[0]?.querySelector("a")?.getAttribute("href")).toBe(
       "/s/s1/timeline/agent/agy/aaaaaaaa-0000-4000-8000-000000000001",
     );
-    expect(rows.map((r) => r.getAttribute("aria-current"))).toEqual([null, "true"]);
-    expect(rows[0]?.querySelector(".status-teammate-dot-active")).not.toBeNull();
-    expect(rows[1]?.querySelector(".status-teammate-dot-stopped")).not.toBeNull();
+    expect(rows.map((r) => r.getAttribute("aria-current"))).toEqual(["true", null, null]);
+    expect(rows[2]?.querySelector(".status-teammate-dot-active")).not.toBeNull();
+    expect(rows[0]?.querySelector(".status-teammate-dot-stopped")).not.toBeNull();
   });
 });

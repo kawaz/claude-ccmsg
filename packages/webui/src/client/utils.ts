@@ -42,8 +42,13 @@ import { peerRepoSlug, peerWorkspaceLabel } from "./peer-location.ts";
 /** Relative age of an ISO timestamp, e.g. "5s" / "3m" / "2h" / "1d". */
 export function relTime(iso: string | null): string {
   if (!iso) return "";
-  const diffMs = Date.now() - new Date(iso).getTime();
-  const s = Math.max(0, Math.floor(diffMs / 1000));
+  return formatCoarseDuration(Date.now() - new Date(iso).getTime());
+}
+
+/** Elapsed time in its single largest unit, rounded down: "45s" under a
+ * minute, else "28m" / "3h" / "2d". */
+export function formatCoarseDuration(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
   if (m < 60) return `${m}m`;

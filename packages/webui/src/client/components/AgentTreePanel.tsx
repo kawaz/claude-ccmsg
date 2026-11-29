@@ -14,8 +14,10 @@
 //   バケットに直接 member を並べる。Workflows は既にフェーズ構造で
 //   ネストされているため state 別サブグループ化はしない。
 //
-// ノード 1 行は [caret? live-dot label] の 3 要素 (r46 m3 の設計を継承)。
-// 種別バッジ・description 併記は廃止。
+// - agy の会話は別の節で、中を Agents の区画と同じく model の見出しで分ける。
+//
+// ノード 1 行は [caret live-dot [effort] 経過時間 label] (DR-0020 Addendum
+// 2026-11-06)。経過時間は最も大きい単位 1 つ (`28m`)。
 import type {
   AgentTreeGroups,
   AgyConversationSummary,
@@ -24,12 +26,12 @@ import type {
   AgentTreeWorkflowPhase,
   SessionWorkflowStatus,
 } from "@ccmsg/protocol";
-import { createContext } from "preact";
+import { type ComponentChildren, createContext, Fragment } from "preact";
 import { useContext, useState } from "preact/hooks";
 import { agyName } from "../agy-note.ts";
 import { agentTimelineHref, timelineHref, type AgentRef } from "../locator.ts";
 import { useSecondTick } from "../useSecondTick.ts";
-import { formatDuration } from "../utils.ts";
+import { formatCoarseDuration } from "../utils.ts";
 import {
   agentEngineLabel,
   agentNodeHref,
@@ -37,14 +39,15 @@ import {
   countRunErrors,
   countRunsErrors,
   agentListSection,
-  agyEngineLabel,
   agySection,
   dotProps,
+  groupAgyByModel,
   groupByModel,
   isRunLive,
   runDotProps,
   spawnModelLabel,
   type AgentListSection,
+  type ModelGroup,
   type NodeStateResolver,
 } from "./agent-tree-view.ts";
 import {
@@ -98,14 +101,14 @@ function displayLabel(node: AgentTreeNode): string {
   return node.teammate_name ?? node.description ?? node.agent_type ?? node.agent_id;
 }
 
-/** 行末の最終活動からの経過時間の基準時刻。行ごとに interval を張らず、
+/** 行の最終活動からの経過時間の基準時刻。行ごとに interval を張らず、
  * パネルが 1 本の秒 tick (応答中の経過時間と同じ更新間隔) を配る。 */
 const NowContext = createContext<number>(0);
 
 function LastActivity({ atMs }: { atMs: number | undefined }) {
   const now = useContext(NowContext);
   if (atMs === undefined) return null;
-  return <span class="agent-tree-elapsed">{formatDuration(now - atMs)}</span>;
+  return <span class="agent-tree-elapsed">{formatCoarseDuration(now - atMs)}</span>;
 }
 
 /** kawaz r46 mid=29: 選択中の agent TL をツリー上で識別するための現在地。
@@ -116,6 +119,37 @@ function isCurrentAgent(current: AgentRef | null, node: AgentTreeNode): boolean 
   if (!current) return false;
   if (node.teammate_name) return current.teammate === node.teammate_name;
   return !!node.agent_id && current.agentId === node.agent_id;
+}
+
+function Effort({ effort }: { effort: string }) {
+  return <span class="agent-tree-effort">[{effort}]</span>;
+}
+
+/** model の見出しで分けた行 (Agents の区画、agy の節)。見出しは開閉しない
+ * 小見出しで、分からないものは `model 不明`。 */
+function ModelGroups<T>({
+  groups,
+  rowKey,
+  renderRow,
+}: {
+  groups: readonly ModelGroup<T>[];
+  rowKey: (item: T) => string;
+  renderRow: (item: T, effort: string | undefined) => ComponentChildren;
+}) {
+  return (
+    <>
+      {groups.map((group) => (
+        <li key={group.model ?? ""} class="agent-tree-model-group">
+          <div class="agent-tree-model-heading">{group.model ?? "model 不明"}</div>
+          <ul class="agent-tree-root">
+            {group.rows.map((row) => (
+              <Fragment key={rowKey(row.item)}>{renderRow(row.item, row.effort)}</Fragment>
+            ))}
+          </ul>
+        </li>
+      ))}
+    </>
+  );
 }
 
 function AgentTreeNodeRow({
@@ -134,7 +168,7 @@ function AgentTreeNodeRow({
    * 参照する (Agents section の node には無い情報)。 */
   drillLookup?: Map<string, WorkflowDrilldownAgentView>;
   /** model の見出しの下の行 (Agents の区画の最上段)。model は見出しが示すので
-   * 行には出さず、`effort` を名前の前に `[high]` の形で出す。 */
+   * 行には出さず、`effort` を経過時間と名前の前に `[high]` の形で出す。 */
   underModelHeading?: boolean;
   effort?: string;
 }) {
@@ -180,16 +214,14 @@ function AgentTreeNodeRow({
         <span {...dotProps(dotState)} aria-hidden="true">
           ●
         </span>
-        {underModelHeading && effort !== undefined ? (
-          <span class="agent-tree-effort">[{effort}]</span>
-        ) : null}
+        {underModelHeading && effort !== undefined ? <Effort effort={effort} /> : null}
+        {workflowId ? null : <LastActivity atMs={node.last_activity_ms} />}
         <a class="agent-tree-label" href={href} title={label}>
           {label}
         </a>
         {modelDisplay ? <span class="agent-tree-model">{modelDisplay}</span> : null}
         {tokensLabel ? <span class="agent-tree-tokens">{tokensLabel} tok</span> : null}
         {stateNote ? <span class="agent-tree-state-note">{stateNote}</span> : null}
-        {workflowId ? null : <LastActivity atMs={node.last_activity_ms} />}
       </div>
       {hasChildren && open ? (
         <ul class="agent-tree-children">
@@ -248,22 +280,13 @@ function StateSubgroup({
       </button>
       {open ? (
         <ul class={isCompleted ? "agent-tree-root agent-tree-completed-list" : "agent-tree-root"}>
-          {groupByModel(nodes).map((group) => (
-            <li key={group.model ?? ""} class="agent-tree-model-group">
-              <div class="agent-tree-model-heading">{group.model ?? "model 不明"}</div>
-              <ul class="agent-tree-root">
-                {group.rows.map((row) => (
-                  <AgentTreeNodeRow
-                    key={row.node.agent_id}
-                    sid={sid}
-                    node={row.node}
-                    underModelHeading
-                    effort={row.effort}
-                  />
-                ))}
-              </ul>
-            </li>
-          ))}
+          <ModelGroups
+            groups={groupByModel(nodes)}
+            rowKey={(node) => node.agent_id}
+            renderRow={(node, effort) => (
+              <AgentTreeNodeRow sid={sid} node={node} underModelHeading effort={effort} />
+            )}
+          />
         </ul>
       ) : null}
     </div>
@@ -289,9 +312,10 @@ function AgentsGroup({ sid, nodes }: { sid: string; nodes: readonly AgentTreeNod
   );
 }
 
-/** そのセッションが始めた agy の会話 (DR-0066) の節。行は新しい順で、点の色は
- * 区画 (`agySection`) の色。名前は TL の agy の吹き出しと同じ `agyName` で、押すと
- * その会話の TL を開く。 */
+/** そのセッションが始めた agy の会話 (DR-0066) の節。Agents の区画と同じく
+ * model の見出し (系列名) で分け、行は `[effort] 経過時間 名前`。見出しの中は
+ * effort の高い順、同じ effort の中は新しい順。点の色は区画 (`agySection`) の色。
+ * 名前は TL の agy の吹き出しと同じ `agyName` で、押すとその会話の TL を開く。 */
 function AgyGroup({
   sid,
   conversations,
@@ -299,7 +323,6 @@ function AgyGroup({
   sid: string;
   conversations: readonly AgyConversationSummary[];
 }) {
-  const current = useContext(CurrentAgentContext);
   if (conversations.length === 0) return null;
   const liveCount = conversations.filter((c) => agySection(c) !== "completed").length;
   return (
@@ -312,35 +335,48 @@ function AgyGroup({
         </span>
       </h3>
       <ul class="agent-tree-root">
-        {conversations.map((c) => {
-          const here = current?.agyid === c.agyid;
-          const section = agySection(c);
-          const lastAt = Date.parse(c.last_at);
-          return (
-            <li key={c.agyid} class="agent-tree-node">
-              <div
-                class={"agent-tree-row" + (here ? " agent-tree-row-current" : "")}
-                aria-current={here ? "true" : undefined}
-              >
-                <span class="agent-tree-caret agent-tree-caret-empty" aria-hidden="true" />
-                <span {...dotProps(section)} aria-hidden="true">
-                  ●
-                </span>
-                <a
-                  class="agent-tree-label"
-                  href={agentTimelineHref(sid, { agyid: c.agyid })}
-                  title={c.agyid}
-                >
-                  {agyName(c.agyid)}
-                </a>
-                <span class="agent-tree-model">{agyEngineLabel(c)}</span>
-                <LastActivity atMs={Number.isNaN(lastAt) ? undefined : lastAt} />
-              </div>
-            </li>
-          );
-        })}
+        <ModelGroups
+          groups={groupAgyByModel(conversations)}
+          rowKey={(c) => c.agyid}
+          renderRow={(c, effort) => <AgyRow sid={sid} conversation={c} effort={effort} />}
+        />
       </ul>
     </section>
+  );
+}
+
+function AgyRow({
+  sid,
+  conversation: c,
+  effort,
+}: {
+  sid: string;
+  conversation: AgyConversationSummary;
+  effort: string | undefined;
+}) {
+  const here = useContext(CurrentAgentContext)?.agyid === c.agyid;
+  const lastAt = Date.parse(c.last_at);
+  return (
+    <li class="agent-tree-node">
+      <div
+        class={"agent-tree-row" + (here ? " agent-tree-row-current" : "")}
+        aria-current={here ? "true" : undefined}
+      >
+        <span class="agent-tree-caret agent-tree-caret-empty" aria-hidden="true" />
+        <span {...dotProps(agySection(c))} aria-hidden="true">
+          ●
+        </span>
+        {effort !== undefined ? <Effort effort={effort} /> : null}
+        <LastActivity atMs={Number.isNaN(lastAt) ? undefined : lastAt} />
+        <a
+          class="agent-tree-label"
+          href={agentTimelineHref(sid, { agyid: c.agyid })}
+          title={c.agyid}
+        >
+          {agyName(c.agyid)}
+        </a>
+      </div>
+    </li>
   );
 }
 

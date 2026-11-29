@@ -33,6 +33,7 @@ import {
   fileAncestorDirectories,
   favoritesStorageKey,
   formatBytes,
+  formatCoarseDuration,
   formatDuration,
   indexAgentsBySid,
   isExternalFilePath,
@@ -429,6 +430,28 @@ describe("formatDuration", () => {
   // negative input (clock skew / stale snapshot) shouldn't render "-5s"
   test("clamps negative input to 0s", () => {
     expect(formatDuration(-500)).toBe("0s");
+  });
+});
+
+// The agent list's rows (kawaz 2026-11-30): one unit, the largest, rounded
+// down; seconds only under a minute.
+describe("formatCoarseDuration", () => {
+  test("the largest unit alone, rounded down", () => {
+    expect(formatCoarseDuration(0)).toBe("0s");
+    expect(formatCoarseDuration(45_999)).toBe("45s");
+    expect(formatCoarseDuration(59_999)).toBe("59s");
+    expect(formatCoarseDuration(60_000)).toBe("1m");
+    expect(formatCoarseDuration(28 * 60_000 + 59_000)).toBe("28m");
+    expect(formatCoarseDuration(59 * 60_000 + 59_000)).toBe("59m");
+    expect(formatCoarseDuration(3_600_000)).toBe("1h");
+    expect(formatCoarseDuration(3 * 3_600_000 + 59 * 60_000)).toBe("3h");
+    expect(formatCoarseDuration(23 * 3_600_000 + 59 * 60_000)).toBe("23h");
+    expect(formatCoarseDuration(24 * 3_600_000)).toBe("1d");
+    expect(formatCoarseDuration(2 * 24 * 3_600_000 + 23 * 3_600_000)).toBe("2d");
+  });
+
+  test("clamps negative input to 0s", () => {
+    expect(formatCoarseDuration(-500)).toBe("0s");
   });
 });
 

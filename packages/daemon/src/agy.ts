@@ -36,10 +36,11 @@ import {
   type AgyUsage,
   AgyUsageSchema,
   agyMark,
+  agyModelView,
 } from "@ccmsg/protocol/agy";
 import { JsonValueSchema } from "@ccmsg/protocol/json-value";
 import { errorText, jsonText, type Output, parseWith } from "@ccmsg/protocol/parse";
-import { type AgyModels, agyModelView } from "./agy-models.ts";
+import type { AgyModels } from "./agy-models.ts";
 import type { AgyConfig } from "./config.ts";
 import { withoutEnvPatterns } from "./env-patterns.ts";
 import { userTempDir, withTmpdir } from "./user-temp-dir.ts";

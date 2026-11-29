@@ -418,7 +418,7 @@ describe("answersNoTurn (the mark at the end of a Timeline)", () => {
 // 実際に答えた model (running_model) と同じ行の値だけで、無ければ分からない。
 describe("groupByModel", () => {
   const view = (groups: ReturnType<typeof groupByModel>) =>
-    groups.map((g) => [g.model ?? null, g.rows.map((r) => [r.node.agent_id, r.effort ?? null])]);
+    groups.map((g) => [g.model ?? null, g.rows.map((r) => [r.item.agent_id, r.effort ?? null])]);
 
   test("model の順と effort の順に並べ、分からないものは最後", () => {
     const nodes = [

@@ -166,8 +166,10 @@ TL 横の agent tree パネルの Agents の節は、teammate と subagent を�
   - effort は `running_model` と同じ行の値で、`running_model` が無ければ分からないものにする (推測で埋めない)
 - 空の区画は出さない
 - 節の見出しは `Agents (N live / M)`。`N` は行の state が `active` / `idle` / `spawned` / `running` / `progress` のもの、`M` は最上段の行の数
-- 最上段の行は `● [effort] 名前 経過時間`。model は見出しが示すので行に出さない。effort が分からなければ `[effort]` を出さない
-- 配下の行 (子の agent) は見出しに入れず親の下に並べ、`● 名前 (model/effort) 経過時間`。`(model/effort)` は 🤖 バブルと同じ綴りで、同じ関数 (`agentEngineLabel`) が作る。effort が無ければ model だけを括弧に入れる
-- 行末に状態語は出さない。区画名が状態を示す。代わりに最終活動 (`last_activity_ms`) からの経過時間を `3m10s` の形 (`formatDuration`) で薄い色で出す。`last_activity_ms` が無い行は何も出さない。経過時間は応答中の経過時間と同じ 1 秒の tick で、パネルが 1 本だけ張って配る
+- 最上段の行は `● [effort] 経過時間 名前` (kawaz 2026-11-30「[effort] 28m name のならびにして」)。model は見出しが示すので行に出さない。effort が分からなければ `[effort]` を出さない
+- 配下の行 (子の agent) は見出しに入れず親の下に並べ、`● 経過時間 名前 (model/effort)`。`(model/effort)` は 🤖 バブルと同じ綴りで、同じ関数 (`agentEngineLabel`) が作る。effort が無ければ model だけを括弧に入れる
+- 行に状態語は出さない。区画名が状態を示す。代わりに最終活動 (`last_activity_ms`) からの経過時間を、最も大きい単位 1 つ (切り捨て) の `28m` / `3h` / `2d` の形 (`formatCoarseDuration`、60 秒未満だけ `45s`) で薄い色で出す (kawaz 2026-11-30「時間は 1 ユニット分で良い」)。`last_activity_ms` が無い行は何も出さない。経過時間は応答中の経過時間と同じ 1 秒の tick で、パネルが 1 本だけ張って配る
+- 字下げは親子の段差が見分けられる最小限にする (kawaz 2026-11-30「インデントが無駄にデカすぎる」)。model の見出しは区画の開閉ボタンと同じ左端に置き、その下の行は字下げしない (行の頭の caret の枠が見出しとの段差になる)。caret の枠は ▽ / ▶ がちょうど収まる幅、子の行は親の行から 0.5rem 下げる
 - 区画の既定は、`active` と `idle` が開、`completed` と `unknown` が畳み。idle は使っていないだけで生きている agent なので開く
 - Workflows の member 行は区画を持たないので、drilldown の state (done / running / error など) を行末に出す
+- agy の会話 (DR-0066) は Agents とは別の `agy (N live / M)` の節のまま、中を同じ規則の model の見出しで分ける (kawaz 2026-11-30)。見出しは agy に渡した model id の系列名 (`gemini-4-neon-high` の `neon`)、行の `[effort]` は id の末尾の強さ、id に無い古い記録は記録の effort。id の読み方は agy の tool の status と同じ関数 (`agyModelView`、`@ccmsg/protocol` の agy) で、webui もそれを使う。行は `● [effort] 経過時間 名前`、見出しの中は effort の高い順、同じ effort の中は新しい順

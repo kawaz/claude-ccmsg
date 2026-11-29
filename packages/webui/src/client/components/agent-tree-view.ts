@@ -9,6 +9,7 @@ import type {
   AgentTreeWorkflowPhase,
   SessionStatusSnapshot,
 } from "@ccmsg/protocol";
+import { agyModelView } from "@ccmsg/protocol";
 import { agyName } from "../agy-note.ts";
 import { agentTimelineHref, type AgentRef } from "../locator.ts";
 import { dedupeWorkflowRunsByRunId, shortModel } from "../session-status-view.ts";
@@ -25,17 +26,18 @@ export function agentEngineLabel(node: AgentTreeNode): string | undefined {
   return `(${shortModel(model)}${effort !== undefined ? `/${effort}` : ""})`;
 }
 
-/** 区画の中の 1 行: ノードと、行に出す effort (分からなければ無し)。 */
-export interface AgentModelRow {
-  node: AgentTreeNode;
+/** model の見出しの下の 1 行: 行の元 (agent tree のノード、agy の会話) と、行に
+ * 出す effort (分からなければ無し)。 */
+export interface ModelRow<T> {
+  item: T;
   effort?: string;
 }
 
-/** 区画の中の model の見出し 1 つ分。`model` は見出しの語 (行の model の表示
- * と同じ shortModel の綴り)、分からない agent の見出しは無し。 */
-export interface AgentModelGroup {
+/** 区画の中の model の見出し 1 つ分。`model` は見出しの語、分からないものの
+ * 見出しは無し。 */
+export interface ModelGroup<T> {
   model?: string;
-  rows: AgentModelRow[];
+  rows: ModelRow<T>[];
 }
 
 // 見出しの並びの上位の model の系統。これ以外の model はこの後に名前の順。
@@ -52,23 +54,23 @@ function effortRank(effort: string | undefined): number {
   return rank === -1 ? EFFORT_ORDER.length : rank;
 }
 
-/** 区画の中の行を model の見出しで分ける (DR-0020 Addendum 2026-11-06)。model は
- * `agentEngineLabel` と同じく running_model、無ければ meta.json の model で、
- * effort は running_model と同じ行の値。見出しは mythos・fable・opus・sonnet・
- * haiku の順、それ以外を名前の順、最後に model の分からないもの。見出しの中は
- * effort の高い順、同じ effort の中は渡された順。 */
-export function groupByModel(nodes: readonly AgentTreeNode[]): AgentModelGroup[] {
-  const byModel = new Map<string | undefined, AgentModelRow[]>();
-  for (const node of nodes) {
-    const raw = node.running_model ?? node.model;
-    const model = raw === undefined ? undefined : shortModel(raw);
-    const effort = node.running_model !== undefined ? node.effort : undefined;
-    const row: AgentModelRow = effort === undefined ? { node } : { node, effort };
+/** 行を model の見出しで分ける (DR-0020 Addendum 2026-11-06)。`read` が行ごとの
+ * 見出しの語と effort を返す。見出しは mythos・fable・opus・sonnet・haiku の順、
+ * それ以外を名前の順、最後に model の分からないもの。見出しの中は effort の高い
+ * 順、同じ effort の中は渡された順。 */
+function groupRowsByModel<T>(
+  items: readonly T[],
+  read: (item: T) => { model?: string; effort?: string },
+): ModelGroup<T>[] {
+  const byModel = new Map<string | undefined, ModelRow<T>[]>();
+  for (const item of items) {
+    const { model, effort } = read(item);
+    const row: ModelRow<T> = effort === undefined ? { item } : { item, effort };
     const rows = byModel.get(model);
     if (rows) rows.push(row);
     else byModel.set(model, [row]);
   }
-  const groups = [...byModel].map(([model, rows]): AgentModelGroup => {
+  const groups = [...byModel].map(([model, rows]): ModelGroup<T> => {
     const sorted = rows.toSorted((a, b) => effortRank(a.effort) - effortRank(b.effort));
     return model === undefined ? { rows: sorted } : { model, rows: sorted };
   });
@@ -79,6 +81,29 @@ export function groupByModel(nodes: readonly AgentTreeNode[]): AgentModelGroup[]
     const byName = a.model < b.model ? -1 : a.model > b.model ? 1 : 0;
     return modelRank(a.model) - modelRank(b.model) || byName;
   });
+}
+
+/** Agents の区画の行を model の見出しで分ける。model は `agentEngineLabel` と
+ * 同じく running_model、無ければ meta.json の model で、見出しの語は
+ * `shortModel` の綴り。effort は running_model と同じ行の値。 */
+export function groupByModel(nodes: readonly AgentTreeNode[]): ModelGroup<AgentTreeNode>[] {
+  return groupRowsByModel(nodes, (node) => {
+    const raw = node.running_model ?? node.model;
+    const effort = node.running_model !== undefined ? node.effort : undefined;
+    return {
+      ...(raw !== undefined ? { model: shortModel(raw) } : {}),
+      ...(effort !== undefined ? { effort } : {}),
+    };
+  });
+}
+
+/** agy の会話を model の見出しで分ける。見出しは agy に渡した model id の系列名
+ * (`gemini-4-neon-high` の `neon`)、effort は id の末尾の強さ、id に無ければ
+ * 記録の effort (`agyModelView`、agy の tool の status と同じ読み方)。 */
+export function groupAgyByModel(
+  conversations: readonly AgyConversationSummary[],
+): ModelGroup<AgyConversationSummary>[] {
+  return groupRowsByModel(conversations, (c) => agyModelView(c.model, c.effort));
 }
 
 /** spawn の Agent call が渡した model (preset の alias) を同じ綴りにする。

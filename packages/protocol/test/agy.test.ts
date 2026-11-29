@@ -1,7 +1,14 @@
 // The agy tool's calls (DR-0066 §3): which fields go with which call, read
 // from the one object the model writes.
 import { describe, expect, test } from "bun:test";
-import { AgyFieldsSchema, AgyIdSchema, agyMark, readAgyCall } from "../src/agy.ts";
+import {
+  AgyFieldsSchema,
+  AgyIdSchema,
+  agyIdParts,
+  agyMark,
+  agyModelView,
+  readAgyCall,
+} from "../src/agy.ts";
 import { parseWith } from "../src/parse.ts";
 
 /** The call `input` makes, or why it is none: the fields read by the tool's
@@ -128,4 +135,52 @@ describe("AgyIdSchema: only what the daemon uses the id for (§4)", () => {
 
 test("the mark names the conversation (K11)", () => {
   expect(agyMark("c1")).toBe("agyid:c1 から:");
+});
+
+describe("agyIdParts: series, version and effort of an id", () => {
+  test("the effort is the last word when it is one of agy's; the provider and the version words are left out", () => {
+    expect(agyIdParts("gemini-4-carbon-high")).toEqual({
+      series: "carbon",
+      version: [4],
+      effort: "high",
+    });
+    expect(agyIdParts("gemini-3.8-flash-low")).toEqual({
+      series: "flash",
+      version: [3, 8],
+      effort: "low",
+    });
+    expect(agyIdParts("claude-opus-5-5-medium")).toEqual({
+      series: "opus",
+      version: [5, 5],
+      effort: "medium",
+    });
+    expect(agyIdParts("gpt-oss-120b-medium")).toEqual({
+      series: "oss-120b",
+      version: [],
+      effort: "medium",
+    });
+    expect(agyIdParts("gemini-pro-orchestrator-neon")).toEqual({
+      series: "pro-orchestrator-neon",
+      version: [],
+    });
+  });
+
+  test("an id with no word left for a series says none", () => {
+    expect(agyIdParts("gemini-4")).toBeUndefined();
+    expect(agyIdParts("high")).toBeUndefined();
+  });
+});
+
+describe("agyModelView: a recorded id as status says it", () => {
+  test("the series and the effort of the id, or the effort recorded beside it", () => {
+    expect(agyModelView("gemini-4-carbon-high", undefined)).toEqual({
+      model: "carbon",
+      effort: "high",
+    });
+    expect(agyModelView("gemini-3.8-flash", "low")).toEqual({ model: "flash", effort: "low" });
+    expect(agyModelView("gemini-pro-orchestrator", undefined)).toEqual({
+      model: "pro-orchestrator",
+    });
+    expect(agyModelView("m", undefined)).toEqual({ model: "m" });
+  });
 });
