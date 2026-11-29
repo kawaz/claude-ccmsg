@@ -30,9 +30,10 @@ origin: "kawaz 2026-11-29: 「agy ツールについて今は tl に何も出な
 - v0.440.0: 段階 1・2 と、段階 3 の最初の版 (transcript を開いた時に 1 度読む。`run_command` / `read_file` / `write_file` / `edit_file` を Bash / Read / Write / Edit のカードに、ほかは汎用のカード)
 - 切り詰められた道具の出力: transcript が `steps/<n>/output.txt` に逃がした出力を、daemon の op `agy_step_output_read` で読んで道具のカードに全文で出す (読めるまでは agy の preview、読めなければ preview と理由)
 - 走っている会話の追従: agy の会話の TL は開いている間 transcript を購読し (`agy_transcript_subscribe`)、daemon が agy の出力の行を読むたびに伸びた分の行を送る (Claude Code の TL の `transcript_push` を合図に読み直す形に合わせた)
+- 道具の対応: `invoke_subagent` を Agent のカード (名前は Role、種類は TypeName)、`send_message` を SendMessage のカード (宛先は会話 id を `agyid:` と頭 8 文字で) にし、結果はその後ろに出す (実データ 192 会話の呼び出し 7316 回の内訳で、写していなかった中で多い 2 つ)
 
 ## 残り
 
 - 走っている会話の途中の分 (step の終わる前の本文の差分) を `stdout.jsonl` から出す
-- 道具の対応を増やす (`invoke_subagent` / `send_message` を agent のカードに等)
+- 道具の対応を増やす (残りで多いのは `manage_subagents` 46・`schedule` 14・`finish` 9・`manage_task` 7・`search_web` 5・`run_workflow` 5 回。どれも写す先の部品が今の TL に無く、汎用のカード)
 - WebKit の e2e を流す (画面が消えていて流れていない)

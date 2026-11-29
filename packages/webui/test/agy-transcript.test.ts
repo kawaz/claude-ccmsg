@@ -193,3 +193,82 @@ describe("a tool's output agy cut short", () => {
     expect(text).toContain("(全文を読めなかった: 出力が無い)");
   });
 });
+
+describe("agy's subagents and messages", () => {
+  const PARENT = "9f07c950-5307-4049-9f85-7af67b67a202";
+  const raws = [
+    JSON.stringify({
+      step_index: 1,
+      type: "PLANNER_RESPONSE",
+      tool_calls: [
+        {
+          name: "invoke_subagent",
+          args: { Role: "Go Reviewer", TypeName: "research", Prompt: "Go の実装を読んで" },
+        },
+        { name: "send_message", args: { Recipient: PARENT, Message: "読み終えた" } },
+        { name: "send_message", args: { Recipient: PARENT } },
+      ],
+    }),
+    JSON.stringify({
+      step_index: 2,
+      type: "GENERIC",
+      content:
+        'Created At: x\nCompleted At: y\nCreated the following subagent:\n{"conversationId": "4c679802"}',
+    }),
+    JSON.stringify({
+      step_index: 3,
+      type: "GENERIC",
+      status: "ERROR",
+      error: `no conversation ${PARENT}`,
+    }),
+  ];
+  const segments = segmentsOf(agyTimelineLines(raws, AGYID).lines);
+
+  test("invoke_subagent is an Agent card named by the role, its result after it", () => {
+    expect(segments.slice(0, 2)).toEqual([
+      {
+        kind: "agent-spawn",
+        name: "Go Reviewer",
+        agentType: "research",
+        model: "",
+        description: "",
+        prompt: "Go の実装を読んで",
+        background: false,
+      },
+      {
+        kind: "tool-result",
+        toolUseId: "1-0",
+        isError: false,
+        text: 'Created the following subagent:\n{"conversationId": "4c679802"}',
+      },
+    ]);
+  });
+
+  test("send_message is a SendMessage card to the conversation it names, its result after it", () => {
+    expect(segments.slice(2, 4)).toEqual([
+      {
+        kind: "agent-send",
+        to: "agyid:9f07c950",
+        summary: null,
+        message: "読み終えた",
+        messageType: "message",
+      },
+      {
+        kind: "tool-result",
+        toolUseId: "1-1",
+        isError: true,
+        text: `no conversation ${PARENT}`,
+      },
+    ]);
+  });
+
+  test("a call whose args do not read as the tool's keeps the generic card", () => {
+    expect(segments[4]).toEqual({
+      kind: "tool-use",
+      toolUseId: "1-2",
+      name: "send_message",
+      input: { Recipient: PARENT },
+      result: null,
+    });
+  });
+});

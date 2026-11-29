@@ -27,6 +27,7 @@ import {
   type Output,
   parseWith,
 } from "@ccmsg/protocol";
+import { agyName } from "./agy-note.ts";
 import type { FileToolResult, ParsedLine, Segment } from "./transcript-model.ts";
 
 const StepSchema = v.looseObject({
@@ -136,6 +137,13 @@ const PathArgsSchema = v.looseObject({
   EndLine: v.optional(v.number()),
 });
 const WriteFileArgsSchema = v.looseObject({ Path: v.string(), Content: v.string() });
+const InvokeSubagentArgsSchema = v.looseObject({
+  Role: v.string(),
+  TypeName: v.string(),
+  Prompt: v.string(),
+  Model: v.optional(v.string()),
+});
+const SendMessageArgsSchema = v.looseObject({ Recipient: v.string(), Message: v.string() });
 const EditFileArgsSchema = v.looseObject({
   Path: v.string(),
   Target: v.string(),
@@ -188,8 +196,12 @@ function readFileSegment(id: string, args: JsonObject, result: CallResult | null
 
 /** The segments one tool call is drawn as: the Timeline's card of the tool it
  * is like (run_command as Bash, read_file / write_file / edit_file as Read /
- * Write / Edit), or the card of a tool with no card of its own. A Write or
- * Edit card shows no result, so one that failed has its result after it. */
+ * Write / Edit, invoke_subagent / send_message as Agent / SendMessage), or the
+ * card of a tool with no card of its own. A Write or Edit card shows no
+ * result, so one that failed has its result after it; an Agent or SendMessage
+ * card's result is after it, as a Claude Code session's is. agy names a
+ * subagent by its role and the recipient of a message by its conversation
+ * id, drawn as an agy conversation is named (agyName). */
 function callSegments(id: string, call: ToolCall, result: CallResult | null): Segment[] {
   const generic: Segment = {
     kind: "tool-use",
@@ -198,10 +210,11 @@ function callSegments(id: string, call: ToolCall, result: CallResult | null): Se
     input: call.args,
     result,
   };
-  const failed: Segment[] =
-    result?.isError === true
-      ? [{ kind: "tool-result", toolUseId: id, isError: true, text: result.text }]
-      : [];
+  const after: Segment[] =
+    result === null
+      ? []
+      : [{ kind: "tool-result", toolUseId: id, isError: result.isError, text: result.text }];
+  const failed = result?.isError === true ? after : [];
   switch (call.name) {
     case "run_command": {
       const read = parseWith(RunCommandArgsSchema, call.args);
@@ -239,6 +252,36 @@ function callSegments(id: string, call: ToolCall, result: CallResult | null): Se
           newString: read.value.Replacement,
         },
         ...failed,
+      ];
+    }
+    case "invoke_subagent": {
+      const read = parseWith(InvokeSubagentArgsSchema, call.args);
+      if (!read.ok) return [generic];
+      return [
+        {
+          kind: "agent-spawn",
+          name: read.value.Role,
+          agentType: read.value.TypeName,
+          model: read.value.Model ?? "",
+          description: "",
+          prompt: read.value.Prompt,
+          background: false,
+        },
+        ...after,
+      ];
+    }
+    case "send_message": {
+      const read = parseWith(SendMessageArgsSchema, call.args);
+      if (!read.ok) return [generic];
+      return [
+        {
+          kind: "agent-send",
+          to: agyName(read.value.Recipient),
+          summary: null,
+          message: read.value.Message,
+          messageType: "message",
+        },
+        ...after,
       ];
     }
     default:
