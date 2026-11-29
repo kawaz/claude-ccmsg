@@ -649,6 +649,9 @@ export class AgyConversations {
     to: AgyTo,
     run: AgyRunMore,
   ): Promise<AgyAnswer<AgyRunResponse>> {
+    // An earlier daemon's process is not this daemon's child, so its end is
+    // not seen when it comes: it is asked for here before it refuses a run.
+    if (c.live === undefined && c.record.process !== undefined) await this.dropGone(c);
     if (c.live === undefined && c.record.process !== undefined) {
       return refused(
         AgyErrorCode.agy_conversation_busy,
@@ -1212,6 +1215,24 @@ export class AgyConversations {
     tail.start();
   }
 
+  /** An earlier daemon's process asked for again: when it is gone, what it
+   * wrote is read and the conversation is left without a process, so the
+   * next run starts one (§10). */
+  private async dropGone(c: Conversation): Promise<void> {
+    const record = c.record.process;
+    if (record === undefined || (await this.deps.processes.survivor(record)) !== "gone") return;
+    const tail = c.tail;
+    if (tail !== undefined) {
+      tail.stop();
+      await tail.read();
+    }
+    const stderr = await fs.promises
+      .readFile(path.join(this.convDir(c.record.agyid), record.run, "stderr"), "utf8")
+      .catch(() => "");
+    await this.ended(c, "no_response", undefined, stderr);
+    c.tail = undefined;
+  }
+
   // --- status (§8) ------------------------------------------------------------------
 
   async status(
@@ -1235,6 +1256,9 @@ export class AgyConversations {
     const c = this.conversations.get(asked.agyid);
     if (c === undefined)
       return refused(AgyErrorCode.agy_unknown_conversation, `agyid ${asked.agyid}`);
+    if (c.live === undefined && c.record.process !== undefined) {
+      await this.serially(c, () => this.dropGone(c));
+    }
     const verbose = asked.verbose === true;
     const done = [...c.requests.values()]
       .filter((r) => r.result !== undefined || r.end !== undefined)

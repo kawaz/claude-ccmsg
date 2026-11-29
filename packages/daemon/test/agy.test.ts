@@ -655,6 +655,31 @@ describe("the daemon's end and the next daemon (§10)", () => {
     expect(deliveries.got[0]?.mark).toBe(`agyid:${taken.agyid} から:`);
   });
 
+  test("an earlier daemon's process that ends after the next daemon took it over: the next run starts a new process (§10)", async () => {
+    const first = conversations();
+    const taken = await newRun(first, "sleep:400:a");
+    await first.shutdown();
+    let alive = true;
+    const second = conversations({
+      processes: {
+        ...placeholderProcessView(),
+        survivor: async () => (alive ? "alive" : "gone"),
+      },
+    });
+    await second.load();
+    await deliveries.until(1);
+    await waitGone(starts()[0]?.pid ?? 0);
+    alive = false;
+    const status = await second.status("sid-1", { agyid: taken.agyid });
+    expect(status.ok && "process" in status.value ? status.value.process : "?").toBe("none");
+    await first.endsRecorded();
+    const before = deliveries.got.length;
+    const more = await second.run("sid-1", { agyid: taken.agyid, prompt: "b" }, undefined, workDir);
+    expect(more.ok ? more.value.seq : more.msg).toBe(2);
+    await deliveries.until(before + 1);
+    expect(body(deliveries.got.at(-1))).toMatchObject({ seq: 2, response: "echo:b" });
+  });
+
   test("a request recorded but not known to be written ends as unconfirmed, neither done nor not done", async () => {
     const first = conversations();
     const taken = await newRun(first, "a");
