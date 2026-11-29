@@ -254,6 +254,27 @@ function equalSegment(a: Segment, b: Segment): boolean {
         a.prompt === b.prompt &&
         a.background === b.background
       );
+    case "agy-run":
+      return (
+        b.kind === "agy-run" &&
+        a.toolUseId === b.toolUseId &&
+        a.call.agyid === b.call.agyid &&
+        a.call.model === b.call.model &&
+        a.call.effort === b.call.effort &&
+        a.call.prompt === b.call.prompt &&
+        equalNullable(a.result, b.result, equalBashResult)
+      );
+    case "agy-response":
+      return (
+        b.kind === "agy-response" &&
+        a.noteId === b.noteId &&
+        a.note.agyid === b.note.agyid &&
+        a.note.body === b.note.body &&
+        a.note.seq === b.note.seq &&
+        a.note.status === b.note.status &&
+        a.note.response === b.note.response &&
+        a.note.error === b.note.error
+      );
     case "slash-command-prefix":
       return b.kind === "slash-command-prefix" && a.command === b.command;
     case "bash-command":

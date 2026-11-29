@@ -86,6 +86,8 @@ export function segmentAutoOpenCategory(segment: Segment): "T" | "A" | "E" | nul
       return "T";
     case "agent-send":
     case "agent-spawn":
+    case "agy-run":
+    case "agy-response":
       return "A";
     // Edit / Write の呼び出し (transcript-model.ts の toolUseSegment がカードに
     // する形)。input が読めず汎用の tool_use になった呼び出しは書き換えて

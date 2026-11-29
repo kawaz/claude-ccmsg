@@ -16,6 +16,7 @@ export * from "./ccmsg-address.ts";
 export * from "./ccmsg-direct-transcript.ts";
 export * from "./parse.ts";
 export * from "./agy.ts";
+export * from "./agy-view.ts";
 import { AgyErrorCode } from "./agy.ts";
 export * from "./json-value.ts";
 export * from "./transcript-content.ts";

@@ -52,6 +52,10 @@ export class FakeTranscriptWs {
    * (`session_not_found`, as before the session registered). */
   refuseSubscribes = 0;
   readonly forkOrigins: string[] = [];
+  /** agy_response_read の要求 (送られた順)。 */
+  readonly agyResponseReads: Array<{ agyid: string; seq: number }> = [];
+  /** agy_response_read の答えの本文 (`<agyid>|<seq>` ごと)。無ければ not_found。 */
+  agyResponses = new Map<string, string>();
   /** fork_origin の答え (既定は fork ではない)。 */
   origin: ForkOrigin | null = null;
   /** notification_list を聞かれた sid (聞かれた順)。 */
@@ -115,6 +119,15 @@ export class FakeTranscriptWs {
       forkOrigin: (sid) => {
         this.forkOrigins.push(sid);
         return Promise.resolve({ ok: true, origin: this.origin });
+      },
+      agyResponseRead: (agyid, seq) => {
+        this.agyResponseReads.push({ agyid, seq });
+        const text = this.agyResponses.get(`${agyid}|${String(seq)}`);
+        return Promise.resolve(
+          text === undefined
+            ? { ok: false, error: { code: "not_found", msg: `${agyid} の seq ${String(seq)}` } }
+            : { ok: true, text },
+        );
       },
       bookmarkSet: (sid, uuid, on) => {
         this.bookmarkSets.push({ sid, uuid, on });

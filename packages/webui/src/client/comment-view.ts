@@ -72,7 +72,8 @@ export function commentOnOfResponse(line: TurnLine): ItemCommentOn {
 }
 
 /** What a comment on an item of a fold is on (DR-0062 §2): an instruction to
- * a subagent or teammate (SendMessage, Agent), and what one answers. Null for
+ * a subagent or teammate (SendMessage, Agent) or to an agy conversation (a
+ * run of the `agy` tool), and what one answers. Null for
  * any other row (a tool's call or result, thinking alone, a meta or
  * unreadable row, a ccmsg row, which is commented on per message): no comment
  * is made on it. */
@@ -90,6 +91,10 @@ export function commentOnOfFoldLine(line: ParsedLine): ItemCommentOn | null {
         return itemOn(segment.summary ?? segment.message);
       case "agent-spawn":
         return itemOn(segment.description || segment.prompt);
+      case "agy-run":
+        return itemOn(segment.call.prompt);
+      case "agy-response":
+        return itemOn(segment.note.response ?? segment.note.error ?? segment.note.body);
       default:
         return null;
     }

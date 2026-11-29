@@ -48,6 +48,13 @@ import {
   type UserMessageKind,
 } from "@ccmsg/protocol";
 import * as v from "valibot";
+import {
+  type AgyNote,
+  type AgyRunCall,
+  agyRunCall,
+  isAgyWakeText,
+  readAgyNote,
+} from "./agy-note.ts";
 // Pure jsonl-line -> renderable-event transform for the Timeline view
 // (DR-0009). Kept out of the Timeline components (components/timeline/) so the fold logic is unit-testable
 // without preact/DOM, mirroring store.ts's reducer/effect split (DR-0005 §1).
@@ -173,6 +180,18 @@ export type Segment =
       text: string;
       toolUseResult?: JsonValue;
     }
+  /** This session's run of an agy conversation (DR-0066 §3): what it asked,
+   * and the tool's answer once one is paired with it (resolveToolResults). */
+  | {
+      kind: "agy-run";
+      toolUseId: string;
+      call: AgyRunCall;
+      result: { text: string; isError: boolean } | null;
+    }
+  /** A response of an agy conversation the daemon appended into this one
+   * (DR-0066 §7). `noteId` names the note across the rows the harness writes
+   * for it (agyNoteIdOf): the first of them is drawn. */
+  | { kind: "agy-response"; note: AgyNote; noteId: string | null }
   | { kind: "unknown-segment"; type: string; raw: JsonValue }
   /** The result of a `comment_reply` call recorded (DR-0062 §12): the
    * reply's bubble, drawn from the call, holds it, so its row is not drawn. */
@@ -206,7 +225,8 @@ export interface TurnLine {
    * "type:user に見えるシステム由来メッセージ" (or a real human utterance,
    * "user-prompt") this line matches. Absent for role:"assistant" (that side
    * has its own `assistantMessageKind`, since the user-role injection
-   * patterns classifyUserMessage catalogs never appear there) and for
+   * patterns classifyUserMessage catalogs never appear there), for a line of
+   * an agy response (its one `agy-response` segment says what it is), and for
    * hand-built ParsedLine values elsewhere (e.g. test fixtures) that never
    * went through parseTranscriptLine. */
   userMessageKind?: UserMessageKind;
@@ -275,6 +295,10 @@ function toolResultContentText(block: ToolResultContentBlock): string {
  * whose input is wrong apart from the path (an `offset` written as a list)
  * keeps its card, without the range. */
 function toolUseSegment(block: ToolUseBlock): Segment {
+  const agyRun = agyRunCall(block.name, block.input);
+  if (agyRun !== null) {
+    return { kind: "agy-run", toolUseId: block.id, call: agyRun, result: null };
+  }
   const read = parseWith(ToolUseSchema, block);
   if (!read.ok) {
     const file = parseWith(ToolUseFilePathSchema, block);
@@ -703,7 +727,7 @@ export function resolveToolResults(lines: ParsedLine[]): ParsedLine[] {
         if (result !== null) changed = true;
         return { ...segment, result, hasResult: result !== null };
       }
-      if (segment.kind === "tool-use") {
+      if (segment.kind === "tool-use" || segment.kind === "agy-run") {
         const result = genericResults.get(segment.toolUseId) ?? null;
         if (result === null) return segment;
         changed = true;
@@ -1172,6 +1196,10 @@ export function segmentSearchText(segment: Segment): string {
       return [segment.name, segment.agentType, segment.description, segment.prompt]
         .filter(Boolean)
         .join("\n");
+    case "agy-run":
+      return segment.call.prompt;
+    case "agy-response":
+      return segment.note.response ?? segment.note.error ?? segment.note.body;
     case "unknown-segment":
       return JSON.stringify(segment.raw, null, 2);
   }
@@ -1224,6 +1252,8 @@ export function isSearchableSegment(segment: Segment, targets: SearchTargets): b
     case "bash-command-output":
     case "agent-send":
     case "agent-spawn":
+    case "agy-run":
+    case "agy-response":
     case "tool-result":
     case "comment-reply-result":
     case "unknown-segment":
@@ -1428,6 +1458,24 @@ function isToolsUsedRow(line: ParsedLine): boolean {
   return line.kind === "meta" && line.type === "tools-used";
 }
 
+/** The text a session is woken by once an agy response is appended into it
+ * (DR-0066 K17): a peer's message whose body is `.` alone, there for the
+ * plugin and not for a person, so the Timeline draws nothing for it. */
+function isAgyWakeLine(line: ParsedLine): boolean {
+  if (line.kind !== "turn" || line.userMessageKind !== "peer-message") return false;
+  const [segment] = line.segments;
+  return line.segments.length === 1 && segment?.kind === "text" && isAgyWakeText(segment.text);
+}
+
+/** The note an agy response line is (`agy-response`'s `noteId`), or null for
+ * any other line: of the rows the harness writes for one note, the first is
+ * drawn. */
+function agyNoteIdOf(line: ParsedLine): string | null {
+  if (line.kind !== "turn") return null;
+  const [segment] = line.segments;
+  return segment?.kind === "agy-response" ? segment.noteId : null;
+}
+
 /**
  * Groups the run of entries strictly between one boundary line and the next
  * into `{kind:"fold"}` groups, leaving boundary lines (user prompts, and the
@@ -1435,6 +1483,10 @@ function isToolsUsedRow(line: ParsedLine): boolean {
  * groups in their original order (kawaz spec: "tools folding"). A trailing
  * run with no closing boundary yet (an in-progress turn) still folds — there
  * is simply no following boundary entry after it.
+ *
+ * Lines the Timeline draws nothing for are left out: a `tools-used` row, the
+ * wake after an agy response, and each row of an agy response's note after
+ * the first.
  *
  * `offsets` must be the same length as `lines` (the offsets
  * components/timeline/useTranscriptModel.ts derives) so each entry keeps its stable Preact key.
@@ -1452,9 +1504,16 @@ export function groupTimelineLines(
       pending = [];
     }
   };
+  const drawnNotes = new Set<string>();
   lines.forEach((line, i) => {
     const offset = offsets[i];
     if (offset === undefined || isConsumedToolResult(line) || isToolsUsedRow(line)) return;
+    if (isAgyWakeLine(line)) return;
+    const noteId = agyNoteIdOf(line);
+    if (noteId !== null) {
+      if (drawnNotes.has(noteId)) return;
+      drawnNotes.add(noteId);
+    }
     if (isBoundaryLine(line)) {
       flushPending();
       groups.push({ kind: "entry", offset, line });
@@ -1477,9 +1536,15 @@ export function isThinkingEntry(entry: TimelineEntry): boolean {
   );
 }
 
-/** Outgoing agent communication segments: SendMessage and Agent calls. */
+/** Agent communication segments: SendMessage and Agent calls, and an agy
+ * conversation's run and response. */
 export function isAgentCommunicationSegment(segment: Segment): boolean {
-  return segment.kind === "agent-send" || segment.kind === "agent-spawn";
+  return (
+    segment.kind === "agent-send" ||
+    segment.kind === "agent-spawn" ||
+    segment.kind === "agy-run" ||
+    segment.kind === "agy-response"
+  );
 }
 
 /** Incoming peer relays use a user-role transcript line rather than a Segment. */
@@ -2586,9 +2651,67 @@ function uuidOf(uuid: string | undefined): Pick<TurnLine, "uuid"> {
   return uuid !== undefined ? { uuid } : {};
 }
 
+/** A `plugin_note` attachment: a plugin's `$.session.append` into the main
+ * thread. The harness writes the note's row twice: held (its text in
+ * `heldContent`, `content` empty) when it is appended, and sent (the text in
+ * `content`, `rowUuid` the row's own uuid) when a request carries it — both
+ * naming the sent row by `rowUuid` (measured 2026-11-29, 4 notes of agy
+ * responses, each held then sent). */
+const PluginNoteAttachmentSchema = v.looseObject({
+  type: v.literal("plugin_note"),
+  rowUuid: v.optional(v.string()),
+  content: v.array(v.string()),
+  heldContent: v.optional(v.array(v.string())),
+});
+
+/** The agy response (DR-0066 §7) a main thread's `plugin_note` row holds,
+ * named by the note's `rowUuid` so its held and sent rows are one; null for
+ * any other attachment. */
+function agyNoteOfAttachment(
+  attachment: Attachment,
+  uuid: string | undefined,
+): Extract<Segment, { kind: "agy-response" }> | null {
+  const read = parseWith(PluginNoteAttachmentSchema, attachment);
+  if (!read.ok) return null;
+  const texts = read.value.content.length > 0 ? read.value.content : read.value.heldContent;
+  for (const text of texts ?? []) {
+    const note = readAgyNote(text);
+    if (note !== null) {
+      return { kind: "agy-response", note, noteId: read.value.rowUuid ?? uuid ?? null };
+    }
+  }
+  return null;
+}
+
+/** The agy response a subagent's or teammate's user row holds: what the
+ * module's `$.session.append` adds with an agent id becomes an `isMeta` row
+ * of the plugin's origin holding one text block (as `agentAppendedText`'s
+ * rows). Null for any other row. */
+function agyNoteOfUserRow(
+  row: Extract<KnownTranscriptRow, { type: "user" }>,
+): Extract<Segment, { kind: "agy-response" }> | null {
+  if (row.isMeta !== true || row.origin?.kind !== "plugin") return null;
+  const content = row.message.content;
+  if (typeof content === "string" || content.length !== 1) return null;
+  const [block] = content;
+  if (block === undefined || !isKnownContentBlock(block) || block.type !== "text") return null;
+  const note = readAgyNote(block.text);
+  return note === null ? null : { kind: "agy-response", note, noteId: row.uuid ?? null };
+}
+
 function parseKnownRow(row: KnownTranscriptRow, raw: string): ParsedLine {
   switch (row.type) {
     case "user": {
+      const agyNote = agyNoteOfUserRow(row);
+      if (agyNote !== null) {
+        return {
+          kind: "turn",
+          ts: row.timestamp,
+          ...uuidOf(row.uuid),
+          role: "user",
+          segments: [agyNote],
+        };
+      }
       const userMessageKind = classifyUserMessage(row);
       const content = row.message.content;
       const parsedSegments = parseSegments(content, "user", row.toolUseResult);
@@ -2645,6 +2768,18 @@ function parseKnownRow(row: KnownTranscriptRow, raw: string): ParsedLine {
       // row says with `promptSource:"system"` + `origin.kind:"peer"`: a
       // peer-message. `rendered` repeats the envelope inside a
       // system-reminder and is not read.
+      // An agy response appended into the main thread (DR-0066 §7) is what
+      // agy said back to this session, drawn as an agent's answer is.
+      const agyNote = agyNoteOfAttachment(row.attachment, row.uuid);
+      if (agyNote !== null) {
+        return {
+          kind: "turn",
+          ts: row.timestamp,
+          ...uuidOf(row.uuid),
+          role: "user",
+          segments: [agyNote],
+        };
+      }
       const queuedPrompt = queuedCommandPrompt(row);
       if (queuedPrompt !== null && mayContainDirectDelivery(queuedPrompt)) {
         return {

@@ -9,6 +9,7 @@ import { SessionFilePathCtxContext, useCategoryOpen } from "./context.ts";
 import { FoldGuide, FoldSummary } from "./folds.tsx";
 import { FileReadFold, FileChangeFold, BashUseFold, BashResultFold } from "./tools.tsx";
 import { AgentSendFold, AgentSpawnFold } from "./agents.tsx";
+import { AgyResponseFold, AgyRunFold } from "./agy.tsx";
 import {
   type TranslationAvailability,
   type TranslationTab,
@@ -381,6 +382,18 @@ export function SegmentView({
       case "agent-spawn":
         return (
           <AgentSpawnFold
+            segment={segment}
+            ts={ts}
+            translationAvailability={translationAvailability}
+          />
+        );
+      case "agy-run":
+        return (
+          <AgyRunFold segment={segment} ts={ts} translationAvailability={translationAvailability} />
+        );
+      case "agy-response":
+        return (
+          <AgyResponseFold
             segment={segment}
             ts={ts}
             translationAvailability={translationAvailability}

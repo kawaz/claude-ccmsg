@@ -89,6 +89,7 @@ import { launchOutcomeNotice, launchSession, type SessionLaunchOutcome } from ".
 import { pruneLaunchOutputs } from "./launch-output.ts";
 import { SESSION_ENV_CLEAN, SESSION_ENV_KEEP, withoutEnvPatterns } from "./env-patterns.ts";
 import { createForkOriginCache } from "./fork-origin.ts";
+import { readAgyResponse } from "./agy-view.ts";
 import { productionKillDeps, sessionKill } from "./session-kill.ts";
 import {
   productionSessionRenameDeps,
@@ -646,6 +647,11 @@ export interface DaemonHost {
   exit: () => void;
 }
 
+/** Where the daemon keeps its agy conversations (DR-0066 §4). */
+function agyDirOf(daemon: Pick<Daemon, "paths">): string {
+  return path.join(daemon.paths.stateDir, "agy");
+}
+
 /** A daemon's state before anything listens, polls or watches: what
  * startDaemon starts its transports and background work on. */
 export function createDaemon(host: DaemonHost): Daemon {
@@ -681,7 +687,7 @@ export function createDaemon(host: DaemonHost): Daemon {
     launches: new Set(),
     launchNotices: new Set(),
     agy: new AgyConversations({
-      dir: path.join(paths.stateDir, "agy"),
+      dir: agyDirOf({ paths }),
       config: host.config.agy,
       baseEnv: host.env,
       now: Date.now,
@@ -2776,6 +2782,7 @@ const IDENTITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
   "session_search",
   "fork_origin",
   "session_dump_file",
+  "agy_response_read",
   "agents",
   "transcript_subscribe",
   "transcript_unsubscribe",
@@ -4442,6 +4449,17 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       // Reading whole sibling transcripts is slow on the first ask for a
       // session; later asks are served from the memo.
       send(conn, { ok: true, origin: await daemon.forkOrigins.resolve(resolved.file, daemon.log) });
+      return;
+    }
+
+    case "agy_response_read": {
+      if (conn.identity?.role !== "user") {
+        sendErr(conn, ErrorCode.bad_request, "op 'agy_response_read' requires user role");
+        return;
+      }
+      const read = await readAgyResponse(agyDirOf(daemon), req.agyid, req.seq);
+      if (!read.ok) sendErr(conn, read.code, read.msg);
+      else send(conn, { ok: true, text: read.value });
       return;
     }
 

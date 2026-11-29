@@ -395,6 +395,9 @@ export interface WsHandle {
    * the same reason as sessionSearch: the first ask for a session reads whole
    * sibling transcripts. `origin: null` means there is no seam to draw. */
   forkOrigin(sid: string): Promise<ReplyOf<"fork_origin">>;
+  /** Read the whole text of an agy response the delivered note names by its
+   * file (`output is <N> bytes, file: <path>`, user role only). */
+  agyResponseRead(agyid: string, seq: number): Promise<ReplyOf<"agy_response_read">>;
   /** Write `sid`'s dump to a file on the daemon host and answer where it
    * landed (user role only). Slow for the same reason as sessionSearch:
    * dumping reads the whole transcript plus its agent transcripts. `params`
@@ -1451,6 +1454,7 @@ export function createWsClient(
     sessionErrors: () => send({ op: "session_errors" }),
     sessionSearch: (params) => send({ op: "session_search", ...params }),
     forkOrigin: (sid) => send({ op: "fork_origin", sid }),
+    agyResponseRead: (agyid, seq) => send({ op: "agy_response_read", agyid, seq }),
     sessionDumpFile: (params) => send({ op: "session_dump_file", ...params }),
     ping: () => send({ op: "ping" }),
     translate: (texts) => send({ op: "translate", texts }),
