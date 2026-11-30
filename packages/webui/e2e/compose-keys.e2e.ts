@@ -1,0 +1,170 @@
+// The keys of the FAB's input box and the comment form in a real browser
+// (DR-0062 §15, DR-0035 §1, kawaz 2026-11-30), in Chromium and WebKit:
+//
+// - Tab and Shift+Tab stop at the textarea and the split button's chosen
+//   side alone, and go round between the two.
+// - ← / → on the chosen side choose the side beside it (round from one end to
+//   the other), the focus going with it, sending nothing.
+// - Space / Enter on the chosen side run it (後で here: the box closes, the
+//   text kept).
+// - Esc closes the FAB's box.
+//
+// The session is the test's own: a hello on the daemon's socket, with a
+// transcript the test wrote in a config dir under the daemon's HOME. Nothing
+// reaches a Claude Code session (後で keeps the text in the daemon, and sends
+// nothing).
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import type { Browser, Locator, Page } from "playwright";
+import { shortTmpDir } from "../../testkit/src/tmp.ts";
+import {
+  assistantContentRow,
+  line,
+  textBlock,
+  userContentRow,
+} from "../../protocol/test/transcript-rows.ts";
+import { sessionConn, type TestClient } from "../../daemon/test/helpers.ts";
+import { BROWSERS, E2E_TIMEOUT_MS, skipsEngine, startWebui, type Webui } from "./harness.ts";
+
+const SID = "e2ecb000-0000-4000-8000-000000000001";
+const id = (k: number) => `e2ecb000-0000-4000-8000-${String(k).padStart(12, "0")}`;
+
+let dir: string;
+let webui: Webui;
+let session: TestClient;
+
+beforeAll(async () => {
+  dir = shortTmpDir("ccmsg-e2e-keys-");
+  webui = await startWebui();
+  const cwd = path.join(dir, "repo");
+  fs.mkdirSync(cwd);
+  const configDir = path.join(webui.home, ".claude-e2e");
+  const transcript = path.join(configDir, "projects", "-e2e", `${SID}.jsonl`);
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  const head = { sessionId: SID, cwd };
+  fs.writeFileSync(
+    transcript,
+    [
+      userContentRow("質問 1", { ...head, uuid: id(1), timestamp: "2020-01-01T00:00:01.000Z" }),
+      assistantContentRow([textBlock("答え 1")], {
+        ...head,
+        uuid: id(2),
+        timestamp: "2020-01-01T00:00:02.000Z",
+      }),
+    ]
+      .map((r) => `${line(r)}\n`)
+      .join(""),
+  );
+  session = await sessionConn({ sock: webui.sock }, SID, {
+    cwd,
+    transcript_path: transcript,
+    config_dir: configDir,
+  });
+}, E2E_TIMEOUT_MS);
+
+afterAll(async () => {
+  await session.end();
+  await webui.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/** The class of what has the focus. */
+async function focusedClass(page: Page): Promise<string | undefined> {
+  return page.evaluate(() => document.activeElement?.className);
+}
+
+/** The name of the chosen side of `box`'s split button. */
+async function chosenName(box: Locator): Promise<string | null> {
+  return box.locator('.send-split > [aria-current="true"]').getAttribute("aria-label");
+}
+
+/** Tab round, then ← / → on the chosen side, in `box` with `textarea`
+ * focused and a text in it. Leaves 後で chosen and focused. */
+async function tabAndArrows(page: Page, box: Locator, textarea: Locator): Promise<void> {
+  const NOW = "send-split-side send-split-now";
+  const text = await textarea.inputValue();
+  await textarea.focus();
+  await page.keyboard.press("Tab");
+  expect(await focusedClass(page)).toBe(NOW);
+  await page.keyboard.press("Tab");
+  expect(await textarea.evaluate((el) => el === document.activeElement)).toBe(true);
+  await page.keyboard.press("Shift+Tab");
+  expect(await focusedClass(page)).toBe(NOW);
+  await page.keyboard.press("Shift+Tab");
+  expect(await textarea.evaluate((el) => el === document.activeElement)).toBe(true);
+  await page.keyboard.press("Tab");
+  // → from 送る (the right end) goes round to btw; ← back, then to 後で.
+  await page.keyboard.press("ArrowRight");
+  expect(await focusedClass(page)).toBe("send-split-side send-split-btw");
+  expect(await chosenName(box)).toBe("btw で聞く");
+  await page.keyboard.press("ArrowLeft");
+  expect(await focusedClass(page)).toBe(NOW);
+  expect(await chosenName(box)).toBe("送る");
+  await page.keyboard.press("ArrowLeft");
+  expect(await focusedClass(page)).toBe("send-split-side send-split-later");
+  expect(await chosenName(box)).toBe("後で 溜める");
+  // Choosing sent nothing: the box is open with its text.
+  expect(await box.isVisible()).toBe(true);
+  expect(await textarea.inputValue()).toBe(text);
+  // Tab from the side chosen now goes to the textarea, and back to that side.
+  await page.keyboard.press("Tab");
+  expect(await textarea.evaluate((el) => el === document.activeElement)).toBe(true);
+  await page.keyboard.press("Tab");
+  expect(await focusedClass(page)).toBe("send-split-side send-split-later");
+}
+
+for (const engine of BROWSERS) {
+  describe.skipIf(skipsEngine(engine))(`the input boxes' keys, in ${engine.name()}`, () => {
+    let browser: Browser;
+    let page: Page;
+    beforeAll(async () => {
+      browser = await engine.launch();
+      page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+      await page.goto(`${webui.url}s/${SID}/timeline/head`);
+      await page.locator(".tl-bubble-right").filter({ hasText: "質問 1" }).waitFor();
+    }, E2E_TIMEOUT_MS);
+    afterAll(async () => {
+      await browser.close();
+    });
+
+    test(
+      "the FAB's box: Tab goes round the textarea and the chosen side, ← / → choose, Space runs, Esc closes",
+      async () => {
+        const fab = page.locator(".session-input-fab");
+        const box = page.getByRole("dialog", { name: "セッションへの入力" });
+        const textarea = box.locator(".session-input-textarea");
+        // The queue is the daemon's, shared by the engines run before.
+        const count = page.locator(".session-input-fab-count");
+        const queued = (await count.count()) === 0 ? 0 : Number(await count.textContent());
+        await fab.click();
+        await textarea.fill(`FAB の文 ${engine.name()}`);
+        await tabAndArrows(page, box, textarea);
+        await page.keyboard.press("Space");
+        await box.waitFor({ state: "detached" });
+        await count.filter({ hasText: String(queued + 1) }).waitFor();
+
+        await fab.click();
+        await textarea.focus();
+        await page.keyboard.press("Escape");
+        await box.waitFor({ state: "detached" });
+        expect(await fab.isVisible()).toBe(true);
+      },
+      E2E_TIMEOUT_MS,
+    );
+
+    test(
+      "the comment form: Tab goes round its text and the chosen side, ← / → choose, Enter runs",
+      async () => {
+        await page.locator(".tl-bubble-assistant .tl-comment-reply").click();
+        const form = page.getByRole("dialog", { name: "コメントを書く" });
+        const textarea = form.locator(".tl-comment-input");
+        await textarea.fill(`コメント ${engine.name()}`);
+        await tabAndArrows(page, form, textarea);
+        await page.keyboard.press("Enter");
+        await form.waitFor({ state: "detached" });
+      },
+      E2E_TIMEOUT_MS,
+    );
+  });
+}

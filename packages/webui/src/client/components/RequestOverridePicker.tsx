@@ -28,6 +28,7 @@ import {
   requestOverrideNotice,
 } from "../request-override-view.ts";
 import { type MiniSummaryLine, shortModel } from "../session-status-view.ts";
+import { useComposeControlTabIndex } from "./compose-focus.ts";
 
 /** How long what became of a change stays on the ctx line, as 「中断しました」
  * (TurnResponding.tsx) does: the line is a summary that is always on screen,
@@ -88,6 +89,7 @@ export function OverrideSelect({
   label: string;
 }) {
   const [open, setOpen] = useState(false);
+  const tabIndex = useComposeControlTabIndex();
   // Closed from the keyboard or by a choice, the text takes the focus back;
   // closed by the focus going elsewhere, it does not take it.
   const refocus = useRef(false);
@@ -112,6 +114,7 @@ export function OverrideSelect({
         aria-haspopup="listbox"
         title={`${label}: 押すと選択肢が開く`}
         disabled={disabled}
+        tabIndex={tabIndex}
         ref={textRef}
         onClick={() => setOpen(true)}
       >
@@ -129,6 +132,7 @@ export function OverrideSelect({
       aria-label={label}
       value={option.key}
       ref={selectRef}
+      tabIndex={tabIndex}
       onChange={(e) => {
         onChoose(e.currentTarget.value);
         close(true);

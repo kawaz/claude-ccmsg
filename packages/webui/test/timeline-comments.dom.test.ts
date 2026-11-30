@@ -679,6 +679,52 @@ describe("commenting on a bubble", () => {
     expect(adds).toEqual([]);
   });
 
+  // 何を保証するか (kawaz 2026-11-30): フォームの中で Tab / Shift+Tab が止まるのは本文の欄と
+  // 3 分割のボタンの選ばれている区画だけで、その 2 つの間を回る。✕・📎・📋・md | source は
+  // Tab で止まらない (tabIndex -1)。
+  test("Tab stops at its text and the chosen side alone, going round between them", async () => {
+    const { root } = await open([...exchange(1)]);
+    await openReply(root);
+    const float = openForm(root);
+    const input = instanceOf(
+      float.querySelector(".tl-comment-input"),
+      HTMLTextAreaElement,
+      "input",
+    );
+    await act(() => {
+      input.value = "ここは?";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const stops = [...float.querySelectorAll("button, select, textarea, input, a[href]")]
+      .filter((el) => el instanceof HTMLElement && el.tabIndex >= 0)
+      .map((el) => el.className);
+    expect(stops).toEqual(["tl-comment-input", "send-split-side send-split-now"]);
+    const tab = async (shiftKey: boolean): Promise<boolean> => {
+      const target = document.activeElement;
+      if (!(target instanceof HTMLElement)) throw new Error("nothing has the focus");
+      const event = new KeyboardEvent("keydown", {
+        key: "Tab",
+        shiftKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(() => {
+        target.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+    const chosen = sideOf(float, "送る");
+    expect(document.activeElement).toBe(input);
+    expect(await tab(false)).toBe(true);
+    expect(document.activeElement).toBe(chosen);
+    expect(await tab(false)).toBe(true);
+    expect(document.activeElement).toBe(input);
+    expect(await tab(true)).toBe(true);
+    expect(document.activeElement).toBe(chosen);
+    expect(await tab(true)).toBe(true);
+    expect(document.activeElement).toBe(input);
+  });
+
   test("a reply's form says the cid it answers and the start of that comment", async () => {
     const prompt = commentsPromptText([{ comment: "c0001", body: "一つ目のコメント" }]);
     const { root } = await open(

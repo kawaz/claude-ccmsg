@@ -10,7 +10,15 @@
 // text that may have been sent already) goes in its name and title, not in
 // its text: the sides keep their texts and widths. A send under way also
 // pulses the chosen side, so it does not look like a side that cannot run.
+//
+// From the keyboard it goes as a radio group does (roving tabindex, kawaz
+// 2026-11-30): Tab stops at the chosen side alone, ← / → choose the side to
+// its left / right (round from one end to the other) and take the focus
+// there, running nothing, and Enter / Space press the chosen side (run it).
+// The sides stay buttons named by what pressing them does, not radios: a
+// radio's Space only checks it, and this side's runs.
 import type { ComponentChildren } from "preact";
+import { useRef } from "preact/hooks";
 import { useKeepsComposeFocus } from "./compose-focus.ts";
 
 /** What the chosen side does: send now (送る), ask a fork (btw), or keep it
@@ -72,9 +80,20 @@ export function SendSplitButton({
 }) {
   // The textarea keeps the focus (compose-focus.ts).
   const keepFocus = useKeepsComposeFocus();
+  const buttons = useRef<Partial<Record<SendMode, HTMLButtonElement | null>>>({});
   const sides = offered ? ORDER : (["now"] as const);
   const current: SendMode = offered ? chosen : "now";
   const note = busy ? "送信中..." : runNote;
+  /** ← / → on `from`: choose the side beside it, the focus going with it. */
+  const onKeyDown = (from: SendMode, event: KeyboardEvent) => {
+    if (!offered || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    const next = ORDER[(ORDER.indexOf(from) + step + ORDER.length) % ORDER.length] ?? from;
+    buttons.current[next]?.focus();
+    onChoose(next);
+  };
   return (
     <div
       class="send-split joined-buttons"
@@ -93,6 +112,10 @@ export function SendSplitButton({
             type="button"
             class={`send-split-side send-split-${mode}`}
             aria-current={isChosen ? "true" : undefined}
+            tabIndex={isChosen ? 0 : -1}
+            ref={(el) => {
+              buttons.current[mode] = el;
+            }}
             aria-label={
               isChosen ? (note === undefined ? runName : `${runName} (${note})`) : chooseName(text)
             }
@@ -100,6 +123,7 @@ export function SendSplitButton({
             disabled={busy || (isChosen && !runnable)}
             onPointerDown={keepFocus}
             onClick={() => (isChosen ? onRun() : onChoose(mode))}
+            onKeyDown={(event) => onKeyDown(mode, event)}
           >
             {text}
             {mode === "now" ? sendBadge : null}

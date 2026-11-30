@@ -34,6 +34,7 @@ export function Tabs<Id extends string>({
   class: className,
   tabClass,
   label,
+  tabIndex,
 }: {
   items: TabItem<Id>[];
   selected: Id;
@@ -45,6 +46,8 @@ export function Tabs<Id extends string>({
   tabClass: string;
   /** Names the row for screen readers when the surrounding text does not. */
   label?: string;
+  /** The tabs' `tabIndex` (-1 in an input box whose Tab skips them). */
+  tabIndex?: number;
 }) {
   return (
     <div class={className} role="tablist" aria-label={label}>
@@ -78,6 +81,7 @@ export function Tabs<Id extends string>({
               aria-selected={isSelected}
               href={item.href}
               title={item.title}
+              tabIndex={tabIndex}
             >
               {item.label}
             </a>
@@ -91,6 +95,7 @@ export function Tabs<Id extends string>({
             role="tab"
             aria-selected={isSelected}
             title={item.title}
+            tabIndex={tabIndex}
             onClick={() => onSelect?.(item.id)}
           >
             {item.label}

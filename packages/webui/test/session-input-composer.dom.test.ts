@@ -8,6 +8,9 @@
 // - 未確認の送信の注記は、送った文が後から transcript に人の発言として載ると
 //   (peers の last_user_input_at が届き、prompt_rows で照合して) 消える。違う文
 //   の発言、送る前の時刻の発言では消えない。同じ文を 2 回送ると 1 つずつ消える
+// - キー (kawaz 2026-11-30): Tab / Shift+Tab が止まるのは textarea と 3 分割のボタンの選ばれて
+//   いる区画だけで、その 2 つの間を回る (他の部品は tabIndex -1、部品にフォーカスが居る時の Tab は
+//   textarea へ)。Esc で閉じる。IME の変換中の Esc は閉じない
 // 別タブの書き込みは、同じ localStorage に saveDraft で書いてから、その書き込み
 // が他のタブに出す storage event (key / oldValue / newValue) を window に送る。
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -115,6 +118,62 @@ describe("SessionInputComposer header", () => {
     expect(target.getAttribute("role")).toBe("group");
     expect(target.getAttribute("aria-label")).toBe("入力先");
     expect(target.textContent).not.toContain("入力先");
+  });
+});
+
+describe("SessionInputComposer keys", () => {
+  function panel(root: HTMLElement): HTMLElement {
+    return instanceOf(root.querySelector(".session-input-panel"), HTMLElement, "the panel");
+  }
+
+  function chosenSide(root: HTMLElement): HTMLButtonElement {
+    return instanceOf(
+      root.querySelector('.send-split > [aria-current="true"]'),
+      HTMLButtonElement,
+      "the chosen side",
+    );
+  }
+
+  async function key(init: KeyboardEventInit): Promise<boolean> {
+    const target = document.activeElement;
+    if (!(target instanceof HTMLElement)) throw new Error("nothing has the focus");
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    await act(() => {
+      target.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  }
+
+  test("Tab stops at the textarea and the chosen side alone, going round between them", async () => {
+    const root = await openComposer();
+    await type(root, "送る文");
+    const stops = [...panel(root).querySelectorAll("button, select, textarea, input, a[href]")]
+      .filter((el) => el instanceof HTMLElement && el.tabIndex >= 0)
+      .map((el) => el.className);
+    expect(stops).toEqual(["session-input-textarea", "send-split-side send-split-now"]);
+    textarea(root).focus();
+    expect(await key({ key: "Tab" })).toBe(true);
+    expect(document.activeElement).toBe(chosenSide(root));
+    expect(await key({ key: "Tab" })).toBe(true);
+    expect(document.activeElement).toBe(textarea(root));
+    expect(await key({ key: "Tab", shiftKey: true })).toBe(true);
+    expect(document.activeElement).toBe(chosenSide(root));
+    expect(await key({ key: "Tab", shiftKey: true })).toBe(true);
+    expect(document.activeElement).toBe(textarea(root));
+    // A control the pointer focused: Tab goes on to the textarea.
+    instanceOf(root.querySelector(".composer-attach-btn"), HTMLButtonElement, "📎").focus();
+    expect(await key({ key: "Tab" })).toBe(true);
+    expect(document.activeElement).toBe(textarea(root));
+  });
+
+  test("Esc closes it; an Esc while a word is converted does not", async () => {
+    const root = await openComposer();
+    textarea(root).focus();
+    expect(await key({ key: "Escape", isComposing: true })).toBe(false);
+    expect(root.querySelector(".session-input-panel")).not.toBeNull();
+    expect(await key({ key: "Escape" })).toBe(true);
+    expect(root.querySelector(".session-input-panel")).toBeNull();
+    expect(root.querySelector(".session-input-fab")).not.toBeNull();
   });
 });
 

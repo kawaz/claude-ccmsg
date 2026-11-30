@@ -11,6 +11,10 @@
 //   - ファイルの選択が閉じた時 (選んだ時も、取り消した時も)、開く前に textarea に居たなら
 //     textarea にフォーカスと元のキャレットの範囲が戻る。選んだファイルはその戻ったキャレットに
 //     入る (onFiles が呼ばれる時にはもう戻っている)。開く前に居なかったなら戻さない
+//   - 3 分割のボタンのキーボードは roving tabindex (kawaz 2026-11-30): Tab が止まるのは選ばれて
+//     いる区画だけ (tabIndex 0、他は -1)。← / → は隣の区画を選び (端から反対の端へ回る)、
+//     フォーカスもそこへ移し、実行しない。Enter / Space はボタンの既定のまま (押すのと同じで、
+//     選ばれている区画を実行する)。送るだけの時は 1 つのボタンで、← / → は何もしない
 import { afterEach, describe, expect, test } from "bun:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
@@ -55,7 +59,15 @@ interface Seen {
 
 /** An input box as the FAB's and the comment form are: its textarea, the
  * chips, the 📎 and the split button, under the textarea's context. */
-function Box({ seen, onFiles }: { seen: Seen; onFiles?: (files: readonly File[]) => void }) {
+function Box({
+  seen,
+  onFiles,
+  offered = true,
+}: {
+  seen: Seen;
+  onFiles?: (files: readonly File[]) => void;
+  offered?: boolean;
+}) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const box = useAttachmentBox(() => ({ text: "ab[FILE1]cdef", attachments: [FILE1] }));
   const attach = useAttachmentInput({
@@ -95,7 +107,7 @@ function Box({ seen, onFiles }: { seen: Seen; onFiles?: (files: readonly File[])
     }),
     h(SendSplitButton, {
       chosen: mode,
-      offered: true,
+      offered,
       runnable: true,
       busy: false,
       onChoose: (next: SendMode) => {
@@ -109,12 +121,14 @@ function Box({ seen, onFiles }: { seen: Seen; onFiles?: (files: readonly File[])
   );
 }
 
-async function mount(): Promise<{ root: HTMLElement; seen: Seen; textarea: HTMLTextAreaElement }> {
+async function mount(
+  offered = true,
+): Promise<{ root: HTMLElement; seen: Seen; textarea: HTMLTextAreaElement }> {
   const root = document.createElement("div");
   document.body.append(root);
   roots.push(root);
   const seen: Seen = { modes: [], runs: [], files: [] };
-  await act(() => render(h(Box, { seen }), root));
+  await act(() => render(h(Box, { seen, offered }), root));
   return {
     root,
     seen,
@@ -219,5 +233,70 @@ describe("the file choice gives the textarea its focus and caret back", () => {
       fileInput(root).dispatchEvent(new Event("cancel"));
     });
     expect(document.activeElement).not.toBe(textarea);
+  });
+});
+
+describe("the split button from the keyboard (roving tabindex)", () => {
+  const SIDES = [".send-split-btw", ".send-split-later", ".send-split-now"];
+
+  function tabIndexes(root: HTMLElement): number[] {
+    return SIDES.map((selector) => button(root, selector).tabIndex);
+  }
+
+  /** A keydown of `key` on what has the focus; whether its default was taken. */
+  async function key(name: string): Promise<boolean> {
+    const target = document.activeElement;
+    if (!(target instanceof HTMLElement)) throw new Error("nothing has the focus");
+    const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true });
+    await act(() => {
+      target.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  }
+
+  test("Tab stops at the chosen side alone", async () => {
+    const { root } = await mount();
+    expect(tabIndexes(root)).toEqual([-1, -1, 0]);
+    await press(button(root, ".send-split-btw"));
+    expect(tabIndexes(root)).toEqual([0, -1, -1]);
+  });
+
+  test("← / → choose the side beside, going round at the ends, the focus with it, running nothing", async () => {
+    const { root, seen } = await mount();
+    button(root, ".send-split-now").focus();
+    expect(await key("ArrowRight")).toBe(true);
+    expect(document.activeElement).toBe(button(root, ".send-split-btw"));
+    expect(tabIndexes(root)).toEqual([0, -1, -1]);
+    expect(await key("ArrowRight")).toBe(true);
+    expect(document.activeElement).toBe(button(root, ".send-split-later"));
+    expect(await key("ArrowLeft")).toBe(true);
+    expect(await key("ArrowLeft")).toBe(true);
+    expect(document.activeElement).toBe(button(root, ".send-split-now"));
+    expect(seen.modes).toEqual(["btw", "later", "btw", "now"]);
+    expect(seen.runs).toEqual([]);
+  });
+
+  test("Enter / Space are the button's own (its press runs the chosen side)", async () => {
+    const { root, seen } = await mount();
+    const later = button(root, ".send-split-later");
+    later.focus();
+    await key("ArrowRight");
+    const now = button(root, ".send-split-now");
+    expect(document.activeElement).toBe(now);
+    expect(await key("Enter")).toBe(false);
+    expect(await key(" ")).toBe(false);
+    await act(() => now.click());
+    expect(seen.runs).toEqual(["now"]);
+  });
+
+  test("送る alone: one Tab stop, and ← / → do nothing", async () => {
+    const { root, seen } = await mount(false);
+    const now = button(root, ".send-split-now");
+    expect(root.querySelectorAll(".send-split > button").length).toBe(1);
+    expect(now.tabIndex).toBe(0);
+    now.focus();
+    expect(await key("ArrowLeft")).toBe(false);
+    expect(document.activeElement).toBe(now);
+    expect(seen.modes).toEqual([]);
   });
 });

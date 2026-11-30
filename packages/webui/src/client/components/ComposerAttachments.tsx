@@ -7,7 +7,11 @@
 // 無ければ並べるだけ (直していない未送信のコメントのカード)。
 // 添付のボタン (📎) も置く: FAB の入力とコメントのフォームが同じものを使う。
 import { useRef } from "preact/hooks";
-import { useComposeFocusAcrossChoice, useKeepsComposeFocus } from "./compose-focus.ts";
+import {
+  useComposeControlTabIndex,
+  useComposeFocusAcrossChoice,
+  useKeepsComposeFocus,
+} from "./compose-focus.ts";
 import type { ComposerAttachment } from "./composer-attachments.ts";
 import { openImageLightbox } from "./ImageLightbox.tsx";
 
@@ -39,6 +43,7 @@ export function ComposerAttachments({
 }) {
   // The textarea keeps the focus across a × (compose-focus.ts).
   const keepFocus = useKeepsComposeFocus();
+  const tabIndex = useComposeControlTabIndex();
   if (attachments.length === 0) return null;
   return (
     <ul class="composer-attachments" aria-label="添付ファイル一覧">
@@ -63,6 +68,7 @@ export function ComposerAttachments({
               <a
                 class="composer-attachment-label"
                 href={href}
+                tabIndex={tabIndex}
                 target={isImageAttachment(a) ? undefined : "_blank"}
                 rel="noopener noreferrer"
                 onClick={
@@ -85,6 +91,7 @@ export function ComposerAttachments({
                 class="composer-attachment-remove"
                 aria-label={`FILE${a.n} を削除`}
                 disabled={disabled}
+                tabIndex={tabIndex}
                 onPointerDown={keepFocus}
                 onClick={() => onRemove(a.n)}
               >
@@ -115,6 +122,7 @@ export function AttachFileButton({
   // the files go in, so their `[FILE<N>]` goes at that caret.
   const keepFocus = useKeepsComposeFocus();
   const choice = useComposeFocusAcrossChoice();
+  const tabIndex = useComposeControlTabIndex();
   return (
     <div class="composer-attach-buttons">
       <input
@@ -138,6 +146,7 @@ export function AttachFileButton({
         class="composer-attach-btn"
         aria-label="ファイルを添付"
         disabled={disabled}
+        tabIndex={tabIndex}
         onPointerDown={keepFocus}
         onClick={() => {
           const el = inputRef.current;

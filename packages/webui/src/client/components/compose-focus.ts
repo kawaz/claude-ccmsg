@@ -18,6 +18,12 @@
 // whatever the page does. When it closes (a choice, or none), the textarea
 // gets the focus and the caret it had back, if it had them when the choice
 // opened.
+//
+// Tab and Shift+Tab in the FAB's box and the comment form stop at the
+// textarea and the split button's chosen side alone, and go round between the
+// two (kawaz 2026-11-30): the box's other controls (📎, the clipboard, md |
+// source, effort, ✕, ...) take no Tab stop, and are pressed with a pointer as
+// before.
 import { createContext } from "preact";
 import { useContext, useRef } from "preact/hooks";
 
@@ -39,6 +45,46 @@ export function keepsFocusOf(field: {
   return (event) => {
     if (focused(field.current)) event.preventDefault();
   };
+}
+
+/** The box's own controls take no Tab stop: true in a box whose Tab goes
+ * between its textarea and its send button (`tabWithinCompose`). */
+export const ComposeTabCycleContext = createContext(false);
+
+/** The `tabIndex` of a control of the box: -1 in a box whose Tab goes between
+ * its textarea and its send button, the control's own elsewhere. */
+export function useComposeControlTabIndex(): -1 | undefined {
+  return useContext(ComposeTabCycleContext) ? -1 : undefined;
+}
+
+/** The `onKeyDown` of a box whose Tab stops are its textarea and its split
+ * button's chosen side (SendSplitButton) alone: Tab and Shift+Tab move the
+ * focus from one to the other, from anywhere else in the box to the first
+ * (Tab) or the last (Shift+Tab). A stop that cannot take the focus now (the
+ * side disabled, the textarea hidden under md) is passed over; the focus
+ * stays in the box. */
+export function tabWithinCompose(
+  event: KeyboardEvent,
+  box: HTMLElement,
+  textarea: HTMLTextAreaElement | null,
+): void {
+  if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.isComposing) return;
+  event.preventDefault();
+  const side = box.querySelector('.send-split > [aria-current="true"]');
+  const stops = [textarea, side instanceof HTMLElement ? side : null].filter(
+    (stop): stop is HTMLElement => stop !== null,
+  );
+  const count = stops.length;
+  const at = stops.findIndex((stop) => focused(stop));
+  const step = event.shiftKey ? -1 : 1;
+  const first = at === -1 ? (event.shiftKey ? 0 : count - 1) : at;
+  for (let n = 1; n <= count; n++) {
+    const stop = stops[(((first + step * n) % count) + count) % count];
+    if (stop === undefined || stop === stops[at]) continue;
+    stop.focus();
+    if (focused(stop)) return;
+  }
 }
 
 const NO_TEXTAREA: ComposeTextarea = { current: null };

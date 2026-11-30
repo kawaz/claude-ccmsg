@@ -10,7 +10,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { insertAtSelection } from "../paste-html-as-markdown.ts";
 import { attachmentSizeLabel, pastedText, type PasteWay } from "../paste-ways.ts";
 import { hasMarkdownStructure, parsePastedHtml } from "../pasted-html.ts";
-import { keepsFocusOf } from "./compose-focus.ts";
+import { keepsFocusOf, useComposeControlTabIndex } from "./compose-focus.ts";
 import type { ComposeView } from "./ComposePreview.tsx";
 
 /** 並びを開いている間に持つ、読んだクリップボードの文字。 */
@@ -51,6 +51,7 @@ export function PasteButton({
     },
   };
   const keepFocus = keepsFocusOf(field);
+  const tabIndex = useComposeControlTabIndex();
 
   // 並びの外を押す・Esc・欄への入力で、何もせずに閉じる。並びが出た時から
   // 受けるよう、描いた直後 (layout effect) に付ける (描いた後の effect では、
@@ -127,6 +128,7 @@ export function PasteButton({
         title="貼り付け方を選ぶ"
         aria-expanded={offer !== null}
         disabled={disabled || !view.source}
+        tabIndex={tabIndex}
         onPointerDown={keepFocus}
         onClick={press}
       >
@@ -141,6 +143,7 @@ export function PasteButton({
                 key={way}
                 type="button"
                 class="compose-paste-way"
+                tabIndex={tabIndex}
                 onPointerDown={keepFocus}
                 onClick={() => choose(way, offer)}
               >

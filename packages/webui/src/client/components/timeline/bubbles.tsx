@@ -20,17 +20,20 @@ export function BodyViewTabs({
   onSelect,
   mdTitle,
   sourceTitle,
+  tabIndex,
 }: {
   source: boolean;
   onSelect: (source: boolean) => void;
   mdTitle: string;
   sourceTitle: string;
+  tabIndex?: number;
 }) {
   return (
     <Tabs
       class="tl-thinking-tabs joined-buttons"
       tabClass="tl-thinking-tab"
       label="本文の表示形式"
+      tabIndex={tabIndex}
       selected={source ? "source" : "md"}
       onSelect={(id) => onSelect(id === "source")}
       items={[

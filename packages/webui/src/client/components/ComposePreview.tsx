@@ -11,6 +11,7 @@
 // ので、md の間は書けない。選んだ表示は覚えない (欄を開き直す・送ると source)。
 import { useCallback, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { MarkdownView } from "../markdown-view.tsx";
+import { useComposeControlTabIndex } from "./compose-focus.ts";
 import { substitutePlaceholders, type ComposerAttachment } from "./composer-attachments.ts";
 import { BodyViewTabs } from "./timeline/bubbles.tsx";
 
@@ -46,12 +47,14 @@ export function useComposeView(): ComposeView {
 
 /** 書く欄の md | source のタブ。 */
 export function ComposeViewTabs({ view }: { view: ComposeView }) {
+  const tabIndex = useComposeControlTabIndex();
   return (
     <BodyViewTabs
       source={view.source}
       onSelect={view.select}
       mdTitle="markdown として表示 (この間は書けない)"
       sourceTitle="書く"
+      tabIndex={tabIndex}
     />
   );
 }

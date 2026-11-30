@@ -54,7 +54,11 @@ import { shouldSendOnKeyDown } from "../composer-keydown.ts";
 import { StackedLabels } from "../StackedLabels.tsx";
 import { boxAttachmentsOf, hasPendingUpload, keptAttachmentsOf } from "../composer-attachments.ts";
 import { AttachFileButton, ComposerAttachments } from "../ComposerAttachments.tsx";
-import { ComposeTextareaContext } from "../compose-focus.ts";
+import {
+  ComposeTabCycleContext,
+  ComposeTextareaContext,
+  tabWithinCompose,
+} from "../compose-focus.ts";
 import { ComposePreview, ComposeViewTabs, useComposeView } from "../ComposePreview.tsx";
 import { PasteButton } from "../PasteButton.tsx";
 import { SendSplitButton, type SendMode } from "../SendSplitButton.tsx";
@@ -471,6 +475,8 @@ function CommentForm({
       onPointerDown={drag.onPointerDown}
       style={drag.style}
       onKeyDown={(event) => {
+        // Tab goes between the text and the split button alone (compose-focus.ts).
+        tabWithinCompose(event, event.currentTarget, inputRef.current);
         // While a word is being converted, Esc is the IME's (it undoes the
         // conversion), not the form's.
         if (event.key !== "Escape" || event.isComposing || busy) return;
@@ -485,6 +491,7 @@ function CommentForm({
           class="composer-panel-close"
           onClick={close}
           disabled={busy}
+          tabIndex={-1}
           title="閉じる"
           aria-label="コメントのフォームを閉じる"
         >
@@ -492,61 +499,63 @@ function CommentForm({
         </button>
       </header>
       <form class="tl-comment-form" aria-label="コメント">
-        <ComposeTextareaContext.Provider value={inputRef}>
-          <div
-            class="compose-frame"
-            data-compose-view={view.source ? undefined : "md"}
-            ref={view.frameRef}
-          >
-            <textarea
-              ref={inputRef}
-              class="tl-comment-input"
-              aria-label="コメントの本文"
-              placeholder="コメント… (⌘+Enter で保存)"
-              value={body}
-              rows={3}
-              onInput={(event) =>
-                edit({
-                  text: event.currentTarget.value,
-                  attachments: box.content.current.attachments,
-                })
-              }
-              onKeyDown={(event) => {
-                if (shouldSendOnKeyDown(event)) {
-                  event.preventDefault();
-                  void submit();
+        <ComposeTabCycleContext.Provider value>
+          <ComposeTextareaContext.Provider value={inputRef}>
+            <div
+              class="compose-frame"
+              data-compose-view={view.source ? undefined : "md"}
+              ref={view.frameRef}
+            >
+              <textarea
+                ref={inputRef}
+                class="tl-comment-input"
+                aria-label="コメントの本文"
+                placeholder="コメント… (⌘+Enter で保存)"
+                value={body}
+                rows={3}
+                onInput={(event) =>
+                  edit({
+                    text: event.currentTarget.value,
+                    attachments: box.content.current.attachments,
+                  })
                 }
-              }}
-              onPaste={attach.onPaste}
-              onDragOver={attach.onDragOver}
-              onDrop={attach.onDrop}
+                onKeyDown={(event) => {
+                  if (shouldSendOnKeyDown(event)) {
+                    event.preventDefault();
+                    void submit();
+                  }
+                }}
+                onPaste={attach.onPaste}
+                onDragOver={attach.onDragOver}
+                onDrop={attach.onDrop}
+              />
+              {view.source ? null : <ComposePreview text={body} attachments={box.attachments} />}
+            </div>
+            <ComposerAttachments
+              attachments={box.attachments}
+              onRemove={attach.removeAttachment}
+              disabled={busy}
             />
-            {view.source ? null : <ComposePreview text={body} attachments={box.attachments} />}
-          </div>
-          <ComposerAttachments
-            attachments={box.attachments}
-            onRemove={attach.removeAttachment}
-            disabled={busy}
-          />
-          <div class="tl-comment-form-row">
-            <AttachFileButton onFiles={attach.attachFiles} disabled={busy} />
-            <PasteButton view={view} onFiles={attach.attachFiles} disabled={busy} />
-            <ComposeViewTabs view={view} />
-            <SendSplitButton
-              chosen={mode}
-              offered
-              runnable={!held && !uploading && body.trim() !== ""}
-              busy={busy}
-              onChoose={setMode}
-              onRun={() => void submit()}
-              runNote={uploading ? "アップロード中..." : undefined}
-              runTitle={
-                held ? "この本文のコメントは保存済み (または保存されたか分からない)" : undefined
-              }
-            />
-          </div>
-          {failure !== null ? <p class="tl-comment-failure">{failure}</p> : null}
-        </ComposeTextareaContext.Provider>
+            <div class="tl-comment-form-row">
+              <AttachFileButton onFiles={attach.attachFiles} disabled={busy} />
+              <PasteButton view={view} onFiles={attach.attachFiles} disabled={busy} />
+              <ComposeViewTabs view={view} />
+              <SendSplitButton
+                chosen={mode}
+                offered
+                runnable={!held && !uploading && body.trim() !== ""}
+                busy={busy}
+                onChoose={setMode}
+                onRun={() => void submit()}
+                runNote={uploading ? "アップロード中..." : undefined}
+                runTitle={
+                  held ? "この本文のコメントは保存済み (または保存されたか分からない)" : undefined
+                }
+              />
+            </div>
+            {failure !== null ? <p class="tl-comment-failure">{failure}</p> : null}
+          </ComposeTextareaContext.Provider>
+        </ComposeTabCycleContext.Provider>
       </form>
     </div>
   );
