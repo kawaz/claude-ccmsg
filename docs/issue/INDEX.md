@@ -7,6 +7,7 @@
 | 2026-07-10 | design | idea | [webui-bun-fullstack-serving](./2026-07-10-webui-bun-fullstack-serving.md) | Bun 1.3 fullstack 機能への webui 配信経路置換検討 |  |
 | 2026-11-30 | bug | open | [lightbox-esc-closes-compose](./2026-11-30-lightbox-esc-closes-compose.md) | 添付のチップから開いた画像の lightbox で Esc を押すと、入力の箱まで一緒に閉じる |  |
 | 2026-11-30 | design | open | [pane-swipe-body-width](./2026-11-30-pane-swipe-body-width.md) | スマホの幅で左ペインを左スワイプで隠す途中の本文の幅を、sessions と同じにするか |  |
+| 2026-11-30 | idea | open | [say-permit-nothing-to-reply](./2026-11-30-say-permit-nothing-to-reply.md) | say と permit の後に、本文で「声をかけた」「許可を求めた」と言い直させない |  |
 | 2026-11-29 | request | open | [agy-in-timeline](./2026-11-29-agy-in-timeline.md) | agy の会話を webui の Timeline とエージェントの一覧で読めるようにする |  |
 | 2026-11-27 | task | open | [http-op-peer-pid-reuse](./2026-11-27-http-op-peer-pid-reuse.md) | http.sock の頼み手の決め方を、pid の再利用で取り違えない形にするか決める |  |
 | 2026-11-26 | idea | open | [idle-notification-drop-duplicate-result](./2026-11-26-idle-notification-drop-duplicate-result.md) | teammate の待機通知の result を、報告が別に届いている時は落とす |  |
