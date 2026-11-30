@@ -2,6 +2,12 @@
 
 claude-ccmsg の版ごとの変更点。新しい版が上。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、1 版を数行の箇条書きにする。版の見出しは `## v<版> <a id="v<版>"></a>` の形で、その下の 1 行目に日付を書く。web UI の版の表示はこのアンカー (`#v<版>`) へのリンクになっている。最も下の節より前の版は載せていないので、git の履歴の `Release v<版>` の commit を見る。
 
+## v0.451.0 <a id="v0.451.0"></a>
+
+2026-11-30
+
+- ccmsg の tool (send / say / peers / launch / permit / comment_reply / agy) の使い方を、skill から各 tool の description に移した。tool は ToolSearch で読み込んだ時だけ説明が載るので、使わない tool の説明を読まずに済む。skill は tool の一覧と、届いた文への返し方・コメントの行の読み方・図の書き方だけになった (約 27KB から約 10KB)
+
 ## v0.450.0 <a id="v0.450.0"></a>
 
 2026-11-30
