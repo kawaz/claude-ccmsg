@@ -11188,6 +11188,7 @@ a.tl-attachment-file-path {
 }
 
 .agent-tree-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-5);
@@ -11197,6 +11198,10 @@ a.tl-attachment-file-path {
 /* caret の枠は ▽ / ▶ (font-size-sm) がちょうど収まる幅。子の無い行も同じ幅の
  * 空の枠を置いて点の位置を揃えるので、この幅がそのまま字下げになる。 */
 .agent-tree-caret {
+  /* 行全体を覆う名前のリンク (下の .agent-tree-label::after) より上に置き、
+   * 開閉は今まで通り caret で押せるようにする。 */
+  position: relative;
+  z-index: 1;
   flex: 0 0 auto;
   width: var(--font-size-sm);
   display: inline-flex;
@@ -11225,6 +11230,19 @@ a.tl-attachment-file-path {
 }
 
 .agent-tree-label:hover {
+  text-decoration: underline;
+}
+
+/* 行のどこを押しても名前のリンクと同じ所へ行く (kawaz 2026-11-30「name しか
+ * クリックできない。li 全体でクリックできるべき」)。リンクの当たりを行の箱
+ * (.agent-tree-row) いっぱいに広げる。行に指が乗っている間は名前に下線を出す。 */
+.agent-tree-row > .agent-tree-label::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.agent-tree-row:hover > .agent-tree-label {
   text-decoration: underline;
 }
 

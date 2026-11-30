@@ -324,6 +324,27 @@ for (const engine of BROWSERS) {
         E2E_TIMEOUT_MS,
       );
 
+      // A row is pressed anywhere, not on its name alone (kawaz 2026-11-30):
+      // the press on the row's empty right goes where the name's link goes,
+      // and the caret still opens and closes the row's children.
+      test(
+        "a press anywhere on an agent's row goes to its Timeline",
+        async () => {
+          await page.goto(`${webui.url}s/${SID}/timeline/head`);
+          await page.getByText("走らせた。結果を待っている。").waitFor({ timeout: SETTLE_MS });
+          await status.set({ ...IDLE, agent_tree: treeWith(2) });
+          const row = page.locator(".agent-tree-row:has(.status-teammate-dot-active)").first();
+          await row.waitFor({ timeout: SETTLE_MS });
+          const href = await row.locator(".agent-tree-label").getAttribute("href");
+          expect(href).not.toBeNull();
+          const box = await row.boundingBox();
+          if (box === null) throw new Error("the row's box");
+          await page.mouse.click(box.x + box.width - 4, box.y + box.height / 2);
+          await page.waitForURL((url) => url.pathname === href, { timeout: SETTLE_MS });
+        },
+        E2E_TIMEOUT_MS,
+      );
+
       // The line above the seam makes the end a line taller while it is there
       // (DR-0054 §4): a reader at the end stays at the end as it comes and goes,
       // whether the Timeline holds the end or the reader came down to it by
