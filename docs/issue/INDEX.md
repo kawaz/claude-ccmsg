@@ -10,7 +10,6 @@
 | 2026-11-29 | request | open | [agy-in-timeline](./2026-11-29-agy-in-timeline.md) | agy の会話を webui の Timeline とエージェントの一覧で読めるようにする |  |
 | 2026-11-27 | task | open | [http-op-peer-pid-reuse](./2026-11-27-http-op-peer-pid-reuse.md) | http.sock の頼み手の決め方を、pid の再利用で取り違えない形にするか決める |  |
 | 2026-11-26 | idea | open | [idle-notification-drop-duplicate-result](./2026-11-26-idle-notification-drop-duplicate-result.md) | teammate の待機通知の result を、報告が別に届いている時は落とす |  |
-| 2026-11-26 | request | open | [tool-usage-into-descriptions](./2026-11-26-tool-usage-into-descriptions.md) | tool の使い方を skill から tool の description に移し、skill は tool 名の列挙と短い説明に止める |  |
 | 2026-11-25 | request | open | [agy-tool](./2026-11-25-agy-tool.md) | agy (Antigravity の CLI) を ccmsg の tool から会話として使う |  |
 | 2026-11-25 | bug | open | [dump-misses-queued-person-prompts](./2026-11-25-dump-misses-queued-person-prompts.md) | ccmsg dump が、tool の実行中に送った人の発言 (queued_command の行) を出さない |  |
 | 2026-11-23 | task | open | [btw-leftovers-after-fork-migration](./2026-11-23-btw-leftovers-after-fork-migration.md) | btw を module の fork に替えた後に残った小さい後片付け |  |

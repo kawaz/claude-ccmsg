@@ -1,6 +1,6 @@
 # DR-0040: auto mode の classifier に止められたエージェントが人に許可を求める tool `permit`
 
-- Status: Accepted (2026-10-25) — ✅ 実装済み (tool `permit`、`ccmsg sidecar permit`、op `permit_request` / `permit_read` / `permit_attachment_read`、TL の許可依頼バブル、Sessions 一覧の 🔐、skill の節、各コマンド (複数行も) の「! で実行」と、その実行中・実行済みの表示 (§11、`ev:"bash_command_ended"`)、プロジェクトの `.claude/settings.local.json` の `permissions.allow` を項目ごとに足し引きする `project_permissions` (§12、op `permit_settings_read` / `permit_permission_apply`)、表示の正本を transcript の `permit` の行にし daemon は人の状態だけを `permit-state.json` に持つ形 (§4、kawaz 2026-11-08)、項目ごとの状態 (nothing / run / dismiss) と行の ✔️✖️ (op `permit_dismiss`)、✅ の項目だけを写す「まとめて許可」(op `permit_grant`)、項目が全部済んだ依頼の自動の既読、daemon が直して固める settings の rule の組 (§4 / §7 / §8 / §12、kawaz 2026-11-21))。§6 の音声を鳴らす場所 (module が push した `permit` の呼び出しの行) は [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §6 が定める
+- Status: Accepted (2026-10-25) — ✅ 実装済み (tool `permit`、`ccmsg sidecar permit`、op `permit_request` / `permit_read` / `permit_attachment_read`、TL の許可依頼バブル、Sessions 一覧の 🔐、tool の description の使い方、各コマンド (複数行も) の「! で実行」と、その実行中・実行済みの表示 (§11、`ev:"bash_command_ended"`)、プロジェクトの `.claude/settings.local.json` の `permissions.allow` を項目ごとに足し引きする `project_permissions` (§12、op `permit_settings_read` / `permit_permission_apply`)、表示の正本を transcript の `permit` の行にし daemon は人の状態だけを `permit-state.json` に持つ形 (§4、kawaz 2026-11-08)、項目ごとの状態 (nothing / run / dismiss) と行の ✔️✖️ (op `permit_dismiss`)、✅ の項目だけを写す「まとめて許可」(op `permit_grant`)、項目が全部済んだ依頼の自動の既読、daemon が直して固める settings の rule の組 (§4 / §7 / §8 / §12、kawaz 2026-11-21))。§6 の音声を鳴らす場所 (module が push した `permit` の呼び出しの行) は [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §6 が定める
 - Date: 2026-10-25
 
 ## Context
@@ -17,7 +17,7 @@ kawaz 2026-10-25 の裁定: 構造化した許可依頼を webui に専用のバ
 
 ### 1. 入力 (tool `permit`)
 
-hooks module が `session.start` で 5 つ目の tool として登録する ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の登録の形と「mods の tool の作り方」に従う)。description は `Ask the person for permission`、field の説明は `voice` (§6) と `project_permissions` (§12) だけ。model に見せる input schema は型だけ:
+hooks module が `session.start` で 5 つ目の tool として登録する ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の登録の形と「mods の tool の作り方」に従う)。description は使い方 (§10 の中身) を持ち、field の説明は `voice` (§6) だけ。model に見せる input schema は型だけ:
 
 ```
 blocked:     string                                   # 止められた行動 (markdown、1〜2 文)
@@ -190,9 +190,9 @@ daemon は、セッションの module が push した行 ([DR-0045](./DR-0045-s
 
 handler は `tool.call` の `agentId` があれば何もせず「permit は subagent からは使えない。止められた操作は委譲元に報告して止まる (委譲元が自分で実行し、止められたら委譲元が permit で許可を求める)」を返す。人の許可は人がセッションに書く発話で、classifier はそれが書かれた会話 (本体) の操作しか通さない。subagent が依頼を出しても、許可を受けて再実行できるのは本体なので、止められた操作は委譲元に渡し、委譲元が自分で実行して止められたら委譲元が依頼する。
 
-### 10. skill
+### 10. 使い方 (tool の description と skill)
 
-plugin の skill (`skills/ccmsg/SKILL.md`) に `mcp__ccmsg-v1__permit` の節を足す: いつ使うか (classifier に止められた直後、止められた操作を書き換えずに再実行するため)、入力の定型、許可の文を受けたら許可されたコマンドを 1 つずつそのまま実行すること、subagent からは使わないこと。
+tool の description に `mcp__ccmsg-v1__permit` の使い方を書く: いつ使うか (classifier に止められた直後、止められた操作を書き換えずに再実行するため)、入力の定型、許可の文を受けたら許可されたコマンドを 1 つずつそのまま実行すること、subagent からは使わないこと、`project_permissions` の rule の書き方 (§12)。plugin の skill (`skills/ccmsg/SKILL.md`) は tool の一覧に 1 行で載せる ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の「mods の tool の作り方」)。
 
 ### 11. 「! で実行」
 
@@ -232,7 +232,7 @@ kawaz 2026-11-08 の裁定: 同じ操作がセッションのたびに classifie
 - 直し方は、ファイルシステムの要らない部分 (`Write` → `Edit`、`/` 1 つ → `//`) を protocol の `fileRuleWrittenForm` に、realpath を求める部分を daemon の `addedRules` に置く
 - 空白だけの rule、同じ rule を 2 度名指す依頼 (add と remove に分けても) は断る (1 つの rule にボタンは 1 つ)
 - `project_permissions` だけの依頼も受ける (毎回止められる操作の allow を足すことだけを求める依頼)。`intents`・`commands`・`project_permissions` のどれも無い依頼は断る。拒否の文は「ask for at least one of intents and commands, or project_permissions」
-- model に見せる input schema は `items` を `{ add: string, remove: string }` の 1 つの object で見せ、required を付けない。object の union は `toolInputSchemaOf` が各候補の field を並べた 1 つの object に畳む (anyOf を見せない。組み合わせは handler のスキーマの細則)。field の説明は `完全一致形を推奨 (完全一致形の allow は classifier を通らない)。ファイルの rule はパスをそのまま書けば ccmsg が当たる形に直す` (エージェントの context を食わない短さにする。skill も同じ)
+- model に見せる input schema は `items` を `{ add: string, remove: string }` の 1 つの object で見せ、required を付けない。object の union は `toolInputSchemaOf` が各候補の field を並べた 1 つの object に畳む (anyOf を見せない。組み合わせは handler のスキーマの細則)。field の説明は付けない。rule の書き方 (完全一致形を推奨すること (完全一致形の allow は classifier を通らない)、ファイルの rule はパスをそのまま書けば ccmsg が当たる形に直すこと) は tool の description に書く (§10)
 
 **設定ファイル**: 依頼の `permit` の呼び出しの行の `cwd` の `.claude/settings.local.json`。行は transcript にあって変わらないので、人に見せるファイルと書くファイルは、daemon の再起動やセッションが live でなくなった後も同じになる。webui は `<cwd>/.claude/settings.local.json` を折り畳みの見出しに出す。
 

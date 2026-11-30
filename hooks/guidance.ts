@@ -8,12 +8,13 @@ import type { Engine } from "./engine.ts";
 import type { LifecycleState } from "./session-lifecycle.ts";
 
 /** What the model is told of ccmsg before its first turn: where to read how
- * (the plugin's skill), and nothing of the tools' use itself, which is the
- * skill's to say. And that the web UI draws figures and math, which no
- * errand brings the agent to the skill to learn: said here, it is the
- * agent's to use where it explains better (DR-0039 §5). */
+ * (a tool's description once ToolSearch loads it, the plugin's skill for a
+ * message that came in), and nothing of the tools' use itself, which is
+ * their descriptions' to say. And that the web UI draws figures and math,
+ * which no errand brings the agent to the skill to learn: said here, it is
+ * the agent's to use where it explains better (DR-0039 §5). */
 export const GUIDANCE = [
-  'このセッションでは ccmsg が使える。別のセッションへの送信、届いた <cross-session-message from="ccmsg:…"> への返信、見ている人への知らせ、別のセッションの起動は、先に skill ccmsg-v1:ccmsg を読んでから行う。',
+  'このセッションでは ccmsg の tool (mcp__ccmsg-v1__send 等) が使える。使い方は各 tool の description にあり、ToolSearch で読み込むと読める。届いた <cross-session-message from="ccmsg:…"> への返し方は skill ccmsg-v1:ccmsg にある。',
   "コードブロックは言語を指定すると色が付き、`svg`・`mermaid` のコードブロックと `$…$` の数式は web UI で図・式として描かれる。説明が分かりやすくなるなら、応答でも md ファイルでも積極的に使って良い。",
 ].join("\n");
 

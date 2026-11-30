@@ -1,6 +1,6 @@
 # DR-0066: エージェントが agy (Antigravity の CLI) の会話を tool `agy` で使う
 
-- Status: Accepted (2026-11-28、kawaz AGY-Q8「推しのまま」) — 🟡 部分実装 (ホストで動く最初の版の、config の `agy`、tool `agy` の登録と `tool.run` での答え・入力の組み合わせの検査、daemon の会話と依頼の記録・agy の起動と `init` の待ち・依頼の書き込み・出力のファイルの読み・応答の届け方 (`notice.append` と本文 `.` だけの起こす文、K15 の `turn.start`)・status・abort の流れ・終わる時に標準入力を閉じること・次の daemon の続き読み、skill の節を入れた。プロセスの見分け (Q22)、外のプロセスとの 2 重 (§6、Q21)、abort の信号の送り先 (Q23)、前の daemon のプロセスが生きているかの照合と 5 秒ごとの確認 (§10) は、agy を動かす所 (ホスト / コンテナ) で形が変わるので、daemon の `AgyProcessView` の関数 1 つずつの口だけを置き、中身は仮のもの (外を探さない、abort は信号を送らず `unconfirmed`、pid が無い時だけ終わったとする))
+- Status: Accepted (2026-11-28、kawaz AGY-Q8「推しのまま」) — 🟡 部分実装 (ホストで動く最初の版の、config の `agy`、tool `agy` の登録と `tool.run` での答え・入力の組み合わせの検査、daemon の会話と依頼の記録・agy の起動と `init` の待ち・依頼の書き込み・出力のファイルの読み・応答の届け方 (`notice.append` と本文 `.` だけの起こす文、K15 の `turn.start`)・status・abort の流れ・終わる時に標準入力を閉じること・次の daemon の続き読み、tool の description の使い方を入れた。プロセスの見分け (Q22)、外のプロセスとの 2 重 (§6、Q21)、abort の信号の送り先 (Q23)、前の daemon のプロセスが生きているかの照合と 5 秒ごとの確認 (§10) は、agy を動かす所 (ホスト / コンテナ) で形が変わるので、daemon の `AgyProcessView` の関数 1 つずつの口だけを置き、中身は仮のもの (外を探さない、abort は信号を送らず `unconfirmed`、pid が無い時だけ終わったとする))
 - Date: 2026-11-25
 
 Decision は kawaz の決めたこと (K1〜K16) と、末尾の「裁定」の Q2・Q4〜Q16・Q20〜Q23 で書いてある。コンテナにする前提なので、ホストでの囲いは作り込まず、入出力・起動と停止・死活の管理を先に作る (kawaz 2026-11-28「どうせすぐコンテナにする予定なので現段階では面倒なこと考えず危険オプション付きで良いです。コンテナ化したら全部いらないのだから。入出力や起動停止や死活監視などを管理下に置ける様にすることが今やることです」)。本物の agy で確かめることは「要る実測」に残っている。
@@ -130,7 +130,7 @@ Claude Code のセッションのエージェントが、別の系統のモデ�
 - **プロセスの管理**。ここで言う管理は、ccmsg が自分の判断で agy のプロセスを起こす・止めること。依頼が来た時に起こすこと (始まらなかったプロセスと、2 重に起きたプロセスの片付けを含む) と、頼まれた時に止めること (abort) は含まない。数の上限・自動の停止・自動の起こし直しを持たない (K6)
 - **agy の起こし方の知識**。daemon が知るのは agy の引数と stream-json の形まで。どの環境 (ホスト / コンテナ) で、どの資格情報で起こすかは config のコマンドの側が持つ
 - **会話のキーを ccmsg が振ること** (K9)、**排他の仕組み** (lock のファイル等、K10)
-- **model の context に載る文**。tool の説明と input schema は型だけで、使い方は skill に置く (DR-0039 §3)
+- **model の context に載る文**。tool の使い方は tool の description に置き、input schema は型だけを持つ (DR-0039 §3)
 
 ## 前提
 
@@ -176,11 +176,11 @@ agy: {
 
 ### 3. tool の入力
 
-tool は `agy` 1 つ (model からは `mcp__ccmsg-v1__agy`、仕様案)。今の 6 つと同じく `$.tool.register` で登録し、答えは `tool.call` でなく `tool.run` の hook で返す (K12、C15)。description は `Ask an agy conversation`。model に見せる input schema は分岐の無い 1 つの object で、型だけを持つ (top-level の `oneOf` / `anyOf` を持つ tool は Claude Code が外す、DR-0018 §3.7):
+tool は `agy` 1 つ (model からは `mcp__ccmsg-v1__agy`、仕様案)。今の 6 つと同じく `$.tool.register` で登録し、答えは `tool.call` でなく `tool.run` の hook で返す (K12、C15)。description は使い方 (§13 の骨子) を持つ。model に見せる input schema は分岐の無い 1 つの object で、型だけを持つ (top-level の `oneOf` / `anyOf` を持つ tool は Claude Code が外す、DR-0018 §3.7):
 
 ```
 op:      "run" | "status" | "abort"                                  (必須)
-agyid:   string                                                      # Id a run returned
+agyid:   string                                                      # run が返した id
 seq:     integer
 prompt:  string
 model:   <daemon の一覧の系列名>                                     # "hydrogen" | "neon" | "carbon"
@@ -408,8 +408,8 @@ webui での見え方 (kawaz 2026-11-29、issue [2026-11-29-agy-in-timeline](../
 
 ### 13. skill と案内
 
-- skill の tool の表に `mcp__ccmsg-v1__agy` を足し、description にも使い所を 1 句足す。最初の turn の前の案内 (DR-0039 §5) には足さない (Q11)
-- 足す節の骨子:
+- skill の tool の表に `mcp__ccmsg-v1__agy` を足し、skill の description にも使い所を 1 句足す。最初の turn の前の案内 (DR-0039 §5) には足さない (Q11)
+- tool の description に書く使い方の骨子 (DR-0039 §3 の「mods の tool の作り方」。本文が `.` だけの起こす文に返信しないことは skill にも書く):
   - 使い所: 別の系統のモデルの意見が要る時、長い調査や読み込みを任せる時。Bash から `agy` を呼ばない
   - 定型: 新しい会話、続き、status (会話 / 依頼 / 一覧)、abort。field の決まりは §3 の表
   - 結果の読み方: run の返事は `{ agyid, seq, ahead }`。応答は後で、頭に `agyid:<agyid> から:` の付いた文として会話に入る。応答が足されるたびに、本文が `.` だけの起こす文 (本体では別のセッションからの文、subagent / teammate では親からの文として届く) も届き、止まっていた時はこれで起こされる。それには返信せず、足された `agyid:` の文を読む。`agyid:` の文は、止まっていたどの相手でも、起きた turn で起こす文より前に載る (C10)。走っている時に届いた起こす文にも返信せず、今の作業を続ける。待つ間に同じ依頼を投げ直さず、届いた応答には返信せず、続きは run で頼む。長い応答は file を Read する

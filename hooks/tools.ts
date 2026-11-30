@@ -23,7 +23,6 @@ import {
   LaunchToolResponseTextSchema,
   launchErrorText,
 } from "@ccmsg/protocol/launch";
-import { NOTHING_TO_REPLY_TEXT } from "@ccmsg/protocol/nothing-to-reply";
 import { errorText, parseWith } from "@ccmsg/protocol/parse";
 import {
   PeerListResponseTextSchema,
@@ -46,6 +45,14 @@ import { daemonOp } from "./daemon-op.ts";
 import type { Engine, On } from "./engine.ts";
 import { type ForkState, isBtwFork } from "./fork-ask.ts";
 import type { LifecycleState } from "./session-lifecycle.ts";
+import {
+  COMMENT_REPLY_DESCRIPTION,
+  LAUNCH_DESCRIPTION,
+  PEERS_DESCRIPTION,
+  PERMIT_DESCRIPTION,
+  SAY_DESCRIPTION,
+  SEND_DESCRIPTION,
+} from "./tool-descriptions.ts";
 import { toolInputSchemas } from "./tool-input-schemas.ts" with { type: "macro" };
 
 /** `permit` budget: the process, a daemon it may have to start (its connect
@@ -56,48 +63,46 @@ export const PERMIT_TIMEOUT_MS = 30_000;
  * handlers read the inputs with when the module is bundled (a macro). */
 const TOOL_INPUT_SCHEMAS = toolInputSchemas();
 
-/** Register the tools. Deferred, each described in a few words: they are
- * not general tools to be found, but ccmsg's typed calls, which the skill
- * names in full and tells how to use (DR-0039 §3, "mods の tool の作り方").
- * comment_reply's also says how the response after the replies ends, which
- * an agent that has not read the skill is to keep too (DR-0062 §5).
- * Subagents and teammates see them too. A registration that fails is logged;
- * the session goes on without that tool. */
+/** Register the tools. Deferred, each with its use in its description
+ * (tool-descriptions.ts): an agent reads it once it loads the tool with
+ * ToolSearch, and none of it is in the context of one that does not (DR-0039
+ * §3, "mods の tool の作り方"). Subagents and teammates see them too. A
+ * registration that fails is logged; the session goes on without that tool. */
 async function registerTools($: Engine, state: AgyToolState): Promise<void> {
   const registered = await Promise.allSettled([
     $.tool.register({
       name: "send",
-      description: "Message other sessions",
+      description: SEND_DESCRIPTION,
       inputSchema: TOOL_INPUT_SCHEMAS.send,
       isDeferred: true,
     }),
     $.tool.register({
       name: "say",
-      description: "Speak to the person",
+      description: SAY_DESCRIPTION,
       inputSchema: TOOL_INPUT_SCHEMAS.say,
       isDeferred: true,
     }),
     $.tool.register({
       name: "peers",
-      description: "List reachable sessions",
+      description: PEERS_DESCRIPTION,
       inputSchema: TOOL_INPUT_SCHEMAS.peers,
       isDeferred: true,
     }),
     $.tool.register({
       name: "launch",
-      description: "Launch a Claude session",
+      description: LAUNCH_DESCRIPTION,
       inputSchema: TOOL_INPUT_SCHEMAS.launch,
       isDeferred: true,
     }),
     $.tool.register({
       name: "permit",
-      description: "Ask the person for permission",
+      description: PERMIT_DESCRIPTION,
       inputSchema: TOOL_INPUT_SCHEMAS.permit,
       isDeferred: true,
     }),
     $.tool.register({
       name: "comment_reply",
-      description: `Reply to a comment. If the replies say it all, end the response with only ${NOTHING_TO_REPLY_TEXT}`,
+      description: COMMENT_REPLY_DESCRIPTION,
       inputSchema: TOOL_INPUT_SCHEMAS.comment_reply,
       isDeferred: true,
     }),

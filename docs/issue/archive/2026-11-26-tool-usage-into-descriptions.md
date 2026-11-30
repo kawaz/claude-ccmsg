@@ -1,9 +1,10 @@
 ---
 title: "tool の使い方を skill から tool の description に移し、skill は tool 名の列挙と短い説明に止める"
-status: open
+status: resolved
 category: request
 created: 2026-11-26
 origin: "kawaz の結論 (利用側のセッションからの取り次ぎ、2026-11-26)。着手の指示は kawaz から直接受ける"
+close_reason: implemented
 ---
 
 # tool の使い方を skill から tool の description に移す
@@ -16,7 +17,7 @@ origin: "kawaz の結論 (利用側のセッションからの取り次ぎ、202
 
 ## 進める前に確かめること
 
-- subagent / teammate で、tool の deferral が効くか。効かなければ、長い description が request のたびに載る ([DR-0039](../decisions/DR-0039-all-mods-and-typed-tools.md) §3 の「description は数語」の理由)
+- subagent / teammate で、tool の deferral が効くか。効かなければ、長い description が request のたびに載る ([DR-0039](../../decisions/DR-0039-all-mods-and-typed-tools.md) §3 の「description は数語」の理由)
 
 ## 進め方の見込み
 
@@ -27,3 +28,7 @@ origin: "kawaz の結論 (利用側のセッションからの取り次ぎ、202
 ## 観測 (利用側のセッション)
 
 schema を取っていない `say` を引数なしで直接呼ぶと、handler の断りの文が返った (1 回)。形を知っていれば、description を読まずに呼べる。
+
+## 結末
+
+各 tool の使い方を description (`hooks/tool-descriptions.ts`) に移し、skill は tool の一覧と tool を呼ぶ前に読む決まりだけにし、DR-0039 §3 の「mods の tool の作り方」を改めた (kawaz 2026-11-26、2026-11-30)。

@@ -9,8 +9,9 @@
 // required, and a few words only on a field whose name does not say what it
 // holds. No schema metadata (`$schema`, `additionalProperties` …). Every finer rule (a minimum length, a pattern, a range, which fields
 // go together) stays in the valibot schema the handler reads the input with,
-// and a call that breaks one is answered in text. How to use the tools is the
-// skill's to say, by their full names.
+// and a call that breaks one is answered in text. How to use the tools and
+// the rules of their fields are their descriptions' to say
+// (tool-descriptions.ts).
 import { type JsonSchema, toJsonSchema } from "@valibot/to-json-schema";
 import type * as v from "valibot";
 import { AgyFieldsSchema } from "@ccmsg/protocol/agy";
@@ -121,16 +122,12 @@ export function toolInputSchemas(): {
   agy: JsonSchema;
 } {
   return {
-    send: toolInputSchemaOf(SendToolInputSchema, { agent_id: "Subagent or teammate id" }),
+    send: toolInputSchemaOf(SendToolInputSchema, { agent_id: "subagent / teammate の id" }),
     say: toolInputSchemaOf(SayToolInputSchema, { text: "日本語" }),
     peers: toolInputSchemaOf(PeersToolInputSchema),
-    launch: toolInputSchemaOf(LaunchFieldsSchema, { resume: "Session id to resume" }),
-    permit: toolInputSchemaOf(PermitToolInputSchema, {
-      voice: "日本語",
-      project_permissions:
-        "完全一致形を推奨 (完全一致形の allow は classifier を通らない)。ファイルの rule はパスをそのまま書けば ccmsg が当たる形に直す",
-    }),
+    launch: toolInputSchemaOf(LaunchFieldsSchema, { resume: "続けるセッションの id" }),
+    permit: toolInputSchemaOf(PermitToolInputSchema, { voice: "日本語" }),
     comment_reply: toolInputSchemaOf(CommentReplyToolInputSchema),
-    agy: toolInputSchemaOf(AgyFieldsSchema, { agyid: "Id a run returned" }),
+    agy: toolInputSchemaOf(AgyFieldsSchema, { agyid: "run が返した id" }),
   };
 }

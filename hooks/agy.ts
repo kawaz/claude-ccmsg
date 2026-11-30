@@ -32,6 +32,7 @@ import type { NoticeAppendArgs, NoticeAppendResult } from "@ccmsg/protocol/sidec
 import { type DaemonOpOutcome, daemonOp } from "./daemon-op.ts";
 import type { Engine } from "./engine.ts";
 import { type ForkState, isBtwFork } from "./fork-ask.ts";
+import { AGY_DESCRIPTION } from "./tool-descriptions.ts";
 
 /** The texts kept for agents whose append was refused, by agent id, appended
  * in order at the agent's next turn.start (K15). */
@@ -90,7 +91,7 @@ export async function registerAgyTool(
   try {
     await $.tool.register({
       name: "agy",
-      description: "Ask an agy conversation",
+      description: AGY_DESCRIPTION,
       inputSchema: agyToolInputSchema(base, why),
       isDeferred: true,
     });

@@ -1,6 +1,6 @@
 # DR-0018: Session Launcher (エージェントの tool `launch` と webui のフォームから、config で固定した 1 つの起動コマンドでセッションを起動する)
 
-Status: Accepted (2026-07-16、§3 は 2026-10-25 の kawaz 裁定) — ✅ 実装済み (§4 の段 1〜5: protocol の起動の入力と op、daemon の config と起動の手順と出力の退避、tool `launch` と `ccmsg sidecar launch` と skill の節、webui のフォームと prefill と結果パネル、runbook の `session-launcher-setup`)。§3.7 の tool `launch` は daemon の `POST /op` の `launch_tool` で起動し、待ちを超えた起動の結果は notify で会話に戻す (2026-10-29 の kawaz 裁定)
+Status: Accepted (2026-07-16、§3 は 2026-10-25 の kawaz 裁定) — ✅ 実装済み (§4 の段 1〜5: protocol の起動の入力と op、daemon の config と起動の手順と出力の退避、tool `launch` と `ccmsg sidecar launch` と tool の description の使い方、webui のフォームと prefill と結果パネル、runbook の `session-launcher-setup`)。§3.7 の tool `launch` は daemon の `POST /op` の `launch_tool` で起動し、待ちを超えた起動の結果は notify で会話に戻す (2026-10-29 の kawaz 裁定)
 Date: 2026-07-15
 Sponsor: kawaz
 
@@ -182,14 +182,14 @@ export const LaunchInputSchema = v.pipe(
 
 [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の `send` / `say` / `peers` と同じ形で、module が `session.start` で登録し (`isDeferred: true`、対話のセッションだけ)、`tool.call` の handler が `next` を呼ばずに `{ result }` で答える。
 
-- **description と input schema**: [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の「mods の tool の作り方」に従う。description は `Launch a Claude session`。input schema は `LaunchFieldsSchema` を変換した 1 つの object で、各 field の型と enum (`model` / `effort`) と `required: ["cwd"]` だけを持ち (`additionalProperties` 等のメタのキーは出さない。知らない field は handler が読み取りで落とす)、field の説明は `resume` の `Session id to resume` だけ。uuid の形、空文字の禁止、組み合わせの検査 (§3.2) は schema に書かず、handler が読む `LaunchInputSchema` が持つ。使い方 (組み合わせの選び方、`exit_code` 0 はセッションの到達ではなく `peers` で確かめること) は skill に置く。Claude Code は top-level に `oneOf` か `anyOf` を持つ input schema の tool を session の tools から外す ([findings 2026-10-25-launch-tool-input-schema](../findings/2026-10-25-launch-tool-input-schema.md)) ので、input schema は分岐の無い 1 つの object に保つ
+- **description と input schema**: [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の「mods の tool の作り方」に従う。description は使い方 (下の「使い方」の中身) を持つ。input schema は `LaunchFieldsSchema` を変換した 1 つの object で、各 field の型と enum (`model` / `effort`) と `required: ["cwd"]` だけを持ち (`additionalProperties` 等のメタのキーは出さない。知らない field は handler が読み取りで落とす)、field の説明は `resume` の `続けるセッションの id` だけ。uuid の形、空文字の禁止、組み合わせの検査 (§3.2) は schema に書かず、handler が読む `LaunchInputSchema` が持つ。使い方 (組み合わせの選び方、`exit_code` 0 はセッションの到達ではなく `peers` で確かめること) は tool の description に置く。Claude Code は top-level に `oneOf` か `anyOf` を持つ input schema の tool を session の tools から外す ([findings 2026-10-25-launch-tool-input-schema](../findings/2026-10-25-launch-tool-input-schema.md)) ので、input schema は分岐の無い 1 つの object に保つ
 - **handler の読み方**: engine は `tool.call` の入力と同じ階層に自分の field (`tool`・`tool_use_id`・subagent なら `agentId`、後で足されるもの) を並べる。handler は `LaunchFieldsSchema` の field だけを取り出し (strict でない object で読み、他の field は落とす)、それを `LaunchInputSchema` で読む。engine の field を名前で外す作りにしない (engine が field を足すたびに全部の呼び出しが読めなくなる)。読めなければ「launch の入力が形に合わないので何もしていない: <理由>」で返す
 - **transport**: daemon の `POST /op` ([DR-0046](./DR-0046-module-op-over-http.md)) の op `launch_tool` (`{ launch, agent_id? }`、session role だけ) を 1 往復。`agent_id` は subagent からの呼び出しの時の、その subagent の id。daemon は `session_launch` と同じ手順 (依頼者はそのセッション、`launch_max_concurrency` と終了時の待ちも同じ) で起動し、起動コマンドの終わりを `LAUNCH_TOOL_WAIT_MS` (15 秒) まで待つ
   - 待ちの内に終わったら、`session_launch` の返事の欄に `outcome: "done"` を付けて返す
   - 終わらなければ `{ outcome: "running" }` を返し、起動は続ける。終わった時に、結果を呼んだ会話へ notify の封筒 (from は daemon、[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §9) で入れる。subagent からの起動はその subagent 宛て (send の `agent_id` と同じ経路、`$.session.send`、DR-0039 §3)、届かなければ daemon.log に書く。その subagent が turn を終えていれば resume されて知らせを読み、その turn の終わりに親のセッションへ task-notification が行く (この代償は受け入れる、2026-11-11)。daemon の終了は、起動の待ちの後にこの知らせの待ちもする
   - 15 秒の根拠: host は module の fetch を 30 秒で打ち切る。同梱の起動コマンド (`hyoui run --detached`) の所要時間は実測で 40〜411 ms (5 回、最初の 1 回は hyoui の server の起動を含む、[findings](../findings/2026-10-28-dr-0045-stage3-verify.md))。既定の `launch_timeout_seconds` (10 秒) で止められる起動も、kill の猶予と出力の待ち (計 1.5 秒) を足して 15 秒に収まるので、既定の設定では結果は同期で返る
 - **結果の文**: `done` は `{ session_id?, exit_code, stdout, stderr }` を JSON の文字列で返す。`running` は「起動コマンドがまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く」。後で届く知らせの文は「ccmsg の launch (cwd: <cwd>) が終わった: 」に、同期の時と同じ JSON か断りの文を続けたもの。daemon が断った時と確かめられなかった時の文は protocol の `launchErrorText` が決め、webui と同じ文になる: daemon が断った (`internal` 以外) なら「ccmsg の daemon が起動を断ったので、起動していない (<code>): <msg>」、`internal` (op が途中で throw した、起動コマンドを走らせた後かもしれない) なら「起動したか確かめられなかった: <msg>」に「`peers` で確かめる」を足す。daemon が居ない時は「ccmsg の daemon が居ないので、起動していない」、古い時は「ccmsg の daemon がこの plugin より古いので、起動していない」、返事が無い時と途中で止まった時は「起動したか確かめられなかった。`peers` で確かめる」
-- **skill**: ccmsg の skill に `launch` の節を置く (いつ使うか、field の組み合わせ、`exit_code` 0 の後に `peers` で到達を確かめること、非 0 なら `session_id` は無く起動していないこと、`resume` と `continue` は走っているセッションに使わないこと、launch は permission を通らず `prompt` は起動されたセッションで人の入力として読まれること)
+- **使い方**: tool の description に `launch` の使い方を書く (いつ使うか、field の組み合わせ、`exit_code` 0 の後に `peers` で到達を確かめること、非 0 なら `session_id` は無く起動していないこと、`resume` と `continue` は走っているセッションに使わないこと、launch は permission を通らず `prompt` は起動されたセッションで人の入力として読まれること)。ccmsg の skill は tool の一覧に 1 行で載せる ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の「mods の tool の作り方」)
 
 ### 3.8 権限: session role からも起動できる
 
@@ -290,9 +290,9 @@ session role (エージェント) からの `session_launch` を受ける。
 ## 7. 未確定
 
 - **response の `timed_out`**: timeout の SIGTERM で終わった時の `exit_code` 143 は、起動コマンドが自分で 143 で終わった時と response では見分けられない (daemon.log の行には `timed_out=true` が残る)。対話の claude を起動した後に timeout で止められると、セッションはあるのに非 0 なので `session_id` が返らない。response に `timed_out` を足すかは実際に困ったら決める
-- **走っているセッションへの `resume` / `continue`**: 同じ transcript に 2 つのプロセスが書くことになる。`continue` は今動いている対話のセッションも選ぶ (claude の `--continue` と同じ。組み込みの起動コマンドもそのまま選ぶ)。daemon は止めない (§2.3、起動コマンドの判断) が、skill で使わないよう案内する。起動コマンドか daemon が止めるべきかは未決
+- **走っているセッションへの `resume` / `continue`**: 同じ transcript に 2 つのプロセスが書くことになる。`continue` は今動いている対話のセッションも選ぶ (claude の `--continue` と同じ。組み込みの起動コマンドもそのまま選ぶ)。daemon は止めない (§2.3、起動コマンドの判断) が、tool の description で使わないよう案内する。起動コマンドか daemon が止めるべきかは未決
 - **起動の `prompt` に起動者の印を付けるか**: §3.8 のとおり、起動されたセッションは `prompt` を人の言葉として読む。エージェントが起動した時に本文の頭へ `ccmsg:<起動したセッションの id> から:` のような印 (DR-0039 §6 の印と同型) を付けるかは未決 (起動コマンドは `CCMSG_LAUNCH_REQUESTED_BY` を見て印を付けられる)
-- **model が skill に従い、組み合わせを守るか**: input schema は組み合わせを言わない (§3.7)。本物の model の振る舞いは未観測で、守らなくても handler の入口で読めない入力として短い理由とともに返る
+- **model が tool の description に従い、組み合わせを守るか**: input schema は組み合わせを言わない (§3.7)。本物の model の振る舞いは未観測で、守らなくても handler の入口で読めない入力として短い理由とともに返る
 
 ## 8. 関連
 

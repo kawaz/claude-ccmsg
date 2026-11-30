@@ -10,8 +10,8 @@ TL のエージェントの応答や Files のソースを読みながら、コ�
 
 ### 読んで分かった前提
 
-- **module の tool**: エージェントが使う ccmsg の口は module が `$.tool.register` で登録する typed tool で、handler は `next` を呼ばずに `{ result }` で答え、permission の判定を通らない ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3)。登録は `isDeferred: true`・description は数語で、使い方の正本は skill に置く (同「mods の tool の作り方」)。deferred が効く間、tool は読み込まれるまで一覧の名前 1 行だけが context に載り、説明文は載らない (同 Consequences)
-- **ccmsg の skill**: plugin の skill (`skills/ccmsg/SKILL.md`) の description は、ccmsg の tool の名前と読む場面を 1 文で持つ。本文は tool をフルネームで名指し、使い方と field の決まりの正本になっている (DR-0039 §3)
+- **module の tool**: エージェントが使う ccmsg の口は module が `$.tool.register` で登録する typed tool で、handler は `next` を呼ばずに `{ result }` で答え、permission の判定を通らない ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3)。登録は `isDeferred: true` で、使い方の正本は tool の description に置く (同「mods の tool の作り方」)。deferred が効く間、tool は読み込まれるまで一覧の名前 1 行だけが context に載り、説明文は載らない (同 Consequences)
+- **ccmsg の skill**: plugin の skill (`skills/ccmsg/SKILL.md`) の description は、ccmsg の tool の名前と読む場面を 1 文で持つ。本文は tool をフルネームで列挙し、tool を呼ぶ前に読む決まり (届いた封筒への返し方、コメントの行の読み方と返し方、図の書き方) を持つ。使い方と field の決まりの正本は各 tool の description (DR-0039 §3)
 - **`-p` / SDK には tool を登録しない**: module は `session.start` の `isInteractive` が false のセッションに tool を登録しない (`hooks/tools.ts` の `toolsAtStart`)。btw の fork ([DR-0060](./DR-0060-btw-mode.md)) は `claude -p` なので、ccmsg の tool を登録しない (fork の init の tool の一覧に無い)。それでも fork の request の `system` と `tools` の形は元のセッションと一致し、本体で ToolSearch で読み込んだ ccmsg の tool の形は fork の request にも載る。fork は会話の末尾に「The following deferred tools are no longer available …」の system の 1 件を足す ([findings 2026-11-22-dr62-btw-cache-and-prompt-concat](../findings/2026-11-22-dr62-btw-cache-and-prompt-concat.md) §1)
 - **btw の fork の cache** (同 findings §1): fork に ccmsg の tool が無いことは cache を切らない (ccmsg の tool の読み込みの前後とも)。当たらなかったのは model の別名 (`sonnet[1m]`) を `-p` に渡した時で、履歴の thinking が落ちていた。2 件目以降の fork は fork 同士の cache にも当たる
 - **turn の最中に続けて送ったプロンプト** (同 findings §2、§3): transcript では連結されず 1 件 1 行になる。行の形は送った時の状態で 3 通り: 待機中は `type:"user"` / `promptSource:"typed"`、tool の実行中は `type:"attachment"` / `attachment.type:"queued_command"` (文は `attachment.prompt`、`timestamp` は待ちに入った時刻、`type:"user"` の行は出ない)、応答の stream 中は turn の終わりに `type:"user"` / `promptSource:"queued"` (`timestamp` は待ちから出た時刻)。model には同じ turn に別の text block で並んで届く。文は待機中は末尾の空白が、turn の最中は両端の空白が落ちる
@@ -162,7 +162,7 @@ TL の項目・Files の箇所・会話のその時点に付けたコメント�
 - **複数のコメント**をまとめて送る時は、ブロックの行を改行で並べて (JSONL) 1 つのプロンプトにする (統括案、kawaz の異論なし。§11)
 - **1 つのブロックは常に 1 行**: `JSON.stringify` は文字列の中の改行を `\n` に書くので、本文や選んだ文字が改行を含んでもブロックは改行を含まない
 - **読み取り** (`parseCommentBlocks`): プロンプトを行に分け、行ごとに JSON として読んでスキーマに通す。通った行だけがコメントで、`comment` (cid の形) と `body` を持ち、上の表に無いキーを持たず、`on` が上の種類のどれかで、`btw:` の `on` と `btw_req` / `btw_res` が揃い、`before` / `select` / `after` を揃えて持つか 1 つも持たない行。スキーマに合う行はコメントと読む (人が同じ形の行を手で打てば、コメントとして描かれる)。壊れた JSON の行とスキーマに合わない JSON の行は読まない。`parseCommentBlocks(commentBlockText(x))` は `x` に戻る
-- ブロックにもプロンプトにも、返し方の指示行 (「`comment_reply` で返して」等) を付けない。返し方は ccmsg の skill が持つ (§5)
+- ブロックにもプロンプトにも、返し方の指示行 (「`comment_reply` で返して」等) を付けない。返し方は ccmsg の skill と `comment_reply` の description が持つ (§5)
 - daemon 側は正確な位置を持つ (§7): TL の項目の uuid、描画された文字列の中の選択の位置、ファイルの正確な行・列と前後の文字。エージェントへの文には載せない
 - **人の入力に載るエージェントの文**: `on` の冒頭の文字・`before` / `select` / `after`・`btw_req` / `btw_res` には、エージェントや btw の fork が書いた文が引用として載り、それが人の入力 (composer への fill) としてセッションに入る。足されるのは引用で、許可ではない (DR-0035 §4、DR-0039 §6 の「足されるのは文脈であって権限ではない」と同じ)。auto mode の classifier が引用の部分を人の発話として読むかは未検証
 
@@ -177,7 +177,7 @@ TL の項目・Files の箇所・会話のその時点に付けたコメント�
   - daemon が居ない・古い: 他の tool と同じ文 (daemon を起こす・更新する)
   - cid が返信先になれない: `cid c99xx はこのセッションの本体に届いたコメントに無いので記録していない。届いたコメントの "comment" の cid を確かめて書き直す`
   - 入力が形に合わない: `comment_reply の入力が形に合わないので何もしていない: <理由>`
-- **登録の形**: 他の ccmsg の tool と同じく `isDeferred: true`、description は数語の `Reply to a comment` に、返信の後の本文の終え方の 1 文を続ける (`Reply to a comment. If the replies say it all, end the response with only nothing_to_reply`。使った時の振る舞いは結果の文では手遅れで、skill を読んでいないエージェントにも tool の定義で届ける、kawaz 2026-11-26)。field の説明は付けない (DR-0039「mods の tool の作り方」)
+- **登録の形**: 他の ccmsg の tool と同じく `isDeferred: true`、description は使い方 (入力の例、1 つのコメントに 1 回呼ぶこと、返信の後の本文の終え方、結果の文の新しい cid、失敗の文の扱い) を持つ。返信の後の本文の終え方は、使った時の振る舞いで結果の文では手遅れなので、skill を読んでいないエージェントにも tool の定義で届ける (kawaz 2026-11-26)。field の説明は付けない (DR-0039「mods の tool の作り方」)
 - **返し方の指示は ccmsg の skill の description に置く** (裁定 2)。skill の一覧 (名前と description) は compact の後も context に載る前提で (「測ること」3 で確かめる)、daemon は「初回に指示を付けたか」を覚えない。description に足す文の案 (今の description の後ろに 1 文):
 
   ```
@@ -189,7 +189,7 @@ TL の項目・Files の箇所・会話のその時点に付けたコメント�
 
   - tool のフルネームと引数を書くのは、deferred で未ロードの tool を ToolSearch なしに名前で呼ばせるため (未ロードの plugin の tool を名前で呼んでも handler に届く、DR-0039 §3)
   - 「この tool が無ければ本文で返す」は、tool を持たないセッション (plugin の更新の前に起動した、module の無い) のため
-  - 使い方の正本は skill の本文に置く (DR-0039 §3 の流儀): コメントのブロックの読み方 (`comment` / `on` の 4 つの種類 / `btw_req` / `btw_res` / `before` / `select` / `after` / `body`)、1 つのコメントに 1 回呼ぶこと、結果の文の新しい cid、失敗の文の扱い。description は本文を読む契機の 1 文に留める
+  - skill の本文には、tool を呼ぶ前に読む決まりとして、コメントのブロックの読み方 (`comment` / `on` の 4 つの種類 / `btw_req` / `btw_res` / `before` / `select` / `after` / `body`) と返し方 (1 つのコメントに 1 回呼ぶこと、本文に書き直さないこと、`nothing_to_reply` で終えること、tool が無い時は本文で返すこと) を置く。結果の文の新しい cid と失敗の文の扱いは `comment_reply` の description に置く (DR-0039 §3)。skill の description は本文を読む契機の 1 文に留める
 - **コメントのブロックには返し方の指示行を付けない** (DR-0035 §1 の「人の入力に返信方法の指示行を付けない」と揃う)。ブロックは人が書いたこととその場所だけを運ぶ
 - **btw の fork**: fork は本体の tool を継ぐので `comment_reply` を呼べるが、module は btw の fork (自分が起こした fork の agentId、読み込み直しの後は session が plugin の起こした fork として `ccmsg btw` で並べるもの) からの呼び出しを daemon に送らずに断り、結果の文で「この横道からは使えない、答えは応答の本文に書く」と返す。DR-0060 §3 の前置きも「`comment_reply` で知らせない」と書くので、答えは本文になる。他の subagent / teammate からの呼び出しは P6 のとおり断る
 - **弱点**: description は model が読んで従う前提で、model が skill を読まずに本文で返す (または一部のコメントにだけ `comment_reply` を呼ぶ) ことはありうる。その時、返信は普通の応答としては読めるが、コメントのスレッドに結ばれない。これを測る (「測ること」3、P33)
@@ -454,7 +454,7 @@ session role だけ (module の `POST /op`):
 ### 16. 既存の DR との関係
 
 - **[DR-0060](./DR-0060-btw-mode.md) (btw モード)**: 吸収する (§14、裁定 1)。fork の起こし方・前置き・答えの受け取り方は DR-0060 のもので、記録・保存・配り方・FAB の入口はコメントの仕組みに置く。btw の答えへの返信は、組を並べた新しい btw で聞く (fork の会話を続けない)
-- **[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 (typed tool)**: `comment_reply` は typed tool の規約 (valibot の入力、結果を文で返す、`next` を呼ばない、input schema の導き方) に従い、登録の形 (deferred、description は数語) も同じ。使い方の正本は ccmsg の skill の本文に置き、skill の description に返し方の 1 文を足す (§5、裁定 2)。description に tool のフルネームと引数まで書くのは、今の description (tool の名前と読む場面だけ) より一歩踏み込む
+- **[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 (typed tool)**: `comment_reply` は typed tool の規約 (valibot の入力、結果を文で返す、`next` を呼ばない、input schema の導き方) に従い、登録の形 (deferred、description に使い方) も同じ。使い方の正本は tool の description に置き、コメントの行の読み方と返し方は ccmsg の skill の本文にも置き、skill の description に返し方の 1 文を足す (§5、裁定 2)。description に tool のフルネームと引数まで書くのは、今の description (tool の名前と読む場面だけ) より一歩踏み込む
 - **[DR-0035](./DR-0035-user-input-via-composer-fill.md)**: 送信は `prompt.send` の経路をそのまま使う。§1 の「返信方法の指示行を付けない」に揃え、コメントのブロックにも返し方の指示を付けない (§4)。コメントの送信は人が送るボタンを押した時の人の入力で、エージェントが人の入力を作る経路 (§4) ではない。ブロックにエージェントの書いた文が引用として載ることと、足されるのが引用で許可ではないことは §4
 - **DR-0039 §6**: 「足されるのは文脈であって権限ではない」を、コメントのブロックの中の引用にも当てる (§4)
 - **[DR-0040](./DR-0040-permit-request-tool.md) §4 / [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §7**: `comment_reply` の応答の表示の正本は transcript の行で、daemon の記録は本文を持たない (cid・返信先・時点・tool_use の id・本文の冒頭 `body_start` だけ)。本文を記録に持つのは transcript に無い btw の答えだけ

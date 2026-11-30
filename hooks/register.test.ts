@@ -45,6 +45,15 @@ import {
 } from "./engine.ts";
 import { GUIDANCE, guidanceText, GUIDED_TTL_MS, PING_TIMEOUT_MS } from "./guidance.ts";
 import {
+  AGY_DESCRIPTION,
+  COMMENT_REPLY_DESCRIPTION,
+  LAUNCH_DESCRIPTION,
+  PEERS_DESCRIPTION,
+  PERMIT_DESCRIPTION,
+  SAY_DESCRIPTION,
+  SEND_DESCRIPTION,
+} from "./tool-descriptions.ts";
+import {
   ACCEPT_WAIT_MS,
   handlePromptSend,
   hyouiEnterArgv,
@@ -3369,6 +3378,9 @@ describe("the guidance", () => {
     expect(appendedAtNext).toBe(1);
     await prompt(fake, "two");
     expect(fake.appended).toEqual([GUIDANCE]);
+    // Where to read how: a tool's description once ToolSearch loads it, the
+    // skill for a message that came in.
+    expect(GUIDANCE).toContain("ToolSearch");
     expect(GUIDANCE).toContain("skill ccmsg-v1:ccmsg");
     // That the web UI draws figures and math, and that they are the agent's
     // to use.
@@ -3522,26 +3534,23 @@ describe("the ccmsg tools", () => {
     return fake;
   }
 
-  // The tools are ccmsg's typed calls, not general tools to be found: a few
-  // words each, and the skill names them in full (DR-0039 §3, "mods の tool
-  // の作り方"). comment_reply's also says how the response after the replies
-  // ends, which an agent that has not read the skill keeps too (DR-0062 §5).
-  test("an interactive session.start registers send, say, peers, launch, permit, comment_reply and agy, deferred, in a few words", async () => {
+  // The tools are deferred, each with its use in its description: an agent
+  // reads it once it loads the tool with ToolSearch (DR-0039 §3, "mods の
+  // tool の作り方"). comment_reply's says how the response after the replies
+  // ends, in the one word the webui folds by (DR-0062 §5).
+  test("an interactive session.start registers send, say, peers, launch, permit, comment_reply and agy, deferred, each with its use", async () => {
     const fake = toolFake(printing({}));
     await fire(fake, "session.start", START, async () => ({}));
     expect(fake.tools.map((t) => [t.name, t.description, t.isDeferred])).toEqual([
-      ["send", "Message other sessions", true],
-      ["say", "Speak to the person", true],
-      ["peers", "List reachable sessions", true],
-      ["launch", "Launch a Claude session", true],
-      ["permit", "Ask the person for permission", true],
-      [
-        "comment_reply",
-        "Reply to a comment. If the replies say it all, end the response with only nothing_to_reply",
-        true,
-      ],
-      ["agy", "Ask an agy conversation", true],
+      ["send", SEND_DESCRIPTION, true],
+      ["say", SAY_DESCRIPTION, true],
+      ["peers", PEERS_DESCRIPTION, true],
+      ["launch", LAUNCH_DESCRIPTION, true],
+      ["permit", PERMIT_DESCRIPTION, true],
+      ["comment_reply", COMMENT_REPLY_DESCRIPTION, true],
+      ["agy", AGY_DESCRIPTION, true],
     ]);
+    expect(COMMENT_REPLY_DESCRIPTION).toContain(`\`${NOTHING_TO_REPLY_TEXT}\` の 1 語だけで終える`);
     // agy's fields are one object of their types, no top-level oneOf / anyOf
     // (DR-0066 §3, §14): which go together is the handler's to read. Its
     // model and effort are the choices of the daemon's list of agy's models.
@@ -3549,7 +3558,7 @@ describe("the ccmsg tools", () => {
       type: "object",
       properties: {
         op: { type: "string", enum: ["run", "status", "abort"] },
-        agyid: { type: "string", description: "Id a run returned" },
+        agyid: { type: "string", description: "run が返した id" },
         seq: { type: "integer" },
         prompt: { type: "string" },
         model: { type: "string", enum: ["neon", "carbon", "flash"] },
@@ -3572,7 +3581,7 @@ describe("the ccmsg tools", () => {
       required: ["op"],
     });
     // comment_reply's fields are their types alone (DR-0062 §5: no field is
-    // described; the skill says how to use it).
+    // described; the tool's description says how to use it).
     expect(fake.tools[5]?.inputSchema).toEqual({
       type: "object",
       properties: { cid: { type: "string" }, body: { type: "string" } },
@@ -3585,7 +3594,7 @@ describe("the ccmsg tools", () => {
       type: "object",
       properties: {
         session_id: { type: "string" },
-        agent_id: { type: "string", description: "Subagent or teammate id" },
+        agent_id: { type: "string", description: "subagent / teammate の id" },
         text: { type: "string" },
       },
       required: ["session_id", "text"],
@@ -3618,8 +3627,6 @@ describe("the ccmsg tools", () => {
             type: "object",
             properties: { add: { type: "string" }, remove: { type: "string" } },
           },
-          description:
-            "完全一致形を推奨 (完全一致形の allow は classifier を通らない)。ファイルの rule はパスをそのまま書けば ccmsg が当たる形に直す",
         },
         voice: { type: "string", description: "日本語" },
       },
@@ -4002,8 +4009,8 @@ describe("the ccmsg tools", () => {
   // launch (DR-0018 §3.7): the model is shown one flat object of claude's
   // options, since Claude Code leaves out a tool whose schema is a top-level
   // oneOf / anyOf (docs/findings/2026-10-25-launch-tool-input-schema.md).
-  // Which options go together is the skill's to say and the handler's to
-  // check, not the schema's.
+  // Which options go together is the tool's description's to say and the
+  // handler's to check, not the schema's.
   test("launch is shown one flat object of types, cwd required", async () => {
     const fake = toolFake(printing({}));
     await fire(fake, "session.start", START, async () => ({}));
@@ -4014,7 +4021,7 @@ describe("the ccmsg tools", () => {
         model: { type: "string", enum: ["mythos", "fable", "opus", "sonnet", "haiku"] },
         effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
         continue: { type: "boolean" },
-        resume: { type: "string", description: "Session id to resume" },
+        resume: { type: "string", description: "続けるセッションの id" },
         fork_session: { type: "boolean" },
         name: { type: "string" },
         prompt: { type: "string" },
