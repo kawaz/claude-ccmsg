@@ -65,6 +65,7 @@ import { ComposePreview, ComposeViewTabs, useComposeView } from "./ComposePrevie
 import {
   ComposeTabCycleContext,
   ComposeTextareaContext,
+  keepComposeFocusIn,
   tabWithinCompose,
 } from "./compose-focus.ts";
 import { PasteButton } from "./PasteButton.tsx";
@@ -802,6 +803,8 @@ export function SessionInputComposer({
   const plainSend = !toSubagent && editing === null && mode === "now";
   const sendCount = plainSend ? countBadgeText(aheadCount) : null;
 
+  // A tap on the box's buttons keeps the textarea's focus (compose-focus.ts).
+  const keepTextareaFocus = keepComposeFocusIn(textareaRef);
   return (
     <ComposeTabCycleContext.Provider value>
       <ComposeTextareaContext.Provider value={textareaRef}>
@@ -819,6 +822,8 @@ export function SessionInputComposer({
             onPanelRef(el);
           }}
           onPointerDown={panelDrag.onPointerDown}
+          onPointerDownCapture={keepTextareaFocus}
+          onMouseDownCapture={keepTextareaFocus}
           style={panelDrag.style}
           onKeyDown={(e) => {
             // Tab goes between the textarea and the split button alone (compose-focus.ts).

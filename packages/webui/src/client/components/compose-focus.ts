@@ -36,6 +36,25 @@ function focused(element: HTMLElement | null): boolean {
   return element !== null && element.ownerDocument.activeElement === element;
 }
 
+/** The capturing `onPointerDownCapture` / `onMouseDownCapture` of an input
+ * box (the FAB's panel, the comment form): a press on any button of the box
+ * while its textarea has the focus takes no default, so the focus stays and
+ * a phone's keyboard stays out (kawaz 2026-12-01: a tap that takes the focus
+ * puts the keyboard away and moves the screen, and the second tap of a double
+ * tap then misses). It covers every button of the box at once, not only those
+ * that ask (`useKeepsComposeFocus`), and mousedown too: iOS Safari moves the
+ * focus on the mouse events it makes after a tap. A select, a text field and
+ * a link are left alone (a select has to open, a field takes the caret). */
+export function keepComposeFocusIn(textarea: ComposeTextarea): (event: Event) => void {
+  return (event) => {
+    if (!focused(textarea.current)) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest("button") === null) return;
+    event.preventDefault();
+  };
+}
+
 /** The `onPointerDown` of a control beside a field that leaves the field's
  * focus where it is: while the field has it, the press takes no default. The
  * same holds for a filter box's own controls (FilterField.tsx). */

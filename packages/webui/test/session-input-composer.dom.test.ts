@@ -166,6 +166,36 @@ describe("SessionInputComposer keys", () => {
     expect(document.activeElement).toBe(textarea(root));
   });
 
+  // A tap on any button of the box keeps the textarea's focus, so a phone's
+  // keyboard stays out (kawaz 2026-12-01): the press's default is taken on the
+  // pointerdown and the mousedown (iOS moves the focus on the latter). A select
+  // and the textarea itself are left alone.
+  test("a press on a button of the box takes no default while the textarea has the focus", async () => {
+    const root = await openComposer();
+    await type(root, "送る文");
+    textarea(root).focus();
+    const pressed = (el: Element, type: "pointerdown" | "mousedown") => {
+      const event =
+        type === "pointerdown"
+          ? new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch" })
+          : new MouseEvent(type, { bubbles: true, cancelable: true });
+      el.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const buttons = [...panel(root).querySelectorAll("button")];
+    expect(buttons.length).toBeGreaterThan(2);
+    for (const button of buttons) {
+      expect([button.className, pressed(button, "pointerdown")]).toEqual([button.className, true]);
+      expect([button.className, pressed(button, "mousedown")]).toEqual([button.className, true]);
+    }
+    expect(pressed(textarea(root), "pointerdown")).toBe(false);
+    const select = panel(root).querySelector("select");
+    if (select !== null) expect(pressed(select, "pointerdown")).toBe(false);
+    // Without the textarea's focus, a press is as it was.
+    textarea(root).blur();
+    expect(pressed(chosenSide(root), "pointerdown")).toBe(false);
+  });
+
   test("Esc closes it; an Esc while a word is converted does not", async () => {
     const root = await openComposer();
     textarea(root).focus();

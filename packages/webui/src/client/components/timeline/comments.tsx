@@ -57,6 +57,7 @@ import { AttachFileButton, ComposerAttachments } from "../ComposerAttachments.ts
 import {
   ComposeTabCycleContext,
   ComposeTextareaContext,
+  keepComposeFocusIn,
   tabWithinCompose,
 } from "../compose-focus.ts";
 import { ComposePreview, ComposeViewTabs, useComposeView } from "../ComposePreview.tsx";
@@ -465,6 +466,8 @@ function CommentForm({
       setBusy(false);
     }
   }
+  // A tap on the form's buttons keeps the text's focus (compose-focus.ts).
+  const keepTextareaFocus = keepComposeFocusIn(inputRef);
   return (
     <div
       class="tl-comment-float"
@@ -473,6 +476,8 @@ function CommentForm({
       aria-busy={busy}
       ref={placeRef}
       onPointerDown={drag.onPointerDown}
+      onPointerDownCapture={keepTextareaFocus}
+      onMouseDownCapture={keepTextareaFocus}
       style={drag.style}
       onKeyDown={(event) => {
         // Tab goes between the text and the split button alone (compose-focus.ts).
