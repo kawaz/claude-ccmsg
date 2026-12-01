@@ -11,6 +11,8 @@ import {
   errorText,
   namedRunsAs,
   spelledRunsAs,
+  type LaunchEffort,
+  type LaunchModel,
   type LaunchRunsAs,
   type SessionFacts,
   type SpelledRunsAs,
@@ -59,11 +61,13 @@ export type RunsAsField = "model" | "effort";
  * that model's (DR-0018 §3.9: a model chosen anew takes its own effort).
  * `unread` are the fields left to the launch command because what the
  * session runs as names none of them (for the log), the effort left for a
- * model chosen anew aside. */
-export function carriedRunsAs(
-  ask: LaunchRunsAs,
+ * model chosen anew aside. The ask's model is compared as it is written: a
+ * full model name (a launch may name one, `claude-opus-5-5`) is another model
+ * than the short name the session runs as (`opus`). */
+export function carriedRunsAs<Model extends string>(
+  ask: { model?: Model; effort?: LaunchEffort },
   runsAs: LaunchRunsAs,
-): { carried: LaunchRunsAs; unread: RunsAsField[] } {
+): { carried: { model?: Model | LaunchModel; effort?: LaunchEffort }; unread: RunsAsField[] } {
   const model = ask.model ?? runsAs.model;
   const sameModel = ask.model === undefined || ask.model === runsAs.model;
   const effort = ask.effort ?? (sameModel ? runsAs.effort : undefined);

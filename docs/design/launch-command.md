@@ -26,7 +26,7 @@ daemon は Claude セッションの起動を、config の `session_launcher.lau
 | field | 型 | 意味 |
 |---|---|---|
 | `cwd` | 文字列 (必須) | 起動するディレクトリ (realpath)。`continue` はここで最も新しいセッションを続ける |
-| `model` | `mythos` / `fable` / `opus` / `sonnet` / `haiku` | `--model`。新規 (`continue` も `resume` も無い) では必ずある。`resume` では daemon が読めた限りある (下の注)。`continue` では依頼にある時だけ |
+| `model` | 簡易名 `mythos` / `fable` / `opus` / `sonnet` / `haiku`、またはフルのモデル名 (`claude-opus-5-5`、`opus[1m]` 等。空でない文字列を依頼に書かれたとおり) | `--model`。新規 (`continue` も `resume` も無い) では必ずある。`resume` では daemon が読めた限りある (下の注)。`continue` では依頼にある時だけ |
 | `effort` | `low` / `medium` / `high` / `xhigh` / `max` | `--effort`。新規では必ずある。`resume` では daemon が読めた限りある (下の注)。`continue` では依頼にある時だけ |
 | `continue` | boolean | `--continue` |
 | `resume` | uuid | `--resume` の id |

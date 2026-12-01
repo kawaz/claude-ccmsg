@@ -4018,7 +4018,12 @@ describe("the ccmsg tools", () => {
       type: "object",
       properties: {
         cwd: { type: "string" },
-        model: { type: "string", enum: ["mythos", "fable", "opus", "sonnet", "haiku"] },
+        model: {
+          anyOf: [
+            { type: "string", enum: ["mythos", "fable", "opus", "sonnet", "haiku"] },
+            { type: "string" },
+          ],
+        },
         effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
         continue: { type: "boolean" },
         resume: { type: "string", description: "続けるセッションの id" },
@@ -4071,6 +4076,30 @@ describe("the ccmsg tools", () => {
     expect(failed.asked.map((a) => a.body)).toEqual([
       { op: "launch_tool", launch: { cwd: "/w", resume: RESUMED }, hello: HELLO },
     ]);
+  });
+
+  // 何を保証するか: model は簡易名でなくても (フルのモデル名、`[1m]` 付き)、書いたとおりに
+  // daemon へ渡り、空文字は何も頼まずに断る (kawaz 2026-12-01)。
+  test("launch passes a full model name on as written, and refuses an empty one", async () => {
+    const fake = daemonFake(replying(launched));
+    for (const model of ["claude-opus-5-5", "opus[1m]"]) {
+      await callTool(fake, "mcp__ccmsg-v1__launch", { cwd: "/w", model, effort: "high" });
+    }
+    expect(fake.asked.map((a) => a.body)).toEqual([
+      {
+        op: "launch_tool",
+        launch: { cwd: "/w", model: "claude-opus-5-5", effort: "high" },
+        hello: HELLO,
+      },
+      { op: "launch_tool", launch: { cwd: "/w", model: "opus[1m]", effort: "high" }, hello: HELLO },
+    ]);
+    const empty = daemonFake(replying(launched));
+    expect(
+      await callTool(empty, "mcp__ccmsg-v1__launch", { cwd: "/w", model: "", effort: "high" }),
+    ).toBe(
+      "launch の入力が形に合わないので何もしていない: model: 空にはできない (指定しない時は field ごと書かない)",
+    );
+    expect(empty.asked).toEqual([]);
   });
 
   // 何を保証するか: 起動コマンドが daemon の待ちの内に終わらなかった launch は、

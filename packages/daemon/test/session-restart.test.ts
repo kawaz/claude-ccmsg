@@ -922,6 +922,23 @@ describe("restartSession", () => {
     ]);
   });
 
+  // 何を保証するか: 再起動の model がフルのモデル名なら、書いたとおりに resume へ渡す
+  // (kawaz 2026-12-01)。読み替えないので、セッションが動いている簡易名と同じ系列でも別の
+  // model として扱い、書かれていない effort は起動コマンドに任せる。
+  test("a full model name goes to the resume as it is written", async () => {
+    for (const model of ["claude-opus-5-5", "opus[1m]"]) {
+      const calls: { launches: LaunchInput[]; stopped: number } = { launches: [], stopped: 0 };
+      const deps = {
+        ...restartDeps(fakeKill(false, []), calls),
+        runsAs: () => Promise.resolve({ model: "opus" as const, effort: "high" as const }),
+      };
+      await restartSession(SID, { model }, deps);
+      expect(calls.launches).toEqual([
+        { cwd: "/w", resume: SID, model, name: "n", prompt: RESTART_PROMPT },
+      ]);
+    }
+  });
+
   test("without a prompt in the request the resume carries RESTART_PROMPT", async () => {
     const calls: { launches: LaunchInput[]; stopped: number } = { launches: [], stopped: 0 };
     const outcome = await restartSession(SID, {}, restartDeps(fakeKill(false, []), calls));

@@ -133,6 +133,18 @@ describe("toolInputSchemaOf", () => {
       },
     });
   });
+
+  // 何を保証するか: object でない値のどれか 1 つ (valibot の union) の field は、各候補を同じ形に
+  // 削って field の中の anyOf で見せる。picklist と任意の文字列の union は、picklist を候補として
+  // 見せつつ他の文字列も書けることを示す (launch の model)。細則 (最小長) は落とす。
+  test("shows one of several values as each option, inside the field", () => {
+    const S = v.object({
+      level: v.optional(v.union([v.picklist(["low", "high"]), v.pipe(v.string(), v.minLength(1))])),
+    });
+    expect(toolInputSchemaOf(S).properties?.level).toEqual({
+      anyOf: [{ type: "string", enum: ["low", "high"] }, { type: "string" }],
+    });
+  });
 });
 
 describe("toolInputSchemas", () => {
@@ -161,5 +173,16 @@ describe("toolInputSchemas", () => {
       "prompt",
     ]);
     expect(schema.required).toEqual(["cwd"]);
+  });
+
+  // 何を保証するか: launch の model の候補は簡易名の 5 つで、それ以外の文字列 (フルのモデル名)
+  // も書ける形で見せる (kawaz 2026-12-01「値候補を schema に書くところは簡易名のみで良い」)。
+  test("launch: model offers the short names as its choices, and any other text", () => {
+    expect(toolInputSchemas().launch.properties?.model).toEqual({
+      anyOf: [
+        { type: "string", enum: ["mythos", "fable", "opus", "sonnet", "haiku"] },
+        { type: "string" },
+      ],
+    });
   });
 });

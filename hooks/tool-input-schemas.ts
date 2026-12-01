@@ -5,8 +5,8 @@
 // the converter (`just build-hooks`).
 //
 // The schemas are kept to what a call needs to be written (DR-0039 §3, "mods
-// の tool の作り方"): each field's type (an array's with its items' type), an enum's values, which fields are
-// required, and a few words only on a field whose name does not say what it
+// の tool の作り方"): each field's type (an array's with its items' type), an enum's values, the options of a field
+// that is one of several values (`anyOf` inside the field, never at the top level), which fields are required, and a few words only on a field whose name does not say what it
 // holds. No schema metadata (`$schema`, `additionalProperties` …). Every finer rule (a minimum length, a pattern, a range, which fields
 // go together) stays in the valibot schema the handler reads the input with,
 // and a call that breaks one is answered in text. How to use the tools and
@@ -26,11 +26,17 @@ import { PermitToolInputSchema } from "@ccmsg/protocol/permit-request";
 
 /** A field as the model is shown it: its type, an enum's values, an
  * array's items and an object's fields shaped the same way (the type of a
- * list is what it holds, of an object its fields and which are required). */
+ * list is what it holds, of an object its fields and which are required).
+ * A field that is one of several values that are not objects (a valibot
+ * union, `anyOf`) is shown as each option shaped the same way: a field whose
+ * first option is a picklist and whose other is any text shows the picklist
+ * as the choices and any other text as written (the launch's `model`). */
 function fieldShape(field: JsonSchema): JsonSchema {
   const items = field.items;
   const options = objectOptions(field);
   if (options !== null) return objectsShape(options);
+  const values = valueOptions(field);
+  if (values !== null) return { anyOf: values.map(fieldShape) };
   return {
     ...(field.type !== undefined ? { type: field.type } : {}),
     ...(field.enum !== undefined ? { enum: field.enum } : {}),
@@ -64,6 +70,20 @@ function objectOptions(field: JsonSchema): JsonSchema[] | null {
     (option): option is JsonSchema => typeof option === "object" && option.properties !== undefined,
   );
   return objects.length === options.length ? objects : null;
+}
+
+/** The options of a field that is one of several values none of which is an
+ * object (a valibot union of them, `anyOf` in JSON Schema), or null when it
+ * is not that. Claude Code drops a tool whose schema has a top-level
+ * `anyOf`, not one with an `anyOf` inside a field (it makes such fields
+ * itself, when it merges a top-level `anyOf`'s branches). */
+function valueOptions(field: JsonSchema): JsonSchema[] | null {
+  const options = field.anyOf;
+  if (options === undefined || options.length === 0) return null;
+  const values = options.filter(
+    (option): option is JsonSchema => typeof option === "object" && option.properties === undefined,
+  );
+  return values.length === options.length ? values : null;
 }
 
 /** One of several objects, shown as one object: every option's fields, and

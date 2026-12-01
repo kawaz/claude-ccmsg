@@ -62,7 +62,7 @@ export const LAUNCH_DESCRIPTION = [
   "",
   "field の決まり:",
   "",
-  "- `model` は `mythos` / `fable` / `opus` / `sonnet` / `haiku`、`effort` は `low` / `medium` / `high` / `xhigh` / `max`",
+  "- `model` は簡易名 `mythos` / `fable` / `opus` / `sonnet` / `haiku` か、フルのモデル名 (`claude-opus-5-5`、`opus[1m]` 等)。書いたとおりに起動コマンドへ渡る。`effort` は `low` / `medium` / `high` / `xhigh` / `max`",
   "- `name` と `prompt` はどれにも書ける (空文字は不可)。書かなければ起動コマンドが決める。`model` / `effort` も新しいセッション以外では任意",
   "- `resume` (`fork_session` を付けても) で `model` / `effort` を書かなければ、そのセッションが今動いている model / effort で続く。今と別の model を書いて `effort` を書かなければ、`effort` は起動コマンドが決める (その model の既定)",
   "- `continue` で `model` / `effort` を書かなければ、続けるセッションが最後に動いていた model / effort で続く (起動コマンドがそのセッションの記録から補う)",

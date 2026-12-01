@@ -139,11 +139,33 @@ describe("LaunchInputSchema", () => {
     }
   });
 
-  test("a model or effort outside the lists, or a non-boolean option, does not read", () => {
-    expect(launchIssues({ cwd: "/w", model: "gpt", effort: "high" })).toHaveProperty("model");
-    expect(launchIssues({ cwd: "/w", model: "claude-mythos-5", effort: "low" })).toHaveProperty(
-      "model",
-    );
+  // 何を保証するか: model は簡易名でなくても、空でない文字列なら書いたとおりに読む
+  // (kawaz 2026-12-01)。値の検査・正規化はせず、起動コマンドへそのまま渡す。
+  test("a full model name reads as it is written", () => {
+    for (const model of ["claude-opus-5-5", "opus[1m]", "claude-sonnet-5-5[1m]", "gpt"]) {
+      expect(parseWith(LaunchInputSchema, { cwd: "/w", model, effort: "low" })).toEqual({
+        ok: true,
+        value: { cwd: "/w", model, effort: "low" },
+      });
+    }
+    expect(
+      parseWith(LaunchCommandInputSchema, {
+        cwd: "/w",
+        resume: SID,
+        model: "claude-opus-5-5",
+      }),
+    ).toEqual({ ok: true, value: { cwd: "/w", resume: SID, model: "claude-opus-5-5" } });
+  });
+
+  // "Not given" is the field's absence alone, as for name and prompt.
+  test("an empty model does not read", () => {
+    expect(launchIssues({ cwd: "/w", model: "", effort: "low" })).toEqual({
+      model: "空にはできない (指定しない時は field ごと書かない)",
+    });
+    expect(launchIssues({ cwd: "/w", continue: true, model: 1 })).toHaveProperty("model");
+  });
+
+  test("an effort outside the list, or a non-boolean option, does not read", () => {
     expect(launchIssues({ cwd: "/w", continue: true, effort: "extreme" })).toHaveProperty("effort");
     expect(launchIssues({ cwd: "/w", continue: "true" })).toHaveProperty("continue");
   });

@@ -13,7 +13,9 @@ import * as v from "valibot";
 import { SESSION_ID_SHAPE } from "./ccmsg-address.ts";
 import { jsonText, parseWith, type Output } from "./parse.ts";
 
-/** The models a launch may name (`claude --model`). */
+/** The models a launch names by their short names (`claude --model`): the
+ * choices the webui's selects and the tool's input schema offer, and what a
+ * transcript's model is read as (`launchModelFromTranscript`). */
 export const LaunchModelSchema = v.picklist(["mythos", "fable", "opus", "sonnet", "haiku"]);
 export type LaunchModel = Output<typeof LaunchModelSchema>;
 
@@ -52,6 +54,13 @@ const NonEmptySchema = v.pipe(
   v.minLength(1, "空にはできない (指定しない時は field ごと書かない)"),
 );
 
+/** The model a launch names: a short name (LaunchModelSchema), or a full
+ * model name (`claude-opus-5-5`, `opus[1m]`), handed to the launch command as
+ * it is written (kawaz 2026-12-01). The short names are kept as the first
+ * option so the tool's input schema offers them as its choices. */
+export const LaunchModelNameSchema = v.union([LaunchModelSchema, NonEmptySchema]);
+export type LaunchModelName = Output<typeof LaunchModelNameSchema>;
+
 /** A session id as hello takes one: a lowercase UUID. */
 const SessionUuidSchema = v.pipe(v.string(), v.regex(SESSION_ID_SHAPE, "小文字の uuid で指定する"));
 
@@ -60,7 +69,7 @@ const SessionUuidSchema = v.pipe(v.string(), v.regex(SESSION_ID_SHAPE, "小文�
  * since dropping it would let the caller believe it had an effect. */
 export const LaunchFieldsSchema = v.strictObject({
   cwd: LaunchCwdSchema,
-  model: v.optional(LaunchModelSchema),
+  model: v.optional(LaunchModelNameSchema),
   effort: v.optional(LaunchEffortSchema),
   continue: v.optional(v.boolean()),
   resume: v.optional(SessionUuidSchema),
@@ -72,7 +81,10 @@ export const LaunchFieldsSchema = v.strictObject({
 /** A model and an effort in the launch's vocabulary, each absent when there
  * is none to name: what a session runs as (`launchRunsAs`), or what a person
  * chose for a resume. */
-export type LaunchRunsAs = Pick<Output<typeof LaunchFieldsSchema>, "model" | "effort">;
+export interface LaunchRunsAs {
+  model?: LaunchModel;
+  effort?: LaunchEffort;
+}
 
 /** A model and an effort as a session, its hooks module or its transcript
  * spell them (`claude-fable-5-2[1m]`, `fable[1m]`, `high`): absent or `null`

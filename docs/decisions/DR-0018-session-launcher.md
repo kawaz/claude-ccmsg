@@ -71,7 +71,7 @@ session_launcher: {
 ```ts
 export const LaunchFieldsSchema = v.strictObject({
   cwd: LaunchCwdSchema,                          // 絶対パス
-  model: v.optional(LaunchModelSchema),          // mythos | fable | opus | sonnet | haiku
+  model: v.optional(LaunchModelNameSchema),      // 簡易名 mythos | fable | opus | sonnet | haiku、またはフルのモデル名 (空でない文字列)
   effort: v.optional(LaunchEffortSchema),        // low | medium | high | xhigh | max
   continue: v.optional(v.boolean()),
   resume: v.optional(SessionUuidSchema),         // 小文字の uuid (hello の sid と同じ形)
@@ -89,7 +89,7 @@ export const LaunchInputSchema = v.pipe(
 | field | claude のオプション | 意味 |
 |---|---|---|
 | `cwd` | (起動の cwd) | セッションを起動するディレクトリ (絶対パス、必須)。`continue` はここで「最も新しい」を探す |
-| `model` / `effort` | `--model` / `--effort` | 新規 (`continue` も `resume` も無い) では必須。`resume` で無い欄は daemon がそのセッションの今の値で埋める (下の「resume の model / effort」)。`continue` と、daemon が埋めなかった `resume` で無い欄は、起動コマンドが続けるセッションの transcript から埋める |
+| `model` / `effort` | `--model` / `--effort` | 新規 (`continue` も `resume` も無い) では必須。`model` は簡易名 (`mythos` / `fable` / `opus` / `sonnet` / `haiku`) か、フルのモデル名 (`claude-opus-5-5`、`opus[1m]` 等)。空でない文字列なら受け、書いたとおりに起動コマンドへ渡す。値の検査・正規化・別名の解決はしない (知らない名前をどうするかは起動コマンドと claude のもの、kawaz 2026-12-01)。`resume` で無い欄は daemon がそのセッションの今の値で埋める (下の「resume の model / effort」)。`continue` と、daemon が埋めなかった `resume` で無い欄は、起動コマンドが続けるセッションの transcript から埋める |
 | `continue` | `--continue` | cwd で最も新しいセッションの続き。起動コマンドは claude が選ぶはずのセッションを先に選び、その `--resume` で起動する。`--resume` に断られるセッション (claude が読める会話の無いもの) の時は `--continue` のまま起動する ([launch-command](../design/launch-command.md) の「continue」) |
 | `resume` | `--resume` | 指定したセッションの続き (id は変わらない) |
 | `fork_session` | `--fork-session` | `continue` / `resume` の元の履歴を先端まで写した新しいセッションにする |
@@ -113,7 +113,7 @@ export const LaunchInputSchema = v.pipe(
 **resume の model / effort**: claude は `--model` の無い `--resume` (`--fork-session` も) を、元のセッションの model ではなく settings の model で続け、thinking が落ちて cache を書き直す ([findings 2026-11-15-resume-model-without-flag](../findings/2026-11-15-resume-model-without-flag.md))。そこで daemon は `resume` のある起動 (fork の有無によらず、`session_launch` と tool `launch` の両方、再起動は [DR-0028](./DR-0028-session-kill.md) の手順 3 で同じ規則) の `model` / `effort` を、起動コマンドに渡す前に次のとおり埋める (§3.5 の 4)。
 
 - 「セッションが今動いている値」は、protocol の `launchRunsAs` の 1 か所で求める。どの所が欄を決めるかを決める `spelledRunsAs` (綴りのまま) と、それを起動の入力の選択肢に写す `namedRunsAs` の 2 段で、daemon がその 1 段目を `session_runs_as` (§3.4) で webui の Status タブの「新セッションを起動」「再起動」に渡し、フォームはそれで開く (§3.9)。欄ごとに、通しの上書きの値 (hooks module の facts の `request_override.session`。通しの field をセッション自身の値に重ねたもの、[DR-0041](./DR-0041-request-model-effort-override.md) §5) > セッション自身の値 (facts の `model` / `effort`) > transcript の末尾の main context の assistant 行の model / effort。最初に値のある所がその欄を決め、起動の入力の選択肢に写せない綴りなら欄を入れない (古い所へは下りない)。単発の上書きは使わない (1 turn だけのもの)。順は「次の request が何で走るか」に近い順: facts の実効値は module が次の request に載せる値そのもので (daemon が通しを忘れていても module は持ち続けて名乗る、[DR-0041](./DR-0041-request-model-effort-override.md) §3)、facts の自身の値は module が上書きを持たない時の同じもの、transcript の末尾は最後に走った request の値 (端末の `/model` の直後や単発の上書きの turn の後は次の request と違い、module が上がり直して上書きを失った後は古い)。facts の無い間 (daemon が起動した直後で module がまだ名乗っていない、止まっているセッション) は transcript の末尾が一番近い。facts は daemon がそのセッションの module から受けて持っているもの、transcript は接続中のセッションのもの、無ければ daemon の HOME の `.claude*` の下で sid から探したもの
-- 依頼にある欄はそのまま。無い欄は上の値。ただし依頼の `model` がセッションの今の model と違う時は、依頼に無い `effort` を引き継がず起動コマンドに任せる (model を選び直した時の effort はその model の値、§3.9。daemon は model ごとの表を持たない)
+- 依頼にある欄はそのまま。無い欄は上の値。ただし依頼の `model` がセッションの今の model と違う時は、依頼に無い `effort` を引き継がず起動コマンドに任せる (model を選び直した時の effort はその model の値、§3.9。daemon は model ごとの表を持たない)。比べるのは依頼に書かれたとおりの `model` と、セッションの今の値を簡易名に写したもので、フルのモデル名 (`claude-opus-5-5`) は同じ系列の簡易名 (`opus`) とも違う model として扱う
 - どこからも値が読めない欄は入れない (起動コマンドの既定になる)。daemon.log に `resume-runs-as: <sid> runs as no <欄> that a launch can name; left to the launch command` の 1 行を書く
 - `continue` は daemon が埋めない。どのセッションを続けるかは claude が起動する config dir の中で決まり (cwd の `.envrc` が決めることもある)、daemon は自分が受け持つ config dir (`CCMSG_CLAUDE_CONFIG_DIRS`、無ければ HOME の `.claude*`) のどれが起動の config dir かを知らない ([launch-command](../design/launch-command.md) の「端末と環境」) ので、同じセッションを確実に特定できない。そこは起動コマンドが持つ: claude と同じ環境で続けるセッションを選んでその `--resume` で起動し (`--resume` に断られるセッションなら `--continue` のまま)、依頼に無い欄をそのセッションの transcript の末尾の main context の assistant 行 (上の 3 段の最後と同じ読み方) で、上の 2 つ目の項と同じ規則で埋める ([launch-command](../design/launch-command.md) の「continue」と「model / effort の補い」)
 - 起動コマンドは入力にある欄を変えないので、daemon が埋めた欄が勝つ。起動コマンドの補いは daemon が埋めなかった時 (`continue`、daemon がどこからも読めなかった `resume`、daemon を通らずに起動コマンドを直に使う時) の受け皿
@@ -182,7 +182,7 @@ export const LaunchInputSchema = v.pipe(
 
 [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の `send` / `say` / `peers` と同じ形で、module が `session.start` で登録し (`isDeferred: true`、対話のセッションだけ)、`tool.call` の handler が `next` を呼ばずに `{ result }` で答える。
 
-- **description と input schema**: [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の「mods の tool の作り方」に従う。description は使い方 (下の「使い方」の中身) を持つ。input schema は `LaunchFieldsSchema` を変換した 1 つの object で、各 field の型と enum (`model` / `effort`) と `required: ["cwd"]` だけを持ち (`additionalProperties` 等のメタのキーは出さない。知らない field は handler が読み取りで落とす)、field の説明は `resume` の `続けるセッションの id` だけ。uuid の形、空文字の禁止、組み合わせの検査 (§3.2) は schema に書かず、handler が読む `LaunchInputSchema` が持つ。使い方 (組み合わせの選び方、`exit_code` 0 はセッションの到達ではなく `peers` で確かめること) は tool の description に置く。Claude Code は top-level に `oneOf` か `anyOf` を持つ input schema の tool を session の tools から外す ([findings 2026-10-25-launch-tool-input-schema](../findings/2026-10-25-launch-tool-input-schema.md)) ので、input schema は分岐の無い 1 つの object に保つ
+- **description と input schema**: [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の「mods の tool の作り方」に従う。description は使い方 (下の「使い方」の中身) を持つ。input schema は `LaunchFieldsSchema` を変換した 1 つの object で、各 field の型と enum (`effort`)、`model` の候補 (field の中の `anyOf`: 簡易名 5 つの enum と、任意の文字列。候補に書くのは簡易名だけ、kawaz 2026-12-01) と `required: ["cwd"]` だけを持ち (`additionalProperties` 等のメタのキーは出さない。知らない field は handler が読み取りで落とす)、field の説明は `resume` の `続けるセッションの id` だけ。uuid の形、空文字の禁止、組み合わせの検査 (§3.2) は schema に書かず、handler が読む `LaunchInputSchema` が持つ。使い方 (組み合わせの選び方、`exit_code` 0 はセッションの到達ではなく `peers` で確かめること) は tool の description に置く。Claude Code は top-level に `oneOf` か `anyOf` を持つ input schema の tool を session の tools から外す ([findings 2026-10-25-launch-tool-input-schema](../findings/2026-10-25-launch-tool-input-schema.md)) ので、input schema は top-level に分岐の無い 1 つの object に保つ。field の中の `anyOf` は外されない (Claude Code 自身も top-level の分岐を合併する時に field の中の `anyOf` を作る)
 - **handler の読み方**: engine は `tool.call` の入力と同じ階層に自分の field (`tool`・`tool_use_id`・subagent なら `agentId`、後で足されるもの) を並べる。handler は `LaunchFieldsSchema` の field だけを取り出し (strict でない object で読み、他の field は落とす)、それを `LaunchInputSchema` で読む。engine の field を名前で外す作りにしない (engine が field を足すたびに全部の呼び出しが読めなくなる)。読めなければ「launch の入力が形に合わないので何もしていない: <理由>」で返す
 - **transport**: daemon の `POST /op` ([DR-0046](./DR-0046-module-op-over-http.md)) の op `launch_tool` (`{ launch, agent_id? }`、session role だけ) を 1 往復。`agent_id` は subagent からの呼び出しの時の、その subagent の id。daemon は `session_launch` と同じ手順 (依頼者はそのセッション、`launch_max_concurrency` と終了時の待ちも同じ) で起動し、起動コマンドの終わりを `LAUNCH_TOOL_WAIT_MS` (15 秒) まで待つ
   - 待ちの内に終わったら、`session_launch` の返事の欄に `outcome: "done"` を付けて返す
@@ -260,6 +260,7 @@ session role (エージェント) からの `session_launch` を受ける。
 - **2026-11-17 (kawaz)**: 「statusの起動と再起動のフォームのモデルとエフォートは保存しないし設定も見ないし、今のセッションの値にする」「または非稼働中プロセスの場合はjsonlから取る」。Status タブの「新セッションを起動」も「再起動」も、model / effort はそのセッションが今動いている値 (通しの上書きを含む)、プロセスが無ければ transcript の最終時点の値で始める。保存した値も設定の既定も見ず、どちらからも取れない時だけ既定。サイドバーの「+ 新規」は fable / low のまま — §3.4、§3.9、[DR-0028](./DR-0028-session-kill.md) の webui
 - **2026-11-18 (kawaz)**: 「forkてresumeにパラメータ一個足すだけだよね」。fork のフォームも再起動と同じ値の取り方・送り方にする — §3.9、[DR-0028](./DR-0028-session-kill.md) の webui
 - **DENV-Q1 = (a)** (kawaz 2026-11-27): daemon を起こす所で `CLAUDE*`・`ANTHROPIC_*`・`AI_AGENT` を形で落とし、`CLAUDE_CONFIG_DIR` だけ残す。`clean_env` / `keep_env` の既定も同じ形にする。shell から渡した `ANTHROPIC_*` を当てにする自前の起動コマンドには届かなくなる — §3.1、[DR-0002](./DR-0002-daemon-supervision.md) §2
+- **2026-12-01 (kawaz)**: 「フルモデル名を与えてもエラーとせずそのまま launch スクリプトに渡す」「値候補を schema に書くところは簡易名のみで良い」。起動の入力 (tool `launch`、`session_launch`、`session_restart`) の `model` は、簡易名に加えてフルのモデル名も受け、書いたとおりに起動コマンドへ渡す。tool の input schema の候補は簡易名の 5 つのまま。webui の select の選択肢と通しの上書き (DR-0041) の `model`、transcript の model を簡易名に読む所は簡易名のまま — §3.2、§3.7
 
 ## 6. 不採用
 

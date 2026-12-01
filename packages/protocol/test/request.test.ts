@@ -431,7 +431,7 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
       { op: "session_restart", session_id: "" },
       { op: "session_restart", session_id: SID, prompt: "" },
       { op: "session_restart", session_id: SID, prompt: 1 },
-      { op: "session_restart", session_id: SID, model: "gpt" },
+      { op: "session_restart", session_id: SID, model: "" },
       { op: "session_restart", session_id: SID, effort: "" },
     ],
   },
@@ -1233,6 +1233,16 @@ describe("readRequest: the forms beside each op's type", () => {
       ok: true,
       value: { op: "session_restart", session_id: SID, request_id: "q1" },
     });
+  });
+
+  // 何を保証するか: 再起動の model も launch の model と同じく、簡易名でなくても書いたとおりに読む (kawaz 2026-12-01)。
+  test("session_restart reads a full model name as it is written", () => {
+    for (const model of ["claude-opus-5-5", "opus[1m]", "opus"]) {
+      expect(read({ op: "session_restart", session_id: SID, model })).toEqual({
+        ok: true,
+        value: { op: "session_restart", session_id: SID, model, request_id: "q1" },
+      });
+    }
   });
 
   // A quote in a Timeline item (DR-0062 §2): the chosen text, what is

@@ -1411,7 +1411,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 27 };
+var PROTOCOL_VERSION = { major: 2, minor: 28 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -1493,10 +1493,11 @@ var LaunchModelSchema = picklist(["mythos", "fable", "opus", "sonnet", "haiku"])
 var LaunchEffortSchema = picklist(["low", "medium", "high", "xhigh", "max"]);
 var LaunchCwdSchema = pipe(string(), check((p) => p.startsWith("/"), "絶対パスで指定する"));
 var NonEmptySchema2 = pipe(string(), minLength(1, "空にはできない (指定しない時は field ごと書かない)"));
+var LaunchModelNameSchema = union([LaunchModelSchema, NonEmptySchema2]);
 var SessionUuidSchema = pipe(string(), regex(SESSION_ID_SHAPE, "小文字の uuid で指定する"));
 var LaunchFieldsSchema = strictObject({
   cwd: LaunchCwdSchema,
-  model: optional(LaunchModelSchema),
+  model: optional(LaunchModelNameSchema),
   effort: optional(LaunchEffortSchema),
   continue: optional(boolean()),
   resume: optional(SessionUuidSchema),
@@ -2059,7 +2060,7 @@ var LAUNCH_DESCRIPTION = [
   "",
   "field の決まり:",
   "",
-  "- `model` は `mythos` / `fable` / `opus` / `sonnet` / `haiku`、`effort` は `low` / `medium` / `high` / `xhigh` / `max`",
+  "- `model` は簡易名 `mythos` / `fable` / `opus` / `sonnet` / `haiku` か、フルのモデル名 (`claude-opus-5-5`、`opus[1m]` 等)。書いたとおりに起動コマンドへ渡る。`effort` は `low` / `medium` / `high` / `xhigh` / `max`",
   "- `name` と `prompt` はどれにも書ける (空文字は不可)。書かなければ起動コマンドが決める。`model` / `effort` も新しいセッション以外では任意",
   "- `resume` (`fork_session` を付けても) で `model` / `effort` を書かなければ、そのセッションが今動いている model / effort で続く。今と別の model を書いて `effort` を書かなければ、`effort` は起動コマンドが決める (その model の既定)",
   "- `continue` で `model` / `effort` を書かなければ、続けるセッションが最後に動いていた model / effort で続く (起動コマンドがそのセッションの記録から補う)",
@@ -3563,13 +3564,20 @@ var TOOL_INPUT_SCHEMAS = {
         type: "string"
       },
       model: {
-        type: "string",
-        enum: [
-          "mythos",
-          "fable",
-          "opus",
-          "sonnet",
-          "haiku"
+        anyOf: [
+          {
+            type: "string",
+            enum: [
+              "mythos",
+              "fable",
+              "opus",
+              "sonnet",
+              "haiku"
+            ]
+          },
+          {
+            type: "string"
+          }
         ]
       },
       effort: {

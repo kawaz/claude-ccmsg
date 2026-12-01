@@ -10,7 +10,7 @@ import {
   parseWith,
   type LaunchEffort,
   type LaunchInput,
-  type LaunchModel,
+  type LaunchModelName,
   type LaunchRunsAs,
   type SessionRestartResponse,
 } from "@ccmsg/protocol";
@@ -50,7 +50,7 @@ export type SessionRestartOutcome =
  * the session runs as. */
 export interface RestartAsk {
   prompt?: string;
-  model?: LaunchModel;
+  model?: LaunchModelName;
   effort?: LaunchEffort;
 }
 
