@@ -203,10 +203,11 @@ export function writeSessionFile(stateDir: string, sid: string, data: SessionSta
 
 const SESSION_FILE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
-/** Best-effort GC for `<stateDir>/sessions/*.json`: nothing removes a
- *  session's file when the session ends (a process that dies says nothing), so
- *  left unchecked they'd accumulate forever (one file per sid). Age is judged
- *  by mtime (the last `sidecar begin` write), not by whether the session is
+/** Best-effort GC for every file of `<stateDir>/sessions/` (the state file,
+ *  and the daemon's per-session files: comments, queue, event samples of
+ *  DR-0070): nothing removes a session's file when the session ends (a process
+ *  that dies says nothing), so left unchecked they'd accumulate forever. Age
+ *  is judged by mtime (the file's last write), not by whether the session is
  *  still alive, so a stale entry survives at most ~30 days past its last
  *  begin. Missing sessions/ dir, unreadable dir, or a single file's
  *  stat/unlink failing are all swallowed — this must never be the thing that

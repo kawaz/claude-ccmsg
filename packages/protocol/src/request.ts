@@ -142,6 +142,7 @@ import {
   ShutdownRequestSchema,
   TranslateRequestSchema,
 } from "./request-host.ts";
+import { EventSamplesRequestSchema } from "./event-samples.ts";
 
 export * from "./request-rooms.ts";
 export * from "./request-sessions.ts";
@@ -264,6 +265,7 @@ const OP_REQUEST_SCHEMAS = [
   TranscriptSubscribeRequestSchema,
   TranscriptUnsubscribeRequestSchema,
   TranscriptPushRequestSchema,
+  EventSamplesRequestSchema,
   ClientTraceRequestSchema,
   SessionStatusRequestSchema,
   SessionStatusSubscribeRequestSchema,

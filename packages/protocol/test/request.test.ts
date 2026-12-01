@@ -982,6 +982,14 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
       { op: "transcript_push", rows: [{ uuid: "u", message: {} }] },
     ],
   },
+  event_samples: {
+    ok: { op: "event_samples", path: "/tmp/s/ccmsg-event-samples-x.json" },
+    bad: [
+      { op: "event_samples" },
+      { op: "event_samples", path: "" },
+      { op: "event_samples", path: "relative/samples.json" },
+    ],
+  },
   client_trace: {
     ok: {
       op: "client_trace",

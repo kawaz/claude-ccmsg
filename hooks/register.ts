@@ -30,6 +30,8 @@
 //                         comment_reply / agy tools
 //   agy.ts                the agy tool, and agy's responses appended
 //                         (notice.append), kept for an agent's turn.start
+//   event-samples.ts      samples of every event (`*`), the latest few of
+//                         each kind, written for the daemon to keep
 //
 // bus.ts registers the events they observe, once per event, and runs each
 // concern's part of it; engine.ts is the engine as the module uses it, and
@@ -55,6 +57,11 @@ import {
 } from "./agy.ts";
 import { registerBus, registerForkReports } from "./bus.ts";
 import type { On } from "./engine.ts";
+import {
+  type EventSamplesState,
+  newEventSamplesState,
+  registerEventSamples,
+} from "./event-samples.ts";
 import { type FactsState, newFactsState } from "./facts.ts";
 import { type ForkState, newForkState } from "./fork-ask.ts";
 import type { TerminalState } from "./own-terminal.ts";
@@ -82,7 +89,8 @@ export type ModuleState = LifecycleState &
   TurnAbortState &
   TranscriptPushState &
   ForkState &
-  TerminalState;
+  TerminalState &
+  EventSamplesState;
 
 export function newState(): ModuleState {
   return {
@@ -95,15 +103,18 @@ export function newState(): ModuleState {
     ...newTurnAbortState(),
     ...newTranscriptPushState(),
     ...newForkState(),
+    ...newEventSamplesState(),
   };
 }
 
 /** Register the module's hooks: the events the concerns observe (bus.ts),
- * the forks' reports and the tools' calls. */
+ * the forks' reports, the tools' calls, and last, innermost, every event for
+ * its samples. */
 export function register(on: On): ModuleState {
   const state = newState();
   registerBus(on, state);
   registerForkReports(on, state);
   registerToolCalls(on, state);
+  registerEventSamples(on, state);
   return state;
 }

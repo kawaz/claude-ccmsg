@@ -130,7 +130,8 @@ import {
 } from "./session-user-input.ts";
 import { createNetworkWatch, fileNetworkSource, type NetworkWatch } from "./network-watch.ts";
 import { holdTestLifeline, type TestLifeline } from "./test-lifeline.ts";
-import { createSerial, type Serial } from "./serial.ts";
+import { createKeyedSerial, createSerial, type KeyedSerial, type Serial } from "./serial.ts";
+import { takeEventSamples } from "./event-samples.ts";
 import {
   createSessionWakeState,
   forgetWoken,
@@ -583,6 +584,9 @@ export interface Daemon {
   /** The applies of project permissions, one at a time per settings file
    * (project-permissions.ts, DR-0040 §12). */
   settingsQueue: <T>(file: string, task: () => Promise<T>) => Promise<T>;
+  /** The files of event samples taken in, one at a time per session
+   * (event-samples.ts, DR-0070). */
+  eventSamplesQueue: KeyedSerial<string>;
   /** Tells a session what the person's presses did to its settings file,
    * once per burst (DR-0040 §12). */
   settingsDiffNotifier: SettingsDiffNotifier;
@@ -792,6 +796,7 @@ export function createDaemon(host: DaemonHost): Daemon {
     bookmarks: loadBookmarkStore(paths.bookmarks, log),
     promptRows: createPromptRowsStore(),
     settingsQueue: createKeyedQueue(),
+    eventSamplesQueue: createKeyedSerial(),
     settingsDiffNotifier: createSettingsDiffNotifier((sid, text) => {
       void tellSettingsDiff(daemon, sid, text);
     }),
@@ -2815,6 +2820,7 @@ const IDENTITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
   "transcript_subscribe",
   "transcript_unsubscribe",
   "transcript_push",
+  "event_samples",
   "client_trace",
   "session_status",
   "session_status_subscribe",
@@ -5108,6 +5114,37 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       const pushedFor = daemon.sessions.get(sid);
       if (pushedFor !== undefined) queueTranscriptFacts(daemon, pushedFor);
       send(conn, { ok: true });
+      return;
+    }
+
+    // The samples of the engine's events the caller's hooks module wrote
+    // (DR-0070), folded into the session's. One file at a time per session.
+    case "event_samples": {
+      if (conn.identity?.role !== "session") {
+        sendErr(conn, ErrorCode.bad_request, "op 'event_samples' requires session role");
+        return;
+      }
+      const sid = conn.identity.sid;
+      const taken = await daemon.eventSamplesQueue(sid, () =>
+        takeEventSamples(daemon.paths.stateDir, sid, req.path, daemon.log),
+      );
+      if (taken.ok) {
+        send(conn, { ok: true });
+        return;
+      }
+      const { failure } = taken;
+      daemon.log.warn(
+        `event_samples: session_id=${sid} ${req.path} not taken (${failure.kind}): ${clipRefusal(failure.message)}`,
+      );
+      sendErr(
+        conn,
+        failure.kind === "unreadable"
+          ? ErrorCode.not_found
+          : failure.kind === "invalid"
+            ? ErrorCode.invalid_args
+            : ErrorCode.state_not_writable,
+        `${req.path}: ${clipRefusal(failure.message)}`,
+      );
       return;
     }
 

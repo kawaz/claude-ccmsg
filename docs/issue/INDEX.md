@@ -6,7 +6,7 @@
 | 2026-07-10 | design | idea | [webrtc-datachannel-transport](./2026-07-10-webrtc-datachannel-transport.md) | WebRTC DataChannel transport 構想 |  |
 | 2026-07-10 | design | idea | [webui-bun-fullstack-serving](./2026-07-10-webui-bun-fullstack-serving.md) | Bun 1.3 fullstack 機能への webui 配信経路置換検討 |  |
 | 2026-12-01 | task | open | [claude-code-2-1-333](./2026-12-01-claude-code-2-1-333.md) | Claude Code 2.1.333 の変化 (/compact の行が session.append に届く、session.state と prompt.submit の wait false) への対応 |  |
-| 2026-12-01 | request | open | [mods-event-samples](./2026-12-01-mods-event-samples.md) | mods の全 event の見本を、セッションごとに種類ごとの最新数件で集めて残す |  |
+| 2026-12-01 | bug | open | [event-samples-exit-not-taken](./2026-12-01-event-samples-exit-not-taken.md) | プロセスが終わる時の session.end で、イベントの見本の知らせ (event_samples) が daemon に断られる |  |
 | 2026-11-30 | bug | open | [lightbox-esc-closes-compose](./2026-11-30-lightbox-esc-closes-compose.md) | 添付のチップから開いた画像の lightbox で Esc を押すと、入力の箱まで一緒に閉じる |  |
 | 2026-11-30 | design | open | [pane-swipe-body-width](./2026-11-30-pane-swipe-body-width.md) | スマホの幅で左ペインを左スワイプで隠す途中の本文の幅を、sessions と同じにするか |  |
 | 2026-11-30 | idea | open | [say-permit-nothing-to-reply](./2026-11-30-say-permit-nothing-to-reply.md) | say と permit の後に、本文で「声をかけた」「許可を求めた」と言い直させない |  |

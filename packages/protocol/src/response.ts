@@ -128,6 +128,7 @@ import {
   TranscriptUnsubscribeResponseSchema,
   TranscriptPushResponseSchema,
 } from "./response-transcripts.ts";
+import { EventSamplesResponseSchema } from "./event-samples.ts";
 
 export * from "./response-rooms.ts";
 export * from "./response-sessions.ts";
@@ -235,6 +236,7 @@ export const RESPONSE_SCHEMAS = {
   transcript_subscribe: TranscriptSubscribeResponseSchema,
   transcript_unsubscribe: TranscriptUnsubscribeResponseSchema,
   transcript_push: TranscriptPushResponseSchema,
+  event_samples: EventSamplesResponseSchema,
   client_trace: ClientTraceResponseSchema,
   session_status: SessionStatusResponseSchema,
   session_status_subscribe: SessionStatusSubscribeResponseSchema,

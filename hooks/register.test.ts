@@ -150,6 +150,7 @@ function emptyTable(): HookTable & CatchTable {
     "tool.call": [],
     "tool.run": [],
     "agent.report": [],
+    "*": [],
   };
 }
 /** What a ccmsg command the module runs answers. */
@@ -2116,10 +2117,16 @@ describe("each hook passes the event on once", () => {
     registerOn(fake);
     expect(fake.registered.length).toBeGreaterThan(0);
     // The tools answer their calls themselves, agent.report is answered for
-    // the module's own forks alone, and turn.step is a stream; their
-    // failures are their own tests'.
+    // the module's own forks alone, turn.step is a stream, and `*` keeps the
+    // event samples; their failures are their own tests'.
     const observed = fake.registered.flatMap((e) =>
-      e === "tool.call" || e === "tool.run" || e === "turn.step" || e === "agent.report" ? [] : [e],
+      e === "tool.call" ||
+      e === "tool.run" ||
+      e === "turn.step" ||
+      e === "agent.report" ||
+      e === "*"
+        ? []
+        : [e],
     );
     // An event several concerns hook has a hook of each: every one of them,
     // run alone.

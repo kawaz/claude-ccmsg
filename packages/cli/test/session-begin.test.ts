@@ -314,6 +314,23 @@ describe("pruneOldSessionFiles", () => {
     expect(fs.existsSync(sessionFilePath(dir, "fresh"))).toBe(true);
   });
 
+  // daemon がセッションごとに残すイベントの見本 (DR-0070) も同じ時機に消える。
+  test("セッションのイベントの見本のファイルも 30 日超で削除し、30 日以内は残す", () => {
+    const samples = (sid: string): string =>
+      path.join(dir, "sessions", `${sid}.event-samples.json`);
+    fs.mkdirSync(path.join(dir, "sessions"), { recursive: true });
+    for (const [sid, age] of [
+      ["old", 31 * DAY_MS],
+      ["fresh", 29 * DAY_MS],
+    ] as const) {
+      fs.writeFileSync(samples(sid), '{"kinds":{}}');
+      fs.utimesSync(samples(sid), new Date(NOW - age), new Date(NOW - age));
+    }
+    pruneOldSessionFiles(dir, NOW);
+    expect(fs.existsSync(samples("old"))).toBe(false);
+    expect(fs.existsSync(samples("fresh"))).toBe(true);
+  });
+
   // sessions/ ディレクトリ自体が存在しない場合も例外を投げず何もしない
   // (SessionStart 初回起動時など)。
   test("sessions/ ディレクトリが無くても例外を投げない", () => {

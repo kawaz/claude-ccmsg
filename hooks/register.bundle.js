@@ -112,6 +112,7 @@ function getDotPath(issue) {
   }
   return null;
 }
+var ISO_TIMESTAMP_REGEX = /^\d{4}-(?:0[1-9]|1[0-2])-(?:[12]\d|0[1-9]|3[01])[T ](?:0\d|1\d|2[0-3])(?::[0-5]\d){2}(?:\.\d{1,9})?(?:Z| ?[+-](?:0\d|1\d|2[0-3])(?::?[0-5]\d)?)$/u;
 function check(requirement, message$1) {
   return {
     kind: "validation",
@@ -140,6 +141,22 @@ function integer(message$1) {
     "~run"(dataset, config$1) {
       if (dataset.typed && !this.requirement(dataset.value))
         _addIssue(this, "integer", dataset, config$1);
+      return dataset;
+    }
+  };
+}
+function isoTimestamp(message$1) {
+  return {
+    kind: "validation",
+    type: "iso_timestamp",
+    reference: isoTimestamp,
+    async: false,
+    expects: null,
+    requirement: ISO_TIMESTAMP_REGEX,
+    message: message$1,
+    "~run"(dataset, config$1) {
+      if (dataset.typed && !this.requirement.test(dataset.value))
+        _addIssue(this, "timestamp", dataset, config$1);
       return dataset;
     }
   };
@@ -342,6 +359,22 @@ function safeInteger(message$1) {
     "~run"(dataset, config$1) {
       if (dataset.typed && !this.requirement(dataset.value))
         _addIssue(this, "safe integer", dataset, config$1);
+      return dataset;
+    }
+  };
+}
+function startsWith(requirement, message$1) {
+  return {
+    kind: "validation",
+    type: "starts_with",
+    reference: startsWith,
+    async: false,
+    expects: `"${requirement}"`,
+    requirement,
+    message: message$1,
+    "~run"(dataset, config$1) {
+      if (dataset.typed && !dataset.value.startsWith(this.requirement))
+        _addIssue(this, "start", dataset, config$1, { received: `"${dataset.value.slice(0, this.requirement.length)}"` });
       return dataset;
     }
   };
@@ -1411,7 +1444,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 28 };
+var PROTOCOL_VERSION = { major: 2, minor: 29 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -4299,6 +4332,225 @@ function registerBus(on, state) {
   ])).catch(async (_$, e, next) => next(e));
 }
 
+var EVENT_SAMPLES_MAX_COUNT = 10;
+var EVENT_SAMPLES_MAX_BYTES = 2 * 1024 * 1024;
+var EVENT_SAMPLES_KEPT_NEWEST = 2;
+var EventSampleSchema = object({
+  claude_code_version: optional(string()),
+  received_at: pipe(string(), isoTimestamp()),
+  event: JsonValueSchema
+});
+function keptSamples(newestFirst, bytesOf) {
+  const kept = [];
+  let total = 0;
+  for (const sample of newestFirst) {
+    if (kept.length >= EVENT_SAMPLES_MAX_COUNT)
+      break;
+    total += bytesOf(sample);
+    if (kept.length >= EVENT_SAMPLES_KEPT_NEWEST && total > EVENT_SAMPLES_MAX_BYTES)
+      break;
+    kept.push(sample);
+  }
+  return kept;
+}
+function utf8ByteLength(text) {
+  let bytes = 0;
+  for (let i = 0;i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 128)
+      bytes += 1;
+    else if (code < 2048)
+      bytes += 2;
+    else if (code >= 55296 && code <= 56319 && i + 1 < text.length) {
+      const low = text.charCodeAt(i + 1);
+      if (low >= 56320 && low <= 57343) {
+        bytes += 4;
+        i++;
+      } else
+        bytes += 3;
+    } else
+      bytes += 3;
+  }
+  return bytes;
+}
+function eventSampleText(claudeCodeVersion, receivedAt, eventText) {
+  const version = claudeCodeVersion === undefined ? "" : `"claude_code_version":${JSON.stringify(claudeCodeVersion)},`;
+  return `{${version}"received_at":${JSON.stringify(receivedAt)},"event":${eventText}}`;
+}
+function eventSamplesFileText(kinds) {
+  const parts = [];
+  for (const [kind, samples] of kinds) {
+    parts.push(`${JSON.stringify(kind)}:[${samples.join(",")}]`);
+  }
+  return `{"kinds":{${parts.join(",")}}}`;
+}
+function eventSamplesTempName(sid) {
+  return `ccmsg-event-samples-${sid}.json`;
+}
+var EventSamplesRequestSchema = object({
+  op: literal("event_samples"),
+  path: pipe(string(), startsWith("/", "Expected an absolute path"))
+});
+var EventSamplesResponseSchema = object({ ok: literal(true) });
+
+var EVENT_SAMPLES_WRITE_INTERVAL_MS = 60 * 60 * 1000;
+function newEventSamplesState(now = Date.now()) {
+  return {
+    eventSamples: {
+      kinds: new Map,
+      writtenAt: now,
+      writing: undefined,
+      writingTo: undefined,
+      engineVersion: undefined
+    }
+  };
+}
+var DoorSchema = object({ door: string() });
+var KIND_SEPARATORS = [
+  {
+    event: "session.append",
+    sep: (e) => {
+      const read = parseWith(DoorSchema, e);
+      return read.ok ? read.value.door : "?";
+    }
+  }
+];
+var separatorOf = new Map(KIND_SEPARATORS.map((row) => [row.event, row.sep]));
+function kindOf(event, e) {
+  const sep = separatorOf.get(event);
+  return sep === undefined ? event : `${event}:${sep(e)}`;
+}
+var ProcessRunArgsSchema = object({ argv: array(string()) });
+var SessionEndIdSchema = object({ sessionId: string() });
+var TakenTextSchema3 = jsonText(looseObject({ ok: literal(true) }));
+function writeArgv(file) {
+  return ["/bin/sh", "-c", 'umask 077 && cat > "$1"', "sh", file];
+}
+function registerEventSamples(on, state) {
+  on("*", ($, e, next) => {
+    let written;
+    try {
+      written = eventSeen($, state, next.event, e);
+    } catch {}
+    return written === undefined ? next(e) : written.then(() => next(e), () => next(e));
+  }).catch((_$, e, next) => next(e));
+}
+function eventSeen($, state, event, e) {
+  const s = state.eventSamples;
+  const now = Date.now();
+  if (!isOwnWrite(state, event, e))
+    remember(state, kindOf(event, e), e, now);
+  if (event === "session.end") {
+    const read = parseWith(SessionEndIdSchema, e);
+    return startWrite(state, writeAtEnd($, state, s.writing, read.ok ? read.value.sessionId : undefined));
+  }
+  if (event !== "engine.create" && s.writing === undefined && now - s.writtenAt >= EVENT_SAMPLES_WRITE_INTERVAL_MS) {
+    s.writtenAt = now;
+    startWrite(state, writeSamples($, state, undefined));
+  }
+  return;
+}
+function startWrite(state, write) {
+  const s = state.eventSamples;
+  s.writing = write;
+  write.finally(() => {
+    if (s.writing === write)
+      s.writing = undefined;
+  });
+  return write;
+}
+async function writeAtEnd($, state, before, sid) {
+  await before;
+  state.eventSamples.writtenAt = Date.now();
+  await writeSamples($, state, sid);
+}
+function isOwnWrite(state, event, e) {
+  const to = state.eventSamples.writingTo;
+  if (to === undefined || event !== "process.run")
+    return false;
+  const read = parseWith(ProcessRunArgsSchema, e);
+  return read.ok && read.value.argv.includes(to);
+}
+function remember(state, kind, event, at) {
+  const received = { event, at };
+  const list = state.eventSamples.kinds.get(kind);
+  if (list === undefined) {
+    state.eventSamples.kinds.set(kind, [received]);
+    return;
+  }
+  list.unshift(received);
+  if (list.length > EVENT_SAMPLES_MAX_COUNT)
+    list.length = EVENT_SAMPLES_MAX_COUNT;
+}
+function samplesText(state, engineVersion) {
+  const kinds = state.eventSamples.kinds;
+  const out = [];
+  for (const kind of [...kinds.keys()].sort()) {
+    const list = kinds.get(kind) ?? [];
+    const texts = list.flatMap((received) => {
+      const eventText = jsonOf(received.event);
+      if (eventText === undefined)
+        return [];
+      const text = eventSampleText(engineVersion, new Date(received.at).toISOString(), eventText);
+      return [{ received, text, bytes: utf8ByteLength(text) }];
+    });
+    const kept = keptSamples(texts, (t) => t.bytes);
+    if (kept.length === 0) {
+      kinds.delete(kind);
+      continue;
+    }
+    kinds.set(kind, kept.map((t) => t.received));
+    out.push([kind, kept.map((t) => t.text)]);
+  }
+  return eventSamplesFileText(out);
+}
+function jsonOf(event) {
+  try {
+    const text = JSON.stringify(event);
+    return typeof text === "string" ? text : undefined;
+  } catch {
+    return;
+  }
+}
+async function writeSamples($, state, sid) {
+  const s = state.eventSamples;
+  try {
+    const [id, tmpdir] = await Promise.all([sid ?? $.session.id(), $.env.get("TMPDIR")]);
+    if (tmpdir === undefined || tmpdir === "") {
+      $.ui.log("ccmsg: event samples not written: no TMPDIR", { to: "debug" });
+      return;
+    }
+    s.engineVersion ??= await engineVersion($);
+    const file = `${tmpdir.replace(/\/+$/, "")}/${eventSamplesTempName(id)}`;
+    const text = samplesText(state, s.engineVersion);
+    s.writingTo = file;
+    const ran = await $.process.run(writeArgv(file), { stdin: text });
+    if (ran.exitCode !== 0) {
+      $.ui.log(`ccmsg: event samples not written to ${file}: exit ${String(ran.exitCode)}: ${ran.stderr}`, { to: "debug" });
+      return;
+    }
+    const asked = await daemonOp($, { op: "event_samples", path: file }, { sid: id });
+    if (asked.kind !== "answered") {
+      $.ui.log(`ccmsg: event_samples not delivered (${asked.kind})`, { to: "debug" });
+    } else if (!parseWith(TakenTextSchema3, asked.text).ok) {
+      $.ui.log(`ccmsg: event_samples refused: ${asked.text}`, { to: "debug" });
+    }
+  } catch (error) {
+    try {
+      $.ui.log(`ccmsg: event samples not written: ${errorText(error)}`, { to: "debug" });
+    } catch {}
+  } finally {
+    s.writingTo = undefined;
+  }
+}
+async function engineVersion($) {
+  try {
+    return (await $.session.version()).version;
+  } catch {
+    return;
+  }
+}
+
 function newState() {
   return {
     ...newLifecycleState(),
@@ -4309,7 +4561,8 @@ function newState() {
     ...newFactsState(),
     ...newTurnAbortState(),
     ...newTranscriptPushState(),
-    ...newForkState()
+    ...newForkState(),
+    ...newEventSamplesState()
   };
 }
 function register(on) {
@@ -4317,6 +4570,7 @@ function register(on) {
   registerBus(on, state);
   registerForkReports(on, state);
   registerToolCalls(on, state);
+  registerEventSamples(on, state);
   return state;
 }
 export {

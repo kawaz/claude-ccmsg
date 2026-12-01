@@ -167,8 +167,14 @@ export type ObservedEvent =
   | "turn.complete"
   | "session.append";
 
-/** The events this module hooks. */
-export type HookedEvent = ObservedEvent | "turn.step" | "tool.call" | "tool.run" | "agent.report";
+/** The events this module hooks; `*` is every event (event-samples.ts). */
+export type HookedEvent =
+  | ObservedEvent
+  | "turn.step"
+  | "tool.call"
+  | "tool.run"
+  | "agent.report"
+  | "*";
 
 /** A hook: generic in the event's input and in its result, so all it can do
  * with either is read the input through a schema and pass both on as
@@ -207,12 +213,27 @@ export type StepHook = <E, Y, R>(
   e: E,
   next: (e: E) => AsyncGenerator<Y, R>,
 ) => AsyncGenerator<Y, R>;
+/** `next` in a `*` hook: the rest of the chain of whichever event it is,
+ * named by `event`. For a streaming event (`turn.step`) it answers the
+ * stream beneath, which the hook returns as it is. */
+export interface StarNext {
+  (e: unknown): unknown;
+  /** The event being dispatched (`session.append`, `process.run`, ...). */
+  readonly event: string;
+}
+/** The `*` hook: it runs on every event the engine dispatches, the calls on
+ * `$` included (2.1.333 adds session.state and session.load to them). At
+ * `engine.create` `$` is still empty, so a hook that reads `$` names the
+ * event first. All it can do with `e` and with what `next(e)` answers is
+ * look at them and pass them on. */
+export type StarHook = ($: Engine, e: unknown, next: StarNext) => unknown;
 /** The hook each event takes. */
 export interface HookOf extends Record<ObservedEvent, Hook> {
   "turn.step": StepHook;
   "tool.call": ToolHook;
   "tool.run": ToolHook;
   "agent.report": ReportHook;
+  "*": StarHook;
 }
 /** The tools this module registers, as the model calls them: the plugin's
  * name is their prefix (plugin.json). */

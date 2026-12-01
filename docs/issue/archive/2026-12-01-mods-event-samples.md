@@ -1,9 +1,10 @@
 ---
 title: mods の全 event の見本を、セッションごとに種類ごとの最新数件で集めて残す
-status: open
+status: resolved
 category: request
 created: 2026-12-01
 origin: "kawaz の発案 (2026-12-01、webui のコメント)"
+close_reason: implemented
 ---
 
 # mods の全 event の見本を、セッションごとに種類ごとの最新数件で集めて残す
@@ -27,3 +28,7 @@ mods で新しい機能を作る時に「どんな event の種類があり、�
 - 中身は会話の本文や環境変数を含む。置き場 (`$TMPDIR`、daemon の state) はどちらも私用の場所なので問題ないが、資料として public のリポへ写す時は伏せる
 - request の hook (`turn.step` 等) のような大きい event の種類は、セッションごとに最新 2 件分のメモリ (数 MB〜十数 MB) を持ち続ける
 - `*` の hook は、2.1.333 から session.state / session.load も聞く (turn ごとに 2 回以上。lab-claude の共有、issue `2026-12-01-claude-code-2-1-333`)。新しく増えた event を名前で `on()` しなければ、古い版で module が読み込まれなくなることは無い
+
+## 結末
+
+決めた形のとおりに作り、[DR-0070](../../decisions/DR-0070-mods-event-samples.md) に書いた (kawaz 2026-12-01)。hooks module の `*` の hook が種類ごとの見本を覚え、1 時間ごとと session.end に `$TMPDIR/ccmsg-event-samples-<sid>.json` へ書いて op `event_samples` で daemon に知らせ、daemon が `<stateDir>/sessions/<sid>.event-samples.json` に集め直す。消すのは `sessions/` の他のファイルと同じ `pruneOldSessionFiles`。プロセスが終わる時の session.end の知らせが daemon に断られることは issue `2026-12-01-event-samples-exit-not-taken` に分けた。
