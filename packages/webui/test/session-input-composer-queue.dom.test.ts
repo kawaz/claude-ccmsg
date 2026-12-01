@@ -315,14 +315,14 @@ describe("the FAB's split button (btw, 後で, 送る)", () => {
   test("with nothing to send, the chosen side cannot run, and the choice can still move", async () => {
     const { root, calls } = await mountWith();
     await openBox(root);
-    expect(side(root, "now").disabled).toBe(true);
+    expect(side(root, "now").getAttribute("aria-disabled") === "true").toBe(true);
     await act(() => side(root, "now").click());
     expect(calls).toEqual([]);
-    expect(side(root, "later").disabled).toBe(false);
+    expect(side(root, "later").getAttribute("aria-disabled") === "true").toBe(false);
     await act(() => side(root, "later").click());
     expect(chosen(root)).toBe("later");
-    expect(side(root, "later").disabled).toBe(true);
-    expect(side(root, "now").disabled).toBe(false);
+    expect(side(root, "later").getAttribute("aria-disabled") === "true").toBe(true);
+    expect(side(root, "now").getAttribute("aria-disabled") === "true").toBe(false);
     await act(() => side(root, "later").click());
     expect(calls).toEqual([]);
     await act(() => side(root, "now").click());

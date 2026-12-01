@@ -561,7 +561,7 @@ describe("commenting on a bubble", () => {
       "input",
     );
     expect(document.activeElement).toBe(input);
-    expect(sideOf(float, "送る").disabled).toBe(true);
+    expect(sideOf(float, "送る").getAttribute("aria-disabled")).toBe("true");
     await act(() => sideOf(float, "送る").click());
     expect(adds).toEqual([]);
     const down = new PointerEvent("pointerdown", { bubbles: true, cancelable: true });
@@ -569,7 +569,7 @@ describe("commenting on a bubble", () => {
     await act(() => sideOf(float, "後で").click());
     expect(down.defaultPrevented).toBe(true);
     expect(chosenOf(float)).toBe("後で");
-    expect(sideOf(float, "後で").disabled).toBe(true);
+    expect(sideOf(float, "後で").getAttribute("aria-disabled")).toBe("true");
     expect(document.activeElement).toBe(input);
     await act(() => {
       input.value = "あいう";
@@ -1432,7 +1432,7 @@ describe("what the form says when the comment is not sent (DR-0062 §11)", () =>
       HTMLButtonElement,
       "送る",
     );
-    expect(submit.disabled).toBe(true);
+    expect(submit.getAttribute("aria-disabled")).toBe("true");
     expect(adds).toHaveLength(1);
   });
 

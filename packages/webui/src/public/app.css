@@ -9355,7 +9355,7 @@ a.tl-attachment-file-path {
   color: var(--accent-fg);
 }
 
-.send-split-side:disabled {
+.send-split-side[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }

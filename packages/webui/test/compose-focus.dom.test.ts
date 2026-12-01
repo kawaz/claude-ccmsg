@@ -63,10 +63,12 @@ function Box({
   seen,
   onFiles,
   offered = true,
+  runnable = true,
 }: {
   seen: Seen;
   onFiles?: (files: readonly File[]) => void;
   offered?: boolean;
+  runnable?: boolean;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const box = useAttachmentBox(() => ({ text: "ab[FILE1]cdef", attachments: [FILE1] }));
@@ -108,7 +110,7 @@ function Box({
     h(SendSplitButton, {
       chosen: mode,
       offered,
-      runnable: true,
+      runnable,
       busy: false,
       onChoose: (next: SendMode) => {
         seen.modes.push(next);
@@ -122,13 +124,17 @@ function Box({
 }
 
 async function mount(
-  offered = true,
+  offered: boolean | { runnable: boolean } = true,
 ): Promise<{ root: HTMLElement; seen: Seen; textarea: HTMLTextAreaElement }> {
   const root = document.createElement("div");
   document.body.append(root);
   roots.push(root);
   const seen: Seen = { modes: [], runs: [], files: [] };
-  await act(() => render(h(Box, { seen, offered }), root));
+  const props =
+    typeof offered === "boolean"
+      ? { seen, offered }
+      : { seen, offered: true, runnable: offered.runnable };
+  await act(() => render(h(Box, props), root));
   return {
     root,
     seen,
@@ -261,18 +267,42 @@ describe("the split button from the keyboard (roving tabindex)", () => {
     expect(tabIndexes(root)).toEqual([0, -1, -1]);
   });
 
-  test("← / → choose the side beside, going round at the ends, the focus with it, running nothing", async () => {
+  // At either end it stays, not going round to the other end (kawaz
+  // 2026-12-01: going round chooses a side the person did not look for).
+  test("← / → choose the side beside, staying at the ends, the focus with it, running nothing", async () => {
     const { root, seen } = await mount();
     button(root, ".send-split-now").focus();
     expect(await key("ArrowRight")).toBe(true);
-    expect(document.activeElement).toBe(button(root, ".send-split-btw"));
-    expect(tabIndexes(root)).toEqual([0, -1, -1]);
-    expect(await key("ArrowRight")).toBe(true);
-    expect(document.activeElement).toBe(button(root, ".send-split-later"));
-    expect(await key("ArrowLeft")).toBe(true);
-    expect(await key("ArrowLeft")).toBe(true);
     expect(document.activeElement).toBe(button(root, ".send-split-now"));
-    expect(seen.modes).toEqual(["btw", "later", "btw", "now"]);
+    expect(await key("ArrowLeft")).toBe(true);
+    expect(document.activeElement).toBe(button(root, ".send-split-later"));
+    expect(tabIndexes(root)).toEqual([-1, 0, -1]);
+    expect(await key("ArrowLeft")).toBe(true);
+    expect(document.activeElement).toBe(button(root, ".send-split-btw"));
+    expect(await key("ArrowLeft")).toBe(true);
+    expect(document.activeElement).toBe(button(root, ".send-split-btw"));
+    expect(await key("ArrowRight")).toBe(true);
+    expect(await key("ArrowRight")).toBe(true);
+    expect(document.activeElement).toBe(button(root, ".send-split-now"));
+    expect(seen.modes).toEqual(["later", "btw", "later", "now"]);
+    expect(seen.runs).toEqual([]);
+  });
+
+  // With no text to send, the chosen side cannot run but keeps the focus and
+  // the Tab stop (kawaz 2026-12-01: 未入力の時に tab でフォーカスできない、
+  // 左右の連続入力が 1 回分しか移動しない): ← / → go on from it.
+  test("with nothing to send, the chosen side holds the focus and ← / → go on", async () => {
+    const { root, seen } = await mount({ runnable: false });
+    const now = button(root, ".send-split-now");
+    expect(now.disabled).toBe(false);
+    expect(now.getAttribute("aria-disabled")).toBe("true");
+    expect(tabIndexes(root)).toEqual([-1, -1, 0]);
+    now.focus();
+    expect(await key("ArrowLeft")).toBe(true);
+    expect(await key("ArrowLeft")).toBe(true);
+    expect(document.activeElement).toBe(button(root, ".send-split-btw"));
+    expect(seen.modes).toEqual(["later", "btw"]);
+    await press(button(root, ".send-split-btw"));
     expect(seen.runs).toEqual([]);
   });
 

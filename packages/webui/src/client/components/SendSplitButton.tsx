@@ -84,13 +84,17 @@ export function SendSplitButton({
   const sides = offered ? ORDER : (["now"] as const);
   const current: SendMode = offered ? chosen : "now";
   const note = busy ? "送信中..." : runNote;
-  /** ← / → on `from`: choose the side beside it, the focus going with it. */
+  /** ← / → on `from`: choose the side beside it, the focus going with it. At
+   * either end it stays: it does not go round to the other end (kawaz
+   * 2026-12-01: a press that goes round chooses a side the person did not
+   * look for). */
   const onKeyDown = (from: SendMode, event: KeyboardEvent) => {
     if (!offered || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
     if (step === 0) return;
     event.preventDefault();
-    const next = ORDER[(ORDER.indexOf(from) + step + ORDER.length) % ORDER.length] ?? from;
+    const next = ORDER[ORDER.indexOf(from) + step];
+    if (next === undefined) return;
     buttons.current[next]?.focus();
     onChoose(next);
   };
@@ -106,6 +110,7 @@ export function SendSplitButton({
         const text = mode === "now" ? sendText : side.text;
         const isChosen = mode === current;
         const runName = mode === "now" ? text : side.run;
+        const blocked = busy || (isChosen && !runnable);
         return (
           <button
             key={mode}
@@ -120,9 +125,17 @@ export function SendSplitButton({
               isChosen ? (note === undefined ? runName : `${runName} (${note})`) : chooseName(text)
             }
             title={isChosen ? (note ?? runTitle ?? side.title) : side.title}
-            disabled={busy || (isChosen && !runnable)}
+            // Not `disabled`: a disabled button cannot hold the focus, so the
+            // chosen side with no text to send would drop out of Tab and lose
+            // the focus ← / → just gave it. It says it cannot run instead, and
+            // a press does nothing.
+            aria-disabled={blocked ? "true" : undefined}
             onPointerDown={keepFocus}
-            onClick={() => (isChosen ? onRun() : onChoose(mode))}
+            onClick={() => {
+              if (blocked) return;
+              if (isChosen) onRun();
+              else onChoose(mode);
+            }}
             onKeyDown={(event) => onKeyDown(mode, event)}
           >
             {text}

@@ -79,6 +79,26 @@ async function chosenName(box: Locator): Promise<string | null> {
   return box.locator('.send-split > [aria-current="true"]').getAttribute("aria-label");
 }
 
+/** With no text, the chosen side cannot run but Tab still reaches it, and
+ * ← ← in a row go two sides (kawaz 2026-12-01: 未入力の時に tab でフォーカス
+ * できない、連続入力が 1 回分しか移動しない). Leaves the textarea focused,
+ * 送る chosen. */
+async function emptyTabAndArrows(page: Page, box: Locator, textarea: Locator): Promise<void> {
+  await textarea.fill("");
+  await textarea.focus();
+  await page.keyboard.press("Tab");
+  expect(await focusedClass(page)).toBe("send-split-side send-split-now");
+  expect(await box.locator(".send-split-now").getAttribute("aria-disabled")).toBe("true");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  expect(await focusedClass(page)).toBe("send-split-side send-split-btw");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  expect(await focusedClass(page)).toBe("send-split-side send-split-now");
+  await page.keyboard.press("Tab");
+  expect(await textarea.evaluate((el) => el === document.activeElement)).toBe(true);
+}
+
 /** Tab round, then ← / → on the chosen side, in `box` with `textarea`
  * focused and a text in it. Leaves 後で chosen and focused. */
 async function tabAndArrows(page: Page, box: Locator, textarea: Locator): Promise<void> {
@@ -94,14 +114,18 @@ async function tabAndArrows(page: Page, box: Locator, textarea: Locator): Promis
   await page.keyboard.press("Shift+Tab");
   expect(await textarea.evaluate((el) => el === document.activeElement)).toBe(true);
   await page.keyboard.press("Tab");
-  // → from 送る (the right end) goes round to btw; ← back, then to 後で.
+  // → at 送る (the right end) stays (kawaz 2026-12-01: no going round); ← ←
+  // in a row go to btw, each press one side; → back to 後で.
   await page.keyboard.press("ArrowRight");
-  expect(await focusedClass(page)).toBe("send-split-side send-split-btw");
-  expect(await chosenName(box)).toBe("btw で聞く");
-  await page.keyboard.press("ArrowLeft");
   expect(await focusedClass(page)).toBe(NOW);
   expect(await chosenName(box)).toBe("送る");
   await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  expect(await focusedClass(page)).toBe("send-split-side send-split-btw");
+  expect(await chosenName(box)).toBe("btw で聞く");
+  await page.keyboard.press("ArrowLeft");
+  expect(await focusedClass(page)).toBe("send-split-side send-split-btw");
+  await page.keyboard.press("ArrowRight");
   expect(await focusedClass(page)).toBe("send-split-side send-split-later");
   expect(await chosenName(box)).toBe("後で 溜める");
   // Choosing sent nothing: the box is open with its text.
@@ -138,6 +162,7 @@ for (const engine of BROWSERS) {
         const count = page.locator(".session-input-fab-count");
         const queued = (await count.count()) === 0 ? 0 : Number(await count.textContent());
         await fab.click();
+        await emptyTabAndArrows(page, box, textarea);
         await textarea.fill(`FAB の文 ${engine.name()}`);
         await tabAndArrows(page, box, textarea);
         await page.keyboard.press("Space");
@@ -159,6 +184,7 @@ for (const engine of BROWSERS) {
         await page.locator(".tl-bubble-assistant .tl-comment-reply").click();
         const form = page.getByRole("dialog", { name: "コメントを書く" });
         const textarea = form.locator(".tl-comment-input");
+        await emptyTabAndArrows(page, form, textarea);
         await textarea.fill(`コメント ${engine.name()}`);
         await tabAndArrows(page, form, textarea);
         await page.keyboard.press("Enter");

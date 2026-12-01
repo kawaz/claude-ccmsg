@@ -331,7 +331,7 @@ describe("a plain send takes the queued drafts along", () => {
     await press(root);
     expect(calls).toEqual([{ op: "queue_send", ids: ["d-old", "d-new"] }]);
     expect(textarea(root).readOnly).toBe(true);
-    expect(sendButton(root).disabled).toBe(true);
+    expect(sendButton(root).getAttribute("aria-disabled")).toBe("true");
     expect(root.querySelector(".session-input-panel")?.getAttribute("aria-busy")).toBe("true");
     // Said in the chosen side's name and title, and marked for its pulse.
     expect(sendButton(root).getAttribute("aria-label")).toBe("送る (送信中...)");

@@ -698,7 +698,7 @@ describe("SessionInputComposer paste of Finder items", () => {
     // The upload under way holds 送る back, said in its name and title (its
     // text stays 送る).
     const send = instanceOf(root.querySelector(".send-split-now"), HTMLButtonElement, "送る");
-    expect(send.disabled).toBe(true);
+    expect(send.getAttribute("aria-disabled")).toBe("true");
     expect(send.textContent).toBe("送る");
     expect(send.getAttribute("aria-label")).toBe("送る (アップロード中...)");
     expect(send.title).toBe("アップロード中...");
