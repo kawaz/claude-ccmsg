@@ -2,6 +2,12 @@
 
 claude-ccmsg の版ごとの変更点。新しい版が上。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、1 版を数行の箇条書きにする。版の見出しは `## v<版> <a id="v<版>"></a>` の形で、その下の 1 行目に日付を書く。web UI の版の表示はこのアンカー (`#v<版>`) へのリンクになっている。最も下の節より前の版は載せていないので、git の履歴の `Release v<版>` の commit を見る。
 
+## v0.454.0 <a id="v0.454.0"></a>
+
+2026-12-01
+
+- mods の全 event の見本を集めるようにした (DR-0070)。hooks module が全 event を受け、種類ごとに最新数件 (最大 10 件、合計 2MB、最新 2 件は大きさに関係なく残す) を覚え、最大 1 時間に 1 回とセッションの終わりに `$TMPDIR/ccmsg-event-samples-<sid>.json` に書き出す。daemon はそれを `<stateDir>/sessions/<sid>.event-samples.json` に集め直して残す。プロセスが終わる時 (/exit、`claude -p` の終わり) の知らせはまだ daemon に断られる (issue に残した)
+
 ## v0.453.0 <a id="v0.453.0"></a>
 
 2026-12-01
