@@ -52,6 +52,7 @@ import {
 } from "../filepath-ref.ts";
 import { fileHref } from "../locator.ts";
 import { BEFORE_NAVIGATION_EVENT } from "../navigation.ts";
+import { CopyButton } from "./CopyButton.tsx";
 import { ErrorView } from "./ErrorView.tsx";
 import {
   readViewerScroll,
@@ -1576,6 +1577,10 @@ export function FileViewer({
           />
         ) : null}
         {svgTabs}
+        {/* ファイルの本文全体をコピーする (kawaz 2026-12-01「Files でコードのコピー
+         * ボタンが欲しい」)。truncated の時は手元に先頭しか無く、全体のつもりで先頭だけを
+         * 写すことになるので出さない (「編集」と同じ条件)。 */}
+        {!res.truncated ? <CopyButton value={res.content} label="ファイルの本文" /> : null}
         {/* 「編集」: 現在のテキスト内容を編集領域 (CodeEditor) で開いて fs_edit で上書きする。
          * truncated (先頭 512KB のみ取得済) の時はテールが手元にないので隠す
          * — うっかり保存でファイルが縮む事故を防ぐ。コードを見ている時も

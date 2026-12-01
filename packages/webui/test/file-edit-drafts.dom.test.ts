@@ -16,7 +16,7 @@ import { useStoreState } from "../src/client/useStore.ts";
 import { resetFileEditDrafts } from "../src/client/file-edit-drafts.ts";
 import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
 import type { Store } from "../src/client/useStore.ts";
-import { defined, instanceOf, MemStorage, stubGlobal } from "./helpers.ts";
+import { defined, instanceOf, MemStorage, stubGlobal, stubProperty } from "./helpers.ts";
 import { withDom } from "./dom.ts";
 import { FakeTranscriptWs, Mounted, SID, timelineStore } from "./timeline-harness.ts";
 
@@ -158,6 +158,31 @@ function editorTab(root: HTMLElement, label: "コード" | "プレビュー"): H
   );
   return instanceOf(found, HTMLButtonElement, `the ${label} tab`);
 }
+
+// The file's whole text is copied from its header (kawaz 2026-12-01「Files で
+// コードのコピーボタンが欲しい」).
+describe("the file's copy button", () => {
+  test("copies the whole text the file was read with", async () => {
+    const copied: string[] = [];
+    restores.push(
+      stubProperty(navigator, "clipboard", {
+        value: {
+          writeText: (text: string) => {
+            copied.push(text);
+            return Promise.resolve();
+          },
+        },
+        configurable: true,
+      }),
+    );
+    const tab = await open(SID, "B.md");
+    await act(async () => {
+      button(tab.root, 'button[aria-label="ファイルの本文 をコピー"]', "the copy button").click();
+      await Promise.resolve();
+    });
+    expect(copied).toEqual([defined(FILES["B.md"], "B.md")]);
+  });
+});
 
 describe("an unsaved 編集", () => {
   test("is there again, still being edited, after another file", async () => {
