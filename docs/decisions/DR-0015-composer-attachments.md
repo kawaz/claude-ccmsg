@@ -42,7 +42,7 @@ kawaz が新機能を発案 (verbatim §7):
 
 ### 2.4 本文への markdown 記法埋め込み [kawaz]
 
-- upload 成功時、webui Composer は本文の **カーソル位置 or 末尾** に `[FILE<N>]` プレースホルダを挿入 (N は Composer 内の連番、1 始まり)
+- upload 成功時、webui Composer は本文の **カーソル位置 or 末尾** に `[FILE<N>]` プレースホルダを挿入 (N は Composer 内の連番、1 始まり)。カーソルが行頭なら `[FILE<N>]` と改行を 1 行として入れ、カーソルは次の行頭に来る (まとめて 2 つ入れると `[FILE1]\n[FILE2]\n`)。行の途中なら改行を足さない (`aiu[FILE1]`) (kawaz 2026-12-03)
 - 送信時、Composer が本文の `[FILE<N>]` を `[FILE<N>:<filename>](<path>)` に **置換してから post** する [kawaz]。置換は webui client 側の責務 (daemon は関与しない)
 - 保存 msg (jsonl) には最終形の Markdown リンクが記録される
 - 例:

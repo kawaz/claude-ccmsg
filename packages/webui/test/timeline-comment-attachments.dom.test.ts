@@ -304,7 +304,8 @@ describe("attaching to a comment in its form", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(input.value).toBe("[FILE1][FILE2]");
+    // 空の欄 (行頭) に入れるので 1 つ 1 行 (kawaz 2026-12-03)
+    expect(input.value).toBe("[FILE1]\n[FILE2]\n");
     expect(chipLabels(float)).toEqual(["FILE1: a.png", "FILE2: b.txt"]);
   });
 
@@ -402,12 +403,13 @@ describe("an unsent comment's attachments", () => {
     expect(chipLabels(card)).toEqual([]);
     input.setSelectionRange(0, 0);
     await paste(input, [new File([new Uint8Array([1])], "b.png", { type: "image/png" })]);
-    expect(input.value).toBe("[FILE1] を見て");
+    // 行頭に入れるので [FILE1] と改行を 1 行として入れる (kawaz 2026-12-03)
+    expect(input.value).toBe("[FILE1]\n を見て");
     await submit(card);
     expect(updates).toEqual([
       {
         cid: "c0001",
-        body: "[FILE1] を見て",
+        body: "[FILE1]\n を見て",
         attachments: [{ n: 1, name: "b.png", path: UPLOADED }],
       },
     ]);

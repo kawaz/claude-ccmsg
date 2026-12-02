@@ -60,13 +60,18 @@ export function maxPlaceholderNumber(text: string): number {
   return max;
 }
 
-/** Insert `[FILE<N>]` into `text` at the caret. If `caret` is out of range
- * (negative or past the end), the placeholder is appended to the end —
- * matches Composer.tsx's fallback when the textarea ref is unavailable. */
+/** Insert `[FILE<N>]` into `text` at the caret. At the start of a line it
+ * goes in as a line of its own, `[FILE<N>]` and a newline, so the caret after
+ * it is at the start of the next line and files put in together stack one a
+ * line (kawaz 2026-12-03: `[FILE1]\n[FILE2]\n|`); inside a line it goes in
+ * as it is (`aiu[FILE1]|`). If `caret` is out of range (negative or past the
+ * end), it goes at the end — matches Composer.tsx's fallback when the
+ * textarea ref is unavailable. */
 export function insertPlaceholder(text: string, caret: number, n: number): string {
-  const placeholder = `[FILE${n}]`;
-  if (caret < 0 || caret > text.length) return text + placeholder;
-  return text.slice(0, caret) + placeholder + text.slice(caret);
+  const at = caret < 0 || caret > text.length ? text.length : caret;
+  const lineStart = at === 0 || text[at - 1] === "\n";
+  const placeholder = lineStart ? `[FILE${n}]\n` : `[FILE${n}]`;
+  return text.slice(0, at) + placeholder + text.slice(at);
 }
 
 /** Remove EVERY occurrence of `[FILE<N>]` from `text`. Global regex on

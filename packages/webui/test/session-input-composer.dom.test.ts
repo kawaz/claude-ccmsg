@@ -744,7 +744,8 @@ describe("SessionInputComposer paste of Finder items", () => {
       LINK_HTML,
     );
     expect(event.defaultPrevented).toBe(true);
-    expect(textarea(root).value).toBe("[FILE1]");
+    // 空の欄 (行頭) に入れるので [FILE1] と改行 (kawaz 2026-12-03)
+    expect(textarea(root).value).toBe("[FILE1]\n");
     expect(uploads).toEqual(["shot.png"]);
   });
 

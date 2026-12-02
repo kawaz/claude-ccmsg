@@ -37,9 +37,22 @@ describe("nextAttachmentNumber", () => {
 });
 
 describe("insertPlaceholder", () => {
-  // 空 textarea で caret=0: 先頭に置かれる。空メッセージから添付だけ送る経路。
-  test("empty text, caret=0: inserted at the very start", () => {
-    expect(insertPlaceholder("", 0, 1)).toBe("[FILE1]");
+  // 行頭 (空 textarea の caret=0 を含む) では `[FILE<N>]` と改行を 1 行として
+  // 入れる (kawaz 2026-12-03)。caret は次の行頭に来るので、続けて入れた添付も
+  // 1 行ずつ積まれる: `[FILE1]\n[FILE2]\n|`。
+  test("at the start of a line: the placeholder goes in as a line of its own", () => {
+    expect(insertPlaceholder("", 0, 1)).toBe("[FILE1]\n");
+    expect(insertPlaceholder("ab\ncd", 3, 1)).toBe("ab\n[FILE1]\ncd");
+    const first = insertPlaceholder("", 0, 1);
+    expect(insertPlaceholder(first, first.length, 2)).toBe("[FILE1]\n[FILE2]\n");
+  });
+
+  // 行の途中では改行を足さない (kawaz 2026-12-03: `aiu|` → `aiu[FILE1]|`)。
+  // 続けて入れると同じ行に並ぶ。
+  test("inside a line: the placeholder goes in with no newline", () => {
+    const first = insertPlaceholder("aiu", 3, 1);
+    expect(first).toBe("aiu[FILE1]");
+    expect(insertPlaceholder(first, first.length, 2)).toBe("aiu[FILE1][FILE2]");
   });
 
   // caret 位置での挿入。前後の text は保持される。
@@ -57,6 +70,8 @@ describe("insertPlaceholder", () => {
   test("caret out of range falls back to append", () => {
     expect(insertPlaceholder("hi", -1, 1)).toBe("hi[FILE1]");
     expect(insertPlaceholder("hi", 999, 1)).toBe("hi[FILE1]");
+    // 末尾が行頭なら、末尾に足す時も 1 行として入れる
+    expect(insertPlaceholder("hi\n", 999, 1)).toBe("hi\n[FILE1]\n");
   });
 });
 
