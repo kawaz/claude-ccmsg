@@ -356,12 +356,13 @@ for (const engine of BROWSERS) {
         if (unsentBox === null || replyBox === null || sentBox === null) return;
         expect(replyBox.y).toBeGreaterThanOrEqual(sentBox.y + sentBox.height);
         expect(unsentBox.y).toBeGreaterThanOrEqual(replyBox.y + replyBox.height);
-        // The unsent one is marked by its green a shade off what is sent.
+        // The unsent one wears the same green as what is sent (DR-0062 §13:
+        // unsent is no less important, so it is not faded).
         const green = (at: typeof unsent) =>
           at
             .locator(":scope > .tl-bubble-body")
             .evaluate((el) => getComputedStyle(el).backgroundColor);
-        expect(await green(unsent)).not.toBe(await green(sentComment));
+        expect(await green(unsent)).toBe(await green(sentComment));
         // A comment that is not a btw keeps its own dashed frame.
         expect(
           await sentComment
