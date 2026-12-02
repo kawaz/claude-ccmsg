@@ -30,8 +30,8 @@ import type { SessionStatusStore } from "./session-status.ts";
 
 /** Entry types fs_find reports. Directories are matchable targets in their own
  * right (searching "components" should surface the directory too), and
- * symlinks are reported as-is — the same as fs_list, whose FsEntry contract
- * deliberately doesn't resolve what a link points at. */
+ * symlinks are reported as the link itself, without what it points at (fs_list
+ * adds that as `FsEntry.target`; a hit does not carry it). */
 function findableType(dirent: fs.Dirent): FsFindHit["type"] | null {
   if (dirent.isDirectory()) return "dir";
   if (dirent.isSymbolicLink()) return "symlink";

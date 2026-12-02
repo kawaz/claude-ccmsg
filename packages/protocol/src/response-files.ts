@@ -50,12 +50,18 @@ export const FsFindResponseSchema = v.object({
 });
 export type FsFindResponse = Output<typeof FsFindResponseSchema>;
 
-/** One directory entry from fs_list. `type:"symlink"` is reported as-is for
- * links whose target stays inside the root (out-of-root links are listed but
- * refuse to resolve); sockets/FIFOs/devices collapse to "other". */
+/** One directory entry from fs_list and fs_list_workspace. `type` is the entry
+ * itself (lstat): a symlink is always `"symlink"`, never promoted to what it
+ * points at; sockets/FIFOs/devices collapse to "other". */
 export const FsEntrySchema = v.object({
   name: v.string(),
   type: v.picklist(["file", "dir", "symlink", "other"]),
+  /** Symlinks only: what the link resolves to, present only when it resolves
+   * inside the same surface the listing was authorized against (the
+   * containment root for fs_list, the workspace folders for
+   * fs_list_workspace). Absent for a link that escapes it or does not resolve
+   * (dangling, loop) — those are listed but cannot be opened. */
+  target: v.optional(v.picklist(["file", "dir", "other"])),
   /** bytes, files only */
   size: v.optional(v.number()),
   /** ISO 8601 mtime, best-effort */

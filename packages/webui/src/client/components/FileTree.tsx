@@ -204,11 +204,17 @@ function loadDir(
   );
 }
 
+/** The entry opens as a directory: a real one, or a symlink the daemon
+ * resolved to one (`FsEntry.target`). */
+function isDirEntry(entry: FsEntry): boolean {
+  return entry.type === "dir" || (entry.type === "symlink" && entry.target === "dir");
+}
+
 // Directories first, then everything else, alphabetical within each group —
 // the ordering every conventional file-manager / editor tree uses.
 function sortEntries(entries: readonly FsEntry[]): FsEntry[] {
   return [...entries].sort((a, b) => {
-    const rank = (e: FsEntry) => (e.type === "dir" ? 0 : 1);
+    const rank = (e: FsEntry) => (isDirEntry(e) ? 0 : 1);
     const r = rank(a) - rank(b);
     return r !== 0 ? r : a.name.localeCompare(b.name);
   });
@@ -226,12 +232,17 @@ function DirNode({
   fav,
   create,
   del,
+  symlink = false,
 }: {
   sid: string;
   path: string;
   name: string;
   depth: number;
   tree: SessionTreeState;
+  /** The row is a symlink to a directory: it folds like any directory (its
+   * key is the link's own path, which fs_list follows) but is drawn with the
+   * symlink glyph. */
+  symlink?: boolean;
   /** The selection as this row's section sees it: null unless the file was
    * picked in this section (see `selectionIn` in FileTree). */
   selectedPath: string | null;
@@ -268,7 +279,7 @@ function DirNode({
   return (
     <li>
       <div class="tree-row-line">
-        <FolderRow name={name} depth={depth} open={expanded} onToggle={toggle} />
+        <FolderRow name={name} depth={depth} open={expanded} onToggle={toggle} symlink={symlink} />
         {create ? (
           <button
             type="button"
@@ -327,30 +338,38 @@ function DirNode({
 /** The row a folder is drawn as: caret, folder icon and name, indented by
  * `depth`. Shared by DirNode and the group headings of お気に入り /
  * 触ったファイル, so a heading lines up with the ワークスペース row for the same
- * folder and the rows under it with that folder's children. */
+ * folder and the rows under it with that folder's children. A symlink to a
+ * directory keeps the caret but takes the symlink glyph and `.tree-symlink`,
+ * the same marks a symlinked file row carries. */
 function FolderRow({
   name,
   depth,
   open,
   onToggle,
   heading = false,
+  symlink = false,
 }: {
   name: string;
   depth: number;
   open: boolean;
   onToggle: () => void;
   heading?: boolean;
+  symlink?: boolean;
 }) {
   return (
     <button
       type="button"
-      class={heading ? "tree-row tree-dir tree-group-heading" : "tree-row tree-dir"}
+      class={
+        "tree-row tree-dir" +
+        (heading ? " tree-group-heading" : "") +
+        (symlink ? " tree-symlink" : "")
+      }
       style={{ paddingLeft: `${depth}rem` }}
       aria-expanded={open}
       onClick={onToggle}
     >
       <span class="tree-caret">{open ? "▾" : "▸"}</span>
-      <FileTypeIcon kind={open ? "dir-open" : "dir-closed"} />
+      <FileTypeIcon kind={symlink ? "symlink" : open ? "dir-open" : "dir-closed"} />
       {name}
     </button>
   );
@@ -432,12 +451,10 @@ function FileNode({
   fav: FavContext | null;
   del: DeleteContext | null;
 }) {
-  // Judgment call (DR-0008): fs_list reports type "symlink" for the link
-  // itself and never resolves whether the target is a file or a directory
-  // (see FsEntry doc comment in @ccmsg/protocol). Rather than guess with a
-  // second op, every symlink is treated as file-navigable here; if it
-  // actually points at a directory, fs_read's error response surfaces in
-  // FileViewer same as any other read failure.
+  // `symlink` rows reach here only when fs_list resolved the link to a file
+  // (`FsEntry.target`); a link to a directory is a DirNode and one the
+  // daemon would not open is drawn as a muted row that is not a link (see
+  // Nodes).
   return (
     <li>
       <div class="tree-row-line">
@@ -510,7 +527,7 @@ function Nodes({
     <>
       {ordered.map((entry) => {
         const path = joinPath(parentPath, entry.name);
-        if (entry.type === "dir") {
+        if (isDirEntry(entry)) {
           return (
             <DirNode
               key={path}
@@ -525,6 +542,7 @@ function Nodes({
               fav={fav}
               create={create}
               del={del}
+              symlink={entry.type === "symlink"}
             />
           );
         }
@@ -532,6 +550,21 @@ function Nodes({
           return (
             <li key={path}>
               <span class="tree-row tree-other" style={{ paddingLeft: `${depth}rem` }}>
+                {entry.name}
+              </span>
+            </li>
+          );
+        }
+        if (entry.type === "symlink" && entry.target !== "file") {
+          // A link the daemon would not open — it leaves the surface the
+          // listing came from, dangles, or names a socket/FIFO/device. Drawn
+          // like an "other" entry (muted, not a link) with the symlink glyph,
+          // so it reads as present but not openable.
+          return (
+            <li key={path}>
+              <span class="tree-row tree-other tree-symlink" style={{ paddingLeft: `${depth}rem` }}>
+                <span class="tree-caret" aria-hidden="true" />
+                <FileTypeIcon kind="symlink" />
                 {entry.name}
               </span>
             </li>
@@ -562,29 +595,29 @@ function Nodes({
  * plain path strings (see utils.ts's favoritesStorageKey doc comment), not
  * `{path, type}` pairs, so the type has to be re-derived from whatever the
  * tree already knows:
- * 1. If `path` itself has cached dir-listing state (tree.dirs/dirErrors/
- *    expanded all key on directory paths), it's definitely a directory.
- * 2. Else, look it up by name in its parent's cached listing — the common
- *    case, since favoriting a row happens while that row's parent is
- *    expanded (i.e. cached) at that moment.
+ * 1. Look it up by name in its parent's cached listing — the common case,
+ *    since favoriting a row happens while that row's parent is expanded
+ *    (i.e. cached) at that moment. The entry says both what it opens as (a
+ *    symlink to a directory is a directory, the same rule Nodes draws by) and
+ *    whether it is a symlink.
+ * 2. Else, if `path` itself has cached dir-listing state (tree.dirs/
+ *    dirErrors/expanded all key on directory paths), it's a directory.
  * 3. Otherwise unknown (including every `/`-prefixed external favorite, which
- *    deliberately has no fs_list directory entry) — default to "file". This mirrors
- *    FileNode's existing symlink-ambiguity fallback above: a wrongly-guessed
- *    file just shows FileViewer's normal fs_read-error state instead of
- *    opening, no crash either way. */
+ *    deliberately has no fs_list directory entry) — default to "file". A
+ *    wrongly-guessed file just shows FileViewer's normal fs_read-error state
+ *    instead of opening, no crash either way. */
 function favoriteEntryKind(
   path: string,
   tree: SessionTreeState,
 ): { kind: "dir" | "file"; symlink: boolean } {
-  if (tree.dirs.has(path) || tree.dirErrors.has(path) || tree.expanded.has(path)) {
-    return { kind: "dir", symlink: false };
-  }
   const slash = path.lastIndexOf("/");
   const parentPath = slash < 0 ? "" : path.slice(0, slash);
   const baseName = slash < 0 ? path : path.slice(slash + 1);
   const entry = tree.dirs.get(parentPath)?.find((e) => e.name === baseName);
-  if (entry)
-    return { kind: entry.type === "dir" ? "dir" : "file", symlink: entry.type === "symlink" };
+  if (entry) return { kind: isDirEntry(entry) ? "dir" : "file", symlink: entry.type === "symlink" };
+  if (tree.dirs.has(path) || tree.dirErrors.has(path) || tree.expanded.has(path)) {
+    return { kind: "dir", symlink: false };
+  }
   return { kind: "file", symlink: false };
 }
 
@@ -646,6 +679,7 @@ function PathGroup({
             fav={fav}
             create={create}
             del={rowDel}
+            symlink={symlink}
           />
         ) : (
           <FileNode

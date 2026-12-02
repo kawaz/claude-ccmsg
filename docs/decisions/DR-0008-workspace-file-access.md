@@ -37,7 +37,8 @@ webui workspace UI の Phase 1 スコープ確定にあたり、kawaz が優先�
 
 ### 3. realpath containment 検証で symlink 脱出を遮断 [提案]
 
-- `fs_list`/`fs_read` が受け取った相対 `path` はセッション cwd を root として解決した後、**realpath を取ってから root prefix 一致を検証**する。symlink が root 外を指す場合、その entry 自体は `fs_list` の一覧には出す (`FsEntry.type: "symlink"` として存在は見せる) が、`fs_read` 等でその実体を辿ろうとする操作は `path_forbidden` で拒否する
+- `fs_list`/`fs_read` が受け取った相対 `path` はセッション cwd を root として解決した後、**realpath を取ってから root prefix 一致を検証**する。root の中を指す symlink は辿れる (その下の `fs_list`/`fs_read` が通る)。root 外を指す symlink を辿ろうとする操作は `path_forbidden` で拒否する
+- `fs_list` の一覧で symlink は `FsEntry.type: "symlink"` のまま返し、指す先が同じ検証を通る (root の中に解決できる) 時だけ `FsEntry.target` に指す先の種別 (`dir` / `file` / `other`) を付ける。root 外を指すもの・壊れたものには付けない。`fs_list_workspace` も同じで、検証の範囲が workspace folders になる。webui は `target: "dir"` を symlink の印を付けたディレクトリとして展開し、`target: "file"` をファイルとして開き、それ以外 (`target` が無い・`other`) は開けない行として出す
 - 文字列ベースの `..` チェックだけでは不十分 (symlink 経由で root 外の実体に到達できてしまう) なため、実際の OS レベル解決結果 (realpath) を根拠にする
 
 ### 4. hello を fs_list / fs_read の必須前提にする (IDENTITY_OPS へ追加) [提案]

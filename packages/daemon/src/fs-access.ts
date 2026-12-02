@@ -313,19 +313,64 @@ export async function resolveContained(
 // --- fs_list ---------------------------------------------------------------
 
 function compareEntries(a: FsEntry, b: FsEntry): number {
-  // dirs first (DR-0008: fs_list ordering), then name ascending in codepoint
-  // order — the one order the webui's Files sections share.
+  // dirs first (DR-0008: fs_list ordering), a symlink to a directory among
+  // them, then name ascending in codepoint order — the one order the webui's
+  // Files sections share.
   return compareTreeOrder(
-    { name: a.name, isDir: a.type === "dir" },
-    { name: b.name, isDir: b.type === "dir" },
+    { name: a.name, isDir: a.type === "dir" || a.target === "dir" },
+    { name: b.name, isDir: b.type === "dir" || b.target === "dir" },
   );
 }
 
+/** `candidate` (a realpath) is the realpath'd `root` itself or lies below it. */
+function isInsideRoot(root: string, candidate: string): boolean {
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+  return candidate === root || candidate.startsWith(prefix);
+}
+
+/** `candidate` (a realpath) is one of `folders` or lies below one — the
+ * directory-prefix grant of the workspace surface (DR-0026). */
+function insideAnyFolder(folders: readonly string[], candidate: string): boolean {
+  return folders.some((folder) => isInsideRoot(folder, candidate));
+}
+
+/** What a listed symlink resolves to, when it resolves inside the surface the
+ * listing was authorized against (`contains`: the same realpath test the list
+ * and read ops apply to a path through the link). `undefined` for a link that
+ * escapes it or does not resolve (dangling, loop): opening it would be
+ * refused, so the listing says nothing about what lies behind it. */
+async function symlinkTarget(
+  full: string,
+  contains: (realPath: string) => boolean,
+): Promise<FsEntry["target"]> {
+  let real: string;
+  try {
+    real = await fs.promises.realpath(full);
+  } catch {
+    return undefined;
+  }
+  if (!contains(real)) return undefined;
+  let stat: fs.Stats;
+  try {
+    stat = await fs.promises.stat(real);
+  } catch {
+    return undefined;
+  }
+  if (stat.isDirectory()) return "dir";
+  if (stat.isFile()) return "file";
+  return "other";
+}
+
 /** The shared body of both list ops: one `lstat` per name, in stable sort
- * order. Each stat is an await, so listing a directory with thousands of
- * entries re-enters the event loop between entries rather than holding it for
- * the whole directory (DR-0029). */
-async function statEntries(dir: string, names: string[]): Promise<FsEntry[]> {
+ * order, plus a resolve of each symlink checked against `contains`
+ * (symlinkTarget). Each stat is an await, so listing a directory with
+ * thousands of entries re-enters the event loop between entries rather than
+ * holding it for the whole directory (DR-0029). */
+async function statEntries(
+  dir: string,
+  names: string[],
+  contains: (realPath: string) => boolean,
+): Promise<FsEntry[]> {
   const entries: FsEntry[] = [];
   for (const name of names) {
     const full = path.join(dir, name);
@@ -339,11 +384,13 @@ async function statEntries(dir: string, names: string[]): Promise<FsEntry[]> {
       continue;
     }
     const type = lstatType(stat);
+    const target = type === "symlink" ? await symlinkTarget(full, contains) : undefined;
     entries.push({
       name,
       type,
       mtime: stat.mtime.toISOString(),
       ...(type === "file" ? { size: stat.size } : {}),
+      ...(target !== undefined ? { target } : {}),
     });
   }
   entries.sort(compareEntries);
@@ -383,6 +430,7 @@ export async function fsList(
   const entries = await statEntries(
     resolved.realPath,
     await fs.promises.readdir(resolved.realPath),
+    (realPath) => isInsideRoot(root, realPath),
   );
 
   const relPath = path.relative(root, resolved.realPath);
@@ -550,14 +598,7 @@ async function resolveWorkspaceContained(
     return { ok: false, code: ErrorCode.path_forbidden, msg: `path not allowed: ${reqPath}` };
   }
 
-  const insideAny = (candidate: string): boolean => {
-    for (const folder of allowlist) {
-      if (candidate === folder) return true;
-      const prefix = folder.endsWith(path.sep) ? folder : folder + path.sep;
-      if (candidate.startsWith(prefix)) return true;
-    }
-    return false;
-  };
+  const insideAny = (candidate: string): boolean => insideAnyFolder(allowlist, candidate);
 
   // Walk up from the requested path to the nearest existing ancestor, then
   // realpath that ancestor and check containment. Mirrors resolveContained
@@ -641,6 +682,7 @@ export async function fsListWorkspace(
   const entries = await statEntries(
     resolved.realPath,
     await fs.promises.readdir(resolved.realPath),
+    (realPath) => insideAnyFolder(allow.folders, realPath),
   );
 
   // Response `path` is the absolute realpath — the client keyed the request

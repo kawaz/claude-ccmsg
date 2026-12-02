@@ -228,6 +228,9 @@ const FS_LIST: FsListResponse = {
     { name: "a.txt", type: "file", size: 3, mtime: "2026-10-09T00:00:00.000Z" },
     { name: "d", type: "dir" },
     { name: "l", type: "symlink" },
+    { name: "ld", type: "symlink", target: "dir" },
+    { name: "lf", type: "symlink", target: "file" },
+    { name: "lo", type: "symlink", target: "other" },
     { name: "s", type: "other" },
   ],
 };
