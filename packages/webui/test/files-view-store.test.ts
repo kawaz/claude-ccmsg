@@ -83,11 +83,12 @@ describe("resolveMarkdownViewMode / …Persist (A→B→A 復元)", () => {
     expect(resolveMarkdownViewMode(saved, "docs/QUESTIONS.markdown")).toBe("preview");
   });
 
-  // 何を保証するか (対極): saved が null (初回) や viewMode が "code" の
-  // 記憶なら markdown を開いても "code" 復元 — 「勝手に preview になる」
-  // 事故を起こさない。
-  test("markdown file falls back to code when there is no preview memory", () => {
-    expect(resolveMarkdownViewMode(null, "docs/README.md")).toBe("code");
+  // 何を保証するか: まだ一度もトグルしていないセッション (saved が null) では
+  // markdown をプレビューで開く (kawaz 2026-12-02「プレビュー可能なファイルは
+  // デフォでプレビューにして欲しい」)。対極: "code" の記憶があれば記憶が勝ち、
+  // 勝手にプレビューへ戻さない。
+  test("markdown file opens in preview without memory and keeps a remembered code", () => {
+    expect(resolveMarkdownViewMode(null, "docs/README.md")).toBe("preview");
     expect(
       resolveMarkdownViewMode(
         { path: "docs/README.md", viewMode: "code", updatedAt: "t" },
@@ -112,8 +113,8 @@ describe("resolveMarkdownViewMode / …Persist (A→B→A 復元)", () => {
     const saved = { path: "docs/QUESTIONS.md", viewMode: "preview" as const, updatedAt: "t" };
     // .ts を選んでも markdown モード ("preview") の記憶を維持
     expect(resolveMarkdownViewModePersist(saved, "src/foo.ts", "code")).toBe("preview");
-    // saved が無い / "code" 記憶の場合は "code" のまま (中立初期状態)
-    expect(resolveMarkdownViewModePersist(null, "src/foo.ts", "code")).toBe("code");
+    // saved が無い場合は既定のプレビュー (markdown をまだトグルしていない)
+    expect(resolveMarkdownViewModePersist(null, "src/foo.ts", "code")).toBe("preview");
   });
 
   // 何を保証するか (markdown 側): markdown を開いたときは restored 値を

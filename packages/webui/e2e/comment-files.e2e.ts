@@ -25,7 +25,14 @@ import {
 } from "../../protocol/test/transcript-rows.ts";
 import { shortTmpDir } from "../../testkit/src/tmp.ts";
 import { sessionConn, type TestClient } from "../../daemon/test/helpers.ts";
-import { BROWSERS, E2E_TIMEOUT_MS, skipsEngine, startWebui, type Webui } from "./harness.ts";
+import {
+  BROWSERS,
+  E2E_TIMEOUT_MS,
+  rememberMarkdownSource,
+  skipsEngine,
+  startWebui,
+  type Webui,
+} from "./harness.ts";
 
 const SID = "e2ec0000-0000-4000-8000-000000000003";
 const id = (k: number) => `e2ec0000-0000-4000-8000-${String(k).padStart(12, "0")}`;
@@ -139,6 +146,8 @@ for (const engine of BROWSERS) {
     beforeAll(async () => {
       browser = await engine.launch();
       page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+      // The quote is chosen in the file's source.
+      await rememberMarkdownSource(page, SID, FILE);
       await page.goto(`${webui.url}s/${SID}/files?path=${encodeURIComponent(FILE)}`);
       // Once the source is colored: the coloring draws the lines anew, which
       // would take a choice made before it away.

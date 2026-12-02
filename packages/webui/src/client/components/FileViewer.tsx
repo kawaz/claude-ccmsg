@@ -35,6 +35,7 @@ import {
 } from "../utils.ts";
 import {
   loadFilesView,
+  DEFAULT_MARKDOWN_VIEW_MODE,
   resolveMarkdownViewMode,
   resolveMarkdownViewModePersist,
   saveFilesView,
@@ -1008,8 +1009,8 @@ export function FileViewer({
   );
 
   // Markdown preview toggle (kawaz spec): only offered for .md / .markdown
-  // paths (isMarkdownPath), default is "code" so a new file always opens
-  // in the same line-numbered viewer users expect. HTML preview is
+  // paths (isMarkdownPath). A session that has not toggled it yet opens
+  // markdown in the preview (DEFAULT_MARKDOWN_VIEW_MODE). HTML preview is
   // deliberately not implemented (see comment on the toggle-button block
   // below).
   //
@@ -1024,7 +1025,7 @@ export function FileViewer({
   // 継承 (resolveMarkdownViewModePersist) — 途中で .ts を挟んでも記憶を
   // 失わない。同じ effect 内で record も更新する (復元値を含めた確定値を
   // 書くので、初期値 "code" が保存済み preview を先に上書きする race がない)。
-  const [viewMode, setViewMode] = useState<"code" | "preview">("code");
+  const [viewMode, setViewMode] = useState<"code" | "preview">(DEFAULT_MARKDOWN_VIEW_MODE);
   // 描画 / ソース of an .svg file (DR-0067 §1). Back to 描画 whenever the
   // file changes (another path, another session), going back included; not
   // saved anywhere.

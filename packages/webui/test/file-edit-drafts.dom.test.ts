@@ -14,6 +14,7 @@ import { FileViewer } from "../src/client/components/FileViewer.tsx";
 import { useApp } from "../src/client/context.ts";
 import { useStoreState } from "../src/client/useStore.ts";
 import { resetFileEditDrafts } from "../src/client/file-edit-drafts.ts";
+import { saveFilesView } from "../src/client/files-view-store.ts";
 import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
 import type { Store } from "../src/client/useStore.ts";
 import { defined, instanceOf, MemStorage, stubGlobal, stubProperty } from "./helpers.ts";
@@ -65,6 +66,9 @@ interface Tab {
 /** The Files tab of `sid` on `path`, the files read from FILES. */
 async function open(sid: string, path: string): Promise<Tab> {
   restores.push(stubGlobal("localStorage", new MemStorage()));
+  // The file is seen in its source: markdown opens in the preview when the
+  // session has no choice remembered.
+  saveFilesView(sid, { path, viewMode: "code" });
   // happy-dom has no Navigation API.
   restores.push(
     stubGlobal("navigation", {

@@ -21,7 +21,14 @@ import {
 } from "../../protocol/test/transcript-rows.ts";
 import { shortTmpDir } from "../../testkit/src/tmp.ts";
 import { sessionConn, type TestClient } from "../../daemon/test/helpers.ts";
-import { BROWSERS, E2E_TIMEOUT_MS, skipsEngine, startWebui, type Webui } from "./harness.ts";
+import {
+  BROWSERS,
+  E2E_TIMEOUT_MS,
+  rememberMarkdownSource,
+  skipsEngine,
+  startWebui,
+  type Webui,
+} from "./harness.ts";
 
 const SID = "e2ec0000-0000-4000-8000-000000000004";
 const id = (k: number) => `e2ec0000-0000-4000-8000-${String(k).padStart(12, "0")}`;
@@ -214,6 +221,8 @@ for (const engine of BROWSERS) {
         fs.writeFileSync(path.join(cwd, file), CONTENT);
         browser = await engine.launch();
         page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+        // The file is seen in its source before its 編集 begins.
+        await rememberMarkdownSource(page, SID, file);
         await page.goto(`${webui.url}s/${SID}/files?path=${encodeURIComponent(file)}`);
         await page.locator(".viewer-body").waitFor();
         await page.getByRole("button", { name: "ファイルを編集" }).click();

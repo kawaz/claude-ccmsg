@@ -19,6 +19,7 @@ import * as v from "valibot";
 import { jsonText, parseWith, PeerInfoSchema, type PeerInfo } from "@ccmsg/protocol";
 import { chromium, webkit, type BrowserType, type Page } from "playwright";
 import { shortTmpDir } from "../../testkit/src/tmp.ts";
+import { filesViewKey } from "../src/client/files-view-store.ts";
 import type { CcmsgConfig } from "../../daemon/src/config.ts";
 import {
   daemonLogAfterStart,
@@ -170,4 +171,19 @@ export async function routePeers(page: Page, peers: readonly PeerInfo[]): Promis
       ws.send(typeof message === "string" ? withPeers(message) : message),
     );
   });
+}
+
+/** Puts into the page's localStorage, before the webui's script runs on each
+ * load, that `sid`'s Files has its markdown seen in the source (コード), as a
+ * person who chose コード there leaves it. Without a choice remembered,
+ * markdown opens in the preview. */
+export async function rememberMarkdownSource(page: Page, sid: string, path: string): Promise<void> {
+  await page.addInitScript(
+    ({ key, path }) =>
+      localStorage.setItem(
+        key,
+        JSON.stringify({ path, viewMode: "code", updatedAt: new Date().toISOString() }),
+      ),
+    { key: filesViewKey(sid), path },
+  );
 }

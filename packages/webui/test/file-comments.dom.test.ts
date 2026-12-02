@@ -139,7 +139,9 @@ async function open(
   options: { before?: () => void; filesLater?: boolean } = {},
 ): Promise<Opened> {
   restores.push(stubGlobal("localStorage", new MemStorage()));
-  options.before?.();
+  // The file is seen in its source unless `before` says otherwise: markdown
+  // opens in the preview when the session has no choice remembered.
+  (options.before ?? (() => saveFilesView(SID, { path: FILE, viewMode: "code" })))();
   // happy-dom has no Navigation API: no entry (nothing to restore) and no
   // change of it.
   restores.push(

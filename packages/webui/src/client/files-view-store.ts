@@ -46,11 +46,16 @@ const FilesViewStateSchema = v.object({
 export type FilesViewState = Output<typeof FilesViewStateSchema>;
 const FilesViewStateTextSchema = jsonText(FilesViewStateSchema);
 
+/** markdown をまだ一度もトグルしていないセッションで開くモード。プレビューで
+ * 開く (kawaz 2026-12-02「プレビュー可能なファイルはデフォでプレビューにして
+ * 欲しい。md がいつもソースが出てくるのがうざい」)。 */
+export const DEFAULT_MARKDOWN_VIEW_MODE = "preview";
+
 /** Restore する viewMode を決める純関数 — FileViewer の path 遷移 effect と
  * 同一ロジックを test で固定するために切り出す。「該当 path が markdown なら
- * saved.viewMode を採用、そうでなければ常に code」というだけの規則だが、初版
- * の「path 一致時のみ復元」との差分が本 issue の要 (r26 mid=112) なので純関数
- * として明示する。 */
+ * saved.viewMode (無ければ DEFAULT_MARKDOWN_VIEW_MODE) を採用、そうでなければ
+ * 常に code」という規則で、path が一致しなくても復元するのが要 (r26 mid=112)
+ * なので純関数として明示する。 */
 export function resolveMarkdownViewMode(
   saved: FilesViewState | null,
   path: string,
@@ -62,15 +67,15 @@ export function resolveMarkdownViewMode(
 ): "code" | "preview" {
   if (!isMarkdownPath(path)) return "code";
   if (hasLineRange) return "code";
-  return saved?.viewMode ?? "code";
+  return saved?.viewMode ?? DEFAULT_MARKDOWN_VIEW_MODE;
 }
 
 /** Restore 直後に保存し直す viewMode を決める純関数。markdown を開いた時は
  * 復元値 (= その場の viewer 表示値) をそのまま record.viewMode に、非
  * markdown を開いた時は **saved.viewMode をそのまま継承** する — 非
  * markdown で "code" を書き戻すと「一度でも .ts を開くと markdown モード
- * 記憶が失われる」r26 mid=112 の再発になる。saved が無い初回は "code"
- * (= 何も選ばれていない中立状態)。 */
+ * 記憶が失われる」r26 mid=112 の再発になる。saved が無い初回は
+ * DEFAULT_MARKDOWN_VIEW_MODE。 */
 export function resolveMarkdownViewModePersist(
   saved: FilesViewState | null,
   path: string,
@@ -81,9 +86,9 @@ export function resolveMarkdownViewModePersist(
    * 潰した「一度 .ts を開くと記憶が消える」と同じ壊れ方になる。 */
   hasLineRange = false,
 ): "code" | "preview" {
-  if (hasLineRange) return saved?.viewMode ?? "code";
+  if (hasLineRange) return saved?.viewMode ?? DEFAULT_MARKDOWN_VIEW_MODE;
   if (isMarkdownPath(path)) return restored;
-  return saved?.viewMode ?? "code";
+  return saved?.viewMode ?? DEFAULT_MARKDOWN_VIEW_MODE;
 }
 
 export function filesViewKey(sid: string): string {

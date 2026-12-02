@@ -19,7 +19,14 @@ import {
 } from "../../protocol/test/transcript-rows.ts";
 import { shortTmpDir } from "../../testkit/src/tmp.ts";
 import { sessionConn, type TestClient } from "../../daemon/test/helpers.ts";
-import { BROWSERS, E2E_TIMEOUT_MS, skipsEngine, startWebui, type Webui } from "./harness.ts";
+import {
+  BROWSERS,
+  E2E_TIMEOUT_MS,
+  rememberMarkdownSource,
+  skipsEngine,
+  startWebui,
+  type Webui,
+} from "./harness.ts";
 
 const SID = "e2ec0000-0000-4000-8000-000000000005";
 const id = (k: number) => `e2ec0000-0000-4000-8000-${String(k).padStart(12, "0")}`;
@@ -101,6 +108,8 @@ for (const engine of BROWSERS) {
         fs.writeFileSync(path.join(cwd, other(engine.name())), "# 別のファイル\n");
         browser = await engine.launch();
         page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+        // The files are seen in their source when they are not being edited.
+        await rememberMarkdownSource(page, SID, file);
       }, E2E_TIMEOUT_MS);
       afterAll(async () => {
         await browser.close();
