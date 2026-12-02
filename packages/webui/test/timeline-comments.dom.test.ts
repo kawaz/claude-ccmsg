@@ -2732,9 +2732,9 @@ describe("the agent's replies (comment_reply)", () => {
 
   // 何を保証するか (DR-0062 §6、P14、kawaz 2026-11-24): スレッドの解決のボタンは吹き出しの
   // 内側の下端の行の右端に立ち、「返信」を持つ吹き出し (送ったコメント、comment_reply の応答、
-  // 記録から描く窓の外の応答) では「返信」のすぐ左、持たない吹き出し (未送信のコメント) では
-  // ボタンだけ。吹き出しの外の足元には無い。
-  test("the thread's ✔️ stands just left of 返信 in the body's bottom row, alone where there is no 返信", async () => {
+  // 記録から描く窓の外の応答) では「返信」のすぐ左。未送信のコメントには出さない (解決するもの
+  // が無い)。吹き出しの外の足元には無い。
+  test("the thread's ✔️ stands just left of 返信 in the body's bottom row, and not on an unsent comment", async () => {
     const prompt = commentsPromptText([
       { comment: "c0001", on: { kind: "msg_start_with", value: "answer 1" }, body: "ここは?" },
     ]);
@@ -2761,9 +2761,13 @@ describe("the agent's replies (comment_reply)", () => {
       "tl-comment-resolve",
       "tl-comment-reply",
     ]);
-    expect(rowEnd(root.querySelector(".tl-bubble-comment[data-unsent]"))).toEqual([
-      "tl-comment-resolve",
-    ]);
+    // An unsent comment (a draft) has nothing to resolve: no ✔️, its 編集
+    // alone (kawaz 2026-12-02).
+    expect(rowEnd(root.querySelector(".tl-bubble-comment[data-unsent]"))).toEqual([]);
+    expect(root.querySelector(".tl-bubble-comment[data-unsent] .tl-comment-resolve")).toBeNull();
+    expect(
+      root.querySelector(".tl-bubble-comment[data-unsent] .tl-comment-edit")?.textContent,
+    ).toBe("編集");
     expect(root.querySelector(".tl-bubble-footer .tl-comment-resolve")).toBeNull();
 
     // The reply outside the window, drawn from its record.

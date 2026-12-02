@@ -962,6 +962,7 @@ function CommentActions({ comment }: { comment: UserComment }) {
           comments !== null ? (
             <button
               type="button"
+              class="tl-comment-edit"
               aria-haspopup="dialog"
               aria-expanded={comments.form?.target.key === editKey}
               onClick={(event) =>
@@ -1057,7 +1058,8 @@ export function CommentBubble({
         {block === undefined && comment !== undefined ? <CommentActions comment={comment} /> : null}
         {comment === undefined ? null : repliableComment(comment) ? (
           <CommentReplyRow resolve={cid} />
-        ) : (
+        ) : comment.status === "draft" ? null : (
+          // Not sent (a draft): nothing to resolve yet (kawaz 2026-12-02).
           <ThreadResolveRow cid={cid} />
         )}
       </div>

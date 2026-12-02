@@ -2994,6 +2994,7 @@ details[open] > summary > .session-tree-badges {
  * 同じ見た目 (下で枠の色だけ替える)。 */
 .say-read-btn,
 .tl-comment-reply,
+.tl-comment-edit,
 .tl-comment-resolve,
 .tl-read-mark {
   flex-shrink: 0;
@@ -13593,6 +13594,7 @@ select.sidebar-globals-userscript-state.is-disabled {
  * 見た目は say の「既読」(.say-read-btn、上) と同じで、枠の色だけ琥珀の
  * say の枠でなく、どの吹き出しの地にも馴染む --border-strong にする。 */
 .tl-comment-reply,
+.tl-comment-edit,
 .tl-comment-resolve,
 .tl-read-mark {
   border-color: var(--border-strong);
@@ -13742,13 +13744,6 @@ button.tl-comment-label {
   margin-top: var(--space-5);
   user-select: none;
   -webkit-user-select: none;
-}
-
-/* 未送信のもの (コメント・FAB の下書き) は、送ったものと同じ吹き出しで、地の緑を
- * 少し薄くして分ける (DR-0062 §13)。 */
-.tl-bubble-right[data-unsent] > .tl-bubble-body {
-  background: color-mix(in srgb, var(--user-bubble-bg) 50%, var(--bg));
-  --md-surface: color-mix(in srgb, var(--user-bubble-bg) 50%, var(--bg));
 }
 
 .tl-comment-failure {
