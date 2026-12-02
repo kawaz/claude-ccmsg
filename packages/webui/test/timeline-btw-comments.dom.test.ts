@@ -611,18 +611,27 @@ describe("a btw comment under the 💬 filter", () => {
     expect(list.getAttribute("data-comment-show")).not.toContain("btw");
   });
 
-  // 未送信の btw も btw の印で出て、送る・直す・消すを持つ。
-  test("an unsent btw is drawn as a btw, unsent, with its buttons", async () => {
+  // 未送信の btw も btw の印で出て、他の未送信のコメントと同じく「編集」だけを持つ。押すと
+  // コメントのフォームがその本文で開く (アンカーが会話のタイミングの btw でも)。
+  test("an unsent btw is drawn as a btw, unsent, with 編集, which opens the form on it", async () => {
     const { root } = await open(
       [question({ status: "draft", sent: undefined, cid: "c0007" })],
       "comment",
     );
     const btw = btwOf(root);
     expect(btw.hasAttribute("data-unsent")).toBe(true);
-    expect(
-      [...btw.querySelectorAll(".tl-comment-actions button")].map((b) => b.textContent),
-    ).toEqual(["消す", "直す", "送る"]);
+    const buttons = [...btw.querySelectorAll(".tl-comment-actions button")];
+    expect(buttons.map((b) => b.textContent)).toEqual(["編集"]);
     expect(btw.querySelector(".tl-btw-answer")).toBeNull();
+    await act(() => instanceOf(buttons[0], HTMLButtonElement, "編集").click());
+    const float = instanceOf(root.querySelector(".tl-comment-float"), HTMLElement, "the form");
+    expect(
+      instanceOf(float.querySelector(".tl-comment-input"), HTMLTextAreaElement, "the text").value,
+    ).toBe("xx て何?");
+    expect(float.querySelector(".tl-comment-float-header .tl-comment-on")?.textContent).toBe(
+      "💬 コメント",
+    );
+    expect(float.querySelector('.send-split > [aria-current="true"]')?.textContent).toBe("後で");
   });
 });
 

@@ -31,7 +31,7 @@ import { scrollBehaviorFor } from "../scroll-motion.ts";
 import { useStoreState } from "../useStore.ts";
 import { useApp } from "../context.ts";
 import { CommentFormFloatOf } from "./timeline/comments.tsx";
-import { formNearOf, SessionCommentsContext } from "./timeline/comment-context.ts";
+import { formNearOf, SessionCommentsContext, writtenAnchorOf } from "./timeline/comment-context.ts";
 import {
   boxesOf,
   BUTTON_SIZE,
@@ -186,7 +186,7 @@ export function FileQuoteMarks({
   const host = useContext(SessionCommentsContext);
   const records = useSessionRecords(sid);
   const quotes = useMemo(() => quotesOnFile(records, path, view), [records, path, view]);
-  const formAnchor = host?.form?.target.anchor;
+  const formAnchor = writtenAnchorOf(host?.form);
   const composing = useMemo(
     () => (formAnchor === undefined ? null : quoteOnFile(formAnchor, path, view)),
     [formAnchor, path, view],
@@ -426,6 +426,6 @@ export function FileCommentFormFloat({ sid }: { sid: string }) {
   const host = useContext(SessionCommentsContext);
   const records = useSessionRecords(sid);
   const form = host?.form ?? null;
-  if (host === null || form === null || form.target.anchor.kind !== "file") return null;
+  if (host === null || form === null || writtenAnchorOf(form)?.kind !== "file") return null;
   return <CommentFormFloatOf sid={sid} form={form} records={records} onClose={host.closeForm} />;
 }

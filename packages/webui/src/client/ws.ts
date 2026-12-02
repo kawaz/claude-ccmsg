@@ -525,13 +525,14 @@ export interface WsHandle {
    * §14). */
   commentBtwRetry(sessionId: string, cid: string): Promise<ReplyOf<"comment_btw_retry">>;
   /** Change an unsent comment's body and attachments, at the version the
-   * person saw. */
+   * person saw, and whether it is a btw (`btw`; none keeps it). */
   commentUpdate(
     sessionId: string,
     cid: string,
     seenUpdatedAt: string,
     body: string,
     attachments: readonly PromptDraftAttachment[],
+    btw?: boolean,
   ): Promise<ReplyOf<"comment_update">>;
   /** Take an unsent comment back, at the version the person saw. */
   commentDelete(
@@ -1565,7 +1566,7 @@ export function createWsClient(
       send({ op: "comment_btw_cancel", session_id: sessionId, cid }),
     commentBtwRetry: (sessionId, cid) =>
       send({ op: "comment_btw_retry", session_id: sessionId, cid }),
-    commentUpdate: (sessionId, cid, seenUpdatedAt, body, attachments) =>
+    commentUpdate: (sessionId, cid, seenUpdatedAt, body, attachments, btw) =>
       send({
         op: "comment_update",
         session_id: sessionId,
@@ -1573,6 +1574,7 @@ export function createWsClient(
         seen_updated_at: seenUpdatedAt,
         body,
         attachments: [...attachments],
+        ...(btw !== undefined ? { btw } : {}),
       }),
     commentDelete: (sessionId, cid, seenUpdatedAt) =>
       send({ op: "comment_delete", session_id: sessionId, cid, seen_updated_at: seenUpdatedAt }),

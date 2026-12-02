@@ -16,7 +16,12 @@ import { choiceButtonPlace, choiceIn, findQuote, type Box } from "../../comment-
 import { commentSelectionKey, quoteOnBubble, quotesOn, quoteTargetOf } from "../../comment-view.ts";
 import { useEffectEvent } from "../../useEffectEvent.ts";
 import { TimelinePositionContext } from "./context.ts";
-import { formNearOf, TimelineCommentsContext, type CommentTarget } from "./comment-context.ts";
+import {
+  formNearOf,
+  TimelineCommentsContext,
+  writtenAnchorOf,
+  type CommentTarget,
+} from "./comment-context.ts";
 
 /** A region's drawn text: its marked elements' text nodes joined, a line
  * break between blocks, and where each node starts in it. */
@@ -252,7 +257,7 @@ export function QuoteMarks({ region, target }: { region: Element; target: Commen
         : quotesOn(records, quoteTargetOf(onCid, onUuid, onStart), threads),
     [records, threads, onCid, onUuid, onStart],
   );
-  const formAnchor = comments?.form?.target.anchor;
+  const formAnchor = writtenAnchorOf(comments?.form);
   const composing = useMemo(
     () =>
       formAnchor === undefined

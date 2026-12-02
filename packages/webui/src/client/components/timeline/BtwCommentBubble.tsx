@@ -69,7 +69,7 @@ function BtwRunning({
 
 /** A btw comment in the session's Timeline (DR-0062 §12, §14): its question
  * drawn as the person's comment is (what it is on, the text chosen, its
- * text; 送る / 直す / 消す while not sent; the btw badge in its head), and
+ * text; 編集 while not sent; the btw badge in its head), and
  * below it the fork's answer in the bubble of an agent's reply
  * (CommentReplyBubble's frame, ground and spacing), the btw badge at its
  * head, since neither is in the session's conversation. An answer that ended

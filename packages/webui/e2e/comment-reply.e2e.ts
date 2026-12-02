@@ -23,7 +23,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { Browser, Page } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
 import {
   CCMSG_TOOLS,
   commentBlockText,
@@ -384,8 +384,7 @@ for (const engine of BROWSERS) {
         await head.getByRole("checkbox", { name: "sent" }).check();
         await reply.waitFor();
         expect(await disclosure.getAttribute("aria-expanded")).toBe("true");
-        await unsent.getByRole("button", { name: "消す" }).click();
-        await unsent.waitFor({ state: "detached" });
+        await takeBack(page, unsent);
       },
       E2E_TIMEOUT_MS,
     );
@@ -443,14 +442,25 @@ for (const engine of BROWSERS) {
         expect(served.status()).toBe(200);
         expect(served.headers()["content-type"]).toBe("image/png");
         expect(Buffer.compare(await served.body(), PNG)).toBe(0);
-        await unsent.getByRole("button", { name: "消す" }).click();
-        await unsent.waitFor({ state: "detached" });
+        await takeBack(page, unsent);
         // Taken back, the comment's file stays (the state dir's clean-up takes it).
         expect(fs.existsSync(kept)).toBe(true);
       },
       E2E_TIMEOUT_MS,
     );
   });
+}
+
+/** Takes the unsent comment `unsent` back: its 編集, then the form's 削除,
+ * confirmed (DR-0062 §3). */
+async function takeBack(page: Page, unsent: Locator): Promise<void> {
+  await unsent.getByRole("button", { name: "編集" }).click();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page
+    .getByRole("dialog", { name: "コメントを書く" })
+    .getByRole("button", { name: "削除", exact: true })
+    .click();
+  await unsent.waitFor({ state: "detached" });
 }
 
 // The footers at a phone's width (DR-0049 §8): the hover toolbar (the

@@ -342,6 +342,18 @@ function unsentBubble(root: HTMLElement): HTMLElement {
   );
 }
 
+/** Opens the comment form of the one unsent comment by its 編集: the form. */
+async function editUnsent(root: HTMLElement): Promise<HTMLElement> {
+  const edit = instanceOf(
+    unsentBubble(root).querySelector(".tl-comment-actions button"),
+    HTMLButtonElement,
+    "編集",
+  );
+  expect(edit.textContent).toBe("編集");
+  await act(() => edit.click());
+  return instanceOf(root.querySelector(".tl-comment-float"), HTMLElement, "the form");
+}
+
 describe("an unsent comment's attachments", () => {
   beforeEach(() => {
     restores.push(stubGlobal("XMLHttpRequest", DoneXhr));
@@ -368,15 +380,15 @@ describe("an unsent comment's attachments", () => {
     expect(card.querySelector(".composer-attachment-remove")).toBeNull();
   });
 
-  // 「直す」では添付を足し引きできる: チップの × は本文の [FILE<N>] ごと外し、📎・貼り付け
-  // で足した添付は入力欄の中の次の番号を取る (今ある添付と本文の [FILE<N>] の最大の次。
-  // セッションの続きの番号に振り直すのは daemon)。保存の comment_update には今ある添付が
-  // 載り、既にある添付は daemon が置いたパスのまま (daemon はパスで見分けて番号を保つ)。
-  test("直す takes a chip off with its [FILE<N>], adds one, and the save carries what is left", async () => {
+  // 「編集」で開くコメントのフォームでは添付を足し引きできる: 開くと添付はチップで出て、
+  // チップの × は本文の [FILE<N>] ごと外し、📎・貼り付けで足した添付は入力欄の中の次の
+  // 番号を取る (今ある添付と本文の [FILE<N>] の最大の次。セッションの続きの番号に振り直す
+  // のは daemon)。後での comment_update には今ある添付が載り、既にある添付は daemon が
+  // 置いたパスのまま (daemon はパスで見分けて番号を保つ)。
+  test("編集's form takes a chip off with its [FILE<N>], adds one, and 後で carries what is left", async () => {
     const { root, updates } = await open([...exchange(1)], [withFile], "comment");
-    const card = unsentBubble(root);
-    const edit = [...card.querySelectorAll("button")].find((b) => b.textContent === "直す");
-    await act(() => edit?.click());
+    const card = await editUnsent(root);
+    expect(chipLabels(card)).toEqual(["FILE3: a.png"]);
     expect(card.querySelector(".composer-attach-btn")).not.toBeNull();
     const input = instanceOf(card.querySelector(".tl-comment-input"), HTMLTextAreaElement, "input");
     expect(input.value).toBe("[FILE3] を見て");
@@ -391,11 +403,7 @@ describe("an unsent comment's attachments", () => {
     input.setSelectionRange(0, 0);
     await paste(input, [new File([new Uint8Array([1])], "b.png", { type: "image/png" })]);
     expect(input.value).toBe("[FILE1] を見て");
-    const save = [...card.querySelectorAll("button")].find((b) => b.textContent === "保存");
-    await act(async () => {
-      save?.click();
-      await Promise.resolve();
-    });
+    await submit(card);
     expect(updates).toEqual([
       {
         cid: "c0001",
@@ -408,16 +416,10 @@ describe("an unsent comment's attachments", () => {
   // 添付を変えない直しも、今ある添付をそのまま載せる (落とさない)。
   test("a change of the text alone carries the attachments held", async () => {
     const { root, updates } = await open([...exchange(1)], [withFile], "comment");
-    const card = unsentBubble(root);
-    const edit = [...card.querySelectorAll("button")].find((b) => b.textContent === "直す");
-    await act(() => edit?.click());
+    const card = await editUnsent(root);
     const input = instanceOf(card.querySelector(".tl-comment-input"), HTMLTextAreaElement, "input");
     await typeInto(input, "[FILE3] をよく見て");
-    const save = [...card.querySelectorAll("button")].find((b) => b.textContent === "保存");
-    await act(async () => {
-      save?.click();
-      await Promise.resolve();
-    });
+    await submit(card);
     expect(updates).toEqual([
       {
         cid: "c0001",
@@ -431,8 +433,8 @@ describe("an unsent comment's attachments", () => {
 describe("an HTML paste in a comment's text", () => {
   // コメントの本文もメッセージの本文: ファイルの無い HTML の貼り付けは markdown に
   // 直して入れる (DR-0065、入れ方と直し方は paste-html-as-markdown.dom.test.ts)。
-  // フォームと「直す」は添付と同じ貼り付けの handler を持つ。
-  test("in the form and in 直す, it goes in as markdown; a plain one is the browser's", async () => {
+  // 新しいコメントのフォームと「編集」で開くフォームは添付と同じ貼り付けの handler を持つ。
+  test("in the form, new and opened by 編集, it goes in as markdown; a plain one is the browser's", async () => {
     const { root } = await open(
       [...exchange(1)],
       [comment({ cid: "c0001", body: "x" })],
@@ -444,9 +446,7 @@ describe("an HTML paste in a comment's text", () => {
       value: LINK_MARKDOWN,
       plainTaken: false,
     });
-    const card = unsentBubble(root);
-    const edit = [...card.querySelectorAll("button")].find((b) => b.textContent === "直す");
-    await act(() => edit?.click());
+    const card = await editUnsent(root);
     const fix = instanceOf(card.querySelector(".tl-comment-input"), HTMLTextAreaElement, "input");
     expect(await pasteHtmlThenPlain(fix)).toEqual({
       htmlTaken: true,

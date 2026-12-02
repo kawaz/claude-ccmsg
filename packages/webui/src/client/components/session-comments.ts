@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useRef, useState } from "preact/hooks";
 import type {
   Asked,
+  CommentFormEdit,
   CommentFormTarget,
   FormNear,
   OpenCommentForm,
@@ -18,7 +19,7 @@ export function useSessionCommentsState(
 ): SessionComments {
   const [form, setForm] = useState<OpenCommentForm | null>(null);
   const openForm = useCallback(
-    (target: CommentFormTarget, opener: HTMLElement | null, near: FormNear) =>
+    (target: CommentFormTarget | CommentFormEdit, opener: HTMLElement | null, near: FormNear) =>
       setForm({ target, opener, near }),
     [],
   );

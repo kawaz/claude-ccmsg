@@ -13731,8 +13731,8 @@ button.tl-comment-label {
   white-space: pre-wrap;
 }
 
-/* 記録から描くコメントと FAB の下書きの操作 (送る・直す・消す、下書きに戻す・
- * 送った扱いにする、DR-0062 §13)。本文の一番下の行の右端に、hover を待たず常に
+/* 記録から描くコメントと FAB の下書きの操作 (未送信のコメントは編集、下書きに
+ * 戻す・送った扱いにする、DR-0062 §13)。本文の一番下の行の右端に、hover を待たず常に
  * 置く (「返信」の行と同じ)。 */
 .tl-comment-actions {
   display: flex;
@@ -14046,6 +14046,41 @@ button.tl-comment-label {
 /* 📎・📋・md | source は左、3 分割のボタンは右 (FAB の下の行と同じ並び)。 */
 .tl-comment-form-row > .compose-paste + * {
   margin-inline-end: auto;
+}
+
+/* 編集で開いた未送信のコメントの削除 (DR-0062 §3、kawaz 2026-12-02): 3 分割の
+ * ボタンのすぐ左に単独で置く、赤い枠と字のボタン。高さと当たりは 3 分割の
+ * ボタンの区画と同じ。行に入り切らない時は 3 分割のボタンと一緒に次の行へ
+ * 折り返す (離れない)。 */
+.tl-comment-run {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.tl-comment-delete {
+  min-height: 1.75rem;
+  padding: 0 var(--space-10);
+  border: 1px solid var(--danger);
+  border-radius: 0.4rem;
+  background: none;
+  color: var(--danger);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.tl-comment-delete:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (pointer: coarse) {
+  .tl-comment-delete {
+    min-width: 2.75rem;
+    min-height: 2.25rem;
+  }
 }
 
 /* 💬 のフィルタのヘッダ (DR-0062 §13): TL のツールバーの中の 1 行で、

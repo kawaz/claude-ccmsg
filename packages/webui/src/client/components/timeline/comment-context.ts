@@ -2,7 +2,7 @@
 // be commented on is (DR-0062 §2, §3, §12): the contexts comments.tsx and
 // comment-quotes.tsx read.
 import { createContext } from "preact";
-import type { CommentAddAnchor, CommentRecord, ThreadState } from "@ccmsg/protocol";
+import type { CommentAddAnchor, CommentRecord, ThreadState, UserComment } from "@ccmsg/protocol";
 import type { ThreadNumber } from "../../comment-threads.ts";
 
 /** What the Timeline holds of its session's comments, and the comment form
@@ -16,9 +16,14 @@ export interface TimelineComments {
   counts: ReadonlyMap<string, number>;
   /** The comment form open (DR-0062 §3), floating over the Timeline. */
   form: OpenCommentForm | null;
-  /** Opens the form of a comment on `target` near `near` (FormNear);
-   * `opener` (the button pressed) takes the focus back when it closes. */
-  openForm: (target: CommentFormTarget, opener: HTMLElement | null, near: FormNear) => void;
+  /** Opens the form of a comment on `target`, or of the unsent comment to
+   * change, near `near` (FormNear); `opener` (the button pressed) takes the
+   * focus back when it closes. */
+  openForm: (
+    target: CommentFormTarget | CommentFormEdit,
+    opener: HTMLElement | null,
+    near: FormNear,
+  ) => void;
   closeForm: () => void;
   /** Move to the row `uuid` in the Timeline (DR-0058 §6). */
   jumpToRow: (uuid: string) => void;
@@ -100,12 +105,33 @@ export function formNearOf(rect: DOMRect, from: FormNear["from"]): FormNear {
   return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, from };
 }
 
-/** The comment form open: what the comment is on, the button that opened it
- * (null when it is gone from the page), and what it was opened from. */
+/** The unsent comment the form is opened on to change (its bubble's 編集,
+ * DR-0062 §3, §13): the record as it was when 編集 was pressed. `key` tells
+ * this form from another (commentEditKey). */
+export interface CommentFormEdit {
+  key: string;
+  comment: UserComment;
+}
+
+/** The key of the form opened on the unsent comment `cid` to change it. */
+export function commentEditKey(cid: string): string {
+  return `edit:${cid}`;
+}
+
+/** The comment form open: the new comment's target or the unsent comment
+ * being changed, the button that opened it (null when it is gone from the
+ * page), and what it was opened from. */
 export interface OpenCommentForm {
-  target: CommentFormTarget;
+  target: CommentFormTarget | CommentFormEdit;
   opener: HTMLElement | null;
   near: FormNear;
+}
+
+/** What the new comment the form `form` writes is on: none while no form is
+ * open or the form changes an unsent comment (its quote is the record's). */
+export function writtenAnchorOf(form: OpenCommentForm | null | undefined): FormAnchor | undefined {
+  if (form === null || form === undefined || "comment" in form.target) return undefined;
+  return form.target.anchor;
 }
 
 /** A press that asks for something once: what, and a count that tells a
@@ -123,7 +149,11 @@ export interface Asked<T> {
  * whose quote the file drawn now does not have (P20). */
 export interface SessionComments {
   form: OpenCommentForm | null;
-  openForm: (target: CommentFormTarget, opener: HTMLElement | null, near: FormNear) => void;
+  openForm: (
+    target: CommentFormTarget | CommentFormEdit,
+    opener: HTMLElement | null,
+    near: FormNear,
+  ) => void;
   closeForm: () => void;
   /** The key of the 💬 filter's selection (comment-view.ts
    * commentTargetKey / commentSelectionKey), null when none. */

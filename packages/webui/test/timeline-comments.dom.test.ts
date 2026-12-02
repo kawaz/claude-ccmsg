@@ -135,7 +135,7 @@ interface Opened {
   store: Store;
   adds: Array<Parameters<FakeTranscriptWs["handle"]["commentAdd"]>[1]>;
   sends: QueueSendItem[][];
-  updates: Array<{ cid: string; seen: string; body: string | undefined }>;
+  updates: Array<{ cid: string; seen: string; body: string; btw: boolean | undefined }>;
   deletes: Array<{ cid: string; seen: string }>;
 }
 
@@ -202,9 +202,19 @@ async function open(
         return Promise.reject(e instanceof Error ? e : new Error(String(e)));
       }
     },
-    commentUpdate: (_sid: string, cid: string, seen: string, body?: string) => {
-      updates.push({ cid, seen, body });
-      return Promise.resolve({ ok: true as const, comment: comment({ cid, body: body ?? "" }) });
+    commentUpdate: (
+      _sid: string,
+      cid: string,
+      seen: string,
+      body: string,
+      _attachments: unknown,
+      btw?: boolean,
+    ) => {
+      updates.push({ cid, seen, body, btw });
+      return Promise.resolve({
+        ok: true as const,
+        comment: comment({ cid, body, updated_at: `${seen}+1`, btw: btw ?? false }),
+      });
     },
     commentDelete: (_sid: string, cid: string, seen: string) => {
       deletes.push({ cid, seen });
@@ -409,7 +419,7 @@ describe("a person's comment's text, as markdown", () => {
     expect(textIn(second).querySelector("strong")?.textContent).toBe("二つ目");
   });
 
-  test("an unsent one is drawn the same; while 直す is open, its form's md | source is the one", async () => {
+  test("an unsent one is drawn the same, and stays so while its 編集's form is open", async () => {
     const { root } = await open(
       [...exchange(1)],
       [comment({ cid: "c0001", body: TEXT, updated_at: "v1" })],
@@ -422,17 +432,12 @@ describe("a person's comment's text, as markdown", () => {
     );
     expect(textIn(bubble).querySelector("h2")?.textContent).toBe("見出し\n");
     expect(tab(bubble, "md").getAttribute("aria-selected")).toBe("true");
-    const edit = instanceOf(
-      [...bubble.querySelectorAll(".tl-comment-actions button")].find(
-        (b) => b.textContent === "直す",
-      ),
-      HTMLButtonElement,
-      "直す",
-    );
-    await act(() => edit.click());
-    expect(bubble.querySelector(".tl-comment-input")).not.toBeNull();
-    expect(bubble.querySelectorAll(".tl-bubble-footer [role=tab]")).toHaveLength(0);
-    expect(bubble.querySelectorAll(".tl-comment-actions [role=tab]")).toHaveLength(2);
+    await act(() => editButton(bubble).click());
+    // The form floats over the Timeline: the bubble keeps its text and tabs.
+    expect(bubble.querySelector(".tl-comment-input")).toBeNull();
+    expect(textIn(bubble).querySelector("h2")?.textContent).toBe("見出し\n");
+    expect(bubble.querySelectorAll(".tl-bubble-footer [role=tab]")).toHaveLength(2);
+    expect(openForm(root).querySelectorAll(".tl-comment-form-row [role=tab]")).toHaveLength(2);
   });
 
   // 本文を書く欄のプレビューは、送った後のコメントの吹き出しと同じ描画 (DR-0010 §15)。
@@ -836,7 +841,7 @@ describe("the 💬 filter", () => {
     expect(unsentComment.getAttribute("aria-label")).toBe("未送信のコメント");
     expect(
       [...unsentComment.querySelectorAll(".tl-comment-actions button")].map((b) => b.textContent),
-    ).toEqual(["消す", "直す", "送る"]);
+    ).toEqual(["編集"]);
     const draft = instanceOf(
       root.querySelector(".tl-bubble-draft[data-unsent]"),
       HTMLElement,
@@ -1021,93 +1026,216 @@ describe("the 💬 filter", () => {
     ]);
   });
 
-  test("an unsent comment's 送る / 直す / 消す act on it at the version shown", async () => {
-    const { root, sends, updates, deletes } = await open(
+  // 何を保証するか (kawaz 2026-12-02): 未送信のコメントの操作は「編集」1 つで、押すと
+  // 浮いたコメントのフォームがそのコメントの本文で開き、後でが選ばれている。後では同じ
+  // cid の記録を見ていた版で直して閉じ、何も送らない。
+  test("an unsent comment's 編集 opens the form with its text, and 後で changes it at the version shown", async () => {
+    const { root, sends, updates, adds } = await open(
       [...exchange(1)],
       [comment({ cid: "c0001", body: "元の文", updated_at: "v1" })],
       "comment",
     );
-    const bubble = (): HTMLElement =>
-      instanceOf(root.querySelector(".tl-bubble-comment[data-unsent]"), HTMLElement, "bubble");
-    const button = (label: string): HTMLButtonElement =>
-      instanceOf(
-        [...bubble().querySelectorAll(".tl-comment-actions button")].find(
-          (b) => b.textContent === label,
-        ),
-        HTMLButtonElement,
-        label,
-      );
-    await act(async () => {
-      button("送る").click();
-      await Promise.resolve();
-    });
-    expect(sends).toEqual([[{ kind: "comment", cid: "c0001", seen_updated_at: "v1" }]]);
-    await act(async () => {
-      button("消す").click();
-      await Promise.resolve();
-    });
-    expect(deletes).toEqual([{ cid: "c0001", seen: "v1" }]);
-    // 直す changes the text in the bubble, and 保存 puts it at the version shown.
-    await act(() => button("直す").click());
-    const input = instanceOf(
-      bubble().querySelector(".tl-comment-input"),
-      HTMLTextAreaElement,
-      "the text being changed",
-    );
+    const bubble = unsentBubble(root);
+    const edit = editButton(bubble);
+    expect(edit.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(edit.getAttribute("aria-expanded")).toBe("false");
+    await act(() => edit.click());
+    expect(edit.getAttribute("aria-expanded")).toBe("true");
+    const float = openForm(root);
+    const input = formInput(float);
     expect(input.value).toBe("元の文");
-    await act(() => {
-      input.value = "直した文";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await act(async () => {
-      button("保存").click();
-      await Promise.resolve();
-    });
-    expect(updates).toEqual([{ cid: "c0001", seen: "v1", body: "直した文" }]);
-    expect(bubble().querySelector(".tl-comment-input")).toBeNull();
+    expect(document.activeElement).toBe(input);
+    expect(chosenOf(float)).toBe("後で");
+    await write(input, "直した文");
+    await pressed(sideOf(float, "後で"));
+    expect(updates).toEqual([{ cid: "c0001", seen: "v1", body: "直した文", btw: undefined }]);
+    expect(adds).toEqual([]);
+    expect(sends).toEqual([]);
+    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(document.activeElement).toBe(editButton(unsentBubble(root)));
   });
 
-  test("直す's buttons are 📎, 📋, md | source, 閉じる and 保存, and 閉じる leaves the comment as it was", async () => {
+  // 送るは新しいコメントのフォームの送ると同じ: 直して保存し、溜めたもの全部の後ろに
+  // そのコメントを置いて送る (kawaz 2026-12-02「フォームと同じで良い」)。
+  test("送る in 編集's form changes the comment, then sends it last after everything stocked", async () => {
+    const { root, sends, updates } = await open(
+      [...exchange(1)],
+      [
+        comment({ cid: "c0001", body: "元の文", updated_at: "v1" }),
+        comment({
+          cid: "c0002",
+          body: "後の文",
+          updated_at: "v2",
+          written: { at: "2030-01-02T00:00:00.000Z", after_uuid: uuidOf("a", 1) },
+        }),
+      ],
+      "comment",
+    );
+    const first = [...root.querySelectorAll(".tl-bubble-comment[data-unsent]")].find(
+      (b) => commentTextOf(b) === "元の文",
+    );
+    await act(() => editButton(instanceOf(first, HTMLElement, "c0001")).click());
+    const float = openForm(root);
+    await write(formInput(float), "直した文");
+    await act(() => sideOf(float, "送る").click());
+    expect(updates).toEqual([]);
+    await pressed(sideOf(float, "送る"));
+    expect(updates).toEqual([{ cid: "c0001", seen: "v1", body: "直した文", btw: false }]);
+    expect(sends).toEqual([
+      [
+        { kind: "comment", cid: "c0002", seen_updated_at: "v2" },
+        { kind: "comment", cid: "c0001", seen_updated_at: "v1+1" },
+      ],
+    ]);
+    expect(root.querySelector(".tl-comment-float")).toBeNull();
+  });
+
+  test("btw in 編集's form makes the comment a btw and asks it alone, now", async () => {
+    const { root, sends, updates } = await open(
+      [...exchange(1)],
+      [
+        comment({ cid: "c0001", body: "元の文", updated_at: "v1" }),
+        comment({ cid: "c0002", body: "他の文", updated_at: "v2" }),
+      ],
+      "comment",
+    );
+    const first = [...root.querySelectorAll(".tl-bubble-comment[data-unsent]")].find(
+      (b) => commentTextOf(b) === "元の文",
+    );
+    await act(() => editButton(instanceOf(first, HTMLElement, "c0001")).click());
+    const float = openForm(root);
+    await act(() => sideOf(float, "btw").click());
+    await pressed(sideOf(float, "btw"));
+    expect(updates).toEqual([{ cid: "c0001", seen: "v1", body: "元の文", btw: true }]);
+    expect(sends).toEqual([[{ kind: "comment", cid: "c0001", seen_updated_at: "v1+1" }]]);
+  });
+
+  // 削除は編集で開いた時だけ 3 分割のボタンのすぐ左に出る。Tab で止まらず、押してもフォーカス
+  // を取らない。confirm で OK の時だけ消す (kawaz 2026-12-02)。
+  test("削除 stands left of the split button in 編集's form alone, takes no focus, and takes the comment back once confirmed", async () => {
+    const { root, deletes } = await open(
+      [...exchange(1)],
+      [comment({ cid: "c0001", body: "元の文", updated_at: "v1" })],
+      "comment",
+    );
+    const answers: boolean[] = [false, true];
+    const asked: string[] = [];
+    restores.push(
+      stubProperty(window, "confirm", {
+        value: (message: string) => {
+          asked.push(message);
+          return answers.shift() ?? false;
+        },
+        configurable: true,
+        writable: true,
+      }),
+    );
+    // A new comment's form has none.
+    await openReply(root);
+    expect(openForm(root).querySelector(".tl-comment-delete")).toBeNull();
+    await act(() => editButton(unsentBubble(root)).click());
+    const float = openForm(root);
+    const row = instanceOf(float.querySelector(".tl-comment-form-row"), HTMLElement, "the row");
+    expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
+      "📎",
+      "📋",
+      "md",
+      "source",
+      "削除",
+      "btw",
+      "後で",
+      "送る",
+    ]);
+    const remove = instanceOf(float.querySelector(".tl-comment-delete"), HTMLButtonElement, "削除");
+    expect(remove.tabIndex).toBe(-1);
+    expect(remove.nextElementSibling?.classList.contains("send-split")).toBe(true);
+    const stops = [...float.querySelectorAll("button, select, textarea, input, a[href]")]
+      .filter((el) => el instanceof HTMLElement && el.tabIndex >= 0)
+      .map((el) => el.className);
+    expect(stops).toEqual(["tl-comment-input", "send-split-side send-split-later"]);
+    // A press takes no focus, whether the text has it or not.
+    const input = formInput(float);
+    for (const focused of [input, sideOf(float, "後で")]) {
+      focused.focus();
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      remove.dispatchEvent(down);
+      expect(down.defaultPrevented).toBe(true);
+    }
+    // Not confirmed: nothing is taken back and the form stays.
+    await pressed(remove);
+    expect(asked).toEqual(["このコメントを削除しますか？"]);
+    expect(deletes).toEqual([]);
+    expect(root.querySelector(".tl-comment-float")).not.toBeNull();
+    await pressed(remove);
+    expect(deletes).toEqual([{ cid: "c0001", seen: "v1" }]);
+    expect(root.querySelector(".tl-comment-float")).toBeNull();
+  });
+
+  // 本文が空の時の ⌘Enter (kawaz 2026-12-02): 編集で開いたものは confirm で OK なら削除、
+  // 新規は確かめずに閉じる。空の時に区画を押しても今のまま何もしない。
+  test("⌘Enter with no text takes 編集's comment back once confirmed, and closes a new one's form unasked", async () => {
+    const { root, deletes, updates, adds } = await open(
+      [...exchange(1)],
+      [comment({ cid: "c0001", body: "元の文", updated_at: "v1" })],
+      "comment",
+    );
+    let confirms = 0;
+    restores.push(
+      stubProperty(window, "confirm", {
+        value: () => {
+          confirms += 1;
+          return true;
+        },
+        configurable: true,
+        writable: true,
+      }),
+    );
+    const commandEnter = async (input: HTMLTextAreaElement) => {
+      await act(async () => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }),
+        );
+        await settled();
+      });
+    };
+    await openReply(root);
+    await write(formInput(openForm(root)), "  ");
+    await commandEnter(formInput(openForm(root)));
+    expect(confirms).toBe(0);
+    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(adds).toEqual([]);
+    await act(() => editButton(unsentBubble(root)).click());
+    const float = openForm(root);
+    await write(formInput(float), "");
+    // The side pressed with no text runs nothing.
+    await pressed(sideOf(float, "後で"));
+    expect(confirms).toBe(0);
+    expect(updates).toEqual([]);
+    await commandEnter(formInput(float));
+    expect(confirms).toBe(1);
+    expect(deletes).toEqual([{ cid: "c0001", seen: "v1" }]);
+    expect(root.querySelector(".tl-comment-float")).toBeNull();
+  });
+
+  test("✕ leaves the comment as it was, and 編集 again starts from the comment", async () => {
     const { root, updates } = await open(
       [...exchange(1)],
       [comment({ cid: "c0001", body: "元の文", updated_at: "v1" })],
       "comment",
     );
-    const bubble = (): HTMLElement =>
-      instanceOf(root.querySelector(".tl-bubble-comment[data-unsent]"), HTMLElement, "bubble");
-    const buttons = (): HTMLButtonElement[] =>
-      [...bubble().querySelectorAll(".tl-comment-actions button")].filter(
-        (b): b is HTMLButtonElement => b instanceof HTMLButtonElement,
-      );
-    const button = (label: string): HTMLButtonElement =>
-      instanceOf(
-        buttons().find((b) => b.textContent === label),
-        HTMLButtonElement,
-        label,
-      );
-    await act(() => button("直す").click());
-    expect(buttons().map((b) => b.textContent)).toEqual([
-      "📎",
-      "📋",
-      "md",
-      "source",
-      "閉じる",
-      "保存",
-    ]);
-    const input = instanceOf(
-      bubble().querySelector(".tl-comment-input"),
-      HTMLTextAreaElement,
-      "the text being changed",
+    await act(() => editButton(unsentBubble(root)).click());
+    await write(formInput(openForm(root)), "直しかけの文");
+    const close = instanceOf(
+      openForm(root).querySelector(".composer-panel-close"),
+      HTMLButtonElement,
+      "✕",
     );
-    await act(() => {
-      input.value = "直しかけの文";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await act(() => button("閉じる").click());
+    await act(() => close.click());
     expect(updates).toEqual([]);
-    expect(bubble().querySelector(".tl-comment-input")).toBeNull();
-    expect(bubble().textContent).toContain("元の文");
-    expect(bubble().textContent).not.toContain("直しかけの文");
+    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(commentTextOf(unsentBubble(root))).toBe("元の文");
+    await act(() => editButton(unsentBubble(root)).click());
+    expect(formInput(openForm(root)).value).toBe("元の文");
   });
 
   test("a resolved thread's bubble is marked, and resolved marks the list", async () => {
@@ -2658,3 +2786,48 @@ describe("the agent's replies (comment_reply)", () => {
     expect(outside.root.querySelector(".tl-bubble-footer .tl-comment-resolve")).toBeNull();
   });
 });
+
+/** The unsent comment's bubble in the 💬 filter (the one there is). */
+function unsentBubble(root: HTMLElement): HTMLElement {
+  return instanceOf(
+    root.querySelector(".tl-bubble-comment[data-unsent]"),
+    HTMLElement,
+    "the unsent bubble",
+  );
+}
+
+/** The 編集 of an unsent comment's bubble, its only button. */
+function editButton(bubble: HTMLElement): HTMLButtonElement {
+  const buttons = [...bubble.querySelectorAll(".tl-comment-actions button")];
+  expect(buttons.map((b) => b.textContent)).toEqual(["編集"]);
+  return instanceOf(buttons[0], HTMLButtonElement, "編集");
+}
+
+/** The text of the comment form `float`. */
+function formInput(float: HTMLElement): HTMLTextAreaElement {
+  return instanceOf(float.querySelector(".tl-comment-input"), HTMLTextAreaElement, "the text");
+}
+
+/** Types `text` as the whole of `input`. */
+async function write(input: HTMLTextAreaElement, text: string): Promise<void> {
+  await act(() => {
+    input.value = text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+/** Every promise the fakes answer at once has run: they resolve in
+ * microtasks, and these run before the next task. */
+function settled(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+/** Presses `button` and lets what it asks of the fakes run to its end. */
+async function pressed(button: HTMLButtonElement): Promise<void> {
+  await act(async () => {
+    button.click();
+    await settled();
+  });
+}
