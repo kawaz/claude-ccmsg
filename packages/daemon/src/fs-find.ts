@@ -28,15 +28,25 @@ import { resolveFindRoot } from "./fs-access.ts";
 import { type IgnoreLayer, isIgnored, readIgnoreLayer } from "./gitignore.ts";
 import type { SessionStatusStore } from "./session-status.ts";
 
-/** Entry types fs_find reports. Directories are matchable targets in their own
- * right (searching "components" should surface the directory too), and
- * symlinks are reported as the link itself, without what it points at (fs_list
- * adds that as `FsEntry.target`; a hit does not carry it). */
+/** Entry types the walk tells apart (by the entry itself, not what a link
+ * points at). Directories are walked but never hits (see walkFind); a symlink
+ * is a hit as the link itself unless it resolves to a directory
+ * (symlinkToDir). */
 function findableType(dirent: fs.Dirent): FsFindHit["type"] | null {
   if (dirent.isDirectory()) return "dir";
   if (dirent.isSymbolicLink()) return "symlink";
   if (dirent.isFile()) return "file";
   return null;
+}
+
+/** The symlink at `abs` resolves to a directory. A dangling or looping link
+ * does not, and stays a hit like a link to a file. */
+async function symlinkToDir(abs: string): Promise<boolean> {
+  try {
+    return (await fs.promises.stat(abs)).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -52,7 +62,7 @@ function findableType(dirent: fs.Dirent): FsFindHit["type"] | null {
  * wants to read first, so the traversal order doubles as the display order and
  * no sort pass is needed.
  *
- * Symlinked directories are matched but never descended into: that is what
+ * Symlinked directories are never descended into: that is what
  * bounds the walk against cycles (`a/link -> a`), and it also keeps every
  * returned path lexically inside the authorized root, so no containment
  * re-check per entry is required. `visited` bounds the cost against a tree
@@ -124,7 +134,13 @@ async function walkFind(
       // ディレクトリはヒットに含めない (kawaz r55m76): FileViewer で開けない
       // ので結果に出ても選べず、件数上限だけを消費する邪魔な行になる。走査
       // 対象としては引き続き queue に積む (配下のファイルを探すため)。
-      if (type !== "dir" && matchesFileSearchQuery(toDisplay(abs), parsed)) {
+      // ディレクトリを指す symlink も同じ扱いでヒットに含めない (降りもしない)。
+      // file を指すもの・壊れたものはヒットに含める。
+      if (
+        type !== "dir" &&
+        matchesFileSearchQuery(toDisplay(abs), parsed) &&
+        !(type === "symlink" && (await symlinkToDir(abs)))
+      ) {
         if (hits.length >= FS_FIND_RESULT_MAX) {
           truncated = true;
           return { hits, truncated };

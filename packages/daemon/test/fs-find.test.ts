@@ -318,9 +318,8 @@ describe("fs_find authorization", () => {
   });
 
   test("never returns paths from outside the root reached via a symlinked directory", async () => {
-    // A symlink to an out-of-root directory is listed (matching fs_list,
-    // which reports links as-is) but is NOT descended into, so the secret
-    // outside can never appear as a hit.
+    // A symlink to an out-of-root directory is NOT descended into, so the
+    // secret outside can never appear as a hit.
     const ctx = await startInProcessDaemon();
     const parent = fixture();
     const cwd = path.join(parent, "cwd");
@@ -362,6 +361,36 @@ describe("fs_find authorization", () => {
         query: "readme",
       });
       expect(res.hits.map((h) => h.path)).toEqual(["loop/target-README.md"]);
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // ディレクトリはヒットに含めない (kawaz r55m76) のと同じく、ディレクトリを指す
+  // symlink も含めない (押しても FileViewer で開けない)。file を指すもの・壊れた
+  // ものは link そのものとしてヒットに含める。
+  test("a symlink to a directory is not a hit; one to a file and a dangling one are", async () => {
+    const ctx = await startInProcessDaemon();
+    const cwd = fixture();
+    fs.mkdirSync(path.join(cwd, "docs-dir"));
+    fs.writeFileSync(path.join(cwd, "docs-file.md"), "");
+    fs.symlinkSync("docs-dir", path.join(cwd, "docs-link-dir"));
+    fs.symlinkSync("docs-file.md", path.join(cwd, "docs-link-file"));
+    fs.symlinkSync("docs-missing", path.join(cwd, "docs-link-dangling"));
+    try {
+      await sessionConn(ctx, A, { cwd });
+      const user = await userConn(ctx);
+      const res = await user.requestOk({
+        op: "fs_find",
+        sid: A,
+        kind: "contained",
+        query: "docs",
+      });
+      expect(res.hits).toEqual([
+        { path: "docs-file.md", type: "file" },
+        { path: "docs-link-dangling", type: "symlink" },
+        { path: "docs-link-file", type: "symlink" },
+      ]);
     } finally {
       await stopInProcessDaemon(ctx);
     }
