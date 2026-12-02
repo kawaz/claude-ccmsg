@@ -11,6 +11,7 @@
 // one form open, are the Timeline's (TimelineCommentsContext).
 import type { ComponentChildren } from "preact";
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useSyncExternalStore } from "preact/compat";
 import {
   attachmentLinkedText,
   commentBlockOf,
@@ -69,7 +70,13 @@ import {
   useAttachmentInput,
   type AttachmentBoxContent,
 } from "../useAttachmentInput.ts";
-import { clearFormDraft, loadFormDraft, saveFormDraft } from "./comment-form-drafts.ts";
+import {
+  clearFormDraft,
+  hasFormDraft,
+  loadFormDraft,
+  saveFormDraft,
+  subscribeFormDrafts,
+} from "./comment-form-drafts.ts";
 import { BodyViewTabs } from "./bubbles.tsx";
 import { BubbleFooter } from "./BubbleFooter.tsx";
 import { UserWrittenText } from "./segments.tsx";
@@ -119,7 +126,11 @@ export function itemCommentTarget(uuid: string, on: ItemCommentOn): CommentTarge
  * The labels are the CSS `content`, not text of the DOM (as 「! で実行」 is,
  * PermitRequestBubble's BangButton): it is inside the bubble's body, where
  * text would join what is selected and copied, and the body's text. The
- * name read out is its aria-label. */
+ * name read out is its aria-label.
+ *
+ * While the form it opens is closed with something written in it kept
+ * (comment-form-drafts.ts), 返信 shows so as the closed FAB with a draft
+ * does: its colour and its bounce, and the FAB's title. */
 export function CommentReplyRow({
   resolve,
   read,
@@ -135,6 +146,12 @@ export function CommentReplyRow({
     setRegion(row?.parentElement ?? null);
   }, []);
   const regions = comments?.regions;
+  const sid = comments?.sid;
+  const targetKey = target?.key;
+  const drafted = useSyncExternalStore(
+    subscribeFormDrafts,
+    () => sid !== undefined && targetKey !== undefined && hasFormDraft(sid, targetKey),
+  );
   useLayoutEffect(() => {
     if (region === null || regions === undefined || target === null) return;
     regions.set(region, target);
@@ -148,6 +165,8 @@ export function CommentReplyRow({
   // way to the person's next comment (§12「↓続きへ↓」).
   const next =
     target.anchor.kind === "comment" ? comments.continuationOf(target.anchor.cid) : undefined;
+  const expanded = comments.form?.target.key === target.key;
+  const waiting = drafted && !expanded;
   return (
     <>
       <div class="tl-comment-reply-row" ref={rowRef}>
@@ -164,11 +183,11 @@ export function CommentReplyRow({
           {read !== undefined ? <ReadMarkToggle sid={comments.sid} uuid={read} /> : null}
           <button
             type="button"
-            class="tl-comment-reply"
+            class={waiting ? "tl-comment-reply tl-comment-reply-draft" : "tl-comment-reply"}
             aria-label="返信"
-            title="このバブルにコメントする"
+            title={waiting ? "書きかけの下書きがあります" : "このバブルにコメントする"}
             aria-haspopup="dialog"
-            aria-expanded={comments.form?.target.key === target.key}
+            aria-expanded={expanded}
             onClick={(event) =>
               comments.openForm(
                 target,

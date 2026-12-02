@@ -1701,6 +1701,86 @@ describe("what the form held is kept for its target", () => {
   });
 });
 
+// 何を保証するか (DR-0062 §3、kawaz 2026-12-02): 書きかけを残して閉じたフォームを開く「返信」は、
+// 閉じた FAB の下書きと同じ合図 (tl-comment-reply-draft のクラスと FAB の title) を出す。開いている
+// 間・空にして閉じた後・保存できた後は出さず、書きかけの無い別の対象の「返信」にも出さない。
+describe("返信 shows a form closed with something written in it", () => {
+  function replyOf(root: HTMLElement, n: number): HTMLButtonElement {
+    return instanceOf(
+      itemOf(root, uuidOf("a", n)).querySelector(".tl-comment-reply"),
+      HTMLButtonElement,
+      "返信",
+    );
+  }
+  function drafted(button: HTMLButtonElement): boolean {
+    return button.classList.contains("tl-comment-reply-draft");
+  }
+  async function write(root: HTMLElement, text: string): Promise<void> {
+    const input = instanceOf(
+      openForm(root).querySelector(".tl-comment-input"),
+      HTMLTextAreaElement,
+      "the form's text",
+    );
+    await act(() => {
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  async function close(root: HTMLElement): Promise<void> {
+    const button = instanceOf(
+      openForm(root).querySelector(".composer-panel-close"),
+      HTMLButtonElement,
+      "✕",
+    );
+    await act(() => button.click());
+    expect(root.querySelector(".tl-comment-float")).toBeNull();
+  }
+
+  test("closed with text in it, its 返信 (only) shows so; open, it does not", async () => {
+    const { root } = await open([...exchange(1), ...exchange(2)]);
+    expect(drafted(replyOf(root, 1))).toBe(false);
+    expect(replyOf(root, 1).title).toBe("このバブルにコメントする");
+    await act(() => replyOf(root, 1).click());
+    await write(root, "書きかけ");
+    expect(drafted(replyOf(root, 1))).toBe(false);
+    await close(root);
+    expect(drafted(replyOf(root, 1))).toBe(true);
+    expect(replyOf(root, 1).title).toBe("書きかけの下書きがあります");
+    expect(replyOf(root, 1).getAttribute("aria-label")).toBe("返信");
+    expect(drafted(replyOf(root, 2))).toBe(false);
+    // Another target's form opened: this one's 返信 still shows its draft.
+    await act(() => replyOf(root, 2).click());
+    expect(drafted(replyOf(root, 1))).toBe(true);
+    expect(drafted(replyOf(root, 2))).toBe(false);
+  });
+
+  test("emptied and closed, it shows nothing", async () => {
+    const { root } = await open([...exchange(1)]);
+    await act(() => replyOf(root, 1).click());
+    await write(root, "書きかけ");
+    await close(root);
+    expect(drafted(replyOf(root, 1))).toBe(true);
+    await act(() => replyOf(root, 1).click());
+    await write(root, "");
+    await close(root);
+    expect(drafted(replyOf(root, 1))).toBe(false);
+    expect(replyOf(root, 1).title).toBe("このバブルにコメントする");
+  });
+
+  test("sent from the form opened again, it shows nothing", async () => {
+    const { root, adds } = await open([...exchange(1)]);
+    await act(() => replyOf(root, 1).click());
+    await write(root, "書きかけ");
+    await close(root);
+    expect(drafted(replyOf(root, 1))).toBe(true);
+    await act(() => replyOf(root, 1).click());
+    await writeAndSubmit(root, "送る");
+    expect(adds).toHaveLength(1);
+    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(drafted(replyOf(root, 1))).toBe(false);
+  });
+});
+
 // 何を保証するか (DR-0062 §3、§11、kawaz 2026-11-24): フォームの「送る」は、溜めた未送信の
 // コメントと FAB の下書き (btw のコメント・届いたか分からない下書きは除く) を書いた時刻の順に
 // 送り、いま書いたコメントを最後に置く (1 つの queue_send)。「後で」は保存だけで何も送らず、
