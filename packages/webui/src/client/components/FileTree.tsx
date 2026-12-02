@@ -556,8 +556,8 @@ function Nodes({
           );
         }
         if (entry.type === "symlink" && entry.target !== "file") {
-          // A link the daemon would not open — it leaves the surface the
-          // listing came from, dangles, or names a socket/FIFO/device. Drawn
+          // A link the daemon would not open — it dangles, loops, or names a
+          // socket/FIFO/device. Drawn
           // like an "other" entry (muted, not a link) with the symlink glyph,
           // so it reads as present but not openable.
           return (

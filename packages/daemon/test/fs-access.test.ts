@@ -269,32 +269,35 @@ describe("fs_list / fs_read", () => {
     }
   });
 
-  test("security: a symlink whose target is outside root is path_forbidden to read/list, even though the link itself is a root-relative name", async () => {
+  // DR-0008 §3 (kawaz 2026-12-02): a read is judged by the root-relative name,
+  // not by where the symlinks on the way lead.
+  test("a symlink whose target is outside root is read and listed by its root-relative name", async () => {
     const ctx = await startInProcessDaemon();
     const root = fixtureDir("fsroot");
     const outside = fixtureDir("fsroot");
     try {
       fs.writeFileSync(path.join(outside, "secret.txt"), "outside secret");
       fs.mkdirSync(path.join(outside, "secret_dir"));
+      fs.writeFileSync(path.join(outside, "secret_dir", "inner.txt"), "inner");
       fs.symlinkSync(path.join(outside, "secret.txt"), path.join(root, "link_out_file"));
       fs.symlinkSync(path.join(outside, "secret_dir"), path.join(root, "link_out_dir"));
 
       const c = await sessionConn(ctx, A, { cwd: root });
-      const read = await c.requestError({
+      const read = await c.requestOk({
         op: "fs_read",
         sid: A,
         path: "link_out_file",
       });
-      expect(read.ok).toBe(false);
-      expect(read.error.code).toBe("path_forbidden");
+      expect(read.content).toBe("outside secret");
+      expect(read.path).toBe("link_out_file");
 
-      const list = await c.requestError({
+      const list = await c.requestOk({
         op: "fs_list",
         sid: A,
         path: "link_out_dir",
       });
-      expect(list.ok).toBe(false);
-      expect(list.error.code).toBe("path_forbidden");
+      expect(list.path).toBe("link_out_dir");
+      expect(list.entries.map((e) => e.name)).toEqual(["inner.txt"]);
     } finally {
       await stopInProcessDaemon(ctx);
       fs.rmSync(root, { recursive: true, force: true });
@@ -485,7 +488,9 @@ describe("fs_list / fs_read", () => {
     }
   });
 
-  test("security: a missing leaf under a root-escaping symlink directory is path_forbidden, not not_found (existence not leaked)", async () => {
+  // The directory behind the link is readable (DR-0008 §3), so a missing leaf
+  // there is an ordinary not_found: there is no existence to hide.
+  test("a missing leaf under a root-escaping symlink directory is not_found", async () => {
     const ctx = await startInProcessDaemon();
     const root = fixtureDir("fsroot");
     const outside = fixtureDir("fsroot");
@@ -500,7 +505,7 @@ describe("fs_list / fs_read", () => {
         path: "lnk_out_dir/missing",
       });
       expect(res.ok).toBe(false);
-      expect(res.error.code).toBe("path_forbidden");
+      expect(res.error.code).toBe("not_found");
     } finally {
       await stopInProcessDaemon(ctx);
       fs.rmSync(root, { recursive: true, force: true });
@@ -1445,11 +1450,9 @@ describe("fs_list_workspace / fs_read_workspace (DR-0026)", () => {
     }
   });
 
-  test("security: symlink escape from within a folder root is rejected by realpath", async () => {
-    // A symlink placed inside the listed folder that points outside it
-    // must not become a browsable escape. The daemon realpaths the request
-    // before checking the allowlist prefix; the resolved target lands
-    // outside every folder root and comes back path_forbidden.
+  test("a symlink from within a folder root to outside it is read by its in-folder name", async () => {
+    // DR-0008 §3: a read is judged by the requested spelling, which lies in
+    // the listed folder; where the link leads does not refuse it.
     const ctx = await startInProcessDaemon();
     const parent = fs.realpathSync(fixtureDir("fsroot"));
     const cwd = path.join(parent, "cwd");
@@ -1464,12 +1467,12 @@ describe("fs_list_workspace / fs_read_workspace (DR-0026)", () => {
     try {
       await sessionWithWorkspace(ctx, A, cwd, JSON.stringify({ folders: [{ path: "../listed" }] }));
       const user = await userConn(ctx);
-      const res = await user.requestError({
+      const res = await user.requestOk({
         op: "fs_read_workspace",
         sid: A,
         path: path.join(escape, "target.txt"),
       });
-      expect(res.error.code).toBe("path_forbidden");
+      expect(res.content).toBe("outside");
     } finally {
       await stopInProcessDaemon(ctx);
       fs.rmSync(parent, { recursive: true, force: true });
@@ -2329,7 +2332,9 @@ describe("repo_root containment (DR-0008 addendum)", () => {
     }
   });
 
-  test("採用時でも repo_root 内からの symlink 脱出は塞がっている", async () => {
+  // DR-0008 §3: 読み出しは repo_root からの相対の字面で判定する。symlink の先が
+  // repo_root の外でも名前で読めるが、`..` で repo_root の外に出る綴りは拒否する。
+  test("採用時は repo_root 内の symlink を名前で読み、`..` で repo_root の外には出られない", async () => {
     const ctx = await startInProcessDaemon();
     const container = fixtureDir("fsroot");
     const main = path.join(container, "main");
@@ -2339,10 +2344,16 @@ describe("repo_root containment (DR-0008 addendum)", () => {
     fs.symlinkSync(path.join(outside, "secret.txt"), path.join(main, "link_out"));
     try {
       const c = await sessionConn(ctx, A, { cwd: main, repo_root: container });
-      const res = await c.requestError({
+      const read = await c.requestOk({
         op: "fs_read",
         sid: A,
         path: "main/link_out",
+      });
+      expect(read.content).toBe("outside secret");
+      const res = await c.requestError({
+        op: "fs_read",
+        sid: A,
+        path: `../${path.basename(outside)}/secret.txt`,
       });
       expect(res.ok).toBe(false);
       expect(res.error.code).toBe("path_forbidden");

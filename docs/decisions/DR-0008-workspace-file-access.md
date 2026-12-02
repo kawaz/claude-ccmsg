@@ -35,11 +35,16 @@ webui workspace UI の Phase 1 スコープ確定にあたり、kawaz が優先�
 - 任意パス API (例: `{"op":"fs_read","path":"/etc/passwd"}` のような絶対パス許可、または env で許可 root を追加登録する方式) は不採用: browser 経由でホスト全体の任意ファイルへの到達路を作ることになり、DR-0004 が確立した trust model (「webui から到達できるのは kawaz 本人の操作範囲に限る」) を再び壊す。DR-0004 Critical trust-model 修正の教訓 (source-IP allowlist だけでは reachable == user を保証できない) と同種の失敗パターンを、機能追加のたびに再導入しないための制約
 - 「現在接続中セッションの cwd」に絞ることで、閲覧可能な範囲は「kawaz が既に実際に Claude Code セッションを走らせているディレクトリ」に自動的に一致する — 新たな許可設定を用意しなくても安全側に閉じる
 
-### 3. realpath containment 検証で symlink 脱出を遮断 [提案]
+### 3. 読み出しは要求の相対パスの字面で、書き込みは realpath で root の中を検証する [kawaz]
 
-- `fs_list`/`fs_read` が受け取った相対 `path` はセッション cwd を root として解決した後、**realpath を取ってから root prefix 一致を検証**する。root の中を指す symlink は辿れる (その下の `fs_list`/`fs_read` が通る)。root 外を指す symlink を辿ろうとする操作は `path_forbidden` で拒否する
-- `fs_list` の一覧で symlink は `FsEntry.type: "symlink"` のまま返し、指す先が同じ検証を通る (root の中に解決できる) 時だけ `FsEntry.target` に指す先の種別 (`dir` / `file` / `other`) を付ける。root 外を指すもの・壊れたものには付けない。`fs_list_workspace` も同じで、検証の範囲が workspace folders になる。webui は `target: "dir"` を symlink の印を付けたディレクトリとして展開し、`target: "file"` をファイルとして開き、それ以外 (`target` が無い・`other`) は開けない行として出す
-- 文字列ベースの `..` チェックだけでは不十分 (symlink 経由で root 外の実体に到達できてしまう) なため、実際の OS レベル解決結果 (realpath) を根拠にする
+kawaz 2026-12-02「プロジェクト内のディレクトリパスでアクセス可能な限りはプロジェクト内ファイルとして見れてください」(例: `$TMPDIR` = `<repo>/tmp.local/<id>` が root の外の一時ディレクトリを指す symlink)。
+
+- **読み出し** (`fs_list` / `fs_read`、`fs_list_workspace` / `fs_read_workspace`、画像の serve、sandbox、`fs_stat_batch`): 要求の `path` を root (workspace の節は各 folder) に対して字面で正規化し、その結果が root の中なら読む。途中の symlink の解決先が root の外でも拒まない。絶対パス (contained の場合) と、正規化で root の外に出る `..` は `path_forbidden` で拒否する。`..` はファイルシステムに問い合わせる前に字面で畳むので、`link/..` は常に root を指す
+- **書き込み** (`fs_create` / `fs_edit` / `fs_delete`) と `fs_find` の起点: realpath を取ってから root prefix 一致を検証し、解決先が root の外なら `path_forbidden` で拒否する
+- 読み出しで symlink の先を問わない理由: webui を見るのは kawaz だけで、root の中に symlink を置けるのは kawaz とそのエージェントであり、どちらも symlink の先のファイルを直接読める。読み出しを字面で判定しても、到達できる範囲は既に読める範囲を越えない
+- `fs_list` の返す `path` は要求の綴り (root からの相対の字面) で返す。realpath から取ると root の外では `../..` になるため
+- `fs_list` の一覧で symlink は `FsEntry.type: "symlink"` のまま返し、指す先が解決できる時は `FsEntry.target` に種別 (`dir` / `file` / `other`) を付ける。壊れたもの・循環するものには付けない。webui は `target: "dir"` を symlink の印を付けたディレクトリとして展開し、`target: "file"` をファイルとして開き、それ以外 (`target` が無い・`other`) は開けない行として出す
+- `fs_find` は symlink のディレクトリに降りない (循環の回避)。ツリーの展開は 1 段ずつの遅延読みなので、循環する symlink を開いても 1 回の要求で 1 段しか進まない
 
 ### 4. hello を fs_list / fs_read の必須前提にする (IDENTITY_OPS へ追加) [提案]
 

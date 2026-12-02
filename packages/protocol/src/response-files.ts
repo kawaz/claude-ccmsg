@@ -56,11 +56,10 @@ export type FsFindResponse = Output<typeof FsFindResponseSchema>;
 export const FsEntrySchema = v.object({
   name: v.string(),
   type: v.picklist(["file", "dir", "symlink", "other"]),
-  /** Symlinks only: what the link resolves to, present only when it resolves
-   * inside the same surface the listing was authorized against (the
-   * containment root for fs_list, the workspace folders for
-   * fs_list_workspace). Absent for a link that escapes it or does not resolve
-   * (dangling, loop) — those are listed but cannot be opened. */
+  /** Symlinks only: what the link resolves to, wherever that is — a read
+   * through the link is judged by its name, not by where it leads (DR-0008
+   * §3). Absent for a link that does not resolve (dangling, loop); those are
+   * listed but cannot be opened. */
   target: v.optional(v.picklist(["file", "dir", "other"])),
   /** bytes, files only */
   size: v.optional(v.number()),

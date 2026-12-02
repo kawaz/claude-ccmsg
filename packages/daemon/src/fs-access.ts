@@ -199,7 +199,11 @@ export interface ContainedErr {
 
 /**
  * Resolve `reqPath` relative to the containment root `root` to a realpath
- * guaranteed to be inside it, or a fail-closed error.
+ * guaranteed to be inside it, or a fail-closed error. The strict resolver:
+ * the writing ops (fs_create / fs_edit / fs_delete), fs_find's walk root and
+ * agent-transcripts use it. The reading ops of the Files pane use
+ * resolveReadable instead, which judges the requested name rather than where
+ * its symlinks lead (DR-0008 §3).
  *
  * Three checks, in order:
  *  1. Absolute rejection: the wire contract (FsListRequest/FsReadRequest)
@@ -310,6 +314,52 @@ export async function resolveContained(
   }
 }
 
+/** `reqPath` normalized against `root` — the spelling a read is judged by and
+ * echoed back in. */
+function lexicalCandidate(root: string, reqPath: string): string {
+  return path.resolve(root, reqPath === "." ? "" : reqPath);
+}
+
+/**
+ * Resolve `reqPath` for a read (fs_list / fs_read / fs_serve / sandbox /
+ * fs_stat_batch): the requested name decides, not where its symlinks lead
+ * (DR-0008 §3). An absolute `reqPath`, or one whose normalized form leaves
+ * `root` (`..`), is path_forbidden, exactly as in resolveContained. A name
+ * inside `root` is then realpath'd for the open that follows, wherever that
+ * lands — `root/tmp -> /elsewhere/tmp` is read as part of the root. ENOENT
+ * (including a dangling link) is not_found; any other resolve failure (a
+ * symlink loop, permission denied, a file in the middle of the path) is
+ * path_forbidden, failing closed as resolveContained does.
+ *
+ * The normalization happens before the filesystem is consulted, so `..`
+ * always means the lexical parent: `link/..` is the root, never the parent of
+ * the link's target.
+ */
+export async function resolveReadable(
+  root: string,
+  reqPath: string,
+): Promise<ContainedOk | ContainedErr> {
+  if (path.isAbsolute(reqPath)) {
+    return { ok: false, code: ErrorCode.path_forbidden, msg: `path must be relative: ${reqPath}` };
+  }
+  const candidate = lexicalCandidate(root, reqPath);
+  if (!isInsideRoot(root, candidate)) {
+    return {
+      ok: false,
+      code: ErrorCode.path_forbidden,
+      msg: `path escapes session root: ${reqPath}`,
+    };
+  }
+  try {
+    return { ok: true, realPath: await fs.promises.realpath(candidate) };
+  } catch (e) {
+    if (e instanceof Error && "code" in e && e.code === "ENOENT") {
+      return { ok: false, code: ErrorCode.not_found, msg: `not found: ${reqPath}` };
+    }
+    return { ok: false, code: ErrorCode.path_forbidden, msg: `cannot resolve path: ${reqPath}` };
+  }
+}
+
 // --- fs_list ---------------------------------------------------------------
 
 function compareEntries(a: FsEntry, b: FsEntry): number {
@@ -334,25 +384,13 @@ function insideAnyFolder(folders: readonly string[], candidate: string): boolean
   return folders.some((folder) => isInsideRoot(folder, candidate));
 }
 
-/** What a listed symlink resolves to, when it resolves inside the surface the
- * listing was authorized against (`contains`: the same realpath test the list
- * and read ops apply to a path through the link). `undefined` for a link that
- * escapes it or does not resolve (dangling, loop): opening it would be
- * refused, so the listing says nothing about what lies behind it. */
-async function symlinkTarget(
-  full: string,
-  contains: (realPath: string) => boolean,
-): Promise<FsEntry["target"]> {
-  let real: string;
-  try {
-    real = await fs.promises.realpath(full);
-  } catch {
-    return undefined;
-  }
-  if (!contains(real)) return undefined;
+/** What a listed symlink resolves to, wherever that is: a read through the
+ * link's name is judged by that name (resolveReadable), not by where the link
+ * leads. `undefined` for a link that does not resolve (dangling, loop). */
+async function symlinkTarget(full: string): Promise<FsEntry["target"]> {
   let stat: fs.Stats;
   try {
-    stat = await fs.promises.stat(real);
+    stat = await fs.promises.stat(full);
   } catch {
     return undefined;
   }
@@ -362,15 +400,10 @@ async function symlinkTarget(
 }
 
 /** The shared body of both list ops: one `lstat` per name, in stable sort
- * order, plus a resolve of each symlink checked against `contains`
- * (symlinkTarget). Each stat is an await, so listing a directory with
- * thousands of entries re-enters the event loop between entries rather than
- * holding it for the whole directory (DR-0029). */
-async function statEntries(
-  dir: string,
-  names: string[],
-  contains: (realPath: string) => boolean,
-): Promise<FsEntry[]> {
+ * order, plus a follow of each symlink (symlinkTarget). Each stat is an await,
+ * so listing a directory with thousands of entries re-enters the event loop
+ * between entries rather than holding it for the whole directory (DR-0029). */
+async function statEntries(dir: string, names: string[]): Promise<FsEntry[]> {
   const entries: FsEntry[] = [];
   for (const name of names) {
     const full = path.join(dir, name);
@@ -384,7 +417,7 @@ async function statEntries(
       continue;
     }
     const type = lstatType(stat);
-    const target = type === "symlink" ? await symlinkTarget(full, contains) : undefined;
+    const target = type === "symlink" ? await symlinkTarget(full) : undefined;
     entries.push({
       name,
       type,
@@ -414,7 +447,7 @@ export async function fsList(
   if (!rootResult.ok) return rootResult;
   const root = rootResult.root;
 
-  const resolved = await resolveContained(root, reqPath ?? "");
+  const resolved = await resolveReadable(root, reqPath ?? "");
   if (!resolved.ok) return resolved;
 
   let dirStat: fs.Stats;
@@ -430,10 +463,11 @@ export async function fsList(
   const entries = await statEntries(
     resolved.realPath,
     await fs.promises.readdir(resolved.realPath),
-    (realPath) => isInsideRoot(root, realPath),
   );
 
-  const relPath = path.relative(root, resolved.realPath);
+  // The requested spelling, not the realpath's: through a symlink that leaves
+  // the root, the realpath relative to it would be a `../..` path.
+  const relPath = path.relative(root, lexicalCandidate(root, reqPath ?? ""));
   return { ok: true, data: { sid, path: relPath, entries } };
 }
 
@@ -515,12 +549,12 @@ export async function fsRead(
     return { ok: false, code: ErrorCode.invalid_args, msg: "fs_read requires path" };
   }
 
-  const resolved = await resolveContained(root, reqPath);
+  const resolved = await resolveReadable(root, reqPath);
   if (!resolved.ok) return resolved;
   return await readRegularFile(
     sid,
     resolved.realPath,
-    path.relative(root, resolved.realPath),
+    path.relative(root, lexicalCandidate(root, reqPath)),
     reqPath,
   );
 }
@@ -638,6 +672,32 @@ async function resolveWorkspaceContained(
   }
 }
 
+/** Resolve `reqPath` for a read on the workspace surface (fs_list_workspace /
+ * fs_read_workspace / fs_serve / sandbox / fs_stat_batch): a path whose
+ * normalized spelling lies inside a folder is read wherever its symlinks lead,
+ * as resolveReadable does for the containment root (DR-0008 §3). Any other
+ * spelling falls back to resolveWorkspaceContained, so a path spelled through
+ * a symlink *to* a folder (`/tmp/...` for a `/private/tmp/...` folder) keeps
+ * being accepted by its realpath, and every refusal keeps its code. `..` is
+ * normalized before the lexical test, so it cannot step out of a folder. */
+async function resolveWorkspaceReadable(
+  allowlist: readonly string[],
+  reqPath: string,
+): Promise<ContainedOk | ContainedErr> {
+  const requested = path.isAbsolute(reqPath) ? path.normalize(reqPath) : null;
+  if (requested === null || !insideAnyFolder(allowlist, requested)) {
+    return await resolveWorkspaceContained(allowlist, reqPath);
+  }
+  try {
+    return { ok: true, realPath: await fs.promises.realpath(requested) };
+  } catch (e) {
+    if (e instanceof Error && "code" in e && e.code === "ENOENT") {
+      return { ok: false, code: ErrorCode.not_found, msg: `not found: ${reqPath}` };
+    }
+    return { ok: false, code: ErrorCode.path_forbidden, msg: `cannot resolve path: ${reqPath}` };
+  }
+}
+
 /** Pull the workspace_folders allowlist for a session from the folded status
  * snapshot. Called by both fs_list_workspace and fs_read_workspace so the two
  * ops share a single source of truth — the snapshot is what the client also
@@ -662,7 +722,7 @@ export async function fsListWorkspace(
 ): Promise<FsAccessResult<Omit<FsListResponse, "ok">>> {
   const allow = await getWorkspaceAllowlist(sessions, statusStore, sid);
   if (!allow.ok) return allow;
-  const resolved = await resolveWorkspaceContained(allow.folders, reqPath);
+  const resolved = await resolveWorkspaceReadable(allow.folders, reqPath);
   if (!resolved.ok) return resolved;
 
   let dirStat: fs.Stats;
@@ -682,7 +742,6 @@ export async function fsListWorkspace(
   const entries = await statEntries(
     resolved.realPath,
     await fs.promises.readdir(resolved.realPath),
-    (realPath) => insideAnyFolder(allow.folders, realPath),
   );
 
   // Response `path` is the absolute realpath — the client keyed the request
@@ -700,7 +759,7 @@ export async function fsReadWorkspace(
 ): Promise<FsAccessResult<Omit<FsReadResponse, "ok">>> {
   const allow = await getWorkspaceAllowlist(sessions, statusStore, sid);
   if (!allow.ok) return allow;
-  const resolved = await resolveWorkspaceContained(allow.folders, reqPath);
+  const resolved = await resolveWorkspaceReadable(allow.folders, reqPath);
   if (!resolved.ok) return resolved;
   return await readRegularFile(sid, resolved.realPath, resolved.realPath, reqPath);
 }
@@ -762,13 +821,20 @@ export async function resolveFindRoot(
  *  fs_read / fs_read_external / fs_read_workspace use — the only differences
  *  are that this helper stops at "authorized realpath" (the HTTP serve layer
  *  streams bytes itself with a proper Content-Type) and imposes no
- *  FS_READ_MAX_BYTES cap so a screenshot larger than 512 KiB still renders. */
+ *  FS_READ_MAX_BYTES cap so a screenshot larger than 512 KiB still renders.
+ *
+ *  `access` picks the containment rule (DR-0008 §3): `"read"` judges the
+ *  requested name (resolveReadable / resolveWorkspaceReadable), `"write"` —
+ *  fs_edit and fs_delete — requires the realpath itself to stay inside
+ *  (resolveContained / resolveWorkspaceContained). `external` is one exact
+ *  allowlist either way. */
 export async function fsResolveForServe(
   sessions: SessionLookup,
   statusStore: SessionStatusStore,
   sid: string,
   reqPath: string,
   kind: "contained" | "external" | "workspace",
+  access: "read" | "write",
 ): Promise<FsAccessResult<{ realPath: string; size: number }>> {
   let realPath: string;
   if (kind === "contained") {
@@ -777,7 +843,10 @@ export async function fsResolveForServe(
     if (reqPath === "") {
       return { ok: false, code: ErrorCode.invalid_args, msg: "fs_serve requires path" };
     }
-    const resolved = await resolveContained(rootResult.root, reqPath);
+    const resolved =
+      access === "read"
+        ? await resolveReadable(rootResult.root, reqPath)
+        : await resolveContained(rootResult.root, reqPath);
     if (!resolved.ok) return resolved;
     realPath = resolved.realPath;
   } else if (kind === "external") {
@@ -798,7 +867,10 @@ export async function fsResolveForServe(
   } else {
     const allow = await getWorkspaceAllowlist(sessions, statusStore, sid);
     if (!allow.ok) return allow;
-    const resolved = await resolveWorkspaceContained(allow.folders, reqPath);
+    const resolved =
+      access === "read"
+        ? await resolveWorkspaceReadable(allow.folders, reqPath)
+        : await resolveWorkspaceContained(allow.folders, reqPath);
     if (!resolved.ok) return resolved;
     realPath = resolved.realPath;
   }
@@ -892,27 +964,45 @@ export async function fsStatBatch(
       //    that reaches the root through a symlink (`/tmp/...` on macOS, where
       //    `/tmp` -> `/private/tmp`) fails the string compare and the path
       //    silently degrades to `null` even though fs_read would serve it.
+      //    The input as spelled is tried second: a file below a symlink that
+      //    leaves the root (`<root>/tmp.local/x -> /elsewhere`) has its
+      //    realpath outside, yet fs_read serves it by that spelling
+      //    (DR-0008 §3).
       if (containmentRoot) {
         const prefix = containmentRoot.endsWith(path.sep)
           ? containmentRoot
           : containmentRoot + path.sep;
         const canonical = await realpathOrSelf(normalized);
-        if (canonical.startsWith(prefix)) {
-          const rel = canonical.slice(prefix.length);
-          if (rel !== "") {
-            const r = await fsResolveForServe(sessions, statusStore, sid, rel, "contained");
-            if (r.ok) return { kind: "contained", path: rel };
-          }
+        for (const spelling of canonical === normalized ? [canonical] : [canonical, normalized]) {
+          if (!spelling.startsWith(prefix)) continue;
+          const rel = spelling.slice(prefix.length);
+          if (rel === "") continue;
+          const r = await fsResolveForServe(sessions, statusStore, sid, rel, "contained", "read");
+          if (r.ok) return { kind: "contained", path: rel };
         }
       }
 
       // 2) workspace: absolute path is under a DR-0026 workspace_folders entry.
-      const rWs = await fsResolveForServe(sessions, statusStore, sid, normalized, "workspace");
+      const rWs = await fsResolveForServe(
+        sessions,
+        statusStore,
+        sid,
+        normalized,
+        "workspace",
+        "read",
+      );
       if (rWs.ok) return { kind: "workspace", path: normalized };
 
       // 3) external: absolute path exactly matches the DR-0024 touched_files
       //    allowlist for this sid.
-      const rEx = await fsResolveForServe(sessions, statusStore, sid, normalized, "external");
+      const rEx = await fsResolveForServe(
+        sessions,
+        statusStore,
+        sid,
+        normalized,
+        "external",
+        "read",
+      );
       if (rEx.ok) return { kind: "external", path: normalized };
 
       return null;
@@ -971,9 +1061,10 @@ export async function fsEdit(
     };
   }
 
-  // Delegate authorization to the read-side resolver so every containment /
-  // allowlist rule fs_read already enforces applies identically here.
-  const resolved = await fsResolveForServe(sessions, statusStore, sid, reqPath, kind);
+  // Delegate authorization to the serve resolver in its write mode: the
+  // realpath itself must stay inside the containment root / workspace
+  // folders, a stricter rule than fs_read's (DR-0008 §3).
+  const resolved = await fsResolveForServe(sessions, statusStore, sid, reqPath, kind, "write");
   if (!resolved.ok) return resolved;
   const { realPath } = resolved.data;
 
@@ -1222,7 +1313,7 @@ export async function fsDelete(
   reqPath: string,
   kind: "contained" | "workspace",
 ): Promise<FsAccessResult<Omit<FsDeleteResponse, "ok">>> {
-  const resolved = await fsResolveForServe(sessions, statusStore, sid, reqPath, kind);
+  const resolved = await fsResolveForServe(sessions, statusStore, sid, reqPath, kind, "write");
   if (!resolved.ok) return resolved;
   const { realPath } = resolved.data;
 

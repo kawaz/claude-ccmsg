@@ -237,7 +237,7 @@ export async function mintSandboxGrant(
   kind: "contained" | "external" | "workspace",
 ): Promise<MintResult<SandboxFileGrant>> {
   if (origin === null) return NOT_CONFIGURED;
-  const resolved = await fsResolveForServe(sessions, statusStore, sid, reqPath, kind);
+  const resolved = await fsResolveForServe(sessions, statusStore, sid, reqPath, kind, "read");
   if (!resolved.ok) return resolved;
   const { realPath } = resolved.data;
 
@@ -564,6 +564,7 @@ async function serveFileGrant(
     grant.sid,
     servePath,
     grant.kind,
+    "read",
   );
   if (!resolved.ok) {
     return new Response(resolved.msg, {

@@ -65,7 +65,7 @@ export async function handleFsServe(
     // existing FileViewer "バイナリファイル" notice, text files use fs_read.
     return new Response("unsupported media type", { status: 415 });
   }
-  const result = await fsResolveForServe(sessions, statusStore, sid, reqPath, kindRaw);
+  const result = await fsResolveForServe(sessions, statusStore, sid, reqPath, kindRaw, "read");
   if (!result.ok) {
     const status =
       result.code === "not_found"
