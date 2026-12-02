@@ -1638,9 +1638,8 @@ details[open] > summary > .session-tree-badges {
  * その分だけ枠が絵の内側へ深く入る。下端も Chromium の絵の下の空き (0.5px と
  * 画素の丸め) の分 1px 上げる。ブラウザごとの振り分けはしない。
  *
- * 枠は絵の右下の角に収まって見える大きさ (kawaz 2026-11-20): 字 0.45rem・行の
- * 高さ 1.15・最小の幅 1.15em で、1 桁は 8.27px 角 (絵の幅の右の約半分)。大きい
- * と枠が絵の左右の真ん中に被って見える。 */
+ * 字は 0.9rem (kawaz 2026-12-02「倍のサイズあって良い」: 0.45rem では絵文字の
+ * 25〜30% で読めなかった)、行の高さ 1.15・最小の幅 1.15em。 */
 .count-badge {
   position: relative;
   display: inline-block;
@@ -1657,7 +1656,7 @@ details[open] > summary > .session-tree-badges {
   border-radius: 0.45em;
   background: var(--danger);
   color: #ffffff;
-  font-size: 0.45rem;
+  font-size: 0.9rem;
   font-weight: 700;
   line-height: 1.15;
   text-align: center;

@@ -9,11 +9,12 @@
 // the room its place wants.
 import type { ComponentChildren } from "preact";
 
-/** What the counter says: none for 0, the number from 1, and `99+` past 99 so
- * the counter keeps its width. */
+/** What the counter says: none for 0, the number from 1, and 99 past 99 —
+ * no `+` and no third digit (kawaz 2026-12-02「99 で cap して良い。+99 とかも
+ * いらん」). */
 export function countBadgeText(count: number): string | null {
   if (count <= 0) return null;
-  return count > 99 ? "99+" : String(count);
+  return String(Math.min(count, 99));
 }
 
 export function CountBadge({ count, children }: { count: number; children: ComponentChildren }) {

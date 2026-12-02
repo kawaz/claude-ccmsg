@@ -1,7 +1,7 @@
 // CountBadge (DR-0050 §3), mounted: what it holds sits in its box with the
 // counter inside that box, after the content (laid over its bottom right by
-// CSS); no counter at 0, the number from 1, and `99+` past 99 (§9 U14) so the
-// counter keeps its width. The styles the counter's place depends on are
+// CSS); no counter at 0, the number from 1, and 99 past 99 (§9 U14) with no
+// `+`. The styles the counter's place depends on are
 // pinned here from app.css; where the counter lands against the emoji's drawn
 // picture (inside its bottom right, in Chromium and WebKit) is layout, which
 // happy-dom does not compute: that is measured in a browser
@@ -59,10 +59,11 @@ describe("CountBadge", () => {
     expect(root.querySelector(".count-badge")?.textContent).toBe("🔔");
   });
 
-  test("the counter is the number from 1, and 99+ past 99", async () => {
+  test("the counter is the number from 1, and 99 past 99", async () => {
     expect((await mount(1)).textContent).toBe("🔔1");
     expect((await mount(99)).textContent).toBe("🔔99");
-    expect((await mount(100)).textContent).toBe("🔔99+");
+    expect((await mount(100)).textContent).toBe("🔔99");
+    expect((await mount(12345)).textContent).toBe("🔔99");
     expect(countBadgeText(0)).toBeNull();
     expect(countBadgeText(-1)).toBeNull();
   });
@@ -84,13 +85,10 @@ describe("CountBadge", () => {
     expect(getComputedStyle(counter).bottom).toBe("1px");
   });
 
-  // 何を保証するか: カウンターは絵の右下の角に収まって見える大きさ
-  // (kawaz 2026-11-20、DR-0050 §3)。字は 0.45rem (16px の絵文字の約 0.45)、
-  // 行の高さ 1.15、最小の幅 1.15em (1 桁で正方形)、左右の余白 0.2em。
-  // Chromium / WebKit で測った大きさ: 1 桁 8.27px 角、2 桁 11.66 × 8.28px、
-  // 99+ 18.23 × 8.28px。1 桁の枠の左端は絵の幅の約 42〜48% にあり、絵の右下の
-  // 半分に収まる (findings 2026-11-12 の追記)。
-  test("the counter is small enough to sit in the picture's bottom right corner", () => {
+  // 何を保証するか: カウンターの字の大きさ (kawaz 2026-12-02、DR-0050 §3)。
+  // 字は 0.9rem、行の高さ 1.15、最小の幅 1.15em (1 桁で正方形)、左右の余白
+  // 0.2em。
+  test("the counter's size is as DR-0050 §3 sets it", () => {
     // Read off the rule as written: happy-dom resolves `em` against 16px, not
     // the counter's own font size.
     const rule = [...(sheet?.sheet?.cssRules ?? [])].find(
@@ -101,7 +99,7 @@ describe("CountBadge", () => {
     expect(
       ["font-size", "line-height", "min-width", "padding"].map((name) => [name, value(name)]),
     ).toEqual([
-      ["font-size", "0.45rem"],
+      ["font-size", "0.9rem"],
       ["line-height", "1.15"],
       ["min-width", "1.15em"],
       ["padding", "0px 0.2em"],
