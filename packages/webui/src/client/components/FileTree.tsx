@@ -982,7 +982,7 @@ export function FileTree({
     // DR-0024 external one (a flat row); which of the two is unknowable until
     // the folder list arrives.
     if (selectedPath.startsWith("/") && workspaceFolders.length === 0) return;
-    const key = `${sid} ${rootPath} ${selectedPath}`;
+    const key = `${sid}\0${rootPath}\0${selectedPath}`;
     if (autoExpandedFor.current === key) return;
     autoExpandedFor.current = key;
     const paths = expandPathsForSelection(selectedPath, rootPath, workspaceFolders);
