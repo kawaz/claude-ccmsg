@@ -110,10 +110,36 @@ class RectLike {
 
 describe("choiceButtonPlace", () => {
   const item = { top: 0, bottom: 2000, left: 0, right: 1000 };
-  // A bubble on the agent's side: room at its right.
-  const bubble = { top: 0, bottom: 2000, left: 0, right: 700 };
+  // A bubble on the agent's side: room at its right, its right edge near the
+  // item's right end, so the button's column is the item's right end (the
+  // place cases below are about the column's height, not its left).
+  const bubble = { top: 0, bottom: 2000, left: 0, right: 960 };
   const seen = { top: 100, bottom: 900, left: 0, right: 1000 };
   const line = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 500 });
+
+  // Just right of the bubble, not at the item's far right end (kawaz
+  // 2026-12-01: on a wide screen the item's right end is far from a bubble
+  // that stops in the middle); no further right than the item's right end.
+  test("just right of the bubble, no further right than the item's right end", () => {
+    const narrow = { top: 0, bottom: 2000, left: 0, right: 700 };
+    expect(
+      choiceButtonPlace({ choice: [line(300, 340)], item, bubble: narrow, seen, size: 44 }),
+    ).toEqual({ left: 704, top: 298 });
+    // Its right edge near the item's right end: at the item's right end.
+    const near = { top: 0, bottom: 2000, left: 0, right: 940 };
+    expect(
+      choiceButtonPlace({ choice: [line(300, 340)], item, bubble: near, seen, size: 44 }),
+    ).toEqual({ left: 944, top: 298 });
+    expect(
+      choiceButtonPlace({
+        choice: [line(300, 340)],
+        item,
+        bubble: { ...near, right: 955 },
+        seen,
+        size: 44,
+      }),
+    ).toEqual({ left: 956, top: 298 });
+  });
 
   test("at the right end of the item, the middle of the choice's height", () => {
     expect(
@@ -149,7 +175,7 @@ describe("choiceButtonPlace", () => {
     const middle = { top: 0, bottom: 2000, left: 300, right: 700 };
     expect(
       choiceButtonPlace({ choice: [line(300, 340)], item, bubble: middle, seen, size: 44 }),
-    ).toEqual({ left: 956, top: 298 });
+    ).toEqual({ left: 704, top: 298 });
     // No room either side (a task-notification's fields): over the bubble at
     // the item's right end.
     expect(

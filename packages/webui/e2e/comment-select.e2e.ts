@@ -168,8 +168,14 @@ for (const engine of BROWSERS) {
         expect(place).not.toBeNull();
         if (place === null) return;
         expect(Math.abs(place.atMiddle - place.middle)).toBeLessThan(2);
+        // Just right of the bubble (a gap of 4), no further right than the
+        // item's right end (kawaz 2026-12-01).
         expect(place.atLeft).toBeGreaterThanOrEqual(place.bubbleRight);
-        expect(Math.abs(place.atRight - place.itemRight)).toBeLessThan(2);
+        expect(place.atRight).toBeLessThanOrEqual(place.itemRight + 1);
+        expect(
+          Math.abs(place.atLeft - (place.bubbleRight + 4)) < 2 ||
+            Math.abs(place.atRight - place.itemRight) < 2,
+        ).toBe(true);
 
         const choice = await page.evaluate(() => {
           const box = document.getSelection()?.getRangeAt(0).getBoundingClientRect();
