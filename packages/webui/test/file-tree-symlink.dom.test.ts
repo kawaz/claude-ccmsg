@@ -179,4 +179,37 @@ describe("Files tree symlink rows", () => {
     expect(listed).toContain("link_dir");
     rowNamed(favorites, "a.tree-file", "hello.txt");
   });
+
+  // fs_delete は名前そのものが symlink なら拒むので、選んだ symlink の行には × を出さない。
+  // 普通のファイルの行には今まで通り出る (対照)。
+  test("a selected file symlink row has no delete button; a selected plain file has one", async () => {
+    const entries: FsEntry[] = [
+      { name: "link_file", type: "symlink", target: "file" },
+      { name: "plain.txt", type: "file" },
+    ];
+    for (const [name, expected] of [
+      ["link_file", false],
+      ["plain.txt", true],
+    ] as const) {
+      const store = newStore();
+      store.dispatch({
+        type: "locator/changed",
+        locator: { view: "session", sid: SID, path: name },
+        sidebar: CLOSED_SIDEBAR,
+      });
+      const ws = wsAnswering(() => entries);
+      const root = await mount(store, ws);
+      await draw(store, ws, root);
+      const row = rowNamed(root, "a.tree-file", name);
+      expect(row.classList.contains("tree-selected")).toBe(true);
+      const line = instanceOf(row.parentElement, HTMLElement, "row line");
+      expect({ name, hasDelete: line.querySelector(".tree-delete-toggle") !== null }).toEqual({
+        name,
+        hasDelete: expected,
+      });
+      await act(() => render(null, root));
+      root.remove();
+      container = null;
+    }
+  });
 });

@@ -454,7 +454,8 @@ function FileNode({
   // `symlink` rows reach here only when fs_list resolved the link to a file
   // (`FsEntry.target`); a link to a directory is a DirNode and one the
   // daemon would not open is drawn as a muted row that is not a link (see
-  // Nodes).
+  // Nodes). A symlink row gets no delete button: fs_delete refuses a name
+  // that is itself a symlink.
   return (
     <li>
       <div class="tree-row-line">
@@ -474,7 +475,7 @@ function FileNode({
           <FileTypeIcon kind={fileIconKind(name, symlink ? "symlink" : "file")} />
           {name}
         </a>
-        {del && selected ? (
+        {del && selected && !symlink ? (
           <button
             type="button"
             class="tree-delete-toggle"

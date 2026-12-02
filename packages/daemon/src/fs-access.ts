@@ -1298,10 +1298,14 @@ export async function fsCreate(
  * surfaces fs_edit reuses via fsResolveForServe. Refuses:
  *   - directories (never recursive; a "delete dir" op would need its own
  *     policy design and the scope was explicitly file-only per kawaz r46 m25)
- *   - symlinks (a symlinked leaf could point outside the containment root
- *     even if the link itself lives inside — we do not follow before unlink,
- *     and unlink of the link itself is not what the viewer's "delete this
- *     file" intent means; refuse rather than surprise)
+ *   - a requested name that is itself a symlink (the leaf of `reqPath` as
+ *     spelled, lstat'd without following it). Authorization resolves the
+ *     path to its realpath, which for such a name is the link's target —
+ *     unlinking that would delete the file the link points at, not the link
+ *     the viewer asked to delete. Unlinking the link itself is not what
+ *     "delete this file" means either, so refuse rather than surprise. A
+ *     symlinked *directory* earlier in the path is not refused: the realpath
+ *     check decides it, as for every write.
  *   - non-regular files (sockets/devices/fifos)
  *
  * Any of these replies invalid_args and no unlink happens.
@@ -1316,6 +1320,26 @@ export async function fsDelete(
   const resolved = await fsResolveForServe(sessions, statusStore, sid, reqPath, kind, "write");
   if (!resolved.ok) return resolved;
   const { realPath } = resolved.data;
+
+  // The requested name as spelled: its last component is lstat'd, so a name
+  // that is a symlink is seen as one even though realPath is its target.
+  let requested: string;
+  if (kind === "contained") {
+    const rootResult = await resolveRoot(sessions, sid);
+    if (!rootResult.ok) return rootResult;
+    requested = lexicalCandidate(rootResult.root, reqPath);
+  } else {
+    requested = path.normalize(reqPath);
+  }
+  let requestedStat: fs.Stats;
+  try {
+    requestedStat = await fs.promises.lstat(requested);
+  } catch {
+    return { ok: false, code: ErrorCode.not_found, msg: `not found: ${reqPath}` };
+  }
+  if (requestedStat.isSymbolicLink()) {
+    return { ok: false, code: ErrorCode.invalid_args, msg: "fs_delete refuses symlinks" };
+  }
 
   // fsResolveForServe already stat'd via lstat and confirmed isFile() (i.e.
   // regular file, not symlink/dir/other) — but re-lstat here so we notice a
