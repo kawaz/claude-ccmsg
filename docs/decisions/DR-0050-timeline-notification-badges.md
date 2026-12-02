@@ -1,6 +1,6 @@
 # DR-0050: TL ヘッダの 🔔🔐 バッジで、未読の say / 許可依頼だけを TL に出すフィルタを URL で切り替える
 
-- Status: Accepted (2026-11-08、kawaz 裁定) — ✅ 実装済み (`notification-badges.ts`、`NotificationBadges` と数を重ねる部品 `CountBadge`、TL のツールバーと Sessions の行のバッジ、locator の `filter`、`.tl-lines[data-filter]` の CSS、`useFilterScroll`、§4 のフィルタの末尾の「全て既読」(`.tl-filter-read-all`、`useSayRead` の `shownUnread`、`usePermitReadAll`)、§10 の worker の say の `ev:"agent_says"` と合流、§5 の op `notification_list` と窓の外の say / 許可依頼の合流 (許可依頼は transcript の `permit` の行から描く形に揃えた、kawaz 2026-11-08)、§4 のフィルタの項目のクリックでの TL に移動 (`useTranscriptLoader` の `loadOlderUntil`、`usePositionPin` の `landOn`、Timeline の `jumpTo`、[DR-0058](./DR-0058-timeline-bookmarks.md) §6))
+- Status: Accepted (2026-11-08、kawaz 裁定) — ✅ 実装済み (`notification-badges.ts`、`NotificationBadges` と数を描く `<emoji-badge>` (`emoji-badge.ts`)、TL のツールバーと Sessions の行のバッジ、locator の `filter`、`.tl-lines[data-filter]` の CSS、`useFilterScroll`、§4 のフィルタの末尾の「全て既読」(`.tl-filter-read-all`、`useSayRead` の `shownUnread`、`usePermitReadAll`)、§10 の worker の say の `ev:"agent_says"` と合流、§5 の op `notification_list` と窓の外の say / 許可依頼の合流 (許可依頼は transcript の `permit` の行から描く形に揃えた、kawaz 2026-11-08)、§4 のフィルタの項目のクリックでの TL に移動 (`useTranscriptLoader` の `loadOlderUntil`、`usePositionPin` の `landOn`、Timeline の `jumpTo`、[DR-0058](./DR-0058-timeline-bookmarks.md) §6))
 - Date: 2026-11-08
 
 ## Context
@@ -33,18 +33,17 @@
 - Timeline タブの中のツールバー (`tl-toolbar`。検索 / 最上部へ・最下部へ等が並ぶ行) の左端に 🔔 と 🔐 をこの順に並べる (その後にブックマークの ⭐、[DR-0058](./DR-0058-timeline-bookmarks.md) §5)。Files / Status を見ている間は出ない。Sessions の行のバッジから入れば未読の種類のフィルタ付きで Timeline を開ける (§9 U1)
 - agent の TL を見ている間は出さない。数えているのは main thread の未読で、agent の TL にはその種類のバブルが無い (§9 U12)
 - TL のツールバーの 🔔 と 🔐 は常に出す (未読が 0 / 0 でも)。バッジはフィルタへの入口で、フィルタはそのセッションの say と許可依頼を既読も含めて全部出すので、未読が無くても押す意味がある (§9 U16)。Sessions の行は未読が 1 以上の種類だけを出す (§7)。行は多数のセッションが並ぶ一覧で、「今呼ばれているのはどれか」を見つけるためのものなので、未読の無い印を出すと見分けがつかなくなる
-- カウンターは未読の数。目に見える絵文字の絵の内側の右下に重ねる赤い角丸の枠に白い数字で出す (枠の右端と下端は絵の右端と下端に合わせる)。未読が 0 の方は絵文字だけで、カウンターを出さない。1 件でも数字を出し、100 件以上は `99` (`+` は付けない、§9 U14)
-- 数を重ねる部品 `CountBadge` で組む: 中身 (ここでは絵文字 1 つ) を余白の無い inline-block の箱 (`position: relative`) で囲み、カウンターを `position: absolute` で重ねる。カウンターの枠の右端と下端は、描かれた絵の右端と下端にぴったり合わせて絵の内側に置く (隙間を空けず、はみ出しもしない。kawaz 2026-12-02「右下内側とずっと言ってるよね。何で謎の margin とんの？」)。箱 (字の送りと行の高さ) と描かれた絵の差はブラウザで違い (16px の Apple Color Emoji で、絵の右端は Chromium で箱の右端から 4px 内、WebKit で 2px 内。絵の下端は Chromium で 0.5px 内、WebKit で 1.5px 外)、CSS からは絵の範囲を知れないので、位置はページで測る: 同じ font・同じ device pixel ratio で中身を canvas に描き、alpha が 32 以上の画素の外接矩形を絵の範囲とし (筆の起点と baseline からの位置)、ページの箱の幅と baseline (箱の中に一度だけ置く幅 0・高さ 0 の inline-block で読む) と合わせて、箱の右端・下端から絵の右端・下端までを CSS 変数 `--count-badge-right` / `--count-badge-bottom` で渡す (負なら箱の外)。canvas の `measureText` の `actualBoundingBox*` は font の箱を返し (どの絵文字も同じ値で絵より広い) 使わない。canvas に描いた絵はページの描画と両ブラウザでほぼ 1 device pixel 以内 (DPR 2 で最大 0.55px) で一致する ([findings](../findings/2026-12-02-count-badge-counter-flush.md))。測るのは描画の前 (layout effect) と、箱の大きさが変わった時 (ResizeObserver。隠れていた所が出た時も)・font の読み込みが終わった時 (`document.fonts` の `loadingdone`)・device pixel ratio が変わった時 (ズーム、別の画面)。結果は中身・font・行の高さ・device pixel ratio ごとに 1 度だけ計算して覚える。測れない時 (2D canvas が無い) は箱の右下の角に置く。ブラウザごとの値の振り分けはしない。カウンターの有無で絵文字の大きさ・行の高さ・横幅・後に続くもの (Sessions の行の repo 名・ツールバーの次の道具など) の位置は変わらない。カウンターが絵より広い時は、右端と下端を絵に揃えたまま左へはみ出す
-- カウンターの字は `0.9rem` (太字) にする (kawaz 2026-12-02「倍のサイズあって良い」。`0.45rem` では 16〜20px の絵文字の 25〜30% の大きさで読めなかった)。行の高さ `1.15`、最小の幅 `1.15em` (1 桁で正方形)、左右の余白 `0.2em`
-- 各バッジの link は `CountBadge` の箱を包む。link の余白と 2 つの間隔は置き場で違い、同じ `NotificationBadges` に置き場の class を渡して分ける:
-  - TL のツールバー (`tl-toolbar-badges`): フィルタの入口なので押しやすくする。各 link に上下の余白 (`--space-2`) を持たせ、幅を高さと同じにした正方形にし (左右の余白は持たない、kawaz 2026-11-20: 字 1 つの印が横長で、選択中の面も横長だった)、間を `--space-13` 空ける (kawaz 2026-11-22: iPhone で詰まっていて押しづらかった)。絵文字の箱 (字の送り、Chromium 20px / WebKit 23px) が正方形 (20.8px) より広い時は左右に等しくはみ出すが、送りの右の空きの分なので描かれた絵は正方形に収まる。数の枠は絵文字の箱 (`CountBadge`) に対して置くので、正方形にしても絵との位置は変わらない
-  - Sessions の行 (`session-row-badges`): link は余白を持たず、2 つの間も空けない。2 つの幅は「🔔🔐」を同じ字で文字として書いた幅と同じ
-- 選択中 (§4 のフィルタがその種類) のバッジは面を塗り、絵文字の周りに余白を見せる (kawaz 2026-11-22: 枠だけでは選んでいるかが分からず、🔐 は枠が絵文字にほぼ被っていた)。余白は見た目だけで、箱 (行の高さ・並び・押せる範囲) は広げない: 面は link の外へ縦 2px・横 4px はみ出す `::before` (`inset: -2px -4px`、`pointer-events: none`、`z-index: -1` で絵文字の後ろ) で描く。縦の 2px は行 (⤒ ⤓ のボタンの高さ 25px) の中で正方形の上下に空いている 2.1px に収まる量、横の 4px は間 (`--space-13`) の 1/4 で、隣のバッジに届かない。色は `--accent-border` (accent の中間の濃さ。`--accent` で塗ると青い 👤 が沈み、`--accent-surface` ではダークで地と区別できない)。link 自身は枠も影も持たない。`aria-current="true"` を付ける。選択中になるのは TL のツールバーのバッジだけ (Sessions の行のバッジは常にフィルタを開く入口で、選択を持たない)
+- カウンターは未読の数。未読が 0 の方は絵文字だけで、数を出さない。1 件でも数字を出し、100 件以上は `99` (`+` は付けない、§9 U14)
+- 数は kawaz の `<emoji-badge>` (`emoji-badge.ts`、kawaz が書いた Web Component をそのまま取り込んだもの) で描く: 絵文字を `<emoji-badge>` で包み、数は属性 `count` で渡す。見た目はデモの既定のまま (kawaz 2026-12-03「デモのデフォルト設定で良いです」): 箱は字の大きさの 1.25 倍の正方形、絵文字は 1.15 倍、数は箱の右下の角に重ねる赤い角丸に白い数字。数の背景はデモの既定の `oklch(0.588 0.21 27)` (部品の既定の `0.57` でなく) を、バッジを並べる所 (`.notif-badges`) の CSS 変数 `--badge-bg` で渡す。他の CSS 変数は部品の既定のまま。100 以上は `plus="none"` で `99` に止める (デモの既定の `99+` でなく §9 U14)。どの置き場でも flex の子なので `layout="block"`。読み上げの名前は包む link (閉じた fold の見出しでは `role="img"` の span) の `aria-label` が数を含めて持つので、`label` は付けない。部品は webui の入口 (`main.tsx`) で 1 回 import して customElements に登録する。数は `::after` で描くので、数の有無で箱の大きさも周りの位置も変わらない
+- 各バッジの link は `<emoji-badge>` だけを包み、余白を持たない (link の大きさは `<emoji-badge>` の箱)。2 つの間隔は置き場で違い、同じ `NotificationBadges` に置き場の class を渡して分ける:
+  - TL のツールバー (`tl-toolbar-badges`): フィルタの入口なので押しやすくする。各 link は `<emoji-badge>` の箱の正方形 (kawaz 2026-11-20: 字 1 つの印が横長で、選択中の面も横長だった)、間を `--space-13` 空ける (kawaz 2026-11-22: iPhone で詰まっていて押しづらかった)
+  - Sessions の行 (`session-row-badges`): 2 つの間を、数が箱の右下の角から右へはみ出す分 (`0.2em`。部品の既定の `--badge-x` 0.25em と縁 0.15em を数の字の大きさ 0.5 倍で換算) だけ空け、前の数が後ろの絵文字に重ならないようにする
+- 選択中 (§4 のフィルタがその種類) のバッジは面を塗り、絵文字の周りに余白を見せる (kawaz 2026-11-22: 枠だけでは選んでいるかが分からず、🔐 は枠が絵文字にほぼ被っていた)。余白は見た目だけで、箱 (行の高さ・並び・押せる範囲) は広げない: 面は link の外へ縦 2px・横 4px はみ出す `::before` (`inset: -2px -4px`、`pointer-events: none`、`z-index: -1` で絵文字の後ろ) で描く。縦の 2px は行 (⤒ ⤓ のボタンの高さ 25px) の中で正方形 (20px) の上下に空いている 2.5px に収まる量、横の 4px は間 (`--space-13`) の 1/4 で、隣のバッジに届かない。色は `--accent-border` (accent の中間の濃さ。`--accent` で塗ると青い 👤 が沈み、`--accent-surface` ではダークで地と区別できない)。link 自身は枠も影も持たない。`aria-current="true"` を付ける。選択中になるのは TL のツールバーのバッジだけ (Sessions の行のバッジは常にフィルタを開く入口で、選択を持たない)
 - 🔔 と 🔐 は排他。選択中でない方を押すとその種類に切り替わる (§9 U2)
 - バッジは `<a href>` にする。押すとフィルタの URL へ遷移する。状態は URL が持ち、セッションのタブが link であるのと同じく中クリックで別窓に開ける
 
 ```
-未読 say 1・許可依頼 1        [🔔¹] [🔐¹]   ← ¹ は内側の右下の赤いカウンター
+未読 say 1・許可依頼 1        [🔔¹] [🔐¹]   ← ¹ は右下の角の赤いカウンター
 🔔 を押す (say だけの TL)      [🔔¹]* [🔐¹]  ← * は選択中の色
 既読を押す                     [🔔]* [🔐¹]
 say がもう 1 回起きる          [🔔¹]* [🔐¹]  ← TL には say が 2 つ (新しい方が下)
@@ -127,13 +126,13 @@ Design rationale: フィルタを「該当するバブルだけを別に描く�
 
 ### 7. Sessions 一覧のバッジ
 
-- 行の 🔔 / 🔐 は、未読が 1 以上の種類だけを出す: say だけ未読なら 🔔 だけ、許可依頼だけなら 🔐 だけ、両方なら 🔔🔐、0 / 0 なら何も出さない (TL のツールバーと違い常には出さない、§3)。既読にするとその種類のバッジは消える。カウンターの形は §3 と同じ (1 でも絵文字の絵の内側の右下のカウンターで出す。§9 U13)。行のバッジの link は余白も 2 つの間隔も持たない (§3)。ブックマークの行も同じ。行のバッジに選択中の状態は無い
+- 行の 🔔 / 🔐 は、未読が 1 以上の種類だけを出す: say だけ未読なら 🔔 だけ、許可依頼だけなら 🔐 だけ、両方なら 🔔🔐、0 / 0 なら何も出さない (TL のツールバーと違い常には出さない、§3)。既読にするとその種類のバッジは消える。カウンターの形は §3 と同じ (1 でも `<emoji-badge>` の数で出す。§9 U13)。行のバッジの link は余白を持たず、2 つの間は数のはみ出しの分だけ空ける (§3)。ブックマークの行も同じ。行のバッジに選択中の状態は無い
 - 行の 🔔 / 🔐 を押すと、そのセッションの TL をその種類のフィルタで開く (`/s/<sid>/timeline/head?filter=say` / `?filter=permit`)。行の他の部分を押した時の「最後に見ていた画面へ」(`/s/<sid>`) とは別の link にする
 - 行の link (`session-main-link`) の中に link は入れられないので、アイコンと版の印を link の前の `session-lead` に出し、その後にバッジの `<a>`、続けて repo@ws の link を並べる。見た目の並び (アイコン → 印 → バッジ → repo 名) は変わらない
 
 ### 8. テストの観点
 
-- バッジ: TL のツールバーは 0 / 0 でも両方出る、Sessions の行は未読が 1 以上の種類だけが出る (say だけ / 許可依頼だけ / 両方 / 0 / 0 は何も無し、既読にするとその種類が消える)、TL のツールバーの 0 の方にカウンターが無い、1 でも数字が出る、カウンターが絵文字の箱の中にあり link はその箱だけを包む、カウンターが absolute で、ページで測った位置 (`--count-badge-right` / `--count-badge-bottom`) に置かれ、測れない時は箱の右下の角にある、描かれた絵の範囲を canvas の画素から読む決まり (alpha の閾値) の dom test。枠の右端と下端が絵の右端と下端に ±0.5px で一致すること (TL のツールバーの 🔔 🔐 ⭐ と Sessions の行の 🔔 🔐、1 桁と 2 桁、カウンターを消しても箱と周りの位置が同じ) は Chromium と WebKit の実ブラウザで測る (`e2e/count-badge-flush.e2e.ts`)、TL のツールバーの link は余白と 2 つの間隔を持ち、Sessions の行の link は持たない、選択中の色が URL の `filter` に従い、選択中は箱の外へはみ出す面 (幅と位置がカウンターの有無で変わらないこと、ツールバーのバッジの箱は Chromium と WebKit の実ブラウザで測る。選択の有無でツールバーの高さとバッジの箱が変わらないこと、面の上の箱の外の点が link を押さないこと、面が隣のバッジに届かないことも実ブラウザで見る)
+- バッジ: TL のツールバーは 0 / 0 でも両方出る、Sessions の行は未読が 1 以上の種類だけが出る (say だけ / 許可依頼だけ / 両方 / 0 / 0 は何も無し、既読にするとその種類が消える)、link が `<emoji-badge>` だけを包み、それが `layout="block"`・`plus="none"`・`label` なしで、数が 1 から数字・100 以上で `99`・0 で消え (`data-off`)・0 から戻ると出る、閉じた fold の見出しの 🔔🔐 も同じ、`.notif-badges` が `--badge-bg` にデモの色を渡す、TL のツールバーの link は余白も大きさも持たず間隔を持ち、Sessions の行の link は余白を持たず間を `0.2em` 空ける dom test (happy-dom にも `<emoji-badge>` を登録する)。Chromium と WebKit の実ブラウザでは (`e2e/emoji-badge.e2e.ts`)、TL のツールバーの 🔔 🔐 ⭐ と Sessions の行の 🔔 🔐 で 1 桁・2 桁・100 以上 (`99`)・0 (数が消えて不透明度 0) が出ること、数の背景の色、ツールバーの link が 20px (字 16px の 1.25 倍) の正方形で `<emoji-badge>` の箱と同じこと、数でツールバーの高さが変わらないこと、Sessions の行の 2 つの間が `0.2em` であることを見る。選択中の色が URL の `filter` に従い、選択中は箱の外へはみ出す面 (選択の有無でツールバーの高さとバッジの箱が変わらないこと、面の上の箱の外の点が link を押さないこと、面が隣のバッジに届かないことは実ブラウザで見る)
 - URL: `filter` の往復 (parse → href)、未知の値と空の値が「なし」になる、agent の path で読まない、位置の選択・解除・head への戻しが `filter` を落とさない、バッジの href が「付ける / 外す」になる
 - 描画: フィルタ中に該当しない子が隠れ、該当する子が残る、該当が 0 の時の 1 行、解除で DOM の要素が同じまま (描き直されない)、末尾の「TL に戻る」がフィルタ中に出て (0 件の 1 行の下にも)、押すと選択中のバッジと同じ URL へ replace で移り、外すと同じ要素のまま隠れる、最上部の「過去分を上に読み込む」「過去分を下に読み込む」がフィルタ中は隠れ、外すと同じ要素が出る (先頭まで読み込み済みならどちらでも出ない)
 - 「全て既読」: 未読がある間、最後のバブルと「TL に戻る」の間に出る、横幅いっぱいのボタン (`.tl-wide-button`) ではない、フィルタの CSS が残し、外すと同じ要素のまま隠れる。🔔 は窓の外と worker の say も含めて未読の say の id を全部送る、🔐 は `granted` なしで未読の依頼の id を全部送る、別の種類と別セッションの未読は送らない、未読が 0 なら出ない (0 件の 1 行の下にも出ない、押した後も消える)。say のバブルの「既読」は未読が複数あってもその say だけを送る

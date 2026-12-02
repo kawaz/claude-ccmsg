@@ -22,7 +22,7 @@ TL のエージェントの応答や Files のソースを読みながら、コ�
 - **btw**: webui から聞く、本体の会話に残さない横道の質問 ([DR-0060](./DR-0060-btw-mode.md))。セッションの hooks module が本体の会話を継いだ fork の subagent を起こして答えさせ、答えは終わった時に全文で来る。答えは聞いた時点の transcript の最後の行の後に、btw のバッジを付けて出す (§12)
 - **セッションごとの保存の場所**: `<stateDir>/sessions/`。`ccmsg sidecar begin` が begin の時に、mtime が 30 日より古いファイルを拡張子を問わず消す (ディレクトリは消さない)。daemon が webui のために持つ全セッション 1 ファイルの状態 (`say-read.json` / `permit-state.json` / `bookmarks.json`) は小さいものだけで、長い文を持つ記録はセッションごとの追記のファイルに置く (§8 の Design rationale)
 - **セッションの購読**: webui のセッションの画面は、Files / Status / Timeline のタブの間 `session_status_subscribe` でそのセッションの状態を購読し、`ev:"session_status"` を受ける (`SessionView`)。`transcript_subscribe` は Timeline を表示している間だけ。FAB は Terminal タブでは出さない (DR-0035 §1)
-- **TL のツールバーとフィルタ**: `tl-toolbar` の左端に 🔔 🔐 ⭐ 👤 🔍 が並び (`TOOLBAR_BADGE_KINDS`)、押すとページ固有の query `filter=<種類>` で、`.tl-lines[data-filter]` が該当しない項目を CSS で隠す。数は `CountBadge` (赤い角丸、0 は数なし、100 以上は `99`)。フィルタの間の項目のクリックはその項目の位置への移動 ([DR-0050](./DR-0050-timeline-notification-badges.md)、[DR-0058](./DR-0058-timeline-bookmarks.md) §5、§6、§11、[DR-0022](./DR-0022-in-view-search.md))。窓の外の項目は daemon に聞いて時刻の位置に合流させる (`slotsByTime`)
+- **TL のツールバーとフィルタ**: `tl-toolbar` の左端に 🔔 🔐 ⭐ 👤 🔍 が並び (`TOOLBAR_BADGE_KINDS`)、押すとページ固有の query `filter=<種類>` で、`.tl-lines[data-filter]` が該当しない項目を CSS で隠す。数は `<emoji-badge>` (赤い角丸、0 は数なし、100 以上は `99`、DR-0050 §3)。フィルタの間の項目のクリックはその項目の位置への移動 ([DR-0050](./DR-0050-timeline-notification-badges.md)、[DR-0058](./DR-0058-timeline-bookmarks.md) §5、§6、§11、[DR-0022](./DR-0022-in-view-search.md))。窓の外の項目は daemon に聞いて時刻の位置に合流させる (`slotsByTime`)
 - **💬 の字の既存の用途**: 🔍 のフィルタのフォームの検索対象のトグル 👤 🤖 💬 の 💬 は「ccmsg 経由のメッセージ」を指す (DR-0022)
 - **項目の右上の組とバブルの足元**: どの項目も右上の角に「jsonl ⭐」の組を置き、右詰めのユーザの発言だけは組を吹き出しの右上の外側 (組の下端 = 吹き出しの上端、右端 = 吹き出しの右端) に置く (DR-0058 §3)。吹き出しの足元の行は `BubbleFooter` (時刻 → 翻訳タブ → 吹き出しごとの付随ボタン、[DR-0049](./DR-0049-webui-plamo-translation-tab.md) §8)。☆ / ⭐ のように入れ替わる印は `StackedLabels` で同じ升目に重ねる (DR-0058 §3)
 - **描画した文字への印**: TL の検索のハイライトは CSS Custom Highlight API で、描画された文字の連結の上の範囲を Range に戻して塗る (`rendered-text-search.ts`)。Files の編集の着色も同じ API ([DR-0051](./DR-0051-file-editor-syntax-highlight.md))。md の描画は mdast の walker で、mdast の節点は元の文の位置 (行) を持つ ([DR-0010](./DR-0010-timeline-markdown-rendering.md))
@@ -368,7 +368,7 @@ session role だけ (module の `POST /op`):
 
 ### 13. 💬 のフィルタの画面
 
-- **ツールバー**: TL のツールバーの並び (🔔 🔐 ⭐ 👤 🔍) に 💬 を置く (位置は P4)。数は未送信のコメントの数 (`status` が `draft`)。FAB の下書きは数えない (FAB 自身に出す、§15)。数の部品と決まりは `CountBadge` (DR-0050)。agent の TL では出さない
+- **ツールバー**: TL のツールバーの並び (🔔 🔐 ⭐ 👤 🔍) に 💬 を置く (位置は P4)。数は未送信のコメントの数 (`status` が `draft`)。FAB の下書きは数えない (FAB 自身に出す、§15)。数の部品と決まりは `<emoji-badge>` (DR-0050 §3)。agent の TL では出さない
 - **URL**: `?filter=comment`
 - **1 本の並び** (kawaz 2026-11-23): フィルタの画面は、他のフィルタと同じく TL の項目を CSS で絞った 1 本の並びで、送ったものと未送信のものを同じ並びに置く。並ぶのは、コメントとその返信 (届いたコメントバブル (§12)、行が出る前の記録から描くコメント、`comment_reply` の応答)、btw の問答 (`BtwCommentBubble`)、未送信のコメント、FAB の下書きのうち届いたと確かめていないもの (`queued` / `sending` / `unconfirmed`)
 - **スレッドごとの並び** (kawaz 2026-11-23): 並びはスレッドごとにまとめる。スレッドの始まりの項目 (返信先が一覧に無いもの) は TL の位置 (P10) の順に並び、その返信 (エージェントの `comment_reply` の応答、それへの人の返信) は transcript の行の位置でなく返信先の直後に続く。同じ返信先への返信は時刻の順 (人のコメントは送った時点、エージェントの返信は記録した時点)。まとめて送った 3 件に 3 件の返信が返った時は「コメント 1 → 返信 1 → コメント 2 → 返信 2 → コメント 3 → 返信 3」。返信先が一覧に無い (読めない・消えた) 返信と、スレッドを持たないもの (送った FAB の下書き、btw の問答) は、自分の TL の位置に 1 件で立つ。この並びは 💬 のフィルタだけのもので、フィルタの無い TL は transcript の順のまま

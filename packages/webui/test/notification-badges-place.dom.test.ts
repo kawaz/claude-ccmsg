@@ -1,10 +1,10 @@
 // The 🔔🔐 badges take their room from where they stand (DR-0050 §3, §7), with
 // the same NotificationBadges and the place's class: in the Timeline toolbar,
-// the way into the filter, each link has room to press and the two stand
-// apart; in a Sessions row the links have no room and nothing between them, so
-// the pair is as wide as the two emoji written as text. The styles are pinned
-// here from app.css; the boxes they make were measured in Chromium and WebKit
-// (docs/findings/2026-11-12-count-badge-counter-inside-emoji.md).
+// the way into the filter, the two stand a finger apart; in a Sessions row
+// they stand as far apart as the counter overhangs its emoji's box. The
+// links have no room of their own: each is its <emoji-badge>'s box. The
+// styles are pinned here from app.css; the boxes they make are measured in
+// Chromium and WebKit by e2e/emoji-badge.e2e.ts.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
@@ -58,21 +58,22 @@ async function mount(place: "tl-toolbar-badges" | "session-row-badges"): Promise
 }
 
 describe("NotificationBadges by place", () => {
-  // 何を保証するか: TL のツールバーのバッジは押せる余白 (上下 --space-2、2.4px)
-  // を link に持つ正方形で、間を --space-13 (1rem) 空ける (kawaz 2026-11-22:
+  // 何を保証するか: TL のツールバーのバッジの link は余白を持たず、正方形は
+  // <emoji-badge> の箱そのもの (stacked-labels.dom.test.ts、実寸は
+  // e2e/emoji-badge.e2e.ts)。間を --space-13 (1rem) 空ける (kawaz 2026-11-22:
   // iPhone で詰まっていて押しづらい)。選択中の面は link の外へはみ出す
   // ::before で、link 自身の枠も影も持たない (面の大きさ・色・押せる範囲は
   // happy-dom が擬似要素を計算しないので e2e の tl-panels.e2e.ts で見る)。
-  test("in the Timeline toolbar each link is a square with room above and below, the links stand apart, and the selected one carries no frame of its own", async () => {
+  test("in the Timeline toolbar each link is its emoji's square with no room of its own, the links stand apart, and the selected one carries no frame of its own", async () => {
     const group = await mount("tl-toolbar-badges");
     expect(getComputedStyle(group).gap).toBe("1rem");
     const [bell, lock] = [...group.querySelectorAll<HTMLElement>(".notif-badge")];
-    // Room above and below; across, the link is a square as wide as it is
-    // tall (kawaz 2026-11-20): no side padding, its width the height's.
+    // The link is as big as its <emoji-badge>'s box, a square (kawaz
+    // 2026-11-20): no padding and no size of its own.
     for (const link of [bell, lock]) {
       const computed = getComputedStyle(defined(link, "a badge"));
-      expect(computed.padding).toBe("2.4px 0px");
-      expect(computed.inlineSize).toBe("calc(1lh + 2 * 0.15rem)");
+      expect(computed.padding).toMatch(NONE);
+      expect(computed.inlineSize).toBe("");
     }
     expect(bell?.getAttribute("aria-current")).toBe("true");
     for (const link of [bell, lock]) {
@@ -82,11 +83,12 @@ describe("NotificationBadges by place", () => {
     }
   });
 
-  // 何を保証するか: Sessions の行のバッジは link に余白を持たず、2 つの間も
-  // 空けない (2 つの幅が「🔔🔐」を文字で書いた幅と同じ)。
-  test("in a Sessions row the links have no room and nothing stands between them", async () => {
+  // 何を保証するか: Sessions の行のバッジは link に余白を持たず、2 つの間は
+  // <emoji-badge> の数が箱の右下から右へはみ出す分 (0.2em) だけ空ける
+  // (前の数が後ろの絵文字に重ならない)。
+  test("in a Sessions row the links have no room, and stand apart by the counter's overhang", async () => {
     const group = await mount("session-row-badges");
-    expect(getComputedStyle(group).gap).toMatch(NONE);
+    expect(getComputedStyle(group).gap).toBe("0.2em");
     for (const link of group.querySelectorAll<HTMLElement>(".notif-badge")) {
       expect(getComputedStyle(link).padding).toMatch(NONE);
     }

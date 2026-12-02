@@ -1624,62 +1624,30 @@ details[open] > summary > .session-tree-badges {
   border: 1px solid var(--border);
 }
 
-/* 数を重ねる部品 (CountBadge、DR-0050 §3)。中身 (絵文字など) を余白の無い
- * inline-block の箱で囲み (箱の幅は中身を文字で書いた時と同じ字の送り)、数は
- * 赤い角丸の枠で、枠の右端と下端を、描かれた絵の右端と下端にぴったり
- * 合わせて絵の内側に置く (kawaz 2026-12-02「右下内側とずっと言ってるよね。
- * 何で謎の margin とんの？」)。absolute なので、数の有無で箱の大きさも周りの
- * 位置も動かない。
- *
- * Design rationale: 位置は CSS だけでは決めず、ページで測った値を
- * CountBadge が --count-badge-right / --count-badge-bottom (箱の右端・下端
- * から内へ、負なら外へ) で渡す。絵文字の箱 (字の送りと行の高さ) と描かれた
- * 絵の差はブラウザで違い (16px の Apple Color Emoji で、絵の右端は Chromium
- * で箱の右端から 4px 内、WebKit で 2px 内。絵の下端は Chromium で 0.5px 内、
- * WebKit で 1.5px 外)、CSS からは絵の範囲を知れない。canvas の measureText
- * の actualBoundingBox* は font の箱を返し (どの絵文字も同じ値で、絵より
- * 広い) 使えない。同じ font で canvas に描いた画素から絵の範囲を得ると、
- * 両ブラウザでページの描画とほぼ 1 device pixel 以内 (DPR 2 で最大
- * 0.55px) で一致した (docs/findings/2026-12-02-count-badge-counter-flush.md、count-badge-place.ts)。
- * 測れない時 (2D canvas が無い) は箱の右下の角に置く。
- *
- * 字は 0.9rem (kawaz 2026-12-02「倍のサイズあって良い」: 0.45rem では絵文字の
- * 25〜30% で読めなかった)、行の高さ 1.15・最小の幅 1.15em。 */
-.count-badge {
-  position: relative;
-  display: inline-block;
-  line-height: 1;
-}
-
-.count-badge-counter {
-  position: absolute;
-  right: var(--count-badge-right, 0px);
-  bottom: var(--count-badge-bottom, 0px);
-  min-width: 1.15em;
-  padding: 0 0.2em;
-  box-sizing: border-box;
-  border-radius: 0.45em;
-  background: var(--danger);
-  color: #ffffff;
-  font-size: 0.9rem;
-  font-weight: 700;
-  line-height: 1.15;
-  text-align: center;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
 /* 🔔 (未読の say) と 🔐 (未読の許可依頼) のバッジ (DR-0050 §3, §7)。TL の
  * ツールバーと Sessions の行で同じ部品 (NotificationBadges)。ここでは link は
- * CountBadge を包むだけで余白を持たず、2 つの間も空けない: Sessions の行では
- * 2 つの幅が「🔔🔐」を文字で書いた幅と同じ。TL のツールバーはフィルタの入口
- * なので、押せる余白と 2 つの間隔を足す (.tl-toolbar-badges)。
- * 選択中 (TL がその種類だけを出している) の見た目も .tl-toolbar-badges が
- * 持つ。選択中になるのは TL のツールバーだけ (Sessions の行は選択を持たない)。 */
+ * 絵文字の <emoji-badge> を包むだけで余白を持たない (link の大きさは
+ * <emoji-badge> の箱)。2 つの間隔は置き場で決める: TL のツールバーは
+ * フィルタの入口なので指で押し違えない間隔 (.tl-toolbar-badges)、Sessions の
+ * 行は数のはみ出しの分 (下)。選択中 (TL がその種類だけを出している) の見た目
+ * も .tl-toolbar-badges が持つ。選択中になるのは TL のツールバーだけ
+ * (Sessions の行は選択を持たない)。
+ * 数の背景は <emoji-badge> のデモの既定の色 (部品の既定の 0.57 でなく
+ * 0.588)。他の見た目は部品の既定のまま。 */
 .notif-badges {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+  --badge-bg: oklch(0.588 0.21 27);
+}
+
+/* Sessions の行と閉じた fold の見出しでは、2 つの間を <emoji-badge> の数の
+ * はみ出しの分だけ空け、前の数が後ろの絵文字に重ならないようにする。数は
+ * 箱の右下の角から右へ 0.2em (字の大きさに対して、部品の既定の
+ * --badge-x 0.25em と縁 0.15em を数の字の大きさ 0.5 倍で換算) はみ出す。 */
+.session-row-badges,
+.session-tree-badges {
+  gap: 0.2em;
 }
 
 .notif-badge {
@@ -3680,29 +3648,20 @@ a.composer-attachment-label:hover {
 }
 
 /* TL のツールバーの左端のバッジ。ボタンと同じ高さの行に縦中央で置く。
- * フィルタの入口として押せるよう、各バッジの link に余白を持たせ、間を
- * 空ける (Sessions の行のバッジは余白も間隔も持たない、.notif-badges)。
- * 間は指で隣を押し違えない広さ (kawaz 2026-11-22: iPhone で詰まっていて
- * 押しづらい)。 */
+ * フィルタの入口として、各バッジの間を指で隣を押し違えない広さに空ける
+ * (kawaz 2026-11-22: iPhone で詰まっていて押しづらい)。 */
 .tl-toolbar-badges {
   align-self: center;
   gap: var(--space-13);
   margin-right: var(--space-4);
 }
 
-/* 3 つとも同じ大きさの正方形 (kawaz 2026-11-20): 幅は高さ (1 行 = 字の大きさ
- * + 上下の余白) と同じ。高さは前のままで、横の余白を削る。絵文字の箱 (字の送り、
- * Chromium 20px / WebKit 23px) が正方形より広い時は左右に等しくはみ出すが、
- * 送りの右の空きの分なので、描かれた絵 (15.5px / 19.5px) は正方形に収まる。
+/* 3 つとも同じ大きさの正方形 (kawaz 2026-11-20): link は余白を持たず、
+ * <emoji-badge> の箱 (字の大きさの 1.25 倍の正方形) そのものの大きさ。
  * 選択中の面は正方形の外へはみ出して描く (下)。 */
 .tl-toolbar-badges .notif-badge {
   align-items: center;
   justify-content: center;
-  box-sizing: border-box;
-  inline-size: calc(1lh + 2 * var(--space-2));
-  /* flex の子の既定の最小幅 (絵文字の字の送り) で正方形より広がらないように。 */
-  min-inline-size: 0;
-  padding: var(--space-2) 0;
   /* 選択中の面 (::before) を絵文字の後ろ・ツールバーの地の前に置く。 */
   position: relative;
   isolation: isolate;
@@ -3712,7 +3671,7 @@ a.composer-attachment-label:hover {
  * 絵文字の周りに余白を見せる。余白は見た目だけに効かせ、箱 (行の高さ・並び・
  * 押せる範囲) は広げない — 面は箱の外へはみ出す ::before で描き、押せる範囲に
  * 入れない (pointer-events: none)。はみ出しは縦 2px・横 4px: 縦は行 (⤒ ⤓ の
- * ボタンの高さ 25px) の中で正方形 (20.8px) の上下に空いている 2.1px に収まる
+ * ボタンの高さ 25px) の中で正方形 (20px) の上下に空いている 2.5px に収まる
  * 量、横は隣との間 (--space-13) の 1/4。面の色は accent の中間の濃さ: 地を
  * --accent で塗ると青い 👤 が沈み、--accent-surface ではダークで地と区別できない。 */
 .tl-toolbar-badges .notif-badge[aria-current="true"]::before {
@@ -9405,7 +9364,7 @@ a.tl-attachment-file-path {
 }
 
 /* 閉じた FAB の右上に、キューの FAB の下書きの数 (DR-0062 §15)。数の見た目は
- * CountBadge の数 (赤い角丸) に揃え、FAB の円の外へ少しはみ出させる。開いた
+ * 赤い角丸で、FAB の円の外へ少しはみ出させる。開いた
  * パネルの通常の送るでは、先に送る溜めたもの (未送信のコメントとキューの FAB
  * の下書き) の数を同じ見た目で 3 分割のボタンの送るの区画の右上に重ねる。 */
 .session-input-fab-count,

@@ -1,6 +1,8 @@
 // Client entry point (DR-0005 §3): served as `/assets/app.js` after a
 // serve-time Bun.build bundles this file (and preact) for the browser.
 import { render } from "preact";
+// `<emoji-badge>` (DR-0050 §3): registered once, before anything renders one.
+import "./emoji-badge.ts";
 import { App } from "./components/App.tsx";
 import { AppContext } from "./context.ts";
 import { createStore } from "./useStore.ts";

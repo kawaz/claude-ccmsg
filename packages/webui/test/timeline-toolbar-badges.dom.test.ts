@@ -21,7 +21,8 @@ import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
 import { initialState } from "../src/client/store.ts";
 import { createStore, type Store } from "../src/client/useStore.ts";
 import { createWsClient } from "../src/client/ws.ts";
-import { withDom } from "./dom.ts";
+import { shownCount, shownText, withDom } from "./dom.ts";
+import { defined } from "./helpers.ts";
 
 withDom();
 
@@ -82,7 +83,7 @@ async function mount(says: UnreadSay[], requests: UnreadPermit[]) {
  * 後ろの ⭐ (DR-0058) は下の describe で見る。 */
 function badges(root: HTMLElement): Array<[string, string | null]> {
   return [...root.querySelectorAll(".notif-badge-say, .notif-badge-permit")].map((badge) => [
-    `${badge.textContent ?? ""}${badge.getAttribute("aria-current") === "true" ? "*" : ""}`,
+    `${shownText(badge)}${badge.getAttribute("aria-current") === "true" ? "*" : ""}`,
     badge.getAttribute("href"),
   ]);
 }
@@ -95,16 +96,16 @@ describe("the Timeline toolbar's badges", () => {
     expect(badges(root).map(([text]) => text)).toEqual(["🔔1", "🔐"]);
   });
 
-  // The link wraps only the emoji's CountBadge: the counter is inside the
-  // emoji's box (laid over its bottom right), not beside it in the link.
-  test("the counter is inside the emoji's box, which is all the link holds", async () => {
+  // The link wraps only the emoji's <emoji-badge>: the counter is the
+  // element's own (laid over its corner), not beside it in the link.
+  test("the counter is the emoji's <emoji-badge>'s, which is all the link holds", async () => {
     const { root } = await mount([say(1)], []);
     const [bell, lock] = [...root.querySelectorAll(".notif-badge")];
-    expect([...(bell?.children ?? [])].map((child) => child.className)).toEqual(["count-badge"]);
-    const box = bell?.querySelector(":scope > .count-badge");
-    expect(box?.firstChild?.textContent).toBe("🔔");
-    expect(box?.querySelector(":scope > .count-badge-counter")?.textContent).toBe("1");
-    expect(lock?.querySelector(".count-badge-counter")).toBeNull();
+    expect([...(bell?.children ?? [])].map((child) => child.localName)).toEqual(["emoji-badge"]);
+    const box = defined(bell?.querySelector(":scope > emoji-badge"), "the bell's emoji-badge");
+    expect(box.textContent).toBe("🔔");
+    expect(shownCount(box)).toBe("1");
+    expect(shownCount(defined(lock, "the lock"))).toBeNull();
   });
 
   test("the URL's filter selects its badge, which takes the filter off in place", async () => {
@@ -154,10 +155,10 @@ describe("the Timeline toolbar's ⭐", () => {
       "notif-badge-comment",
       "notif-badge-search",
     ]);
-    const emoji = () => star(root).querySelector(":scope > .count-badge")?.firstChild?.textContent;
+    const emoji = () => star(root).querySelector(":scope > emoji-badge")?.textContent;
     expect(emoji()).toBe("⭐");
     expect(star(root).querySelector(".star-mark")).toBeNull();
-    expect(star(root).querySelector(".count-badge-counter")).toBeNull();
+    expect(shownCount(star(root))).toBeNull();
     await act(() =>
       store.dispatch({
         type: "bookmarks/loaded",
@@ -168,7 +169,7 @@ describe("the Timeline toolbar's ⭐", () => {
       }),
     );
     expect(emoji()).toBe("⭐");
-    expect(star(root).querySelector(".count-badge-counter")?.textContent).toBe("2");
+    expect(shownCount(star(root))).toBe("2");
     expect(star(root).getAttribute("aria-label")).toBe(
       "ブックマーク 2 件 — 押すとブックマークだけを表示",
     );
@@ -193,10 +194,9 @@ describe("the Timeline toolbar's 👤", () => {
   test("stands after ⭐, always 👤 and never with a counter", async () => {
     const { root, store } = await mount([say(1), say(2)], [request("toolu_p1")]);
     expect(root.querySelector(".notif-badge-bookmark + .notif-badge")).toBe(person(root));
-    const emoji = () =>
-      person(root).querySelector(":scope > .count-badge")?.firstChild?.textContent;
+    const emoji = () => person(root).querySelector(":scope > emoji-badge")?.textContent;
     expect(emoji()).toBe("👤");
-    expect(person(root).querySelector(".count-badge-counter")).toBeNull();
+    expect(shownCount(person(root))).toBeNull();
     // 未読もブックマークも 👤 の数にはならない。
     await act(() =>
       store.dispatch({
@@ -204,7 +204,7 @@ describe("the Timeline toolbar's 👤", () => {
         sessions: [{ session_id: SID, uuids: ["u1", "u2"] }],
       }),
     );
-    expect(person(root).querySelector(".count-badge-counter")).toBeNull();
+    expect(shownCount(person(root))).toBeNull();
     expect(person(root).getAttribute("aria-label")).toBe("押すとユーザの発言だけを表示");
   });
 
@@ -235,8 +235,8 @@ describe("the Timeline toolbar's 🔍", () => {
       return found;
     };
     expect([...root.querySelectorAll(".notif-badge")].at(-1)).toBe(glass());
-    expect(glass().querySelector(":scope > .count-badge")?.firstChild?.textContent).toBe("🔍");
-    expect(glass().querySelector(".count-badge-counter")).toBeNull();
+    expect(glass().querySelector(":scope > emoji-badge")?.textContent).toBe("🔍");
+    expect(shownCount(glass())).toBeNull();
     expect(glass().getAttribute("href")).toBe(`/s/${SID}/timeline/head?filter=search`);
     await at(store, SID, "u-7", "search");
     expect(glass().getAttribute("aria-current")).toBe("true");
@@ -254,8 +254,8 @@ describe("the Timeline toolbar's 💬", () => {
       if (!(found instanceof HTMLAnchorElement)) throw new Error("no 💬 badge");
       return found;
     };
-    expect(bubble().querySelector(":scope > .count-badge")?.firstChild?.textContent).toBe("💬");
-    expect(bubble().querySelector(".count-badge-counter")).toBeNull();
+    expect(bubble().querySelector(":scope > emoji-badge")?.textContent).toBe("💬");
+    expect(shownCount(bubble())).toBeNull();
     expect(bubble().getAttribute("href")).toBe(`/s/${SID}/timeline/head?filter=comment`);
     const draft = (cid: string, status: "draft" | "sent") => ({
       kind: "comment" as const,
@@ -279,7 +279,7 @@ describe("the Timeline toolbar's 💬", () => {
         drafts: [],
       }),
     );
-    expect(bubble().querySelector(".count-badge-counter")?.textContent).toBe("2");
+    expect(shownCount(bubble())).toBe("2");
     expect(bubble().getAttribute("aria-label")).toBe(
       "未送信のコメント 2 件 — 押すとコメントだけを表示",
     );

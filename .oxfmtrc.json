@@ -6,6 +6,7 @@
     "packages/webui/test/fixtures",
     "hooks/register.bundle.js",
     ".claude/*.local.json",
-    "*.local.*"
+    "*.local.*",
+    "packages/webui/src/client/emoji-badge.ts"
   ]
 }

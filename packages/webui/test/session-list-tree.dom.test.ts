@@ -14,7 +14,7 @@ import { SESSION_FOLDS_STORAGE_KEY } from "../src/client/session-tree.ts";
 import { initialState } from "../src/client/store.ts";
 import { createStore } from "../src/client/useStore.ts";
 import { createWsClient } from "../src/client/ws.ts";
-import { withDom } from "./dom.ts";
+import { shownText, withDom } from "./dom.ts";
 import { instanceOf, peerLocation } from "./helpers.ts";
 
 withDom();
@@ -336,7 +336,7 @@ describe("the SESSIONS owner → repo tree", () => {
     const first = instanceOf(row.firstElementChild, HTMLElement, "the first line");
     expect(first.querySelector(".session-avatar-ring")).not.toBeNull();
     expect(
-      [...first.querySelectorAll(".session-row-badges .notif-badge")].map((b) => b.textContent),
+      [...first.querySelectorAll(".session-row-badges .notif-badge")].map((b) => shownText(b)),
     ).toEqual(["🔔1", "🔐1"]);
     expect(first.querySelector(".session-title")?.textContent).toBe(TOOL);
   });
@@ -510,7 +510,7 @@ describe("a folded heading's 🔔🔐 sum", () => {
   function headingBadges(details: HTMLDetailsElement): string[] {
     const sum = details.querySelector(":scope > summary > .session-tree-badges");
     if (sum === null || getComputedStyle(sum).display === "none") return [];
-    return [...sum.querySelectorAll(".notif-badge")].map((badge) => badge.textContent ?? "");
+    return [...sum.querySelectorAll(".notif-badge")].map((badge) => shownText(badge));
   }
 
   test("a closed fold shows the sum of what it folds, an open one none", async () => {

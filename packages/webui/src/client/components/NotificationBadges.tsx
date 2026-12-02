@@ -5,10 +5,11 @@
 // Each badge is a link: which kind the Timeline shows alone is the URL's
 // `?filter=`, so pressing one is a navigation, and a middle click opens that
 // look in another window as the session tabs do. The link wraps the emoji's
-// CountBadge; how much room the links have is the place's (the caller's
-// `class`): in a Sessions row none, and none between the two, so the pair is
-// as wide as the two emoji written as text, counter or not; in the TL toolbar,
-// the way into the filter, room to press and a gap between the two.
+// `<emoji-badge>` (emoji-badge.ts: the count on the emoji's corner, which
+// changes neither its box nor where anything around it sits); how much room
+// the links have is the place's (the caller's `class`): in a Sessions row
+// none, and none between the two; in the TL toolbar, the way into the filter,
+// room to press and a gap between the two.
 // The TL header has a third, ⭐ (DR-0058 §5): the session's bookmarks, the
 // way into their filter, always ⭐, with their count as the counter like the
 // other two (no counter while there is none). And after it a 👤 (DR-0058
@@ -24,7 +25,19 @@ import {
   type NotificationCounts,
   rowBadgeKinds,
 } from "../notification-badges.ts";
-import { CountBadge } from "./CountBadge.tsx";
+
+/** The emoji with its count (DR-0050 §3): `<emoji-badge>` as its demo has
+ * it, stopping at 99 (kawaz 2026-12-02「99 で cap して良い。+99 とかもいらん」).
+ * It is a flex item of what wraps it (the link, or the folded heading's
+ * span), so `layout="block"`. The wrapper's aria-label names it with its
+ * count, so it takes no `label`. */
+function CountedEmoji({ kind, count }: { kind: TimelineFilter; count: number }) {
+  return (
+    <emoji-badge count={String(count)} plus="none" layout="block">
+      {badgeContent(kind)}
+    </emoji-badge>
+  );
+}
 
 function badgeContent(kind: TimelineFilter): ComponentChildren {
   switch (kind) {
@@ -77,7 +90,7 @@ export function NotificationBadges({
             aria-label={label}
             title={showTitle ? label : undefined}
           >
-            <CountBadge count={count}>{badgeContent(kind)}</CountBadge>
+            <CountedEmoji kind={kind} count={count} />
           </a>
         );
       })}
@@ -109,7 +122,7 @@ export function NotificationCountBadges({
           role="img"
           aria-label={badgeCountLabel(kind, counts[kind])}
         >
-          <CountBadge count={counts[kind]}>{badgeContent(kind)}</CountBadge>
+          <CountedEmoji kind={kind} count={counts[kind]} />
         </span>
       ))}
     </span>

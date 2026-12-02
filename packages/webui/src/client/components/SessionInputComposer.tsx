@@ -760,7 +760,7 @@ export function SessionInputComposer({
         style={fabDrag.style}
       >
         +{cacheRing ? <CacheRing shape="circle" span={cacheRing} /> : null}
-        {/* キューの下書きの数 (DR-0062 §15)。数の決まりは CountBadge と同じ
+        {/* キューの下書きの数 (DR-0062 §15)。数の決まりは countBadgeText
          * (0 は出さない、100 以上は 99)。読み上げは title が持つ。 */}
         {queuedText !== null ? (
           <span class="session-input-fab-count" aria-hidden="true">

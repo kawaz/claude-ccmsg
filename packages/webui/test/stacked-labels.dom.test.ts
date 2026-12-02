@@ -112,7 +112,11 @@ describe("square bookmarks and badges", () => {
         h("button", { class: "session-bookmark-toggle" }),
         h("button", { class: "session-bookmark-remove-btn" }),
         h("button", { class: "session-search-hit-bookmark" }),
-        h("span", { class: "notif-badges tl-toolbar-badges" }, h("a", { class: "notif-badge" })),
+        h(
+          "span",
+          { class: "notif-badges tl-toolbar-badges" },
+          h("a", { class: "notif-badge" }, h("emoji-badge", { layout: "block" }, "🔔")),
+        ),
       ),
     );
     const sizes = (selector: string) => {
@@ -132,9 +136,20 @@ describe("square bookmarks and badges", () => {
       expect(sizes(selector).inline).toBe("1lh");
       expect([sizes(selector).padLeft, sizes(selector).padRight]).toEqual(["0px", "0px"]);
     }
+    // The badge's link is its <emoji-badge>'s box, a square of its own
+    // (DR-0050 §3): the link sets no size and no padding.
     const badge = sizes(".notif-badge");
-    expect(badge.inline).toContain("1lh");
-    expect([badge.padLeft, badge.padRight]).toEqual(["0px", "0px"]);
+    expect(badge.inline).toBe("");
+    expect(getComputedStyle(root.querySelector(".notif-badge") ?? root).padding).toMatch(
+      /^(|0px)$/,
+    );
+    // happy-dom does not resolve the element's em; the box's own width and
+    // height are the same expression of its --badge-box (1.25), and the
+    // pixels are measured in e2e/emoji-badge.e2e.ts.
+    const emoji = getComputedStyle(root.querySelector("emoji-badge") ?? root);
+    expect(emoji.width).toBe(emoji.height);
+    expect(emoji.width).toContain("1.25");
+    expect(emoji.padding).toMatch(/^(|0px)$/);
   });
 });
 

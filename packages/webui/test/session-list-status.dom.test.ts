@@ -13,7 +13,7 @@ import type { SessionBookmark } from "../src/client/session-bookmarks.ts";
 import { initialState } from "../src/client/store.ts";
 import { createStore, type Store } from "../src/client/useStore.ts";
 import { createWsClient } from "../src/client/ws.ts";
-import { withDom } from "./dom.ts";
+import { shownText, withDom } from "./dom.ts";
 import { instanceOf, peerLocation } from "./helpers.ts";
 
 withDom();
@@ -293,9 +293,7 @@ describe("the Sessions list's 🔔🔐 badges", () => {
 
   /** Each badge of the row as `<emoji><counter>` (no counter at 0). */
   function badges(root: HTMLElement, sid: string): string[] {
-    return [...rowOf(root, sid).querySelectorAll(".notif-badge")].map(
-      (badge) => badge.textContent ?? "",
-    );
+    return [...rowOf(root, sid).querySelectorAll(".notif-badge")].map((badge) => shownText(badge));
   }
 
   test("show the kinds with something unread only, counting from one", async () => {
