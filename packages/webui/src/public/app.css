@@ -1626,17 +1626,22 @@ details[open] > summary > .session-tree-badges {
 
 /* 数を重ねる部品 (CountBadge、DR-0050 §3)。中身 (絵文字など) を余白の無い
  * inline-block の箱で囲み (箱の幅は中身を文字で書いた時と同じ字の送り)、数は
- * 目に見える絵の内側の右下に重ねる赤い角丸の枠。absolute なので、数の有無で
- * 箱の大きさも周りの位置も動かない。
+ * 赤い角丸の枠で、枠の右端と下端を、描かれた絵の右端と下端にぴったり
+ * 合わせて絵の内側に置く (kawaz 2026-12-02「右下内側とずっと言ってるよね。
+ * 何で謎の margin とんの？」)。absolute なので、数の有無で箱の大きさも周りの
+ * 位置も動かない。
  *
- * Design rationale: 絵文字の箱 (字の送り) は描かれた絵より広く、その差は
- * ブラウザで違う。16px の Apple Color Emoji で、Chromium は絵の右に 4px、
- * WebKit は 1〜2px の空きを持つ (Chromium は 14〜17px で 4px、18px で 3px、
- * 24px で 0px。docs/findings/2026-11-12-count-badge-counter-inside-emoji.md)。
- * CSS は絵の範囲を知れないので、枠を箱の右端から最大の空き (4px) だけ内へ
- * 寄せ、どのブラウザでも枠の右端が絵の右端を越えないようにする。WebKit では
- * その分だけ枠が絵の内側へ深く入る。下端も Chromium の絵の下の空き (0.5px と
- * 画素の丸め) の分 1px 上げる。ブラウザごとの振り分けはしない。
+ * Design rationale: 位置は CSS だけでは決めず、ページで測った値を
+ * CountBadge が --count-badge-right / --count-badge-bottom (箱の右端・下端
+ * から内へ、負なら外へ) で渡す。絵文字の箱 (字の送りと行の高さ) と描かれた
+ * 絵の差はブラウザで違い (16px の Apple Color Emoji で、絵の右端は Chromium
+ * で箱の右端から 4px 内、WebKit で 2px 内。絵の下端は Chromium で 0.5px 内、
+ * WebKit で 1.5px 外)、CSS からは絵の範囲を知れない。canvas の measureText
+ * の actualBoundingBox* は font の箱を返し (どの絵文字も同じ値で、絵より
+ * 広い) 使えない。同じ font で canvas に描いた画素から絵の範囲を得ると、
+ * 両ブラウザでページの描画とほぼ 1 device pixel 以内 (DPR 2 で最大
+ * 0.55px) で一致した (docs/findings/2026-12-02-count-badge-counter-flush.md、count-badge-place.ts)。
+ * 測れない時 (2D canvas が無い) は箱の右下の角に置く。
  *
  * 字は 0.9rem (kawaz 2026-12-02「倍のサイズあって良い」: 0.45rem では絵文字の
  * 25〜30% で読めなかった)、行の高さ 1.15・最小の幅 1.15em。 */
@@ -1648,8 +1653,8 @@ details[open] > summary > .session-tree-badges {
 
 .count-badge-counter {
   position: absolute;
-  right: 4px;
-  bottom: 1px;
+  right: var(--count-badge-right, 0px);
+  bottom: var(--count-badge-bottom, 0px);
   min-width: 1.15em;
   padding: 0 0.2em;
   box-sizing: border-box;

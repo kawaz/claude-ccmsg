@@ -154,21 +154,23 @@ const PeersLineSchema = jsonText(v.looseObject({ peers: v.array(PeerInfoSchema) 
 /** Routes the page's WebSocket to the daemon, adding `peers` to every session
  * list on its way to the page. Call before the page loads the webui. */
 export async function routePeers(page: Page, peers: readonly PeerInfo[]): Promise<void> {
-  const withPeers = (text: string): string =>
-    text
-      .split("\n")
-      .map((line) => {
-        const read = parseWith(PeersLineSchema, line);
-        return read.ok
-          ? JSON.stringify({ ...read.value, peers: [...read.value.peers, ...peers] })
-          : line;
-      })
-      .join("\n");
+  await routeDaemonLines(page, (line) => {
+    const read = parseWith(PeersLineSchema, line);
+    return read.ok
+      ? JSON.stringify({ ...read.value, peers: [...read.value.peers, ...peers] })
+      : line;
+  });
+}
+
+/** Routes the page's WebSocket to the daemon, passing each line the daemon
+ * sends through `edit` on its way to the page (what the page sends goes as
+ * it is). Call before the page loads the webui. */
+export async function routeDaemonLines(page: Page, edit: (line: string) => string): Promise<void> {
   await page.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => server.send(message));
     server.onMessage((message) =>
-      ws.send(typeof message === "string" ? withPeers(message) : message),
+      ws.send(typeof message === "string" ? message.split("\n").map(edit).join("\n") : message),
     );
   });
 }
