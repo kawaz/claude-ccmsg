@@ -43,8 +43,8 @@ export function usePaneTreeOpen(pane: PaneTree): {
  * 位置を戻すのは、左ペインが在るかの持ち主を store の `paneTreesOpen` だけに
  * するため (DR-0069 §2)。ブラウザは箱が横にスクロールしなくなった (左ペインが
  * 隠れた、sessions が出た) 間も箱の位置を覚えていて、また箱になった時にその位置
- * から始める。右端のまま残すと、次に ☰ で出した左ペインが画面の左の外に出て、
- * 本文が残りの幅に縮むだけになる。 */
+ * から始める。右端のまま残すと、次に ☰ で出した左ペインが画面の左の外に出て
+ * 見えない。 */
 export function usePaneHideOnScrollEnd(
   pane: PaneTree,
 ): (e: JSX.TargetedEvent<HTMLDivElement, Event>) => void {

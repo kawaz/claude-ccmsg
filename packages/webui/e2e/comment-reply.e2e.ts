@@ -472,10 +472,12 @@ async function takeBack(page: Page, unsent: Locator): Promise<void> {
 // whole Timeline and under 💬 with the reply's thread opened, where the
 // reply's footer had wrapped to three lines
 // (docs/issue/2026-11-23-bubble-footer-toolbar-wraps-on-narrow-width.md).
-// The Timeline is the phone's width with the agent list hidden; with the list
-// shown and widened (the Timeline at its floor, 17rem) the toolbar is still
+// The Timeline is the phone's width with the agent list hidden. With the list
+// shown and widened, the Timeline at its floor (17rem), the toolbar is still
 // one line and what does not fit is sent sideways, reachable by scrolling it
-// (kawaz 2026-11-23).
+// (kawaz 2026-11-23). At a phone's width the Timeline keeps the screen's width
+// beside the list (DR-0025 §6), so the floor is seen in a window a little wider
+// than a phone's (800px, the sessions beside it).
 for (const engine of BROWSERS) {
   describe.skipIf(skipsEngine(engine))(`the footers at a phone's width in ${engine.name()}`, () => {
     let browser: Browser;
@@ -491,7 +493,9 @@ for (const engine of BROWSERS) {
         test(
           `${filter === "" ? "the Timeline" : "💬"}${listShown ? " beside the widened agent list" : ""}: a footer is the time's line and at most one toolbar line`,
           async () => {
-            const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+            const page = await browser.newPage({
+              viewport: { width: listShown ? 800 : 390, height: 844 },
+            });
             try {
               await page.addInitScript((shown) => {
                 // The list is hidden at first at a phone's width: the window
@@ -553,7 +557,7 @@ for (const engine of BROWSERS) {
                     .querySelector(".session-tab-panel:not([hidden]) .session-pane-viewer")
                     ?.getBoundingClientRect().width ?? 0,
               );
-              // The list hidden: the phone's width; shown and widened: the floor.
+              // The list hidden: the phone's width; shown and widened (800px): the floor.
               expect(tl).toBeCloseTo(listShown ? 272 : 390, 0);
               expect(footers.some((f) => f.reply)).toBe(true);
               for (const f of footers) {

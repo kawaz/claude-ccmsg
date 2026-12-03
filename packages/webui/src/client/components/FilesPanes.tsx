@@ -113,9 +113,9 @@ export function FilesPanes({
   // the remainder from a zero basis. The tree may shrink so the viewer keeps
   // its floor (app.css --pane-body-min); the zero basis keeps a viewer with
   // wide content from taking the tree's room otherwise. The ratio goes in as a
-  // CSS variable on the panes and app.css's .session-pane-tree takes it: at a
-  // phone's width with the sessions out of sight the panes scroll sideways
-  // and the viewer's width comes from it too (DR-0069).
+  // CSS variable on the panes and app.css's .session-pane-tree takes it. At a
+  // phone's width the viewer keeps the panes' whole width beside the tree and
+  // app.css bounds the tree's width there too (DR-0025 §6).
   const panesStyle = { "--pane-tree-basis": `${(ratio * 100).toFixed(4)}%` };
   const onScrollEnd = usePaneHideOnScrollEnd("files");
 

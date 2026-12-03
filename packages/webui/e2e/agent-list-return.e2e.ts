@@ -6,8 +6,9 @@
 // - at 390px, with the sessions out of sight: the list open, a subagent's
 //   Timeline opened from it, the list hidden there by a swipe to the left
 //   (DR-0069), back to the session's Timeline by its link: each ☰ shows the
-//   list at rest beside the Timeline (nothing scrolled) and hides it again,
-//   and it stays where it is as the sessions come into sight and go
+//   list at rest beside the Timeline (nothing scrolled, the Timeline the
+//   screen's width, kawaz 2026-12-03) and hides it again, and it stays where it
+//   is as the sessions come into sight and go
 // - at 1200px, with the sessions hidden by the menu button: the list hidden
 //   by the ☰ on a subagent's Timeline, back by the link: each ☰ shows the list
 //   beside the Timeline and hides it, whether the sessions are hidden or shown
@@ -194,8 +195,10 @@ for (const engine of BROWSERS) {
       }
 
       /** The agent list shown beside the Timeline: its left edge where the
-       * session's view starts, the Timeline from its right to the window's
-       * right edge, the panes not scrolled sideways. */
+       * session's view starts, the Timeline from its right, the panes not
+       * scrolled sideways. On a wide window the Timeline ends at the window's
+       * right edge; at a phone's width it is the session's view's width, its
+       * right past the window's (DR-0025 §6). */
       async function expectListBeside(page: Page, width: number): Promise<void> {
         await page.locator(AGENT_LIST).waitFor();
         const view = await boxOf(page, ".session-view:not([hidden])");
@@ -204,7 +207,14 @@ for (const engine of BROWSERS) {
         expect(list?.left).toBeCloseTo(view?.left ?? -1, 0);
         expect(list?.right).toBeGreaterThan((list?.left ?? 0) + 40);
         expect(viewer?.left).toBeCloseTo((list?.right ?? 0) + 4, 0);
-        expect(viewer?.right).toBeCloseTo(Math.min(width, view?.right ?? -1), 0);
+        if (width <= 720) {
+          expect((viewer?.right ?? 0) - (viewer?.left ?? 0)).toBeCloseTo(
+            (view?.right ?? 0) - (view?.left ?? 0),
+            0,
+          );
+        } else {
+          expect(viewer?.right).toBeCloseTo(Math.min(width, view?.right ?? -1), 0);
+        }
         expect((await scrollOf(page, PANES)).left).toBe(0);
       }
 

@@ -2,9 +2,12 @@
 // swipe to the left at a phone's width (390px) in a real browser (DR-0069,
 // kawaz 2026-11-30): it moves as the sessions do (the browser's own sideways
 // scroll, snapping), and only while the sessions are out of sight.
-// - with the sessions out of sight, at rest the panes look as they do without
-//   the scroll: the pane at its ratio's width, the viewer the rest, nothing
-//   scrolled
+// - the viewer (the Timeline, the Files viewer) is the screen's width whether
+//   the pane is shown or not, as the sessions' body is (kawaz 2026-12-03): with
+//   the pane shown, the pane is at its ratio's width left of it and the
+//   viewer's right runs off the screen; it keeps its width halfway through a
+//   swipe, once the pane is hidden, and while the sessions are in sight
+// - with the sessions out of sight, at rest nothing is scrolled
 // - with the sessions out of sight, a swipe to the left on the agent list, and
 //   one started on the Timeline, scroll the viewer to the screen's left edge
 //   and hide the pane as its hide button does; the sessions stay out of sight
@@ -166,6 +169,27 @@ for (const engine of BROWSERS) {
       await page.locator(`${LAYOUT}[data-sidebar-away]`).waitFor({ state: "attached" });
     }
 
+    /** Whether the element `selector` finds can be scrolled sideways: a
+     * scroll put on it by script moves it (and is put back). An element that
+     * clips its overflow has a scroll width past its own but does not move. */
+    function scrollsSideways(page: Page, selector: string): Promise<boolean> {
+      return page.evaluate((sel) => {
+        const el = document.querySelector(sel);
+        if (el === null) return false;
+        const before = el.scrollLeft;
+        el.scrollLeft = before + 1;
+        const moved = el.scrollLeft !== before;
+        el.scrollLeft = before;
+        return moved;
+      }, selector);
+    }
+
+    /** The viewer's width: the screen's, with the pane shown or not. */
+    async function expectViewerScreenWide(page: Page): Promise<void> {
+      const viewer = await boxOf(page, VIEWER);
+      expect((viewer?.right ?? 0) - (viewer?.left ?? 0)).toBeCloseTo(390, 0);
+    }
+
     /** The sessions out of sight and the viewer the screen's whole width. */
     async function expectViewerAlone(page: Page): Promise<void> {
       const layout = await scrollOf(page, LAYOUT);
@@ -182,11 +206,12 @@ for (const engine of BROWSERS) {
           await openTimeline(page);
           const pane = await boxOf(page, AGENT_LIST);
           const viewer = await boxOf(page, VIEWER);
-          // The default ratio, 0.28 of 390px, then the splitter (4px).
+          // The default ratio, 0.28 of 390px, then the splitter (4px), then
+          // the viewer at the screen's width, its right off the screen.
           expect(pane?.left).toBeCloseTo(0, 0);
           expect(pane?.right).toBeCloseTo(390 * 0.28, 0);
           expect(viewer?.left).toBeCloseTo(390 * 0.28 + 4, 0);
-          expect(viewer?.right).toBeCloseTo(390, 0);
+          expect(viewer?.right).toBeCloseTo(390 * 0.28 + 4 + 390, 0);
           const panes = await scrollOf(page, PANES);
           expect(panes.left).toBe(0);
           // The viewer's left edge can be brought to the screen's.
@@ -197,7 +222,7 @@ for (const engine of BROWSERS) {
     );
 
     /** The pane `selector` finds shown at rest: at the screen's left edge, the
-     * viewer beside it to the screen's right edge, the panes not scrolled. */
+     * viewer beside it at the screen's width, the panes not scrolled. */
     async function expectPaneAtRest(page: Page, selector: string): Promise<void> {
       await page.locator(selector).waitFor();
       const pane = await boxOf(page, selector);
@@ -205,7 +230,7 @@ for (const engine of BROWSERS) {
       expect(pane?.left).toBeCloseTo(0, 0);
       expect(pane?.right).toBeGreaterThan(40);
       expect(viewer?.left).toBeCloseTo((pane?.right ?? 0) + 4, 0);
-      expect(viewer?.right).toBeCloseTo(390, 0);
+      await expectViewerScreenWide(page);
       expect((await scrollOf(page, PANES)).left).toBe(0);
     }
 
@@ -222,6 +247,59 @@ for (const engine of BROWSERS) {
       await page
         .locator(inSight ? `${LAYOUT}:not([data-sidebar-away])` : `${LAYOUT}[data-sidebar-away]`)
         .waitFor({ state: "attached" });
+    }
+
+    for (const [name, tab, selector] of [
+      ["agent list", "timeline/head", AGENT_LIST],
+      ["Files tree", "files", FILES_TREE],
+    ] as const) {
+      test(
+        `the viewer keeps the screen's width all through hiding the ${name} by a swipe`,
+        async () => {
+          await withPhone(async (page, context) => {
+            await page.goto(`${webui.url}s/${SID}/${tab}`);
+            await page.locator(selector).waitFor({ timeout: SETTLE_MS });
+            await page.locator(`${LAYOUT}[data-sidebar-away]`).waitFor({ state: "attached" });
+            await expectViewerScreenWide(page);
+            // Every scroll of the panes on the way, where it was and the
+            // viewer's width there.
+            const watch = await page.evaluateHandle(
+              ([panesSel, viewerSel]) => {
+                const panes = document.querySelector(panesSel);
+                const seen: { left: number; width: number }[] = [];
+                panes?.addEventListener("scroll", () => {
+                  const viewer = document.querySelector(viewerSel);
+                  seen.push({
+                    left: panes.scrollLeft,
+                    width: viewer?.getBoundingClientRect().width ?? -1,
+                  });
+                });
+                return { seen };
+              },
+              [PANES, VIEWER] as const,
+            );
+            const max = (await scrollOf(page, PANES)).max;
+            if (engine.name() === "chromium") {
+              const swipe = await cdpSwipe(context, page);
+              const from = await middleOf(page, `${selector} .pane-hide`);
+              await swipe(from, { x: from.x - 120, y: from.y + 6 });
+            } else {
+              await page.evaluate((sel) => {
+                const panes = document.querySelector(sel);
+                panes?.scrollTo({ left: panes.scrollWidth, behavior: "smooth" });
+              }, PANES);
+            }
+            await page.locator(selector).waitFor({ state: "hidden" });
+            const seen = await watch.evaluate((w) => w.seen);
+            // Seen halfway, between the pane's snap point and the viewer's.
+            expect(seen.some((s) => s.left > 1 && s.left < max - 1)).toBe(true);
+            for (const s of seen) expect(s.width).toBeCloseTo(390, 0);
+            await expectViewerAlone(page);
+            await expectViewerScreenWide(page);
+          });
+        },
+        E2E_TIMEOUT_MS,
+      );
     }
 
     for (const [name, tab, selector, toggle, storageKey] of [
@@ -417,7 +495,14 @@ for (const engine of BROWSERS) {
             if (layout !== null) layout.scrollLeft = 0;
           }, LAYOUT);
           await page.locator(`${LAYOUT}:not([data-sidebar-away])`).waitFor({ state: "attached" });
-          expect((await scrollOf(page, PANES)).max).toBe(0);
+          expect(await scrollsSideways(page, PANES)).toBe(false);
+          // The session's view is pushed right by the sessions at the screen's
+          // width, and the viewer in it keeps the screen's width.
+          const panes = await boxOf(page, PANES);
+          const sidebar = await boxOf(page, "#sidebar");
+          expect(panes?.left).toBeGreaterThanOrEqual(sidebar?.right ?? Infinity);
+          expect((panes?.right ?? 0) - (panes?.left ?? 0)).toBeCloseTo(390, 0);
+          await expectViewerScreenWide(page);
           const swipe = await cdpSwipe(context, page);
           // The agent list peeks out right of the sessions.
           const from = { x: 350, y: 400 };
@@ -447,6 +532,7 @@ for (const engine of BROWSERS) {
           await page.locator(`${LAYOUT}[data-sidebar-away]`).waitFor({ state: "attached" });
           expect((await scrollOf(page, PANES)).left).toBe(0);
           expect(await page.locator(AGENT_LIST).isVisible()).toBe(true);
+          await expectViewerScreenWide(page);
         });
       },
       E2E_TIMEOUT_MS,

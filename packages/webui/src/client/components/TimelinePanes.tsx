@@ -85,8 +85,8 @@ export function TimelinePanes({
   const onScrollEnd = usePaneHideOnScrollEnd("timeline");
 
   // 比率は CSS の変数で渡し、左ペインの幅は app.css の .session-pane-tree が
-  // 決める (スマホの幅で .session-panes が横スクロールの箱になる間は、本文の幅も
-  // 同じ変数から決まる、DR-0069)。
+  // 決める (スマホの幅では本文は画面の幅のままで、左ペインの幅の上限も app.css が
+  // 決める、DR-0025 §6)。
   const panesStyle = { "--pane-tree-basis": `${(ratio * 100).toFixed(4)}%` };
 
   return (

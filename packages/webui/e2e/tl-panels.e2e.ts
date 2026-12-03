@@ -10,8 +10,11 @@
 //   pixel, though the drawer beside them is 85% of the width (331.5px)
 // - the ☰ stands first in the session's header (the row of its tabs) on every
 //   tab, at the same place, fits in the row without making it taller, hides
-//   the tab's pane and the viewer takes its room, and brings it back; on a tab
-//   with no pane (Status) it is there and cannot be pressed (kawaz 2026-11-26)
+//   the tab's pane and brings it back; on a tab with no pane (Status) it is
+//   there and cannot be pressed (kawaz 2026-11-26). On a wide screen the viewer
+//   takes the hidden pane's room; at a phone's width the viewer is the panes'
+//   whole width with the pane shown or hidden, its right past the screen's by
+//   the pane's width while the pane is shown (kawaz 2026-12-03)
 // - the tree and the viewer sit side by side at every width, a narrow one
 //   (390px) included (kawaz 2026-11-23)
 // - the splitter's floor: a pane stored far narrower (a tree's ratio, the
@@ -21,8 +24,9 @@
 // - at 390px the splitter moves by a mouse drag and (Chromium) a finger's,
 //   and the ratio it leaves and a hidden tree come back after a reload
 // - the viewer beside a tree is no narrower than its floor (the splitter's
-//   upper end), and at 390px the Files header's parts neither overlap nor
-//   stick out of it, whatever the tree's ratio (kawaz 2026-11-23)
+//   upper end; at 390px, the viewer's part in sight), and at 390px the Files
+//   header's parts neither overlap nor stick out of it, whatever the tree's
+//   ratio (kawaz 2026-11-23)
 //
 // The face is a ::before and the floors are CSS's own min sizes, which
 // happy-dom does not lay out. The session is the test's own (a hello on the
@@ -181,24 +185,38 @@ function expectSideBySide(tree: Box | null, viewer: Box | null): void {
   expect(tree?.bottom).toBe(viewer?.bottom);
 }
 
-/** Everything in the visible panes' container is in sight: nothing scrolled,
- * and the viewer ends at the container's right edge or before it. (At a
- * phone's width with the sessions out of sight the container scrolls sideways
- * past the viewer to hide the pane, DR-0069, so its scroll's extent is not what
- * this looks at.) */
-function allInSight(page: Page): Promise<boolean> {
-  return page.evaluate((sel) => {
-    const panes = document.querySelector(sel);
-    const viewer = panes?.querySelector(":scope > .session-pane-viewer");
-    if (!panes || !viewer) return false;
-    return (
-      panes.scrollLeft === 0 &&
-      viewer.getBoundingClientRect().right <= panes.getBoundingClientRect().right + 0.5
-    );
-  }, `${IN_VIEW} .session-panes`);
+/** The visible panes' container at rest: nothing scrolled, and the viewer as
+ * wide as app.css makes it. On a wide screen it ends at the container's right
+ * edge or before it; at a phone's width (`narrow`) it is the container's whole
+ * width, the pane or not left of it (DR-0025 §6, its right then runs past the
+ * container's). (At a phone's width with the sessions out of sight the
+ * container scrolls sideways past the viewer to hide the pane, DR-0069, so its
+ * scroll's extent is not what this looks at.) */
+function atRest(page: Page, narrow: boolean): Promise<boolean> {
+  return page.evaluate(
+    ([sel, phone]) => {
+      const panes = document.querySelector(sel);
+      const viewer = panes?.querySelector(":scope > .session-pane-viewer");
+      if (!panes || !viewer) return false;
+      const own = panes.getBoundingClientRect();
+      const box = viewer.getBoundingClientRect();
+      return (
+        panes.scrollLeft === 0 &&
+        (phone ? Math.abs(box.width - own.width) < 0.5 : box.right <= own.right + 0.5)
+      );
+    },
+    [`${IN_VIEW} .session-panes`, narrow] as const,
+  );
 }
 
 const widthOf = (box: Box | null): number => (box?.right ?? 0) - (box?.left ?? 0);
+
+/** The width of the visible viewer's part in sight on a 390px screen: at a
+ * phone's width its right runs past the screen's while the tree is shown. */
+async function viewerInSight390(page: Page): Promise<number> {
+  const box = await boxOf(page, `${IN_VIEW} .session-pane-viewer`);
+  return Math.min(390, box?.right ?? 0) - (box?.left ?? 390);
+}
 
 for (const engine of BROWSERS) {
   describe.skipIf(skipsEngine(engine))(
@@ -308,18 +326,24 @@ for (const engine of BROWSERS) {
               const viewer = `${IN_VIEW} .session-pane-viewer`;
               const shown = await boxOf(page, viewer);
               expectSideBySide(await boxOf(page, `${IN_VIEW} .timeline-pane-tree`), shown);
-              // Shown and hidden by the ☰ alone: everything in the panes stays in sight.
-              expect(await allInSight(page)).toBe(true);
+              const narrow = viewport.width <= 720;
+              // Shown and hidden by the ☰ alone: the panes stay at rest.
+              expect(await atRest(page, narrow)).toBe(true);
 
               const toggle = page.locator(TOGGLE);
               await toggle.click();
               expect(await tree.isVisible()).toBe(false);
               expect(await page.locator(`${IN_VIEW} .session-splitter`).count()).toBe(0);
               const hidden = await boxOf(page, viewer);
-              // The viewer takes the tree's room beside it, at its own height.
-              expect((hidden?.right ?? 0) - (hidden?.left ?? 0)).toBeGreaterThan(
-                (shown?.right ?? 0) - (shown?.left ?? 0),
-              );
+              // On a wide screen the viewer takes the tree's room beside it; at
+              // a phone's width it keeps its width, the panes' whole. Either way
+              // at its own height.
+              if (narrow) {
+                expect(widthOf(hidden)).toBeCloseTo(widthOf(shown), 0);
+                expect(await atRest(page, narrow)).toBe(true);
+              } else {
+                expect(widthOf(hidden)).toBeGreaterThan(widthOf(shown));
+              }
               expect(hidden?.top).toBe(shown?.top);
               expect(hidden?.bottom).toBe(shown?.bottom);
               await toggle.click();
@@ -528,7 +552,7 @@ for (const engine of BROWSERS) {
             // The tree's right edge is where the pointer was let go.
             const dragged = widthOf(await boxOf(page, TREE));
             expect(dragged).toBeCloseTo(to - (panes?.left ?? 0), 1);
-            expect(await allInSight(page)).toBe(true);
+            expect(await atRest(page, true)).toBe(true);
 
             await page.locator(TOGGLE).click();
             expect(await page.locator(TREE).isVisible()).toBe(false);
@@ -541,18 +565,17 @@ for (const engine of BROWSERS) {
             await page.locator(TOGGLE).click();
             expect(widthOf(await boxOf(page, TREE))).toBeCloseTo(dragged, 0);
 
-            // Dragged to the right edge, the tree stops where the viewer is at its floor.
+            // Dragged to the right edge, the tree stops where the viewer's part in
+            // sight is at its floor.
             const again = await boxOf(page, `${IN_VIEW} .session-splitter`);
             const againX = ((again?.left ?? 0) + (again?.right ?? 0)) / 2;
             await page.mouse.move(againX, y);
             await page.mouse.down();
             await page.mouse.move((panes?.right ?? 0) - 2, y, { steps: 5 });
             await page.mouse.up();
-            expect(widthOf(await boxOf(page, `${IN_VIEW} .session-pane-viewer`))).toBeCloseTo(
-              BODY_MIN_WIDTH,
-              0,
-            );
-            expect(await allInSight(page)).toBe(true);
+            const atFloor = await boxOf(page, `${IN_VIEW} .session-pane-viewer`);
+            expect((panes?.right ?? 0) - (atFloor?.left ?? 0)).toBeCloseTo(BODY_MIN_WIDTH, 0);
+            expect(await atRest(page, true)).toBe(true);
           });
         },
         E2E_TIMEOUT_MS,
@@ -616,17 +639,13 @@ for (const engine of BROWSERS) {
               async (page) => {
                 await openTimeline(page);
                 await showAgentList(page);
-                expect(
-                  widthOf(await boxOf(page, `${IN_VIEW} .session-pane-viewer`)),
-                ).toBeGreaterThanOrEqual(BODY_MIN_WIDTH - 0.5);
+                expect(await viewerInSight390(page)).toBeGreaterThanOrEqual(BODY_MIN_WIDTH - 0.5);
                 await page.goto(`${webui.url}s/${SID}/files?path=README.md`);
                 await page
                   .locator(`${IN_VIEW} .viewer-path`)
                   .getByText("README.md")
                   .waitFor({ timeout: SETTLE_MS });
-                expect(
-                  widthOf(await boxOf(page, `${IN_VIEW} .session-pane-viewer`)),
-                ).toBeGreaterThanOrEqual(BODY_MIN_WIDTH - 0.5);
+                expect(await viewerInSight390(page)).toBeGreaterThanOrEqual(BODY_MIN_WIDTH - 0.5);
                 const parts = await page.evaluate((sel) => {
                   const header = document.querySelector(sel);
                   if (header === null) return null;

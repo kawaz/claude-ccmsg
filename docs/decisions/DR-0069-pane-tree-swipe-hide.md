@@ -5,7 +5,7 @@
 
 ## Context
 
-セッションの Timeline タブのエージェントのリストと Files タブのツリー (左ペイン、`session-pane-tree`) は、セッションのヘッダの ☰ とペインの下の隠すボタンで出し入れする ([DR-0025](./DR-0025-workflow-drilldown.md) §6)。状態は store の `paneTreesOpen` で、覚えるのは窓の中だけ (sessionStorage)。スマホの幅で左ペインを出している間は、本文 (TL、ファイルビューア) が残りの幅に縮んで横に並ぶ (同 §6)。
+セッションの Timeline タブのエージェントのリストと Files タブのツリー (左ペイン、`session-pane-tree`) は、セッションのヘッダの ☰ とペインの下の隠すボタンで出し入れする ([DR-0025](./DR-0025-workflow-drilldown.md) §6)。状態は store の `paneTreesOpen` で、覚えるのは窓の中だけ (sessionStorage)。スマホの幅では、左ペインを出している間も本文 (TL、ファイルビューア) は画面の幅のままで、左ペインはその左に並び、本文の右の左ペインの幅の分が画面の外に出る (同 §6)。
 
 スマホの幅 (app.css の 720px の @media の内側) では、`#layout` が `overflow-x: auto; scroll-snap-type: x mandatory` の横スクロールで、サイドバー (sessions) と本文がスナップ点になる。sessions の出し入れはこのブラウザの横スクロールで、JS のスワイプの判定ではない。指について動き、離した位置と勢いでどちらかのスナップ点に止まる。判定の距離・角度はブラウザに任せている。sessions が隠れている時は `#layout` が右端までスクロールしきっていて、それより左へは動かない。
 
@@ -39,28 +39,28 @@ kawaz の案 (2026-11-30): 「sessions サイドバーが既に非表示で、�
 スマホの幅で、sessions が隠れていて (`#layout` が右端まで来ている) 左ペインが出ている間だけ、`.session-panes` を、左ペインと本文をスナップ点にした横スクロールの箱にする (`overflow-x: auto; scroll-snap-type: x mandatory`)。本文のスナップ点 (箱の右端) でスクロールが止まった (scrollend) ら、隠すボタンと同じ操作 (`paneTreesOpen` を false にして sessionStorage に書く) で左ペインを隠す。
 
 - sessions が隠れているかは、`#layout` の scroll の event で右端 (1px のずれまで) にいるかを読み、`#layout` の属性 `data-sidebar-away` に出す。CSS はこの属性と、左ペインが `hidden` でないことで箱にするかを決める
-- 隠した時に、箱の位置を左端 (左ペインのスナップ点) に戻す。左ペインが在るかの持ち主は `paneTreesOpen` だけで、箱の位置は指の動きの途中の値にすぎない。ブラウザは箱が横にスクロールしなくなった (左ペインが隠れた、sessions が出た) 間も箱の位置を覚えていて、また箱になった時にその位置から始めるので、右端のまま残すと、次に出した左ペインが画面の左の外に出て本文が残りの幅に縮むだけになる (Chromium で実測、kawaz 2026-12-03 の報告)
+- 隠した時に、箱の位置を左端 (左ペインのスナップ点) に戻す。左ペインが在るかの持ち主は `paneTreesOpen` だけで、箱の位置は指の動きの途中の値にすぎない。ブラウザは箱が横にスクロールしなくなった (左ペインが隠れた、sessions が出た) 間も箱の位置を覚えていて、また箱になった時にその位置から始めるので、右端のまま残すと、次に出した左ペインが画面の左の外に出て見えない (Chromium で実測、kawaz 2026-12-03 の報告)
 - 隠れた後は左ペインが無いので箱は横にスクロールせず、右スワイプは外の `#layout` に渡って sessions が出る
 - sessions が出ている間は箱にしないので、左スワイプは今のまま `#layout` のもので sessions を隠す
-- 止まっている間の見え方は箱でない時と同じにする。左ペインの幅は比率から決まり (下限 `--pane-list-min`、本文に `--pane-body-min` を残す上限)、本文は残りの幅。本文の右に左ペインとスプリッターと同じ幅の空きを置いて、本文の左端を画面の左端までスクロールできるようにする。スクロールの途中は、本文が残りの幅のまま左へ動き、右に空きが見える。止まって左ペインが隠れると、本文が画面の幅に広がる
-- 比率から決まる幅は、component が `.session-panes` に CSS の変数 `--pane-tree-basis` で渡し、左ペイン・本文・空きの幅を app.css が同じ変数から決める
+- 本文の幅は、箱の間も箱でない間も、sessions の時の本文 (`#layout` の中で画面の幅) と同じく `.session-panes` の幅 (画面の幅) にする (kawaz 2026-12-03「スマホでは保つ」)。左ペインとスプリッターは本文の左に並び、止まっている間は本文の右のその幅の分が画面の外に出る。箱の右端 (本文のスナップ点) は本文の左端が画面の左端に来る位置で、空きを足さずに済む。スクロールの途中も、左ペインが隠れた後も、本文の幅は変わらない
+- 左ペインの幅は比率から決まり (下限 `--pane-list-min`、画面に見える本文に `--pane-body-min` を残す上限)、component が `.session-panes` に CSS の変数 `--pane-tree-basis` で渡したものを app.css が使う。箱でない間 (sessions が出ている) も同じ並びで、`.session-panes` は横にはみ出した本文の右を `overflow-x: clip` で切る (スクロールの箱にしないので、左スワイプは `#layout` に渡る)
 - 箱の中の要素の `overscroll-behavior-x` を、箱の間だけ `auto` に戻す (`#layout *` は `contain`)。中の横スクロールの区画が端に着いた後の動きと、箱の外 (`#layout`) への右スワイプを受け渡すため。Chromium は `overflow: hidden` の箱 (左ペイン・本文の外枠) も受け渡しの途中に数えるので、これが無いと左ペイン・本文の上の指の動きが箱に届かない (実測)
 - scrollend は Safari 26.2 から使える
 
 ## Alternatives Considered
 
 - **JS のタッチの event で距離と角度を判定して隠す**: 指についてこない、閾値と始める場所の判定を自前で持つ、と sessions と違う振る舞いになる。kawaz の「sessions にならえ」と合わない
-- **箱の間、本文を画面の幅 (100%) にする** (sessions の本文と同じ形): スクロールの途中で本文の幅が変わらず、止まった時の広がりも無い。ただ、左ペインを出して止まっている間も本文が画面の幅になり、左ペインの幅の分が画面の右の外に出る。DR-0025 §6 の「本文が残りの幅に縮む」と合わないので採らない
+- **止まっている間は本文を残りの幅にし、本文の右に左ペインの幅の空きを置いてスクロールさせる**: 左ペインを出している間に本文の全体が画面に見える。ただ、スクロールの途中は残りの幅の本文の右に空きが見え、左ペインが隠れた所で本文が画面の幅に 1 度広がる。sessions の時の動きと違うので採らない (kawaz 2026-12-03「スマホでは保つ」)
 
 ## Consequences
 
 - スマホの幅で sessions が隠れている時、セッションの画面のどこから始めた左スワイプでも、左ペインが出ていれば左ペインを隠す (TL の上からでも)
-- スワイプで左ペインが隠れる最後に、本文が残りの幅から画面の幅に広がる (止まった時に 1 度)
+- スマホの幅では本文の幅が左ペインの有無で変わらず、左ペインを出している間は本文の右 (Files のプレビューのヘッダの右端のボタン等) が画面の外に出る。見るには左ペインを隠す
 - Chromium (playwright の CDP のタッチの入力) では、セッションの画面とサイドバーの上の指の動きが `#layout` を動かさない (`overflow: hidden` の箱と `#layout *` の `contain` で受け渡しが止まる)。sessions を指で出し入れする動きは Chromium の e2e では確かめられない
 
 ## 関連
 
-- [DR-0025](./DR-0025-workflow-drilldown.md) §6 — 左ペインの ☰ と隠すボタン、`paneTreesOpen` の覚え方、狭い幅で本文が残りの幅に縮む並び
+- [DR-0025](./DR-0025-workflow-drilldown.md) §6 — 左ペインの ☰ と隠すボタン、`paneTreesOpen` の覚え方、スマホの幅で本文が画面の幅のままの並び
 - [DR-0054](./DR-0054-timeline-day-bands.md) §4 — TL の末尾の active agents の行 (☰ と同じ操作)
 - `packages/webui/src/client/components/PaneTreeToggle.tsx` (`usePaneHideOnScrollEnd`)、`packages/webui/src/client/components/App.tsx` (`data-sidebar-away`)
 - `packages/webui/test/pane-scroll-hide.dom.test.ts`、`packages/webui/e2e/pane-swipe.e2e.ts`、`packages/webui/e2e/agent-list-return.e2e.ts`
