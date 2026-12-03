@@ -28,3 +28,7 @@ created: 2026-12-02
 
 - `just e2e` 全体を数回流し、毎回この試験が先頭で落ちるかを記録する (ログを残す)
 - 落ちる時の Tab の直前のフォーカスの位置 (`document.activeElement`) を試験の失敗時に出す
+
+## 追加の観測
+
+- 2026-12-03、左ペインのスワイプの修正の確認で `just e2e` 全体を 2 回流し、2 回とも全体の先頭の `compose-keys.e2e.ts` の同じ試験が chromium で同じ所 (90 行目、フォーカスが `session-input-textarea` のまま) で落ちた。同じ日に main (変更なし) の workspace で `just e2e` 全体を流しても同じく落ちた。単独では 2 回とも通った。どれも画面が消えていて webkit は流れていない
