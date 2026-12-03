@@ -10902,16 +10902,30 @@ a.tl-attachment-file-path {
 
 /* kawaz r26 mid=49: 添付画像の in-app lightbox。standalone PWA (ホーム画面
  * 起動) では新タブに開くと戻る UI が無く脱出不能になるため、overlay 表示 +
- * 「どこを押しても閉じる」(背景/画像タップ、× ボタン、Esc)。 */
+ * 「どこを押しても閉じる」(背景/画像タップ、× ボタン、Esc)。モーダルの
+ * <dialog> (ImageLightbox.tsx) を画面いっぱいに広げ、暗幕は dialog 自身が持つ。 */
 .image-lightbox {
-  position: fixed;
   inset: 0;
-  z-index: 100;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  outline: none;
   background: rgba(0, 0, 0, 0.85);
+  cursor: zoom-out;
+}
+
+.image-lightbox[open] {
   display: flex;
   align-items: center;
   justify-content: center;
-  cursor: zoom-out;
+}
+
+.image-lightbox::backdrop {
+  background: transparent;
 }
 
 .image-lightbox-img {
