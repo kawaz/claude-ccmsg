@@ -24,6 +24,7 @@ import {
   parseDirectDeliveries,
   parseWith,
   queuedCommandPrompt,
+  queuedPersonPrompt,
   readSendResultText,
   RowHeadEntries,
   ToolUseSchema,
@@ -1120,6 +1121,24 @@ export async function dumpSession(
     if (queuedPrompt !== null) {
       for (const entry of directReceivedEntries(session, item.ts, queuedPrompt, item.index)) {
         entries.push({ ...entry, _index: item.index });
+      }
+      continue;
+    }
+    // A person's prompt sent while a tool ran has no `type:"user"` row of its
+    // own; it is a queued_command attachment row.
+    const personPrompt = queuedPersonPrompt(row);
+    if (personPrompt !== null) {
+      if (personPrompt !== "") {
+        entries.push({
+          ts: item.ts,
+          session,
+          kind: "user",
+          from: "user",
+          to: session,
+          text: personPrompt,
+          meta: { transcript_line: item.index + 1 },
+          _index: item.index,
+        });
       }
       continue;
     }

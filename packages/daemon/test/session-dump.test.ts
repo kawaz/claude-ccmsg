@@ -1458,3 +1458,41 @@ describe("standalone ccmsg delivered mid-turn in the dump", () => {
     ]);
   });
 });
+
+describe("a person's prompt sent while a tool ran in the dump", () => {
+  const personRow = (prompt: string, kind: "human" | "agent", timestamp: string) =>
+    line(
+      attachmentRow(
+        { type: "queued_command", prompt, commandMode: "prompt", origin: { kind } },
+        { timestamp },
+      ),
+    );
+
+  test("the queued_command row with origin human is one user entry, in transcript order", async () => {
+    const { configDir, dataDir, transcript } = fixture();
+    fs.writeFileSync(
+      transcript,
+      [
+        row("2026-12-03T00:00:00Z", "user", "最初の文"),
+        personRow("tool 実行中の文", "human", "2026-12-03T00:00:10Z"),
+        row("2026-12-03T00:00:20Z", "user", "最後の文"),
+      ].join("\n") + "\n",
+    );
+    const { entries } = await dumpSession(SID, { dataDir, configDirs: [configDir] });
+    expect(entries.filter((entry) => entry.kind === "user")).toMatchObject([
+      { from: "user", text: "最初の文", meta: { transcript_line: 1 } },
+      { from: "user", to: "self", text: "tool 実行中の文", meta: { transcript_line: 2 } },
+      { from: "user", text: "最後の文", meta: { transcript_line: 3 } },
+    ]);
+  });
+
+  test("a queued_command row whose origin is not human gives no user entry", async () => {
+    const { configDir, dataDir, transcript } = fixture();
+    fs.writeFileSync(
+      transcript,
+      personRow("エージェント由来", "agent", "2026-12-03T00:00:10Z") + "\n",
+    );
+    const { entries } = await dumpSession(SID, { dataDir, configDirs: [configDir] });
+    expect(entries.filter((entry) => entry.kind === "user")).toEqual([]);
+  });
+});
