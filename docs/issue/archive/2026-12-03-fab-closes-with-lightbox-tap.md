@@ -1,8 +1,9 @@
 ---
 title: FAB の添付のチップから開いた画像の lightbox を、画像のタップか × で閉じると FAB のパネルまで閉じる
-status: open
+status: resolved
 category: bug
 created: 2026-12-03
+close_reason: implemented
 ---
 
 # FAB の添付のチップから開いた画像の lightbox を、画像のタップか × で閉じると FAB のパネルまで閉じる
@@ -18,3 +19,7 @@ created: 2026-12-03
 ## 直す方向
 
 lightbox (と、箱から開いた他のモーダル) の中のクリックを、FAB のパネルの外側のクリックとして扱わない。e2e の `attachment-lightbox.e2e.ts` に FAB のパネルの「画像のタップと × で lightbox だけが閉じる」を足して確かめる。
+
+## 結末
+
+見立てどおりだった。lightbox は自分の click で `close()` するので、document の bubble に来た時にはもう `:modal` でなく、`useFabPopup` が外側の click と見ていた。click の capture phase で target がパネルを含まない `dialog:modal` の中かを見て、その click では閉じないようにした (キーボードの × も含む)。`e2e/attachment-lightbox.e2e.ts` (Chromium と WebKit) で確かめる。
