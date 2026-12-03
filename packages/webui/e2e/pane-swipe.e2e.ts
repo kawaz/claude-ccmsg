@@ -15,6 +15,11 @@
 //   the pane
 // - with the pane hidden, the panes do not scroll sideways (a swipe to the
 //   right is #layout's, showing the sessions), and the pane stays hidden
+// - a pane hidden by a swipe comes back with the ☰ at rest beside the viewer,
+//   nothing scrolled, every time it is shown, with the sessions in sight or out
+//   of it: whether the pane is there is the store's alone, the panes' sideways
+//   scroll keeps nothing of the swipe (kawaz 2026-12-03: the agent list only
+//   narrowed the Timeline once it had been hidden by a swipe)
 //
 // Chromium takes a finger's moves through CDP (Input.dispatchTouchEvent): the
 // browser scrolls and snaps under the finger as on a phone. WebKit's driver
@@ -30,6 +35,7 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import { shortTmpDir } from "../../testkit/src/tmp.ts";
 import { sessionConn, type TestClient } from "../../daemon/test/helpers.ts";
 import { BROWSERS, E2E_TIMEOUT_MS, skipsEngine, startWebui, type Webui } from "./harness.ts";
+import { boxOf, cdpSwipe, scrollOf, type Point } from "./panes.ts";
 
 const SID = "e2ee0000-0000-4000-8000-0000000000c1";
 const ANSWER = "答えの行";
@@ -96,42 +102,11 @@ const IN_VIEW = ".session-tab-panel:not([hidden])";
 const AGENT_LIST = `${IN_VIEW} .timeline-pane-tree`;
 const FILES_TREE = `${IN_VIEW} .session-pane-tree`;
 
-interface Point {
-  x: number;
-  y: number;
-}
-
-interface Box {
-  left: number;
-  right: number;
-}
-
-/** The first element `selector` finds: its box, or null when it has none. */
-function boxOf(page: Page, selector: string): Promise<Box | null> {
-  return page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (el === null || el.getClientRects().length === 0) return null;
-    const { left, right } = el.getBoundingClientRect();
-    return { left, right };
-  }, selector);
-}
-
 /** The middle of the first element `selector` finds. */
 async function middleOf(page: Page, selector: string): Promise<Point> {
   const box = await page.locator(selector).first().boundingBox();
   expect(box).not.toBeNull();
   return { x: (box?.x ?? 0) + (box?.width ?? 0) / 2, y: (box?.y ?? 0) + (box?.height ?? 0) / 2 };
-}
-
-/** An element's sideways scroll: where it is and its right end. */
-function scrollOf(page: Page, selector: string): Promise<{ left: number; max: number }> {
-  return page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    return {
-      left: el?.scrollLeft ?? -1,
-      max: el === null ? -1 : el.scrollWidth - el.clientWidth,
-    };
-  }, selector);
 }
 
 /** Resolves at the next scrollend of what `selector` finds, watched from now
@@ -146,26 +121,6 @@ async function nextScrollEnd(page: Page, selector: string): Promise<() => Promis
       ),
     }));
   return () => watch.evaluate((w) => w.ended);
-}
-
-/** A finger put at `from` and moved straight to `to` in steps, then lifted. */
-type Swipe = (from: Point, to: Point) => Promise<void>;
-
-/** Chromium: through CDP, the browser's own touch input (it scrolls). */
-async function cdpSwipe(context: BrowserContext, page: Page): Promise<Swipe> {
-  const cdp = await context.newCDPSession(page);
-  return async (from, to) => {
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
-    for (let i = 1; i <= 8; i++) {
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchMove",
-        touchPoints: [
-          { x: from.x + ((to.x - from.x) * i) / 8, y: from.y + ((to.y - from.y) * i) / 8 },
-        ],
-      });
-    }
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  };
 }
 
 const LAYOUT = "#layout";
@@ -240,6 +195,97 @@ for (const engine of BROWSERS) {
       },
       E2E_TIMEOUT_MS,
     );
+
+    /** The pane `selector` finds shown at rest: at the screen's left edge, the
+     * viewer beside it to the screen's right edge, the panes not scrolled. */
+    async function expectPaneAtRest(page: Page, selector: string): Promise<void> {
+      await page.locator(selector).waitFor();
+      const pane = await boxOf(page, selector);
+      const viewer = await boxOf(page, VIEWER);
+      expect(pane?.left).toBeCloseTo(0, 0);
+      expect(pane?.right).toBeGreaterThan(40);
+      expect(viewer?.left).toBeCloseTo((pane?.right ?? 0) + 4, 0);
+      expect(viewer?.right).toBeCloseTo(390, 0);
+      expect((await scrollOf(page, PANES)).left).toBe(0);
+    }
+
+    /** The sessions brought into sight, or out of it, as #layout's sideways
+     * scroll stops (by script: see the tests below on Chromium's touch). */
+    async function sessionsInSight(page: Page, inSight: boolean): Promise<void> {
+      await page.evaluate(
+        ([sel, toStart]) => {
+          const layout = document.querySelector(sel);
+          if (layout !== null) layout.scrollLeft = toStart ? 0 : layout.scrollWidth;
+        },
+        [LAYOUT, inSight] as const,
+      );
+      await page
+        .locator(inSight ? `${LAYOUT}:not([data-sidebar-away])` : `${LAYOUT}[data-sidebar-away]`)
+        .waitFor({ state: "attached" });
+    }
+
+    for (const [name, tab, selector, toggle, storageKey] of [
+      ["agent list", "timeline/head", AGENT_LIST, "agent list", "ccmsg.timelineTreeOpen"],
+      ["Files tree", "files", FILES_TREE, "file tree", "ccmsg.filesTreeOpen"],
+    ] as const) {
+      test(
+        `the ${name} hidden by a swipe comes back with the ☰ at rest beside the viewer, each time, with the sessions in sight or out of it`,
+        async () => {
+          await withPhone(async (page, context) => {
+            await page.goto(`${webui.url}s/${SID}/${tab}`);
+            await page.locator(selector).waitFor({ timeout: SETTLE_MS });
+            await page.locator(`${LAYOUT}[data-sidebar-away]`).waitFor({ state: "attached" });
+            await expectPaneAtRest(page, selector);
+            if (engine.name() === "chromium") {
+              const swipe = await cdpSwipe(context, page);
+              const from = await middleOf(page, `${selector} .pane-hide`);
+              await swipe(from, { x: from.x - 120, y: from.y + 6 });
+            } else {
+              await page.evaluate((sel) => {
+                const panes = document.querySelector(sel);
+                panes?.scrollTo({ left: panes.scrollWidth });
+              }, PANES);
+            }
+            await page.locator(selector).waitFor({ state: "hidden" });
+            await expectViewerAlone(page);
+
+            const button = page.getByRole("button", { name: toggle, exact: true });
+            for (let i = 0; i < 3; i++) {
+              await button.click();
+              await expectPaneAtRest(page, selector);
+              expect(await page.evaluate((key) => sessionStorage.getItem(key), storageKey)).toBe(
+                "1",
+              );
+              await button.click();
+              await page.locator(selector).waitFor({ state: "hidden" });
+              await expectViewerAlone(page);
+            }
+
+            // Shown with the sessions in sight, it is at rest once they are out
+            // of it, and again after they come and go.
+            await sessionsInSight(page, true);
+            await button.click();
+            await page.locator(selector).waitFor();
+            expect(await page.locator(`${LAYOUT}[data-sidebar-away]`).count()).toBe(0);
+            for (let i = 0; i < 2; i++) {
+              await sessionsInSight(page, false);
+              await expectPaneAtRest(page, selector);
+              await sessionsInSight(page, true);
+              expect(await page.locator(selector).isVisible()).toBe(true);
+            }
+            // Hidden with the sessions in sight, it stays hidden once they are
+            // out of it.
+            await button.click();
+            await page.locator(selector).waitFor({ state: "hidden" });
+            expect(await page.locator(`${LAYOUT}[data-sidebar-away]`).count()).toBe(0);
+            await sessionsInSight(page, false);
+            expect(await page.locator(selector).isVisible()).toBe(false);
+            await expectViewerAlone(page);
+          });
+        },
+        E2E_TIMEOUT_MS,
+      );
+    }
 
     if (engine.name() !== "chromium") {
       test(

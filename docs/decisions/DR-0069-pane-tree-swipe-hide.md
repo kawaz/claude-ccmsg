@@ -39,6 +39,7 @@ kawaz の案 (2026-11-30): 「sessions サイドバーが既に非表示で、�
 スマホの幅で、sessions が隠れていて (`#layout` が右端まで来ている) 左ペインが出ている間だけ、`.session-panes` を、左ペインと本文をスナップ点にした横スクロールの箱にする (`overflow-x: auto; scroll-snap-type: x mandatory`)。本文のスナップ点 (箱の右端) でスクロールが止まった (scrollend) ら、隠すボタンと同じ操作 (`paneTreesOpen` を false にして sessionStorage に書く) で左ペインを隠す。
 
 - sessions が隠れているかは、`#layout` の scroll の event で右端 (1px のずれまで) にいるかを読み、`#layout` の属性 `data-sidebar-away` に出す。CSS はこの属性と、左ペインが `hidden` でないことで箱にするかを決める
+- 隠した時に、箱の位置を左端 (左ペインのスナップ点) に戻す。左ペインが在るかの持ち主は `paneTreesOpen` だけで、箱の位置は指の動きの途中の値にすぎない。ブラウザは箱が横にスクロールしなくなった (左ペインが隠れた、sessions が出た) 間も箱の位置を覚えていて、また箱になった時にその位置から始めるので、右端のまま残すと、次に出した左ペインが画面の左の外に出て本文が残りの幅に縮むだけになる (Chromium で実測、kawaz 2026-12-03 の報告)
 - 隠れた後は左ペインが無いので箱は横にスクロールせず、右スワイプは外の `#layout` に渡って sessions が出る
 - sessions が出ている間は箱にしないので、左スワイプは今のまま `#layout` のもので sessions を隠す
 - 止まっている間の見え方は箱でない時と同じにする。左ペインの幅は比率から決まり (下限 `--pane-list-min`、本文に `--pane-body-min` を残す上限)、本文は残りの幅。本文の右に左ペインとスプリッターと同じ幅の空きを置いて、本文の左端を画面の左端までスクロールできるようにする。スクロールの途中は、本文が残りの幅のまま左へ動き、右に空きが見える。止まって左ペインが隠れると、本文が画面の幅に広がる
@@ -62,4 +63,4 @@ kawaz の案 (2026-11-30): 「sessions サイドバーが既に非表示で、�
 - [DR-0025](./DR-0025-workflow-drilldown.md) §6 — 左ペインの ☰ と隠すボタン、`paneTreesOpen` の覚え方、狭い幅で本文が残りの幅に縮む並び
 - [DR-0054](./DR-0054-timeline-day-bands.md) §4 — TL の末尾の active agents の行 (☰ と同じ操作)
 - `packages/webui/src/client/components/PaneTreeToggle.tsx` (`usePaneHideOnScrollEnd`)、`packages/webui/src/client/components/App.tsx` (`data-sidebar-away`)
-- `packages/webui/test/pane-scroll-hide.dom.test.ts`、`packages/webui/e2e/pane-swipe.e2e.ts`
+- `packages/webui/test/pane-scroll-hide.dom.test.ts`、`packages/webui/e2e/pane-swipe.e2e.ts`、`packages/webui/e2e/agent-list-return.e2e.ts`

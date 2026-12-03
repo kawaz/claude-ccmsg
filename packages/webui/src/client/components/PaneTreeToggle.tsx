@@ -36,15 +36,24 @@ export function usePaneTreeOpen(pane: PaneTree): {
 /** 左ペインとその右 (TL・ファイルビューア) を並べた `.session-panes` の
  * scrollend: スマホの幅で sessions が隠れている間、`.session-panes` は左ペインと
  * 本文をスナップ点にした横スクロールの箱になる (app.css、DR-0069)。本文のスナップ
- * 点 (右端) に着いたら、隠すボタンと同じ操作で左ペインを隠す。箱でない時は右端が
- * 無い (横にスクロールしない) ので何もしない。 */
+ * 点 (右端) に着いたら、隠すボタンと同じ操作で左ペインを隠し、箱の位置を左端
+ * (左ペインのスナップ点) に戻す。箱でない時は右端が無い (横にスクロールしない)
+ * ので何もしない。
+ *
+ * 位置を戻すのは、左ペインが在るかの持ち主を store の `paneTreesOpen` だけに
+ * するため (DR-0069 §2)。ブラウザは箱が横にスクロールしなくなった (左ペインが
+ * 隠れた、sessions が出た) 間も箱の位置を覚えていて、また箱になった時にその位置
+ * から始める。右端のまま残すと、次に ☰ で出した左ペインが画面の左の外に出て、
+ * 本文が残りの幅に縮むだけになる。 */
 export function usePaneHideOnScrollEnd(
   pane: PaneTree,
 ): (e: JSX.TargetedEvent<HTMLDivElement, Event>) => void {
   const { hide } = usePaneTreeOpen(pane);
   return (e) => {
     const panes = e.currentTarget;
-    if (scrolledToEnd(panes.scrollLeft, panes.scrollWidth - panes.clientWidth)) hide();
+    if (!scrolledToEnd(panes.scrollLeft, panes.scrollWidth - panes.clientWidth)) return;
+    hide();
+    panes.scrollTo({ left: 0, behavior: "instant" });
   };
 }
 

@@ -2,7 +2,8 @@
 // セッションの画面 (.session-panes) は左ペインと本文をスナップ点にした横スクロールの
 // 箱になり、本文のスナップ点 (右端) でスクロールが止まった時に、隠すボタンと同じ
 // 状態・同じ覚え方で左ペインが隠れる。右端でない所で止まった時、箱でない (横に
-// スクロールしない) 時は何もしない。右端は 1px のずれまで右端とみなす。
+// スクロールしない) 時は何もしない。右端は 1px のずれまで右端とみなす。隠した時は
+// 箱の位置を左端 (左ペインのスナップ点) に戻し、指の動きの跡を残さない。
 // 箱になるか・指で動くか・スナップは CSS とブラウザのもので e2e (pane-swipe.e2e.ts)。
 // ここは .session-panes の寸法を差し替え、scrollend を直に送る。
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -120,7 +121,7 @@ describe("the Files panes' scroll stopping", () => {
   function stopAt(panes: HTMLElement, left: number, max: number): void {
     Object.defineProperty(panes, "clientWidth", { configurable: true, value: 390 });
     Object.defineProperty(panes, "scrollWidth", { configurable: true, value: 390 + max });
-    Object.defineProperty(panes, "scrollLeft", { configurable: true, value: left });
+    Object.defineProperty(panes, "scrollLeft", { configurable: true, writable: true, value: left });
     panes.dispatchEvent(new Event("scrollend"));
   }
 
@@ -130,6 +131,16 @@ describe("the Files panes' scroll stopping", () => {
     expect(pane.hidden).toBe(true);
     expect(store.getState().paneTreesOpen.files).toBe(false);
     expect(sessionStorage.getItem(FILES_KEY)).toBe("0");
+  });
+
+  // 箱の位置は指の動きの途中の値で、左ペインが在るかは store だけが持つ。隠した
+  // 時に右端のまま残すと、ブラウザは箱でなくなった間もその位置を覚えていて、次に
+  // ☰ で出した左ペインが画面の左の外から始まる (kawaz 2026-12-03)。
+  test("stopped at the viewer, puts the panes back at the tree's snap point as it hides the tree", async () => {
+    const { panes, pane } = await open();
+    await act(() => stopAt(panes, MAX_SCROLL, MAX_SCROLL));
+    expect(pane.hidden).toBe(true);
+    expect(panes.scrollLeft).toBe(0);
   });
 
   test("stopped a rounded pixel short of the right end, hides the tree", async () => {
@@ -143,6 +154,7 @@ describe("the Files panes' scroll stopping", () => {
     await act(() => stopAt(panes, 0, MAX_SCROLL));
     await act(() => stopAt(panes, MAX_SCROLL / 2, MAX_SCROLL));
     expect(pane.hidden).toBe(false);
+    expect(panes.scrollLeft).toBe(MAX_SCROLL / 2);
     expect(sessionStorage.getItem(FILES_KEY)).toBeNull();
   });
 
