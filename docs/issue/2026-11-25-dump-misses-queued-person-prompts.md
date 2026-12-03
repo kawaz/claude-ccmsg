@@ -1,6 +1,7 @@
 ---
 title: "ccmsg dump が、tool の実行中に送った人の発言 (queued_command の行) を出さない"
-status: open
+status: resolved
+close_reason: implemented
 category: bug
 created: 2026-11-25
 origin: "自リポ TODO (TL の同じ行の直しで気づいた)"
@@ -22,3 +23,7 @@ webui の TL は、この行を人の発言として描く ([DR-0058](../decisio
 ## 優先度
 
 低い。`ccmsg dump` は今使われていない (kawaz 2026-11-25)。
+
+## 直した要点
+
+`session-dump.ts` が `queuedPersonPrompt` の返す文を `kind: "user"` の項目として transcript の順の位置に出すようにした。human でない queued_command は出さない (試験は `session-dump.test.ts`)。
