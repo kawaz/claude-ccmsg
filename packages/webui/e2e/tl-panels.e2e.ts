@@ -275,8 +275,9 @@ for (const engine of BROWSERS) {
             expect(face?.inset).toEqual(["-2px", "-4px", "-2px", "-4px"]);
             expect(face?.pointerEvents).toBe("none");
             expect(face?.hitIsLink).toBe(false);
-            // The face reaches 4px out on each side: the next badge is further.
-            expect(face?.gapToNext ?? 0).toBeGreaterThan(2 * 4);
+            // The face reaches 4px out on each side, and only one badge is
+            // selected at a time: the next badge is further than 4px.
+            expect(face?.gapToNext ?? 0).toBeGreaterThan(4);
             expect(face?.unselectedContent).toBe("none");
           });
         },

@@ -3648,11 +3648,10 @@ a.composer-attachment-label:hover {
 }
 
 /* TL のツールバーの左端のバッジ。ボタンと同じ高さの行に縦中央で置く。
- * フィルタの入口として、各バッジの間を指で隣を押し違えない広さに空ける
- * (kawaz 2026-11-22: iPhone で詰まっていて押しづらい)。 */
+ * 各バッジの間は --space-6 (kawaz 2026-12-03: --space-13 では空きすぎ)。 */
 .tl-toolbar-badges {
   align-self: center;
-  gap: var(--space-13);
+  gap: var(--space-6);
   margin-right: var(--space-4);
 }
 
