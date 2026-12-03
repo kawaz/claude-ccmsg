@@ -103,11 +103,23 @@ export function useFabPopup(blocked: boolean, onClose?: () => void): FabPopup {
       const panel = panelRef.current;
       pressedInside = !!(panel && e.target instanceof Node && panel.contains(e.target));
     };
+    // panel の上に開いたモーダル (箱から開いた画像の lightbox 等、top layer の
+    // `<dialog>`) の中の click は外側の click でない: その間 panel は inert で、
+    // 押せるのはモーダルだけ。判定は capture phase で行う — モーダルは自分の
+    // click handler で close() するので、document の bubble に来た時には
+    // もう `:modal` でない。その click event を覚えておき、bubble で見る。
+    let clickInModal: Event | null = null;
+    const onClickCapture = (e: MouseEvent) => {
+      const panel = panelRef.current;
+      const modal = e.target instanceof Element ? e.target.closest("dialog:modal") : null;
+      clickInModal = panel && modal && !modal.contains(panel) ? e : null;
+    };
     const onClick = (e: MouseEvent) => {
       if (pressedInside) {
         pressedInside = false;
         return;
       }
+      if (clickInModal === e) return;
       const panel = panelRef.current;
       if (!panel || !(e.target instanceof Node)) return;
       if (!panel.contains(e.target)) closePanel();
@@ -127,6 +139,7 @@ export function useFabPopup(blocked: boolean, onClose?: () => void): FabPopup {
     let attached = false;
     const timer = setTimeout(() => {
       document.addEventListener("pointerdown", onPointerDown, true);
+      document.addEventListener("click", onClickCapture, true);
       document.addEventListener("click", onClick);
       attached = true;
     }, 0);
@@ -134,6 +147,7 @@ export function useFabPopup(blocked: boolean, onClose?: () => void): FabPopup {
       clearTimeout(timer);
       if (attached) {
         document.removeEventListener("pointerdown", onPointerDown, true);
+        document.removeEventListener("click", onClickCapture, true);
         document.removeEventListener("click", onClick);
       }
     };

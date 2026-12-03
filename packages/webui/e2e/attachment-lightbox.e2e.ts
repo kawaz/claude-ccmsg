@@ -5,8 +5,8 @@
 // - Esc closes the lightbox alone: the box stays open with its text and its
 //   attachment, and the focus goes back into the box.
 // - Esc once more closes the box, as it does with no lightbox.
-// - A tap on the image and × close the lightbox too (the comment form staying
-//   open: the FAB's box closes on a tap outside it).
+// - A tap on the image and × (tapped or by the keyboard) close the lightbox
+//   alone too: the box stays open with its text and its attachment.
 //
 // The image is attached by the paste button (📋) with a PNG on the browser's
 // own clipboard. The session is the test's own: a hello on the daemon's
@@ -161,34 +161,66 @@ for (const engine of BROWSERS) {
         E2E_TIMEOUT_MS,
       );
 
+      /** Type "ab" into `textarea`, attach an image by 📋, open the lightbox
+       * from its chip, and close it by a tap on the image, by ×, and by × from
+       * the keyboard: each time the lightbox alone closes, `box` staying open with its text and
+       * its attachment. Then Esc closes `box`. */
+      async function tapAndXCloseTheLightboxAlone(box: Locator, textarea: Locator): Promise<void> {
+        await emptyBox(box, textarea);
+        await page.keyboard.type("ab");
+        await copyImage(page);
+        await box.getByRole("button", { name: "貼り付け方を選ぶ" }).click();
+        const chip = box.locator("a.composer-attachment-label").filter({ hasText: "pasted.png" });
+        await chip.waitFor();
+        const value = await textarea.inputValue();
+        expect(value).toMatch(/^ab\[FILE\d+\]$/);
+        const lightbox = page.getByRole("dialog", { name: "画像プレビュー" });
+
+        await chip.click();
+        await lightbox.locator(".image-lightbox-img").click();
+        await lightbox.waitFor({ state: "detached" });
+        expect(await box.isVisible()).toBe(true);
+        expect(await textarea.inputValue()).toBe(value);
+        expect(await chip.count()).toBe(1);
+
+        await chip.click();
+        await lightbox.getByRole("button", { name: "閉じる" }).click();
+        await lightbox.waitFor({ state: "detached" });
+        expect(await box.isVisible()).toBe(true);
+        expect(await textarea.inputValue()).toBe(value);
+        expect(await chip.count()).toBe(1);
+        expect(await focusWithin(box)).toBe(true);
+
+        // × by the keyboard: a click with no press of a pointer before it.
+        await chip.click();
+        await lightbox.getByRole("button", { name: "閉じる" }).focus();
+        await page.keyboard.press("Enter");
+        await lightbox.waitFor({ state: "detached" });
+        expect(await box.isVisible()).toBe(true);
+        expect(await textarea.inputValue()).toBe(value);
+        expect(await chip.count()).toBe(1);
+        expect(await focusWithin(box)).toBe(true);
+
+        await page.keyboard.press("Escape");
+        await box.waitFor({ state: "hidden" });
+      }
+
       test(
-        "the comment form: a tap on the image and × close the lightbox too, the form staying open",
+        "the FAB's box: a tap on the image and × close the lightbox alone, the box staying open",
+        async () => {
+          await page.locator(".session-input-fab").click();
+          const box = page.getByRole("dialog", { name: "セッションへの入力" });
+          await tapAndXCloseTheLightboxAlone(box, box.locator(".session-input-textarea"));
+        },
+        E2E_TIMEOUT_MS,
+      );
+
+      test(
+        "the comment form: a tap on the image and × close the lightbox alone, the form staying open",
         async () => {
           await page.locator(".tl-bubble-assistant .tl-comment-reply").click();
           const form = page.getByRole("dialog", { name: "コメントを書く" });
-          const textarea = form.locator(".tl-comment-input");
-          await emptyBox(form, textarea);
-          await copyImage(page);
-          await form.getByRole("button", { name: "貼り付け方を選ぶ" }).click();
-          const chip = form
-            .locator("a.composer-attachment-label")
-            .filter({ hasText: "pasted.png" });
-          await chip.waitFor();
-          const lightbox = page.getByRole("dialog", { name: "画像プレビュー" });
-
-          await chip.click();
-          await lightbox.locator(".image-lightbox-img").click();
-          await lightbox.waitFor({ state: "detached" });
-          expect(await form.isVisible()).toBe(true);
-
-          await chip.click();
-          await lightbox.getByRole("button", { name: "閉じる" }).click();
-          await lightbox.waitFor({ state: "detached" });
-          expect(await form.isVisible()).toBe(true);
-          expect(await focusWithin(form)).toBe(true);
-
-          await page.keyboard.press("Escape");
-          await form.waitFor({ state: "hidden" });
+          await tapAndXCloseTheLightboxAlone(form, form.locator(".tl-comment-input"));
         },
         E2E_TIMEOUT_MS,
       );
