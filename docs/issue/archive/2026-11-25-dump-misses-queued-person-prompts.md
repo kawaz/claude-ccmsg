@@ -1,10 +1,10 @@
 ---
 title: "ccmsg dump が、tool の実行中に送った人の発言 (queued_command の行) を出さない"
 status: resolved
-close_reason: implemented
 category: bug
 created: 2026-11-25
 origin: "自リポ TODO (TL の同じ行の直しで気づいた)"
+close_reason: implemented
 ---
 
 # ccmsg dump が、tool の実行中に送った人の発言 (queued_command の行) を出さない
