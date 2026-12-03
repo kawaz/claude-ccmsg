@@ -1,8 +1,9 @@
 ---
 title: スマホの幅で左ペインを左スワイプで隠す途中の本文の幅を、sessions と同じにするか
-status: open
+status: resolved
 category: design
 created: 2026-11-30
+close_reason: discarded
 ---
 
 # スマホの幅で左ペインを左スワイプで隠す途中の本文の幅を、sessions と同じにするか
@@ -26,3 +27,7 @@ created: 2026-11-30
 - iOS の実機での動き (WebKit の e2e は画面のロックで流れておらず、Chromium の e2e だけ)
 - Chromium では `#layout` (sessions) がタッチで動かない (間の `overflow: hidden` の外枠と `#layout *` の `overscroll-behavior: contain` で受け渡しが止まる。この作業の前からの性質)。sessions の出し入れとの組み合わせは script で `#layout` を置いて確かめた
 - `scrollend` は Safari 26.2 から。それより古い Safari ではスワイプで隠れない
+
+## 裁定
+
+kawaz 2026-12-03 の裁定 PSWIPE-Q1a: 今のまま (止まっている間は残りの幅、隠れた所で本文が画面の幅に広がる)。DR-0025 §6 は変えない。
