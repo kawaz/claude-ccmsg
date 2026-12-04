@@ -164,11 +164,23 @@ beforeEach(() => setSystemTime(new Date(T0)));
 afterEach(() => setSystemTime());
 
 describe("the kinds", () => {
-  test("an event's name is its kind; session.append's door tells its kinds apart", () => {
+  test("an event's name is its kind; session.append's door, session.state's status (and what it waits for), a tool event's tool and SessionStart's source tell their kinds apart", () => {
     expect(kindOf("turn.start", { turnId: "t" })).toBe("turn.start");
     expect(kindOf("session.append", { door: "prompt", uuid: "u" })).toBe("session.append:prompt");
     expect(kindOf("session.append", { door: "response" })).toBe("session.append:response");
     expect(kindOf("session.append", { uuid: "u" })).toBe("session.append:?");
+    expect(kindOf("session.state", { status: "busy" })).toBe("session.state:busy");
+    expect(kindOf("session.state", { status: "waiting", waitingFor: "permission prompt" })).toBe(
+      "session.state:waiting:permission prompt",
+    );
+    expect(kindOf("session.state", {})).toBe("session.state:?");
+    expect(kindOf("tool.call", { tool: "Bash", command: "ls" })).toBe("tool.call:Bash");
+    expect(kindOf("classic.PreToolUse", { tool: "Edit" })).toBe("classic.PreToolUse:Edit");
+    expect(kindOf("classic.PostToolUse", { tool_name: "Write" })).toBe("classic.PostToolUse:Write");
+    expect(kindOf("tool.judge", {})).toBe("tool.judge:?");
+    expect(kindOf("classic.SessionStart", { source: "resume" })).toBe(
+      "classic.SessionStart:resume",
+    );
   });
 });
 

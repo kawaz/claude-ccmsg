@@ -80,12 +80,65 @@ export interface KindSeparator {
 /** session.append's door, as transcript-push.ts reads it. */
 const DoorSchema = v.object({ door: v.string() });
 
+/** The tool an event is about: `tool` in the module's own events, `tool_name`
+ * in the classic hooks' payloads. */
+const ToolSchema = v.object({ tool: v.string() });
+const ClassicToolSchema = v.object({ tool_name: v.string() });
+
+function toolOf(e: unknown): string {
+  const read = parseWith(ToolSchema, e);
+  if (read.ok) return read.value.tool;
+  const classic = parseWith(ClassicToolSchema, e);
+  return classic.ok ? classic.value.tool_name : "?";
+}
+
+/** classic SessionStart's source (startup / resume / compact / clear). */
+const SourceSchema = v.object({ source: v.string() });
+
+/** session.state's status, and what a waiting session waits for. */
+const SessionStateSchema = v.object({
+  status: v.string(),
+  waitingFor: v.optional(v.string()),
+});
+
 export const KIND_SEPARATORS: readonly KindSeparator[] = [
   {
     event: "session.append",
     sep: (e) => {
       const read = parseWith(DoorSchema, e);
       return read.ok ? read.value.door : "?";
+    },
+  },
+  {
+    // busy and idle go round every turn and would push the rare waiting ones
+    // out of the kind's newest ten; waiting is told apart by what it waits for
+    // (lab-claude 2026-12-05: a session stopped for a confirmation is the
+    // state worth having samples of).
+    event: "session.state",
+    sep: (e) => {
+      const read = parseWith(SessionStateSchema, e);
+      if (!read.ok) return "?";
+      const { status, waitingFor } = read.value;
+      return waitingFor === undefined ? status : `${status}:${waitingFor}`;
+    },
+  },
+  // A tool's events by the tool: Bash goes round far more than the rest and
+  // the shapes differ by tool (lab-claude 2026-12-05).
+  ...[
+    "tool.call",
+    "tool.check",
+    "tool.judge",
+    "classic.PreToolUse",
+    "classic.PostToolUse",
+    "classic.PostToolUseFailure",
+  ].map((event) => ({ event, sep: toolOf })),
+  {
+    // resume and compact are rare, and the ones most wanted (lab-claude
+    // 2026-12-05).
+    event: "classic.SessionStart",
+    sep: (e) => {
+      const read = parseWith(SourceSchema, e);
+      return read.ok ? read.value.source : "?";
     },
   },
 ];

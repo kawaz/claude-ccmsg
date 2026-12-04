@@ -30,7 +30,7 @@ hooks module に、全 event (`*`) を聞く hook を 1 つ置く (`hooks/event-
 
 ### 2. 種類
 
-event の名前を種類にする。同じ名前で形の違う物は、`{ event, sep?: (e) => string }` の表 (`KIND_SEPARATORS`) で `<event>:<sep>` の別の種類に分ける。最初は `session.append` を door で分ける (`session.append:prompt` 等。door が読めない時は `session.append:?`)。分けたい物に気づいたら表に 1 行足す。
+event の名前を種類にする。同じ名前で形の違う物は、`{ event, sep?: (e) => string }` の表 (`KIND_SEPARATORS`) で `<event>:<sep>` の別の種類に分ける。`session.append` は door で分ける (`session.append:prompt` 等。door が読めない時は `session.append:?`)。`session.state` は status で分け、waiting はさらに `waitingFor` で分ける (`session.state:busy`、`session.state:waiting:permission prompt` 等。読めない時は `session.state:?`)。busy と idle は turn ごとに往復して最新 10 件を埋め、まれな waiting (確認待ちで止まった記録) を押し出すため (lab-claude の提案、2026-12-05)。tool の event (`tool.call` `tool.check` `tool.judge` `classic.PreToolUse` `classic.PostToolUse` `classic.PostToolUseFailure`) は tool の名前 (`tool`、無ければ classic の `tool_name`。MCP の tool も名前のまま) で、`classic.SessionStart` は `source` で分ける。Bash が他の tool を押し出し、形も tool ごとに違うため。resume と compact の SessionStart はまれで、裏取りに一番要るため (同)。分けたい物に気づいたら表に 1 行足す。
 
 ### 3. 覚え方 (種類ごと)
 

@@ -4406,12 +4406,51 @@ function newEventSamplesState(now = Date.now()) {
   };
 }
 var DoorSchema = object({ door: string() });
+var ToolSchema = object({ tool: string() });
+var ClassicToolSchema = object({ tool_name: string() });
+function toolOf(e) {
+  const read = parseWith(ToolSchema, e);
+  if (read.ok)
+    return read.value.tool;
+  const classic = parseWith(ClassicToolSchema, e);
+  return classic.ok ? classic.value.tool_name : "?";
+}
+var SourceSchema = object({ source: string() });
+var SessionStateSchema = object({
+  status: string(),
+  waitingFor: optional(string())
+});
 var KIND_SEPARATORS = [
   {
     event: "session.append",
     sep: (e) => {
       const read = parseWith(DoorSchema, e);
       return read.ok ? read.value.door : "?";
+    }
+  },
+  {
+    event: "session.state",
+    sep: (e) => {
+      const read = parseWith(SessionStateSchema, e);
+      if (!read.ok)
+        return "?";
+      const { status, waitingFor } = read.value;
+      return waitingFor === undefined ? status : `${status}:${waitingFor}`;
+    }
+  },
+  ...[
+    "tool.call",
+    "tool.check",
+    "tool.judge",
+    "classic.PreToolUse",
+    "classic.PostToolUse",
+    "classic.PostToolUseFailure"
+  ].map((event) => ({ event, sep: toolOf })),
+  {
+    event: "classic.SessionStart",
+    sep: (e) => {
+      const read = parseWith(SourceSchema, e);
+      return read.ok ? read.value.source : "?";
     }
   }
 ];
