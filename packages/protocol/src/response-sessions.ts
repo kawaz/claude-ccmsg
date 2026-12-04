@@ -170,6 +170,14 @@ export const PeerInfoSchema = v.object({
   model: v.optional(v.string()),
   /** The effort that goes with `model`, from the same source (`SessionFacts.effort`, or that assistant row's `effort`). Absent when that source has none (a row Claude Code wrote before it recorded the effort, a module before the first request). */
   effort: v.optional(v.string()),
+  /** The share of the main thread's context window its conversation takes (`tokens / window` of the hooks module's `SessionFacts.context`), rounded to 2 decimals: 0.53 is 53 %. Not capped at 1. Absent while the module has said no `tokens` (no module, before the first reply, right after a compaction). */
+  context_used: v.optional(v.pipe(v.number(), v.minValue(0))),
+  /** What kind of process runs the session, in Claude Code's word (`kind` of its `sessions/<pid>.json`, what `claude agents --json` shows): "interactive", "background" … an open set, so not narrowed to a list. Absent while the daemon has no record of the session read (agents poll off, the config dir not read whole, no record names it). */
+  kind: v.optional(v.string()),
+  /** What the process is doing, in Claude Code's word (`status` of the same record): "idle", "busy", "waiting", "shell" … an open set. Absent with `kind`, or when the record names none. Whether the main thread answers a turn is the hooks module's (`SessionFacts.turn`), not this. */
+  status: v.optional(v.string()),
+  /** ISO time Claude Code last wrote `status` (`statusUpdatedAt` of the record). Absent when the record names none. With several processes of one session, all three are the record whose `status` was written last. */
+  status_updated_at: v.optional(v.string()),
   /** ccmsg build of the client that last hello'd for this sid, when it
    * announced one (`HelloRequest.ccmsg_version`). */
   ccmsg_version: v.optional(v.string()),
@@ -592,6 +600,9 @@ export const AgentInfoSchema = v.object({
    *  upstream-controlled open set). Whether the session answers a turn is
    *  `turn`'s, not this. */
   status: v.optional(v.string()),
+  /** When Claude Code last wrote `status`, epoch ms. Absent when the record
+   *  names none. */
+  statusUpdatedAt: v.optional(v.number()),
   /** Human-readable detail for the current status, e.g. "dialog open". */
   waitingFor: v.optional(v.string()),
   /** the CLAUDE_CONFIG_DIR the session is in, as a realpath */

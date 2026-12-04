@@ -146,6 +146,7 @@ async function pollOne(configDir: string, log: AgentsLog): Promise<AgentInfo[] |
     entrypoint,
     name,
     status,
+    statusUpdatedAt,
     waitingFor,
   } of read.live) {
     if (cwd === undefined || kind === undefined || startedAt === undefined) {
@@ -165,6 +166,7 @@ async function pollOne(configDir: string, log: AgentsLog): Promise<AgentInfo[] |
       ...(entrypoint !== undefined ? { entrypoint } : {}),
       ...(name !== undefined ? { name } : {}),
       ...(status !== undefined ? { status } : {}),
+      ...(statusUpdatedAt !== undefined ? { statusUpdatedAt } : {}),
       ...(waitingFor !== undefined ? { waitingFor } : {}),
     });
   }

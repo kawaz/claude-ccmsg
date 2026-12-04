@@ -39,6 +39,9 @@ export const ClaudeSessionFileSchema = v.looseObject({
    * "shell" (a background shell such as a Monitor runs, which `claude agents`
    * reports as busy) — an open set. */
   status: v.optional(v.string()),
+  /** When Claude Code last wrote `status`, epoch ms (on every file of one
+   * config dir observed 2026-12-04, Claude Code 2.1.334 / 2.1.336). */
+  statusUpdatedAt: v.optional(v.number()),
   /** What the session is waiting for, e.g. "dialog open". */
   waitingFor: v.optional(v.string()),
   /** The working directory, as a realpath (observed 2026-10-09 with the

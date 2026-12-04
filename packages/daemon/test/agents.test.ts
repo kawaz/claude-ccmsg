@@ -445,6 +445,90 @@ describe("session registry derived from the agents rows (DR-0034)", () => {
     });
   });
 
+  // kawaz 2026-12-04 (DR-0003 §3): the peers row carries Claude Code's kind and status of the session's process, as its record says them, and the time the status was written as ISO. A session in two processes takes the record whose status was written last; a record that says no status gives the kind alone. The values follow the records (read through the `peers` reply, since they are not compared for a push).
+  test("peers は agents の行の kind / status / status_updated_at を載せ、複数プロセスなら status の新しい行を採る", async () => {
+    await withRegistryFixture(async ({ ctx, dirA, setRows, cwd }) => {
+      const u = await watcher(ctx);
+      const older = Date.parse("2026-12-04T01:00:00.000Z");
+      const newer = Date.parse("2026-12-04T02:00:00.000Z");
+      const [p1, p2] = [livePid(), livePid()];
+      const statusOf = (e: ItemOf<"agents">, pid: number) =>
+        e.agents.find((a) => a.pid === pid)?.status;
+      setRows(dirA, [
+        row("sA", cwd, { pid: p1, status: "idle", statusUpdatedAt: older }),
+        row("sA", cwd, { pid: p2, kind: "background", status: "busy", statusUpdatedAt: newer }),
+        row("sB", cwd),
+      ]);
+      await u.readEventUntil("agents", (e) => statusOf(e, p2) === "busy");
+      const c = await userConn(ctx);
+      const first = (await c.requestOk({ op: "peers" })).peers;
+      expect(first.find((p) => p.sid === "sA")).toMatchObject({
+        kind: "background",
+        status: "busy",
+        status_updated_at: "2026-12-04T02:00:00.000Z",
+      });
+      const sB = first.find((p) => p.sid === "sB");
+      expect(sB?.kind).toBe("interactive");
+      expect(sB && "status" in sB).toBe(false);
+      expect(sB && "status_updated_at" in sB).toBe(false);
+
+      setRows(dirA, [
+        row("sA", cwd, { pid: p1, status: "waiting", statusUpdatedAt: newer + 1000 }),
+        row("sA", cwd, { pid: p2, kind: "background", status: "busy", statusUpdatedAt: newer }),
+        row("sB", cwd),
+      ]);
+      await u.readEventUntil("agents", (e) => statusOf(e, p1) === "waiting");
+      const second = (await c.requestOk({ op: "peers" })).peers;
+      expect(second.find((p) => p.sid === "sA")).toMatchObject({
+        kind: "interactive",
+        status: "waiting",
+        status_updated_at: "2026-12-04T02:00:01.000Z",
+      });
+    });
+  });
+
+  // A session with no record read (here: registered by its hello while its config dir does not read whole) has no kind, status or status_updated_at on its peers row, rather than a value made up.
+  test("agents の行が無いセッションの peers の行は kind / status / status_updated_at を持たない", async () => {
+    await withRegistryFixture(async ({ ctx, dirA, setRows, cwd }) => {
+      const u = await watcher(ctx);
+      setRows(dirA, "FAIL");
+      await sessionConn(ctx, SID_A, { cwd });
+      await u.readEventUntil("peers", hasPeer(SID_A));
+      const c = await userConn(ctx);
+      const peer = (await c.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID_A);
+      expect(peer).toBeDefined();
+      for (const field of ["kind", "status", "status_updated_at"]) {
+        expect(peer && field in peer).toBe(false);
+      }
+    });
+  });
+
+  // kawaz 2026-12-04 (DR-0003 §3): context_used is the facts' tokens over the window, to 2 decimals, and absent while the facts say no tokens (before the first reply, right after a compaction).
+  test("peers の context_used は module の facts の tokens / window を小数 2 桁で、tokens が無ければ持たない", async () => {
+    await withRegistryFixture(async ({ ctx, cwd }) => {
+      const module = await sessionConn(ctx, SID_A, { cwd });
+      const c = await userConn(ctx);
+      const rowOfA = async () =>
+        (await c.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID_A);
+      const before = await rowOfA();
+      expect(before && "context_used" in before).toBe(false);
+
+      await module.requestOk({
+        op: "session_facts",
+        facts: { at: 1, context: { window: 200_000, tokens: 106_789, at: 1 } },
+      });
+      expect((await rowOfA())?.context_used).toBe(0.53);
+
+      await module.requestOk({
+        op: "session_facts",
+        facts: { at: 2, context: { window: 200_000, at: 2 } },
+      });
+      const compacted = await rowOfA();
+      expect(compacted && "context_used" in compacted).toBe(false);
+      module.close();
+    });
+  });
+
   test("hello で登録された sid も agents の行の名前を name に持つ", async () => {
     await withRegistryFixture(async ({ ctx, dirA, setRows, cwd }) => {
       const u = await watcher(ctx);

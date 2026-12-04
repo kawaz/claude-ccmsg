@@ -2079,8 +2079,39 @@ function peerInfoOf(daemon: Daemon, s: SessionEntry): PeerInfo {
     ...(s.lastActivityAt ? { last_activity_at: s.lastActivityAt } : {}),
     ...withUserInput(daemon, s.meta.sid),
     ...withModelEffort(daemon, s.meta.sid),
+    ...withContextUsed(daemon, s.meta.sid),
+    ...withProcessState(daemon, s.meta.sid),
     ...clientBuildFields(daemon, s),
     ...withReadiness(daemon, s.meta.sid),
+  };
+}
+
+/** `context_used` for one sid: `tokens / window` of its hooks module's facts, to 2 decimals. Not in peersCompareKey: it moves with every reply, and a push of the whole list for it would follow every turn of every session; a `peers` reply reads it as of now, and any push carries it as of then. */
+function withContextUsed(daemon: Daemon, sid: string): Pick<PeerInfo, "context_used"> {
+  const context = daemon.sessionFacts.get(sid)?.context;
+  if (context?.tokens === undefined) return {};
+  return { context_used: Math.round((context.tokens / context.window) * 100) / 100 };
+}
+
+/** `kind`, `status` and `status_updated_at` for one sid, from the agents rows (Claude Code's `sessions/<pid>.json`, read by the agents poll): of the row whose status was written last when the session runs in several processes. Not in peersCompareKey for the same reason as withContextUsed: `status` flips between busy and idle with every turn, and the agents rows (ev:"agents") already push it. */
+function withProcessState(
+  daemon: Daemon,
+  sid: string,
+): Pick<PeerInfo, "kind" | "status" | "status_updated_at"> {
+  let latest: AgentInfo | undefined;
+  for (const agent of daemon.agentsPoller.cache.agents) {
+    if (agent.sessionId !== sid) continue;
+    if (latest === undefined || (agent.statusUpdatedAt ?? -1) > (latest.statusUpdatedAt ?? -1)) {
+      latest = agent;
+    }
+  }
+  if (latest === undefined) return {};
+  return {
+    kind: latest.kind,
+    ...(latest.status !== undefined ? { status: latest.status } : {}),
+    ...(latest.statusUpdatedAt !== undefined
+      ? { status_updated_at: new Date(latest.statusUpdatedAt).toISOString() }
+      : {}),
   };
 }
 
