@@ -5,12 +5,13 @@
 // `deliver` (server.ts: the module's `notice.append`, then the wake). The
 // records live in `<stateDir>/agy/<agyid>/` (§4).
 //
-// What tells one process from another (its start time and argv, Q22), the
-// other processes that hold a conversation (Q21, §6), where an abort's signal
-// goes (Q23) and whether a process an earlier daemon started still runs
-// (§10) are `AgyProcessView`'s, one function each: they change shape once agy
-// runs in a container (the daemon starts a container command, and the agy in
-// it is not in the host's process list).
+// What tells one process from another (its start time and command line,
+// Q22), the other processes that hold a conversation (Q21, §6), where an
+// abort's signal goes (Q23) and whether a process an earlier daemon started
+// still runs (§10) are `AgyProcessView`'s, one function each, as the host's
+// process list shows them (agy-host-processes.ts): they change shape once
+// agy runs in a container (the daemon starts a container command, and the
+// agy in it is not in the host's process list).
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -59,8 +60,14 @@ const FAILURE_TEXT_MAX_BYTES = 4096;
 
 const ProcessRecordSchema = v.object({
   pid: v.number(),
-  /** The start time the process view read, when it read one (Q22). */
+  /** The start time the process view read once the start's init came, when
+   * it read one (Q22). */
   started_at: v.optional(v.string()),
+  /** The command line the process view read with it: what an abort and the
+   * next daemon compare the process with (§9, §10). Not `argv`: agy's
+   * wrapper execs its body (A7), whose command line is what the OS lists. */
+  command: v.optional(v.string()),
+  /** What the daemon started. */
   argv: v.array(v.string()),
   /** The run's directory name under the conversation's. */
   run: v.string(),
@@ -171,24 +178,48 @@ type AgyProcess = ReturnType<typeof spawnAgy>;
 
 // --- the parts that depend on where agy runs ------------------------------------------
 
+/** What tells one process from another (Q22): its start time, to the
+ * second, and its command line, as where agy runs lists them. */
+export interface AgyProcessIdentity {
+  startedAt: string;
+  command: string;
+}
+
+/** A process found holding a conversation, which the daemon has no record
+ * of (§6). */
+export interface AgyListedProcess extends AgyProcessIdentity {
+  pid: number;
+}
+
+/** What a recorded process is compared with (§9). */
+export type AgyProcessMark = Pick<AgyProcessRecord, "pid" | "started_at" | "command">;
+
+/** Whether a signal went; `why` says why none did. */
+export type AgySent = { sent: true } | { sent: false; why: string };
+
 /** What the daemon reads of and does to agy's processes beyond its own
  * children's pipes and exits, each a function whose body follows where agy
- * runs (the host's process list, a container). */
+ * runs (the host's process list: agy-host-processes.ts). */
 export interface AgyProcessView {
-  /** The start time of the process the daemon just started, for its record
-   * (Q22); undefined when it is not read. */
-  startedAt(pid: number): Promise<string | undefined>;
-  /** Processes other than `own` that hold conversation `agyid` open, for the
-   * check before a start and after its init (§6, K10, K13). */
-  othersOf(agyid: string, own: number | undefined): Promise<readonly { pid: number }[]>;
-  /** Stop the later of two processes of one conversation (K13): `own` is
-   * whether it is the daemon's own child. */
-  stopDuplicate(pid: number, own: boolean): Promise<void>;
-  /** Send the abort's signal to the conversation's process (§9). `sent`
-   * false says why nothing was sent. */
-  interrupt(process: AgyProcessRecord): Promise<{ sent: true } | { sent: false; why: string }>;
-  /** Whether a process an earlier daemon started still runs (§10). */
-  survivor(process: AgyProcessRecord): Promise<"alive" | "gone" | "unknown">;
+  /** The start time and command line of the process the daemon just
+   * started, for its record (Q22); undefined when they are not read. */
+  identity(pid: number): Promise<AgyProcessIdentity | undefined>;
+  /** Processes other than `own` (and those of its process group) whose
+   * arguments hold conversation `agyid` open, for the check before a start
+   * and after its init (§6, K10, K13, Q21). */
+  othersOf(
+    agyid: string,
+    own: number | undefined,
+  ): Promise<{ ok: true; others: readonly AgyListedProcess[] } | { ok: false; why: string }>;
+  /** SIGINT to a process found by othersOf, the later of two of one
+   * conversation (K13): to its pid (Q23), once it is still the one found. */
+  stopDuplicate(other: AgyListedProcess): Promise<AgySent>;
+  /** SIGINT to a process the daemon started, this one or an earlier one: to
+   * its process group (Q23), once it is still the one recorded (§9). */
+  interrupt(process: AgyProcessMark): Promise<AgySent>;
+  /** Whether a process an earlier daemon started still runs (§10):
+   * `unknown` when it cannot be told. */
+  survivor(process: AgyProcessMark): Promise<"alive" | "gone" | "unknown">;
 }
 
 /** Whether process `pid` runs: one that is not ours (EPERM) runs too. */
@@ -201,28 +232,10 @@ function isRunning(pid: number): boolean {
   }
 }
 
-/** The view until where agy runs settles its shape: no other process is
- * looked for, no signal is sent by an abort, and a recorded process counts as
- * gone only when its pid is not there at all. */
-export function placeholderProcessView(): AgyProcessView {
-  return {
-    startedAt: async () => undefined,
-    othersOf: async () => [],
-    stopDuplicate: async () => {},
-    interrupt: async () => ({
-      sent: false,
-      why: "中断の信号の送り先がまだ入っていない (agy を動かす所の形に合わせて入れる)",
-    }),
-    survivor: async (process) => {
-      try {
-        globalThis.process.kill(process.pid, 0);
-        return "unknown";
-      } catch {
-        return "gone";
-      }
-    },
-  };
-}
+/** How often the processes an earlier daemon started are looked at, for
+ * their ends, which nothing tells this daemon of (§10): as often as the
+ * sessions' records are read (agents.ts). */
+export const AGY_SURVIVOR_CHECK_MS = 5_000;
 
 // --- what the daemon gives it -------------------------------------------------------
 
@@ -261,6 +274,7 @@ export interface AgyDeps {
   models: AgyModels;
   initWaitMs?: number;
   abortWaitMs?: number;
+  survivorCheckMs?: number;
 }
 
 export type AgyRefusal = { ok: false; code: string; msg: string };
@@ -277,8 +291,11 @@ interface Live {
   proc: AgyProcess;
   /** The line is written once the start's init came. */
   ready: boolean;
-  aborting: boolean;
   exited: Promise<number | null>;
+  /** The process has exited, its end maybe not yet recorded. */
+  gone: boolean;
+  /** Resolves once its end is recorded (watchExit). */
+  recorded?: Promise<void>;
 }
 
 interface Conversation {
@@ -288,6 +305,12 @@ interface Conversation {
   tail?: Tail;
   /** The run and abort of this conversation, one at a time (§6). */
   chain: Promise<void>;
+  /** An abort's signal went to the process: the requests it leaves without a
+   * result were not processed (§9). Until the process ends. */
+  aborting?: boolean;
+  /** Told when a request gets its result or the process ends (an abort
+   * waits for one, §9). */
+  settled?: Set<() => void>;
 }
 
 /** How often a live process's output file is looked at for what it grew by
@@ -386,6 +409,72 @@ function utf8Tail(text: string, maxBytes: number): string {
   return bytes.length <= maxBytes ? text : bytes.subarray(bytes.length - maxBytes).toString("utf8");
 }
 
+function processRecord(
+  pid: number,
+  identity: AgyProcessIdentity | undefined,
+  argv: string[],
+  run: string,
+  offset: number,
+): AgyProcessRecord {
+  return {
+    pid,
+    ...(identity !== undefined
+      ? { started_at: identity.startedAt, command: identity.command }
+      : {}),
+    argv,
+    run,
+    offset,
+  };
+}
+
+/** `dirs` with the conversation's TMPDIR among them, writable (§2): what
+ * keeps agy to its `dirs` (a sandbox, a container's volumes) leaves agy its
+ * TMPDIR to write in. */
+function withTmpdirDir(dirs: readonly AgyDir[], tmpdir: string): AgyDir[] {
+  return dirs.some((d) => d.path === tmpdir) ? [...dirs] : [...dirs, { path: tmpdir, write: true }];
+}
+
+/** The directories agy is started with (§3): each as written and, when it
+ * differs, as its real path too, with the same `write`, each path once. A
+ * path written through a symlink (a session's `$TMPDIR` under a link out of
+ * the repository) is then given to agy both ways, read at each start, so
+ * what keeps agy to its `dirs` lets it at the files by either path. A path
+ * whose real path cannot be read is given as written. */
+async function withRealPaths(dirs: readonly AgyDir[]): Promise<AgyDir[]> {
+  const given: AgyDir[] = [];
+  const seen = new Set<string>();
+  for (const dir of dirs) {
+    const real = await fs.promises.realpath(dir.path).catch(() => dir.path);
+    for (const p of [dir.path, real]) {
+      if (seen.has(p)) continue;
+      seen.add(p);
+      given.push({ ...dir, path: p });
+    }
+  }
+  return given;
+}
+
+/** Whether `a` started before `b`: the earlier start time to the second,
+ * the smaller pid within one second (K13, Q22). Every process that looks
+ * at the same two comes to the same answer. */
+function startedBefore(a: AgyListedProcess, b: AgyListedProcess): boolean {
+  const at = Date.parse(a.startedAt) - Date.parse(b.startedAt);
+  return at !== 0 ? at < 0 : a.pid < b.pid;
+}
+
+/** Whether `done` settles within `ms`. */
+async function within(done: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  try {
+    return await Promise.race([done.then(() => true), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Each field of `now` less the same field of `before` (Q20). */
 function usageDifference(now: AgyUsage, before: AgyUsage | undefined): AgyUsage {
   if (before === undefined) return now;
@@ -405,10 +494,15 @@ export class AgyConversations {
   private shuttingDown = false;
   private readonly initWaitMs: number;
   private readonly abortWaitMs: number;
+  private readonly survivorCheckMs: number;
+  /** Looks at the processes an earlier daemon started while there are any
+   * (§10). */
+  private survivorTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(private readonly deps: AgyDeps) {
     this.initWaitMs = deps.initWaitMs ?? AGY_INIT_WAIT_MS;
     this.abortWaitMs = deps.abortWaitMs ?? AGY_ABORT_WAIT_MS;
+    this.survivorCheckMs = deps.survivorCheckMs ?? AGY_SURVIVOR_CHECK_MS;
   }
 
   private iso(): string {
@@ -649,14 +743,19 @@ export class AgyConversations {
     const tmpdir = await this.makeTmpdir(asker.tmpdir);
     if (!tmpdir.ok) return tmpdir;
     // The one id agy lists, given alone: no `--effort` beside it (K2).
-    const settings = { model: model.id, cwd, dirs, tmpdir: tmpdir.value };
+    const settings = {
+      model: model.id,
+      cwd,
+      dirs: withTmpdirDir(dirs, tmpdir.value),
+      tmpdir: tmpdir.value,
+    };
     const started = await this.start(config, settings, undefined);
     if (!started.ok) {
       // Made for this start alone: nothing goes on with it.
       await fs.promises.rm(tmpdir.value, { recursive: true, force: true });
       return started;
     }
-    const { agyid, live, tail, runName, pid, startedAt, argv } = started.value;
+    const { agyid, live, tail, runName, pid, identity, argv } = started.value;
     const now = this.iso();
     const c: Conversation = {
       record: {
@@ -665,13 +764,7 @@ export class AgyConversations {
         created_by: asker.sid,
         ...settings,
         last_at: now,
-        process: {
-          pid,
-          ...(startedAt !== undefined ? { started_at: startedAt } : {}),
-          argv,
-          run: runName,
-          offset: tail.offset,
-        },
+        process: processRecord(pid, identity, argv, runName, tail.offset),
       },
       requests: new Map(),
       live,
@@ -699,6 +792,10 @@ export class AgyConversations {
     asker: AgyAsker,
     run: AgyRunMore,
   ): Promise<AgyAnswer<AgyRunResponse>> {
+    // This daemon's process that has exited (an abort's) is left once its
+    // end is recorded: the run goes to a new process, and the requests the
+    // end closes are the ended process's alone.
+    if (c.live?.gone === true) await c.live.recorded;
     if (!this.deps.models.offers(c.record.model)) {
       return refused(
         "invalid_args",
@@ -707,7 +804,7 @@ export class AgyConversations {
     }
     // An earlier daemon's process is not this daemon's child, so its end is
     // not seen when it comes: it is asked for here before it refuses a run.
-    if (c.live === undefined && c.record.process !== undefined) await this.dropGone(c);
+    await this.dropGone(c);
     if (c.live === undefined && c.record.process !== undefined) {
       return refused(
         AgyErrorCode.agy_conversation_busy,
@@ -715,7 +812,7 @@ export class AgyConversations {
       );
     }
     if (c.live === undefined) {
-      const others = await this.deps.processes.othersOf(c.record.agyid, undefined);
+      const others = await this.othersOf(c.record.agyid, undefined);
       if (others.length > 0) {
         return refused(
           AgyErrorCode.agy_conversation_busy,
@@ -724,31 +821,42 @@ export class AgyConversations {
       }
       const tmpdir = await this.tmpdirOf(c, asker);
       if (!tmpdir.ok) return tmpdir;
+      // The record's dirs with the TMPDIR among them: a record kept before
+      // the TMPDIR was put there gets it now (§2).
+      const dirs = withTmpdirDir(c.record.dirs, tmpdir.value);
       const started = await this.start(
         config,
-        { ...c.record, tmpdir: tmpdir.value },
+        { ...c.record, dirs, tmpdir: tmpdir.value },
         c.record.agyid,
       );
       if (!started.ok) return started;
-      const { live, tail, runName, pid, startedAt, argv } = started.value;
+      const { live, tail, runName, pid, identity, argv } = started.value;
       c.live = live;
       c.tail = tail;
       c.record = {
         ...c.record,
+        dirs,
         tmpdir: tmpdir.value,
-        process: {
-          pid,
-          ...(startedAt !== undefined ? { started_at: startedAt } : {}),
-          argv,
-          run: runName,
-          offset: tail.offset,
-        },
+        process: processRecord(pid, identity, argv, runName, tail.offset),
       };
       this.watchExit(c, live, runName);
       await this.adoptRunDir(c.record.agyid, runName);
       await this.saveConversation(c);
     }
     return await this.write(c, asker, run.prompt, run.verbose === true);
+  }
+
+  /** The processes other than `own` holding conversation `agyid` (§6). A
+   * list that cannot be read finds none: the look is the daemon's best
+   * (「前提」), and a run is not refused for it. */
+  private async othersOf(
+    agyid: string,
+    own: number | undefined,
+  ): Promise<readonly AgyListedProcess[]> {
+    const read = await this.deps.processes.othersOf(agyid, own);
+    if (read.ok) return read.others;
+    this.deps.log.error(`agy: ${agyid}: other processes not looked for: ${read.why}`);
+    return [];
   }
 
   /** The requests of the conversation with no result yet, in order. */
@@ -848,7 +956,7 @@ export class AgyConversations {
       tail: Tail;
       runName: string;
       pid: number;
-      startedAt: string | undefined;
+      identity: AgyProcessIdentity | undefined;
       argv: string[];
     }>
   > {
@@ -859,7 +967,11 @@ export class AgyConversations {
     await fs.promises.mkdir(runDir, { recursive: true, mode: 0o700 });
     const stdoutFile = path.join(runDir, "stdout.jsonl");
     const stderrFile = path.join(runDir, "stderr");
-    const argv = this.argv(config, settings, agyid);
+    const argv = this.argv(
+      config,
+      { ...settings, dirs: await withRealPaths(settings.dirs) },
+      agyid,
+    );
     const out = fs.openSync(stdoutFile, "a", 0o600);
     const err = fs.openSync(stderrFile, "a", 0o600);
     let proc: AgyProcess;
@@ -886,8 +998,11 @@ export class AgyConversations {
     const live: Live = {
       proc,
       ready: false,
-      aborting: false,
-      exited: proc.exited.then((code) => code),
+      gone: false,
+      exited: proc.exited.then((code) => {
+        live.gone = true;
+        return code;
+      }),
     };
     const init = Promise.withResolvers<
       { kind: "init"; id: string } | { kind: "failed"; text: string }
@@ -950,31 +1065,70 @@ export class AgyConversations {
       const said = utf8Tail(stderr.trim(), FAILURE_TEXT_MAX_BYTES);
       return refused(AgyErrorCode.agy_not_started, said !== "" ? `${got.text}: ${said}` : got.text);
     }
-    const others = await this.deps.processes.othersOf(got.id, proc.pid);
+    // Read once agy's body runs (its init came): what the list shows of it
+    // from then on (§9).
+    const identity = await this.deps.processes.identity(proc.pid);
+    const others = await this.othersOf(got.id, proc.pid);
     if (others.length > 0) {
-      // K13 needs start times, which the process view does not read yet: the
-      // daemon's own, which it has not written to, is the one stopped.
-      await this.deps.processes.stopDuplicate(proc.pid, true);
-      tail.stop();
-      void live.exited.then(() => this.removeStart(runDir));
-      return refused(
-        AgyErrorCode.agy_duplicate_stopped,
-        `相手は pid ${others.map((o) => String(o.pid)).join(", ")}`,
-      );
+      const kept = await this.settleDuplicate(got.id, proc.pid, identity, others);
+      if (kept === "others") {
+        // Nothing is written to it: its standard input closed, it ends
+        // whether or not the signal went (A4).
+        try {
+          await live.proc.stdin.end();
+        } catch {
+          // Already closed: the process ended.
+        }
+        tail.stop();
+        void live.exited.then(() => this.removeStart(runDir));
+        return refused(
+          AgyErrorCode.agy_duplicate_stopped,
+          `相手は pid ${others.map((o) => String(o.pid)).join(", ")}`,
+        );
+      }
     }
     live.ready = true;
     return {
       ok: true,
-      value: {
-        agyid: got.id,
-        live,
-        tail,
-        runName,
-        pid: proc.pid,
-        startedAt: await this.deps.processes.startedAt(proc.pid),
-        argv,
-      },
+      value: { agyid: got.id, live, tail, runName, pid: proc.pid, identity, argv },
     };
+  }
+
+  /** Two or more processes of conversation `agyid` after a start's init
+   * (§6, K13): the one that started first is kept and the later ones are
+   * sent SIGINT, before any request is written to the daemon's own (A31).
+   * Which is kept: the daemon's own (`own`), or the others. Without its own
+   * start time the daemon cannot order them, and stops its own, to which
+   * nothing has been written yet. */
+  private async settleDuplicate(
+    agyid: string,
+    pid: number,
+    identity: AgyProcessIdentity | undefined,
+    others: readonly AgyListedProcess[],
+  ): Promise<"own" | "others"> {
+    const named = others.map((o) => String(o.pid)).join(", ");
+    const own = identity !== undefined ? { pid, ...identity } : undefined;
+    if (own === undefined || others.some((o) => startedBefore(o, own))) {
+      const sent =
+        own !== undefined
+          ? await this.deps.processes.interrupt({
+              pid,
+              started_at: own.startedAt,
+              command: own.command,
+            })
+          : { sent: false as const, why: "起動時刻を読めなかった" };
+      this.deps.log.info(
+        `agy: ${agyid}: pid ${String(pid)} stopped, a later one than pid ${named}${sent.sent ? "" : ` (no signal: ${sent.why})`}`,
+      );
+      return "others";
+    }
+    for (const other of others) {
+      const sent = await this.deps.processes.stopDuplicate(other);
+      this.deps.log.info(
+        `agy: ${agyid}: pid ${String(other.pid)} outside ccmsg, a later one than pid ${String(pid)}: ${sent.sent ? "sent SIGINT" : `not stopped: ${sent.why}`}`,
+      );
+    }
+    return "own";
   }
 
   /** Remove a start's run directory, and the starts' directory once no
@@ -1043,8 +1197,8 @@ export class AgyConversations {
 
   /** Resolves once the output reads under way are done, the ends of the
    * processes that have exited are recorded and delivered, the responses
-   * being delivered are recorded, and the
-   * records being written are on disk (for tests: the records read back after
+   * being delivered are recorded, the look at an earlier daemon's processes
+   * under way is done, and the records being written are on disk (for tests: the records read back after
    * a process ended, the state dir removed after). Waits again while any of
    * them started another (a delivery's record, the conversation's record
    * saved after it), until none is under way. */
@@ -1056,7 +1210,12 @@ export class AgyConversations {
       ),
     );
     for (;;) {
-      const under = [...this.ending, ...this.delivering, ...this.writes.values()];
+      const under = [
+        ...this.ending,
+        ...this.delivering,
+        ...this.writes.values(),
+        ...(this.checking !== undefined ? [this.checking] : []),
+      ];
       if (under.length === 0) return;
       await Promise.allSettled(under);
     }
@@ -1072,24 +1231,53 @@ export class AgyConversations {
         const stderr = await fs.promises
           .readFile(path.join(this.convDir(c.record.agyid), runName, "stderr"), "utf8")
           .catch(() => "");
-        await this.ended(c, live.aborting ? "aborted_unstarted" : "no_response", code, stderr);
+        await this.ended(c, code, stderr);
         if (c.live === live) c.live = undefined;
         this.deps.log.info(
           `agy: ${c.record.agyid} pid ${String(live.proc.pid)} exited ${String(code)} (${String(this.liveCount())} live)`,
         );
       })
       .catch(this.reportError(c));
+    live.recorded = ending;
     this.ending.add(ending);
     void ending.finally(() => this.ending.delete(ending));
   }
 
-  /** The process is gone: the requests left without a result end as `end`. */
+  /** Tell what waits on the conversation (an abort) that a request got its
+   * result or the process ended. */
+  private settle(c: Conversation): void {
+    for (const tell of c.settled ?? []) tell();
+  }
+
+  /** Resolves once a request of `c` gets its result or its process ends, or
+   * after `ms`: true for the former. */
+  private settledWithin(c: Conversation, ms: number): Promise<boolean> {
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const set = c.settled ?? new Set<() => void>();
+    c.settled = set;
+    const tell = (): void => {
+      clearTimeout(timer);
+      set.delete(tell);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      set.delete(tell);
+      resolve(false);
+    }, ms);
+    set.add(tell);
+    return promise;
+  }
+
+  /** The process is gone: the requests left without a result end, as not
+   * processed when an abort's signal went to it (§9) and as ended without a
+   * response else (`code` undefined: not known, §10). */
   private async ended(
     c: Conversation,
-    end: AgyEndError,
     code: number | null | undefined,
     stderr: string,
   ): Promise<void> {
+    const end: AgyEndError = c.aborting === true ? "aborted_unstarted" : "no_response";
+    c.aborting = undefined;
     const said = utf8Tail(stderr.trim(), FAILURE_TEXT_MAX_BYTES);
     const quota = quotaText(said);
     if (quota !== undefined) c.record = { ...c.record, quota: { text: quota, at: this.iso() } };
@@ -1110,6 +1298,7 @@ export class AgyConversations {
       last_at: this.iso(),
     };
     await this.saveConversation(c);
+    this.settle(c);
   }
 
   /** One line of the conversation's output: a result is the oldest open
@@ -1164,6 +1353,7 @@ export class AgyConversations {
       last_at: at,
     };
     await this.saveRequest(c, r);
+    this.settle(c);
     await this.deliverResult(c, r);
     this.advance(c, endOffset);
     await this.saveConversation(c);
@@ -1276,21 +1466,64 @@ export class AgyConversations {
       const stderr = await fs.promises
         .readFile(path.join(this.convDir(c.record.agyid), record.run, "stderr"), "utf8")
         .catch(() => "");
-      await this.ended(c, "no_response", undefined, stderr);
+      await this.ended(c, undefined, stderr);
       c.tail = undefined;
       return;
     }
-    // Alive, or not known to be gone: its results are read as they come; its
-    // end is the process view's to tell (§10).
+    // Alive, or not known to be gone: its results are read as they come, and
+    // it is looked at every survivorCheckMs for its end (§10).
     tail.start();
+    this.watchSurvivors();
   }
 
-  /** An earlier daemon's process asked for again: when it is gone, what it
-   * wrote is read and the conversation is left without a process, so the
-   * next run starts one (§10). */
+  /** The conversations whose process an earlier daemon started (§10). */
+  private survivors(): Conversation[] {
+    return [...this.conversations.values()].filter(
+      (c) => c.live === undefined && c.record.process !== undefined,
+    );
+  }
+
+  /** Look at the processes an earlier daemon started every survivorCheckMs,
+   * while there are any: nothing tells this daemon of their ends (§10). */
+  private watchSurvivors(): void {
+    if (this.survivorTimer !== undefined || this.shuttingDown) return;
+    this.survivorTimer = setInterval(() => void this.checkSurvivors(), this.survivorCheckMs);
+    this.survivorTimer.unref();
+  }
+
+  private checking: Promise<void> | undefined;
+
+  /** One look at each process an earlier daemon started, in the
+   * conversation's turn (§6), ending those gone; the look stops once none is
+   * left. A look under way is not started again. */
+  private checkSurvivors(): Promise<void> {
+    this.checking ??= (async () => {
+      try {
+        await Promise.all(
+          this.survivors().map((c) =>
+            this.serially(c, () => this.dropGone(c)).catch(this.reportError(c)),
+          ),
+        );
+        if (this.survivors().length === 0) {
+          clearInterval(this.survivorTimer);
+          this.survivorTimer = undefined;
+        }
+      } finally {
+        this.checking = undefined;
+      }
+    })();
+    return this.checking;
+  }
+
+  /** An earlier daemon's process looked at: when it is gone, what it wrote
+   * is read and the conversation is left without a process, so the next run
+   * starts one (§10). */
   private async dropGone(c: Conversation): Promise<void> {
     const record = c.record.process;
-    if (record === undefined || (await this.deps.processes.survivor(record)) !== "gone") return;
+    if (record === undefined || c.live !== undefined) return;
+    if ((await this.deps.processes.survivor(record)) !== "gone") return;
+    // Another look may have ended it while this one asked.
+    if (c.record.process !== record) return;
     const tail = c.tail;
     if (tail !== undefined) {
       tail.stop();
@@ -1299,8 +1532,11 @@ export class AgyConversations {
     const stderr = await fs.promises
       .readFile(path.join(this.convDir(c.record.agyid), record.run, "stderr"), "utf8")
       .catch(() => "");
-    await this.ended(c, "no_response", undefined, stderr);
+    await this.ended(c, undefined, stderr);
     c.tail = undefined;
+    this.deps.log.info(
+      `agy: ${c.record.agyid} pid ${String(record.pid)}, started by an earlier daemon, ended (${String(this.liveCount())} live)`,
+    );
   }
 
   // --- status (§8) ------------------------------------------------------------------
@@ -1326,9 +1562,7 @@ export class AgyConversations {
     const c = this.conversations.get(asked.agyid);
     if (c === undefined)
       return refused(AgyErrorCode.agy_unknown_conversation, `agyid ${asked.agyid}`);
-    if (c.live === undefined && c.record.process !== undefined) {
-      await this.serially(c, () => this.dropGone(c));
-    }
+    await this.serially(c, () => this.dropGone(c));
     const verbose = asked.verbose === true;
     const done = [...c.requests.values()]
       .filter((r) => r.result !== undefined || r.end !== undefined)
@@ -1376,45 +1610,57 @@ export class AgyConversations {
     if (this.shuttingDown) return refused(AgyErrorCode.agy_shutting_down, "daemon is stopping");
     const c = this.conversations.get(agyid);
     if (c === undefined) return refused(AgyErrorCode.agy_unknown_conversation, `agyid ${agyid}`);
+    const answer = (
+      outcome: AgyAbortResponse["outcome"],
+      detail: string,
+    ): AgyAnswer<AgyAbortResponse> => ({ ok: true, value: { ok: true, outcome, detail } });
     return await this.serially(c, async () => {
+      // A process that has ended is no turn to stop: this daemon's once its
+      // end is recorded, an earlier daemon's once it is looked at.
+      if (c.live?.gone === true) await c.live.recorded;
+      await this.dropGone(c);
       const record = c.record.process;
       if (record === undefined || this.pending(c) === 0) {
-        return { ok: true, value: { ok: true, outcome: "no_turn" } };
+        return answer(
+          "no_turn",
+          "ターン中でないので何もしていない (agy のプロセスは止めていない)。続きは run で頼む",
+        );
       }
       const live = c.live;
-      if (live !== undefined) live.aborting = true;
+      c.aborting = true;
       const sent = await this.deps.processes.interrupt(record);
       if (!sent.sent) {
-        if (live !== undefined) live.aborting = false;
-        return {
-          ok: true,
-          value: { ok: true, outcome: "unconfirmed", detail: `止めていない: ${sent.why}` },
-        };
+        c.aborting = undefined;
+        // The process may have ended between the look and the signal.
+        await this.dropGone(c);
+        return answer(
+          "unconfirmed",
+          `中断の信号を送っていない: ${sent.why}。ターンは止めていないので、応答はこの会話に届く。status (agyid を付けて) で process と pending を見て、まだターン中で止めたいなら abort し直す`,
+        );
       }
-      if (live === undefined) {
-        return {
-          ok: true,
-          value: {
-            ok: true,
-            outcome: "unconfirmed",
-            detail: "信号は送ったが、止まったかをこの daemon は見届けられない",
-          },
-        };
+      // The process this daemon started is waited on to its end, so a run
+      // after the answer starts a new one rather than write to it; one an
+      // earlier daemon started is waited on to the interrupted result, its
+      // end being the 5 seconds' look's to see (§10).
+      let stopped: boolean;
+      if (live !== undefined) {
+        stopped = await within(live.exited, this.abortWaitMs);
+      } else {
+        stopped = await this.settledWithin(c, this.abortWaitMs);
+        if (!stopped) {
+          await this.dropGone(c);
+          stopped = c.record.process === undefined;
+        }
       }
-      const timer = Promise.withResolvers<"late">();
-      const t = setTimeout(() => timer.resolve("late"), this.abortWaitMs);
-      const got = await Promise.race([live.exited.then(() => "ended" as const), timer.promise]);
-      clearTimeout(t);
-      return got === "ended"
-        ? { ok: true, value: { ok: true, outcome: "aborted" } }
-        : {
-            ok: true,
-            value: {
-              ok: true,
-              outcome: "unconfirmed",
-              detail: `信号は送ったが ${String(this.abortWaitMs / 1000)} 秒の内に止まったと確かめられなかった`,
-            },
-          };
+      return stopped
+        ? answer(
+            "aborted",
+            "走っていたターンを止めた。その依頼の応答 (止まった時の結果。止める前に終わりかけていたら SUCCESS のこともある) と、書いてあってまだ始まっていなかった依頼の「abort で処理されなかった」がこの会話に届く。会話は壊れていないので、続きは run で頼む",
+          )
+        : answer(
+            "unconfirmed",
+            `中断の信号 (SIGINT) は送ったが、${String(this.abortWaitMs / 1000)} 秒の内に止まったと確かめられなかった。止まれば応答がこの会話に届く。同じ abort を投げ直す前に status (agyid を付けて) で pending を見る`,
+          );
     });
   }
 
@@ -1425,6 +1671,8 @@ export class AgyConversations {
    * signal, no wait. */
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    clearInterval(this.survivorTimer);
+    this.survivorTimer = undefined;
     for (const c of this.conversations.values()) {
       c.tail?.stop();
       const live = c.live;

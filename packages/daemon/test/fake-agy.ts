@@ -8,8 +8,13 @@
 // - `no_init`: never writes `init`
 // - `fail_before_init`: a `result` with an empty conversation id, exit 1 (A23)
 // - `other_id`: an `init` naming another conversation than `--conversation`
+// FAKE_AGY_INIT_DELAY_MS, when set, is how long it takes to its `init`.
 // FAKE_AGY_LOG, when set, gets one JSON line per start: the arguments, the
 // environment's keys, its TMPDIR and the pid.
+//
+// SIGINT (A6, A21): a turn under way ends with an `interrupted` result, and
+// the process exits 1 with `error: interrupted` on standard error, the
+// requests not started left without a result.
 //
 // A request's text steers its turn: `sleep:<ms>:…` takes that long, `big:<n>`
 // answers n bytes. Anything else is echoed back.
@@ -123,7 +128,7 @@ async function answer(prompt: string): Promise<void> {
 
 async function main(): Promise<void> {
   if (process.env.FAKE_AGY_MODE !== "no_init") {
-    await Bun.sleep(20);
+    await Bun.sleep(Number(process.env.FAKE_AGY_INIT_DELAY_MS ?? "20"));
     out({ event: "init", conversation_id: id, cwd: process.cwd() });
   }
   let rest = "";

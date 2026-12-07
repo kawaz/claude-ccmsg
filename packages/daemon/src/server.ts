@@ -242,13 +242,8 @@ import {
 } from "./agent-send.ts";
 import { EMPTY_WAKE_TEXT } from "@ccmsg/protocol/sidecar";
 import { agyRefusalText, type AgyRunResponse } from "@ccmsg/protocol/agy";
-import {
-  type AgyAnswer,
-  type AgyDelivery,
-  AgyConversations,
-  type AgyTo,
-  placeholderProcessView,
-} from "./agy.ts";
+import { type AgyAnswer, type AgyDelivery, AgyConversations, type AgyTo } from "./agy.ts";
+import { hostProcessView } from "./agy-host-processes.ts";
 import { AGY_OFFERED_SERIES, AgyModels, agyEffortsOf } from "./agy-models.ts";
 import { abortTurn, productionTurnAbortDeps } from "./turn-abort.ts";
 import { inputReadiness, productionInputDeps, userPrompt } from "./user-prompt.ts";
@@ -734,7 +729,7 @@ export function createDaemon(host: DaemonHost): Daemon {
       log: { info: (msg) => log.info(msg), error: (msg) => log.error(msg) },
       deliver: (to, mark, text) => deliverAgyResponse(daemon, to, mark, text),
       wrote: (agyid) => daemon.agyTranscripts.wrote(agyid),
-      processes: placeholderProcessView(),
+      processes: hostProcessView(),
       models: agyModels,
     }),
     agyTranscripts: new AgyTranscriptFollows<Conn>({

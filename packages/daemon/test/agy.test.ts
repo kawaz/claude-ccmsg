@@ -13,8 +13,8 @@ import {
   type AgyDeps,
   type AgyProcessView,
   type AgyTo,
-  placeholderProcessView,
 } from "../src/agy.ts";
+import { hostProcessView } from "../src/agy-host-processes.ts";
 import { AGY_OFFERED_SERIES, AgyModels } from "../src/agy-models.ts";
 import { userTempDir } from "../src/user-temp-dir.ts";
 
@@ -105,7 +105,9 @@ let deliveries: Deliveries;
 const made: AgyConversations[] = [];
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "ccmsg-agy-test-"));
+  // Its real path: the paths agy is given are each also given as their real
+  // path when it differs (§3), which the tests of that make a symlink for.
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ccmsg-agy-test-")));
   workDir = path.join(root, "work");
   fs.mkdirSync(workDir);
   sessionTmpdir = path.join(root, "session-tmp");
@@ -115,6 +117,10 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  for (const proc of outside.splice(0)) {
+    proc.kill("SIGKILL");
+    await proc.exited;
+  }
   const left = made.splice(0);
   // As a daemon ends: the output reads stop, so a next daemon's reading on
   // (§10) writes nothing once the test is over.
@@ -148,6 +154,74 @@ const FAKE_CONFIG = {
   clean_env: ["CLAUDE*", "ANTHROPIC_*", "AI_AGENT"],
   keep_env: ["CLAUDE_CONFIG_DIR"],
 } as const;
+
+/** agy under a shell that does not exec it (A21): `agy.command` may be
+ * one, and the daemon reaches agy's body through the process group (Q23). */
+const WRAPPED_CONFIG: AgyDeps["config"] = {
+  ...FAKE_CONFIG,
+  command: ["/bin/sh", "-c", '"$0" "$@"; exit $?', process.execPath, FAKE_AGY],
+};
+
+/** Processes a test started outside the daemon, stopped after it. */
+const outside: ReturnType<typeof Bun.spawn>[] = [];
+
+/** An agy that holds conversation `agyid` open, started outside ccmsg (as a
+ * person's terminal would, §6). */
+function startOutside(agyid: string) {
+  const proc = Bun.spawn(
+    [process.execPath, FAKE_AGY, "--input-format", "stream-json", "--conversation", agyid],
+    {
+      env: { PATH: process.env.PATH, HOME: process.env.HOME },
+      stdin: "pipe",
+      stdout: "ignore",
+      stderr: "ignore",
+    },
+  );
+  outside.push(proc);
+  return proc;
+}
+
+/** Resolves once `ready` says so, looked at every 10 ms: what is looked at
+ * (a file another process appends to) tells no one when it changes. */
+async function waitFor(ready: () => boolean): Promise<void> {
+  while (!ready()) await Bun.sleep(10);
+}
+
+/** A daemon's log, and the lines awaited in it. */
+class Log {
+  readonly lines: string[] = [];
+  private waiters: { match: string; resolve: () => void }[] = [];
+  info = (msg: string): void => {
+    this.lines.push(msg);
+    const ready = this.waiters.filter((w) => msg.includes(w.match));
+    this.waiters = this.waiters.filter((w) => !msg.includes(w.match));
+    for (const w of ready) w.resolve();
+  };
+  error = (msg: string): void => {
+    this.lines.push(msg);
+  };
+  /** Resolves once a line holding `match` is logged. */
+  until(match: string): Promise<void> {
+    if (this.lines.some((l) => l.includes(match))) return Promise.resolve();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.waiters.push({ match, resolve });
+    return promise;
+  }
+}
+
+/** A conversation whose process ended under a first daemon, read by a
+ * second one made of `over`. */
+async function endedConversation(over: Partial<AgyDeps> & { env?: Record<string, string> } = {}) {
+  const first = conversations();
+  const taken = await newRun(first, "a");
+  await deliveries.until(1);
+  await first.shutdown();
+  await waitGone(starts()[0]?.pid ?? 0);
+  await first.endsRecorded();
+  const second = conversations(over);
+  await second.load();
+  return { taken, second };
+}
 
 /** Where the list of agy's models is kept (§3). */
 function modelsFile(): string {
@@ -188,7 +262,7 @@ function conversations(
     log: { info: () => {}, error: () => {} },
     deliver: deliveries.deliver,
     wrote: () => {},
-    processes: placeholderProcessView(),
+    processes: hostProcessView(),
     models: models({ config, ...(env !== undefined ? { env } : {}) }),
     ...rest,
   });
@@ -265,8 +339,8 @@ describe("run (§6)", () => {
     const c = conversations();
     const other = path.join(root, "other");
     fs.mkdirSync(other);
-    await newRun(c, "a");
-    await newRun(c, "b", {
+    const a = await newRun(c, "a");
+    const b = await newRun(c, "b", {
       effort: "low",
       dirs: [
         { path: workDir, write: true },
@@ -282,6 +356,8 @@ describe("run (§6)", () => {
       "--dangerously-skip-permissions",
       "--model",
       "gemini-3.8-flash-medium",
+      "--add-dir",
+      a.tmpdir ?? "",
     ]);
     expect(second?.args).toEqual([
       "--input-format",
@@ -293,6 +369,8 @@ describe("run (§6)", () => {
       "gemini-3.8-flash-low",
       "--add-dir",
       other,
+      "--add-dir",
+      b.tmpdir ?? "",
     ]);
   });
 
@@ -752,7 +830,10 @@ describe("status (§8)", () => {
       model: "flash",
       effort: "low",
       cwd: workDir,
-      dirs: [{ path: workDir, write: true }],
+      dirs: [
+        { path: workDir, write: true },
+        { path: taken.tmpdir, write: true },
+      ],
       usage_total: { input_tokens: 100, cache_read_tokens: 7 },
     });
   });
@@ -773,7 +854,7 @@ describe("abort (§9)", () => {
   test("no turn: nothing is sent", async () => {
     let sent = 0;
     const view: AgyProcessView = {
-      ...placeholderProcessView(),
+      ...hostProcessView(),
       interrupt: async () => {
         sent += 1;
         return { sent: true };
@@ -787,19 +868,19 @@ describe("abort (§9)", () => {
     expect(sent).toBe(0);
   });
 
-  test("a turn under way: interrupted for the running request, not processed for the one behind it", async () => {
-    const view: AgyProcessView = {
-      ...placeholderProcessView(),
-      interrupt: async (record) => {
-        process.kill(-record.pid, "SIGINT");
-        return { sent: true };
-      },
-    };
-    const c = conversations({ processes: view });
+  // Q23: the daemon's own process gets SIGINT through its process group,
+  // which reaches agy's body under a shell that does not exec it (A21).
+  test("a turn under way, agy under a shell that does not exec it: its process group gets SIGINT, interrupted for the running request, not processed for the one behind it", async () => {
+    const c = conversations({ config: WRAPPED_CONFIG });
     const taken = await newRun(c, "sleep:5000:a");
+    // The process the daemon holds is the shell, not agy's body.
+    expect(c.livePids()).not.toContain(starts()[0]?.pid);
     await c.run(asker("s"), { agyid: taken.agyid, prompt: "b" });
     const aborted = await c.abort(taken.agyid);
-    expect(aborted.ok ? aborted.value.outcome : aborted.code).toBe("aborted");
+    expect(aborted.ok ? [aborted.value.outcome, aborted.value.detail] : aborted.code).toEqual([
+      "aborted",
+      expect.stringContaining("続きは run で頼む"),
+    ]);
     await deliveries.until(2);
     expect(body(deliveries.got[0])).toMatchObject({
       seq: 1,
@@ -807,15 +888,43 @@ describe("abort (§9)", () => {
       finished_reason: "interrupted",
     });
     expect(body(deliveries.got[1]).error).toContain("abort で処理されなかった");
+    // The conversation goes on in a new process.
+    const more = await c.run(asker("s"), { agyid: taken.agyid, prompt: "c" });
+    expect(more.ok ? more.value.seq : more.code).toBe(3);
+    await deliveries.until(3);
+    expect(body(deliveries.got[2])).toMatchObject({ seq: 3, response: "echo:c" });
+    expect(starts()).toHaveLength(2);
   });
 
-  test("a view that sends no signal answers unconfirmed and leaves the turn running", async () => {
-    const c = conversations();
+  test("a signal the view did not send: unconfirmed, saying why and what to do, and the turn goes on", async () => {
+    const view: AgyProcessView = {
+      ...hostProcessView(),
+      interrupt: async () => ({ sent: false, why: "pid 1 はもう居ない" }),
+    };
+    const c = conversations({ processes: view });
     const taken = await newRun(c, "sleep:300:a");
     const aborted = await c.abort(taken.agyid);
-    expect(aborted.ok ? aborted.value.outcome : aborted.code).toBe("unconfirmed");
+    expect(aborted.ok ? [aborted.value.outcome, aborted.value.detail] : aborted.code).toEqual([
+      "unconfirmed",
+      expect.stringContaining("中断の信号を送っていない: pid 1 はもう居ない"),
+    ]);
+    expect(aborted.ok ? aborted.value.detail : "").toContain("status");
     await deliveries.until(1);
     expect(body(deliveries.got[0]).status).toBe("SUCCESS");
+  });
+
+  test("a turn that does not end within the wait: unconfirmed", async () => {
+    const view: AgyProcessView = {
+      ...hostProcessView(),
+      interrupt: async () => ({ sent: true }),
+    };
+    const c = conversations({ processes: view, abortWaitMs: 50 });
+    const taken = await newRun(c, "sleep:400:a");
+    const aborted = await c.abort(taken.agyid);
+    expect(aborted.ok ? [aborted.value.outcome, aborted.value.detail] : aborted.code).toEqual([
+      "unconfirmed",
+      expect.stringContaining("止まったと確かめられなかった"),
+    ]);
   });
 });
 
@@ -826,7 +935,7 @@ describe("the daemon's end and the next daemon (§10)", () => {
     await first.shutdown();
     expect(deliveries.got).toHaveLength(0);
     const second = conversations({
-      processes: { ...placeholderProcessView(), survivor: async () => "alive" },
+      processes: { ...hostProcessView(), survivor: async () => "alive" },
     });
     await second.load();
     await deliveries.until(1);
@@ -858,7 +967,7 @@ describe("the daemon's end and the next daemon (§10)", () => {
     let alive = true;
     const second = conversations({
       processes: {
-        ...placeholderProcessView(),
+        ...hostProcessView(),
         survivor: async () => (alive ? "alive" : "gone"),
       },
     });
@@ -910,6 +1019,291 @@ describe("the daemon's end and the next daemon (§10)", () => {
     await second.load();
     await deliveries.until(2);
     expect(body(deliveries.got[1]).error).toContain("agy に書けたか確かめられなかった");
+  });
+});
+
+// The processes an earlier daemon started, as the host's process list shows
+// them (§10, §9): told from another process by their start time and command
+// line, looked at every survivorCheckMs for their ends.
+describe("an earlier daemon's process, on the host's process list (§9, §10)", () => {
+  test("is read on while it runs, and its end is seen by the periodic look without a run or status", async () => {
+    const first = conversations();
+    const taken = await newRun(first, "sleep:300:a");
+    await first.shutdown();
+    const log = new Log();
+    const second = conversations({ survivorCheckMs: 20, log });
+    await second.load();
+    await deliveries.until(1);
+    expect(body(deliveries.got[0])).toMatchObject({ seq: 1, response: "echo:sleep:300:a" });
+    await log.until(`${taken.agyid} pid`);
+    expect(log.lines.join("\n")).toContain("started by an earlier daemon, ended");
+    await second.endsRecorded();
+    const record = fs.readFileSync(
+      path.join(root, "state", "agy", taken.agyid, "conversation.json"),
+      "utf8",
+    );
+    expect(
+      v.parse(
+        v.pipe(v.string(), v.parseJson(), v.looseObject({ process: v.optional(v.unknown()) })),
+        record,
+      ).process,
+    ).toBeUndefined();
+  });
+
+  test("a recorded pid that is now another process (start time and command line differ) is gone: its open request ends, and nothing is signalled", async () => {
+    const { taken } = await endedConversation();
+    const dir = path.join(root, "state", "agy", taken.agyid);
+    const record = v.parse(
+      RecordSchema,
+      fs.readFileSync(path.join(dir, "conversation.json"), "utf8"),
+    );
+    const run = Object.keys(record.ended_runs ?? {})[0] ?? "";
+    fs.writeFileSync(
+      path.join(dir, "request-2.json"),
+      JSON.stringify({
+        seq: 2,
+        received_at: new Date().toISOString(),
+        to: { sid: "sid-1" },
+        verbose: false,
+        prompt_bytes: 1,
+        written: "yes",
+        written_at: new Date().toISOString(),
+      }),
+    );
+    // This test's own pid: a process that runs, but not the one recorded.
+    fs.writeFileSync(
+      path.join(dir, "conversation.json"),
+      JSON.stringify({
+        ...record,
+        process: {
+          pid: process.pid,
+          started_at: "2000-01-01T00:00:00.000Z",
+          command: "antigravity --conversation x",
+          argv: [],
+          run,
+          offset: fs.statSync(path.join(dir, run, "stdout.jsonl")).size,
+        },
+      }),
+    );
+    const third = conversations();
+    await third.load();
+    await deliveries.until(2);
+    expect(body(deliveries.got[1]).seq).toBe(2);
+    expect(body(deliveries.got[1]).error).toContain("応答せずに終わった");
+  });
+
+  test("abort: the recorded process's group gets SIGINT, interrupted for the running request, not processed for the one behind it", async () => {
+    // The first daemon, which in this test's process outlives its shutdown,
+    // delivers nowhere: what is delivered is the second's.
+    const first = conversations({ deliver: async () => ({ delivered: true }) });
+    const taken = await newRun(first, "sleep:5000:a");
+    await first.run(asker("sid-1"), { agyid: taken.agyid, prompt: "b" });
+    await first.shutdown();
+    const second = conversations({ survivorCheckMs: 20 });
+    await second.load();
+    const aborted = await second.abort(taken.agyid);
+    expect(aborted.ok ? aborted.value.outcome : aborted.code).toBe("aborted");
+    await deliveries.until(2);
+    expect(body(deliveries.got[0])).toMatchObject({
+      seq: 1,
+      status: "ERROR",
+      finished_reason: "interrupted",
+    });
+    expect(body(deliveries.got[1]).seq).toBe(2);
+    expect(body(deliveries.got[1]).error).toContain("abort で処理されなかった");
+  });
+
+  test("abort of a process recorded without its start time and command line: no signal, unconfirmed, and the turn goes on", async () => {
+    const first = conversations({
+      processes: { ...hostProcessView(), identity: async () => undefined },
+      deliver: async () => ({ delivered: true }),
+    });
+    const taken = await newRun(first, "sleep:600:a");
+    await first.shutdown();
+    const second = conversations({ survivorCheckMs: 20 });
+    await second.load();
+    const aborted = await second.abort(taken.agyid);
+    expect(aborted.ok ? [aborted.value.outcome, aborted.value.detail] : aborted.code).toEqual([
+      "unconfirmed",
+      expect.stringContaining("起動時刻と引数を記録していない"),
+    ]);
+    await deliveries.until(1);
+    expect(body(deliveries.got[0])).toMatchObject({ seq: 1, status: "SUCCESS" });
+  });
+});
+
+// Another process holding the conversation, started outside ccmsg (§6, K10,
+// K13): found by `--conversation <agyid>` in its arguments.
+describe("another process of the conversation (§6, K13)", () => {
+  test("one found before a start: nothing is started, and the run is refused naming it", async () => {
+    const { taken, second } = await endedConversation();
+    const other = startOutside(taken.agyid);
+    const run = await second.run(asker("s"), { agyid: taken.agyid, prompt: "b" });
+    expect(run.ok ? "ok" : [run.code, run.msg]).toEqual([
+      "agy_conversation_busy",
+      `ccmsg の外のプロセス (pid ${String(other.pid)})`,
+    ]);
+    expect(starts()).toHaveLength(1);
+    expect(other.exitCode).toBeNull();
+  });
+
+  test("one started later than the daemon's own, found after its init: the later one gets SIGINT, and the request is written to the daemon's own", async () => {
+    const { taken, second } = await endedConversation({
+      env: { FAKE_AGY_INIT_DELAY_MS: "2500" },
+    });
+    const run = second.run(asker("s"), { agyid: taken.agyid, prompt: "b" });
+    await waitFor(() => starts().length === 2);
+    // Start times are read to the second (Q22): the other starts in a later
+    // second than the daemon's own.
+    await Bun.sleep(1100);
+    const other = startOutside(taken.agyid);
+    const got = await run;
+    expect(got.ok ? got.value.seq : got.code).toBe(2);
+    expect(await other.exited).toBe(1);
+    await deliveries.until(2);
+    expect(body(deliveries.got[1])).toMatchObject({ seq: 2, response: "echo:b" });
+  });
+
+  test("one started before the daemon's own and found only after its init: the daemon's own is stopped and the run refused, the other left running", async () => {
+    let looked = 0;
+    const host = hostProcessView();
+    // The other is opened after the look before the start (「前提」): the
+    // first look finds nothing.
+    const view: AgyProcessView = {
+      ...host,
+      othersOf: async (agyid, own) => {
+        looked += 1;
+        return looked === 1 ? { ok: true, others: [] } : await host.othersOf(agyid, own);
+      },
+    };
+    const { taken, second } = await endedConversation({ processes: view });
+    const other = startOutside(taken.agyid);
+    await Bun.sleep(1100);
+    const run = await second.run(asker("s"), { agyid: taken.agyid, prompt: "b" });
+    expect(run.ok ? "ok" : [run.code, run.msg]).toEqual([
+      "agy_duplicate_stopped",
+      `相手は pid ${String(other.pid)}`,
+    ]);
+    await waitGone(starts()[1]?.pid ?? 0);
+    expect(other.exitCode).toBeNull();
+    expect(second.livePids()).toEqual([]);
+  });
+
+  test("another found after the init while the daemon's own start time cannot be read: no order, so the daemon's own, written nothing, is ended by its standard input and the run refused", async () => {
+    let looked = 0;
+    const host = hostProcessView();
+    let signalled = 0;
+    const view: AgyProcessView = {
+      ...host,
+      identity: async () => undefined,
+      othersOf: async (agyid, own) => {
+        looked += 1;
+        return looked === 1 ? { ok: true, others: [] } : await host.othersOf(agyid, own);
+      },
+      interrupt: async () => {
+        signalled += 1;
+        return { sent: true };
+      },
+    };
+    const { taken, second } = await endedConversation({ processes: view });
+    const other = startOutside(taken.agyid);
+    const run = await second.run(asker("s"), { agyid: taken.agyid, prompt: "b" });
+    expect(run.ok ? "ok" : run.code).toBe("agy_duplicate_stopped");
+    await waitGone(starts()[1]?.pid ?? 0);
+    expect(signalled).toBe(0);
+    expect(other.exitCode).toBeNull();
+  });
+
+  test("a process list that cannot be read finds no other process: the run goes on, and the daemon's log says so", async () => {
+    const log = new Log();
+    const view: AgyProcessView = {
+      ...hostProcessView(),
+      othersOf: async () => ({ ok: false, why: "ps を起こせなかった" }),
+    };
+    const { taken, second } = await endedConversation({ processes: view, log });
+    const run = await second.run(asker("s"), { agyid: taken.agyid, prompt: "b" });
+    expect(run.ok ? run.value.seq : run.code).toBe(2);
+    expect(log.lines.join("\n")).toContain("other processes not looked for: ps を起こせなかった");
+  });
+
+  test("a resume under a shell that does not exec agy: agy's body, in the daemon's own process group, is not another process", async () => {
+    const first = conversations({ config: WRAPPED_CONFIG });
+    const taken = await newRun(first, "a");
+    await deliveries.until(1);
+    await first.shutdown();
+    await waitGone(starts()[0]?.pid ?? 0);
+    await first.endsRecorded();
+    const second = conversations({ config: WRAPPED_CONFIG });
+    await second.load();
+    const run = await second.run(asker("s"), { agyid: taken.agyid, prompt: "b" });
+    expect(run.ok ? run.value.seq : run.code).toBe(2);
+    await deliveries.until(2);
+    expect(body(deliveries.got[1])).toMatchObject({ seq: 2, response: "echo:b" });
+  });
+});
+
+// The directories agy is given (§2, §3): the conversation's TMPDIR among
+// them, writable, and each also by its real path.
+describe("the directories agy is given (§2, §3)", () => {
+  test("a directory written through a symlink is given both ways, with the same write; each path once", async () => {
+    const real = path.join(root, "real");
+    fs.mkdirSync(real);
+    const link = path.join(root, "link");
+    fs.symlinkSync(real, link);
+    const c = conversations();
+    const taken = await newRun(c, "a", {
+      dirs: [
+        { path: link, write: true },
+        { path: real, write: true },
+      ],
+    });
+    const args = starts()[0]?.args ?? [];
+    const added = args.flatMap((a, i) => (a === "--add-dir" ? [args[i + 1]] : []));
+    expect(added).toEqual([link, real, taken.tmpdir]);
+  });
+
+  test("the conversation's TMPDIR under a session TMPDIR reached through a symlink: given as written and by its real path, and recorded among the dirs", async () => {
+    const realSession = path.join(root, "real-session");
+    fs.mkdirSync(realSession);
+    const linkedSession = path.join(root, "linked-session");
+    fs.symlinkSync(realSession, linkedSession);
+    const c = conversations();
+    const run = await c.run(
+      { sid: "sid-1", cwd: workDir, tmpdir: linkedSession },
+      { prompt: "a", model: "flash", dirs: [] },
+    );
+    if (!run.ok) throw new Error(`run refused: ${run.code} ${run.msg}`);
+    const tmpdir = run.value.tmpdir ?? "";
+    expect(path.dirname(tmpdir)).toBe(linkedSession);
+    const args = starts()[0]?.args ?? [];
+    const added = args.flatMap((a, i) => (a === "--add-dir" ? [args[i + 1]] : []));
+    expect(added).toEqual([tmpdir, path.join(realSession, path.basename(tmpdir))]);
+    const status = await c.status("sid-1", { agyid: run.value.agyid, verbose: true });
+    expect(status.ok && "dirs" in status.value ? status.value.dirs : null).toEqual([
+      { path: tmpdir, write: true },
+    ]);
+  });
+
+  test("a record kept without its TMPDIR among the dirs gets it at its next process", async () => {
+    const { taken, second } = await endedConversation();
+    const file = path.join(root, "state", "agy", taken.agyid, "conversation.json");
+    const record = v.parse(
+      v.pipe(v.string(), v.parseJson(), v.looseObject({ dirs: v.array(v.unknown()) })),
+      fs.readFileSync(file, "utf8"),
+    );
+    fs.writeFileSync(file, JSON.stringify({ ...record, dirs: [{ path: workDir, write: true }] }));
+    const reread = conversations();
+    await second.shutdown();
+    await reread.load();
+    const run = await reread.run(asker("s"), { agyid: taken.agyid, prompt: "b" });
+    expect(run.ok ? run.value.seq : run.code).toBe(2);
+    const args = starts()[1]?.args ?? [];
+    expect(args.flatMap((a, i) => (a === "--add-dir" ? [args[i + 1]] : []))).toEqual([
+      taken.tmpdir,
+    ]);
+    expect(fs.readFileSync(file, "utf8")).toContain(
+      JSON.stringify({ path: taken.tmpdir, write: true }),
+    );
   });
 });
 
