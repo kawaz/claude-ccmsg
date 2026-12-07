@@ -32,15 +32,15 @@ describe("defaultTimelineAutoOpen", () => {
     });
   });
 
-  // agent TL は呼び出し元・peer との通信を主情報として自動展開し、その通信を包む
-  // 外側 fold も開く。thinking は既定閉で、親 TL と関心対象を反転する。ファイルの
-  // 書き換え (E) は親 TL と同じく開く。
-  test("agent Timeline defaults to URAE with inner A/E and outer items open", () => {
+  // エージェントの TL は fold の中の T・C・A・E のどれも既定で開かない (DR-0073
+  // §5・§9: 1 つの fold に項目が多数たまり、開いた項目の描画で重くなる)。外側の
+  // fold の群 (items) の既定は開いたまま。
+  test("agent Timeline defaults to UR with no inner category open and outer items open", () => {
     expect(defaultTimelineAutoOpen(true)).toEqual({
       thinking: false,
       ccmsg: false,
-      agent: true,
-      edit: true,
+      agent: false,
+      edit: false,
       items: true,
     });
   });
@@ -110,6 +110,13 @@ describe("parseTimelineAutoOpenSettings", () => {
   test("valid stored JSON is restored as-is", () => {
     const stored = { thinking: false, ccmsg: true, agent: true, edit: false, items: false };
     expect(parseTimelineAutoOpenSettings(JSON.stringify(stored), false)).toEqual(stored);
+  });
+
+  // エージェントの TL で人が選んで覚えた値は、既定 (A・E を閉じる) に変えずに
+  // そのまま使う (DR-0073 §9)。
+  test("an agent Timeline's stored choice outlives its default", () => {
+    const stored = { thinking: false, ccmsg: false, agent: true, edit: true, items: true };
+    expect(parseTimelineAutoOpenSettings(JSON.stringify(stored), true)).toEqual(stored);
   });
 
   // edit を持たない保存値は他のトグルをそのまま保ち、edit だけその Timeline の

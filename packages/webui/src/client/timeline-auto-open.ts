@@ -26,13 +26,16 @@ export type TimelineAutoOpenSettings = Output<ReturnType<typeof timelineAutoOpen
 
 /** TL (親) は自セッション主体の会話 + 他セッション ccmsg も主要文脈なので
  * C=true。thinking も自セッションの思考過程として T=true。agent 通信は自身の
- * subagent 呼出の詳細なので既定は畳む。agent TL (drilldown) では逆に peer/
- * agent 通信軸を主にするため T/C を閉じ、A/items を開く (agent 通信の詳細を
- * 一目で追える方が用途に合う)。ファイルの書き換え (Edit / Write) はどちらの
- * TL でも何を変えたかを読みたいので E=true。 */
+ * subagent 呼出の詳細なので既定は畳む。ファイルの書き換え (Edit / Write) は
+ * 何を変えたかを読みたいので E=true。
+ *
+ * エージェントの TL (subagent / teammate / workflow の agent、agy の会話) は
+ * T・C・A・E のどれも既定で開かない (DR-0073 §5・§9): 1 つの fold に項目が
+ * 多数たまりやすく、開いた項目の描画で重くなるため。外側の fold の群 (items)
+ * の既定は開いたまま。 */
 export function defaultTimelineAutoOpen(agentTimeline: boolean): TimelineAutoOpenSettings {
   return agentTimeline
-    ? { thinking: false, ccmsg: false, agent: true, edit: true, items: true }
+    ? { thinking: false, ccmsg: false, agent: false, edit: false, items: true }
     : { thinking: true, ccmsg: true, agent: false, edit: true, items: false };
 }
 

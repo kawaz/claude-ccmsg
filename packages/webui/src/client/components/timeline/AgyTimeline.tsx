@@ -31,9 +31,9 @@ import { ItemRawToggle } from "./raw.tsx";
 import { useTranslationAvailability } from "./translation.ts";
 import { defaultTimelineAutoOpen } from "../../timeline-auto-open.ts";
 
-/** The folds open as an agent's Timeline opens them (its agent messages, among
- * them the request from the session that called agy, open; its thinking
- * closed): an agy conversation is one the session handed work to. */
+/** The folds open as an agent's Timeline opens them (DR-0073 §5): an agy
+ * conversation is one the session handed work to. There is no box to change
+ * them here (§9). */
 const AGY_AUTO_OPEN = { settings: defaultTimelineAutoOpen(true), revision: 0 };
 
 /** Each Timeline line's raw step, for its jsonl toggle: the line's key to its
