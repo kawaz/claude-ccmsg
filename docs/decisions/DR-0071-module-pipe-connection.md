@@ -1,6 +1,6 @@
 # DR-0071: hooks module と daemon のやりとりを、module が開いたまま持つ子 (中継プロセス) を通した、daemon との繋ぎっぱなしの接続 1 本にまとめる
 
-- Status: Accepted (2026-12-07、kawaz 裁定) — 🚧 進行中 (段 1〜3 済み)
+- Status: Accepted (2026-12-07、kawaz 裁定) — 🚧 進行中 (段 1〜4 済み)
 - Date: 2026-12-07
 
 ## Context
@@ -87,9 +87,10 @@ kawaz 2026-12-05〜07 の裁定:
 
 - 新しい経路は今の経路を置き換えずに足す。この DR より前の版で起動したセッションの module は、`http.sock` とサイドカーの socket を使い続ける。daemon は古い口を開けたままにして、両方の版の module を同居させる
 - daemon は版ごとの分岐を持たない。扱いは、どの口にどの名乗りで来たかで決まり、module の版の値では決めない
+  - daemon からの依頼の届け先 (段 4): 中継プロセスの名乗り (`module_hello`) が `takes_requests` を持つ run には、その接続に書く。持たない名乗り (段 1〜3 の module。サイドカーでも名乗る) の run と、サイドカーだけが名乗る run には、サイドカーの socket に書く。段 1〜3 の module は中継プロセスを daemon の再起動の後にサイドカーより先に名乗り直すことがあり、名乗った口の数や順で分けると、その間の依頼が読まれない口に書かれるため、名乗りが言う
 - [DR-0002](./DR-0002-daemon-supervision.md) §4 は「後方互換は原則実装しない。必要に見えた時は kawaz に相談する」と定める。古い口を残すのは kawaz の裁定で、互換のための分岐を足すのではなく、既にある受け口を消す時期を次の基準まで遅らせる
 - 古い口は daemon が持つ 2 つ: `http.sock` の `POST /op` と、サイドカーの受け口 (`sidecar_hello` の名乗りと、`sidecars/` の socket への connect)
-- CLI の `ccmsg sidecar` と `ccmsg sidecar permit` は daemon の口ではない。古い版の module は自分の版の CLI を呼ぶ (DR-0046 §8) ので、新しい版の module が使わなくなった段 (4 と 5) で新しい版の CLI から削れる
+- CLI の `ccmsg sidecar` と `ccmsg sidecar permit` は daemon の口ではない。古い版の module は自分の版の CLI を呼ぶ (DR-0046 §8) ので、新しい版の module が使わなくなった段 (4 と 5) で新しい版の CLI から削れる。常駐の `ccmsg sidecar` は段 4 で削った
 - 古い口を消す基準:
   - 段 5 まで終わり、新しい版の module が古い口を使っていない
   - 古い口を使う版の module のセッションが生きていないことを、daemon が確かめられる。daemon は hello で各セッションの `ccmsg_version` を知る。確かめ方と見せ方は Q10
@@ -150,6 +151,7 @@ A を推す理由: socket を分ける DR-0046 §1 の理由が当たらず、�
 
 - module → daemon: wire の request (`{ op, ..., request_id }`)。`request_id` は module が接続の中で一意に振り、wire の返事を `request_id` で、待っている呼び出しに返す
 - daemon → module の依頼: サイドカーの依頼の行 (`{ v, op, id, args }`、DR-0035 §3) の中身を変えず、wire の event の行 (`ev` を持つ行) に包んで同じ接続に書く。返事は op `sidecar_reply` のまま。依頼の `id` は daemon が振り、`request_id` とは別の欄なので混ざらない
+- 段 4 で決めた形: daemon → module の依頼は `{ "ev": "module_request", "sid": <宛てのセッション>, "request": <依頼の行の中身> }`。`sid` は daemon が依頼を書いた時にその接続で run が名乗っていた id で、module はこれで前の id 宛ての依頼を見分ける (`/clear` の直後に届いた `prompt.send` は `session_changed`)。module は返事を依頼が来た接続に書き、daemon は接続に書いた依頼の返事をその接続からだけ受ける (Q3、Q6)
 - 行の push (`transcript_push`): 前の返事を待ってから次を送り、待つ間の行を 1 回にまとめる今の直列 ([DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §2) を保つ。daemon は同じ接続の要求を並行に処理するので、返事を待たずに続けて書くと行の順が保たれない
 
 決めること:
@@ -220,7 +222,7 @@ A を推す理由: socket を分ける DR-0046 §1 の理由が当たらず、�
 
 - §6 の表に名前の無い依頼: tool `launch` (`launch_tool`)、tool `comment_reply`、案内の URL (`ping`)、event の見本の知らせ (`event_samples`)、`describe` が版を読む `ccmsg version` の起動。推し: `launch_tool`・`comment_reply`・`ping`・`event_samples` は段 3、`describe` の版は段 4 (module は plugin の `package.json` から版を読めるので、CLI を起こさずに答えられる。`hooks/daemon-op.ts` の hello と同じ読み)
 - `ccmsg sidecar begin` は移さない (推し)。state file を書いて daemon を起こす役で、接続は daemon が居ないと張れない (DR-0046 §7 と同じ理由)
-- 段 1〜3 の間、新しい版の module は中継プロセスとサイドカーの両方で同じ run を名乗る。daemon が run を 1 つと数え、依頼の届け先を段 4 で中継プロセスに切り替える扱い
+- 段 1〜3 の間、新しい版の module は中継プロセスとサイドカーの両方で同じ run を名乗る。daemon が run を 1 つと数え、依頼の届け先を段 4 で中継プロセスに切り替える扱い。段 4 から新しい版の module はサイドカーを起こさない
 
 ### Q10. 古い版の module のセッションが生きていないことの確かめ方
 
@@ -287,7 +289,7 @@ A を推す理由: socket を分ける DR-0046 §1 の理由が当たらず、�
 
 ## Consequences
 
-- 古い口を消した後に無くなるもの: `http.sock` と HTTP の自前の読み、要求ごとの hello と pid の照合、`sidecars/` の置き場とサイドカーの socket、daemon からサイドカーへの connect、run と process の対応付けの推定 (run の process は §4 で確かめた pid になる)。CLI の `ccmsg sidecar` と `ccmsg sidecar permit` は段 4 と 5 で削れる。`PeerSessions` が無くなるかは Q3 による
+- 古い口を消した後に無くなるもの: `http.sock` と HTTP の自前の読み、要求ごとの hello と pid の照合、`sidecars/` の置き場とサイドカーの socket、daemon からサイドカーへの connect、run と process の対応付けの推定 (run の process は §4 で確かめた pid になる)。CLI の `ccmsg sidecar` (常駐) は段 4 で削り、`ccmsg sidecar permit` は段 5 で削れる。`PeerSessions` が無くなるかは Q3 による
 - セッションごとの子の process は 1 つのまま (サイドカーが中継プロセスに替わる)。tool `permit` の呼び出しごとの CLI の process は段 5 で無くなる
 - 段 5 の後、tool `permit` は daemon を起こさない。daemon が居なければ、許可依頼を出していないと返す (`send` / `peers` と同じ、DR-0046 §6)。daemon が立つ契機は `ccmsg sidecar begin` と人の CLI になる
 - hello と頼み手の照合は、要求ごとから接続ごとになる (名乗り直しの時に照らし直すかは Q3)
