@@ -37,6 +37,33 @@ describe("agyTimelineLines", () => {
     expect(new Set(offsets).size).toBe(offsets.length);
   });
 
+  // DR-0073 §2: a line's position on the Timeline is its step's step_index,
+  // the same for every line of one step; a line that is not a step has none.
+  test("each line is at its step's step_index, a line that does not read at none", () => {
+    const raws = [
+      JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "見て" }),
+      JSON.stringify({
+        step_index: 1,
+        type: "PLANNER_RESPONSE",
+        thinking: "考える",
+        content: "見る",
+        tool_calls: [{ name: "manage_task", args: {} }],
+      }),
+      "{not json",
+      JSON.stringify({ step_index: 3, type: "SYSTEM_MESSAGE", content: "added" }),
+    ];
+    const read = agyTimelineLines(raws, AGYID);
+    expect(read.lines.map((line) => (line.kind === "broken" ? null : line.uuid))).toEqual([
+      "0",
+      "1",
+      "1",
+      "1",
+      null,
+      "3",
+    ]);
+    expect(lines.every((line) => line.kind === "broken" || line.uuid !== undefined)).toBe(true);
+  });
+
   // The request is the calling session's, not a person's prompt: it is drawn
   // as an agent's spawn prompt is, in the fold group before the answer
   // (kawaz 2026-11-30).

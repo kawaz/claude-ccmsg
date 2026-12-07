@@ -289,11 +289,19 @@ function callSegments(id: string, call: ToolCall, result: CallResult | null): Se
   }
 }
 
+/** The position on the Timeline of the lines step `step` is drawn as: its
+ * `step_index`, in decimal (DR-0073 §2). Each line of the step has it, as the
+ * rows of a Claude Code transcript have their uuid. */
+function stepPosition(step: Step): string {
+  return String(step.step_index);
+}
+
 /** A step drawn as a one-line fold with its text under it. */
 function stepMeta(step: Step, raw: string): ParsedLine {
   const status = step.status !== undefined && step.status !== "DONE" ? `: ${step.status}` : "";
   return {
     kind: "meta",
+    uuid: stepPosition(step),
     ts: step.created_at ?? null,
     type: step.type,
     summary: `${step.type}${status}`,
@@ -305,7 +313,8 @@ function stepMeta(step: Step, raw: string): ParsedLine {
  * The lines of agy's transcript `raws` of conversation `agyid` as the
  * Timeline draws them: what agy was asked as the asker's bubble, its
  * thinking, its words to the asker as the agent's bubble, each tool call with
- * its result as a card, and what agy's harness added as a fold. A result agy
+ * its result as a card, and what agy's harness added as a fold. Each line is
+ * at the position of its step (`uuid`, the step's `step_index`). A result agy
  * cut short is its whole output from `outputs` (by the step it is kept
  * under) once read, and agy's preview till then. A line that does not read as
  * a step is shown as unreadable.
@@ -362,6 +371,7 @@ export function agyTimelineLines(
         // it is drawn as an agent's spawn prompt is, a message from the parent.
         push(base, {
           kind: "turn",
+          uuid: stepPosition(step),
           ts,
           role: "user",
           segments: [{ kind: "text", role: "user", text: userRequest(step.content ?? "") }],
@@ -370,7 +380,13 @@ export function agyTimelineLines(
         return;
       case "PLANNER_RESPONSE": {
         const assistant = (key: number, segments: Segment[]) =>
-          push(base + key, { kind: "turn", ts, role: "assistant", segments });
+          push(base + key, {
+            kind: "turn",
+            uuid: stepPosition(step),
+            ts,
+            role: "assistant",
+            segments,
+          });
         if (step.thinking !== undefined && step.thinking.trim() !== "") {
           assistant(0, [{ kind: "thinking", text: step.thinking }]);
         }

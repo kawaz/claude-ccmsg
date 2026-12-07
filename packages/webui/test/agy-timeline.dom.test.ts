@@ -47,6 +47,7 @@ async function open(
         process: "none",
         pending: 0,
       },
+      visible: true,
     }),
   );
   await ws.answerAgySubscribe();

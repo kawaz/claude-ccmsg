@@ -139,6 +139,7 @@ import { useResolveMoves } from "./useResolveMoves.ts";
 import { useInViewSearch } from "./useInViewSearch.ts";
 import { usePositionLanding, usePositionPin } from "./usePositionPin.ts";
 import { useStickToBottom } from "./useStickToBottom.ts";
+import { ToBottomPill, ToolbarEdgeButtons } from "./ScrollButtons.tsx";
 import { useSelectionContainment } from "./useSelectionContainment.ts";
 import {
   ItemRawContext,
@@ -2128,14 +2129,10 @@ export function Timeline({
                                       }}
                                     />
                                   ) : null}
-                                  <div class="tl-toolbar-end">
-                                    <button type="button" onClick={scrollToTop} title="最上部へ">
-                                      ⤒
-                                    </button>
-                                    <button type="button" onClick={scrollToBottom} title="最下部へ">
-                                      ⤓
-                                    </button>
-                                  </div>
+                                  <ToolbarEdgeButtons
+                                    onTop={scrollToTop}
+                                    onBottom={scrollToBottom}
+                                  />
                                   {/* 💬 のフィルタのヘッダ (DR-0062 §13): sticky なツールバーの
                                    * 中の 1 行。フィルタの間だけ出し、外した間も同じ要素のまま
                                    * 隠す。 */}
@@ -2446,17 +2443,12 @@ export function Timeline({
                                 )}
                                 {/* 末尾の番兵と、そこから表示領域の下に浮かせる「↓先頭に移動↓」
                                  * (DR-0054 §11)。番兵が表示領域の下にある間だけ出す。 */}
-                                <div class="tl-tail" ref={tailRef} />
-                                <div class="tl-bottom-pill-slot">
-                                  <button
-                                    type="button"
-                                    class="tl-bottom-pill"
-                                    hidden={tailInView !== false || bottomControlsInView === true}
-                                    onClick={scrollToBottom}
-                                  >
-                                    ↓先頭に移動↓
-                                  </button>
-                                </div>
+                                <ToBottomPill
+                                  tailRef={tailRef}
+                                  tailInView={tailInView}
+                                  bottomControlsInView={bottomControlsInView}
+                                  onPress={scrollToBottom}
+                                />
                                 <div
                                   ref={sidePanel.panelRef}
                                   class={`tl-auto-open-float${sidePanel.open ? " tl-auto-open-float-open" : ""}`}
