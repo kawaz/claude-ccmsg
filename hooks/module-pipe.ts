@@ -94,8 +94,11 @@ export type PipeRequest = Extract<RequestInput, { op: keyof typeof PIPE_REPLY_WA
  *
  * Design rationale: the module bounds the wait itself, as the host bounds a
  * fetch: nothing ends a request on the pipe that is never answered, and the
- * facts and the rows wait behind the one out. A wait in a hook that a reply
- * line ends is not counted against the hook's budget (measured, Q12). */
+ * facts and the rows wait behind the one out. A tool's hook that waits here
+ * has its wait counted against its 10 s budget (the read loop that settles
+ * it runs on another hook's `$`; measured, DR-0071 Q12, still to be decided):
+ * there, a bound over 10 s is cut short by the budget and the tool's `.catch`
+ * answers. */
 export const PIPE_REPLY_WAIT_MS = {
   transcript_push: 10_000,
   sidecar_reply: 10_000,
