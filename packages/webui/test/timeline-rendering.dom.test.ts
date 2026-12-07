@@ -209,13 +209,14 @@ describe("Timeline renders each kind of row", () => {
     const root = await openWith(lines);
     const toggle = instanceOf(root.querySelector(".tl-item-raw-toggle"), HTMLElement, "toggle");
     await act(() => toggle.click());
-    expect(root.textContent).toContain('"type":"user"');
-    const pretty = [...root.querySelectorAll("button")].find((b) => b.textContent === "pretty");
-    await act(() => defined(pretty, "pretty tab").click());
+    // 保存された選択が無い時の既定は pretty。
     expect(root.textContent).toContain('"type": "user"');
-    // raw / pretty は全 Timeline 共通の設定なので、次のテストのために戻す。
     const raw = [...root.querySelectorAll("button")].find((b) => b.textContent === "raw");
     await act(() => defined(raw, "raw tab").click());
+    expect(root.textContent).toContain('"type":"user"');
+    // raw / pretty は全 Timeline 共通の設定なので、次のテストのために戻す。
+    const pretty = [...root.querySelectorAll("button")].find((b) => b.textContent === "pretty");
+    await act(() => defined(pretty, "pretty tab").click());
   });
 
   // jsonl のトグルと ☆ / ⭐ は、どの項目も項目の直下 (項目の右上の角に重ねる
@@ -360,7 +361,7 @@ describe("Timeline renders each kind of row", () => {
     await act(() => toggle.click());
     expect(item.classList.contains("tl-item-raw-on")).toBe(true);
     expect(item.contains(details)).toBe(true);
-    expect(item.querySelector(".tl-raw-view")?.textContent).toContain('"type":"mode"');
+    expect(item.querySelector(".tl-raw-view")?.textContent).toContain('"type": "mode"');
     await act(() => toggle.click());
     expect(item.querySelector(".tl-raw-view")).toBeNull();
     expect(item.contains(details)).toBe(true);

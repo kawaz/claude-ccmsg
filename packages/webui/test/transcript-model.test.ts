@@ -39,8 +39,6 @@ import {
   resolveToolResults,
   parseTranscriptLines,
   rawTranscriptRows,
-  truncateRawLine,
-  RAW_LINE_PREVIEW_LIMIT,
   resolveFileToolResults,
   segmentSearchText,
   pushNotificationOf,
@@ -347,51 +345,6 @@ describe("itemRawSourceOffsets", () => {
 
   test("空入力は空の対応表", () => {
     expect(itemRawSourceOffsets([], [])).toEqual(new Map());
-  });
-});
-
-// truncateRawLine: 貼り付け画像等で 1 行が数 MB の base64 になる
-// ケースがあり、全行を全長描画すると raw 切替の瞬間にレイアウトが固まる。
-describe("truncateRawLine", () => {
-  test("limit 以下はそのまま (truncated=false)", () => {
-    expect(truncateRawLine("abc", 5)).toEqual({
-      text: "abc",
-      truncated: false,
-    });
-  });
-
-  test("limit 超過は limit 文字に切って truncated=true", () => {
-    expect(truncateRawLine("abcdef", 3)).toEqual({
-      text: "abc",
-      truncated: true,
-    });
-  });
-
-  test("ちょうど limit 丁度は切らない (境界)", () => {
-    expect(truncateRawLine("abc", 3)).toEqual({
-      text: "abc",
-      truncated: false,
-    });
-  });
-
-  // サロゲートペアの途中で切ると片割れが U+FFFD になって化ける。切り口が
-  // high surrogate なら 1 つ手前まで下げる。"😀" は 2 code unit。
-  test("サロゲートペアの途中では切らない", () => {
-    const emoji = "😀"; // 2 code units
-    const result = truncateRawLine("a" + emoji + "b", 2);
-    // limit=2 は "a" + high surrogate の位置 — 1 下げて "a" だけにする。
-    expect(result.text).toBe("a");
-    expect(result.truncated).toBe(true);
-    // 壊れた文字 (置換文字) が出ていないこと。
-    expect(result.text).not.toContain("�");
-  });
-
-  test("既定の limit は RAW_LINE_PREVIEW_LIMIT", () => {
-    const long = "x".repeat(RAW_LINE_PREVIEW_LIMIT + 10);
-    expect(truncateRawLine(long)).toEqual({
-      text: "x".repeat(RAW_LINE_PREVIEW_LIMIT),
-      truncated: true,
-    });
   });
 });
 

@@ -78,10 +78,10 @@ describe("canPrettyRawLine", () => {
 });
 
 describe("raw view pretty persistence", () => {
-  test('resolves to raw for anything but an explicit "1"', () => {
-    expect(parseRawViewPretty(null)).toBe(false);
+  test('resolves to pretty for anything but an explicit "0"', () => {
+    expect(parseRawViewPretty(null)).toBe(true);
     expect(parseRawViewPretty("0")).toBe(false);
-    expect(parseRawViewPretty("garbage")).toBe(false);
+    expect(parseRawViewPretty("garbage")).toBe(true);
     expect(parseRawViewPretty("1")).toBe(true);
   });
 

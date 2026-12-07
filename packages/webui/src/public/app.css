@@ -5437,18 +5437,6 @@ button.session-tab {
   word-break: break-all;
 }
 
-.tl-raw-more {
-  margin-top: var(--space-3);
-  font: inherit;
-  font-size: var(--font-size-xs);
-  padding: var(--space-1) var(--space-8);
-  border-radius: 0.3rem;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--fg-muted);
-  cursor: pointer;
-}
-
 /* raw / pretty の切替タブ (r76m91)。見た目は thinking の original|ja タブに
  * 揃える (.tl-thinking-tab を再利用) — TL 内の小さなモード切替という役割が
  * 同じなので、raw 表示だけ別の意匠を持たせる理由がない。 */

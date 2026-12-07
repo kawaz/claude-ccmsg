@@ -1,7 +1,7 @@
 // 項目ごとの jsonl トグルと、元の JSONL 行の表示 (raw / pretty)。
 import { type ComponentChildren, type TargetedMouseEvent } from "preact";
 import { useCallback, useContext, useMemo, useRef, useState } from "preact/hooks";
-import { truncateRawLine, type RawTranscriptRow } from "../../transcript-model.ts";
+import { type RawTranscriptRow } from "../../transcript-model.ts";
 import {
   canPrettyRawLine,
   prettyRawLine,
@@ -285,11 +285,8 @@ function RawRowPosition({ row }: { row: RawTranscriptRow }) {
   );
 }
 
-/** One line of the raw view: the verbatim jsonl text. Long lines (pasted images,
- * big tool results) render truncated behind a per-row expander so switching
- * into the raw view never has to lay out megabytes at once. */
+/** One line of the raw view: the jsonl text, always in full. */
 function RawLineRow({ row }: { row: RawTranscriptRow }) {
-  const [expanded, setExpanded] = useState(false);
   const pretty = useRawViewPretty();
   // 整形は選択中のときだけ (巨大行の JSON.parse を raw 表示のたびに走らせ
   // ない)。失敗しても表示を止めず raw に落として理由だけ添える — 壊れた行を
@@ -297,8 +294,6 @@ function RawLineRow({ row }: { row: RawTranscriptRow }) {
   // 通常の分岐。
   const prettied = useMemo(() => (pretty ? prettyRawLine(row.text) : null), [pretty, row.text]);
   const text = prettied?.ok ? prettied.text : row.text;
-  const preview = useMemo(() => truncateRawLine(text), [text]);
-  const shown = expanded ? text : preview.text;
   return (
     <div class="tl-raw-row">
       <div class="tl-raw-line">
@@ -313,15 +308,10 @@ function RawLineRow({ row }: { row: RawTranscriptRow }) {
           // 装飾は FileViewer / markdown の fence と同じ Shiki パイプライン
           // (CodeBlock -> highlight.ts) をそのまま使う。json 文法は既に
           // バンドル済みで、トークナイズ失敗時の plain fallback も込み。
-          <CodeBlock code={shown} lang="json" />
+          <CodeBlock code={text} lang="json" />
         ) : (
-          <CopyablePreText class="tl-fold-body tl-raw-text" text={shown} />
+          <CopyablePreText class="tl-fold-body tl-raw-text" text={text} />
         )}
-        {preview.truncated ? (
-          <button type="button" class="tl-raw-more" onClick={() => setExpanded((v) => !v)}>
-            {expanded ? "省略表示に戻す" : `… 残り ${text.length - preview.text.length} 文字を表示`}
-          </button>
-        ) : null}
       </div>
     </div>
   );

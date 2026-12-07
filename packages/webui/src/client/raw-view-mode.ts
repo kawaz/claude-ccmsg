@@ -14,9 +14,8 @@ import { useStoreState, type ReadableStore } from "./useStore.ts";
 /** pretty 化を試みる上限文字数。これを超える行は raw のまま表示する。
  *
  * 根拠: (a) 上限を超える行はほぼ base64 の貼り付け画像 / 巨大 tool_result
- * で、JSON.parse + stringify が数 MB の中間文字列を作った末に表示側では
- * RAW_LINE_PREVIEW_LIMIT (2000 文字) まで切り詰められる = 捨てるための
- * 仕事になる。(b) highlight.ts の HIGHLIGHT_MAX_BYTES と同値にしてあり、
+ * で、JSON.parse + stringify と整形後の全文の描画が数 MB 規模の仕事に
+ * なる。(b) highlight.ts の HIGHLIGHT_MAX_BYTES と同値にしてあり、
  * これを超えた時点で Shiki 側も plain fallback するため、整形しても
  * 「コード装飾」という目的自体が達成できない。 */
 export const RAW_PRETTY_MAX_CHARS = 200 * 1024;
@@ -57,11 +56,11 @@ export function canPrettyRawLine(text: string, limit: number = RAW_PRETTY_MAX_CH
  * 性質ではないため (in-view-search の CLOSED_FOLD_SCOPE_KEY と同じ posture)。 */
 export const RAW_PRETTY_KEY = "ccmsg.rawView.pretty";
 
-/** 保存されていない時の既定は raw (= これまでの唯一の表示)。 */
-const RawViewPrettySchema = v.optional(v.boolean(), false);
+/** 保存されていない時の既定は pretty。 */
+const RawViewPrettySchema = v.optional(v.boolean(), true);
 const RawViewPrettyTextSchema = flagText(RawViewPrettySchema);
 
-/** 保存値 ("1" / "0") を読む。保存されていない・読めない値は既定 (raw) に
+/** 保存値 ("1" / "0") を読む。保存されていない・読めない値は既定 (pretty) に
  * なり、例外にしない (parseSearchClosedFolds と同じ)。 */
 export function parseRawViewPretty(raw: string | null): boolean {
   const read = raw === null ? null : parseWith(RawViewPrettyTextSchema, raw);

@@ -1056,29 +1056,6 @@ export function itemRawSourceOffsets(
   return sources;
 }
 
-/** Characters of a raw line rendered before it is cut off behind a per-row
- * "全体を表示". A pasted image or a large tool result is a single jsonl line
- * running to megabytes of base64; rendering every such line in full turns
- * switching to the raw view into a multi-second layout stall. */
-export const RAW_LINE_PREVIEW_LIMIT = 2000;
-
-/**
- * Cuts `text` down to `limit` characters for the raw view's collapsed state.
- * Splits on a code-unit boundary but never in the middle of a surrogate pair
- * (a lone half would render as U+FFFD), so the preview is always valid text.
- */
-export function truncateRawLine(
-  text: string,
-  limit: number = RAW_LINE_PREVIEW_LIMIT,
-): { text: string; truncated: boolean } {
-  if (text.length <= limit) return { text, truncated: false };
-  let end = limit;
-  const code = text.charCodeAt(end - 1);
-  // High surrogate at the cut point: its low half is on the other side.
-  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
-  return { text: text.slice(0, end), truncated: true };
-}
-
 /**
  * True for a real human utterance — a "user" turn classified (or, for
  * hand-built fixtures, assumed) as `userMessageKind === "user-prompt"` — as
