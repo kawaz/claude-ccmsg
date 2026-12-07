@@ -222,6 +222,7 @@ import {
 import { liveRuns, realpathOrUndefined, RUNS_SCAN_MS } from "./session-runs.ts";
 import { lateScanText } from "./time-budget.ts";
 import {
+  lateResult,
   listPeers,
   type NoticeDeps,
   type PeerDeps,
@@ -3453,7 +3454,10 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         send(conn, { ok: true, results: sent.value });
         return;
       }
-      send(conn, { ok: true, results: [{ sid: req.to.session_id, outcome: "unconfirmed" }] });
+      send(conn, {
+        ok: true,
+        results: [await lateResult(req.to.session_id, sendMessageDeps(daemon))],
+      });
       void sending.then(
         (results) =>
           daemon.log.info(

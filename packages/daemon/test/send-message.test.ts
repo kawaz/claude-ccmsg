@@ -11,6 +11,7 @@ import * as path from "node:path";
 import type { SessionInputReadiness } from "@ccmsg/protocol";
 import type { BareResult, InjectFrame, InjectResult } from "../src/peer-inject.ts";
 import {
+  lateResult,
   listPeers,
   type SendMessageDeps,
   sendToPeers,
@@ -83,6 +84,36 @@ function deps(
     log: () => {},
   };
 }
+
+// A delivery not ended within the tool's wait is answered unconfirmed for the
+// session the send named. Its row is spelled as the rows of a delivery that
+// ended are, so the tool's reader sees the same name and directory on the late
+// row as on the others; what no run gives is left out, as there.
+describe("lateResult", () => {
+  test("is spelled with the name and the directory (as a realpath) the live runs give", async () => {
+    const d = deps([run(A, 2, { name: "x", cwd: "/link" }), run(B, 3)]);
+    expect(await lateResult(A, d)).toEqual({
+      sid: A,
+      name: "x",
+      cwd: "/work",
+      outcome: "unconfirmed",
+    });
+  });
+
+  test("leaves out what no run gives", async () => {
+    const d = deps([run(A, 2, { name: "x" }), run(B, 3, { cwd: "/work" }), run(ME, 1)]);
+    expect(await lateResult(A, d)).toEqual({ sid: A, name: "x", outcome: "unconfirmed" });
+    expect(await lateResult(B, d)).toEqual({ sid: B, cwd: "/work", outcome: "unconfirmed" });
+    expect(await lateResult(ME, d)).toEqual({ sid: ME, outcome: "unconfirmed" });
+  });
+
+  test("is the sid alone when no live run serves the session", async () => {
+    expect(await lateResult(A, deps([run(B, 3, { name: "y" })]))).toEqual({
+      sid: A,
+      outcome: "unconfirmed",
+    });
+  });
+});
 
 describe("sendToPeers", () => {
   test("a session id reaches the session alone, spelled with its directory as a realpath", async () => {

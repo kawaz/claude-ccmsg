@@ -135,6 +135,14 @@ export async function listPeers(
     .sort((a, b) => a.sid.localeCompare(b.sid));
 }
 
+/** The `unconfirmed` row of session `sid`, a delivery to it not ended within
+ * the tool's wait: spelled, as the rows of a delivery that ended are, with
+ * the name and directory the live runs give (none a run gives is left out). */
+export async function lateResult(sid: string, deps: PeerDeps): Promise<SendMessageResult> {
+  const peer = (await peersOf(await deps.runs(), deps)).find((p) => p.sid === sid);
+  return { ...(peer !== undefined ? spelled(peer) : { sid }), outcome: "unconfirmed" };
+}
+
 /** Deliver `text` from session `from` to the session `to` names unless it is
  * the sender — or, given `agentId`, to that subagent or teammate of it, the
  * sender's own included — and say what came of it. */
