@@ -22,7 +22,7 @@ import {
   AgyFieldsSchema,
   type AgyModelsResponse,
   AgyModelsResponseTextSchema,
-  AgyRunResponseTextSchema,
+  AgyRunReplyTextSchema,
   AgyStatusResponseTextSchema,
   agyRefusalText,
   readAgyCall,
@@ -200,6 +200,8 @@ const WAIT_FOR_DAEMON =
   "少し待ってから呼び直す (daemon の起動・再起動の直後は数秒かかる。続くなら daemon を起こす: `ccmsg daemon start`)";
 const UPDATE_DAEMON = "daemon を更新する (`ccmsg daemon restart`)";
 const RUN_UNCONFIRMED = "受け付けたか確かめられなかった。同じ依頼を投げ直さず、status で確かめる";
+const RUN_LATER =
+  "agy の起動がまだ終わっていない。受け付けたか (agyid・seq) は終わった時に ccmsg からこの会話に届く。同じ依頼を投げ直さない";
 
 function notTheInput(summary: string): string {
   return `agy の入力が形に合わないので何もしていない: ${summary}`;
@@ -253,13 +255,16 @@ export async function agyTool<E>($: Engine, state: ForkState & PipeState, e: E):
   }
   const schema =
     call.value.op === "run"
-      ? AgyRunResponseTextSchema
+      ? AgyRunReplyTextSchema
       : call.value.op === "status"
         ? AgyStatusResponseTextSchema
         : AgyAbortResponseTextSchema;
   const answered = parseWith(schema, asked.text);
   if (answered.ok) {
     const { ok: _ok, ...result } = answered.value;
+    // agy's start outlasted the daemon's wait: what became of the run comes
+    // into this conversation later (DR-0066 §6, DR-0071 Q12).
+    if (call.value.op === "run" && "outcome" in result) return RUN_LATER;
     return JSON.stringify(result);
   }
   const refusal = parseWith(RefusalTextSchema, asked.text);

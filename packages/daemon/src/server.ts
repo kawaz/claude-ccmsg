@@ -13,7 +13,7 @@ import {
   VERSION,
   PROTOCOL_VERSION,
   DIRECT_DELIVERY_DAEMON_SENDER,
-  LAUNCH_TOOL_WAIT_MS,
+  TOOL_REPLY_WAIT_MS,
   type LaunchInput,
   type LaunchRunsAs,
   namedRunsAs,
@@ -240,7 +240,14 @@ import {
   agentWake,
 } from "./agent-send.ts";
 import { EMPTY_WAKE_TEXT } from "@ccmsg/protocol/sidecar";
-import { type AgyDelivery, AgyConversations, type AgyTo, placeholderProcessView } from "./agy.ts";
+import { agyRefusalText, type AgyRunResponse } from "@ccmsg/protocol/agy";
+import {
+  type AgyAnswer,
+  type AgyDelivery,
+  AgyConversations,
+  type AgyTo,
+  placeholderProcessView,
+} from "./agy.ts";
 import { AGY_OFFERED_SERIES, AgyModels, agyEffortsOf } from "./agy-models.ts";
 import { abortTurn, productionTurnAbortDeps } from "./turn-abort.ts";
 import { inputReadiness, productionInputDeps, userPrompt } from "./user-prompt.ts";
@@ -444,10 +451,11 @@ export interface Daemon {
   /** The launch commands running now (DR-0018 §3.5): `launch_max_concurrency` bounds
    * them, and a shutdown waits for them, each ending by its own deadline. */
   launches: Set<Promise<unknown>>;
-  /** The outcomes of `launch_tool` launches that ended after their reply,
-   * on their way into the asking conversations (DR-0018 §3.7): a shutdown
-   * waits for them after the launches. */
-  launchNotices: Set<Promise<void>>;
+  /** The outcomes of tools' requests that ended after their reply (a
+   * `launch_tool` launch, an `agy_run` run), on their way into the asking
+   * conversations (DR-0018 §3.7, DR-0066 §6): a shutdown waits for them
+   * after the launches. */
+  toolNotices: Set<Promise<void>>;
   /** agy's conversations through the tool `agy` (DR-0066), kept in
    * `<stateDir>/agy/`. */
   agy: AgyConversations;
@@ -561,9 +569,10 @@ export interface Daemon {
   /** The daemon's voice: the says and the requests for permission are
    * spoken one after another (say-speech.ts, DR-0045 §6). */
   speaker: Speaker;
-  /** How long a `launch_tool` waits for its launch command before it
-   * answers `running` (LAUNCH_TOOL_WAIT_MS; shorter in tests). */
-  launchToolWaitMs: number;
+  /** How long a request a tool's hook waits on (`send_message`,
+   * `launch_tool`, `agy_run`) is worked on before it is answered `running`
+   * (TOOL_REPLY_WAIT_MS; shorter in tests). */
+  toolWaitMs: number;
   /** The tool calls acted on, from the rows the modules push (row-effects.ts,
    * DR-0045 §6). */
   rowEffects: RowEffects;
@@ -714,7 +723,7 @@ export function createDaemon(host: DaemonHost): Daemon {
     env: host.env,
     home: host.home,
     launches: new Set(),
-    launchNotices: new Set(),
+    toolNotices: new Set(),
     agy: new AgyConversations({
       dir: agyDirOf({ paths }),
       config: host.config.agy,
@@ -795,7 +804,7 @@ export function createDaemon(host: DaemonHost): Daemon {
       log,
     }),
     rowEffects: createRowEffects(),
-    launchToolWaitMs: LAUNCH_TOOL_WAIT_MS,
+    toolWaitMs: TOOL_REPLY_WAIT_MS,
     sayUnread: loadSayUnreadStore(paths.sayRead, log, () => new Date()),
     sayUnreadSnapshot: "",
     agentSaysSnapshot: "",
@@ -1137,7 +1146,30 @@ async function tellLaunchOutcome(
   cwd: string,
   outcome: SessionLaunchOutcome,
 ): Promise<void> {
-  const text = launchOutcomeNotice(cwd, outcome);
+  await tellLateOutcome(daemon, "launch_tool", to, launchOutcomeNotice(cwd, outcome));
+}
+
+/** The words an agy run that was answered `running` is told by once it is
+ * taken or refused (DR-0066 §6): what the tool would have answered. */
+function agyRunOutcomeNotice(answered: AgyAnswer<AgyRunResponse>): string {
+  if (!answered.ok) {
+    return `ccmsg の agy の run が終わり、受け付けなかった: ${agyRefusalText(answered.code, answered.msg)}`;
+  }
+  const { ok: _ok, ...taken } = answered.value;
+  return `ccmsg の agy の run を受け付けた: ${JSON.stringify(taken)}`;
+}
+
+/** Tell the conversation that asked (the subagent `agentId` when it asked)
+ * what became of a tool's request answered `running` (`op`'s), by notify
+ * from the daemon (DR-0018 §3.7): to the main thread by a notice, to a
+ * subagent the way send's `agent_id` goes; one that does not reach it is
+ * logged. */
+async function tellLateOutcome(
+  daemon: Daemon,
+  op: "launch_tool" | "agy_run",
+  to: { sid: string; agentId?: string },
+  text: string,
+): Promise<void> {
   const from = DIRECT_DELIVERY_DAEMON_SENDER;
   const results =
     to.agentId === undefined
@@ -1148,11 +1180,39 @@ async function tellLaunchOutcome(
         );
   for (const result of results) {
     daemon.log.info(
-      `launch_tool: told ${to.sid}${to.agentId !== undefined ? ` agent ${to.agentId}` : ""}: ${result.outcome}` +
+      `${op}: told ${to.sid}${to.agentId !== undefined ? ` agent ${to.agentId}` : ""}: ${result.outcome}` +
         (result.outcome === "not_delivered" ? ` (${result.reason})` : ""),
     );
   }
-  if (results.length === 0) daemon.log.info(`launch_tool: ${to.sid} is not running: not told`);
+  if (results.length === 0) daemon.log.info(`${op}: ${to.sid} is not running: not told`);
+}
+
+/** `work`'s outcome when it settles within the wait a tool's hook can take
+ * (Daemon.toolWaitMs, TOOL_REPLY_WAIT_MS), `late` when it has not: `work`
+ * goes on either way (DR-0071 Q12). */
+async function withinToolWait<T>(
+  daemon: Daemon,
+  work: Promise<T>,
+): Promise<{ late: false; value: T } | { late: true }> {
+  const late = Promise.withResolvers<{ late: true }>();
+  const timer = setTimeout(() => late.resolve({ late: true }), daemon.toolWaitMs);
+  try {
+    return await Promise.race([
+      work.then((value) => ({ late: false as const, value })),
+      late.promise,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Keep `told`, the telling of a late outcome, for a shutdown to wait for,
+ * and log it when it fails. */
+function keepToolNotice(daemon: Daemon, op: string, told: Promise<void>): void {
+  daemon.toolNotices.add(told);
+  void told
+    .catch((e: unknown) => daemon.log.error(`${op}: telling failed: ${errorText(e)}`))
+    .finally(() => daemon.toolNotices.delete(told));
 }
 
 /** How long a notice.append waits for the module's answer: as an agent
@@ -3351,10 +3411,12 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       // Waits for every run's write and refusal window (DR-0034 §2), the
       // sessions in parallel and each session's runs one at a time behind
       // what was sent to it before; other requests on this connection run on
-      // meanwhile.
+      // meanwhile. The `send` tool's hook waits on the answer, so a delivery
+      // not ended within the tool's wait is answered unconfirmed for the
+      // session it named and goes on; its results are logged (DR-0071 Q12).
       // With an agent id the text goes to that subagent through the session's
       // module, as user_message's does (DR-0039 §3).
-      const results = await sendToPeers(
+      const sending = sendToPeers(
         {
           from: id.sid,
           to: req.to,
@@ -3363,7 +3425,20 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         },
         sendMessageDeps(daemon),
       );
-      send(conn, { ok: true, results });
+      const sent = await withinToolWait(daemon, sending);
+      if (!sent.late) {
+        send(conn, { ok: true, results: sent.value });
+        return;
+      }
+      send(conn, { ok: true, results: [{ sid: req.to.session_id, outcome: "unconfirmed" }] });
+      void sending.then(
+        (results) =>
+          daemon.log.info(
+            `send_message from ${id.sid}: ended after its answer: ${results.map((r) => `${r.sid} ${r.outcome}`).join(", ") || "no session"}`,
+          ),
+        (e: unknown) =>
+          daemon.log.error(`send_message from ${id.sid}: failed after its answer: ${errorText(e)}`),
+      );
       return;
     }
 
@@ -3914,8 +3989,8 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
     }
 
     case "launch_tool": {
-      // A session's `launch` tool (DR-0018 §3.7): answered within
-      // LAUNCH_TOOL_WAIT_MS, which a module's fetch outlives; a launch that
+      // A session's `launch` tool (DR-0018 §3.7): answered within the wait
+      // its hook can take (TOOL_REPLY_WAIT_MS, DR-0071 Q12); a launch that
       // takes longer goes on, and its outcome goes into the asking
       // conversation when it ends.
       const id = conn.identity;
@@ -3928,25 +4003,21 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         sendErr(conn, started.code, started.msg);
         return;
       }
-      const late = Promise.withResolvers<null>();
-      const timer = setTimeout(() => late.resolve(null), daemon.launchToolWaitMs);
-      const outcome = await Promise.race([started.running, late.promise]);
-      clearTimeout(timer);
-      if (outcome === null) {
+      const within = await withinToolWait(daemon, started.running);
+      if (within.late) {
         const to = {
           sid: id.sid,
           ...(req.agent_id !== undefined ? { agentId: req.agent_id } : {}),
         };
-        const told = started.running.then((ended) =>
-          tellLaunchOutcome(daemon, to, req.launch.cwd, ended),
+        keepToolNotice(
+          daemon,
+          "launch_tool",
+          started.running.then((ended) => tellLaunchOutcome(daemon, to, req.launch.cwd, ended)),
         );
-        daemon.launchNotices.add(told);
-        void told
-          .catch((e: unknown) => daemon.log.error(`launch_tool: telling failed: ${errorText(e)}`))
-          .finally(() => daemon.launchNotices.delete(told));
         send(conn, { ok: true, outcome: "running" });
         return;
       }
+      const outcome = within.value;
       if (!outcome.ok) {
         sendErr(conn, outcome.code, outcome.msg);
         return;
@@ -5486,18 +5557,47 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         sendErr(conn, ErrorCode.bad_request, `op '${req.op}' requires session role`);
         return;
       }
+      if (req.op === "agy_run") {
+        // agy's start (`init`, up to AGY_INIT_WAIT_MS) can outlast the wait
+        // the tool's hook can take: a run not taken or refused by then is
+        // answered `running`, and what became of it is told into the asking
+        // conversation, as a late launch's (DR-0066 §6, DR-0071 Q12).
+        const running = daemon.agy.run(
+          id.sid,
+          req.run,
+          req.agent_id,
+          daemon.agentsPoller.cache.agents.find((a) => a.sessionId === id.sid)?.cwd ??
+            daemon.sessions.get(id.sid)?.meta.cwd,
+        );
+        const within = await withinToolWait(daemon, running);
+        if (within.late) {
+          const to = {
+            sid: id.sid,
+            ...(req.agent_id !== undefined ? { agentId: req.agent_id } : {}),
+          };
+          keepToolNotice(
+            daemon,
+            "agy_run",
+            running.then((ended) =>
+              tellLateOutcome(daemon, "agy_run", to, agyRunOutcomeNotice(ended)),
+            ),
+          );
+          send(conn, { ok: true, outcome: "running" });
+          return;
+        }
+        const answered = within.value;
+        if (!answered.ok) {
+          daemon.log.info(`${req.op}: ${id.sid}: refused ${answered.code}: ${answered.msg}`);
+          sendErr(conn, answered.code, answered.msg);
+          return;
+        }
+        send(conn, answered.value);
+        return;
+      }
       const answered =
-        req.op === "agy_run"
-          ? await daemon.agy.run(
-              id.sid,
-              req.run,
-              req.agent_id,
-              daemon.agentsPoller.cache.agents.find((a) => a.sessionId === id.sid)?.cwd ??
-                daemon.sessions.get(id.sid)?.meta.cwd,
-            )
-          : req.op === "agy_status"
-            ? await daemon.agy.status(id.sid, req.status)
-            : await daemon.agy.abort(req.abort.agyid);
+        req.op === "agy_status"
+          ? await daemon.agy.status(id.sid, req.status)
+          : await daemon.agy.abort(req.abort.agyid);
       if (!answered.ok) {
         daemon.log.info(`${req.op}: ${id.sid}: refused ${answered.code}: ${answered.msg}`);
         sendErr(conn, answered.code, answered.msg);
@@ -5538,8 +5638,8 @@ export async function shutdownDaemon(daemon: Daemon, reason?: string): Promise<v
     daemon.log.info(`graceful shutdown: waiting for ${String(daemon.launches.size)} launches`);
     await Promise.allSettled(daemon.launches);
   }
-  if (daemon.launchNotices.size > 0) {
-    await Promise.allSettled(daemon.launchNotices);
+  if (daemon.toolNotices.size > 0) {
+    await Promise.allSettled(daemon.toolNotices);
   }
   // The btws running stop with the daemon, and their answers' last records
   // are on disk before the next daemon reads them (DR-0062 §8).

@@ -11,7 +11,7 @@ import { type JsonObject, JsonObjectSchema } from "@ccmsg/protocol";
 import { stateDirOf, unknownOpRefusalMsg } from "@ccmsg/protocol/module-op";
 import { NOTHING_TO_REPLY_TEXT } from "@ccmsg/protocol/nothing-to-reply";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
-import { LAUNCH_TOOL_WAIT_MS } from "@ccmsg/protocol/launch";
+import { TOOL_REPLY_WAIT_MS } from "@ccmsg/protocol/module-op";
 import { CCMSG_TOOLS } from "@ccmsg/protocol/peer-tools";
 import { UNCONFIRMED_ADVICE } from "@ccmsg/protocol/peer-tools-text";
 import {
@@ -4046,7 +4046,7 @@ describe("the ccmsg tools", () => {
     await settle();
     lastTimer(silent).fn();
     expect(await sending).toBe(
-      `ccmsg の daemon から返事が無く、届いたか確かめられなかった: no reply within 30 s。${UNCONFIRMED_ADVICE}`,
+      `ccmsg の daemon から返事が無く、届いたか確かめられなかった: no reply within 9 s。${UNCONFIRMED_ADVICE}`,
     );
     const unread = await daemonFake(replying({ ok: true }));
     expect(await send(unread)).toBe(
@@ -4320,16 +4320,16 @@ describe("the ccmsg tools", () => {
     expect(await callTool(broken, "mcp__ccmsg-v1__launch", input)).toBe(
       "ccmsg の daemon から返事が無かった: the pipe ended before the reply。起動したか確かめられなかった。`peers` で確かめる",
     );
-    // The daemon answers a launch by LAUNCH_TOOL_WAIT_MS: the module waits
+    // The daemon answers a launch by TOOL_REPLY_WAIT_MS: the module waits
     // longer, and says no reply only past that (DR-0071 Q12).
     const silent = await daemonFake(async () => undefined);
     const launching = callTool(silent, "mcp__ccmsg-v1__launch", input);
     await settle();
     expect(lastTimer(silent).ms).toBe(PIPE_REPLY_WAIT_MS.launch_tool);
-    expect(PIPE_REPLY_WAIT_MS.launch_tool).toBeGreaterThan(LAUNCH_TOOL_WAIT_MS);
+    expect(PIPE_REPLY_WAIT_MS.launch_tool).toBeGreaterThan(TOOL_REPLY_WAIT_MS);
     lastTimer(silent).fn();
     expect(await launching).toBe(
-      "ccmsg の daemon から返事が無かった: no reply within 20 s。起動したか確かめられなかった。`peers` で確かめる",
+      "ccmsg の daemon から返事が無かった: no reply within 9 s。起動したか確かめられなかった。`peers` で確かめる",
     );
   });
 
@@ -4793,6 +4793,19 @@ describe("the ccmsg tools", () => {
         },
       ]);
       expect(result).toBe(JSON.stringify({ agyid: "c1", seq: 1, ahead: 0 }));
+    });
+
+    // DR-0066 §6, DR-0071 Q12: agy's start can outlast the wait a tool's
+    // hook can take. The daemon then answers running, and tells what became
+    // of the run into this conversation later; the tool says so, and not to
+    // ask again.
+    test("a run the daemon answers running says its outcome comes later", async () => {
+      const fake = await daemonFake(replying({ ok: true, outcome: "running" }));
+      expect(
+        await runTool(fake, AGY, { op: "run", prompt: "p", model: "flash", effort: "low" }),
+      ).toBe(
+        "agy の起動がまだ終わっていない。受け付けたか (agyid・seq) は終わった時に ccmsg からこの会話に届く。同じ依頼を投げ直さない",
+      );
     });
 
     test("status and abort go to their ops", async () => {

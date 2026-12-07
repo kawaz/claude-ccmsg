@@ -269,15 +269,8 @@ export const SessionLaunchResponseSchema = v.object({
 });
 export type SessionLaunchResponse = Output<typeof SessionLaunchResponseSchema>;
 
-/** How long the daemon waits for the launch command of a `launch_tool`
- * before it answers that the launch is still running and tells the result
- * later (DR-0018 §3.7). Well inside the 30 s a hooks module's fetch is given
- * up after; above the launch command's usual time (measured:
- * docs/findings/2026-10-28-dr-0045-stage3-verify.md). */
-export const LAUNCH_TOOL_WAIT_MS = 15_000;
-
 /** The `launch_tool` reply: the launch command's outcome when it ended within
- * LAUNCH_TOOL_WAIT_MS (`done`, the session_launch reply's fields), or
+ * TOOL_REPLY_WAIT_MS (`done`, the session_launch reply's fields), or
  * `running` when it had not, the result then coming into the asking
  * conversation by notify. */
 export const LaunchToolResponseSchema = v.variant("outcome", [

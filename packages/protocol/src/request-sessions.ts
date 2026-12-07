@@ -299,7 +299,7 @@ export type SessionLaunchRequest = Output<typeof SessionLaunchRequestSchema>;
 
 /** A launch asked by a session's `launch` tool (DR-0018 §3.7, session role
  * only): the same launch as session_launch, answered with its outcome when
- * the launch command ends within LAUNCH_TOOL_WAIT_MS, and otherwise with
+ * the launch command ends within TOOL_REPLY_WAIT_MS, and otherwise with
  * `running`, the outcome then going into the asking conversation by notify:
  * to the subagent `agent_id` when a subagent asked, to the session's main
  * thread otherwise. */

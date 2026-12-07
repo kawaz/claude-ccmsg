@@ -230,7 +230,17 @@ export const AgyRunResponseSchema = v.object({
   ahead: v.number(),
 });
 export type AgyRunResponse = Output<typeof AgyRunResponseSchema>;
-export const AgyRunResponseTextSchema = jsonText(AgyRunResponseSchema);
+
+/** agy_run's reply on the wire: the run taken (AgyRunResponse), or `running`
+ * when it was not taken or refused within TOOL_REPLY_WAIT_MS (agy's start,
+ * DR-0066 §6). The run goes on, and its outcome (taken, or refused) comes
+ * into the asking conversation by notify, as a late launch's does (DR-0018
+ * §3.7). */
+export const AgyRunReplySchema = v.union([
+  AgyRunResponseSchema,
+  v.object({ ok: v.literal(true), outcome: v.literal("running") }),
+]);
+export const AgyRunReplyTextSchema = jsonText(AgyRunReplySchema);
 
 /** agy's token counts as `result.usage` carries them, the fields ccmsg reads
  * and any other agy adds kept as numbers. */

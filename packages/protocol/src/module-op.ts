@@ -19,6 +19,17 @@ export const OP_HTTP_SOCKET = "http.sock";
 /** The one path of the socket. */
 export const OP_HTTP_PATH = "/op";
 
+/** The longest the daemon takes to answer a request a tool's hook waits on
+ * (`send_message`, `launch_tool`, `agy_run`, and the ops it answers at once),
+ * so the hook gets the answer within its 10 s budget: the module waits on
+ * its pipe from the tool's hook, and that wait counts against the budget
+ * (DR-0071 Q12). Work the daemon has not finished by then goes on; the
+ * answer then says so (`running`), and the work's outcome, where it has one
+ * to tell, comes into the asking conversation later (DR-0018 §3.7). 2 s are
+ * left of the budget for the hook's own work before it asks, the pipe's
+ * round trip (a few ms) and the host's worker hops. */
+export const TOOL_REPLY_WAIT_MS = 8_000;
+
 /** Why a daemon does not serve a request naming `op` it has no such op for. */
 export function unknownOpText(op: string): string {
   return `unknown op: ${op}`;

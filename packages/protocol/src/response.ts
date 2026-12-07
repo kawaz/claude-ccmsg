@@ -9,7 +9,7 @@ import * as v from "valibot";
 import {
   AgyAbortResponseSchema,
   AgyModelsResponseSchema,
-  AgyRunResponseSchema,
+  AgyRunReplySchema,
   AgyStatusResponseSchema,
 } from "./agy.ts";
 import {
@@ -168,7 +168,7 @@ export const RESPONSE_SCHEMAS = {
   dir_tree: DirTreeResponseSchema,
   session_launch: SessionLaunchResponseSchema,
   launch_tool: LaunchToolResponseSchema,
-  agy_run: AgyRunResponseSchema,
+  agy_run: AgyRunReplySchema,
   agy_status: AgyStatusResponseSchema,
   agy_abort: AgyAbortResponseSchema,
   agy_models: AgyModelsResponseSchema,

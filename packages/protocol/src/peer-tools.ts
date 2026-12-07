@@ -133,7 +133,9 @@ export const SendMessageResultSchema = v.variant("outcome", [
 export type SendMessageResult = Output<typeof SendMessageResultSchema>;
 
 /** send_message's reply: the result for the session the send named, or none
- * when it named the sending session and no live run of it was read. */
+ * when it named the sending session and no live run of it was read. A
+ * delivery not ended within TOOL_REPLY_WAIT_MS is answered `unconfirmed` for
+ * the session it named, and goes on. */
 export const SendMessageResponseSchema = v.object({
   ok: v.literal(true),
   results: v.array(SendMessageResultSchema),

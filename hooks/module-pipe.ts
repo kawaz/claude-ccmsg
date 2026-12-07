@@ -36,9 +36,12 @@
 // line in the debug log says so (DR-0071 §8).
 import * as v from "valibot";
 import type { RequestInput } from "@ccmsg/protocol";
-import { AGY_ABORT_WAIT_MS, AGY_INIT_WAIT_MS } from "@ccmsg/protocol/agy";
-import { LAUNCH_TOOL_WAIT_MS } from "@ccmsg/protocol/launch";
-import { DAEMON_SOCKET, stateDirOf, unknownOpRefusalMsg } from "@ccmsg/protocol/module-op";
+import {
+  DAEMON_SOCKET,
+  stateDirOf,
+  TOOL_REPLY_WAIT_MS,
+  unknownOpRefusalMsg,
+} from "@ccmsg/protocol/module-op";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
 import { RefusalTextSchema } from "@ccmsg/protocol/peer-tools";
 import { PROTOCOL_VERSION } from "@ccmsg/protocol/protocol-version";
@@ -72,46 +75,41 @@ export type PipeRequest = Extract<RequestInput, { op: keyof typeof PIPE_REPLY_WA
 
 /** How long a request asked as the run (pipeOp) waits for its reply, by op:
  * past it the request is unanswered, and a reply that comes later is
- * dropped. Each is longer than the daemon takes to answer the op at worst,
- * so a request the daemon is still working on is not given up on (DR-0071
- * Q12):
+ * dropped. Each is longer than the daemon takes to answer the op at worst, so
+ * a request the daemon is still working on is not given up on (DR-0071 Q12):
  *
- * - `send_message`: each run's write (2 s), the look for a refusal (0.25 s)
- *   and the read of `sessions/` (1 s), a subagent's through its session's
- *   module (5 s), the sessions side by side; but in line behind the sends
- *   the daemon is still making, so no worst is fixed: 30 s, the bound the
- *   host gives a fetch (DR-0046 §6)
- * - `launch_tool`: the daemon answers by LAUNCH_TOOL_WAIT_MS, as still
- *   running when the command has not ended; 5 s over it
- * - `agy_models`: the list may wait for `agy models` (15 s); 5 s over it
- * - `agy_run`: the list (15 s), read once more for a series it does not
- *   have (15 s), and agy's start (AGY_INIT_WAIT_MS); 5 s over them
- * - `agy_abort`: the wait for agy's turn to end (AGY_ABORT_WAIT_MS); 5 s
- *   over it
+ * - the ops a tool's hook waits on (`send_message`, `peer_list`,
+ *   `launch_tool`, `comment_reply`, `agy_run`, `agy_status`, `agy_abort`):
+ *   the daemon answers each within TOOL_REPLY_WAIT_MS (8 s), as `running` or
+ *   unconfirmed when its work goes on past it. The hook's wait counts against
+ *   its 10 s budget (the read loop that settles it runs on another hook's
+ *   `$`), so the module waits 1 s over the daemon's and still answers before
+ *   the budget runs out
+ * - `agy_models`: the list may wait for `agy models` (15 s); 5 s over it. No
+ *   hook waits on it (the tool is registered once the run is named, and
+ *   again after a main turn's start without holding it)
  * - `ping`: the prompt waits for it before it goes in (the guidance's URL),
  *   so 3 s whatever the daemon takes (DR-0046 §6)
- * - the rest the daemon answers on reading, with no wait of its own: 10 s
+ * - the rest no hook waits on, and the daemon answers on reading, with no
+ *   wait of its own: 10 s
  *
  * Design rationale: the module bounds the wait itself, as the host bounds a
  * fetch: nothing ends a request on the pipe that is never answered, and the
- * facts and the rows wait behind the one out. A tool's hook that waits here
- * has its wait counted against its 10 s budget (the read loop that settles
- * it runs on another hook's `$`; measured, DR-0071 Q12, still to be decided):
- * there, a bound over 10 s is cut short by the budget and the tool's `.catch`
- * answers. */
+ * facts and the rows wait behind the one out. */
+const TOOL_OP_WAIT_MS = TOOL_REPLY_WAIT_MS + 1_000;
 export const PIPE_REPLY_WAIT_MS = {
   transcript_push: 10_000,
   sidecar_reply: 10_000,
   session_facts: 10_000,
   event_samples: 10_000,
-  send_message: 30_000,
-  peer_list: 10_000,
-  launch_tool: LAUNCH_TOOL_WAIT_MS + 5_000,
-  comment_reply: 10_000,
+  send_message: TOOL_OP_WAIT_MS,
+  peer_list: TOOL_OP_WAIT_MS,
+  launch_tool: TOOL_OP_WAIT_MS,
+  comment_reply: TOOL_OP_WAIT_MS,
   agy_models: 20_000,
-  agy_run: 15_000 + 15_000 + AGY_INIT_WAIT_MS + 5_000,
-  agy_status: 10_000,
-  agy_abort: AGY_ABORT_WAIT_MS + 5_000,
+  agy_run: TOOL_OP_WAIT_MS,
+  agy_status: TOOL_OP_WAIT_MS,
+  agy_abort: TOOL_OP_WAIT_MS,
   ping: 3_000,
 } as const;
 

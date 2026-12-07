@@ -8,8 +8,8 @@ import type { JsonObject } from "@ccmsg/protocol";
 import type { Engine } from "./engine.ts";
 import { type FakeDaemon, type FakePipe, fakePipes, takesAll } from "./fake-pipe.ts";
 import { unknownOpRefusalMsg } from "@ccmsg/protocol/module-op";
-import { AGY_ABORT_WAIT_MS, AGY_INIT_WAIT_MS } from "@ccmsg/protocol/agy";
-import { LAUNCH_TOOL_WAIT_MS } from "@ccmsg/protocol/launch";
+import { AGY_ABORT_WAIT_MS } from "@ccmsg/protocol/agy";
+import { TOOL_REPLY_WAIT_MS } from "@ccmsg/protocol/module-op";
 import {
   askOverPipe,
   NAME_RETRY_MS,
@@ -482,13 +482,26 @@ describe("asking the daemon as the run (pipeOp)", () => {
   });
 
   // DR-0071 Q12: each op waits for its reply longer than the daemon takes to
-  // answer it at worst; past that it is unanswered.
-  test("each op waits its own bound, longer than the daemon's", async () => {
-    expect(PIPE_REPLY_WAIT_MS.launch_tool).toBeGreaterThan(LAUNCH_TOOL_WAIT_MS);
-    expect(PIPE_REPLY_WAIT_MS.agy_run).toBeGreaterThan(AGY_INIT_WAIT_MS + 2 * 15_000);
+  // answer it at worst; past that it is unanswered. The ops a tool's hook
+  // waits on are answered by the daemon within TOOL_REPLY_WAIT_MS, and the
+  // module's wait for them ends inside the hook's 10 s budget, which counts
+  // it.
+  test("each op waits its own bound, longer than the daemon's, inside a tool hook's budget", async () => {
+    const toolOps = [
+      "send_message",
+      "peer_list",
+      "launch_tool",
+      "comment_reply",
+      "agy_run",
+      "agy_status",
+      "agy_abort",
+    ] as const;
+    for (const op of toolOps) {
+      expect(PIPE_REPLY_WAIT_MS[op]).toBeGreaterThan(TOOL_REPLY_WAIT_MS);
+      expect(PIPE_REPLY_WAIT_MS[op]).toBeLessThan(10_000);
+    }
     expect(PIPE_REPLY_WAIT_MS.agy_abort).toBeGreaterThan(AGY_ABORT_WAIT_MS);
     expect(PIPE_REPLY_WAIT_MS.agy_models).toBeGreaterThan(15_000);
-    expect(PIPE_REPLY_WAIT_MS.send_message).toBeGreaterThan(5_000);
     const { $, state, timers } = await named(namesOnly);
     const asks = [
       pipeOp($, state, { op: "launch_tool", launch: { cwd: "/w", continue: true } }),

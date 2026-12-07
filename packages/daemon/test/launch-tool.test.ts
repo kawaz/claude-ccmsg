@@ -44,7 +44,7 @@ function echoCommand(dir: string): string {
 /** The FIFO `<dir>/gate` a gated command waits on. The test makes it before
  * the launch, so the line releaseGate writes waits for the command to open it
  * however long the command takes to start: the daemon answers `running` once
- * launchToolWaitMs has passed, whether or not the command has got that far.
+ * toolWaitMs has passed, whether or not the command has got that far.
  * One launch per gate, as each test here starts one. */
 function gatePath(dir: string): string {
   return path.join(dir, "gate");
@@ -118,7 +118,7 @@ describe("launch_tool", () => {
   test("a launch past the wait is answered running, and its outcome is told when it ends", async () => {
     const dir = fs.realpathSync(tmp("ccmsg-launch-tool-"));
     const ctx = await daemon(launcherConfig(gatedCommand(dir), dir));
-    ctx.daemon.launchToolWaitMs = 50;
+    ctx.daemon.toolWaitMs = 50;
     const { h, c } = await liveSession(ctx);
     expect(await c.requestOk({ op: "launch_tool", launch: { cwd: dir, continue: true } })).toEqual({
       ok: true,
@@ -142,7 +142,7 @@ describe("launch_tool", () => {
   test("a subagent's launch past the wait is told to it, and logged when it cannot be", async () => {
     const dir = fs.realpathSync(tmp("ccmsg-launch-tool-"));
     const ctx = await daemon(launcherConfig(gatedCommand(dir), dir));
-    ctx.daemon.launchToolWaitMs = 50;
+    ctx.daemon.toolWaitMs = 50;
     const { h, c } = await liveSession(ctx);
     expect(
       await c.requestOk({
@@ -153,7 +153,7 @@ describe("launch_tool", () => {
     ).toEqual({ ok: true, outcome: "running" });
     await releaseGate(dir);
     await Promise.all(ctx.daemon.launches);
-    await Promise.all(ctx.daemon.launchNotices);
+    await Promise.all(ctx.daemon.toolNotices);
     expect(fs.readFileSync(ctx.daemon.paths.log, "utf8")).toMatch(
       new RegExp(`launch_tool: told ${SID} agent a1: (not_delivered|unconfirmed)`),
     );

@@ -1262,7 +1262,11 @@ var AgyRunResponseSchema = object({
   seq: number(),
   ahead: number()
 });
-var AgyRunResponseTextSchema = jsonText(AgyRunResponseSchema);
+var AgyRunReplySchema = union([
+  AgyRunResponseSchema,
+  object({ ok: literal(true), outcome: literal("running") })
+]);
+var AgyRunReplyTextSchema = jsonText(AgyRunReplySchema);
 var AgyUsageSchema = record(string(), number());
 var AgyEndErrorSchema = picklist([
   "no_response",
@@ -1311,8 +1315,6 @@ var AgyAbortResponseSchema = object({
   detail: optional(string())
 });
 var AgyAbortResponseTextSchema = jsonText(AgyAbortResponseSchema);
-var AGY_INIT_WAIT_MS = 15000;
-var AGY_ABORT_WAIT_MS = 5000;
 var AgyErrorCode = {
   agy_not_configured: "agy_not_configured",
   agy_models_unavailable: "agy_models_unavailable",
@@ -1471,7 +1473,6 @@ var SessionLaunchResponseSchema = object({
   stdout: string(),
   stderr: string()
 });
-var LAUNCH_TOOL_WAIT_MS = 15000;
 var LaunchToolResponseSchema = variant("outcome", [
   object({
     ...SessionLaunchResponseSchema.entries,
@@ -1952,6 +1953,7 @@ async function forkReported($, state, e) {
 }
 
 var DAEMON_SOCKET = "daemon.sock";
+var TOOL_REPLY_WAIT_MS = 8000;
 function unknownOpText(op) {
   return `unknown op: ${op}`;
 }
@@ -1969,7 +1971,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 31 };
+var PROTOCOL_VERSION = { major: 2, minor: 32 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -2815,19 +2817,20 @@ var PIPE_REOPEN_MIN_MS = 250;
 var PIPE_REOPEN_MAX_MS = 5000;
 var PIPE_STABLE_MS = 1e4;
 var NAME_RETRY_MS = [250, 500, 1000, 2000, 4000, 5000, 5000];
+var TOOL_OP_WAIT_MS = TOOL_REPLY_WAIT_MS + 1000;
 var PIPE_REPLY_WAIT_MS = {
   transcript_push: 1e4,
   sidecar_reply: 1e4,
   session_facts: 1e4,
   event_samples: 1e4,
-  send_message: 30000,
-  peer_list: 1e4,
-  launch_tool: LAUNCH_TOOL_WAIT_MS + 5000,
-  comment_reply: 1e4,
+  send_message: TOOL_OP_WAIT_MS,
+  peer_list: TOOL_OP_WAIT_MS,
+  launch_tool: TOOL_OP_WAIT_MS,
+  comment_reply: TOOL_OP_WAIT_MS,
   agy_models: 20000,
-  agy_run: 15000 + 15000 + AGY_INIT_WAIT_MS + 5000,
-  agy_status: 1e4,
-  agy_abort: AGY_ABORT_WAIT_MS + 5000,
+  agy_run: TOOL_OP_WAIT_MS,
+  agy_status: TOOL_OP_WAIT_MS,
+  agy_abort: TOOL_OP_WAIT_MS,
   ping: 3000
 };
 var PIPE_SEND_MAX_UNITS = 1 << 20;
@@ -3324,7 +3327,7 @@ var AGY_DESCRIPTION = [
   '- 新しい会話は `prompt` と `model` を書く。`model` は agy のモデルの系列名 (schema の選択肢) で、版は daemon が最新を選ぶ。`effort` は強さで、省くと `medium`。系列に無い強さは、daemon がその系列の最も近い強さに寄せる。`cwd` (絶対パス) と `dirs` (`[{ "path": "/abs", "write": true }]`) は新しい会話の時だけ書け、省くとこのセッションのプロジェクトのディレクトリになる',
   "- 続きは `agyid` と `prompt` だけを書く。model 等は最初の値のまま変わらない (書くと断られる)",
   "- `verbose: true` は、run なら後で届く応答に、status ならその返事に、使用量・時間・拒否された道具・会話の累計を足す",
-  '- run の返事は `{ "agyid", "seq", "ahead" }` (`ahead` は前に書かれて終わっていない依頼の数)。応答は後で、頭に `agyid:<agyid> から:` の行の付いた JSON (`seq`・`status`・`response`、失敗なら `error`) として会話に足される。応答が足されるたびに本文が `.` だけの文も届き、止まっていた時はそれで起こされる。その `.` には返信せず、足された `agyid:` の文を読む。走っている時に届いた時も返信せず、今の作業を続ける',
+  '- run の返事は `{ "agyid", "seq", "ahead" }` (`ahead` は前に書かれて終わっていない依頼の数)。agy の起動が長引いた時は「起動がまだ終わっていない」と返り、受け付けた結果 (同じ JSON) か断りが後で ccmsg からこの会話に届く。応答は後で、頭に `agyid:<agyid> から:` の行の付いた JSON (`seq`・`status`・`response`、失敗なら `error`) として会話に足される。応答が足されるたびに本文が `.` だけの文も届き、止まっていた時はそれで起こされる。その `.` には返信せず、足された `agyid:` の文を読む。走っている時に届いた時も返信せず、今の作業を続ける',
   "- 待つ間に同じ依頼を投げ直さない。届いた応答には返信しない (agy には届かない)。続きは run で頼む",
   "- 4096 bytes 以上の応答は `output is <N> bytes, file: <path>` になるので、その file を Read する",
   "- 「受け付けたか確かめられなかった」と返ったら、投げ直さずに status で確かめる。新しい会話の agyid を受け取れなかった時は、agyid を付けない status が、このセッションの始めた会話を新しい順に 10 件まで返す",
@@ -3445,6 +3448,7 @@ var START_DAEMON = "daemon を起こす (`ccmsg daemon start`)";
 var WAIT_FOR_DAEMON = "少し待ってから呼び直す (daemon の起動・再起動の直後は数秒かかる。続くなら daemon を起こす: `ccmsg daemon start`)";
 var UPDATE_DAEMON = "daemon を更新する (`ccmsg daemon restart`)";
 var RUN_UNCONFIRMED = "受け付けたか確かめられなかった。同じ依頼を投げ直さず、status で確かめる";
+var RUN_LATER = "agy の起動がまだ終わっていない。受け付けたか (agyid・seq) は終わった時に ccmsg からこの会話に届く。同じ依頼を投げ直さない";
 function notTheInput(summary) {
   return `agy の入力が形に合わないので何もしていない: ${summary}`;
 }
@@ -3478,10 +3482,12 @@ async function agyTool($, state, e) {
     case "answered":
       break;
   }
-  const schema = call.value.op === "run" ? AgyRunResponseTextSchema : call.value.op === "status" ? AgyStatusResponseTextSchema : AgyAbortResponseTextSchema;
+  const schema = call.value.op === "run" ? AgyRunReplyTextSchema : call.value.op === "status" ? AgyStatusResponseTextSchema : AgyAbortResponseTextSchema;
   const answered = parseWith(schema, asked.text);
   if (answered.ok) {
     const { ok: _ok, ...result } = answered.value;
+    if (call.value.op === "run" && "outcome" in result)
+      return RUN_LATER;
     return JSON.stringify(result);
   }
   const refusal = parseWith(RefusalTextSchema, asked.text);
