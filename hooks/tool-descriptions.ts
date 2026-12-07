@@ -105,7 +105,6 @@ export const PERMIT_DESCRIPTION = [
   "- ファイル系ルール（`Edit(<path>)` / `Read(<path>)`）は通常のパスを書けば ccmsg が適切な書式へ正規化する",
   "- 今回の操作をすぐ再実行したい場合は `commands` / `intents` も併記する。ルール追加のみを求める場合は `project_permissions` だけでよい",
   "- 書き込み先はセッション起動ディレクトリの `.claude/settings.local.json` のみ",
-  '- 適用から 5 秒後に `from="ccmsg:daemon"` の封筒で差分（unified diff）が届き、再起動なしで即反映される（返信不要）',
 ].join("\n");
 
 export const COMMENT_REPLY_DESCRIPTION = [
