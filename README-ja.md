@@ -11,7 +11,7 @@ ccmsg web UI を支える中央デーモン。
 
 ## インストール
 
-[bun](https://bun.sh/) と Claude Code 2.1.330 以降が必要 (CLI・daemon は bun で実行される)。それより古い Claude Code では plugin の hooks module ごと読み込まれない ([DR-0060](./docs/decisions/DR-0060-btw-mode.md))。
+[bun](https://bun.sh/) と Claude Code 2.1.336 以降が必要 (CLI・daemon は bun で実行される)。2.1.330 より古い Claude Code では plugin の hooks module ごと読み込まれず ([DR-0060](./docs/decisions/DR-0060-btw-mode.md))、2.1.336 より古いと module が daemon と繋がらない ([DR-0071](./docs/decisions/DR-0071-module-pipe-connection.md))。
 
 ```
 claude plugin marketplace add kawaz/claude-ccmsg

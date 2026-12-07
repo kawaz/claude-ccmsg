@@ -1,6 +1,6 @@
 # DR-0071: hooks module と daemon のやりとりを、module が開いたまま持つ子 (中継プロセス) を通した、daemon との繋ぎっぱなしの接続 1 本にまとめる
 
-- Status: Accepted (2026-12-07、kawaz 裁定) — ⬜ 未実装
+- Status: Accepted (2026-12-07、kawaz 裁定) — 🚧 進行中 (段 1・段 2 済み)
 - Date: 2026-12-07
 
 ## Context

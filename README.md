@@ -11,7 +11,7 @@ The plugin keeps the daemon running and gives sessions ccmsg's tools: its hooks 
 
 ## Install
 
-Requires [bun](https://bun.sh/) (the CLI and daemon run on bun) and Claude Code 2.1.330 or later: an older Claude Code does not load the plugin's hooks module at all ([DR-0060](./docs/decisions/DR-0060-btw-mode.md)).
+Requires [bun](https://bun.sh/) (the CLI and daemon run on bun) and Claude Code 2.1.336 or later: a Claude Code older than 2.1.330 does not load the plugin's hooks module at all ([DR-0060](./docs/decisions/DR-0060-btw-mode.md)), and one older than 2.1.336 leaves the module unconnected to the daemon ([DR-0071](./docs/decisions/DR-0071-module-pipe-connection.md)).
 
 ```
 claude plugin marketplace add kawaz/claude-ccmsg
