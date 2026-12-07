@@ -1444,7 +1444,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 29 };
+var PROTOCOL_VERSION = { major: 2, minor: 30 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -1471,6 +1471,14 @@ async function pluginVersion($) {
   }
   return;
 }
+async function moduleStateDir($) {
+  const [stateHome, xdgStateHome, home] = await Promise.all([
+    $.env.get("CCMSG_STATE_DIR"),
+    $.env.get("XDG_STATE_HOME"),
+    $.env.get("HOME")
+  ]);
+  return stateDirOf({ CCMSG_STATE_DIR: stateHome, XDG_STATE_HOME: xdgStateHome }, home ?? "");
+}
 async function exists($, path) {
   try {
     return await $.fs.exists(path);
@@ -1479,12 +1487,7 @@ async function exists($, path) {
   }
 }
 async function daemonOp($, request, options = {}) {
-  const [stateHome, xdgStateHome, home] = await Promise.all([
-    $.env.get("CCMSG_STATE_DIR"),
-    $.env.get("XDG_STATE_HOME"),
-    $.env.get("HOME")
-  ]);
-  const stateDir = stateDirOf({ CCMSG_STATE_DIR: stateHome, XDG_STATE_HOME: xdgStateHome }, home ?? "");
+  const stateDir = await moduleStateDir($);
   const socketPath = `${stateDir}/${OP_HTTP_SOCKET}`;
   const body = { ...request, hello: await helloOf($, options.sid) };
   const fetching = $.http.fetch(`http://ccmsg${OP_HTTP_PATH}`, {
@@ -3306,6 +3309,13 @@ async function runSidecar($, state, sid, argv, terminal) {
       startSidecar($, state);
   });
 }
+async function runOf($, state) {
+  if (state.run !== undefined)
+    return state.run;
+  const startedAt = await $.clock.now();
+  state.run ??= { id: sidecarRunId(startedAt, Math.random()), startedAt };
+  return state.run;
+}
 function startSidecar($, state) {
   state.starting = state.starting.then(() => replaceSidecar($, state)).catch((e) => {
     $.ui.log(`ccmsg sidecar: start failed: ${errorText(e)}`, { to: "debug" });
@@ -3321,17 +3331,260 @@ async function replaceSidecar($, state) {
   state.sid = sid;
   if (state.sidecar?.sid === sid)
     return;
-  if (state.run === undefined) {
-    const startedAt = await $.clock.now();
-    state.run = { id: sidecarRunId(startedAt, Math.random()), startedAt };
-  }
+  const run = await runOf($, state);
   const terminal = await ownTerminal($, state);
-  const argv = await sidecarArgv($, sid, state.run, terminal);
+  const argv = await sidecarArgv($, sid, run, terminal);
   const old = state.sidecar;
   state.sidecar = undefined;
   if (old !== undefined)
     await old.child.return(undefined);
   runSidecar($, state, sid, argv, terminal);
+}
+
+var ClaudeSessionFileSchema = looseObject({
+  pid: number(),
+  sessionId: string(),
+  kind: optional(string()),
+  startedAt: optional(number()),
+  version: optional(string()),
+  entrypoint: optional(string()),
+  status: optional(string()),
+  statusUpdatedAt: optional(number()),
+  waitingFor: optional(string()),
+  cwd: optional(string()),
+  name: optional(string()),
+  messagingSocketPath: optional(string()),
+  peerProtocol: optional(number())
+});
+var ClaudeSessionFileTextSchema = jsonText(ClaudeSessionFileSchema);
+var SessionStateFileSchema = object({
+  cwd: optional(string()),
+  repo_root: optional(string()),
+  branch: optional(string()),
+  updated_at: string()
+});
+var SessionStateFileTextSchema = jsonText(SessionStateFileSchema);
+
+var PIPE_REOPEN_MIN_MS = 250;
+var PIPE_REOPEN_MAX_MS = 5000;
+var PIPE_STABLE_MS = 1e4;
+var NAME_RETRY_MS = [250, 500, 1000, 2000, 4000, 5000, 5000];
+function newPipeState() {
+  return {
+    modulePipe: { delay: PIPE_REOPEN_MIN_MS, starting: Promise.resolve(), unavailable: false }
+  };
+}
+var ReplyLineSchema = jsonText(looseObject({ ok: boolean(), request_id: optional(string()) }));
+var PushLineSchema = jsonText(looseObject({ ev: string() }));
+var NamedTextSchema = jsonText(looseObject({ ok: literal(true) }));
+function pipeArgv(root) {
+  return [`${root}/bin/ccmsg`, "sidecar", "pipe"];
+}
+function startPipe($, state) {
+  const pipe = state.modulePipe;
+  pipe.starting = pipe.starting.then(() => keepPipe($, state)).catch((e) => {
+    $.ui.log(`ccmsg pipe: start failed: ${errorText(e)}`, { to: "debug" });
+  });
+}
+async function keepPipe($, state) {
+  const pipe = state.modulePipe;
+  if (pipe.unavailable)
+    return;
+  state.interactive ??= (await $.session.surfaces()).length > 0;
+  if (!state.interactive)
+    return;
+  const sid = await $.session.id();
+  const open = pipe.open;
+  if (open !== undefined) {
+    if (open.named !== sid)
+      nameRun($, state, open, sid, 0);
+    return;
+  }
+  const stateDir = await moduleStateDir($);
+  if (await exists($, `${stateDir}/${DAEMON_SOCKET}`) === false) {
+    reopenLater($, state);
+    return;
+  }
+  let opened;
+  try {
+    opened = await $.process.open({ argv: pipeArgv($.plugin.root) });
+  } catch (e) {
+    if (e instanceof TypeError) {
+      pipe.unavailable = true;
+      $.ui.log(`ccmsg pipe: this Claude Code cannot hold a child open ($.process.open, 2.1.336 or later): no pipe to the daemon (${errorText(e)})`, { to: "debug" });
+      return;
+    }
+    $.ui.log(`ccmsg pipe: not opened: ${errorText(e)}`, { to: "debug" });
+    reopenLater($, state);
+    return;
+  }
+  const mine = { token: opened.token, waiting: new Map, sent: 0, ended: false };
+  pipe.open = mine;
+  readPipe($, state, mine, await $.clock.now());
+  nameRun($, state, mine, sid, 0);
+}
+function reopenLater($, state) {
+  const pipe = state.modulePipe;
+  const wait = pipe.delay;
+  pipe.delay = Math.min(pipe.delay * 2, PIPE_REOPEN_MAX_MS);
+  $.clock.after(wait, () => {
+    if (pipe.open === undefined)
+      startPipe($, state);
+  });
+}
+async function readPipe($, state, open, openedAt) {
+  const onLine = lineSplitter((line) => {
+    takeLine($, open, line);
+  });
+  try {
+    for (;; ) {
+      const piece = await $.process.read({ token: open.token });
+      if ("exit" in piece) {
+        const { code, signal } = piece.exit;
+        $.ui.log(`ccmsg pipe: ended (code ${String(code)}, signal ${String(signal)})`, {
+          to: "debug"
+        });
+        break;
+      }
+      if (piece.stream === "stdout")
+        onLine(piece.text);
+      else
+        $.ui.log(`ccmsg pipe: ${piece.text.trimEnd()}`, { to: "debug" });
+    }
+  } catch (e) {
+    $.ui.log(`ccmsg pipe: ${errorText(e)}`, { to: "debug" });
+  }
+  open.ended = true;
+  for (const settle of open.waiting.values()) {
+    settle({ kind: "unanswered", reason: "the pipe ended before the reply" });
+  }
+  open.waiting.clear();
+  const pipe = state.modulePipe;
+  if (pipe.open !== open)
+    return;
+  pipe.open = undefined;
+  if (await $.clock.now() - openedAt >= PIPE_STABLE_MS)
+    pipe.delay = PIPE_REOPEN_MIN_MS;
+  reopenLater($, state);
+}
+function takeLine($, open, line) {
+  const reply = parseWith(ReplyLineSchema, line);
+  if (reply.ok) {
+    const id = reply.value.request_id;
+    const settle = id === undefined ? undefined : open.waiting.get(id);
+    if (id === undefined || settle === undefined) {
+      $.ui.log(`ccmsg pipe: a reply no request waits for: ${line.slice(0, 200)}`, {
+        to: "debug"
+      });
+      return;
+    }
+    open.waiting.delete(id);
+    settle({ kind: "answered", text: line });
+    return;
+  }
+  const push = parseWith(PushLineSchema, line);
+  if (push.ok && push.value.ev === "restarting")
+    return;
+  $.ui.log(`ccmsg pipe: dropped a line: ${line.slice(0, 200)}`, { to: "debug" });
+}
+async function askOn($, open, request, options = {}) {
+  if (open.ended)
+    return { kind: "not_sent", reason: "the pipe has ended" };
+  open.sent += 1;
+  const id = `m${String(open.sent)}`;
+  const answered = new Promise((resolve) => {
+    open.waiting.set(id, resolve);
+  });
+  try {
+    await $.process.send({
+      token: open.token,
+      text: `${JSON.stringify({ ...request, request_id: id })}
+`
+    });
+  } catch (e) {
+    open.waiting.delete(id);
+    return { kind: "not_sent", reason: errorText(e) };
+  }
+  const { timeoutMs } = options;
+  if (timeoutMs === undefined)
+    return answered;
+  const timer = $.clock.after(timeoutMs, () => {
+    const settle = open.waiting.get(id);
+    if (settle === undefined)
+      return;
+    open.waiting.delete(id);
+    settle({ kind: "unanswered", reason: `no reply within ${String(timeoutMs / 1000)} s` });
+  });
+  return answered.finally(() => timer.cancel());
+}
+async function moduleHelloOf($, state, sid) {
+  const [run, version, terminal, configDir, stateDir] = await Promise.all([
+    runOf($, state),
+    pluginVersion($),
+    ownTerminal($, state),
+    $.env.get("CLAUDE_CONFIG_DIR"),
+    moduleStateDir($)
+  ]);
+  const where = await readStateFile($, `${stateDir}/sessions/${sid}.json`);
+  return {
+    op: "module_hello",
+    sid,
+    protocol: PROTOCOL_VERSION,
+    ...version !== undefined ? { ccmsg_version: version } : {},
+    ...where?.cwd !== undefined ? { cwd: where.cwd } : {},
+    ...where?.repo_root !== undefined ? { repo_root: where.repo_root } : {},
+    ...where?.branch !== undefined ? { branch: where.branch } : {},
+    ...configDir ? { config_dir: configDir } : {},
+    run_id: run.id,
+    started_at: run.startedAt,
+    ...terminal !== undefined ? { hyoui_session_id: terminal } : {}
+  };
+}
+async function readStateFile($, file) {
+  let text;
+  try {
+    text = await $.fs.read(file);
+  } catch {
+    return;
+  }
+  const read = parseWith(SessionStateFileTextSchema, text);
+  if (read.ok)
+    return read.value;
+  $.ui.log(`ccmsg pipe: ${file} not read: ${read.failure.summary}`, { to: "debug" });
+  return;
+}
+async function nameRun($, state, open, sid, attempt) {
+  open.named = sid;
+  const current = () => !open.ended && state.modulePipe.open === open && open.named === sid;
+  try {
+    const hello = await moduleHelloOf($, state, sid);
+    if (!current())
+      return;
+    const asked = await askOn($, open, hello);
+    if (asked.kind !== "answered") {
+      $.ui.log(`ccmsg pipe: the run is not named as ${sid}: ${asked.reason}`, { to: "debug" });
+      return;
+    }
+    if (parseWith(NamedTextSchema, asked.text).ok) {
+      $.ui.log(`ccmsg pipe: the run is named as ${sid}`, { to: "debug" });
+      return;
+    }
+    const refused = parseWith(RefusalTextSchema, asked.text);
+    const wait = NAME_RETRY_MS[attempt];
+    if (refused.ok && refused.value.error.code === "unknown_peer" && wait !== undefined) {
+      $.ui.log(`ccmsg pipe: the name as ${sid} was refused (${refused.value.error.msg}); naming again in ${String(wait)} ms`, { to: "debug" });
+      $.clock.after(wait, () => {
+        if (current())
+          nameRun($, state, open, sid, attempt + 1);
+      });
+      return;
+    }
+    $.ui.log(`ccmsg pipe: the name as ${sid} was refused: ${asked.text.slice(0, 300)}`, {
+      to: "debug"
+    });
+  } catch (e) {
+    $.ui.log(`ccmsg pipe: the run is not named as ${sid}: ${errorText(e)}`, { to: "debug" });
+  }
 }
 
 var CID_PATTERN = /^c[a-z0-9]{4}$/;
@@ -4173,6 +4426,7 @@ function registerBus(on, state) {
       after: (input) => sessionStarted($, state, input)
     }),
     concern("sidecar", AnyInputSchema, { after: () => startSidecar($, state) }),
+    concern("module-pipe", AnyInputSchema, { after: () => startPipe($, state) }),
     concern("session-facts", AnyInputSchema, {
       after: () => {
         sessionBegan($, state);
@@ -4209,6 +4463,10 @@ function registerBus(on, state) {
     concern("sidecar", CommandRunInputSchema, {
       when: (input) => changesSessionId(input.command),
       after: () => startSidecar($, state)
+    }),
+    concern("module-pipe", CommandRunInputSchema, {
+      when: (input) => changesSessionId(input.command),
+      after: () => startPipe($, state)
     }),
     concern("session-facts", CommandRunInputSchema, {
       when: (input) => changesSessionId(input.command),
@@ -4594,6 +4852,7 @@ function newState() {
   return {
     ...newLifecycleState(),
     ...newSidecarState(),
+    ...newPipeState(),
     ...newAgyNoticeState(),
     ...newAgyToolState(),
     ...newPromptSendState(),

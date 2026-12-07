@@ -70,9 +70,10 @@ export interface SidecarState {
   /** Sidecar starts run one at a time, so a session.start and a command.run
    * arriving together cannot each start one. */
   starting: Promise<void>;
-  /** This run, as every sidecar of this load names it: drawn when the first
-   * sidecar starts, which is about when the harness started, and kept across
-   * sidecars and session ids so the daemon sees one run. */
+  /** This run, as every sidecar and the pipe of this load name it: drawn
+   * when the first of them starts, which is about when the harness started,
+   * and kept across sidecars, pipes and session ids so the daemon sees one
+   * run (DR-0071 Q9). */
   run?: { id: string; startedAt: number };
 }
 
@@ -322,6 +323,18 @@ async function runSidecar(
   });
 }
 
+/** This run, as the sidecars and the pipe of this load name it: drawn by the
+ * first that asks, which is about when the harness started. */
+export async function runOf(
+  $: Engine,
+  state: Pick<SidecarState, "run">,
+): Promise<{ id: string; startedAt: number }> {
+  if (state.run !== undefined) return state.run;
+  const startedAt = await $.clock.now();
+  state.run ??= { id: sidecarRunId(startedAt, Math.random()), startedAt };
+  return state.run;
+}
+
 export function startSidecar($: Engine, state: SidecarHost): void {
   state.starting = state.starting
     .then(() => replaceSidecar($, state))
@@ -342,14 +355,11 @@ async function replaceSidecar($: Engine, state: SidecarHost): Promise<void> {
   if (state.sid !== undefined && state.sid !== sid) nextGeneration(state);
   state.sid = sid;
   if (state.sidecar?.sid === sid) return;
-  if (state.run === undefined) {
-    const startedAt = await $.clock.now();
-    state.run = { id: sidecarRunId(startedAt, Math.random()), startedAt };
-  }
+  const run = await runOf($, state);
   // The argv is ready before the old sidecar goes, and the new one is in
   // state.sidecar before this start ends, so the next start sees it.
   const terminal = await ownTerminal($, state);
-  const argv = await sidecarArgv($, sid, state.run, terminal);
+  const argv = await sidecarArgv($, sid, run, terminal);
   const old = state.sidecar;
   state.sidecar = undefined;
   if (old !== undefined) await old.child.return(undefined);

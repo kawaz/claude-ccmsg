@@ -13,6 +13,15 @@ export interface SpawnChunk {
  * itself (`return(undefined)`). */
 export type SpawnEnd = { code: number | null; signal: string | null } | undefined;
 
+/** One read of a child the module holds open (`$.process.read`): the next
+ * piece of its output, as the child wrote it (not a line, not a send), or
+ * how it ended. A piece is text decoded across the child's writes, so a
+ * character split between two writes comes whole (measured on 2.1.337,
+ * docs/findings/2026-12-07-pipe-stage1.md). */
+export type OpenPiece =
+  | { stream: "stdout" | "stderr"; text: string }
+  | { exit: { code: number | null; signal: string | null } };
+
 /** The part of the engine interface this module uses, as the engine's
  * `claude-code.d.ts` states it. Declared here rather than imported from
  * `claude-code`, whose types exist only where the engine lays them beside a
@@ -116,6 +125,16 @@ export interface Engine {
       init?: { env?: Record<string, string>; stdin?: string; timeoutMs?: number },
     ): Promise<{ exitCode: number; stdout: string; stderr: string }>;
     spawn(request: { argv: readonly string[] }): AsyncGenerator<SpawnChunk, SpawnEnd>;
+    /** Start a child whose standard input stays open (2.1.336): the verbs
+     * below take its token. The child lives past the hook that opened it, as
+     * long as this load of the module. A Claude Code before 2.1.336 has no
+     * `open`: calling it throws a TypeError. */
+    open(request: { argv: readonly string[] }): Promise<{ token: string; pid: number }>;
+    /** Write `text` to the child's standard input; 4 MiB a call at most,
+     * written in the order called. Rejects past 256 writes or 16 MiB
+     * waiting, and when a plugin hooking `process.spawn` refuses it. */
+    send(input: { token: string; text: string }): Promise<unknown>;
+    read(input: { token: string }): Promise<OpenPiece>;
   };
   tool: {
     register(spec: {

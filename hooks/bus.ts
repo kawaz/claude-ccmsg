@@ -1,5 +1,5 @@
 // The module's one engine registration per event it observes. Each concern
-// (session-lifecycle, sidecar, session-facts, subagents, prompt-send,
+// (session-lifecycle, sidecar, module-pipe, session-facts, subagents, prompt-send,
 // request-override, turn-abort, fork-ask, guidance, idle-note, tools) states its part in an event here: the fields it reads,
 // which inputs concern it, and what it runs ahead of the event and once it
 // went through. The hook of the event reads the input for each concern, runs
@@ -98,6 +98,7 @@ import {
   SessionStartInputSchema,
 } from "./session-lifecycle.ts";
 import { type SidecarState, startSidecar } from "./sidecar.ts";
+import { type PipeState, startPipe } from "./module-pipe.ts";
 import {
   SubagentTurnInputSchema,
   subagentTurnCompleted,
@@ -219,6 +220,7 @@ export async function fanOut<E, R>(
 /** What the concerns observing the events read and write. */
 type BusState = LifecycleState &
   SidecarState &
+  PipeState &
   AgyNoticeState &
   AgyToolState &
   ForkState &
@@ -250,6 +252,7 @@ export function registerBus(on: On, state: BusState): void {
         after: (input) => sessionStarted($, state, input),
       }),
       concern("sidecar", AnyInputSchema, { after: () => startSidecar($, state) }),
+      concern("module-pipe", AnyInputSchema, { after: () => startPipe($, state) }),
       concern("session-facts", AnyInputSchema, {
         after: () => {
           void sessionBegan($, state);
@@ -295,6 +298,11 @@ export function registerBus(on: On, state: BusState): void {
       concern("sidecar", CommandRunInputSchema, {
         when: (input) => changesSessionId(input.command),
         after: () => startSidecar($, state),
+      }),
+      // The same pipe, named again under the new id (DR-0071 Q3).
+      concern("module-pipe", CommandRunInputSchema, {
+        when: (input) => changesSessionId(input.command),
+        after: () => startPipe($, state),
       }),
       concern("session-facts", CommandRunInputSchema, {
         when: (input) => changesSessionId(input.command),

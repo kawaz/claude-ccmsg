@@ -33,6 +33,7 @@
       "@ccmsg/protocol/permit-request": ["./packages/protocol/src/permit-request.ts"],
       "@ccmsg/protocol/protocol-version": ["./packages/protocol/src/protocol-version.ts"],
       "@ccmsg/protocol/request-override": ["./packages/protocol/src/request-override.ts"],
+      "@ccmsg/protocol/session-files": ["./packages/protocol/src/session-files.ts"],
       "@ccmsg/protocol/sidecar": ["./packages/protocol/src/sidecar.ts"],
       "@ccmsg/daemon": ["./packages/daemon/src/server.ts"],
       "@ccmsg/daemon/run": ["./packages/daemon/src/run.ts"],

@@ -7,6 +7,8 @@
 //   session-lifecycle.ts  whether the session has a composer, the id it runs
 //                         under and its generation, its state file
 //   sidecar.ts            the run's sidecar and the requests through it
+//   module-pipe.ts        the run's pipe to the daemon (DR-0071): its name,
+//                         requests and their replies, opening it again
 //   own-terminal.ts       the hyoui terminal checked to be this claude's,
 //                         which the run names and presses keys on
 //   session-facts.ts      the main thread's facts: model, effort, window, turn
@@ -66,6 +68,7 @@ import { type FactsState, newFactsState } from "./facts.ts";
 import { type ForkState, newForkState } from "./fork-ask.ts";
 import type { TerminalState } from "./own-terminal.ts";
 import { newPromptSendState, type PromptSendState } from "./prompt-send.ts";
+import { newPipeState, type PipeState } from "./module-pipe.ts";
 import { type LifecycleState, newLifecycleState } from "./session-lifecycle.ts";
 import { newSidecarState, type SidecarState } from "./sidecar.ts";
 import { registerToolCalls } from "./tools.ts";
@@ -82,6 +85,7 @@ import { newTurnAbortState, type TurnAbortState } from "./turn-abort.ts";
  * read, so what a concern touches is still stated by its types. */
 export type ModuleState = LifecycleState &
   SidecarState &
+  PipeState &
   AgyNoticeState &
   AgyToolState &
   PromptSendState &
@@ -96,6 +100,7 @@ export function newState(): ModuleState {
   return {
     ...newLifecycleState(),
     ...newSidecarState(),
+    ...newPipeState(),
     ...newAgyNoticeState(),
     ...newAgyToolState(),
     ...newPromptSendState(),

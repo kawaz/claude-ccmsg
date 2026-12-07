@@ -76,6 +76,9 @@ function fakeEngine(): Fake {
           return fake.run !== undefined ? fake.run(argv) : { exitCode: 0, stdout: "", stderr: "" };
         },
         spawn: unused,
+        open: unused,
+        send: unused,
+        read: unused,
       },
       tool: { register: unused },
       env: { get: async (name) => env[name] },

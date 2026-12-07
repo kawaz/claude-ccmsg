@@ -29,6 +29,7 @@ import {
   SidecarRunIdSchema,
 } from "@ccmsg/protocol/sidecar";
 import { concern, fanOut } from "./bus.ts";
+import { type FakePipes, fakePipes } from "./fake-pipe.ts";
 import { type ModuleState, register } from "./register.ts";
 import {
   AnyInputSchema,
@@ -331,6 +332,9 @@ function fakeEngine(
     /** What the daemon answers `agy_models` with: AGY_CHOICES when absent,
      * a function answering each ask in turn. */
     agyModels?: () => OpAnswer;
+    /** The children the module holds open (`$.process.open`, DR-0071):
+     * absent, an engine without `$.process.open`. */
+    pipes?: FakePipes;
   } = {},
 ): Fake {
   // HYOUI_NAMESPACE is still exported by environments set up for older hyoui;
@@ -526,6 +530,20 @@ function fakeEngine(
         const stream = controlledStream();
         spawns.push({ argv, stream });
         return stream.gen;
+      },
+      // Without `pipes`, the engine of a Claude Code before 2.1.336, which
+      // has no `$.process.open`.
+      open: async (request) => {
+        if (options.pipes === undefined) throw new TypeError("$.process.open is not a function");
+        return options.pipes.open(request);
+      },
+      send: async (input) => {
+        if (options.pipes === undefined) throw new TypeError("$.process.send is not a function");
+        return options.pipes.send(input);
+      },
+      read: async (input) => {
+        if (options.pipes === undefined) throw new TypeError("$.process.read is not a function");
+        return options.pipes.read(input);
       },
     },
     tool: {
@@ -5396,4 +5414,125 @@ describe("the terminal the module presses keys on is checked to be its own", () 
     });
     expect(fake.checks).toEqual([]);
   });
+});
+
+describe("the pipe the module keeps to the daemon (DR-0071)", () => {
+  const STATE_FILE = (sid: string) => `/home/k/.local/state/ccmsg/sessions/${sid}.json`;
+
+  // The pipe is the CLI beside the module; its run's name is the run the
+  // sidecar names (the daemon counts one run), with the session's place as
+  // the state file says and the terminal checked to be this claude's.
+  test("session.start opens `ccmsg sidecar pipe` and names the run the sidecar names", async () => {
+    const pipes = fakePipes();
+    const fake = fakeEngine({
+      pipes,
+      env: {
+        HOME: "/home/k",
+        HYOUI_SESSION_ID: "term-1",
+        CLAUDE_CONFIG_DIR: "/h/.claude-a",
+      },
+      files: {
+        [STATE_FILE("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")]: JSON.stringify({
+          cwd: "/w",
+          repo_root: "/",
+          branch: "main",
+          updated_at: "2026-12-07T00:00:00Z",
+        }),
+      },
+    });
+    registerOn(fake);
+    await fire(fake, "session.start", START, async () => ({}));
+    await settle();
+    await settle();
+    expect(pipes.opened.map((p) => p.argv)).toEqual([["/plugin/bin/ccmsg", "sidecar", "pipe"]]);
+    const sidecarArgv = spawned(fake, 0).argv;
+    const [name] = pipes.opened[0]?.requests ?? [];
+    expect(name).toEqual({
+      op: "module_hello",
+      sid: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      protocol: PROTOCOL_VERSION,
+      ccmsg_version: "9.9.9",
+      cwd: "/w",
+      repo_root: "/",
+      branch: "main",
+      config_dir: "/h/.claude-a",
+      run_id: flagOf(sidecarArgv, "--run"),
+      started_at: Number(flagOf(sidecarArgv, "--started-at")),
+      hyoui_session_id: "term-1",
+      request_id: "m1",
+    });
+    expect(fake.logs).toContain(
+      "ccmsg pipe: the run is named as aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    );
+  });
+
+  // /clear and /resume name the run again on the same pipe (DR-0071 Q3).
+  for (const name of ["clear", "resume"]) {
+    test(`/${name} names the run again on the same pipe`, async () => {
+      const pipes = fakePipes();
+      const fake = fakeEngine({ pipes });
+      registerOn(fake);
+      await fire(fake, "session.start", START, async () => ({}));
+      await settle();
+      await fire(fake, "command.run", command(name), async () => {
+        fake.sid.value = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        return {};
+      });
+      await settle();
+      await settle();
+      expect(pipes.opened.length).toBe(1);
+      const names = pipes.opened[0]?.requests ?? [];
+      expect(names.map((r) => [r.op, r.sid])).toEqual([
+        ["module_hello", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"],
+        ["module_hello", "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee"],
+      ]);
+      expect(names[0]?.run_id).toBe(names[1]?.run_id);
+    });
+  }
+
+  test("another command names nothing again", async () => {
+    const pipes = fakePipes();
+    const fake = fakeEngine({ pipes });
+    registerOn(fake);
+    await fire(fake, "session.start", START, async () => ({}));
+    await settle();
+    await fire(fake, "command.run", command("compact"), async () => ({}));
+    await settle();
+    expect(pipes.opened.length).toBe(1);
+    expect(pipes.opened[0]?.requests.length).toBe(1);
+  });
+
+  // DR-0071 §8: a Claude Code before 2.1.336 has no `$.process.open`. The
+  // module keeps no pipe and says so once; the sidecar is kept as before.
+  test("a Claude Code without $.process.open: no pipe, one line in the debug log", async () => {
+    const fake = fakeEngine();
+    registerOn(fake);
+    await fire(fake, "session.start", START, async () => ({}));
+    await settle();
+    await fire(fake, "command.run", command("clear"), async () => {
+      fake.sid.value = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+      return {};
+    });
+    await settle();
+    expect(fake.logs.filter((l) => l.startsWith("ccmsg pipe:"))).toEqual([
+      "ccmsg pipe: this Claude Code cannot hold a child open ($.process.open, 2.1.336 or later): no pipe to the daemon (TypeError: $.process.open is not a function)",
+    ]);
+    expect(fake.spawns.length).toBe(2);
+    expect(fake.timers).toEqual([]);
+  });
+
+  for (const [name, e] of [
+    ["isInteractive false (-p)", { isInteractive: false, surface: null }],
+    ["surface null", { isInteractive: true, surface: null }],
+  ] as const) {
+    test(`a session without a composer gets no pipe (${name})`, async () => {
+      const pipes = fakePipes();
+      const fake = fakeEngine({ pipes });
+      registerOn(fake);
+      await fire(fake, "session.start", e, async () => ({}));
+      await fire(fake, "command.run", command("clear"), async () => ({}));
+      await settle();
+      expect(pipes.opened).toEqual([]);
+    });
+  }
 });

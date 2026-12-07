@@ -53,7 +53,7 @@ async function helloOf($: Engine, asked: string | undefined): Promise<OpHello> {
 }
 
 /** The plugin's version, or undefined when package.json does not say it. */
-async function pluginVersion($: Engine): Promise<string | undefined> {
+export async function pluginVersion($: Engine): Promise<string | undefined> {
   try {
     const read = parseWith(
       PackageVersionTextSchema,
@@ -67,8 +67,19 @@ async function pluginVersion($: Engine): Promise<string | undefined> {
   return undefined;
 }
 
+/** The daemon's state dir, as the session's environment names it: from
+ * `HOME` unless CCMSG_STATE_DIR or XDG_STATE_HOME names it. */
+export async function moduleStateDir($: Engine): Promise<string> {
+  const [stateHome, xdgStateHome, home] = await Promise.all([
+    $.env.get("CCMSG_STATE_DIR"),
+    $.env.get("XDG_STATE_HOME"),
+    $.env.get("HOME"),
+  ]);
+  return stateDirOf({ CCMSG_STATE_DIR: stateHome, XDG_STATE_HOME: xdgStateHome }, home ?? "");
+}
+
 /** Whether `path` is there; a check that fails says nothing either way. */
-async function exists($: Engine, path: string): Promise<boolean | undefined> {
+export async function exists($: Engine, path: string): Promise<boolean | undefined> {
   try {
     return await $.fs.exists(path);
   } catch {
@@ -96,15 +107,7 @@ export async function daemonOp(
   request: RequestInput,
   options: { readonly timeoutMs?: number; readonly sid?: string } = {},
 ): Promise<DaemonOpOutcome> {
-  const [stateHome, xdgStateHome, home] = await Promise.all([
-    $.env.get("CCMSG_STATE_DIR"),
-    $.env.get("XDG_STATE_HOME"),
-    $.env.get("HOME"),
-  ]);
-  const stateDir = stateDirOf(
-    { CCMSG_STATE_DIR: stateHome, XDG_STATE_HOME: xdgStateHome },
-    home ?? "",
-  );
+  const stateDir = await moduleStateDir($);
   const socketPath = `${stateDir}/${OP_HTTP_SOCKET}`;
   const body: OpBody = { ...request, hello: await helloOf($, options.sid) };
   const fetching = $.http.fetch(`http://ccmsg${OP_HTTP_PATH}`, {

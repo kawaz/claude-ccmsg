@@ -22,6 +22,7 @@
     "./protocol-version": "./src/protocol-version.ts",
     "./request-override": "./src/request-override.ts",
     "./say-command": "./src/say-command.ts",
+    "./session-files": "./src/session-files.ts",
     "./sidecar": "./src/sidecar.ts"
   },
   "dependencies": {
