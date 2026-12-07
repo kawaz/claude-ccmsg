@@ -28,35 +28,33 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # 組み込みの起動コマンド (packages/daemon/src/default-launch-command.sh) は zsh で動き、
-      # そのテストと config の既定 (`zsh -f <スクリプト>`) は zsh を PATH に要る。
+      # 組み込み起動コマンド (packages/daemon/src/default-launch-command.sh) は zsh で動作し、
+      # 関連テストと既定設定 (`zsh -f <スクリプト>`) でも PATH 上に zsh が必要。
       - name: Install zsh
         if: runner.os == 'Linux'
         run: command -v zsh || { sudo apt-get update && sudo apt-get install -y zsh; }
 
-      # justfile の `test` / `coverage` recipe は lint と typecheck に依存しているので、
-      # 1 つの step で lint → typecheck → test の順に走る (step を分けると依存で同じ
-      # recipe が繰り返し走る)。
-      # `test` (bun test)。packages/daemon/test/integration.test.ts の
-      # 二重起動防止テストが packages/daemon/src/flock.ts の flock(2) を実際に exercise する。
-      # ubuntu-latest で通ることで libc.so.6 経路 (docs/issue/2026-07-03-mvp-followups.md
-      # 受け入れ条件 1) が CI 上で継続検証される。
+      # `test` / `coverage` レシピは lint・typecheck に依存するため、1 ステップでまとめて実行する
+      # (ステップ分割すると依存レシピが重複実行される)。
+      # packages/daemon/test/integration.test.ts の二重起動防止テストが
+      # packages/daemon/src/flock.ts の flock(2) を実行するため、ubuntu-latest 通過で
+      # libc.so.6 経路 (docs/issue/archive/2026-07-03-mvp-followups.md 受け入れ条件 1) を継続検証する。
       - name: Test
         if: matrix.os != 'macos-latest'
         run: just test
 
-      # justfile の `coverage` recipe (bun test --coverage + package 別下限の検査)。
-      # 下限 (justfile の coverage-thresholds) は macOS での実測から決めているので macOS だけで測る
-      # (docs/findings/2026-10-14-test-coverage-baseline.md)
+      # `coverage` レシピ (bun test --coverage + package 別下限検証)。
+      # 下限 (justfile の coverage-thresholds) は macOS 実測値基準のため macOS のみで計測する
+      # (docs/findings/2026-10-14-test-coverage-baseline.md)。
       - name: Test with coverage
         if: matrix.os == 'macos-latest'
         run: just coverage
 
-      # validate (claude plugin validate .) は claude CLI が runner に無いため CI では実行しない。
+      # validate (claude plugin validate .) は runner に claude CLI がないため CI では省略する。
 
-  # hooks module の bundle (hooks/register.bundle.js) が今の source の bundle か。
-  # bundle の中身は bundler の版で変わるので、上の job の latest ではなく、
-  # bundle の 1 行目が記録している、それを作った bun で確かめる (hooks/bundle.ts)。
+  # hooks module の bundle (hooks/register.bundle.js) が現行ソースと一致するか検証する。
+  # bundle 出力は bundler バージョンに依存するため、latest ではなく bundle 1 行目に記録された
+  # bun バージョンで検証する (hooks/bundle.ts)。
   hooks-bundle:
     runs-on: ubuntu-latest
     steps:

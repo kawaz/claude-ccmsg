@@ -73,8 +73,9 @@ build-translate-helper:
     mkdir -p packages/translate-helper/.build
     swiftc -parse-as-library -framework Translation packages/translate-helper/main.swift -o packages/translate-helper/.build/translate-helper
 
-# lint (justfile フォーマット確認 + oxlint (type-aware) + oxfmt の整形確認。TS の型チェックは typecheck recipe で行う)
-# oxlint は入れ子の .oxlintrc.json を探すので、tmp.local/ の下に置いた worker の jj workspace の設定を拾って落ちる。設定はリポ直下の 1 つだけなので入れ子の読み込みを切り、tmp.local は ignorePatterns で外す
+# lint (justfile フォーマット確認 + oxlint (type-aware) + oxfmt 整形確認 + docs-lint。TS 型チェックは typecheck レシピで行う)
+# oxlint は入れ子の .oxlintrc.json を探索して tmp.local/ 配下の jj workspace 設定まで拾ってしまうため、
+# ルート設定のみを使う --disable-nested-config を付け、tmp.local は ignorePatterns で除外する
 lint:
     just --fmt --check --unstable
     bun x oxlint --disable-nested-config
@@ -109,16 +110,15 @@ test: lint typecheck
     bun packages/testkit/src/warm.ts
     env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CCMSG_SID bun test
 
-# 隔離 daemon を立て、playwright で webui を開く (docs/TESTING.md の「実ブラウザの試験」)。
-# just test の bun test は *.e2e.ts を拾わないので、ここで file を名指しして走らせる
-# (bunfig.toml の preload は同じく効く)。CI と push の gate には入れていない。
-# ブラウザ本体が無ければ先に `just e2e-install`。
-# webui の実ブラウザの試験 (packages/webui/e2e/*.e2e.ts、chromium と webkit)
+# 隔離 daemon を起動し Playwright で webui を検証する (docs/TESTING.md「実ブラウザテスト」)。
+# just test の bun test は *.e2e.ts を拾わないため、ここでファイル指定して実行する
+# (bunfig.toml の preload は同様に有効)。CI / push ゲート外。ブラウザ未導入時は先に `just e2e-install`。
+# webui 実ブラウザテスト (packages/webui/e2e/*.e2e.ts、Chromium と WebKit)
 e2e:
     #!/usr/bin/env bash
     set -euo pipefail
     files=(); for f in packages/webui/e2e/*.e2e.ts; do files+=("./$f"); done
-    # 流している間は macOS の画面を消さない (caffeinate -d。消えている画面は点けないので、始まりの判定は消えたままの画面を見る)。手で掛けたロックは防がない
+    # 実行中の macOS 画面消灯を防ぐ (caffeinate -d。消灯済み画面は点けないため開始判定は維持)。手動ロックは防げない
     keep=(); if [[ "$(uname)" == Darwin ]] && command -v caffeinate >/dev/null; then keep=(caffeinate -d); fi
     ${keep[@]+"${keep[@]}"} env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CCMSG_SID bun test --preload ./packages/webui/e2e/screen-check.ts "${files[@]}"
 
@@ -174,10 +174,9 @@ validate: lint
 build-hooks:
     bun hooks/bundle.ts
 
-# 配る bundle (hooks/register.bundle.js) が今の source の bundle か確かめる。
-# GitHub CI は bundle の 1 行目が記録している bun でこれを走らせる (.github/workflows/ci.yml の hooks-bundle)
-# 続けて `claude plugin validate .` で、engine がその bundle を読み込めるか (同じ event の matcher なしの重複登録、
-# top-level の関数以外へ `$` を渡す形などは module ごと読み込まれない) を確かめる。claude の無い GitHub CI では飛ばす
+# 配布 bundle (hooks/register.bundle.js) が現行ソースと一致するか確認する。
+# GitHub CI では bundle 1 行目に記録された bun バージョンで検証する (.github/workflows/ci.yml の hooks-bundle)。
+# 続けて `claude plugin validate .` で engine が bundle を読み込めるか検証する (claude 未導入の CI では省略)
 check-hooks-bundle:
     bun hooks/bundle.ts --check
     if command -v claude >/dev/null; then claude plugin validate .; else echo "claude: not installed, plugin validate skipped" >&2; fi
@@ -186,10 +185,10 @@ check-hooks-bundle:
 version:
     @bump-semver get {{ version-files }} --no-hint
 
-# PATH の launcher (packages/cli/path-launcher.sh) を dest に copy する (DR-0032 §2.2-4)。
-# symlink でなく copy なのは、launcher が plugin の版を毎回 installed_plugins.json から
-# 引くので置き場が plugin cache に縛られる理由が無く、cache の版ディレクトリは update で消えるから。
-# dest に launcher 以外の物 (symlink を含む) があれば上書きせず止める。launcher の古い copy は置き換える
+# PATH ランチャー (packages/cli/path-launcher.sh) を dest へコピーする (DR-0032 §2.2-4)。
+# symlink ではなくコピーにするのは、実行時に installed_plugins.json から最新版を引くため
+# プラグインキャッシュの旧版ディレクトリ削除の影響を受けないため。
+# dest にランチャー以外のファイル (symlink 含む) がある場合は上書きせず停止する
 [script]
 install-launcher dest=(env("HOME") / ".local/bin/ccmsg"):
     src=packages/cli/path-launcher.sh
@@ -297,10 +296,10 @@ check-changelog version="":
     printf >&2 '%s\n\n%s\n\n- <この版で変わったことを 1 行ずつ、数行で>\n\n' "$want" "$(date +%Y-%m-%d)"
     exit 1
 
-# protocol の契約 (packages/protocol/src/) が main@origin から変わり、かつ hooks の bundle の中身 (1 行目の bun の記録を除く) も変わっていれば、
-# PROTOCOL_VERSION (major か minor) も動いているか検証 (DR-0002 §4)。bundle が変わらない = module が取り込む契約は変わっていない (webui 向け等) ので bump 不要。
-# protocol-version.ts だけの変更 (bump のみ) は通す。PROTOCOL_VERSION の値は宣言の 1 行を空白を除いて比べる。
-# bundle は check-hooks-bundle で作業コピーの source と一致が確かめられている前提 (ci の後に走る)
+# protocol 契約 (packages/protocol/src/) が main@origin から変更され、かつ hooks bundle 本文 (1 行目を除く) も
+# 変わっていれば PROTOCOL_VERSION (major または minor) の更新を要求する (DR-0002 §4)。
+# bundle が不変なら module 契約は変わっていない (webui 向け等) ため bump 不要。
+# protocol-version.ts のみの変更は通過させる。bundle の最新性は先行する check-hooks-bundle で保証済み
 [private]
 [script]
 check-protocol-bumped:

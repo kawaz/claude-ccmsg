@@ -234,8 +234,8 @@ describe("bin/ccmsg __ccmsg_ensure_deps", () => {
     }
   });
 
-  // bun は入れ込みの始めに node_modules を作るので、ディレクトリが在ることは
-  // 入れ込みが済んだことを意味しない (途中のものや、殺されて途中で止まったもの)。
+  // bun はインストール開始時に node_modules を作るため、ディレクトリの存在だけでは
+  // 完了を判定できない（途中状態や中断された残骸がありうる）。
   test("node_modules が在っても済んだ印が無ければ root で frozen install を走らせる", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "ccmsg-root-"));
     try {
