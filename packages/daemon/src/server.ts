@@ -5587,12 +5587,17 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         // the tool's hook can take: a run not taken or refused by then is
         // answered `running`, and what became of it is told into the asking
         // conversation, as a late launch's (DR-0066 §6, DR-0071 Q12).
-        const running = daemon.agy.run(
-          id.sid,
-          req.run,
-          req.agent_id,
+        const cwd =
           daemon.agentsPoller.cache.agents.find((a) => a.sessionId === id.sid)?.cwd ??
-            daemon.sessions.get(id.sid)?.meta.cwd,
+          daemon.sessions.get(id.sid)?.meta.cwd;
+        const running = daemon.agy.run(
+          {
+            sid: id.sid,
+            ...(req.agent_id !== undefined ? { agentId: req.agent_id } : {}),
+            ...(cwd !== undefined ? { cwd } : {}),
+            ...(req.tmpdir !== undefined ? { tmpdir: req.tmpdir } : {}),
+          },
+          req.run,
         );
         const within = await withinToolWait(daemon, running);
         if (within.late) {

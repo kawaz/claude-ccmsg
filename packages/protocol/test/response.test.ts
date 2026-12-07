@@ -409,7 +409,10 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
     { ok: true, outcome: "done", exit_code: 143, stdout: "", stderr: "" },
     { ok: true, outcome: "running" },
   ],
-  agy_run: [{ ok: true, agyid: "c1", seq: 1, ahead: 0 }],
+  agy_run: [
+    { ok: true, agyid: "c1", seq: 1, ahead: 0, tmpdir: "/tmp/s/agy-x1" },
+    { ok: true, agyid: "c1", seq: 2, ahead: 1 },
+  ],
   agy_status: [
     { ok: true, agyid: "c1", process: "none", pending: 0, undelivered: [] },
     {

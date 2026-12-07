@@ -8,8 +8,8 @@
 //   - 待ちの内に配送が終わらなかった send_message は、宛先を unconfirmed で
 //     答え、配送は続けて daemon.log に結果を書く
 //   - 待ちの内に受け付けも断りもしなかった agy_run は running で答え、
-//     受け付けた結果 (agyid・seq・ahead) を呼んだセッションの会話へ daemon
-//     からの知らせとして入れる
+//     受け付けた結果 (agyid・seq・ahead と、新しい会話なら agy の TMPDIR) を
+//     呼んだセッションの会話へ daemon からの知らせとして入れる
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -120,10 +120,12 @@ describe("the wait of a tool's request", () => {
   });
 
   // 何を保証するか: agy の起動 (init の待ち) が待ちを超えた agy_run は running で
-  // 答え、受け付けた時に agyid・seq・ahead を呼んだセッションの会話へ daemon
+  // 答え、受け付けた時に agyid・seq・ahead と、新しい会話の agy の TMPDIR (呼んだ
+  // セッションの TMPDIR の下に作ったもの、§2) を呼んだセッションの会話へ daemon
   // からの知らせとして入れる (DR-0066 §6、launch の running と同じ経路)。
   test("an agy run not taken within the wait is answered running, and told when taken", async () => {
     const work = fs.realpathSync(tmp("ccmsg-tool-wait-"));
+    const sessionTmpdir = fs.realpathSync(tmp("ccmsg-tool-wait-session-"));
     const ctx = await daemon({ agy: { command: [process.execPath, FAKE_AGY] } });
     ctx.daemon.toolWaitMs = 1;
     const { h, c } = await liveSession(ctx, SENDER, LIVE_PID);
@@ -131,6 +133,7 @@ describe("the wait of a tool's request", () => {
       await c.requestOk({
         op: "agy_run",
         run: { prompt: "hello", model: "carbon", cwd: work },
+        tmpdir: sessionTmpdir,
       }),
     ).toEqual({ ok: true, outcome: "running" });
     const frame = await h.nextUser();
@@ -140,12 +143,17 @@ describe("the wait of a tool's request", () => {
     const at = body.indexOf(prefix);
     expect(at).toBeGreaterThanOrEqual(0);
     const taken = parseWith(
-      jsonText(v.object({ agyid: v.string(), seq: v.number(), ahead: v.number() })),
+      jsonText(
+        v.object({ agyid: v.string(), seq: v.number(), ahead: v.number(), tmpdir: v.string() }),
+      ),
       body.slice(at + prefix.length).split("\n")[0] ?? "",
     );
     if (!taken.ok) throw new Error(taken.failure.summary);
     expect(taken.value.seq).toBe(1);
     expect(taken.value.ahead).toBe(0);
+    expect(fs.readdirSync(sessionTmpdir).map((name) => `${sessionTmpdir}/${name}`)).toEqual([
+      taken.value.tmpdir,
+    ]);
     await untilLogged(ctx, new RegExp(`agy_run: told ${SENDER}: delivered`));
   });
 
@@ -154,6 +162,7 @@ describe("the wait of a tool's request", () => {
   // 知らせで入れる。
   test("an agy run refused after the wait is told with the refusal's words", async () => {
     const work = fs.realpathSync(tmp("ccmsg-tool-wait-"));
+    const sessionTmpdir = fs.realpathSync(tmp("ccmsg-tool-wait-session-"));
     const ctx = await daemon(
       { agy: { command: [process.execPath, FAKE_AGY] } },
       { FAKE_AGY_MODE: "fail_before_init" },
@@ -161,7 +170,11 @@ describe("the wait of a tool's request", () => {
     ctx.daemon.toolWaitMs = 1;
     const { h, c } = await liveSession(ctx, SENDER, LIVE_PID);
     expect(
-      await c.requestOk({ op: "agy_run", run: { prompt: "hello", model: "carbon", cwd: work } }),
+      await c.requestOk({
+        op: "agy_run",
+        run: { prompt: "hello", model: "carbon", cwd: work },
+        tmpdir: sessionTmpdir,
+      }),
     ).toEqual({ ok: true, outcome: "running" });
     const { body } = parseEnvelope((await h.nextUser()).message.content);
     expect(body).toContain("ccmsg の agy の run が終わり、受け付けなかった: ");

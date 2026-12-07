@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import {
+  type AgyAsker,
   type AgyDelivery,
   AgyConversations,
   type AgyDeps,
@@ -15,6 +16,7 @@ import {
   placeholderProcessView,
 } from "../src/agy.ts";
 import { AGY_OFFERED_SERIES, AgyModels } from "../src/agy-models.ts";
+import { userTempDir } from "../src/user-temp-dir.ts";
 
 const FAKE_AGY = fileURLToPath(new URL("./fake-agy.ts", import.meta.url));
 
@@ -73,7 +75,12 @@ function body(d: Delivered | undefined) {
 const StartSchema = v.pipe(
   v.string(),
   v.parseJson(),
-  v.object({ args: v.array(v.string()), env: v.array(v.string()), pid: v.number() }),
+  v.object({
+    args: v.array(v.string()),
+    env: v.array(v.string()),
+    tmpdir: v.optional(v.string()),
+    pid: v.number(),
+  }),
 );
 
 /** The kept list of agy's models (§3). */
@@ -92,6 +99,7 @@ const RecordSchema = v.pipe(
 
 let root: string;
 let workDir: string;
+let sessionTmpdir: string;
 let startLog: string;
 let deliveries: Deliveries;
 const made: AgyConversations[] = [];
@@ -100,6 +108,8 @@ beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "ccmsg-agy-test-"));
   workDir = path.join(root, "work");
   fs.mkdirSync(workDir);
+  sessionTmpdir = path.join(root, "session-tmp");
+  fs.mkdirSync(sessionTmpdir);
   startLog = path.join(root, "starts.jsonl");
   deliveries = new Deliveries();
 });
@@ -186,8 +196,19 @@ function conversations(
   return made1;
 }
 
+/** The session `sid` (and its subagent `agentId`) asking a run: its project
+ * directory is workDir and its `$TMPDIR` sessionTmpdir. */
+function asker(sid: string, agentId?: string): AgyAsker {
+  return {
+    sid,
+    ...(agentId !== undefined ? { agentId } : {}),
+    cwd: workDir,
+    tmpdir: sessionTmpdir,
+  };
+}
+
 async function newRun(c: AgyConversations, prompt = "hello", extra: object = {}) {
-  const run = await c.run("sid-1", { prompt, model: "flash", ...extra }, undefined, workDir);
+  const run = await c.run(asker("sid-1"), { prompt, model: "flash", ...extra });
   if (!run.ok) throw new Error(`run refused: ${run.code} ${run.msg}`);
   return run.value;
 }
@@ -297,7 +318,7 @@ describe("run (§6)", () => {
     const first = await newRun(c, "sleep:200:one");
     const more = await Promise.all(
       ["two", "three"].map((prompt) =>
-        c.run("sid-2", { agyid: first.agyid, prompt }, "agent-1", workDir),
+        c.run(asker("sid-2", "agent-1"), { agyid: first.agyid, prompt }),
       ),
     );
     expect(more.map((m) => (m.ok ? [m.value.seq, m.value.ahead] : m.code))).toEqual([
@@ -315,31 +336,30 @@ describe("run (§6)", () => {
 
   test("refusals start nothing: no agy section, an unknown agyid, a dirs entry the host cannot keep, a cwd that is not a directory", async () => {
     const none = conversations({ config: undefined });
-    const a = await none.run("s", { prompt: "p", model: "flash" }, undefined, workDir);
+    const a = await none.run(asker("s"), { prompt: "p", model: "flash" });
     expect(a.ok ? "ok" : a.code).toBe("agy_not_configured");
     const c = conversations();
-    const b = await c.run("s", { agyid: "never-seen", prompt: "p" }, undefined, workDir);
+    const b = await c.run(asker("s"), { agyid: "never-seen", prompt: "p" });
     expect(b.ok ? "ok" : b.code).toBe("agy_unknown_conversation");
     for (const dirs of [
       [{ path: workDir, write: false }],
       [{ path: workDir, write: true, containerpath: "/w" }],
     ]) {
-      const d = await c.run("s", { prompt: "p", model: "flash", dirs }, undefined, workDir);
+      const d = await c.run(asker("s"), { prompt: "p", model: "flash", dirs });
       expect(d.ok ? "ok" : d.code).toBe("agy_dirs_unsupported");
     }
-    const e = await c.run(
-      "s",
-      { prompt: "p", model: "flash", cwd: path.join(root, "none") },
-      undefined,
-      workDir,
-    );
+    const e = await c.run(asker("s"), {
+      prompt: "p",
+      model: "flash",
+      cwd: path.join(root, "none"),
+    });
     expect(e.ok ? "ok" : e.code).toBe("invalid_args");
     expect(starts()).toHaveLength(0);
   });
 
   test("agy that fails before init: not started, with what agy said (A23)", async () => {
     const c = conversations({ env: { FAKE_AGY_MODE: "fail_before_init" } });
-    const run = await c.run("s", { prompt: "p", model: "flash" }, undefined, workDir);
+    const run = await c.run(asker("s"), { prompt: "p", model: "flash" });
     expect(run.ok).toBe(false);
     if (!run.ok) {
       expect(run.code).toBe("agy_not_started");
@@ -351,10 +371,154 @@ describe("run (§6)", () => {
 
   test("no init within the wait: the start is stopped and refused", async () => {
     const c = conversations({ env: { FAKE_AGY_MODE: "no_init" }, initWaitMs: 300 });
-    const run = await c.run("s", { prompt: "p", model: "flash" }, undefined, workDir);
+    const run = await c.run(asker("s"), { prompt: "p", model: "flash" });
     expect(run.ok ? "ok" : run.code).toBe("agy_not_started");
     // The group was sent SIGTERM: the stand-in ends.
     await waitGone(starts()[0]?.pid ?? 0);
+  });
+});
+
+// The conversation's own TMPDIR (§2): made by the daemon under the asking
+// session's $TMPDIR, given to every process of the conversation, and named in
+// the answer of the run that started it.
+describe("agy's TMPDIR (§2)", () => {
+  /** The entries of the session's $TMPDIR the daemon made. */
+  function madeUnderSession(): string[] {
+    return fs.readdirSync(sessionTmpdir).map((name) => path.join(sessionTmpdir, name));
+  }
+
+  test("a new conversation's own directory, under the session's TMPDIR and the owner's alone, is agy's TMPDIR and is in the answer", async () => {
+    const c = conversations();
+    const taken = await newRun(c);
+    const made = madeUnderSession();
+    expect(made).toHaveLength(1);
+    expect(path.basename(made[0] ?? "")).toStartWith("agy-");
+    expect(taken.tmpdir).toBe(made[0]);
+    expect(fs.statSync(taken.tmpdir ?? "").mode & 0o777).toBe(0o700);
+    expect(starts()[0]?.tmpdir).toBe(taken.tmpdir);
+    // Each new conversation has its own.
+    const other = await newRun(c, "b");
+    expect(other.tmpdir).not.toBe(taken.tmpdir);
+    expect(madeUnderSession().sort()).toEqual([taken.tmpdir ?? "", other.tmpdir ?? ""].sort());
+  });
+
+  test("a run that goes on uses the same directory and does not name it; one gone is made again", async () => {
+    const first = conversations();
+    // The first request's turn is still under way when the second is written.
+    const taken = await newRun(first, "sleep:300:a");
+    const more = await first.run(asker("sid-2"), { agyid: taken.agyid, prompt: "b" });
+    expect(more.ok ? more.value : more.code).toEqual({
+      ok: true,
+      agyid: taken.agyid,
+      seq: 2,
+      ahead: 1,
+    });
+    await deliveries.until(2);
+    await first.shutdown();
+    await waitGone(starts()[0]?.pid ?? 0);
+    await first.endsRecorded();
+    // The session it was made under ended and its TMPDIR went.
+    fs.rmSync(sessionTmpdir, { recursive: true });
+    const second = conversations();
+    await second.load();
+    const resumed = await second.run(
+      { sid: "sid-3", cwd: workDir, tmpdir: path.join(root, "another-session") },
+      { agyid: taken.agyid, prompt: "c" },
+    );
+    expect(resumed.ok ? resumed.value : resumed.code).toEqual({
+      ok: true,
+      agyid: taken.agyid,
+      seq: 3,
+      ahead: 0,
+    });
+    expect(starts().map((st) => st.tmpdir)).toEqual([taken.tmpdir, taken.tmpdir]);
+    expect(fs.statSync(taken.tmpdir ?? "").isDirectory()).toBe(true);
+    expect(fs.existsSync(path.join(root, "another-session"))).toBe(false);
+  });
+
+  test("a record kept without a TMPDIR gets one under the asking session's at its next process", async () => {
+    const first = conversations();
+    const taken = await newRun(first, "a");
+    await deliveries.until(1);
+    await first.shutdown();
+    await waitGone(starts()[0]?.pid ?? 0);
+    await first.endsRecorded();
+    const file = path.join(root, "state", "agy", taken.agyid, "conversation.json");
+    const { tmpdir: _tmpdir, ...record } = v.parse(
+      v.pipe(v.string(), v.parseJson(), v.looseObject({ tmpdir: v.optional(v.string()) })),
+      fs.readFileSync(file, "utf8"),
+    );
+    fs.writeFileSync(file, JSON.stringify(record));
+    const asking = path.join(root, "asking-session");
+    const second = conversations();
+    await second.load();
+    const resumed = await second.run(
+      { sid: "sid-3", cwd: workDir, tmpdir: asking },
+      { agyid: taken.agyid, prompt: "b" },
+    );
+    expect(resumed.ok ? resumed.value.seq : resumed.code).toBe(2);
+    const given = starts()[1]?.tmpdir ?? "";
+    expect(path.dirname(given)).toBe(asking);
+    expect(fs.readFileSync(file, "utf8")).toContain(JSON.stringify(given));
+  });
+
+  test("a session without a TMPDIR: the directory is made under the temp place the daemon gives what it starts", async () => {
+    const c = conversations();
+    const run = await c.run({ sid: "s", cwd: workDir }, { prompt: "p", model: "flash" });
+    if (!run.ok) throw new Error(`run refused: ${run.code} ${run.msg}`);
+    const made = run.value.tmpdir ?? "";
+    try {
+      expect(path.dirname(made)).toBe(path.resolve(userTempDir() ?? os.tmpdir()));
+      expect(path.basename(made)).toStartWith("agy-");
+      expect(starts()[0]?.tmpdir).toBe(made);
+    } finally {
+      await c.shutdown();
+      await waitGone(starts()[0]?.pid ?? 0);
+      fs.rmSync(made, { recursive: true, force: true });
+    }
+  });
+
+  test("a directory that cannot be made: refused, and agy is not started", async () => {
+    const notADir = path.join(root, "a-file");
+    fs.writeFileSync(notADir, "");
+    const c = conversations();
+    const run = await c.run(
+      { sid: "s", cwd: workDir, tmpdir: notADir },
+      { prompt: "p", model: "flash" },
+    );
+    expect(run.ok ? "ok" : [run.code, run.msg]).toEqual([
+      "agy_tmpdir_unavailable",
+      expect.stringContaining(notADir),
+    ]);
+    expect(starts()).toHaveLength(0);
+  });
+
+  test("a run that goes on whose directory cannot be made again: refused, and agy is not started", async () => {
+    const first = conversations();
+    const taken = await newRun(first, "a");
+    await deliveries.until(1);
+    await first.shutdown();
+    await waitGone(starts()[0]?.pid ?? 0);
+    await first.endsRecorded();
+    // Where the directory was is now under a file.
+    fs.rmSync(sessionTmpdir, { recursive: true });
+    fs.writeFileSync(sessionTmpdir, "");
+    const second = conversations();
+    await second.load();
+    const run = await second.run(asker("s"), { agyid: taken.agyid, prompt: "b" });
+    expect(run.ok ? "ok" : [run.code, run.msg]).toEqual([
+      "agy_tmpdir_unavailable",
+      expect.stringContaining(taken.tmpdir ?? ""),
+    ]);
+    expect(starts()).toHaveLength(1);
+  });
+
+  test("a start that fails leaves no directory behind", async () => {
+    const c = conversations({ env: { FAKE_AGY_MODE: "fail_before_init" } });
+    const run = await c.run(asker("s"), { prompt: "p", model: "flash" });
+    expect(run.ok ? "ok" : run.code).toBe("agy_not_started");
+    expect(starts()[0]?.tmpdir).toStartWith(sessionTmpdir);
+    expect(madeUnderSession()).toEqual([]);
   });
 });
 
@@ -380,7 +544,7 @@ describe("agy's models (§3, K2)", () => {
 
   test("a series agy does not list is refused, naming the ones it does", async () => {
     const c = conversations({ env: listing(["gemini-4-carbon-low", "claude-opus-5-5-high"]) });
-    const run = await c.run("s", { prompt: "p", model: "neon" }, undefined, workDir);
+    const run = await c.run(asker("s"), { prompt: "p", model: "neon" });
     expect(run.ok ? "ok" : [run.code, run.msg]).toEqual([
       "invalid_args",
       "model neon は agy の一覧に無い。carbon / opus のどれかにする",
@@ -417,7 +581,7 @@ describe("agy's models (§3, K2)", () => {
   test("a list that cannot be read: the kept one is used, and with none kept agy is not used", async () => {
     const failing = { FAKE_AGY_MODELS_MODE: "fail" };
     const none = conversations({ env: failing });
-    const refused = await none.run("s", { prompt: "p", model: "flash" }, undefined, workDir);
+    const refused = await none.run(asker("s"), { prompt: "p", model: "flash" });
     expect(refused.ok ? "ok" : [refused.code, refused.msg]).toEqual([
       "agy_models_unavailable",
       expect.stringContaining("authentication required"),
@@ -469,7 +633,7 @@ describe("a conversation without a process (§6, §10)", () => {
     await waitGone(starts()[0]?.pid ?? 0);
     const second = conversations();
     await second.load();
-    const run = await second.run("s", { agyid: taken.agyid, prompt: "b" }, undefined, workDir);
+    const run = await second.run(asker("s"), { agyid: taken.agyid, prompt: "b" });
     expect(run.ok ? run.value.seq : run.code).toBe(2);
     await deliveries.until(2);
     const resumed = starts()[1]?.args ?? [];
@@ -498,7 +662,7 @@ describe("a conversation without a process (§6, §10)", () => {
     );
     const second = conversations();
     await second.load();
-    const run = await second.run("s", { agyid: taken.agyid, prompt: "b" }, undefined, workDir);
+    const run = await second.run(asker("s"), { agyid: taken.agyid, prompt: "b" });
     expect(run.ok ? run.value.seq : run.code).toBe(2);
     await deliveries.until(2);
     const resumed = starts()[1]?.args ?? [];
@@ -519,7 +683,7 @@ describe("a conversation without a process (§6, §10)", () => {
     await waitGone(starts()[0]?.pid ?? 0);
     const second = conversations({ env: { FAKE_AGY_MODE: "other_id" } });
     await second.load();
-    const run = await second.run("s", { agyid: taken.agyid, prompt: "b" }, undefined, workDir);
+    const run = await second.run(asker("s"), { agyid: taken.agyid, prompt: "b" });
     expect(run.ok ? "ok" : run.code).toBe("agy_conversation_mismatch");
   });
 
@@ -565,7 +729,7 @@ describe("responses (§7)", () => {
     const c = conversations();
     const taken = await newRun(c, "a", { verbose: true });
     await deliveries.until(1);
-    await c.run("s", { agyid: taken.agyid, prompt: "b", verbose: true }, undefined, workDir);
+    await c.run(asker("s"), { agyid: taken.agyid, prompt: "b", verbose: true });
     await deliveries.until(2);
     const second = body(deliveries.got[1]);
     expect(second.usage).toEqual({ input_tokens: 100, cache_read_tokens: 0 });
@@ -597,7 +761,7 @@ describe("status (§8)", () => {
     const c = conversations();
     const a = await newRun(c, "a");
     const b = await newRun(c, "b");
-    await c.run("other-sid", { prompt: "c", model: "flash" }, undefined, workDir);
+    await c.run(asker("other-sid"), { prompt: "c", model: "flash" });
     const list = await c.status("sid-1", null);
     expect(
       list.ok && "conversations" in list.value ? list.value.conversations.map((x) => x.agyid) : [],
@@ -633,7 +797,7 @@ describe("abort (§9)", () => {
     };
     const c = conversations({ processes: view });
     const taken = await newRun(c, "sleep:5000:a");
-    await c.run("s", { agyid: taken.agyid, prompt: "b" }, undefined, workDir);
+    await c.run(asker("s"), { agyid: taken.agyid, prompt: "b" });
     const aborted = await c.abort(taken.agyid);
     expect(aborted.ok ? aborted.value.outcome : aborted.code).toBe("aborted");
     await deliveries.until(2);
@@ -679,7 +843,7 @@ describe("the daemon's end and the next daemon (§10)", () => {
     await first.endsRecorded();
     const second = conversations({ models: models({ offered: AGY_OFFERED_SERIES }) });
     await second.load();
-    const more = await second.run("sid-1", { agyid: taken.agyid, prompt: "b" }, undefined, workDir);
+    const more = await second.run(asker("sid-1"), { agyid: taken.agyid, prompt: "b" });
     expect(more.ok ? "ok" : [more.code, more.msg]).toEqual([
       "invalid_args",
       "この会話の model gemini-3.8-flash-medium は今の agy の tool では使えない。hydrogen / neon / carbon で新しい会話を始める",
@@ -706,7 +870,7 @@ describe("the daemon's end and the next daemon (§10)", () => {
     expect(status.ok && "process" in status.value ? status.value.process : "?").toBe("none");
     await first.endsRecorded();
     const before = deliveries.got.length;
-    const more = await second.run("sid-1", { agyid: taken.agyid, prompt: "b" }, undefined, workDir);
+    const more = await second.run(asker("sid-1"), { agyid: taken.agyid, prompt: "b" });
     expect(more.ok ? more.value.seq : more.msg).toBe(2);
     await deliveries.until(before + 1);
     expect(body(deliveries.got.at(-1))).toMatchObject({ seq: 2, response: "echo:b" });

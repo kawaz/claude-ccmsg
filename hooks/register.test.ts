@@ -4873,6 +4873,35 @@ describe("the ccmsg tools", () => {
       expect(result).toBe(JSON.stringify({ agyid: "c1", seq: 1, ahead: 0 }));
     });
 
+    // DR-0066 §2: the daemon makes the conversation's TMPDIR under the asking
+    // session's, and a new conversation's answer names it.
+    test("a run carries the session's TMPDIR, and a new conversation's answer says the TMPDIR made", async () => {
+      const made = "/tmp/sess/agy-x1";
+      const fake = await daemonFake(
+        replying({ ok: true, agyid: "c1", seq: 1, ahead: 0, tmpdir: made }),
+        { env: { HOME: "/home/k", TMPDIR: "/tmp/sess" } },
+      );
+      const result = await runTool(fake, AGY, { op: "run", prompt: "p", model: "flash" });
+      expect(result).toBe(JSON.stringify({ agyid: "c1", seq: 1, ahead: 0, tmpdir: made }));
+      await runTool(fake, AGY, { op: "run", agyid: "c1", prompt: "q" });
+      await runTool(fake, AGY, { op: "status", agyid: "c1" });
+      expect(fake.asked.map((a) => a.body)).toEqual([
+        { op: "agy_run", run: { prompt: "p", model: "flash" }, tmpdir: "/tmp/sess" },
+        { op: "agy_run", run: { agyid: "c1", prompt: "q" }, tmpdir: "/tmp/sess" },
+        { op: "agy_status", status: { agyid: "c1" } },
+      ]);
+    });
+
+    test("a TMPDIR that is not an absolute path is left out of the run, as none", async () => {
+      const fake = await daemonFake(replying({ ok: true, agyid: "c1", seq: 1, ahead: 0 }), {
+        env: { HOME: "/home/k", TMPDIR: "tmp.local/s" },
+      });
+      await runTool(fake, AGY, { op: "run", prompt: "p", model: "flash" });
+      expect(fake.asked.map((a) => a.body)).toEqual([
+        { op: "agy_run", run: { prompt: "p", model: "flash" } },
+      ]);
+    });
+
     // DR-0066 §6, DR-0071 Q12: agy's start can outlast the wait a tool's
     // hook can take. The daemon then answers running, and tells what became
     // of the run into this conversation later; the tool says so, and not to
@@ -4923,6 +4952,19 @@ describe("the ccmsg tools", () => {
       const result = await runTool(fake, AGY, { op: "run", agyid: "c9", prompt: "p" });
       expect(result).toContain("この daemon が発行した agyid ではない");
       expect(result).toContain("agyid を付けない status");
+    });
+
+    test("a TMPDIR not made says where, and what to do next (§2)", async () => {
+      const fake = await daemonFake(
+        replying({
+          ok: false,
+          error: { code: "agy_tmpdir_unavailable", msg: "/tmp/s の下に作れなかった: EACCES" },
+        }),
+      );
+      const result = await runTool(fake, AGY, { op: "run", prompt: "p", model: "flash" });
+      expect(result).toBe(
+        "agy に TMPDIR として渡すディレクトリを作れなかったので何もしていない: /tmp/s の下に作れなかった: EACCES。続きの run なら agyid を付けずに新しい会話として run し直す。新しい会話なら人にこのセッションの TMPDIR の置き場を確かめてもらう",
+      );
     });
   });
 });

@@ -224,6 +224,10 @@ export async function agyTool<E>($: Engine, state: ForkState & PipeState, e: E):
   }
   // The asking session is the one whose tool was called.
   const asSession = await $.session.id();
+  // The session's own temp place, under which the daemon makes the
+  // conversation's TMPDIR (DR-0066 §2). A TMPDIR that is not an absolute
+  // path is no place to make it under, and is left out as none.
+  const tmpdir = value.op === "run" ? await $.env.get("TMPDIR") : undefined;
   const asked = await pipeOp(
     $,
     state,
@@ -232,6 +236,7 @@ export async function agyTool<E>($: Engine, state: ForkState & PipeState, e: E):
           op: "agy_run",
           run: value.run,
           ...(agentId !== undefined ? { agent_id: agentId } : {}),
+          ...(tmpdir?.startsWith("/") === true ? { tmpdir } : {}),
         }
       : value.op === "status"
         ? { op: "agy_status", status: value.status }

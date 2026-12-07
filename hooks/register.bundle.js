@@ -1239,7 +1239,8 @@ var AgentIdSchema = pipe(string(), nonEmpty("an agent id is not empty"));
 var AgyRunRequestSchema = object({
   op: literal("agy_run"),
   run: union([AgyRunMoreSchema, AgyRunNewSchema]),
-  agent_id: optional(AgentIdSchema)
+  agent_id: optional(AgentIdSchema),
+  tmpdir: optional(AbsolutePathSchema)
 });
 var AgyStatusRequestSchema = object({
   op: literal("agy_status"),
@@ -1260,7 +1261,8 @@ var AgyRunResponseSchema = object({
   ok: literal(true),
   agyid: AgyIdSchema,
   seq: number(),
-  ahead: number()
+  ahead: number(),
+  tmpdir: optional(string())
 });
 var AgyRunReplySchema = union([
   AgyRunResponseSchema,
@@ -1324,7 +1326,8 @@ var AgyErrorCode = {
   agy_conversation_mismatch: "agy_conversation_mismatch",
   agy_conversation_busy: "agy_conversation_busy",
   agy_duplicate_stopped: "agy_duplicate_stopped",
-  agy_shutting_down: "agy_shutting_down"
+  agy_shutting_down: "agy_shutting_down",
+  agy_tmpdir_unavailable: "agy_tmpdir_unavailable"
 };
 function agyRefusalText(code, msg) {
   switch (code) {
@@ -1346,6 +1349,8 @@ function agyRefusalText(code, msg) {
       return `同じ会話のプロセスが 2 つ起き、後から起きたこちらを止めたので依頼は書いていない (${msg})。run し直す`;
     case AgyErrorCode.agy_shutting_down:
       return `ccmsg の daemon が終わりかけているので何もしていない。少し待って呼び直す`;
+    case AgyErrorCode.agy_tmpdir_unavailable:
+      return `agy に TMPDIR として渡すディレクトリを作れなかったので何もしていない: ${msg}。続きの run なら agyid を付けずに新しい会話として run し直す。新しい会話なら人にこのセッションの TMPDIR の置き場を確かめてもらう`;
     case "invalid_args":
       return `agy の入力が形に合わないので何もしていない: ${msg}`;
     case "internal":
@@ -1979,7 +1984,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 34 };
+var PROTOCOL_VERSION = { major: 2, minor: 35 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -3272,7 +3277,7 @@ var AGY_DESCRIPTION = [
   '- 新しい会話は `prompt` と `model` を書く。`model` は agy のモデルの系列名 (schema の選択肢) で、版は daemon が最新を選ぶ。`effort` は強さで、省くと `medium`。系列に無い強さは、daemon がその系列の最も近い強さに寄せる。`cwd` (絶対パス) と `dirs` (`[{ "path": "/abs", "write": true }]`) は新しい会話の時だけ書け、省くとこのセッションのプロジェクトのディレクトリになる',
   "- 続きは `agyid` と `prompt` だけを書く。model 等は最初の値のまま変わらない (書くと断られる)",
   "- `verbose: true` は、run なら後で届く応答に、status ならその返事に、使用量・時間・拒否された道具・会話の累計を足す",
-  '- run の返事は `{ "agyid", "seq", "ahead" }` (`ahead` は前に書かれて終わっていない依頼の数)。agy の起動が長引いた時は「起動がまだ終わっていない」と返り、受け付けた結果 (同じ JSON) か断りが後で ccmsg からこの会話に届く。応答は後で、頭に `agyid:<agyid> から:` の行の付いた JSON (`seq`・`status`・`response`、失敗なら `error`) として会話に足される。応答が足されるたびに本文が `.` だけの文も届き、止まっていた時はそれで起こされる。その `.` には返信せず、足された `agyid:` の文を読む。走っている時に届いた時も返信せず、今の作業を続ける',
+  '- run の返事は `{ "agyid", "seq", "ahead" }` (`ahead` は前に書かれて終わっていない依頼の数)。新しい会話の返事には `"tmpdir"` も付く: agy の TMPDIR にした、その会話だけのディレクトリ (このセッションの `$TMPDIR` の下に作られ、続きの run でも同じものが使われる)。agy に一時ファイルを受け渡す時はそこを使う。agy の起動が長引いた時は「起動がまだ終わっていない」と返り、受け付けた結果 (同じ JSON) か断りが後で ccmsg からこの会話に届く。応答は後で、頭に `agyid:<agyid> から:` の行の付いた JSON (`seq`・`status`・`response`、失敗なら `error`) として会話に足される。応答が足されるたびに本文が `.` だけの文も届き、止まっていた時はそれで起こされる。その `.` には返信せず、足された `agyid:` の文を読む。走っている時に届いた時も返信せず、今の作業を続ける',
   "- 待つ間に同じ依頼を投げ直さない。届いた応答には返信しない (agy には届かない)。続きは run で頼む",
   "- 4096 bytes 以上の応答は `output is <N> bytes, file: <path>` になるので、その file を Read する",
   "- 「受け付けたか確かめられなかった」と返ったら、投げ直さずに status で確かめる。新しい会話の agyid を受け取れなかった時は、agyid を付けない status が、このセッションの始めた会話を新しい順に 10 件まで返す",
@@ -3411,10 +3416,12 @@ async function agyTool($, state, e) {
     return "この btw の横道からは agy の run を使えない (応答の届け先が残らない)。何もしていない";
   }
   const asSession = await $.session.id();
+  const tmpdir = value.op === "run" ? await $.env.get("TMPDIR") : undefined;
   const asked = await pipeOp($, state, value.op === "run" ? {
     op: "agy_run",
     run: value.run,
-    ...agentId !== undefined ? { agent_id: agentId } : {}
+    ...agentId !== undefined ? { agent_id: agentId } : {},
+    ...tmpdir?.startsWith("/") === true ? { tmpdir } : {}
   } : value.op === "status" ? { op: "agy_status", status: value.status } : { op: "agy_abort", abort: value.abort }, { asSession });
   switch (asked.kind) {
     case "no_daemon":

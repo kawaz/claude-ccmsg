@@ -9,7 +9,7 @@
 // - `fail_before_init`: a `result` with an empty conversation id, exit 1 (A23)
 // - `other_id`: an `init` naming another conversation than `--conversation`
 // FAKE_AGY_LOG, when set, gets one JSON line per start: the arguments, the
-// environment's keys and the pid.
+// environment's keys, its TMPDIR and the pid.
 //
 // A request's text steers its turn: `sleep:<ms>:…` takes that long, `big:<n>`
 // answers n bytes. Anything else is echoed back.
@@ -60,7 +60,7 @@ const log = process.env.FAKE_AGY_LOG;
 if (log !== undefined) {
   fs.appendFileSync(
     log,
-    `${JSON.stringify({ args, env: Object.keys(process.env), pid: process.pid })}\n`,
+    `${JSON.stringify({ args, env: Object.keys(process.env), tmpdir: process.env.TMPDIR, pid: process.pid })}\n`,
   );
 }
 

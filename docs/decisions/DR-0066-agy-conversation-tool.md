@@ -171,7 +171,12 @@ agy: {
 ```
 
 - **`command`**: agy を起こす argv の先頭。先頭の要素は `launch_command` と同じ規則で、config を読む時に絶対パスに固定する (DR-0018 §3.1)。daemon はこの後ろに agy の引数を足して shell を介さずに起こす。差し替えるコマンドの契約は 3 つ: 後ろの引数を agy に渡す、標準入力と標準出力を agy のものとしてそのまま継ぐ、受けた SIGINT を agy の本体に届ける (`agy` 自身は本体を exec する、A7。exec しない shell を挟むと pid 宛ての SIGINT は本体に届かない、A21。daemon が起こしたものへの SIGINT は process group に送る (Q23) ので、shell を挟んでも本体に届く)。コンテナで起こす版はここを差し替える (Q5)
-- **`clean_env` / `keep_env`**: agy に継がせる環境から落とすキーと残すキーのパターン (意味は DR-0018 §3.1)。既定は起動コマンドの `clean_env` / `keep_env` の既定と同じ (`packages/daemon/src/env-patterns.ts` の `SESSION_ENV_CLEAN` / `SESSION_ENV_KEEP`)。`CLAUDE*`・`ANTHROPIC_*`・`AI_AGENT` を落とすのは、daemon の環境にセッションの token 等が残っていることがあり (C9)、全許可の agy のモデルがそれを読めるから。`CLAUDE_CONFIG_DIR` はパスだけで資格情報を持たないので残す。`TMPDIR` は起動コマンドと同じく置き換える (DR-0002 §2)
+- **`clean_env` / `keep_env`**: agy に継がせる環境から落とすキーと残すキーのパターン (意味は DR-0018 §3.1)。既定は起動コマンドの `clean_env` / `keep_env` の既定と同じ (`packages/daemon/src/env-patterns.ts` の `SESSION_ENV_CLEAN` / `SESSION_ENV_KEEP`)。`CLAUDE*`・`ANTHROPIC_*`・`AI_AGENT` を落とすのは、daemon の環境にセッションの token 等が残っていることがあり (C9)、全許可の agy のモデルがそれを読めるから。`CLAUDE_CONFIG_DIR` はパスだけで資格情報を持たないので残す。`TMPDIR` は下の箇条のとおり会話ごとのディレクトリに置き換える
+- **`TMPDIR`**: daemon は会話ごとに agy 専用のディレクトリを作り、その会話のどのプロセスにも `TMPDIR` として渡す (kawaz 2026-12-07「daemon が勝手に決めて作れば良い。agy ツールのリザルトにこの agyid と割り当てられた TMPDIR を返せば良いだけ」)。agy と頼んだセッションが一時ファイルをそこで受け渡せ、会話の一時ファイルが他の会話や daemon の一時置き場と混ざらない
+  - **作る所**: 新しい会話の run を頼んだセッションの `$TMPDIR` の下に、`agy-` で始まる名前で daemon が作る (`mkdtemp`、持ち主だけ 0700)。名前は agyid にしない (agyid は agy が `init` で出すまで分からず (A2)、`TMPDIR` は起こす時に要る)。module は run のたびにセッションの `$TMPDIR` を `agy_run` の `tmpdir` に載せる。セッションに `$TMPDIR` が無い (絶対パスでない時も無いものとする) 時は、daemon が起こす子に渡す一時置き場 (`userTempDir()`、無い OS では daemon の `os.tmpdir()`。DR-0002 §2) の下に作る。`$TMPDIR` の無いセッションのプロセスが使うのも OS の既定の一時置き場で、それと同じ種類の場所になる
+  - **続き**: 同じ会話の続きの run は、頼んだセッションによらず記録の `tmpdir` を使う (K5 で引き継いだセッションも同じディレクトリ)。消えていたら (作ったセッションが終わってその `$TMPDIR` が掃除された等) 同じパスに作り直す。`tmpdir` を持たない記録 (会話ごとのディレクトリを作る前の daemon が残したもの) は、次にプロセスを起こす時に、その run を頼んだセッションの `$TMPDIR` の下に作って記録する
+  - **作れない時**: 何もせずに断る (`agy_tmpdir_unavailable`、§6 の表)。別の場所に黙って作らない (呼び手は返事の `tmpdir` を自分の `$TMPDIR` の下にあるものとして使うので、ほかの場所に替えると受け渡しの前提が崩れる)。新しい会話で起こせなかった時は、作ったディレクトリを消す
+  - daemon はこのディレクトリの中身を消さない。寿命は、置かれた一時置き場の掃除 (セッションの `$TMPDIR` の寿命、OS の一時置き場の掃除) に任せる
 - daemon が足す引数は `--input-format stream-json --output-format stream-json --dangerously-skip-permissions --model <モデル名>` と、`dirs` の各 `path` の `--add-dir <path>`。`<モデル名>` は `model` と `effort` から daemon が一覧で選んだ 1 つ (§3) で、`--effort` は渡さない (強さ付きのモデル名に違う強さの `--effort` を足すと、agy は `init` の前にエラーで終わる、A24)。プロセスの無い会話を再開する時は `--conversation <agyid>` を足し (A5)、モデル名・cwd・dirs は記録の値を使う (K4)。記録がモデル名の横に `effort` を持つ時は `--effort <effort>` も足す
 
 ### 3. tool の入力
@@ -206,7 +211,7 @@ field の組み合わせは schema に書かず、handler が読む valibot の�
 - `dirs` の `write` は必須。ホストで動く版が受けるのは `write: true` で `containerpath` の無い要素だけで、それ以外の要素のある run は断る (§11、Q4)
 - `seq` は依頼の番号 (§4)。`verbose` は結果の詳しさ (K7): run では後で届く応答の、status ではその返事の詳しさ
 
-module は入力を読んだ後、`op` ごとの daemon の op (`agy_run` / `agy_status` / `agy_abort`、session role だけ) に写して頼む。subagent からの呼び出しなら `agent_id` を添える。
+module は入力を読んだ後、`op` ごとの daemon の op (`agy_run` / `agy_status` / `agy_abort`、session role だけ) に写して頼む。subagent からの呼び出しなら `agent_id` を添える。`agy_run` にはセッションの `$TMPDIR` を `tmpdir` に添える (§2)。
 
 **モデルの一覧と系列名** (kawaz 2026-11-29):
 
@@ -226,7 +231,7 @@ module は入力を読んだ後、`op` ごとの daemon の op (`agy_run` / `agy
 
 | 置くもの | 中身 |
 |---|---|
-| 会話の記録 | `created_at`、`created_by` (頼んだセッション)<br>`model` (agy に渡したモデル名、`gemini-4-carbon-high`)・`cwd`・`dirs` (最初の run の値。変わらない)。モデル名の横に `effort` を持つ記録は、その `--effort` も渡して再開する (§2)<br>`usage_total` (会話の累計。`result` の `usage` が既に会話の累計なので (A18)、最後に受けた `result` の `usage`)<br>`process` (今のプロセス: pid、OS から読んだ起動時刻 (秒まで、Q22)、argv、出力の置き場、出力を読んだ所の byte offset。無ければプロセス無し) |
+| 会話の記録 | `created_at`、`created_by` (頼んだセッション)<br>`model` (agy に渡したモデル名、`gemini-4-carbon-high`)・`cwd`・`dirs` (最初の run の値。変わらない)<br>`tmpdir` (agy の `TMPDIR` にする会話のディレクトリ、§2。変わらない)<br>モデル名の横に `effort` を持つ記録は、その `--effort` も渡して再開する (§2)<br>`usage_total` (会話の累計。`result` の `usage` が既に会話の累計なので (A18)、最後に受けた `result` の `usage`)<br>`process` (今のプロセス: pid、OS から読んだ起動時刻 (秒まで、Q22)、argv、出力の置き場、出力を読んだ所の byte offset。無ければプロセス無し) |
 | 依頼の記録 (`seq` ごと) | 受けた時刻、応答の届け先 (セッションの id と、subagent なら agent id)、`verbose`<br>agy の標準入力に書き終えたかと、書き終えた時刻 (§6)<br>結果 (無ければ未完): `result` を受けた時刻と、`result` (A10) の `status`・`finished_reason`・`response`・`denied_actions`・`usage`・`duration_seconds` (`usage` と `duration_seconds` は会話の累計の値のまま、A18。依頼ごとの値は §7 で作る、Q20)、または `result` にならなかった終わり方 (応答せずに終わった: agy が出した文、分かる時は終了コード / agy に書けたか確かめられなかった)<br>届けた結果 (届いた / 届かなかった理由) |
 | 長い応答の実体 | 4096 bytes 以上の `response` (§7) |
 | プロセスの出力 | 起動ごとの `stdout.jsonl` と `stderr` (§5) |
@@ -261,8 +266,8 @@ Design rationale: 子の出力は pipe で読むのが普通で、`launch` も�
 | 続きで、その会話を開いているプロセスが無い | `--conversation` で起こす → `init` を待ち、ID が agyid と同じことを確かめる → 2 重でないことを確かめる → 依頼を書く | `init` まで |
 | 続きで、daemon が依頼を書けないプロセスがその会話を開いている | 何もせずに断り、依頼を預からない (Q6) | なし |
 
-- 受け付けた run の返事はどの場合も同じ形: `{ agyid, seq, ahead }`。`ahead` は、この依頼より前に書かれて結果がまだの依頼の数
-- **run の返事は tool の待ちまでに返す**: tool の hook が返事を待つ時間は hook の 10 秒の予算に数えられる ([DR-0071](./DR-0071-module-pipe-connection.md) Q12) ので、daemon は run を受け付けたか断ったかを `TOOL_REPLY_WAIT_MS` (8 秒) まで待つ。それまでに決まらなければ (`init` の待ち、前の依頼の後ろに並んだ時) `{ outcome: "running" }` を返し、run は続ける。決まった時に、受け付けた結果 (`{ agyid, seq, ahead }` の JSON) か断りの文 (下の表と同じ) を、`launch` の `running` と同じ経路 (daemon からの notify の封筒、subagent からの run はその subagent 宛て、[DR-0018](./DR-0018-session-launcher.md) §3.7) で呼んだ会話に入れる。tool は「起動がまだ終わっていない。受け付けたかは後で届く。投げ直さない」と返す
+- 受け付けた run の返事は `{ agyid, seq, ahead }`。`ahead` は、この依頼より前に書かれて結果がまだの依頼の数。新しい会話の run の返事にだけ、agy の `TMPDIR` にした会話のディレクトリ `tmpdir` (§2) が付く。続きの run の返事には付けない (同じ会話の `tmpdir` は変わらず、頼む側は最初の返事で知っている。引き継いだセッションは引き継ぎの文書で受け取る)
+- **run の返事は tool の待ちまでに返す**: tool の hook が返事を待つ時間は hook の 10 秒の予算に数えられる ([DR-0071](./DR-0071-module-pipe-connection.md) Q12) ので、daemon は run を受け付けたか断ったかを `TOOL_REPLY_WAIT_MS` (8 秒) まで待つ。それまでに決まらなければ (`init` の待ち、前の依頼の後ろに並んだ時) `{ outcome: "running" }` を返し、run は続ける。決まった時に、受け付けた結果 (同期の返事と同じ JSON。新しい会話なら `tmpdir` も付く) か断りの文 (下の表と同じ) を、`launch` の `running` と同じ経路 (daemon からの notify の封筒、subagent からの run はその subagent 宛て、[DR-0018](./DR-0018-session-launcher.md) §3.7) で呼んだ会話に入れる。tool は「起動がまだ終わっていない。受け付けたかは後で届く。投げ直さない」と返す
 - **`init` の待ちは 15 秒まで** (実測の 3.5〜5.2 秒 (A19) の 3 倍ほど。run の返事の待ちとは別で、これを超えると起こせなかったものとして断る)。過ぎたら process group に SIGTERM、500 ms 後に SIGKILL を送り、起こせなかったものとして返す
 - 再開で `init` の ID が agyid と違ったら (A1)、そのプロセスを止めて断る (再開した 19 回はどれも同じだった、A30)。別の会話に黙って続きを書かない
 - 依頼は `init` を受けた後に書く。`init` の前に失敗した run は、会話に何も足していない
@@ -279,6 +284,7 @@ Design rationale: 子の出力は pipe で読むのが普通で、`launch` も�
 | `agy models` の一覧が一度も取れていない | agy の使えるモデルの一覧が取れていない: `agy models` の失敗の文 | 人が端末で `agy` を 1 回起こしてサインインする |
 | 知らない agyid | この daemon が発行した agyid ではない | agyid を確かめる (分からなければ agyid を付けない status)。新しい会話なら `agyid` を付けずに `model` (要れば `effort` も) を書く |
 | ホストで守れない `dirs` (§11) | どの要素か。何もしていない | 書かれてよいなら `write: true` にする。困るなら写しを作って渡す |
+| agy の `TMPDIR` にするディレクトリを作れない (§2) | どこに作れなかったか。何もしていない | 続きの run なら新しい会話として run し直す。新しい会話なら人にセッションの `$TMPDIR` の置き場を確かめてもらう |
 | agy を起こせない、`init` が 15 秒の内に出ない、出る前に終わった | 会話は始まっていない。agy が出した文 (`init` の前の `result` の `error` と標準エラー) | 利用枠 (A13) なら時間を置いて短い依頼で確かめるか、別の系統のモデルで始める (agy の言う戻りの時間は当てにならない)。`authentication failed or timed out` ならサインインしていない (A23) ので、人が端末で `agy` を 1 回起こしてサインインする。`invalid model selection` 等なら model と effort を schema の選択肢から選び直す (A24) |
 | 再開で別の ID になった | agy がこの会話を見つけられなかった | 新しい会話として run し直す |
 | daemon が依頼を書けないプロセスがその会話を開いている | そのプロセスの pid と、ターン中かどうか | 前の daemon が起こしたものなら、応答が届くのを待って run し直す (急ぐなら abort)。ccmsg の外のものなら、それを終えてから run し直す |
@@ -413,7 +419,7 @@ webui での見え方 (kawaz 2026-11-29、issue [2026-11-29-agy-in-timeline](../
 - tool の description に書く使い方の骨子 (DR-0039 §3 の「mods の tool の作り方」。本文が `.` だけの起こす文に返信しないことは skill にも書く):
   - 使い所: 別の系統のモデルの意見が要る時、長い調査や読み込みを任せる時。Bash から `agy` を呼ばない
   - 定型: 新しい会話、続き、status (会話 / 依頼 / 一覧)、abort。field の決まりは §3 の表
-  - 結果の読み方: run の返事は `{ agyid, seq, ahead }`。応答は後で、頭に `agyid:<agyid> から:` の付いた文として会話に入る。応答が足されるたびに、本文が `.` だけの起こす文 (本体では別のセッションからの文、subagent / teammate では親からの文として届く) も届き、止まっていた時はこれで起こされる。それには返信せず、足された `agyid:` の文を読む。`agyid:` の文は、止まっていたどの相手でも、起きた turn で起こす文より前に載る (C10)。走っている時に届いた起こす文にも返信せず、今の作業を続ける。待つ間に同じ依頼を投げ直さず、届いた応答には返信せず、続きは run で頼む。長い応答は file を Read する
+  - 結果の読み方: run の返事は `{ agyid, seq, ahead }`、新しい会話ではこれに `tmpdir` (agy の `TMPDIR` にした会話のディレクトリ。セッションの `$TMPDIR` の下にあり、続きでも同じ。agy と一時ファイルを受け渡す所) が付く。応答は後で、頭に `agyid:<agyid> から:` の付いた文として会話に入る。応答が足されるたびに、本文が `.` だけの起こす文 (本体では別のセッションからの文、subagent / teammate では親からの文として届く) も届き、止まっていた時はこれで起こされる。それには返信せず、足された `agyid:` の文を読む。`agyid:` の文は、止まっていたどの相手でも、起きた turn で起こす文より前に載る (C10)。走っている時に届いた起こす文にも返信せず、今の作業を続ける。待つ間に同じ依頼を投げ直さず、届いた応答には返信せず、続きは run で頼む。長い応答は file を Read する
   - 「届いたメッセージに返す」の節の、返信しない知らせ (自分の session id、`ccmsg:daemon`) に、本文が `.` だけの文を並べる: 中身の無い起こすための文で、読むのは足された `agyid:` の文
   - 引き継ぎ: agyid を引き継ぎの文書に書く。前のセッションの依頼の終わりを待つ時は自分の run を投げる (時間で見に行かない)。届けられなかった応答は status の `undelivered` の `seq` で読む
   - cache と利用枠: agy 経由の Claude のモデルは、最後の応答から 5 分前後を過ぎると会話の分の cache が外れる。Gemini のモデルは当たり外れが間隔で決まらない (A11)。効いたかは status の詳細の `cache_read_tokens` で見る。利用枠切れの時に出る戻りの時間は当てにならないので、その時間まで待つ判断に使わず、時間を置いて短い依頼で確かめる
@@ -442,7 +448,8 @@ webui での見え方 (kawaz 2026-11-29、issue [2026-11-29-agy-in-timeline](../
 - 照合できないプロセスに信号を送らない
 - 書けたか確かめられなかった依頼を、実行したとも実行していないとも返さない
 - 応答の本文を封筒や `agent.send` に載せない (本文は append だけ、起こす文の本文は `.` だけ。K14、K15)。足した時に相手が走っていたかで、起こす文を送るかを変えない (K16)。同じ応答を届け直さない (daemon が落ちた時の二重を除く、§7)
-- 続きの run は記録のモデル名・cwd・dirs (と、記録にあれば effort) で起こす。知らない agyid では何も起こさない
+- 続きの run は記録のモデル名・cwd・dirs (と、記録にあれば effort) と記録の `tmpdir` で起こす。知らない agyid では何も起こさない
+- 新しい会話の `TMPDIR` は、頼んだセッションの `$TMPDIR` の下に作った会話だけのディレクトリで、新しい会話の返事に載る。作れない時は起こさない
 - 新しい run は `--model` に一覧のモデル名 1 つだけを渡し、`--effort` を渡さない。系列に無い effort は、その系列の最も近い強さで起こす
 - tool の input schema は top-level に `oneOf` / `anyOf` を持たない
 

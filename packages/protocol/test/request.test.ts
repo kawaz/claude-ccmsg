@@ -367,9 +367,11 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
         dirs: [{ path: "/d", write: true }],
       },
       agent_id: "a1",
+      tmpdir: "/tmp/s",
     },
     bad: [
       { op: "agy_run" },
+      { op: "agy_run", run: { prompt: "p", model: "flash" }, tmpdir: "tmp/s" },
       { op: "agy_run", run: { agyid: "c1", prompt: "p", model: "m" } },
       { op: "agy_run", run: { prompt: "p" } },
       { op: "agy_run", run: { agyid: "a/b", prompt: "p" } },

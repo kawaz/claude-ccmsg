@@ -189,10 +189,14 @@ export function readAgyCall(fields: Output<typeof AgyFieldsSchema>): Parsed<AgyC
 
 const AgentIdSchema = v.pipe(v.string(), v.nonEmpty("an agent id is not empty"));
 
+/** agy_run: the call, the subagent / teammate that made it, and the asking
+ * session's `$TMPDIR`, under which the daemon makes a conversation's own
+ * directory for agy's TMPDIR (§2). Left out when the session has none. */
 export const AgyRunRequestSchema = v.object({
   op: v.literal("agy_run"),
   run: v.union([AgyRunMoreSchema, AgyRunNewSchema]),
   agent_id: v.optional(AgentIdSchema),
+  tmpdir: v.optional(AbsolutePathSchema),
 });
 export type AgyRunRequest = Output<typeof AgyRunRequestSchema>;
 
@@ -222,12 +226,15 @@ export type AgyModelsResponse = Output<typeof AgyModelsResponseSchema>;
 export const AgyModelsResponseTextSchema = jsonText(AgyModelsResponseSchema);
 
 /** A run taken: the request's number in the conversation, and how many
- * requests written before it have no result yet (§6). */
+ * requests written before it have no result yet (§6). A run that started the
+ * conversation also says the directory agy was given as its TMPDIR (§2); a
+ * run that goes on says none, the asker having had it from the first. */
 export const AgyRunResponseSchema = v.object({
   ok: v.literal(true),
   agyid: AgyIdSchema,
   seq: v.number(),
   ahead: v.number(),
+  tmpdir: v.optional(v.string()),
 });
 export type AgyRunResponse = Output<typeof AgyRunResponseSchema>;
 
@@ -359,6 +366,8 @@ export const AgyErrorCode = {
   agy_duplicate_stopped: "agy_duplicate_stopped",
   /** The daemon is shutting down (§10). */
   agy_shutting_down: "agy_shutting_down",
+  /** The directory agy is given as its TMPDIR could not be made (§2). */
+  agy_tmpdir_unavailable: "agy_tmpdir_unavailable",
 } as const;
 
 /** What the tool says of a refused agy op: the daemon's reason, and what to
@@ -383,6 +392,8 @@ export function agyRefusalText(code: string, msg: string): string {
       return `同じ会話のプロセスが 2 つ起き、後から起きたこちらを止めたので依頼は書いていない (${msg})。run し直す`;
     case AgyErrorCode.agy_shutting_down:
       return `ccmsg の daemon が終わりかけているので何もしていない。少し待って呼び直す`;
+    case AgyErrorCode.agy_tmpdir_unavailable:
+      return `agy に TMPDIR として渡すディレクトリを作れなかったので何もしていない: ${msg}。続きの run なら agyid を付けずに新しい会話として run し直す。新しい会話なら人にこのセッションの TMPDIR の置き場を確かめてもらう`;
     case "invalid_args":
       return `agy の入力が形に合わないので何もしていない: ${msg}`;
     case "internal":

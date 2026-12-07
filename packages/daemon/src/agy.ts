@@ -13,6 +13,7 @@
 // it is not in the host's process list).
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import * as v from "valibot";
 import {
@@ -79,6 +80,9 @@ const ConversationRecordSchema = v.object({
   effort: v.optional(AgyEffortSchema),
   cwd: v.string(),
   dirs: v.array(AgyDirSchema),
+  /** The directory agy is given as its TMPDIR, the conversation's own (§2).
+   * A record kept before conversations had one gets it at its next run. */
+  tmpdir: v.optional(v.string()),
   usage_total: v.optional(AgyUsageSchema),
   last_at: v.string(),
   quota: v.optional(v.object({ text: v.string(), at: v.string() })),
@@ -227,6 +231,14 @@ export function placeholderProcessView(): AgyProcessView {
 export interface AgyTo {
   sid: string;
   agentId?: string;
+}
+
+/** Who asks a run: where its response goes, and the asking session's project
+ * directory (the default of a new conversation's `cwd` and `dirs`) and its
+ * `$TMPDIR` (where a new conversation's own TMPDIR is made, §2). */
+export interface AgyAsker extends AgyTo {
+  cwd?: string;
+  tmpdir?: string;
 }
 
 export type AgyDelivery = { delivered: true } | { delivered: false; reason: string };
@@ -556,26 +568,48 @@ export class AgyConversations {
 
   // --- run (§6) --------------------------------------------------------------------
 
-  /** Take a run from session `sid` (`agentId` when its subagent / teammate
-   * asked); `sessionCwd` is the session's project directory, the default of
-   * `cwd` and `dirs`. */
-  async run(
-    sid: string,
-    run: AgyRunNew | AgyRunMore,
-    agentId: string | undefined,
-    sessionCwd: string | undefined,
-  ): Promise<AgyAnswer<AgyRunResponse>> {
+  /** Take a run `asker` asked. */
+  async run(asker: AgyAsker, run: AgyRunNew | AgyRunMore): Promise<AgyAnswer<AgyRunResponse>> {
     const config = this.deps.config;
     if (config === undefined)
       return refused(AgyErrorCode.agy_not_configured, "config に agy の節が無い");
     if (this.shuttingDown) return refused(AgyErrorCode.agy_shutting_down, "daemon is stopping");
-    const to: AgyTo = { sid, ...(agentId !== undefined ? { agentId } : {}) };
-    if (!("agyid" in run)) return await this.runNew(config, to, run, sessionCwd);
+    if (!("agyid" in run)) return await this.runNew(config, asker, run);
     const c = this.conversations.get(run.agyid);
     if (c === undefined) {
       return refused(AgyErrorCode.agy_unknown_conversation, `agyid ${run.agyid}`);
     }
-    return await this.serially(c, () => this.runMore(config, c, to, run));
+    return await this.serially(c, () => this.runMore(config, c, asker, run));
+  }
+
+  /** A new conversation's own directory for agy's TMPDIR (§2): made, owner
+   * only, under the asking session's `$TMPDIR`, or under the temp place the
+   * daemon gives the processes it starts when the session has none. */
+  private async makeTmpdir(sessionTmpdir: string | undefined): Promise<AgyAnswer<string>> {
+    const under = sessionTmpdir ?? userTempDir() ?? os.tmpdir();
+    try {
+      await fs.promises.mkdir(under, { recursive: true, mode: 0o700 });
+      return { ok: true, value: await fs.promises.mkdtemp(path.join(under, "agy-")) };
+    } catch (e) {
+      return refused(
+        AgyErrorCode.agy_tmpdir_unavailable,
+        `${under} の下に作れなかった: ${errorText(e)}`,
+      );
+    }
+  }
+
+  /** The conversation's TMPDIR for a process that goes on with it: the
+   * recorded one, made again when it is gone (the session it was made under
+   * may have ended), or a new one for a record that has none. */
+  private async tmpdirOf(c: Conversation, asker: AgyAsker): Promise<AgyAnswer<string>> {
+    const recorded = c.record.tmpdir;
+    if (recorded === undefined) return await this.makeTmpdir(asker.tmpdir);
+    try {
+      await fs.promises.mkdir(recorded, { recursive: true, mode: 0o700 });
+      return { ok: true, value: recorded };
+    } catch (e) {
+      return refused(AgyErrorCode.agy_tmpdir_unavailable, `${recorded}: ${errorText(e)}`);
+    }
   }
 
   private serially<T>(c: Conversation, act: () => Promise<T>): Promise<T> {
@@ -589,9 +623,8 @@ export class AgyConversations {
 
   private async runNew(
     config: AgyConfig,
-    to: AgyTo,
+    asker: AgyAsker,
     run: AgyRunNew,
-    sessionCwd: string | undefined,
   ): Promise<AgyAnswer<AgyRunResponse>> {
     const unkept = (run.dirs ?? []).findIndex((d) => !d.write || d.containerpath !== undefined);
     if (unkept >= 0) {
@@ -600,7 +633,7 @@ export class AgyConversations {
         `dirs[${String(unkept)}] (write: false か containerpath)`,
       );
     }
-    const cwd = run.cwd ?? sessionCwd;
+    const cwd = run.cwd ?? asker.cwd;
     if (cwd === undefined)
       return refused("invalid_args", "cwd が無く、呼んだセッションの cwd も分からない");
     const dirs: AgyDir[] = run.dirs !== undefined ? [...run.dirs] : [{ path: cwd, write: true }];
@@ -613,17 +646,23 @@ export class AgyConversations {
     if (model === undefined)
       return refused(AgyErrorCode.agy_models_unavailable, this.deps.models.missing());
     if (!model.ok) return refused("invalid_args", model.msg);
+    const tmpdir = await this.makeTmpdir(asker.tmpdir);
+    if (!tmpdir.ok) return tmpdir;
     // The one id agy lists, given alone: no `--effort` beside it (K2).
-    const settings = { model: model.id, cwd, dirs };
+    const settings = { model: model.id, cwd, dirs, tmpdir: tmpdir.value };
     const started = await this.start(config, settings, undefined);
-    if (!started.ok) return started;
+    if (!started.ok) {
+      // Made for this start alone: nothing goes on with it.
+      await fs.promises.rm(tmpdir.value, { recursive: true, force: true });
+      return started;
+    }
     const { agyid, live, tail, runName, pid, startedAt, argv } = started.value;
     const now = this.iso();
     const c: Conversation = {
       record: {
         agyid,
         created_at: now,
-        created_by: to.sid,
+        created_by: asker.sid,
         ...settings,
         last_at: now,
         process: {
@@ -644,13 +683,20 @@ export class AgyConversations {
     await fs.promises.mkdir(this.convDir(agyid), { recursive: true, mode: 0o700 });
     await this.adoptRunDir(agyid, runName);
     await this.saveConversation(c);
-    return await this.serially(c, () => this.write(c, to, run.prompt, run.verbose === true));
+    const written = await this.serially(c, () =>
+      this.write(c, asker, run.prompt, run.verbose === true),
+    );
+    // The new conversation's TMPDIR is told once, here: a run that goes on
+    // uses the same one (§2, §6).
+    return written.ok
+      ? { ok: true, value: { ...written.value, tmpdir: settings.tmpdir } }
+      : written;
   }
 
   private async runMore(
     config: AgyConfig,
     c: Conversation,
-    to: AgyTo,
+    asker: AgyAsker,
     run: AgyRunMore,
   ): Promise<AgyAnswer<AgyRunResponse>> {
     if (!this.deps.models.offers(c.record.model)) {
@@ -676,13 +722,20 @@ export class AgyConversations {
           `ccmsg の外のプロセス (pid ${others.map((o) => String(o.pid)).join(", ")})`,
         );
       }
-      const started = await this.start(config, c.record, c.record.agyid);
+      const tmpdir = await this.tmpdirOf(c, asker);
+      if (!tmpdir.ok) return tmpdir;
+      const started = await this.start(
+        config,
+        { ...c.record, tmpdir: tmpdir.value },
+        c.record.agyid,
+      );
       if (!started.ok) return started;
       const { live, tail, runName, pid, startedAt, argv } = started.value;
       c.live = live;
       c.tail = tail;
       c.record = {
         ...c.record,
+        tmpdir: tmpdir.value,
         process: {
           pid,
           ...(startedAt !== undefined ? { started_at: startedAt } : {}),
@@ -695,7 +748,7 @@ export class AgyConversations {
       await this.adoptRunDir(c.record.agyid, runName);
       await this.saveConversation(c);
     }
-    return await this.write(c, to, run.prompt, run.verbose === true);
+    return await this.write(c, asker, run.prompt, run.verbose === true);
   }
 
   /** The requests of the conversation with no result yet, in order. */
@@ -780,7 +833,13 @@ export class AgyConversations {
    * or why it did not start. `agyid` is the conversation it resumes. */
   private async start(
     config: AgyConfig,
-    settings: { model: string; effort?: string; cwd: string; dirs: readonly AgyDir[] },
+    settings: {
+      model: string;
+      effort?: string;
+      cwd: string;
+      dirs: readonly AgyDir[];
+      tmpdir: string;
+    },
     agyid: string | undefined,
   ): Promise<
     AgyAnswer<{
@@ -812,7 +871,7 @@ export class AgyConversations {
         settings.cwd,
         withTmpdir(
           withoutEnvPatterns(this.deps.baseEnv, config.clean_env, config.keep_env),
-          userTempDir(),
+          settings.tmpdir,
         ),
         out,
         err,
