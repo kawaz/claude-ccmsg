@@ -37,9 +37,8 @@ describe("nextAttachmentNumber", () => {
 });
 
 describe("insertPlaceholder", () => {
-  // 行頭 (空 textarea の caret=0 を含む) では `[FILE<N>]` と改行を 1 行として
-  // 入れる (kawaz 2026-12-03)。caret は次の行頭に来るので、続けて入れた添付も
-  // 1 行ずつ積まれる: `[FILE1]\n[FILE2]\n|`。
+  // 行頭 (空 textarea の caret=0 を含む) では `[FILE<N>]\n` を 1 行として挿入する。
+  // キャレットが次の行頭へ移るため、連続添付も 1 行ずつ積まれる: `[FILE1]\n[FILE2]\n|`。
   test("at the start of a line: the placeholder goes in as a line of its own", () => {
     expect(insertPlaceholder("", 0, 1)).toBe("[FILE1]\n");
     expect(insertPlaceholder("ab\ncd", 3, 1)).toBe("ab\n[FILE1]\ncd");
@@ -47,8 +46,7 @@ describe("insertPlaceholder", () => {
     expect(insertPlaceholder(first, first.length, 2)).toBe("[FILE1]\n[FILE2]\n");
   });
 
-  // 行の途中では改行を足さない (kawaz 2026-12-03: `aiu|` → `aiu[FILE1]|`)。
-  // 続けて入れると同じ行に並ぶ。
+  // 行の途中では改行を足さずそのまま挿入する (`aiu|` → `aiu[FILE1]|`)。
   test("inside a line: the placeholder goes in with no newline", () => {
     const first = insertPlaceholder("aiu", 3, 1);
     expect(first).toBe("aiu[FILE1]");
@@ -230,12 +228,9 @@ describe("extractTransfer", () => {
 });
 
 describe("maxPlaceholderNumber", () => {
-  // 何を保証するか (kawaz の実事故対策): 採番は attachments 配列
-  // だけでなく本文中の [FILE<N>] とも衝突してはいけない。1on1 の draft 復元は
-  // text ([FILE1] 入り) を戻すが attachments は空リセットするため、本文側の
-  // max を採番の下限に使う (Composer/SessionInputComposer の beginUpload)。
-  // stale placeholder は番号がずれることで substitute の global regex に
-  // 巻き込まれず、設計通りリテラルのまま残る。
+  // 採番は attachments 配列だけでなく本文中の既存 `[FILE<N>]` とも衝突しないようにする。
+  // 下書き復元時に本文中の stale な `[FILE1]` が残っていても本文側の最大値を下限にすることで、
+  // 新規添付と番号が衝突して意図せず置換される事故を防ぐ。
   test("returns the largest [FILE<N>] in the text", () => {
     expect(maxPlaceholderNumber("a [FILE1] b [FILE3] c")).toBe(3);
   });

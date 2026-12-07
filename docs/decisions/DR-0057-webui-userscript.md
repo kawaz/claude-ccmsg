@@ -1,4 +1,4 @@
-# DR-0057: webui のユーザスクリプト (人が書く TS / JS を daemon が build して保存し、有効にしたブラウザの webui がページの起動時に読み込む)
+# DR-0057: webui ユーザスクリプト (daemon で TS/JS を検査・トランスパイル保存し、有効化したブラウザで起動時ロードする)
 
 - Status: Accepted (2026-11-19、kawaz の依頼と指示を元に統括が決定) — ✅ 実装済み (protocol の `userscript.ts` と ErrorCode `userscript_invalid`、`Paths.userscript` / `Paths.userscriptBuilt`、daemon の `userscript.ts` の `checkUserscript` / `createUserscriptStore` と `server.ts` の 4 つの op、webui の `userscript.ts` の `startUserscript` / `runUserscript` / `importUserscript` / `createUserscriptUtil` / `setDeviceEnabled`、`components/UserscriptGlobals.tsx` の GLOBALS の行・編集の dialog・失敗の知らせ)
 - Date: 2026-11-19
@@ -25,80 +25,96 @@ kawaz の依頼 (2026-11-19) の要点:
 
 ## 目的
 
-人が自分の webui の振る舞いを、自分で書いたコードで変えられる。書いたコードは daemon の 1 か所に保存され、どの端末からでも同じものを編集でき、走らせるかどうかはブラウザごとに決められる。書いたコードが壊れていても、webui は動き続け、止める・直す手段が残る。
+ユーザ自身が書いたスクリプトで webui の挙動をカスタマイズできるようにする。ソースは daemon の 1 か所で一元管理し全端末から編集可能にしつつ、実行の有効・無効はブラウザ単位で制御する。壊れたスクリプトを書いても webui 本体が生存し、停止・修正できる救済経路を保証する。
 
 増やしたくないもの:
 
-- webui の中のスクリプト向けの API の面。`util` は依頼の範囲 (sid からセッションの情報) だけにし、将来の仮定で増やさない
-- daemon がスクリプトを実行する経路。daemon はソースを読んで変換するだけで、import も実行もしない
-- スクリプトが壊れた時にページが動かなくなる経路。読み込みと実行の失敗はページの外へ出さない
-- 有効 / 無効を持つ場所。ブラウザの localStorage の 1 か所だけにし、daemon には持たせない
+- スクリプト向け API の肥大化 (`util` は依頼範囲のセッション情報取得のみ)
+- daemon 側でのスクリプト実行 (daemon は静的検査とトランスパイルのみ行い実行しない)
+- スクリプト障害による webui 全体の停止 (ロード・実行失敗は完全に捕捉する)
+- 有効/無効状態の二重管理 (ブラウザの `localStorage` のみとし daemon に持たない)
 
 ## Decision
 
-### 1. 保存時の確認と build (daemon)
+```mermaid
+sequenceDiagram
+  participant U as "ユーザ (GLOBALS [edit] dialog)"
+  participant W as "webui (ブラウザ / localStorage)"
+  participant D as "daemon (Bun.Transpiler)"
+  participant FS as "configDir / stateDir"
+  Note over U,FS: "保存・build フロー"
+  U->>D: "op: userscript_write { source }"
+  D->>D: "scan() で構文・export userscript・import URL 検査"
+  D->>D: "transformSync() で TS→JS 変換"
+  D->>FS: "userscript.ts → userscript.js の順で原子書込"
+  D-->>U: "{ ok: true } (再読込で反映)"
+  Note over W,FS: "起動時ロードフロー"
+  W->>W: "?userscript=on|off を最優先で localStorage へ反映"
+  W->>D: "初回 hello 後に op: userscript_load (有効時のみ)"
+  D->>FS: "userscript.js 読込 (欠損・古い時は再build)"
+  D-->>W: "built JS"
+  W->>W: "Blob URL → dynamic import() → userscript(util) (失敗捕捉)"
+```
 
-保存の依頼 (`userscript_write`) を受けた daemon は、ソースを `Bun.Transpiler` (`loader: "ts"`, `target: "browser"`) の `scan()` で読み、コードを実行せずに次を確かめる。1 つでも当たれば保存せず、何が悪いかを返す。`loader: "ts"` は JavaScript もそのまま読むので、TS でも JS でも同じ確認 1 本で済む。
+### 1. 保存時の検査と build (daemon)
 
-| 断るもの | 出力 |
+`userscript_write` を受けた daemon は、ソースを実行せず `Bun.Transpiler` (`loader: "ts"`, `target: "browser"`) の `scan()` で静的検証する。1 件でも違反があれば保存せず詳細を返す (`loader: "ts"` は JS もそのまま扱える)。
+
+| 拒否条件 | エラー出力 |
 |---|---|
-| 構文エラー | `userscript.ts:<行>:<列>: <パーサの文>`、その行、列の下の `^`。パーサが複数の誤りを返せば全部 (行・列は 1 始まり) |
-| `userscript` の export が無い | 書く形 (`export async function userscript(util) { … }`) を添える。`export default` だけ・型だけの export も無いとみなす |
-| ブラウザで解決できない import | `https://` / `http://` で始まらない import (静的、文字列の動的 import、`export … from`) をそれぞれ名指しする。`blob:` URL から読まれるモジュールには import map も階層のある基底 URL も無いので、bare な名前・相対・ルートからのパスは解決できない |
+| 構文エラー | `userscript.ts:<行>:<列>: <パーサ文>`、該当行、列下の `^` (複数あれば全件、1 始まり) |
+| `userscript` の export 欠如 | `export async function userscript(util) { … }` の書式を案内 (`export default` のみ・型 export のみは不可) |
+| ブラウザで解決不能な import | `https://` / `http://` 以外の静的 import・文字列動的 import・`export … from` を列挙 (`blob:` URL モジュールでは bare / 相対 / ルートパスが解決不可のため) |
 
-全部通ったら JavaScript に build する (`transformSync()`)。build が失敗すれば同じく保存せず、出力を返す。
+検査通過後、`transformSync()` で JS へ変換する (失敗時も保存しない)。
 
-- サーバでコードを import・実行はしない。トップレベルで `document` / `window` に触る正しいスクリプトまで弾くため。daemon で人のページ用のコードを走らせる理由も無い
-- 型の誤りは見ない (`Bun.Transpiler` は型を消すだけで型検査をしない)。実行時の誤り (トップレベルの例外、存在しない関数の呼び出し、`require` の呼び出し) も見ない。それらは §4 でページが受け止める
-- ソースの長さは 512 KiB (`USERSCRIPT_MAX_LENGTH`、ファイルの読み出しの上限 `FS_READ_MAX_BYTES` と同じ) まで。超えたものは op の入力の段で断る
+- daemon で import・実行は行わない (トップレベルで `document` / `window` に触る正常スクリプトを弾かないため、また daemon プロセス保護のため)
+- 型検査および実行時エラー検証は行わず、実行時例外は §4 のブラウザ側で捕捉する
+- ソース長上限は 512 KiB (`USERSCRIPT_MAX_LENGTH`、`FS_READ_MAX_BYTES` と同値)
 
-build に `Bun.build` でなく `Bun.Transpiler` を使う理由: 確認がフル URL 以外の import を全部断るので、bundler が取り込むものが何も無い。`Bun.Transpiler` は 1 つのモジュールをメモリの上で変換し、`https://` の import はそのまま残す。`Bun.build` は入口をディスク上のファイルとして要し (一時ファイルを作ることになる)、出力の先頭にそのファイルのパスのコメントを入れる (Bun 1.4.4 で実測。`https://` の import は `external` の指定の有無にかかわらずそのまま残った)。得るものが無く、一時ファイルとパスの露出が増える。
+`Bun.build` ではなく `Bun.Transpiler` を採る理由: フル URL 以外の import を禁止しているためバンドル対象が無く、`Bun.Transpiler` なら一時ファイルも出力先頭パスコメントも作らずメモリ上で変換完結できる (`Bun.build` は一時ファイルとパスコメント露出が生じる、Bun 1.4.4 実測)。
 
-### 2. 保存の置き場と配信
+### 2. 保存先と配信
 
-保存の時に、ソースと build した JavaScript の両方を書く。edit の dialog が開くのはソース (`userscript_read`)、ブラウザが実行用に import するのは build (`userscript_load`)。配る時に毎回は変換しない。
+保存時に元ソースと build 済み JS の両方を保存する。編集ダイアログは元ソース (`userscript_read`) を開き、実行ロードは build 済み JS (`userscript_load`) を配信する。
 
-| ファイル | 中身 |
+| ファイル | 内容 |
 |---|---|
-| `<configDir>/userscript.ts` | 人が書いたソース (保存した時のまま。JS で書いたものも同じ名前に置く) |
-| `<stateDir>/userscript.js` | そのソースを build した JavaScript |
+| `<configDir>/userscript.ts` | ユーザ記述の元ソース (JS 記述でも同一ファイル名) |
+| `<stateDir>/userscript.js` | トランスパイル済み JavaScript |
 
-- ソースは config dir (`${CCMSG_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/ccmsg}`) に置く。判断軸は「誰が書き換える前提か」(reference の app-file-placement) で、これは人が自分で書いてアプリの振る舞いを変えるコードであり、`config.ts` と同じ性質を持つ。daemon が書くのは人が webui から保存した時だけで、手で編集してもよい
-- build は state dir に置く。ソースから作り直せるもので、失っても build 1 回分の手間しか失わない。ccmsg には cache dir が無く、cache のために置き場を 1 つ増やすほどのものでもないので、「失っても不便なだけ」の state に置く
-- build が無いか、ソースより古い時 (ソースを手で書き換えた、state dir を消した) は、`userscript_load` がソースから作り直して書く (§1 と同じ確認を通す)。通らなければ `userscript_invalid` で断り、ページは §4 の失敗として扱う
-- 書き込みは隣の一時ファイルに書いて rename する (途中で落ちても古いか新しいかのどちらかが残る)。ソースは [DR-0063](./DR-0063-project-auto-mode.md) §2 の `project-auto-mode.json` と同じ書き方で書く: `userscript.ts` が symlink (dotfiles から張る等) の時は実体 (realpath) の隣に一時ファイルを作って実体を置き換え、symlink は残す。mode は元のファイルのものを保ち (無ければ 0644)、一時ファイルは rename の前に fsync する。保存はソース、build の順に書く: 間で落ちても build がソースより古く残り、次の読み込みで作り直される。保存と作り直しは daemon の中で順に処理する
-- 削除 (`userscript_delete`) はソース、build の順に消す。ソースが無ければ保存は無い扱いで、`userscript_load` は残った build を配らない。保存が無い時の削除は `not_found`
+- 元ソースはユーザ自身が編集する設定コード (`config.ts` と同質) のため `configDir` (`${CCMSG_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/ccmsg}`) に置く。手動編集も許容する
+- build 成果物は再生成可能なため `stateDir` に置く。欠損またはソースより古い場合 (手動編集・state 削除後) は `userscript_load` 時に §1 の検査と再 build を実行する (失敗時は `userscript_invalid` を返しページ側で §4 のエラー表示とする)
+- 書き込みは隣接一時ファイルへ fsync + rename する原子書込とし、元ソースが symlink (dotfiles 管理等) の場合は `realpath` 先の実体を置き換えて symlink と既存パーミッション (新規は `0644`) を維持する ([DR-0063](./DR-0063-project-auto-mode.md) §2 と同方式)。ソース → build の順に直列書き込みし、途中クラッシュ時は次回ロードで自動再 build される
+- 削除 (`userscript_delete`) はソース → build の順に消す。ソース不在なら未保存扱いとし、`userscript_load` は残留 build を返さない (未保存時の削除は `not_found`)
 
-### 3. 有効 / 無効はブラウザごと (localStorage)、GLOBALS の行
+### 3. ブラウザごとの有効化 (`localStorage`) と GLOBALS 行
 
-daemon が持つのはソース (と、あるか無いか) だけで、走らせるかどうかはブラウザごとに localStorage (`ccmsg.userscript`、値 `on`) に持つ。既定は無効 (記録が無ければ読み込まない)。
+有効/無効はブラウザの `localStorage` (`ccmsg.userscript`、有効時は `"on"`) のみに持ち、既定は無効とする。
 
-| GLOBALS の表示 | 意味 |
+| GLOBALS 表示 | 状態 |
 |---|---|
-| `userscript: none [edit]` (文字) | daemon に保存されたスクリプトが無い |
-| `userscript: [enabled ▾] [edit]` (緑) | 保存があり、このブラウザで有効 |
-| `userscript: [disabled ▾] [edit]` (赤) | 保存があり、このブラウザで無効 |
+| `userscript: none [edit]` | daemon にスクリプト未保存 |
+| `userscript: [enabled ▾] [edit]` (緑) | 保存あり、このブラウザで有効 |
+| `userscript: [disabled ▾] [edit]` (赤) | 保存あり、このブラウザで無効 |
 
-- 行の select がこのブラウザの切り替え。daemon には何も送らない。GLOBALS の endpoint の行と同じ「選ぶ部品が行の中にある」形で、文字と枠の色で状態を分ける。切り替えは保存と同じく、次に読み込んだページから効く
-- URL の `?userscript=on` / `?userscript=true` はこのブラウザを有効に、`?userscript=off` / `?userscript=false` は無効にする (大文字小文字を問わない。他の値は何もしない)。ページの起動時、navigation が URL を書き直す前に読み、読み込むかを決めるより先に localStorage に書く。なので `off` はそのページから読み込まず、`on` はそのページから読み込む (書いてから決めるのが素直な順で、`on` を付けて開いた人はそのページで走るのを見たい)。以後はクエリ無しで開いても記録のとおりになる
-- 壊れたスクリプトでページが使えなくなっても、そのブラウザで `?userscript=off` を付けて開けば止まり、GLOBALS の edit で直せる
-- localStorage は origin ごとなので、同じブラウザでも別の endpoint (origin) から開けば別に切り替える
-- 編集は `[edit]` で開く dialog (`ModalDialog`、狭い幅では全画面) で行う。webui-structure の「操作は dialog に分離」に従い、行に置くのはこのブラウザの切り替えだけにする
-- dialog の中身: 説明の 1 文、大きな textarea (保存された元のソース、無ければ既定の `export async function userscript(util) {\n}\n`)、保存ボタン、保存がある時だけ削除ボタン、保存・削除の結果、`util` の型 (`<details>`)
-- 削除は確認を挟む (`window.confirm`、セッションの kill と同じ流儀。「どの端末でも読み込まれなくなる、元に戻せない」と言う)。通れば行は `none` になり dialog を閉じる。別の端末で先に消されていた (`not_found`) 時も、頼んだとおりの状態なので同じに扱う。各ブラウザの localStorage の切り替えは残るが、保存が無ければ読み込まない
-- 保存の結果: 断られたら確認の出力をそのまま整形済みで出す。通ったら「保存した。ページを読み込み直すと効く」。保存しても今開いているページには適用せず、このブラウザの切り替えも変えない
-- 保存があるかは接続のたびに `userscript_read` で読み直す。別の端末で保存したものは、このページが再接続するか読み込み直した時に揃う
+- 行内 select でブラウザ単位の有効/無効を切り替える (daemon 通信なし、次回リロードから反映)
+- **URL 救済クエリ**: `?userscript=on` / `true` で有効化、`?userscript=off` / `false` で無効化 (大文字小文字不問)。ページ起動時、navigation の URL 正規化やロード判定より前に `localStorage` へ書き込むため、`off` はそのページから即停止し、`on` はそのページから即実行され、以後はクエリ無しでも継続する
+- `localStorage` は origin 単位のため、別 endpoint (origin) では独立管理となる
+- `[edit]` で `ModalDialog` (狭幅は全画面) を開き、説明文・元ソースの textarea (未保存時は既定テンプレート `export async function userscript(util) {\n}\n`)・保存ボタン・削除ボタン (保存時のみ、`window.confirm` 確認付き)・結果表示・`util` 型リファレンス (`<details>`) を表示する
+- 保存失敗時は検査出力を整形表示し、成功時は「保存した。ページを読み込み直すと効く」を表示する (現在ページへの即時適用や有効化切替は行わない)
+- 保存有無は接続ごとに `userscript_read` で再取得するため、他端末での保存は再接続・リロードで反映される
 
-### 4. 読み込み (webui)
+### 4. ブラウザでのロードと障害隔離 (webui)
 
-- ページの起動時、§3 の切り替えが有効なら、最初の接続の hello が通って保存があると分かった時に 1 回だけ、`userscript_load` で build を受け取り、`URL.createObjectURL(new Blob([js], { type: "text/javascript" }))` と動的 `import()` で読み、`userscript(util)` を await する。再接続では走らせない
-- 読み込み・import・実行の失敗 (daemon の断り、トップレベルの例外、`userscript` が関数でない、`userscript` の中の例外・reject) は全部受け止め、webui 本体は動き続ける。失敗は `console.error` (`ccmsg userscript: <名前>: <文>`) と、画面の上に浮かぶ知らせ (失敗の文、「URL に ?userscript=off を付けて開くとこのブラウザで止められる」、閉じるボタン) で伝える。webui には toast の仕組みが無いので、この知らせを新しく置く。本文の配置を動かさないよう `position: fixed` で浮かせ、閉じるか読み込み直すまで出す
-- スクリプトの読み込みは描画を待たせない。ページは先に描かれ、スクリプトは接続の後に走る
-- webui のページに CSP は無い (daemon の応答にも `index.html` にも無いことを確かめた)。`blob:` の module の import は今のままで通る。ページに CSP を足す時は `script-src` に `blob:` を入れる
+- ページ起動時に有効かつ初回接続 `hello` で保存ありと判明した場合に 1 回だけ、`userscript_load` で JS を取得し `URL.createObjectURL(new Blob([js], { type: "text/javascript" }))` を動的 `import()` して `await userscript(util)` を実行する (再接続では再実行しない)
+- 取得・import・トップレベル例外・`userscript` 非関数・実行時 reject のすべてを捕捉し webui 本体を継続動作させる。失敗時は `console.error` (`ccmsg userscript: <名前>: <文>`) と、画面上部の固定バナー (`position: fixed`、エラー内容 + `?userscript=off` の停止案内 + 閉じるボタン) で通知する
+- 読み込みは初期描画をブロックせず接続後に非同期実行する
+- webui ページに CSP は未設定のため `blob:` module import が通る (将来 CSP を導入する際は `script-src` に `blob:` を含める)
 
-### 5. util
+### 5. `util` API
 
-`userscript(util)` に渡す `util` は 1 つの関数だけを持つ。
+`userscript(util)` に渡す `util` は単一メソッドのみ提供する:
 
 ```ts
 interface Util {
@@ -110,57 +126,53 @@ interface Util {
 export async function userscript(util: Util): Promise<void>
 ```
 
-- 中身は webui が既に持つ 2 つの行 (サイドバーの SESSIONS が使う `peers` の行と `agents` の行)。形は protocol の `PeerInfoSchema` / `AgentInfoSchema` のまま (どちらも JSON)
-- スクリプトはページの起動時に走り、その時点ではまだ一覧が届いていないので、最初の `peers` と `agents` が届くまで待ってから答える
-- 返すのは写し (`structuredClone`)。スクリプトが書き換えてもページの state に響かない
-- 型の説明は編集の dialog の「util の型」と本節に置く
-- 他は足さない。スクリプトはページと同じ origin で走るので、DOM も `fetch` も `/ws` も自分で使える
+- webui が保持する `peers` (`PeerInfoSchema`) と `agents` (`AgentInfoSchema`) を、初回一覧到着まで待ったうえで `structuredClone` した複製として返す (スクリプトによる書き換えからページ state を保護)
+- その他は提供しない (同一 origin で動作するため DOM・`fetch`・`/ws` はスクリプト自身が直接利用可能)
 
 ### 6. 権限
 
-4 つの op (`userscript_read` / `userscript_write` / `userscript_load` / `userscript_delete`) は user role だけ。session role の接続と hello 前の接続は断る (既存の user role の op と同じ流儀)。
+4 op (`userscript_read` / `userscript_write` / `userscript_load` / `userscript_delete`) はすべて user role 限定とし、session role および `hello` 前接続は拒否する。
 
-- user role は既にセッションへの入力・セッションの起動と停止・ファイルの書き込みなどの全権を持ち、webui の画面そのものも人の手にある。スクリプトの保存はその人のページに人のコードを足すだけで、権限の拡大にならない
-- session role (セッションのエージェント) には読み書きさせない。エージェントが人のページにコードを入れる口を作らないため
-- ホストのファイルに手が届くもの (エージェントのシェルを含む) は `userscript.ts` を直接書き換えられる。これは `config.ts` (daemon が評価する) や daemon のコードそのものを書き換えられるのと同じで、新しい経路ではない。加えて、走るのは人が有効にしたブラウザだけ
+- user role は既にセッション操作・ファイル書込等の全権を持つため権限拡大にならない
+- session role を拒否することでエージェント経由の webui コード注入を防ぐ (ホストファイルへ直接アクセスできるシェルは `config.ts` 等と同等の既存信頼境界にあり、さらに実行にはブラウザ側での明示有効化が必要)
 
-### 7. 保存時のブラウザ側の試し読みは入れない
+### 7. 保存時のブラウザ側ドライランは入れない
 
-保存の前にブラウザで試しに import してトップレベルの実行時エラーを先に見る、は入れない。依頼の範囲は「import しただけでエラーが出ない」構文の確認で、実行時の誤りは §4 がページの側で受け止める。入れるなら別の issue にする。
+保存前のブラウザ試行 import は導入せず、保存時は静的構文検査、実行時エラーは §4 の障害隔離で受け止める。
 
-### 8. protocol の版
+### 8. protocol バージョン
 
-op を 4 つ足し、ErrorCode に `userscript_invalid` を足した。どれも webui だけが使い、hooks module の bundle (`hooks/register.bundle.js`) は変わらない (`bun hooks/bundle.ts --check` で確かめた) ので、`PROTOCOL_VERSION` は動かさない (protocol-version.ts の決まり: webui だけが読む変更は版を動かさない)。
+追加した 4 op と ErrorCode `userscript_invalid` は webui 専用であり hooks bundle (`hooks/register.bundle.js`) は不変のため、`PROTOCOL_VERSION` は変更しない。
 
 ## 未決
 
-- 別の端末で保存したものは、push が無いので、そのページが再接続するか読み込み直すまで GLOBALS に出ない
-- 2 つの端末で同時に編集すると、後に保存した方が残る (衝突の検知は無い)
-- `util.session` の形は protocol の wire の形のままで、ccmsg の版が上がると予告なく変わりうる。スクリプト向けの安定した形を別に定めるかは決めていない
-- スクリプトを走らせる時点は「最初の接続の後」だけ。描画の前に走らせる口は無い
+- 他端末での保存に対するリアルタイム push 通知 (現状は再接続・リロードで同期)
+- 複数端末での同時編集時の衝突検知 (現状は後勝ち)
+- `util.session` 返却オブジェクトの安定スキーマ化 (現状は protocol wire 型直結)
+- 初期描画前の実行フック (現状は初回接続後のみ)
 
 ## Alternatives Considered
 
 | 案 | 採らない理由 |
 |---|---|
-| 保存時に daemon (Bun) でソースを import して試す | トップレベルで `document` / `window` に触る正しいスクリプトまで弾く。daemon のプロセスで人のページ用のコードを走らせることになり、無限ループなら daemon が止まる |
-| 有効 / 無効を daemon に持つ (全端末で同じ) | 壊れたスクリプトが全端末で同時に走り、直す端末まで巻き込む。試すブラウザだけで有効にできる方が扱いやすい (kawaz 2026-11-19「サーバ側で enable/disable は不要」) |
-| daemon の有効 / 無効と、ブラウザの止める記録の 2 層 | 走らない理由が 2 か所に分かれ、GLOBALS に 2 つの状態を並べて見せることになる。ブラウザの 1 層で目的 (端末ごとに試せる、壊れたら止められる) が足りる |
-| 配る時に毎回 build する | 依頼は保存の時に build したものを配る形。保存の時に build すれば build の失敗をその場で人に見せられ、配る時は読むだけで済む |
-| `Bun.build` で build する | §1 の理由 (取り込むものが無く、一時ファイルとパスの露出が増える) |
-| Tampermonkey などブラウザの拡張に任せる | 端末ごとに入れて同じ中身に揃える手間が依頼の動機そのもの。iOS の Safari (ホーム画面の PWA) では使えない |
-| iframe や Worker のサンドボックスで実行する | スクリプトの用途はページそのもの (DOM、画面の振る舞い) を変えることで、隔てると何もできない。書くのは人本人で、守る相手がいない |
-| `config.json` の 1 項目にソースを文字列で入れる | 複数行のコードを JSON の文字列で持つと手で編集できない。`config.json` は人が手で書く宣言的な設定で、daemon が書き戻す前提が無い |
-| `util` にセッションの一覧・入力・購読などを足す | 依頼の範囲は sid からセッションの情報を取ることだけ。スクリプトは同じ origin で動くので、要るものは自分で書ける |
+| 保存時に daemon (Bun) でソースを import 試行する | トップレベルで DOM 参照する正常コードを弾き、無限ループで daemon が停止する |
+| 有効/無効を daemon で全端末共通管理する | 壊れたスクリプトが全端末で同時発火し修正端末まで巻き込む (kawaz 2026-11-19「サーバ側で enable/disable は不要」) |
+| daemon 側フラグ + ブラウザ側抑止の 2 層管理 | 動作しない原因が 2 箇所に分かれ UX が煩雑になる |
+| 配信ごとに都度トランスパイルする | 保存時に build すれば失敗をその場で通知でき、ロード時はファイル読込のみで済む |
+| `Bun.build` を使う | 外部バンドル不要で一時ファイルとパスコメントが増えるだけ (§1) |
+| Tampermonkey 等のブラウザ拡張に委ねる | 端末間同期の手間が本機能の動機であり、iOS Safari PWA では利用不可 |
+| iframe / Worker サンドボックスで実行する | ページ自身の DOM・UI をカスタマイズする目的に反する |
+| `config.json` 文字列項目へ埋め込む | 複数行コードの手編集ができず、宣言的設定ファイルの方針にも反する |
+| `util` に一覧・入力・購読 API を網羅する | 依頼範囲を超え、同一 origin なので必要ならスクリプトから直接呼べる |
 
 ## Consequences
 
-- 人が書いたコードが、有効にしたブラウザのページと同じ権限で走る。壊れたスクリプトは `?userscript=off` で開いて止めるか直す。読み込み・実行の失敗は知らせに出るが、スクリプトが例外を投げずに画面を壊す・止める (無限ループ) ことは防げない
-- 新しい端末・新しい endpoint では、有効にするまで走らない (既定は無効)。「保存したのに走らない」時は GLOBALS の行が disabled と言う
-- v1 の daemon が持つ永続のファイルが増える ([DR-0036](./DR-0036-retire-rooms-for-p2p.md) §3 は v1 だけの永続状態を増やさない方針だが、これは kawaz が明示的に求めた、人が書くユーザ設定)
-- 実測 (Bun 1.4.4): `scan()` は構文エラーで `BuildMessage` 1 つか、複数なら `AggregateError` を投げ、`position` に 1 始まりの `line` / `column` と `lineText` を持つ。`export type` だけの名前は `exports` に出ない。`require()` の呼び出しは `imports` に出ない。JavaScript だけのソースは `transformSync()` で同じ文字列のまま出てくる
-- webui の bundle (`Bun.build`, `minify`, `splitting`) は変数を渡す `import(url)` をそのまま残す (bundle の出力で確かめた)
-- 隔離した daemon と headless の Chromium (headless shell 1255) / WebKit (2391) の 1280px・390px で、保存の断りの表示、保存後の読み込み直しでスクリプトが走ること、`?userscript=off` で止まり以後もクエリ無しで走らないこと、`?userscript=on` でそのページから走ること、実行時の例外とトップレベルの例外の後もページが動くことを確かめた。`blob:` URL の module の import は両エンジンで通った。実機の iOS / macOS Safari では試していない
+- 有効化したブラウザ上でユーザコードがページと同一権限で動作する。例外は捕捉するが、例外を投げない無限ループ等は `?userscript=off` で手動停止する必要がある
+- 新端末・新 origin では既定無効のため、手動で有効化するまで動作しない
+- v1 daemon の永続ファイルが増える ([DR-0036](./DR-0036-retire-rooms-for-p2p.md) §3 に対するユーザ明示要求の例外)
+- Bun 1.4.4 実測: `scan()` は構文エラー時に `BuildMessage` または `AggregateError` (1 始まり `line` / `column` / `lineText`) を投げ、`export type` は `exports` に出ず、`require()` は `imports` に出ない。JS ソースは `transformSync()` でそのまま通過する
+- webui の `Bun.build` (`minify`, `splitting`) は動的 `import(url)` をそのまま保持することを確認済み
+- 隔離 daemon + headless Chromium (1255) / WebKit (2391) の 1280px・390px で保存拒否・リロード実行・`?userscript=off`/`on`・例外時生存・`blob:` import を検証済み (実機 iOS/macOS Safari は未検証)
 
 ## 関連
 

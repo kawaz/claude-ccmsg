@@ -5,14 +5,14 @@
 
 ## Context
 
-本番コードの `JSON.parse` は 65 か所あり、パースした値の扱いがばらばらだった (2026-10-09 の棚卸し):
+2026-10-09 の棚卸し時点で、本番コードには 65 箇所の `JSON.parse` があり、パース結果の扱いが不統一だった。
 
-- 直後に `as` でドメインの型を名乗る (中身を確かめない): 14 件。daemon の依頼の入口 (`JSON.parse(line) as Request`、58 の op の信頼境界)、CLI の応答 (`as T`)、room の jsonl (`as StorageEvent`)、`claude agents --json` (`as AgentInfo`) など
-- 暗黙の any: webui の WebSocket の受信
-- `unknown` で受けて手書きの型ガードで部分的に読む: 48 件。そのうち約 14 件は `unknown` / `Record<string, unknown>` のまま関数の境界を越えて内側へ流れる (transcript の行を辿る daemon の fold 群、webui の transcript-model)
-- `isRecord` 相当のヘルパが 11 か所に重複し、失敗の表し方も 7 通りある
+- **検証なしの `as` キャスト (14 件)**: daemon の依頼入口 (`JSON.parse(line) as Request`、58 op の信頼境界)、CLI 応答 (`as T`)、room の jsonl (`as StorageEvent`)、`claude agents --json` (`as AgentInfo`) など
+- **暗黙の `any`**: webui の WebSocket 受信
+- **`unknown` + 手書き型ガード (48 件)**: うち約 14 件は `unknown` / `Record<string, unknown>` のまま関数境界を越えて内部へ流入 (transcript 行を辿る daemon の fold 群、webui の `transcript-model`)
+- **重複と不統一**: `isRecord` 相当のヘルパが 11 箇所に重複し、失敗表現も 7 通り存在した
 
-型の付いていない値が内側まで流れると、使う場所ごとに検査が継ぎ足され、検査の漏れが実害になる (例: hooks module の `String(request.v)` が throw し、それを try/catch で包み、さらにフォールバックを重ねた)。
+型のない値が内部まで流れると、利用箇所ごとに検査が継ぎ足され、漏れが実害になる (例: hooks module で `String(request.v)` が throw し、try/catch とフォールバックを重ねる羽目になった)。
 
 kawaz 2026-10-09: 「全てちゃんと型ガードすれば良いだけ、なんで unknown とか使いたがるんだよ。型のない JSON なんてそもそも扱う経路ゼロにしてください」「validate するな parse しろ、ってのは JSON.parse じゃなく Validator で parse しろって意味。valibot とか色々バリデーションライブラリあるでしょ。モダンでいい感じのを選択してそれを使って基本的に全てスキーマ定義するべき」。
 
@@ -20,73 +20,69 @@ kawaz 2026-10-09: 「全てちゃんと型ガードすれば良いだけ、な�
 
 ### 1. 外から来る JSON は、境界でスキーマに通して型を付ける
 
-- プロセスの外から来る JSON (socket の 1 行、HTTP / WebSocket、外部コマンドの出力、ファイル、transcript の jsonl、localStorage、hook の stdin) は、受け取ったその場でスキーマに通し、**型の付いた値か、型の付いた失敗**にする。境界より内側に `unknown` / `any` / `Record<string, unknown>` / 検証なしの `as` を持ち込まない
-- 型はスキーマから導く (`v.InferOutput<typeof Schema>`)。型とスキーマを別々に書かない
-- 失敗は throw せず値で返す (`v.safeParse`)。失敗の扱い (拒否して理由を返す、その行だけ捨てて続ける、表示を劣化させる) は境界ごとに決めるが、失敗を表す型は 1 つにそろえる
-- `catch` で受ける値は TypeScript の仕様で `unknown` になる。ここは `Error` かどうかで分けるだけにし、任意の値を文字列にしない
+- プロセス外から流入する JSON (ソケット 1 行、HTTP / WebSocket、外部コマンド出力、ファイル、transcript jsonl、`localStorage`、hook stdin) は、受信直後の境界でスキーマに通し、**型付きの値または型付きの失敗**へ変換する。境界の内側へ `unknown` / `any` / `Record<string, unknown>` / 検証なしの `as` を持ち込まない
+- TypeScript の型はスキーマから導出する (`v.InferOutput<typeof Schema>`)。型定義とスキーマを二重書きしない
+- 失敗は throw せず値として返す (`v.safeParse`)。失敗時の振る舞い (拒否して理由を返す、当該行を捨てて継続、表示を劣化させる) は境界ごとに決めるが、失敗を表す型は 1 つに統一する
+- `catch` で受ける値は TypeScript 仕様上 `unknown` になるため、`Error` 判定の分岐のみにとどめ任意の値を文字列化しない
 
-### 2. スキーマのライブラリは valibot
+### 2. スキーマライブラリは valibot
 
-- valibot (1.x) を使う。スキーマから型を導け、`safeParse` で失敗を値として返せる
-- 選んだ理由: 部品を関数として import する作りで、使った部品だけが bundle に入る (webui のバンドルに効く)。依存を持たない。Standard Schema に対応している
-- 比べた候補: zod 4 (広く使われ機能も多いが、同じ用途では bundle が大きくなりやすい)、arktype (型の書き味は良いが、実行時のサイズと文字列 DSL の読みやすさで valibot を取った)
+- **valibot (1.x)** を採用する (スキーマからの型導出、`safeParse` による値ベースの失敗表現に対応)
+- **選定理由**: 関数単位で import する tree-shakeable な設計で webui バンドルサイズに有利。外部依存ゼロかつ Standard Schema 準拠
+- **比較候補**: zod 4 (高機能だが同用途でバンドルが大きくなりやすい)、arktype (型表現は優れるがランタイムサイズと文字列 DSL の可読性で valibot を採用)
 
-### 3. スキーマの置き場
+### 3. スキーマの置き場と外部形式 (transcript) の扱い
 
-- プロセスをまたいで共有する形 (wire の Request / Response / StreamEvent、サイドカーの依頼と返事、Claude Code の transcript の行、`claude agents --json`、Claude の `sessions/<pid>.json`、agent の meta.json) は `packages/protocol` に置き、daemon・CLI・webui が同じスキーマを使う
-- 1 つのパッケージだけが読む形 (設定ファイル、webui の localStorage 等) は、そのパッケージに置く
-- Claude Code の transcript は外部仕様で形が変わっていくので、スキーマは使う field だけを定義し、知らない field は通す (strict にしない)。行が読めない時はその行だけ失敗として扱い、全体は止めない
-  - 行・ブロック・attachment・道具は種類 (`type` / `name`) の variant で読む。Claude Code が増やす種類は、判別値を「既知の名前以外の string」に絞った Other として受け、失敗にしない (既知の種類で形が壊れた値は失敗にし、Other に吸わせない)。Other の残りの field は JsonValue で持つ
-  - 読めなかった行 (JSON でない、既知の種類で形が壊れた) を表示する所 (webui の Timeline) は、読めなかった行であることと理由を示し、行そのものは生の文字列のまま折りたたんで見せる。空の turn などに読み替えない
-  - 必須にする field は、その種類の行が実機で必ず持つものだけにする (queue-operation に uuid は無く、metadata 系の行に timestamp は無い)
-  - 行の一部だけを見る走査 (uuid・cwd・timestamp 等) は、行と同じ field のスキーマから組んだ投影で読む。投影は読む field 以外の不正で落ちない
-  - 中身が別の所で決まる値 (`toolUseResult` は呼んだ道具で、tool_use の input は道具ごとに) は、行では JsonValue として持ち、道具と突き合わせる所で道具ごとのスキーマに通す。モデルが書いた input の不正でその行全体を失敗にしないため
-  - JsonValue は配列とオブジェクトの入れ子を 256 段までとし、それより深い値は失敗として返す。上限の無い再帰はスタックを使い切って parseWith の外へ throw し、その行だけの失敗にならないため。実機の transcript の最深は 16 段 (約 320 万行で計測)
-  - 画像を添えた queued_command の `prompt` は文字列ではなくブロックの配列で来る。prompt を本文として読む所 (`queuedCommandPrompt`) は、text ブロックの本文を 1 ブロック 1 行で連結した文字列を返す (画像は本文に含めない)
+- **共有スキーマ (`packages/protocol`)**: プロセスを跨ぐ形式 (wire の Request / Response / StreamEvent、サイドカー依頼・返事、Claude Code transcript 行、`claude agents --json`、`sessions/<pid>.json`、agent の `meta.json`) を集約し、daemon・CLI・webui で共有する
+- **単一パッケージ専用**: 設定ファイルや webui の `localStorage` 等は利用元パッケージに置く
+- **Claude Code transcript のスキーマ設計**: 外部仕様で変化するため、使うフィールドのみ定義して未知フィールドは通す (strict にしない)。読めない行はその行のみ失敗扱いとし全体を止めない
+  - **variant + Other**: 行・ブロック・attachment・tool は種別 (`type` / `name`) の variant で読む。Claude Code が追加する未知種別は「既知名以外の string」に絞った `Other` で受けて失敗にしない (既知種別で構造が壊れた値は `Other` に吸わせず失敗とする)。`Other` の残余フィールドは `JsonValue` で保持する
+  - **読めない行の表示**: webui の Timeline では不正 JSON や既知種別の破損行について、失敗理由を明示した上で生文字列のまま折り畳んで表示する (空の turn 等に読み替えない)
+  - **必須フィールド**: 実機で必ず存在する項目のみ必須とする (`queue-operation` に `uuid` はなく、metadata 行に `timestamp` はない)
+  - **投影 (projection)**: 一部フィールドのみ参照する走査 (`uuid` / `cwd` / `timestamp` 等) は、同じフィールド定義から組んだ投影スキーマで読み、対象外フィールドの不正で落とさない
+  - **遅延パース**: 呼び出し先で構造が決まる値 (`toolUseResult` や `tool_use.input`) は行段階では `JsonValue` で保持し、tool と突き合わせる段階で tool ごとのスキーマに通す (モデルの不正 input で行全体が失敗するのを防ぐ)
+  - **`JsonValue` の深さ上限**: 配列・オブジェクトの入れ子は最大 256 段とし、超過時は失敗として返す (無制限再帰によるスタック溢れでの throw を防止。実機 transcript 約 320 万行の最深は 16 段)
+  - **画像付き `queued_command`**: `prompt` が文字列ではなくブロック配列で届くため、本文抽出 (`queuedCommandPrompt`) は text ブロックのみを 1 ブロック 1 行で連結する
 
 ### 4. hooks module
 
-- `hooks/composer-fill.ts` は Claude Code の module loader に読まれ、実行時の import ができない。valibot と protocol のスキーマを使うために、module を 1 ファイルに bundle する手順を用意する (bundle の作り方と、配布物に含める方法は実装時に決める)
+- `hooks/composer-fill.ts` は Claude Code の module loader から読み込まれ実行時 import ができないため、valibot と protocol スキーマを 1 ファイルへバンドルするビルド手順を用意する
 
 ### 5. 型の付け方の水準: `as` と `any` は使わない
 
 kawaz 2026-10-09: 「あらゆる箇所でまずスキーマとそこから型を作って signature も全て型付きで扱うべきで。as や any は禁止など。そのレベルを当たり前にしてください」。
 
-- データの形はまずスキーマで定義し、型はそこから導く。関数の引数と戻り値は、すべて具体的な型で書く (`unknown` を受けて中で調べる関数を作らない)
-- `as` による型の主張と `any` は使わない。`as const` だけは型を広げない用途なので使ってよい。型が合わない時は、主張で黙らせず、スキーマに通すか、型の設計を直す
-- 非 null の主張 (`!`) も使わない。値が無い場合を型で表し、分岐で扱う
-- `unknown` が現れてよいのは `catch` の束縛と、スキーマに通す直前の 1 か所 (境界) だけ
-- これらは lint で機械的に検査する (oxlint の `typescript/no-explicit-any`、型の主張を禁じる規則、非 null の主張を禁じる規則。使える規則と設定は実装時に確かめる)。既存のコードの違反は、置き換えの段ごとに減らし、最後に lint を error にする
+- データ構造はスキーマで定義して型を導き、関数の引数・戻り値はすべて具体的な型で宣言する (`unknown` を受けて内部で調べる関数を作らない)
+- `as` による型アサーションと `any` を禁止する (型を広げない `as const` のみ許可)。型が合わない場合はアサーションで黙らせず、スキーマを通すか型設計を修正する
+- 非 null アサーション (`!`) も禁止する。欠損し得る値は型で表現し分岐で処理する
+- `unknown` が現れてよい箇所は `catch` 束縛とスキーマ入力直前の境界 1 箇所のみとする
+- これらは lint (oxlint の `typescript/no-explicit-any`、型アサーション禁止、非 null アサーション禁止) で機械的に検査し、段階移行の最後に error へ引き上げる
 
 ### 6. パースした値は加工せず、不変のデータとして扱う
 
-kawaz 2026-10-09: 「immutable なデータオブジェクトであるべきでは?」 (外から来た値をふつうの object に入れて `params[name]` で引き、宣言の無い名前で prototype から継承した `constructor` を拾った不具合への指摘)。
+kawaz 2026-10-09: 「immutable なデータオブジェクトであるべきでは?」 (外部値を通常 object に入れて `params[name]` で引き、未宣言名で prototype の `constructor` を拾った不具合への指摘)。
 
 kawaz 2026-10-09: 「validator は外部データを JSON.parse したら何もせずそのまま渡すもんだろう。あと fallback? デフォルト値が必要ならスキーマで定義すべき」。
 
-- `JSON.parse` の出力は、何も加工せずにそのままスキーマに渡す。スキーマに通す前に形を変えない (entries に分解する、object を組み立て直す等をしない)
-- スキーマの出力の型は不変にする。出力の型は `v.InferOutput` を深く readonly にしたもの (parse.ts の `Output<S>`) で書く。valibot の `v.readonly()` は pipe した 1 段しか readonly にせず、variant の option には pipe を付けられないので使わない。受け取った側は値を書き換えない
-- 値を名前で引かない (`params[name]` のような、外から来た object を任意の名前で引く書き方をしない)。kawaz 2026-10-09:「そもそも params[name] なんてものが存在することがおかしい。params を validator にかけて型付きオブジェクトにして扱うべき」
-- どの名前が来うるかが設定で決まる値 (例: session launcher のテンプレートが宣言する params) は、その宣言からスキーマを組み立てる (宣言された名前ごとの field を持つ `v.strictObject`。既定値は `v.optional(schema, default)`)。依頼はそのスキーマに通し、出力の型付きの値をそのまま使う。宣言に無い名前は strict で失敗になる
-- 設定で宣言させる名前は、`__proto__` / `constructor` / `prototype` を名前の規則で禁じる (valibot の object 系のスキーマはこれらのキーを扱わないので、宣言できないようにしておく)。キーを落とさないための特別なスキーマは作らない
-- 型に合わない値は、エラーで弾いて終わりにする。別の値に読み替えない (`v.fallback` で不正な値を `null` 等にしない)、失敗した入力を部分ごとに読み直して細かく分類しない、どんな入力でも何とか扱おうとする処理を足さない。kawaz 2026-10-09:「不整値はくだらないケアとかする以前にエラーで弾いて終わりで良い。クソみたいな万能ケアをしようとするな」
-- 値が無い時の既定値が要るなら、スキーマで定義する (`v.optional(schema, default)`)
-- 本文に埋め込まれた JSON も同じ: Claude Code が Monitor の通知の `<event>` を「...(truncated)」で切った ccmsg の event の行は JSON として読めないので、ccmsg のメッセージにしない。途中まで正規表現で読み直して from / r / mid / 本文を拾わない。その行が載った transcript の行はふつうの表示のまま (harness が付けた「(truncated)」も本文に見える) で、同じ `<event>` の読める行はそれぞれメッセージになる (2026-10-18)
+- **無加工入力**: `JSON.parse` の出力を前処理 (entries 分解や object 再構築等) せず、そのままスキーマへ渡す
+- **深い不変型**: スキーマ出力型は `v.InferOutput` を深く readonly 化した型 (`parse.ts` の `Output<S>`) で表し、受け取り側で書き換えない (`v.readonly()` は 1 段しか効かず variant option に pipe できないため使わない)
+- **動的キー参照の禁止**: `params[name]` のように外部 object を任意名で引く書き方を禁止する (kawaz 2026-10-09: 「そもそも params[name] なんてものが存在することがおかしい。params を validator にかけて型付きオブジェクトにして扱うべき」)
+- **設定由来の動的スキーマ**: 許可キーが設定で決まる値 (例: session launcher テンプレートの `params`) は、宣言から `v.strictObject` スキーマを動的に組み立て (既定値は `v.optional(schema, default)`)、宣言外のキーは strict で拒否する。設定で宣言させるキー名には `__proto__` / `constructor` / `prototype` を命名規則で禁止する
+- **不正値の救済禁止**: 型に合わない値はエラーで拒否して終わりにする (`v.fallback` で不正値を `null` 等へ読み替えず、失敗入力を部分再パースして細かく分類しない。kawaz 2026-10-09: 「不整値はくだらないケアとかする以前にエラーで弾いて終わりで良い。クソみたいな万能ケアをしようとするな」)。欠損時の既定値が必要な場合のみ `v.optional(schema, default)` で定義する
+- **本文埋め込み JSON への適用 (2026-10-18)**: Monitor 通知の `<event>` が `...(truncated)` で切り詰められた ccmsg event 行は JSON として読めないため、正規表現で途中まで救済パースせず ccmsg メッセージ化しない (当該 transcript 行は通常表示のまま残し、同じ `<event>` 内の正常行のみメッセージとして扱う)
 
 ## Alternatives Considered
 
-- 案 A: 手書きのパース関数 (`(raw: unknown) => Result<T>`) に統一する
-  - 不採用理由: 型とパースの中身を別々に書くので、ずれる余地が残る。11 か所の `isRecord` の重複のように、書き手ごとの作法の差も消えない
-- 案 B: `as` で型を付け、境界の検査を省く
-  - 不採用理由: 型が嘘をつく。daemon の依頼の入口で、型の上は検証済みに見えて op ごとに typeof が継ぎ足される現状そのもの
+- **案 A: 手書きパース関数 (`(raw: unknown) => Result<T>`) に統一する**: 不採用。型定義とパース実装が分離して乖離する余地が残り、11 箇所の `isRecord` 重複のように書き手ごとの作法差も消えない
+- **案 B: `as` で型を付け境界検査を省く**: 不採用。型が嘘をつき、daemon の入口で検証済みに見えながら各 op に `typeof` が継ぎ足される現状そのものになる
 
 ## Consequences
 
-- 依存に valibot が加わる
-- 置き換えは入口の大きい順に進める: daemon の依頼の入口 → webui の WebSocket → CLI の応答 → Claude Code の transcript の行 → 外部コマンド・ファイル → localStorage → hooks module。room の jsonl は DR-0036 で書き込みが無くなるので、読み取り専用の閲覧に要る分だけ扱う
-- lint で検査なしの `as` と `JSON.parse` の直接の利用を見張れるか (oxlint の規則) は実装時に確かめる
+- 依存パッケージに `valibot` が加わる
+- 置換は影響の大きい入口から順に進める: daemon 依頼入口 → webui WebSocket → CLI 応答 → Claude Code transcript 行 → 外部コマンド・ファイル → `localStorage` → hooks module (room jsonl は DR-0036 で読み取り専用化するため閲覧に必要な範囲のみ対象)
+- lint による `as` / 素の `JSON.parse` 検出可否は実装時に確認し有効化する
 
 ## 関連
 
 - [DR-0035](./DR-0035-user-input-via-composer-fill.md) — hooks module とサイドカーの依頼・返事
-- [DR-0036](./DR-0036-retire-rooms-for-p2p.md) — room の廃止 (room の jsonl の扱い)
+- [DR-0036](./DR-0036-retire-rooms-for-p2p.md) — room の廃止 (room jsonl の扱い)

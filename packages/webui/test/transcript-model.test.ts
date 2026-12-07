@@ -572,11 +572,10 @@ describe("parseTranscriptLine / assistant turns", () => {
     ]);
   });
 
-  // 画像ファイルの Read は toolUseResult に file.content を持たず、base64 +
-  // mime + 表示寸法だけが載る (実測 2026-07-30、ローカルの session corpus で
-  // Read 結果 254 件中 15 件)。text 前提のままだと結果なし扱いになり、カードが
-  // 「(空のファイル)」+「範囲外」を出したうえに、300KB の base64 が独立した
-  // tool_result fold として TL に並ぶ (kawaz の報告)。
+  // 画像ファイルの Read は toolUseResult に file.content を持たず、base64・mime・
+  // 表示寸法のみが載る (実測 2026-07-30、ローカル session corpus の Read 結果 254 件中 15 件)。
+  // text 前提のままだと結果なし扱いになり、カードが「(空のファイル)」+「範囲外」を
+  // 出したうえ、300KB の base64 が独立した tool_result fold として TL に並んでしまう。
   test("画像 Read の結果は image として Read カードに畳まれる", () => {
     const use = parseTranscriptLine(
       jsonl(
@@ -650,10 +649,9 @@ describe("parseTranscriptLine / assistant turns", () => {
     ]);
   });
 
-  // toolUseResult の形は呼んだ道具で決まる (DR-0038 §3)。Read の結果として
-  // 読むのは Read の呼び出しに突き合わせた所だけで、tool_use が読み込み範囲外
-  // の結果は道具が分からないので、ブロックの本文のまま汎用の tool_result に
-  // 残る (Read カードに畳む先も無い)。
+  // toolUseResult の形は呼び出したツールで決まる (DR-0038 §3)。Read 結果として
+  // 解釈するのは対応する Read 呼び出しが見つかった場合のみとし、tool_use が読み込み
+  // 範囲外の結果は元のツールが不明なため汎用 tool_result のまま残す。
   test("Read の tool_use が範囲外の text 結果は汎用の tool_result のまま", () => {
     const result = parseTranscriptLine(
       jsonl(
@@ -673,7 +671,7 @@ describe("parseTranscriptLine / assistant turns", () => {
     ]);
   });
 
-  // Read 以外の道具の結果は、`file` を持っていても Read の結果としては読まない。
+  // Read 以外のツールの結果は `file` を持っていても Read 結果としては解釈しない。
   test("Read 以外の道具の結果は file を持っていても file として読まない", () => {
     const use = parseTranscriptLine(
       jsonl(
@@ -1884,9 +1882,8 @@ describe("classifyUserMessage", () => {
     });
 
     describe("引数付き slash command", () => {
-      // 実レコード形 (kawaz 提供): /clear に次タスクの本文をそのまま渡した形。
-      // 配管ではなくユーザが書いた文章なので、TL では通常のユーザ発話として
-      // 扱う (fold に沈めない)。
+      // 実レコード形: /clear に次タスクの本文をそのまま渡したケース。
+      // システム配管ではなくユーザが書いた文章なので、fold に入れず通常のユーザ発話として扱う。
       const REAL_CONTENT =
         "<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args>mainロールのスキルロードは省略して良い。8月の勤怠表を出力してください。</command-args>";
 
@@ -2102,12 +2099,10 @@ describe("classifyUserMessage", () => {
       expect(classifyUserMessage(entry)).toBe("unknown-meta");
     });
 
-    // SendMessage relay は banner なしの <agent-message ...> 直開始形もある
-    // (kawaz の実観測 — user-prompt に落ちて緑のユーザ発話として
-    // 表示されていた)。teammate-message も同系 wrapper として防御的に拾う。
-    // slash command は isMeta なしで届く transcript もある (kawaz r20 の
-    // 実観測 — /reload-plugins が緑のユーザ発話で表示)。タグ prefix は人間の
-    // 発話が取り得ない形なので meta フラグに依らず同じ分類に落ちる。
+    // SendMessage relay はバナーなしの `<agent-message ...>` 直開始形も観測されており、
+    // teammate-message も同系ラッパーとして防御的に拾う。また slash command も isMeta なしで
+    // 届く transcript がある (/reload-plugins 等がユーザ発話に誤分類される原因だった)。
+    // これらのタグ prefix は通常の人間発話では現れないため、isMeta の有無に依らず分類する。
     test("bare <command-name>/<command-message> without isMeta -> slash-command-invocation", () => {
       const entry = userOf(
         "<command-name>/reload-plugins</command-name>\n<command-message>reload-plugins</command-message>",
@@ -2126,8 +2121,7 @@ describe("classifyUserMessage", () => {
       expect(classifyUserMessage(teammateEntry)).toBe("peer-message");
     });
 
-    // TUI で workflow を pause → resume した時にハーネスが注入する定型メッセージ
-    // (本セッションの transcript ff82a8e6-... で 2 件実観測)。
+    // TUI で workflow を pause → resume した時にハーネスが注入する定型メッセージ。
     // 実データでは promptSource:"typed" / origin.kind:"human" / isMeta なしで
     // 通常のタイプ入力と wire レベルで区別できないため、文字列 prefix 判定に頼る。
     test("'Resume the paused workflow by calling: Workflow({' prefix -> workflow-resume", () => {
@@ -2889,9 +2883,9 @@ describe("isUserTextTurn / groupTimelineLines — system-origin user messages fo
   });
 });
 
-// fold group の中身の分類 (kawaz で 2 段目グルーピングを廃止): 開けば
-// 全 entry が 1 行ずつ並ぶので、残る判断は「閉じた summary が何と名指すか」
-// — thinking / ccmsg / agent 通信は自分のカテゴリ名で、それ以外は「N items」。
+// fold group の中身の分類 (2 段目グルーピングは廃止済み): 展開時は全 entry が
+// 1 行ずつ並ぶため、閉じた summary のラベル付けだけを管理する
+// (thinking / ccmsg / agent 通信はカテゴリ名、それ以外は「N items」)。
 describe("isDirectFoldEntry / foldGroupLabel", () => {
   const thinkingEntry = (offset: number) => ({
     offset,
@@ -2922,9 +2916,8 @@ describe("isDirectFoldEntry / foldGroupLabel", () => {
     expect(foldGroupLabel(entries)).toBe("2 thinking + 3 items");
   });
 
-  // 何を保証するか (kawaz の実観測): thinking と tool_use が
-  // 同一 turn 行に混在するケースは thinking 側 — items に数えると summary が
-  // thinking の在処を示せなくなる。
+  // thinking と tool_use が同一 turn 行に混在するケースは thinking として数える
+  // (items 扱いだと閉じた summary から thinking の存在が分からなくなる)。
   test("a mixed thinking+tool turn counts as thinking, not items", () => {
     const mixed = {
       offset: 10,
@@ -3004,11 +2997,9 @@ describe("isDirectFoldEntry / foldGroupLabel", () => {
     expect(foldGroupLabel(entries)).toBe("3 agent messages + 4 items");
   });
 
-  // 何を保証するか (kawaz の実データ形状): subscribe 通知で届く
-  // peer 発のルームメッセージ (`<task-notification>` に `<event>` の jsonl が
-  // 載る形) は summary で ccmsg として名指される — thinking と同じ扱い。
-  // classifyBoundaryLine 側は null (u1 発を含まないので
-  // トップレベルの主役バブルにはしない) のままであることも同時に固定する。
+  // subscribe 通知で届く peer 発のルームメッセージ (`<task-notification>` 内に
+  // `<event>` JSONL を含む形) は summary で ccmsg として数える。
+  // u1 発を含まないため classifyBoundaryLine は null (トップレベルバブルにしない)。
   test("a peer-sent ccmsg room message is named as ccmsg, not counted as an item", () => {
     const event = {
       type: "msg",
@@ -3083,8 +3074,8 @@ describe("isDirectFoldEntry / foldGroupLabel", () => {
   });
 });
 
-// fold group は件数によらず fold になる (1 件でも包む、kawaz 2026-11-20)。
-// ここでは閉じた fold の見出しが 1 件でも複数でも中身を名乗れることを固定する。
+// fold group は件数によらず 1 件でも fold に包む。
+// ここでは閉じた fold の見出しが単数・複数いずれでも中身を正しく表示することを保証する。
 describe("foldGroupLabel of a lone entry and of several", () => {
   function parsedEntry(offset: number, row: JsonObject): TimelineEntry {
     return { offset, line: parseTranscriptLine(jsonl(row)) };
@@ -3799,9 +3790,8 @@ describe("isCacheKeepaliveReplyLine / cache-keepalive replies fold", () => {
   });
 });
 
-// stripAnsiEscapes (U2 rich display task): strips ANSI CSI escape sequences
-// (color codes etc.) from a `<local-command-stdout>` body before it renders
-// as plain <pre> text (kawaz spec: 「ANSI エスケープ除去」).
+// stripAnsiEscapes: strips ANSI CSI escape sequences (color codes etc.)
+// from a `<local-command-stdout>` body before it renders as plain <pre> text.
 describe("stripAnsiEscapes", () => {
   test("SGR color codes are removed, plain text kept", () => {
     // \x1b[32m = green, \x1b[0m = reset — a typical colored-stdout snippet.
@@ -3826,11 +3816,9 @@ describe("stripAnsiEscapes", () => {
   });
 });
 
-// parseSystemMessageFields (U2 kawaz spec: システムメッセージ details 展開の
-// rich タブ). Covers each kind's representative shape, a missing-field
-// variant, and malformed input — the three axes the delegation asked for
-// ("各タイプの代表 + 壊れた入力 + フィールド欠落"). Never throws for any
-// input (module doc comment) — every test below also asserts that directly.
+// parseSystemMessageFields (システムメッセージ details 展開の rich タブ).
+// Covers each kind's representative shape, a missing-field variant, and
+// malformed input, and never throws for any input.
 //
 // Naming mismatch note (see transcript-model.ts's parseSystemMessageFields
 // doc comment): the delegation spec calls this kind "teammate-message", but
@@ -4238,9 +4226,7 @@ describe("parseSystemMessageFields", () => {
       });
     });
 
-    // command-args がある場合は command-message より優先 (kawaz spec:
-    // 「<command-name>/<command-args> をチップ風に」— args がより「実際に
-    // 打たれた引数」に近いため message より優先表示する判断)。
+    // command-args は実際に入力された引数に近いため command-message より優先表示する。
     test("command-args takes priority over command-message when both are present", () => {
       const raw =
         "<command-name>/deploy</command-name>\n<command-args>--env staging</command-args>\n<command-message>deploy</command-message>";
@@ -4305,8 +4291,7 @@ describe("parseSystemMessageFields", () => {
       });
     });
 
-    // 空の stderr は null に落として描画側に出させない (kawaz spec:
-    // 「stderr は空なら出さない」)。
+    // 空の stderr は描画側へ出さないよう null に落とす。
     test("bash-stdout with empty bash-stderr -> stderr null", () => {
       const raw = "<bash-stdout>bin\nbun.lock</bash-stdout><bash-stderr></bash-stderr>";
       expect(parseSystemMessageFields("bash-command-stdout", raw)).toEqual({
@@ -4527,12 +4512,10 @@ describe("parseSystemMessageFields", () => {
     });
   });
 
-  // system-caveat / その他 (kawaz spec bullet 5: 「定型文はそのまま <pre>
-  // (rich と raw が同じでもタブは出して構造統一)」) — 専用レイアウトを持たない
-  // 全 kind (system-caveat 自身に加え、tool-retry-hint / user-interrupt-marker
-  // / unknown-meta / unknown-array / skill-invocation-preamble / tool-result /
-  // kind 自体が undefined の場合) が同じ text フォールバックに落ちることを
-  // 確認する。
+  // system-caveat ほか専用レイアウトを持たない全 kind (tool-retry-hint /
+  // user-interrupt-marker / unknown-meta / unknown-array / skill-invocation-preamble /
+  // tool-result / undefined) が、rich と raw で構造統一するため同じ text
+  // フォールバックに落ちることを確認する。
   describe("fallback kinds (no dedicated layout) -> text carrying the raw text unchanged", () => {
     const raw =
       "<local-command-caveat>Caveat: The messages below were generated by the user while running local commands.";
@@ -5222,13 +5205,13 @@ describe("standalone ccmsg delivered mid-turn (queued_command attachment)", () =
   });
 });
 
-// 何を保証するか (DR-0058 §11、DR-0035 §5): tool の実行中に人が送った文は
-// `type:"user"` の行が出ず、`queued_command` の attachment の行 (`origin.kind:"human"`)
-// になる。その行は人の発言 (`user-prompt`) の境界として、transcript の行の並びの
-// とおり tool の結果の後に 1 つだけ描かれ、enqueue の写しは落ちる。`origin.kind` が
-// human でない行 (封筒を持たないもの) は今までどおり attachment の meta の行。
-// 行の形と並びは Claude Code 2.1.330 の実測 (docs/findings/2026-11-22-dr62-btw-cache-and-prompt-concat.md §2)
-// と実 transcript の行から、ここで読む field に絞ったもの。
+// DR-0058 §11, DR-0035 §5: ツール実行中にユーザが送った文は `type:"user"` ではなく
+// `queued_command` attachment 行 (`origin.kind:"human"`) として記録される。
+// これは `user-prompt` の境界として transcript 順にツール結果の直後へ 1 つだけ出し、
+// 対応する enqueue 行は表示しない。`origin.kind` が human 以外の行は従来どおり
+// attachment の meta 行として扱う。
+// 行形状は Claude Code 2.1.330 の実測 (docs/findings/2026-11-22-dr62-btw-cache-and-prompt-concat.md §2)
+// と実 transcript から参照対象フィールドを抽出したもの。
 describe("a person's prompt entered while a tool ran (queued_command attachment)", () => {
   const ENQUEUED_AT = "2026-11-22T01:00:10.000Z";
   const PROMPT = "止めて良いです";
@@ -5329,11 +5312,10 @@ describe("toolUseRowUuid", () => {
   });
 });
 
-// 何を保証するか (DR-0062 §12): comment_reply の呼び出しの行は、結果が「記録した」
-// の文の時だけエージェントの返信の項目 (返信先の cid、新しい cid、本文) になる。
-// 返信の項目で fold の並びが切れ、その結果の行は TL の項目にならない。
-// 結果の来ていない呼び出し、断られた呼び出し、エラーの結果、入力が形に合わない
-// 呼び出しは返信の項目にならない。
+// DR-0062 §12: comment_reply 呼び出しは、結果が「記録した」応答のときのみ
+// エージェント返信項目 (返信先 cid・新しい cid・本文) に変換する。
+// 返信項目で fold 境界が切れ、結果行自体は独立した TL 項目にしない。
+// 結果未着・拒否・エラー・入力不正の呼び出しは返信項目にしない。
 describe("an agent's reply to a comment (comment_reply)", () => {
   const RECORDED =
     'c7k2p (「ここは?」) への返信を記録した。この返信の cid は c8m1t (人がこれに返信すると "on":"comment:c8m1t" で届く)';
@@ -5408,10 +5390,10 @@ describe("an agent's reply to a comment (comment_reply)", () => {
   });
 });
 
-// 人に伝えることが無い応答 (コメントへの返信 (comment_reply) で言い切った後など) は、
-// skill の決まりで nothing_to_reply の 1 語になる (DR-0062 §5)。返信の吹き出しと同じ話の
-// 2 つ目の吹き出しにしないよう、1 行で nothing_to_reply を含む応答は「N items」の畳みの中の
-// 項目にする (§12、kawaz 2026-11-24)。囲み・句点のブレは吸収し、複数行は吹き出しのまま。
+// ユーザへ新たに伝える内容がない応答 (comment_reply で言い切った後など) は、
+// skill 規約上 `nothing_to_reply` の 1 語になる (DR-0062 §5, §12)。
+// 返信バブルと重複した 2 つ目のバブルを出さないよう、1 行で `nothing_to_reply` を
+// 含む応答は「N items」の fold 内に畳む (記号や句点の揺れは吸収し、複数行はバブルのまま)。
 describe("isNothingToReplyLine / a response with nothing to tell folds", () => {
   const assistantContent = (content: JsonValue[]) =>
     parseTranscriptLine(jsonl(assistantContentRow(content)));

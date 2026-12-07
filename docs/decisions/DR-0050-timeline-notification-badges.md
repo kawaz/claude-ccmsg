@@ -1,46 +1,55 @@
-# DR-0050: TL ヘッダの 🔔🔐 バッジで、未読の say / 許可依頼だけを TL に出すフィルタを URL で切り替える
+# DR-0050: TL ヘッダの 🔔🔐 バッジから、URL クエリによる未読 say / 許可依頼フィルタを切り替える
 
 - Status: Accepted (2026-11-08、kawaz 裁定) — ✅ 実装済み (`notification-badges.ts`、`NotificationBadges` と数を描く `<emoji-badge>` (`emoji-badge.ts`)、TL のツールバーと Sessions の行のバッジ、locator の `filter`、`.tl-lines[data-filter]` の CSS、`useFilterScroll`、§4 のフィルタの末尾の「全て既読」(`.tl-filter-read-all`、`useSayRead` の `shownUnread`、`usePermitReadAll`)、§10 の worker の say の `ev:"agent_says"` と合流、§5 の op `notification_list` と窓の外の say / 許可依頼の合流 (許可依頼は transcript の `permit` の行から描く形に揃えた、kawaz 2026-11-08)、§4 のフィルタの項目のクリックでの TL に移動 (`useTranscriptLoader` の `loadOlderUntil`、`usePositionPin` の `landOn`、Timeline の `jumpTo`、[DR-0058](./DR-0058-timeline-bookmarks.md) §6))
 - Date: 2026-11-08
 
 ## Context
 
-未読の say ([DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §7) と未読の許可依頼 ([DR-0040](./DR-0040-permit-request-tool.md) §4・§7) は、Sessions 一覧の行の 🔔 / 🔐 と件数で「どのセッションか」までは分かる。そのセッションの TL を開いた後は、バブルが会話の行の間に時刻順で散らばっていて、長い TL では未読のバブルを探してスクロールすることになる。
+未読の `say` ([DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §7) と未読の許可依頼 ([DR-0040](./DR-0040-permit-request-tool.md) §4・§7) は、Sessions 一覧の 🔔 / 🔐 バッジと件数で対象セッションを特定できる。しかし該当セッションの TL を開くと、バブルが会話行の間に時刻順で点在しているため、長い TL では未読バブルを探してスクロールする手間がかかっていた。
 
-全セッション横断の一覧 (サイドバーの Notifications 区画) は作らず、セッションの TL の中で見つけて既読にする (kawaz 2026-11-08)。
+全セッション横断の一覧 (サイドバーの Notifications 区画) は設けず、各セッションの TL 内で見つけて既読にする方針とする (kawaz 2026-11-08)。
 
 ## Decision
 
+```mermaid
+flowchart LR
+  B["TL ツールバー / Sessions 行の 🔔🔐 バッジ"] -->|"replace遷移 (?filter=say|permit)"| F["フィルタ表示 (.tl-lines[data-filter])"]
+  F --> H["対象外の子要素を CSS display:none で隠す (DOM維持)"]
+  F --> N["op: notification_list + ev:agent_says で窓外・worker 分を時刻合流"]
+  F -->|"項目クリック"| J["フィルタ解除 + 必要なら loadOlderUntil → uuid へ着地 (smooth)"]
+  F -->|"バッジ再押下 / TLに戻る"| U["フィルタ解除 + useFilterScroll で基準バブル位置を保持"]
+```
+
 ### 1. 目的
 
-未読の say と許可依頼を、そのセッションの TL の中で見つけて既読にできるようにする。見つける操作の前後で、人が触ったバブルの画面上の位置を動かさない。
+未読の `say` と許可依頼をセッションの TL 内で素早く見つけて既読にできるようにする。フィルタ解除の前後で、ユーザが触っていたバブルの画面内位置を動かさない。
 
 増やしたくないもの:
 
-- 未読と既読の正本と経路 (daemon が持ち、`ev:"say_unread"` / `ev:"permit_state"` で全タブに配る。webui 側に別の未読の状態を持たない)
-- TL の描画の経路 (フィルタ用に TL を別に描く部品を作らない)
-- URL に載らない画面の状態 (フィルタは URL が正本)
+- 未読・既読の正本と配信経路 (daemon が持ち `ev:"say_unread"` / `ev:"permit_state"` で全タブへ配る。webui に別状態を持たない)
+- TL の別描画経路 (フィルタ専用リストを作らない)
+- URL に乗らない画面状態 (フィルタは URL を正本とする)
 
-### 2. 未読の数の源と既読
+### 2. 未読数の源と既読操作
 
-- 🔔 の数は store の `unreadSays` のうち `session_id` がそのセッションのもの (Sessions 一覧の `sayUnreadBySid` と同じ数え方)。🔐 の数は store の `permitUnread` (`ev:"permit_state"` の `unread`) のうち `session_id` がそのセッションのもの (`permitUnreadBySid`)
-- 許可依頼は実質 main thread の分だけ (subagent の呼び出しは module が断るので依頼にならない、DR-0040 §4・§9)。say は main と worker の合計 (§10)
-- 既読にする操作: say はバブルの「既読」(その say だけ、DR-0027 §6.3)、許可依頼はバブルの「既読」と「許可する」(DR-0040 §7)。まとめて既読にするのは、フィルタ中の最後のバブルの下の「全て既読」(§4)。バッジは数を出してフィルタを切り替えるだけで、押しても既読にしない
-- 数・時刻・セッションは `say_unread` / `permit_state` の push に揃っている。🔔 / 🔐 のフィルタに出す窓の外の say と許可依頼の中身は op `notification_list` で聞く (§5)
+- 🔔 の数は store の `unreadSays` のうち当該セッション分 (Sessions 一覧の `sayUnreadBySid` と同一)。🔐 の数は store の `permitUnread` (`ev:"permit_state"` の `unread`) のうち当該セッション分 (`permitUnreadBySid`)
+- 許可依頼は実質 main thread のみ (subagent の呼び出しは module が拒否する、DR-0040 §4・§9)。`say` は main と worker の合計 (§10)
+- 個別既読: `say` はバブルの「既読」(DR-0027 §6.3)、許可依頼はバブルの「既読」および「許可する」(DR-0040 §7)。一括既読はフィルタ末尾の「全て既読」(§4)。バッジ押下自体は既読化しない
+- 未読数・時刻・セッションは `say_unread` / `permit_state` push で揃う。読み込み窓外の `say` と許可依頼の本文は op `notification_list` で取得する (§5)
 
 ### 3. TL ヘッダのバッジ
 
-- Timeline タブの中のツールバー (`tl-toolbar`。検索 / 最上部へ・最下部へ等が並ぶ行) の左端に 🔔 と 🔐 をこの順に並べる (その後にブックマークの ⭐、[DR-0058](./DR-0058-timeline-bookmarks.md) §5)。Files / Status を見ている間は出ない。Sessions の行のバッジから入れば未読の種類のフィルタ付きで Timeline を開ける (§9 U1)
-- agent の TL を見ている間は出さない。数えているのは main thread の未読で、agent の TL にはその種類のバブルが無い (§9 U12)
-- TL のツールバーの 🔔 と 🔐 は常に出す (未読が 0 / 0 でも)。バッジはフィルタへの入口で、フィルタはそのセッションの say と許可依頼を既読も含めて全部出すので、未読が無くても押す意味がある (§9 U16)。Sessions の行は未読が 1 以上の種類だけを出す (§7)。行は多数のセッションが並ぶ一覧で、「今呼ばれているのはどれか」を見つけるためのものなので、未読の無い印を出すと見分けがつかなくなる
-- カウンターは未読の数。未読が 0 の方は絵文字だけで、数を出さない。1 件でも数字を出し、100 件以上は `99` (`+` は付けない、§9 U14)
-- 数は kawaz の `<emoji-badge>` (`emoji-badge.ts`、kawaz が書いた Web Component をそのまま取り込んだもの) で描く: 絵文字を `<emoji-badge>` で包み、数は属性 `count` で渡す。見た目はデモの既定のまま (kawaz 2026-12-03「デモのデフォルト設定で良いです」): 箱は字の大きさの 1.25 倍の正方形、絵文字は 1.15 倍、数は箱の右下の角に重ねる赤い角丸に白い数字。数の背景はデモの既定の `oklch(0.588 0.21 27)` (部品の既定の `0.57` でなく) を、バッジを並べる所 (`.notif-badges`) の CSS 変数 `--badge-bg` で渡す。他の CSS 変数は部品の既定のまま。100 以上は `plus="none"` で `99` に止める (デモの既定の `99+` でなく §9 U14)。どの置き場でも flex の子なので `layout="block"`。読み上げの名前は包む link (閉じた fold の見出しでは `role="img"` の span) の `aria-label` が数を含めて持つので、`label` は付けない。部品は webui の入口 (`main.tsx`) で 1 回 import して customElements に登録する。数は `::after` で描くので、数の有無で箱の大きさも周りの位置も変わらない
-- 各バッジの link は `<emoji-badge>` だけを包み、余白を持たない (link の大きさは `<emoji-badge>` の箱)。2 つの間隔は置き場で違い、同じ `NotificationBadges` に置き場の class を渡して分ける:
-  - TL のツールバー (`tl-toolbar-badges`): フィルタの入口なので押しやすくする。各 link は `<emoji-badge>` の箱の正方形 (kawaz 2026-11-20: 字 1 つの印が横長で、選択中の面も横長だった)、間を `--space-6` 空ける (kawaz 2026-12-03)
-  - Sessions の行 (`session-row-badges`): 2 つの間を、数が箱の右下の角から右へはみ出す分 (`0.2em`。部品の既定の `--badge-x` 0.25em と縁 0.15em を数の字の大きさ 0.5 倍で換算) だけ空け、前の数が後ろの絵文字に重ならないようにする
-- 選択中 (§4 のフィルタがその種類) のバッジは面を塗り、絵文字の周りに余白を見せる (kawaz 2026-11-22: 枠だけでは選んでいるかが分からず、🔐 は枠が絵文字にほぼ被っていた)。余白は見た目だけで、箱 (行の高さ・並び・押せる範囲) は広げない: 面は link の外へ縦 2px・横 4px はみ出す `::before` (`inset: -2px -4px`、`pointer-events: none`、`z-index: -1` で絵文字の後ろ) で描く。縦の 2px は行 (⤒ ⤓ のボタンの高さ 25px) の中で正方形 (20px) の上下に空いている 2.5px に収まる量、横の 4px は間 (`--space-6`、5.6px) より狭く、隣のバッジに届かない。色は `--accent-border` (accent の中間の濃さ。`--accent` で塗ると青い 👤 が沈み、`--accent-surface` ではダークで地と区別できない)。link 自身は枠も影も持たない。`aria-current="true"` を付ける。選択中になるのは TL のツールバーのバッジだけ (Sessions の行のバッジは常にフィルタを開く入口で、選択を持たない)
-- 🔔 と 🔐 は排他。選択中でない方を押すとその種類に切り替わる (§9 U2)
-- バッジは `<a href>` にする。押すとフィルタの URL へ遷移する。状態は URL が持ち、セッションのタブが link であるのと同じく中クリックで別窓に開ける
+- Timeline タブのツールバー (`tl-toolbar`) 左端に 🔔 と 🔐 をこの順で並べる (右隣にブックマーク ⭐、[DR-0058](./DR-0058-timeline-bookmarks.md) §5)。Files / Status タブや agent の TL では表示しない (§9 U1・U12)
+- TL ツールバーの 🔔 / 🔐 は未読 0 / 0 でも常時表示する (既読含む全件の閲覧入口のため、§9 U16)。一方、Sessions 行は未読 1 以上の種別のみ表示する (§7)
+- カウンタ表示: 未読 0 は絵文字のみ、1 以上は数字を表示し、100 以上は `99` (`+` なし、§9 U14)
+- カウンタ描画には `<emoji-badge>` (`emoji-badge.ts`、kawaz 作の Web Component) を使う (`main.tsx` で 1 回登録、kawaz 2026-12-03「デモのデフォルト設定で良いです」):
+  - 属性は `count`、`plus="none"`、`layout="block"` を指定し、`label` は付けない (アクセシブルネームは外側の link / `role="img"` span の `aria-label` に数を含めて付与)
+  - 数の背景色は `.notif-badges` の `--badge-bg` でデモ既定の `oklch(0.588 0.21 27)` を渡す。その他は部品既定 (1.25 倍正方形の箱、1.15 倍絵文字、右下に赤角丸 + 白数字、`::after` 描画のため数の有無でレイアウト変化なし)
+- バッジの link は `<emoji-badge>` のみを包み余白を持たない。間隔は置き場 class で分ける:
+  - TL ツールバー (`tl-toolbar-badges`): 正方形ボックス (kawaz 2026-11-20)、間隔 `--space-6` (kawaz 2026-12-03)
+  - Sessions 行 (`session-row-badges`): 数の右はみ出し分 (`0.2em`) だけ空けて後続絵文字との重なりを防ぐ
+- 選択中 (URL の `filter` に一致、TL ツールバーのみ): `aria-current="true"` を付け、link 外へ縦 2px・横 4px はみ出す `::before` (`inset: -2px -4px`、`pointer-events: none`、`z-index: -1`、色 `--accent-border`) で面を塗る (kawaz 2026-11-22)。行高・箱幅・当たり判定は広げず、隣のバッジにも干渉しない
+- 🔔 と 🔐 は排他 (§9 U2)。各バッジは `<a href>` とし、中クリックで別タブに開ける
 
 ```
 未読 say 1・許可依頼 1        [🔔¹] [🔐¹]   ← ¹ は右下の角の赤いカウンター
@@ -53,149 +62,130 @@ say がもう 1 回起きる          [🔔¹]* [🔐¹]  ← TL には say が 
 
 ### 4. フィルタの URL
 
-Timeline のページ固有 query `filter` で表す ([webui-url-grammar](../design/webui-url-grammar.md) の「ページ固有 query」に 1 行足す):
+Timeline のページ固有クエリ `filter` で表現する ([webui-url-grammar](../design/webui-url-grammar.md)):
 
-| キー | 付く path | 意味 |
+| キー | 対象 path | 意味 |
 |---|---|---|
-| `filter` | `/s/<sid>/timeline/<position>` | `say` なら say のバブルだけ、`permit` なら許可依頼のバブルだけを出す |
+| `filter` | `/s/<sid>/timeline/<position>` | `say` は say バブルのみ、`permit` は許可依頼バブルのみ表示 |
 
 ```
-/s/<sid>/timeline/head?filter=say
-  say のバブルだけを、末尾から見る
-/s/<sid>/timeline/<uuid>?filter=say
-  say のバブルだけを出し、<uuid> の say を選択している
-/s/<sid>/timeline/<uuid>
-  上からフィルタを外した形 (選択は残る)
+/s/<sid>/timeline/head?filter=say    ← say のバブルだけを末尾から見る
+/s/<sid>/timeline/<uuid>?filter=say  ← say のバブルだけを出し、<uuid> の say を選択している
+/s/<sid>/timeline/<uuid>             ← フィルタを外した形 (選択は残る)
 ```
 
-path でなく query にした根拠:
+path でなく query とした根拠:
 
-- path は「どこを見ているか」で、フィルタの有無で見ている場所 (そのセッションの TL のその位置) は変わらない。フィルタは同じ path の見え方の引数で、Files の `?path=` / `?lines=` と同じ層に当たる
-- `/timeline/<segment>` の 4 番目は位置 (`head` かレコードの uuid) と `agent` が使っている。`/timeline/say/head` のように段を足すと、位置の名前空間と衝突するか、全ての位置の URL の形が変わる
-- 位置 (path) とフィルタ (query) が直交するので、§6 の「フィルタを外しても選択は残る」が URL の上で query を 1 つ消すだけになる
+- path は「見ている場所」、query は「見え方の引数」であり、Files の `?path=` / `?lines=` と同じ層である
+- `/timeline/<segment>` の第 4 セグメントは位置 (`head` / uuid) と `agent` が使用しており、段を増やすと名前空間が衝突する
+- 位置とフィルタが直交するため、query 削除のみで選択を維持したままフィルタ解除できる
 
 規則:
 
-- 値は `say` と `permit` だけを読む。それ以外の値と、空の値は「フィルタなし」として扱う (`sb.panel` の未知の値と同じ)
-- agent の TL の path (`/timeline/agent/...`) では読まない
-- 位置を変える遷移 (項目のクリックでの選択と解除、最下部に来た時の head への戻し、窓の外の位置の head への戻し) は `filter` を引き継ぐ。`timelineHref` がフィルタを受け取り、位置を書き換える全ての呼び出しがそれを通す
-- 選択中でないバッジの href は `/s/<sid>/timeline/head?filter=<種類>` で、選択を外して末尾から見る (§9 U5)
-- 「フィルタを外す」は選択中のバッジの href が今の path から `filter` を除いたものになることで表す。押した側が path を作り直さないので、選択が落ちない
-- フィルタ中は、最後のバブルの下 (`.tl-lines` の末尾) に、既読にする未読がある間だけ「全て既読」を置き、その下に横幅いっぱいの「TL に戻る」を置く (kawaz 2026-11-11)。「TL に戻る」は該当が 0 件で「say はありません」の 1 行だけの時もその下に出る。「全て既読」はただの操作のボタンなので幅は文字の分で、バブルと同じ左端に置き、見た目は許可依頼のバブルの「既読」(枠だけのボタン、DR-0040 §7) と同じにする。横幅いっぱいにするのは、TL の行の列の上下に置き、押すとその場所に TL が現れるボタン (「TL に戻る」、最上部の「過去分を上に読み込む」「過去分を下に読み込む」) だけ
-- 「全て既読」は、そのフィルタに出ている未読を全部既読にする。🔔 は未読の say (窓の中の行、§5 の窓の外から合流させた say、§10 の worker の say) の id の列を `say_read` に、🔐 は未読の許可依頼 (窓の中の行と、窓の外から合流させた依頼) の id の列を `permit_read` に `granted` なしで渡す (許可はしない、DR-0040 §7)。未読が 1 件も無い時は出さない (既読にするものが無い。フィルタの無い間と同じく、同じ要素を `hidden` で隠す)。既読は非楽観で、成功すると daemon が新しい `ev:"say_unread"` / `ev:"permit_state"` を全タブに送る。既読にできなかった理由は既読の失敗の 1 行 (`tl-say-error`) に出す
-- 「TL に戻る」は押すと選択中のバッジと同じ URL へ replace で移り、フィルタが外れる。見た目はプライマリでない控えめなボタンで (TL の最上部の「過去分を上に読み込む」「過去分を下に読み込む」と同じ `.tl-wide-button`)、画面に固定 (sticky) しない。フィルタの無い間も同じ要素を `hidden` で隠すだけにして (「全て既読」も同じ)、§6 の位置合わせが測る DOM を外す前と同じに保つ
-- フィルタ中に項目 (の、ボタン・リンク・入力以外の所) をクリックすると、その項目の行の位置 (`/s/<sid>/timeline/<uuid>`、`filter` なし) へ replace で移り、フィルタが外れて、その項目が TL の表示域の一番上に来る (§6、[DR-0058](./DR-0058-timeline-bookmarks.md) §6、kawaz 2026-11-20)。許可依頼はその `permit` の呼び出しの行、say はその `say` の呼び出しの行の位置。窓の外の項目 (§5) は、その行が窓に入るまで過去分を 1 ページずつ読み (次のページは前のページが入ってから)、入ったら同じく移る。読み込みを途中で止める手段は持たない (1 セッションの transcript の大きさは知れている、kawaz 2026-11-11)。読み込みの間は行の列を `aria-busy` にして、どの項目のクリックも受けない。読み終えた時にそのセッションの同じフィルタを見ていなければ移らない (読み込みの間に人が移った先から引き戻さない)。worker の say (§10) は親の transcript に行が無いので、クリックしても何もしない。フィルタの間は項目の本文を 5〜6 行分の高さに抑え、収まらない項目のクリックは広げるだけで移らない。未読か既読かを見せる所 (許可依頼の帯と最後の行、say の足元の行) は抑えない ([DR-0058](./DR-0058-timeline-bookmarks.md) §6)
-- 同じセッションの TL の中で `filter` だけが違う遷移は、push で来ても replace に直す (タブの往復と同じ)。フィルタは見え方で場所ではないので、履歴を積まず、戻るで表示が往復しない (§9 U10)
-- `/s/<sid>` が戻す「最後に見ていた画面」には `filter` を含めない (`sb.*` と同じく保存の時に落とす)。未読を片付ける一時の見え方で、戻った時に TL の大半が隠れていると驚く (§9 U11)
+- 解釈する値は `say` と `permit` のみ (DR-0058 で `bookmark` / `prompt` を追加)。未知値・空値は「フィルタなし」扱いとし、agent TL (`/timeline/agent/...`) では無視する
+- 位置変更遷移 (選択・解除・末尾での head 復帰・窓外位置の head 復帰) は `timelineHref` 経由で `filter` を引き継ぐ
+- 非選択バッジの href は `/s/<sid>/timeline/head?filter=<種類>` (選択を外して末尾表示、§9 U5)。選択中バッジの href は現在 path から `filter` を除いたもの (選択を維持)
+- **フィルタ末尾のボタン** (kawaz 2026-11-11): `.tl-lines` 末尾に、未読がある間だけ「全て既読」(枠のみ左寄せボタン、DR-0040 §7 の「既読」と同一スタイル)、その下に横幅いっぱいの「TL に戻る」(`.tl-wide-button`、0 件表示の下にも配置、非 sticky) を置く。いずれも非フィルタ時は `hidden` で隠すだけにし、§6 計測時の DOM 同一性を保つ
+- **「全て既読」の動作**: 表示中の全未読 (窓内行・§5 の窓外合流分・§10 の worker say) を一括既読化する (🔔 は `say_read`、🔐 は `granted` なしで `permit_read`)。非楽観更新で、失敗理由は `tl-say-error` に表示する
+- **「TL に戻る」**: 選択中バッジと同じ URL へ replace 遷移してフィルタを解除する
+- **項目クリックでの TL 移動** (§6、[DR-0058](./DR-0058-timeline-bookmarks.md) §6、kawaz 2026-11-20): フィルタ中に項目 (ボタン・リンク・入力以外) をクリックすると、該当行の位置 (`/s/<sid>/timeline/<uuid>`、`filter` なし) へ replace 遷移し表示域先頭へ着地させる。窓外項目 (§5) は行が窓に入るまで過去分を 1 ページずつ読み込み (読み込み中は行の列を `aria-busy` にしてクリック抑止、途中キャンセルなし、完了時に別画面へ移っていれば遷移しない)、worker の say (§10) は親 transcript に行が無いため何もしない。フィルタ中の本文は 5〜6 行程度に抑制され、収まらない項目のクリックは展開のみ行い移動しない (未読・既読を示す帯・最終行・足元行は抑制外)
+- 同一セッション TL 内で `filter` のみ異なる遷移は push でも replace に正規化し、ブラウザの戻るでフィルタ状態が往復しないようにする (§9 U10)
+- `/s/<sid>` の「最後に見ていた画面」復元には `filter` を保存しない (§9 U11)
 
-### 5. フィルタ中の TL の描画
+### 5. フィルタ中の TL 描画
 
-- 描画の経路は変えない。TL は今と同じ groups・バブルを全部描き、フィルタは `.tl-lines` に `data-filter` を付けて、該当しない子を CSS の `display: none` で隠す。該当する子は自分の種類を `data-notif="say"` / `data-notif="permit"` で名乗る (say と PushNotification の境界の `ItemRawToggle`、許可依頼のバブルの外枠)
-- 🔔 のフィルタには PushNotification の 🔔 バブル (既読を持たない) も含める。見た目も役割も say と同じ「人への呼びかけ」 (§9 U3)
-- 隠すのは該当しない全ての子: fold group、user / assistant / ccmsg / bash / API error のバブル、fork の境目、応答中の行 (`TurnResponding`)。既読の失敗の 1 行 (`tl-say-error`)、下の「ありません」の 1 行、末尾の「全て既読」と「TL に戻る」(§4) は残す
-- 隠すだけなので、fold の開閉・翻訳タブ・raw の表示・読み込み済みの markdown と highlight は解除の後もそのまま残り、解除で描き直しが起きない (§6 の位置合わせが測る要素が同じ DOM のまま)
-- フィルタ中に該当するバブルが 1 つも無い時は、隠した行の代わりに「say はありません」(許可依頼なら「許可依頼はありません」) を 1 行出す。下の `notification_list` の答えが届いてから決める (届く前に出すと、すぐ消すことになる)。TL の最上部の「過去分を上に読み込む」「過去分を下に読み込む」([DR-0009](./DR-0009-session-transcript-access.md) §3) はフィルタ中は出さない。フィルタは下の `notification_list` の全 say / 全許可依頼を並べるので、過去分を読んでも並ぶものは変わらない。「TL に戻る」と同じく同じ要素を `hidden` で隠すだけにし、外すと同じ要素が出る (先頭まで読み込み済みならフィルタの有無によらず出ない)。2 つのボタンは `.tl-lines` の上にあるので外すと `.tl-lines` の上端が動くが、§6 は基準のバブルの距離を外す前と後で実際に測って合わせるので、その分も含めて戻る
-- 窓の中の許可依頼は、その `permit` の呼び出しの行の位置のバブル (DR-0040 §7)。窓の外の許可依頼は 🔐 のフィルタの間だけ、下の say と同じく `notification_list` の答えから時刻の位置に合流させる
-- 末尾追従 (`useStickToBottom`) はフィルタ中も同じに動く。新しい say が届けば末尾に足され、末尾を見ていれば追う
-- 🔔 のフィルタは、そのセッションの全 say (既読も含む。main と §10 の worker の say) を、🔐 のフィルタは全許可依頼を出す。読み込み済みの範囲 (窓) の中に無くても 0 件にしない (§9 U8)
-  - webui はフィルタ (どちらでも) に入るたびに op `notification_list { sid }` (user role) を送り、答え `{ sid, says: [{ tool_use_id, ts, text, agent_id? }], permits: [{ tool_use_id, ts, cwd, permit, agent_id? }] }` (時刻順) を store に持つ。🔔 は窓の中の行に居る say と、`ev:"agent_says"` で合流済みの worker の say を除いた残りを、🔐 は窓の中の行に居る許可依頼を除いた残りを、時刻の位置に合流させ (`slotsByTime`)、窓の中と同じバブルで描く。同じものを二重に出さない
-  - 窓の外の say / 許可依頼は窓の行ではないので位置 (選択) を持たない。フィルタを外して過去分を読み込み、窓に入れば、窓の行のバブル (位置を持つ) に替わる。窓の外の項目のクリック (§4) は、フィルタの間に過去分を読んで窓に入れてから、その行の位置へ移る
-  - 窓の外の say / 許可依頼はフィルタだけのもので、フィルタを外すと出さない (`data-filter-only`)。§6 の「画面の一番上に見えているバブル」の基準にはしない (外すと消えるため)
-  - 「全て既読」(§4) は、窓の外の say / 許可依頼も含めて既読にする
-  - フィルタに入った後の新しい say / 許可依頼は、main は live の行で窓に、worker の say は `ev:"agent_says"` で届くので、`notification_list` の答えを追って更新しない
-  - daemon は初めて聞かれたセッションの transcript と、その subagent / teammate / workflow agent の transcript (`<sid>/subagents/agent-*.jsonl` と `<sid>/subagents/workflows/<runId>/agent-*.jsonl`) を 1 回ずつ全部読み、見つけた say と許可依頼を持つ。live でないセッションも同じ。以後は fold が読んだ main の行 (と push の worker の say) から足し、読み直さない。持ったものは daemon が止まるまで残り、未読と `ev:"agent_says"` に合流する (DR-0045 §7、DR-0040 §4)
-- TL 内検索はフィルタ中は見えているものだけが対象で、say / 許可依頼のバブルは検索の単位を持たないので一致は 0 件になる (ハイライトも消え、外すと戻る) (§9 U9)
-- 窓の中の許可依頼のバブルは transcript の項目と同じく、その `permit` の呼び出しの行の uuid の位置を持つ (フィルタの外で選べ、フィルタの中のクリックはその位置へ移る、§4)。§6 は say と同じに動く (§9 U7)
+- 描画経路は変更せず、TL は通常どおり全バブル・fold group を描いたうえで `.tl-lines[data-filter]` の CSS で該当外の子を `display: none` にする。該当要素は `data-notif="say"` / `data-notif="permit"` を名乗る
+- 🔔 フィルタには役割が同じ PushNotification の 🔔 バブルも含める (§9 U3)
+- 対象外 (fold group、user/assistant/ccmsg/bash/API error、fork 境界、`TurnResponding`) は非表示とし、`tl-say-error`・0 件メッセージ・「全て既読」・「TL に戻る」は残す
+- CSS 非表示のみのため、fold 開閉・翻訳タブ・raw 表示・ハイライトが保持され、解除時の再描画も起きない
+- 該当 0 件時は `notification_list` 応答到着後に「say はありません」/「許可依頼はありません」を表示する。最上部の「過去分を上に / 下に読み込む」([DR-0009](./DR-0009-session-transcript-access.md) §3) はフィルタ中 `hidden` で隠す (全件表示済みのため不要)
+- 末尾追従 (`useStickToBottom`) はフィルタ中も通常どおり機能する
+- **窓外項目の合流 (§9 U8)**: フィルタ入場ごとに `notification_list { sid }` (user role) を呼び出し、`{ sid, says, permits }` を store に保持する
+  - 窓内行・`ev:"agent_says"` 合流済みと重複する id を除いた残りを時刻順で合流 (`slotsByTime`) し、同一バブル部品で描く
+  - 窓外項目は `data-filter-only` とし、位置選択や §6 の解除基準アンカーにはしない (フィルタ解除で消えるため)
+  - 「全て既読」は窓外項目も含めて対象とする。フィルタ入場後の新規項目は live 行または `ev:"agent_says"` で届くため `notification_list` の再問い合わせはしない
+  - daemon 側は初回問い合わせ時に本体と配下 agent の transcript (`<sid>/subagents/agent-*.jsonl`、`<sid>/subagents/workflows/<runId>/agent-*.jsonl`) を 1 回走査して保持し、以降は fold と push から増分追加する (DR-0045 §7、DR-0040 §4)
+- フィルタ中の TL 内検索は表示中要素のみ対象となり (say / 許可依頼バブルは検索単位を持たないため一致 0 件)、解除で戻る (§9 U9)
+- 窓内の許可依頼バブルは `permit` 呼び出し行の uuid を位置として持ち、say と同じ規則で選択・移動・位置保持が働く (§9 U7)
 
-Design rationale: フィルタを「該当するバブルだけを別に描く」形にしない。別に描くと、解除の時に元の TL の DOM を作り直すことになり、§6 の「触ったバブルの位置を保つ」の基準にする要素が描き直しで別物になる。fold の開閉や翻訳の状態も描き直しで落ちる。CSS で隠すだけなら、要素は解除の前後で同じで、測って合わせるだけで済む。
+Design rationale: 該当バブルだけを別リストで描画すると、解除時に DOM が作り直されて §6 の位置保持アンカーが失われ、fold 開閉や翻訳状態もリセットされる。CSS 非表示方式なら解除前後で同一要素を維持できる。
 
-### 6. フィルタの解除とスクロールの位置
+### 6. フィルタ解除とスクロール位置
 
-フィルタを外した時、選択しているバブル (URL の位置が指すバブル) の画面内の位置 (scroller の上端からの距離) を、外す前と同じに保つ。上下に隠れていた行が戻り、そのバブルを中心に内容が伸びる。そのバブルを画面の外へ出さない、画面の一番上へ寄せ直さない。
-
-選択が無い (位置が head か、選んだ項目がフィルタで隠れている) 時は、末尾を見ていたら末尾のまま、末尾でなければ画面の一番上に見えているバブルを同じ方法で保つ (§9 U6)。
-
-フィルタに入った (または種類を替えた) 時、位置を選んでいなければ末尾へ寄せる。新しいものが下に並んだ一番下から見る。寄せた末尾は、その後に scroller の中のどれ (行の列、その下の TL のミニパネル等) が伸びても保つ (`useScrollHold` は scroller の子の全部の大きさの変化で寄せ直す)。保てていないと外す前の測りで末尾と見なされず (末尾の判定は 1px の許容)、外した後に末尾へ戻らない。
-
-- 遷移の直前 (`BEFORE_NAVIGATION_EVENT`、FileViewer の遷移前の位置の取得と同じ口) に、Timeline (`useFilterScroll`) が基準のバブルの `getBoundingClientRect().top - scroller.getBoundingClientRect().top` を記録する。戻る / 進むでフィルタが外れる時もこのイベントが先に来る
-- フィルタが外れた描画の後 (layout effect) に、同じ要素の今の距離との差だけ `scrollTop` を足す。これを `useScrollHold` の `toElement` の寄せ方として渡し、戻った行の markdown・highlight・画像が後から伸びても同じ距離を保ち続ける (人が自分でスクロールした時に手放す、`useScrollHold` の既存の規則)
-- 位置の着地 (`usePositionLanding`) は走らせない。位置 (path) は変わっていないので着地済みのまま
-- ブラウザの scroll anchoring (`overflow-anchor`) には頼らない。Safari は 27 まで持たず (useScrollHold.ts の rationale)、持つブラウザでも基準にする要素をブラウザが選ぶので、選択したバブルが基準になるとは限らない。scroll anchoring が先に動いても、差は実際の距離から測るので結果は変わらない
-
-フィルタの項目のクリック (§4、[DR-0058](./DR-0058-timeline-bookmarks.md) §6) で外した時は、選択を保つのでなく、移った位置 (その項目の行の uuid) へ着地する。外からその位置へ来た時 (直リンク、戻る / 進む) と同じく、そのバブルの上端を TL の表示域の一番上 (ツールバーの直下) に置き、後から内容が伸びても保つ (`usePositionLanding`)。押した結果の移動なので、外から来た時 (一瞬) と違い短い smooth で動かす (DR-0056)。フィルタの外で選んでいた位置の項目をクリックして位置が変わらない時も着地する (押した側が、次に来る位置を着地済みとして扱わず、押した操作を読み手のスクロールに数えないよう知らせる。数えると、外れてから着地するまでの間に測った最下部で位置が外れる)。位置も同時に変わる遷移なので、上の基準のバブルや末尾を保つ寄せ方は渡さない (`useFilterScroll` は位置が変わらない時だけ保つ)。項目が TL の末尾近くにあり下に十分な行が無い時は、一番上まで寄らず末尾で止まる (着地と同じ)
+- **フィルタ解除時 (位置不変)**: 選択中バブル (URL 位置が指すバブル) の画面内位置 (`scroller` 上端からの距離) を解除前後で一致させ、そのバブルを中心に隠れていた行を展開する。選択が無い (位置が `head` または選択項目が非表示) 場合は、末尾を見ていれば末尾を維持し、そうでなければ表示域最上部のバブルを基準に保つ (§9 U6)
+- **フィルタ入場・切替時**: 位置未選択なら末尾へ寄せ、`useScrollHold` が scroller 全子要素のサイズ変化に追従して末尾を保ち続ける (解除前判定の末尾 1px 許容から外れないようにするため)
+- 実装: `BEFORE_NAVIGATION_EVENT` で `useFilterScroll` が基準バブルの相対 top を記録し、解除後の layout effect で差分だけ `scrollTop` を補正して `useScrollHold` の `toElement` に渡す (後続の markdown・画像伸長にも追従し、ユーザスクロールで解放)。位置不変のため `usePositionLanding` は走らせない。Safari の互換性と基準要素制御のためブラウザの `overflow-anchor` には依存しない
+- **項目クリックによる解除・移動 (§4、[DR-0058](./DR-0058-timeline-bookmarks.md) §6)**: 位置維持ではなく移動先 uuid への着地 (`usePositionLanding`) を行い、バブル上端をツールバー直下へ短い smooth で寄せる (DR-0056)。フィルタ外で選択済みだった同一項目をクリックした場合も強制着地する (位置同時変更のため `useFilterScroll` は介入しない)。末尾付近で下に十分な行が無い場合は末尾で止まる
 
 ### 7. Sessions 一覧のバッジ
 
-- 行の 🔔 / 🔐 は、未読が 1 以上の種類だけを出す: say だけ未読なら 🔔 だけ、許可依頼だけなら 🔐 だけ、両方なら 🔔🔐、0 / 0 なら何も出さない (TL のツールバーと違い常には出さない、§3)。既読にするとその種類のバッジは消える。カウンターの形は §3 と同じ (1 でも `<emoji-badge>` の数で出す。§9 U13)。行のバッジの link は余白を持たず、2 つの間は数のはみ出しの分だけ空ける (§3)。ブックマークの行も同じ。行のバッジに選択中の状態は無い
-- 行の 🔔 / 🔐 を押すと、そのセッションの TL をその種類のフィルタで開く (`/s/<sid>/timeline/head?filter=say` / `?filter=permit`)。行の他の部分を押した時の「最後に見ていた画面へ」(`/s/<sid>`) とは別の link にする
-- 行の link (`session-main-link`) の中に link は入れられないので、アイコンと版の印を link の前の `session-lead` に出し、その後にバッジの `<a>`、続けて repo@ws の link を並べる。見た目の並び (アイコン → 印 → バッジ → repo 名) は変わらない
+- Sessions 行の 🔔 / 🔐 は未読 1 以上の種別のみ表示し、0 件種別は出さない (既読化で消滅)。カウンタ形式・余白・`0.2em` 間隔は §3 と同一 (ブックマーク行も同様、選択状態は持たない、§9 U13)
+- 押下時は該当種別のフィルタ付き TL (`/s/<sid>/timeline/head?filter=say` / `?filter=permit`) を開く (行本体の `/s/<sid>` リンクとは分離)
+- `<a>` の入れ子を避けるため、アイコンとバージョン印を `session-lead` に出し、続いてバッジの `<a>`、その後に `repo@ws` の `session-main-link` を並べる (視覚順は不変)
 
 ### 8. テストの観点
 
-- バッジ: TL のツールバーは 0 / 0 でも両方出る、Sessions の行は未読が 1 以上の種類だけが出る (say だけ / 許可依頼だけ / 両方 / 0 / 0 は何も無し、既読にするとその種類が消える)、link が `<emoji-badge>` だけを包み、それが `layout="block"`・`plus="none"`・`label` なしで、数が 1 から数字・100 以上で `99`・0 で消え (`data-off`)・0 から戻ると出る、閉じた fold の見出しの 🔔🔐 も同じ、`.notif-badges` が `--badge-bg` にデモの色を渡す、TL のツールバーの link は余白も大きさも持たず間隔を持ち、Sessions の行の link は余白を持たず間を `0.2em` 空ける dom test (happy-dom にも `<emoji-badge>` を登録する)。Chromium と WebKit の実ブラウザでは (`e2e/emoji-badge.e2e.ts`)、TL のツールバーの 🔔 🔐 ⭐ と Sessions の行の 🔔 🔐 で 1 桁・2 桁・100 以上 (`99`)・0 (数が消えて不透明度 0) が出ること、数の背景の色、ツールバーの link が 20px (字 16px の 1.25 倍) の正方形で `<emoji-badge>` の箱と同じこと、数でツールバーの高さが変わらないこと、Sessions の行の 2 つの間が `0.2em` であることを見る。選択中の色が URL の `filter` に従い、選択中は箱の外へはみ出す面 (選択の有無でツールバーの高さとバッジの箱が変わらないこと、面の上の箱の外の点が link を押さないこと、面が隣のバッジに届かないことは実ブラウザで見る)
-- URL: `filter` の往復 (parse → href)、未知の値と空の値が「なし」になる、agent の path で読まない、位置の選択・解除・head への戻しが `filter` を落とさない、バッジの href が「付ける / 外す」になる
-- 描画: フィルタ中に該当しない子が隠れ、該当する子が残る、該当が 0 の時の 1 行、解除で DOM の要素が同じまま (描き直されない)、末尾の「TL に戻る」がフィルタ中に出て (0 件の 1 行の下にも)、押すと選択中のバッジと同じ URL へ replace で移り、外すと同じ要素のまま隠れる、最上部の「過去分を上に読み込む」「過去分を下に読み込む」がフィルタ中は隠れ、外すと同じ要素が出る (先頭まで読み込み済みならどちらでも出ない)
-- 「全て既読」: 未読がある間、最後のバブルと「TL に戻る」の間に出る、横幅いっぱいのボタン (`.tl-wide-button`) ではない、フィルタの CSS が残し、外すと同じ要素のまま隠れる。🔔 は窓の外と worker の say も含めて未読の say の id を全部送る、🔐 は `granted` なしで未読の依頼の id を全部送る、別の種類と別セッションの未読は送らない、未読が 0 なら出ない (0 件の 1 行の下にも出ない、押した後も消える)。say のバブルの「既読」は未読が複数あってもその say だけを送る
-- 全 say / 全許可依頼: フィルタに入るたびに `notification_list` を聞く、窓の外の許可依頼が時刻の位置に出て窓の中の依頼と二重に出ない、窓の外の say が時刻の位置に出る (older を読まない)、窓の中の say と合流済みの worker の say は二重に出ない、外すと窓の外の say が消える。daemon は初回に本体と agent の transcript を全部読み、2 回目は読み直さず、fold と push の差分で増え、未読に同じ id を二重に数えない
-- 位置: フィルタに入って寄せた末尾が、行の列の外 (下のミニパネル) が後から伸びても保たれる (`useScrollHold` が scroller の子の全部を見て、後から入った子も見る)。解除の前後で選択したバブルの距離が同じになる `scrollTop` の補正量 (dom test で上下に隠れていた行の高さを与えて確かめる)、補正の後に内容が伸びても距離が保たれる、人のスクロールで手放す。フィルタの項目のクリックは選択中の位置と同じ項目でも着地し、選択中の位置のまま外す (「TL に戻る」、バッジ) 時は着地しない。位置も同時に変わる時は基準のバブルも末尾も保たず、押した操作の後に最下部を測っても移った位置を外さない
-- フィルタの項目のクリック: 窓の中の項目は過去分を読まずに行の uuid の位置へ `filter` なしで replace で移る、窓の外の項目は前のページが入ってから次の older を読み、行が入ったら移る、読み込みの間は行の列が `aria-busy` でどの項目のクリックも受けない、読み込みの間にフィルタを離れたら移らない、項目の中のボタンのクリックはボタンのもの、worker の say は何もしない、フィルタの無い間は位置の選択のまま、許可依頼の最後の行に「TL に移動」のボタンが無い ([DR-0058](./DR-0058-timeline-bookmarks.md) §9)
-- Sessions: 行のバッジの href がフィルタ付きの TL で、行の link が `/s/<sid>` のまま
-- 合流: TL の末尾にある worker の say は、それより新しい行が来ても同じ要素のまま
+- **バッジ**: TL ツールバーの常時表示 / Sessions 行の未読種別限定表示、`<emoji-badge>` の属性 (`layout="block"`・`plus="none"`・`label` なし)・数値変化 (0 / 1 / 99)・`--badge-bg`、間隔・正方形ボックス、選択中 `::before` のはみ出しと高さ不変 (dom test + Chromium/WebKit 実ブラウザ `e2e/emoji-badge.e2e.ts`)
+- **URL**: `filter` の parse/href 往復、未知値・空値・agent パスの無視、位置遷移での維持、バッジ href の付与/解除
+- **描画**: フィルタ中非表示・0 件表示・解除時の DOM 同一性、「TL に戻る」と「過去分を読み込む」ボタンの `hidden` 制御
+- **全て既読**: 未読有無による表示切替、🔔 (窓外・worker 含む) / 🔐 (`granted` なし) の送信 id 集合、個別「既読」との分離
+- **全件取得**: 入場時の `notification_list` 呼び出し、窓内外・worker 間の重複排除、daemon 初回走査と差分更新
+- **位置と移動**: 末尾保持のミニパネル伸長追従、解除前後の `scrollTop` 補正、項目クリックの即移動 / 窓外ページング移動 / `aria-busy` / 途中離脱キャンセル / worker 無視 / 同一位置クリック着地
+- **Sessions と合流**: バッジリンクと行リンクの分離、末尾 worker say の新規行到着時の要素維持
 
 ### 9. 細部の裁定
 
-仕様 (kawaz 2026-11-08) に無かった細部の裁定 (2026-11-08)。本文の各節が参照する。
+仕様 (kawaz 2026-11-08) で未定義だった細部の裁定 (2026-11-08):
 
 | # | 論点 | 裁定 |
 |---|---|---|
-| U1 | バッジを置く行 | TL のツールバー (`tl-toolbar`) の左端 (§3) |
-| U2 | 🔔 と 🔐 を同時に選べるか | 排他。`filter` の値は 1 つ (§3) |
-| U3 | 🔔 のフィルタに PushNotification の 🔔 バブルを含めるか | 含める (§5) |
-| U4 | フィルタ中に未読が 0 / 0 になった時 | 選択中のバッジは残す (§3) |
-| U5 | フィルタに入る時の位置 | 選択を外して末尾から (`head?filter=…`) (§4、§6) |
-| U6 | 選択が無い時にフィルタを外した時の位置 | 末尾を見ていたら末尾、それ以外は画面の一番上に見えているバブルを保つ (§6) |
-| U7 | 許可依頼のバブルの選択の表し方 | 窓の中の依頼は、その `permit` の呼び出しの行の uuid (§5)。窓の外の依頼は位置を持たない (say と同じ) |
-| U8 | 読み込み済みの範囲の外の say / 許可依頼 | daemon が持つそのセッションの全 say / 全許可依頼 (`notification_list`) から、時刻の位置に合流させて出す。older は読まない (kawaz 2026-11-08) (§5) |
-| U9 | フィルタ中の TL 内検索 | 見えているものだけが対象 (§5) |
-| U10 | フィルタの切り替えの履歴 | replace。見え方なので履歴を積まず、戻るで表示が往復しない (§4) |
-| U11 | `/s/<sid>` の復元に `filter` を含めるか | 含めない (§4) |
-| U12 | agent の TL のヘッダ | バッジを出さない (§3) |
-| U13 | Sessions の行の規則 | 未読が 1 以上の種類だけを出す (0 / 0 なら何も出さない)、1 でも数字 (§7) |
-| U14 | カウンターの桁 | 100 以上は `99` で、`+` は付けない (kawaz 2026-12-02、§3) |
-| U15 | 許可依頼の既読の操作 | DR-0040 のまま「許可する」で既読 (§2) |
-| U16 | TL のツールバーのバッジを 0 / 0 で出すか | 常に出す。数字は未読の数で、未読 0 なら数字なし。Sessions の行は未読が 1 以上の種類だけを出す (kawaz 2026-11-08) (§3、§7) |
+| U1 | バッジの配置 | TL ツールバー (`tl-toolbar`) 左端 (§3) |
+| U2 | 🔔 と 🔐 の同時選択 | 排他。`filter` は単一値 (§3) |
+| U3 | 🔔 フィルタへの PushNotification 含有 | 含める (§5) |
+| U4 | フィルタ中に未読が 0 / 0 になった時 | 選択中バッジを維持 (§3) |
+| U5 | フィルタ入場時の位置 | 選択を外して末尾から (`head?filter=…`) (§4・§6) |
+| U6 | 未選択でフィルタ解除時の位置 | 末尾なら末尾、それ以外は画面最上部バブルを維持 (§6) |
+| U7 | 許可依頼バブルの位置表現 | 窓内は `permit` 呼び出し行の uuid、窓外は位置なし (§5) |
+| U8 | 窓外の say / 許可依頼の表示 | `notification_list` から時刻合流、過去分は読まない (kawaz 2026-11-08、§5) |
+| U9 | フィルタ中の TL 内検索 | 表示中要素のみ対象 (§5) |
+| U10 | フィルタ切替の履歴 | replace (戻るで往復させない、§4) |
+| U11 | `/s/<sid>` 復元への `filter` 保存 | 含めない (§4) |
+| U12 | agent TL のヘッダ | バッジを出さない (§3) |
+| U13 | Sessions 行の表示規則 | 未読 1 以上の種別のみ、1 件から数字表示 (§7) |
+| U14 | カウンタ上限表記 | 100 以上は `99` (`+` なし、kawaz 2026-12-02、§3) |
+| U15 | 許可依頼の既読操作 | DR-0040 どおり「許可する」でも既読化 (§2) |
+| U16 | TL ツールバーの 0 / 0 表示 | 常時表示 (未読 0 は数字なし)。Sessions 行は未読 1 以上のみ (kawaz 2026-11-08、§3・§7) |
 
-### 10. subagent / teammate (worker) の say
+### 10. subagent / teammate (worker) の `say`
 
-worker の say も親セッションの未読に数え、親セッションの TL に出す (kawaz 2026-11-08)。worker が say すると音声は鳴るので、TL にもバッジにも出ないと、人は誰に呼ばれたか分からない。
+worker の `say` も音声が鳴るため、親セッションの未読数と親 TL に合流させて呼びかけ元を判別可能にする (kawaz 2026-11-08)。
 
-- daemon: worker の say の行は worker 自身の transcript にあり、relay は読まない。module が push する行 (`agent_id` 付き) から say の tool_use を拾い、親セッションの sid の下に `{ agent_id, tool_use_id, ts, text }` で持つ。`ts` は push を受けた時刻。既読は main の say と同じ集合 (`say-read.json`) で、`say_read` もそのまま効く。push で拾った分はセッションが live でなくなると消える (main の say と同じ)。daemon が止まっている間の worker の say と、live でないセッションの worker の say は、§5 の `notification_list` が worker の transcript を読んだ時に入る (行の時刻で持ち、daemon が止まるまで残る)
-- protocol (minor は上げない。daemon から webui への契約だけの変更で、webui の bundle は daemon が配るため。module が push する行と tool の schema も変わらない): `ev:"say_unread"` の要素に `agent_id` (worker の時だけ)。daemon が持つ worker の say の全件 (既読も含む。push で拾った分と、§5 の `notification_list` が読んだ分) を `ev:"agent_says"` `{ says: [{ session_id, agent_id, tool_use_id, ts, text }] }` で user role の購読者に送る (購読の時に全件、空でも。変わるたびに全件)。どれが未読かは `say_unread` が持つ
-- webui: 親セッションの TL に、時刻の位置に合流させ (`slotsByTime`)、main の say と同じ say バブルで描く。時刻で合流させるバブル (この worker の say と、§5 の窓の外の say / 許可依頼) は、窓の行と同じ 1 つの key 付きの並びに入れ、どの行より新しいものもその並びの最後に置く。新しい行が来てバブルの前後が変わっても同じ要素のまま描き直さないので、押したボタンの状態や開いた部分が残る。worker の say のバブルの「既読」はその say だけを既読にし、🔔 のフィルタの「全て既読」(§4) は main と worker の未読を合わせて既読にする。agent の TL は今のまま transcript から 🔕 で描く
-- 送り手: say バブルの送り手の行 (`say` の文字の横) に `🤖 <worker 名> (model/effort)` を足す。行は増やさない。名前と model/effort は session status の agent tree のノードを `agent_id` で引き、model/effort は `agentEngineLabel` と同じ綴り。ノードが無ければ `agent_id`、model が無ければ名前だけ
-- 🔔 の数 (TL のツールバーと Sessions の行) は main と worker の合計。🔔 のフィルタにも含める (`data-notif="say"`)。worker の say は transcript の行ではないので位置 (選択) を持たず、フィルタを外す時は §6 の「選択が無い時」の規則で保つ
-- 許可依頼は今のまま (subagent からは使えない)
+- **daemon**: module が push する `agent_id` 付き行から `say` `tool_use` を抽出し、親 sid 配下に `{ agent_id, tool_use_id, ts, text }` (`ts` は push 受信時刻) で保持する。既読は main と共通 (`say-read.json`、`say_read`)。push 分はセッション非 live 化で消え、daemon 停止中や非 live セッション分は §5 の `notification_list` 走査で補完され daemon 停止まで残る
+- **protocol**: `ev:"say_unread"` に optional の `agent_id` を追加し、worker say 全件 (既読含む) を `ev:"agent_says"` (`{ says: [{ session_id, agent_id, tool_use_id, ts, text }] }`) で user role 購読者へ配信する (webui 専用変更のため protocol minor は上げない)
+- **webui**: 親 TL に時刻順で合流 (`slotsByTime`) し main と同じバブル部品で描く。窓行と単一の key 付き配列に並べることで、新規行追加で前後関係が変わっても同一 DOM 要素を維持する。個別「既読」・フィルタ「全て既読」とも main と同様に機能する。worker 自身の TL では従来どおり transcript から 🔕 で描く
+- **送り手ラベル**: `say` 文字の横に `🤖 <worker 名> (model/effort)` を同一行で追記する (session status の `agent_tree` を `agent_id` で参照、`agentEngineLabel` 形式、未解決時は `agent_id`)
+- 🔔 件数および 🔔 フィルタ (`data-notif="say"`) は main と worker の合計とする。worker say は親 transcript に行が無いため位置選択を持たず、フィルタ解除時は §6 の未選択規則に従う
+- 許可依頼は subagent 非対応のため変更なし
 
 ## Alternatives Considered
 
 | 案 | 採らない理由 |
 |---|---|
-| 全セッション横断の未読の一覧 (サイドバーの Notifications 区画) | 未読は Sessions の行の 🔔🔐 で「どのセッションか」まで分かっており、要るのはそのセッションの中で見つけること。横断の一覧は SESSIONS と同じ情報の別の並びで、区画と一覧の状態が増える (kawaz 2026-11-08) |
-| フィルタを URL に載せず、Timeline の state (store) に持つ | リロード・戻る・リンクの共有で同じ画面にならない ([webui-url-grammar](../design/webui-url-grammar.md) の前提)。Sessions のバッジから「フィルタ付きの TL」へ飛ぶ導線も link で書けなくなる |
-| フィルタを path の段にする (`/timeline/say/<position>`) | §4。位置の名前空間と衝突し、フィルタの有無で path が変わって「見ている場所」と「見え方」が混ざる |
-| 該当するバブルだけを別のリストに描く | §5 の rationale。解除で DOM が作り直され、選択したバブルを基準にした位置合わせができない |
-| 解除の位置合わせを `overflow-anchor` に任せる | §6。Safari で効かず、基準の要素をブラウザが選ぶ |
-| バッジを押したら未読を全部既読にする | 既読は「人がその呼びかけ / 依頼を見た」の印で、バッジを押した時点では中身を見ていない。既読の操作はバブルの上 (DR-0027 §6.3、DR-0040 §7) と、フィルタで並べたバブルを見た後に押す位置 (最後のバブルの下の「全て既読」、§4) に置く |
+| 全セッション横断の未読一覧 (サイドバー Notifications 区画) | Sessions 行の 🔔🔐 でセッションは特定済みであり、必要なのはセッション内探索。区画と一覧状態が増えるだけ (kawaz 2026-11-08) |
+| フィルタを URL でなく Timeline state (store) に持つ | リロード・戻る・URL 共有で再現できず ([webui-url-grammar](../design/webui-url-grammar.md))、Sessions バッジからのリンク導線も書けない |
+| フィルタを path 段 (`/timeline/say/<position>`) にする | 位置の名前空間と衝突し、場所と見え方が混ざる (§4) |
+| 該当バブルだけを別リストで描画する | 解除時に DOM 再構築が起き、位置保持アンカーや fold/翻訳状態が失われる (§5) |
+| 解除時の位置維持を `overflow-anchor` に任せる | Safari 非対応かつ基準要素を制御できない (§6) |
+| バッジ押下で一括既読にする | 押下時点では内容を確認していない。既読操作は各バブル上とフィルタ末尾に置くべき |
 
 ## Consequences
 
-- フィルタ中は TL 内検索の一致が 0 件になる。フィルタを外すまで、検索語に当たる行は数えられない
-- 隠すだけの方式なので、フィルタ中も TL の全ての行は DOM に居続け、描画の重さはフィルタの無い時と変わらない
-- 許可依頼は transcript の行なので daemon の再起動を越えて残り、既読と適用は `permit-state.json` が持つ (DR-0040 §4)
-- 🔔 のフィルタに初めて入ったセッションは、daemon がその transcript と全ての agent の transcript を 1 回ずつ頭から読む (chunk ごとに event loop を明け渡す、DR-0029)。長いセッションでは答えまで時間がかかり、その間「say はありません」は出さない
-- daemon は `notification_list` を聞かれたセッションの say (本文付き) と許可依頼 (中身付き) を、daemon が止まるまで持つ。聞かれたセッションの数と、その say と依頼の数だけ増える
-- `notification_list` で初めて見つかった worker の say (daemon が止まっている間のもの、live でないセッションのもの) と live でないセッションの許可依頼は、その時から 🔔 / 🔐 の数に入る。フィルタに入る前の数は、それを含まない
-- `webui-url-grammar` の「ページ固有 query」に `filter` の行が増える
+- フィルタ中は TL 内検索の一致が 0 件になる
+- CSS 非表示方式のためフィルタ中も全 TL 行が DOM に残る (描画コストは非フィルタ時と同等)
+- 許可依頼は transcript 行のため daemon 再起動を越えて残り、既読・適用状態は `permit-state.json` が保持する (DR-0040 §4)
+- 初回フィルタ入場時に daemon が本体・配下 agent transcript を 1 回走査する (DR-0029 のチャンク譲り付き)。長いセッションでは応答まで 0 件表示を保留し、取得結果は daemon 停止までメモリに保持する
+- `notification_list` で初回発見された停止中/非 live の worker say・許可依頼は、発見時点から 🔔 / 🔐 カウントへ反映される
+- `webui-url-grammar` のページ固有クエリに `filter` が追加される
 
 ## 関連
 

@@ -1,9 +1,8 @@
-// 何を保証するか (DR-0025、kawaz 2026-11-24): スマホの幅 (app.css の 720px の境の
-// 内側) で開いた窓では、Timeline のエージェントのリストは既定で無い。Files の
-// ツリーは「在る」のまま。覚えた値 (☰ で書いた sessionStorage) があればそれに
-// 従い、読めない値は覚えた値が無いのと同じ。境は app.css の @media が持つので、
-// app.css をそのまま読み込み、窓を 390×844 で開く (広い幅の既定は
-// pane-tree-toggle.dom.test.ts)。
+// DR-0025: スマホ幅 (app.css の 720px ブレークポイント未満) で開いたウィンドウでは、
+// Timeline のエージェント一覧は既定で非表示、Files ツリーは既定で表示。
+// sessionStorage に有効な保存値があればそれに従い、不正値は未保存扱いとする。
+// ブレークポイント判定は app.css の @media に依存するため、app.css をそのまま読み込んで
+// 390×844 で検証する (広幅の既定値は pane-tree-toggle.dom.test.ts)。
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { initialState } from "../src/client/store.ts";
 import { withDom } from "./dom.ts";

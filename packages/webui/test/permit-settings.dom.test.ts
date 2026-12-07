@@ -1,25 +1,18 @@
-// 許可依頼バブルの「.claude/settings.local.json の修正許可」区画 (DR-0040 §12)
-// を Timeline にマウントして、読み手に見えるものと各「まとめて許可」が送るものを
-// 固定する。
-// - project_permissions のある依頼にだけ区画が出て、本文の最後の「まとめて許可」の
-//   前に置かれる。project_permissions だけの依頼には「まとめて許可」が無い
-// - 設定ファイルは依頼の行の cwd の .claude/settings.local.json で、既定で閉じた
-//   折り畳み。開いた時に daemon から読む (permit_settings_read)。無いファイルは
-//   「(無し)」
-// - 変更は項目ごとの li に、daemon が書く rule の組 (ev:"permit_state" の
-//   rules。まだ無い間はエージェントが書いた rule) の diff の行 (+ は
-//   tl-diff-add、- は tl-diff-delete) で並ぶ。symlink の組も 1 つの li で、
-//   「まとめて許可」は 1 つ。「まとめて許可」はその項目の位置を permit_permission_apply
-//   で送る
-// - 適用済みの行はボタンが無効で「適用済み HH:MM」。断られたら理由を出し、
-//   ボタンは押せるまま
-// - 開いている間に適用が ev:"permit_state" に乗ると、中身を読み直す
-// - add の項目の行は「適用」「削除」、remove の項目の行は「削除」「やらない」。
-//   「適用」「削除」は項目の位置と change (add / remove) を permit_permission_apply
-//   で送り、「やらない」は permit_dismiss で送る
-// daemon の代わりに、permit_permission_apply / permit_dismiss を受けたらその
-// 項目に run / dismiss の mark を付け、store に ev:"permit_state" と同じ action
-// を流す。
+// 許可依頼バブルの「.claude/settings.local.json の修正許可」セクション (DR-0040 §12) の
+// Timeline マウントテスト。
+// - project_permissions を含む依頼のみ表示し、末尾の「まとめて許可」の直前に配置する
+//   (project_permissions のみの依頼では「まとめて許可」を出さない)
+// - 対象ファイルは依頼行の cwd 配下の .claude/settings.local.json (既定は閉じた折り畳み)。
+//   展開時に daemon から読み込み (permit_settings_read)、不在時は「(無し)」と表示する
+// - 変更は項目ごとの li に daemon の確定ルール組 (ev:"permit_state" の rules、未着時は
+//   エージェント提示ルール) を diff 行 (+ は tl-diff-add、- は tl-diff-delete) で表示する
+//   (symlink の組も 1 つの li にまとめ、適用ボタンは 1 つ)。適用時は permit_permission_apply を送る
+// - 適用済み行はボタン無効 +「適用済み HH:MM」、拒否時は理由を表示してボタンは有効のまま
+// - 展開中に ev:"permit_state" で適用結果が届けばファイル内容を再取得する
+// - add 項目は「適用」「削除」、remove 項目は「削除」「やらない」を持ち、それぞれ
+//   permit_permission_apply (change: add/remove) / permit_dismiss を送る
+// daemon モックは permit_permission_apply / permit_dismiss 受信時に run / dismiss マークを
+// 付けて store へ ev:"permit_state" 同等の action を流す。
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { h } from "preact";
 import { act } from "preact/test-utils";

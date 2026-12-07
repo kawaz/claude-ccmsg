@@ -1,4 +1,4 @@
-// translate.ts unit tests (U2 kawaz spec: thinking 翻訳タブ). Chrome built-in
+// translate.ts unit tests (thinking 翻訳タブ). Chrome built-in
 // Translator API (https://developer.chrome.com/docs/ai/translator-api) is a
 // browser-only global with no counterpart in bun's test runtime, so every
 // test here drives a hand-rolled mock installed on globalThis.Translator —
@@ -79,9 +79,8 @@ describe("translateTextInBrowser", () => {
     expect(result).toBe("[ja]Let me check the file.");
   });
 
-  // kawaz spec: 段落 (\n\n) 分割 — 各段落は独立して翻訳され、\n\n で再結合
-  // される。段落の境界そのもの (markdown の箇条書き/見出し等の構造) を崩さ
-  // ない。
+  // 段落 (\n\n) ごとに独立して翻訳し、元の区切り (\n\n) のまま再結合して
+  // markdown の見出し・箇条書き等の構造を維持する。
   test("splits on \\n\\n, translates each paragraph independently, rejoins with \\n\\n", async () => {
     const { calls } = installMockTranslator();
     const result = await translateTextInBrowser("First paragraph.\n\nSecond paragraph.");
@@ -115,9 +114,7 @@ describe("translateTextInBrowser", () => {
     expect(partials).toEqual(["First.\n\n二番目", "一番目\n\n二番目"]);
   });
 
-  // kawaz spec: ひらがな/カタカナ/漢字を含む段落は翻訳をスキップし原文のまま
-  // 通す — 既に日本語の thinking (通常は起きないが、混在ケース) を壊れた
-  // 翻訳にしない。
+  // ひらがな/カタカナ/漢字を含む段落は既に日本語とみなして翻訳をスキップする。
   test("a paragraph containing hiragana is skipped (kept as-is), not sent to the API", async () => {
     const { calls } = installMockTranslator();
     const result = await translateTextInBrowser("これはひらがなを含む段落です。");
@@ -170,8 +167,7 @@ describe("translateTextInBrowser", () => {
     expect(calls).toEqual([]);
   });
 
-  // kawaz spec: 失敗段落は原文 fallback — 一部の翻訳呼び出しが失敗しても
-  // 他の段落・全体の結果を壊さない。
+  // 一部の段落の翻訳が失敗してもその段落だけ原文にフォールバックし、他の段落の結果を壊さない。
   test("a paragraph whose translate() call throws falls back to the original text", async () => {
     installMockTranslator({
       translate: async (text) => {
@@ -221,8 +217,7 @@ describe("translateTextInBrowser", () => {
     expect(createCalls).toBe(2);
   });
 
-  // kawaz spec: 結果は segment (段落) 単位でメモリキャッシュ — 同じ段落を
-  // 2 回訳しても API へは 1 回しか呼ばれない。
+  // 翻訳結果は段落単位でメモリキャッシュし、同じ段落への 2 回目以降は API を呼ばない。
   test("caches per-paragraph results: the same paragraph is translated only once across calls", async () => {
     const { calls } = installMockTranslator();
     const first = await translateTextInBrowser("Repeated paragraph.");
@@ -278,10 +273,9 @@ describe("translateTextOnHost", () => {
     expect(hasCachedHostText(text)).toBe(true);
   });
 
-  // kawaz r99 裁定: 段落は束ねず 1 op = 1 段落で送る。helper は op を直列で回すので、
-  // 段落ごとに独立した op を投げることで訳が段落単位で順次返る (束ねると長文段落が
-  // 同 op に居るだけで短文段落まで待たされる)。日本語段落と split が作る空段落は
-  // daemon へ送らず原文のまま保持し、元の段落順・境界で再結合する。
+  // 段落は束ねず 1 op = 1 段落で送る。helper は op を直列処理するため、独立した
+  // op にしておくことで短文段落が長文段落の完了を待たずに順次返る。日本語段落と
+  // 空段落は送らず原文のまま保持し、元の段落順・境界で再結合する。
   test("sends one op per English paragraph, each carrying exactly one text", async () => {
     const recorder: { ops: string[][] } = { ops: [] };
     const input = "First paragraph.\n\n日本語を含む段落。\n\n\n\nHello 日本語\n\nFinal paragraph.";
@@ -502,10 +496,9 @@ describe("translateTextOnHost", () => {
   });
 });
 
-// 段落訳のレジストリ: TL 検索が「原文の綴りでも訳文の綴りでも同じ thinking を
-// 数に入れる」ために、翻訳経路の成功結果をここへ溜める。Timeline は
-// translatedTextOf で unit の 2 つ目の綴りを作り、lookup の差し替えで
-// 訳の到着を再計算の合図として受け取る。
+// 段落訳のレジストリ: TL 検索が原文でも訳文でも同じ thinking にヒットするよう
+// 翻訳の成功結果を蓄積する。Timeline は translatedTextOf で検索用の訳文を組み立て、
+// lookup の差し替えをトリガに再計算する。
 describe("translation registry", () => {
   test("has nothing to offer before any translation has landed", () => {
     expect(translatedTextOf("First.\n\nSecond.")).toBe(null);
@@ -516,8 +509,8 @@ describe("translation registry", () => {
     installMockTranslator();
     await translateTextInBrowser("First.");
 
-    // 訳の届いた段落だけ差し替わり、まだの段落は原文のまま残る (途中経過でも
-    // 「訳された分は訳文クエリで拾える」)。
+    // 翻訳済みの段落だけ差し替え、未翻訳の段落は原文のまま残す
+    // (途中経過でも翻訳済み部分は訳文クエリでヒットする)。
     expect(translatedTextOf("First.\n\nSecond.")).toBe("[ja]First.\n\nSecond.");
 
     await translateTextInBrowser("Second.");
@@ -529,8 +522,7 @@ describe("translation registry", () => {
     expect(translatedTextOf("Hello.")).toBe("[ja]Hello.");
   });
 
-  // 原文と同じ文字列しか得られなかった段落 (日本語段落の skip、翻訳失敗の
-  // 原文 fallback) は綴りを増やさないので登録しない。
+  // 原文と変わらない結果 (日本語段落のスキップ、翻訳失敗のフォールバック) は登録しない。
   test("ignores paragraphs whose translation is the original", async () => {
     installMockTranslator();
     await translateTextInBrowser("日本語の段落。");
@@ -551,7 +543,7 @@ describe("translation registry", () => {
     expect(notified).toBe(2);
     expect(getTranslationLookup().revision).toBe(2);
 
-    // 同じ段落の再翻訳は綴りを増やさないので、再計算の合図も出さない。
+    // 既登録の段落を再翻訳しても変更はないため購読者へ通知しない。
     await translateTextInBrowser("First.");
     expect(notified).toBe(2);
 
@@ -561,8 +553,8 @@ describe("translation registry", () => {
     expect(getTranslationLookup().revision).toBe(3);
   });
 
-  // useSyncExternalStore の snapshot として、訳が増えた時だけ別の object になる
-  // (同じ object の間は再描画も再計算も起きない)。
+  // useSyncExternalStore のスナップショットとして、新規登録があった時だけ
+  // 別オブジェクトを返し、変化がなければ再描画・再計算を起こさない。
   test("hands out a new lookup only when a paragraph is newly registered", async () => {
     installMockTranslator();
     const before = getTranslationLookup();

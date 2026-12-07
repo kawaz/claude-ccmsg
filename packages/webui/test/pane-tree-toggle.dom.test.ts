@@ -1,15 +1,12 @@
-// セッションのタブの左ペイン (Timeline のエージェントのリスト、Files の
-// ツリー) を消す / 出す ☰ (kawaz 2026-11-22)。
-// - ☰ はセッションのヘッダ (タブの並び) の左端に 1 つ居て、今見ているタブの
-//   ペインを出し入れする。TL のツールバーと Files のプレビューのヘッダには居ない
-//   (kawaz 2026-11-26)。左のペインの無いタブ (Status) では同じ位置で押せない
-// - 押すと左ペインが hidden になり、スプリッターが無くなる。もう一度押すと
-//   同じ要素のまま戻る (作り直さない)
-// - 「押された状態」と title はグローバルヘッダのハンバーガーと同じ持ち方
-// - 覚えるのはその窓の中だけ (sessionStorage)。localStorage には書かない
-// - 窓を開いた時は sessionStorage を読み、無い・読めない値なら「在る」。ただし
-//   Timeline のエージェントのリストは、開いた時の幅がスマホの幅 (app.css の
-//   720px の境の内側) なら「無い」(DR-0025、kawaz 2026-11-24)
+// セッションタブの左ペイン (Timeline のエージェント一覧、Files のツリー) を
+// 開閉する ☰ トグルの検証 (DR-0025)。
+// - ☰ はセッションヘッダ (タブバー) 左端に 1 つ配置し、表示中タブの左ペインを開閉する
+//   (TL ツールバーや Files プレビューヘッダには置かない)。左ペインのない Status タブでは無効
+// - 押すと左ペインが hidden になりスプリッタも消え、再押下で同一 DOM 要素のまま復帰する
+// - aria-pressed と title の扱い方はグローバルヘッダのハンバーガーと統一
+// - 開閉状態はタブ単位 (sessionStorage) に保持し localStorage には書かない
+// - 初期表示は sessionStorage を参照し、未保存・不正値なら表示状態。ただしスマホ幅
+//   (app.css の 720px ブレークポイント未満) では Timeline のエージェント一覧のみ既定で非表示
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
@@ -163,10 +160,8 @@ describe("the ☰ in the session's header", () => {
   });
 });
 
-// 何を保証するか (DR-0025 §6、kawaz 2026-11-26): 左ペインの中身の下に隠すボタンが
-// あり、押すと ☰ で隠すのと同じ状態・同じ覚え方で隠れる。出す操作は持たない。
-// 置き場 (空きの真ん中 / 下端の 1 行) は CSS のレイアウトなので e2e
-// (pane-hide.e2e.ts) で固定する。
+// DR-0025 §6: 左ペイン下部の「隠す」ボタンは ☰ による非表示と同じ状態・永続化を行う
+// (再表示機能は持たない)。配置レイアウトは CSS 依存のため e2e/pane-hide.e2e.ts で検証する。
 describe("the hide button at the foot of a left pane", () => {
   function hideIn(scope: Element): HTMLButtonElement {
     return instanceOf(scope.querySelector(".pane-hide-button"), HTMLButtonElement, "hide");
@@ -281,9 +276,8 @@ describe("a window's first look at the panes", () => {
   });
 });
 
-// 何を保証するか (DR-0025、kawaz 2026-11-24): 広い幅 (この file の窓は 1024px) では、
-// app.css を読み込んでも既定はどちらも「在る」。スマホの幅の既定は
-// pane-tree-narrow.dom.test.ts (窓の幅を変えて開くので別の file)。
+// DR-0025: 広い画面幅 (このファイルは 1024px) では app.css 適用後も両方とも既定で表示。
+// スマホ幅の既定値は pane-tree-narrow.dom.test.ts (ウィンドウ幅を変えて開くため別ファイル) で検証。
 describe("a window opened at a wide width, with app.css", () => {
   let style: HTMLStyleElement | null = null;
   beforeEach(async () => {

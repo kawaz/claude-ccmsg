@@ -1,77 +1,77 @@
-# served dir への send のテストが macOS の CI で ended / scan_timed_out になったのは、test daemon の webui の bundle と圧縮が bun の pool を塞いでいたため
+# served dir への send テストが macOS CI で `ended` / `scan_timed_out` になった原因: test daemon の webui バンドル・圧縮が bun thread pool を占有
 
 - Date: 2026-11-12
-- 対象: `packages/daemon/test/send-message.test.ts` の `send_message through the daemon > a session in a dir another session announced is not reached; one in a dir CCMSG_CLAUDE_CONFIG_DIRS names is`、GitHub Actions の `ci (macos-latest)` (3 core)、bun v1.4.4
-- 動機: このテストが macOS の CI だけで約 4% (97 本中 4 本) 落ち、`ended` か `no_peer_socket: scan_timed_out` を返した (docs/issue/2026-10-18-send-message-served-dir-test-flaky-macos-ci.md)。修正 (commit 0897723c) の根拠になった観測を、CI の log が消える前に原文で残す
-- 方法: 調査用の計測を入れた版の CI の log (`gh run view <id> --log`) を読み、修正の前後の run の macOS でのこのテストの所要を集めた。手元の再現の数値は commit message からの引用
+- 対象: `packages/daemon/test/send-message.test.ts` の `send_message through the daemon > a session in a dir another session announced is not reached; one in a dir CCMSG_CLAUDE_CONFIG_DIRS names is`、GitHub Actions の `ci (macos-latest)`（3 core）、bun v1.4.4
+- 動機: 本テストが macOS CI のみで約 4%（97 本中 4 本）失敗し、`ended` または `no_peer_socket: scan_timed_out` を返していた（`docs/issue/archive/2026-10-18-send-message-served-dir-test-flaky-macos-ci.md`）。修正（commit `0897723c`）の根拠となった観測を、CI ログ消滅前に原文で保全する
+- 方法: 調査用計装を入れた版の CI ログ（`gh run view <id> --log`）を解析し、修正前後の macOS でのテスト所要時間を集計した。ローカル再現の数値は commit message から引用
 
 ## 判明した事実
 
-- テストが起こす daemon は HTTP を配らない (`CCMSG_HTTP_BIND=off`、`packages/daemon/test/helpers.ts` の `spawnDaemonProc` / `startTestDaemon`)。それでも修正前は、daemon の起動 (`run.ts` → `createWebuiApp()`) で webui の client の `Bun.build` と br / gzip の圧縮を無条件に始めていた
-- 圧縮は node:zlib の非同期の形 (`packages/webui/src/encoded-asset.ts`、brotli は quality 11) で、出力ごとに `Promise.all` で並べて走る
-- CI の macOS の runner では bun の pool の thread は 3 本だった (fs の探り針の最初の行 `pool threads 3 (the cores)`)
-- 修正前の run 43045653045 では、HTTP を配らない 2 つの daemon の両方で、起動 75〜80ms 後の非同期の stat が 1046〜1104ms 待ち、直後の同期の stat は 0ms だった。同じ時に sample の `Bun Pool 0/1/2` は、ほぼ全サンプルで bun の中にいた (待機ではない)
-- 同じ run の serving の daemon の hello は所在の導出に 1066ms かかったが、hello の始めに置いた 0ms の timer は 3ms しか遅れなかった。event loop は回っていて、非同期の読み込みだけが待っていた
-- 修正前の run 43040718384 では、isolated の daemon の send の走査が `1005 ms into a 1000 ms budget (its timers fired 5 ms late in all)` で期限切れになった。テストが落ちた時と同じ仕組みで、期待値がもともと ended だったので、テストは中身を確かめないまま通っていた
-- 同じ run で、別の process が `/private/tmp` の直下を 50ms ごとに引いた 3073 回のうち、100ms 以上かかった回は 0 回 (最長 40ms) だった。待ちはファイルシステム全体ではなく、daemon の process の中にあった
-- `withinBudget` (`packages/daemon/src/time-budget.ts`) は timer が予定より遅れて鳴った時だけ期限を延ばす。timer が遅れずに読み込みだけが待つと、期限 1 秒 (`RUNS_SCAN_MS` / `INJECT_SCAN_MS`) はそのまま切れる。その場合、送り手には `ended` (liveRuns) か `no_peer_socket: scan_timed_out` (PeerInjector) と返る
-- 修正 0897723c で、daemon は HTTP の listener が 1 つ以上立った時だけ webui の `prepare` を呼ぶようにした。HTTP を配らない daemon は bundle も圧縮もしない
-- 修正後の 10 本の run では、macOS でのこのテストの所要は 389〜789ms で、落ちた run は 0 本。修正前に取り直した 38 本では 29 本が 1000ms を超えていた。bun は前後とも v1.4.4
-- 修正の直前の版 (18daa96b、v0.252.0) から修正後の最初の版 (ac7b33ca、v0.253.0) までで daemon の変更は、0897723c のほかは secret の受け渡しの追加 (`secret-store.ts` ほか) だけ
+- テストが起動する daemon は HTTP を配信しない（`CCMSG_HTTP_BIND=off`、`packages/daemon/test/helpers.ts` の `spawnDaemonProc` / `startTestDaemon`）。それでも修正前は daemon 起動時（`run.ts` → `createWebuiApp()`）に webui client の `Bun.build` と br / gzip 圧縮を無条件に開始していた
+- 圧縮は `node:zlib` の非同期 API（`packages/webui/src/encoded-asset.ts`、brotli は quality 11）で、出力ファイルごとに `Promise.all` で並列実行される
+- CI の macOS runner では bun の thread pool は 3 本だった（fs probe の初行 `pool threads 3 (the cores)`）
+- 修正前の run 43045653045 では、HTTP 非配信の 2 daemon 双方で起動 75〜80ms 後の非同期 `stat` が 1,046〜1,104ms 待たされた一方、直後の同期 `stat` は 0ms だった。同時刻の sample では `Bun Pool 0/1/2` がほぼ全サンプルで bun 内で計算中だった（待機ではない）
+- 同 run の serving daemon の hello は所在導出に 1,066ms 要したが、hello 開始時に設定した 0ms タイマーの遅延は 3ms のみだった。event loop は稼働しており、非同期 I/O のみが待たされていた
+- 修正前の run 43040718384 では、isolated daemon の send 走査が `1005 ms into a 1000 ms budget (its timers fired 5 ms late in all)` で期限切れになった。失敗時と同一メカニズムだが、期待値がもともと `ended` だったため検証不完全のまま pass していた
+- 同 run で別プロセスが `/private/tmp` 直下を 50ms 間隔で参照した 3,073 回のうち 100ms 以上掛かった回は 0 回（最長 40ms）だった。遅延はファイルシステム全体ではなく daemon プロセス内部に閉じていた
+- `withinBudget`（`packages/daemon/src/time-budget.ts`）はタイマーが予定より遅れて発火した場合のみ予算を延長する。タイマーが遅れず I/O だけ待たされると 1 秒予算（`RUNS_SCAN_MS` / `INJECT_SCAN_MS`）がそのまま切れ、送信元には `ended`（`liveRuns`）または `no_peer_socket: scan_timed_out`（`PeerInjector`）が返る
+- 修正 `0897723c` により、HTTP listener が 1 つ以上立った場合のみ webui の `prepare` を呼ぶように変更した。HTTP 非配信 daemon はバンドルも圧縮も行わない
+- 修正後 10 本の run で macOS における本テストの所要時間は 389〜789ms、失敗 0 本となった。修正前に取得した 38 本では 29 本が 1,000ms を超えていた（前後とも bun v1.4.4）
+- 修正直前版（`18daa96b`、v0.252.0）から修正後初回版（`ac7b33ca`、v0.253.0）までの daemon 変更は `0897723c` と secret 受け渡し追加（`secret-store.ts` ほか）のみ
 
-## 推測のまま残っていること
+## 推測にとどまる点
 
-- 修正前に落ちた 4 本 (40256865972、40667786519、41413717708、42721104070) は、どれも fs の探り針と sample を入れる前の run。落ちた run そのものの pool の様子は捕まえていない。「失敗 ← pool の待ち」は、次の 3 点から推したもの
-  - 仕組みが同じ: timer が遅れずに走査が 1 秒を越えた。40667786519 では sidecar の名乗りから peer-inject まで 1041ms、43040718384 では 1005ms
-  - 失敗の所要 (1330〜2294ms) が遅い側の山に入る
-  - 修正後に遅い側の山が消えた
-- CI の pool の 3 本が走らせていたのが `Bun.build` と brotli / gzip だとは、sample に記号が無い (`??? (in bun)`) ので直接は言えない。根拠は次の 2 つ
-  - 修正前後の比較: 手元で UV_THREADPOOL_SIZE=3 にした再現と、CI の所要の変化
-  - HTTP を配らない daemon の sample に `Bundler` という thread があったこと。この thread が `Bun.build` を呼んだ時だけ立つかは未検証
-- `Bun.build` そのものがこの pool で走るかは、bun のソースで確かめていない。pool の大きさの決まり方 (UV_THREADPOOL_SIZE か core の数) は commit 44784603 の message にある bun 1.4.4 のソースの読み (`src/threading/work_pool.rs`、`src/bun_core/util.rs` の `get_thread_count`) による
-- 手元の再現の待ち (159〜223ms、441ms) は CI の約 1 秒より小さい。差の理由 (core の速さ、他の負荷) は測っていない
+- 修正前に失敗した 4 本（40256865972、40667786519、41413717708、42721104070）はいずれも fs probe・sample 導入前の run であり、失敗時の pool 状態自体は直接捕捉していない。「失敗 ← pool 待ち」は以下の 3 点からの推論:
+  - 同一メカニズム: タイマー遅延なしで走査が 1 秒を超過（40667786519 では sidecar 登録から peer-inject まで 1,041ms、43040718384 では 1,005ms）
+  - 失敗 run の所要時間（1,330〜2,294ms）が遅い側の山に属する
+  - 修正後に遅い側の山が消失した
+- CI の pool 3 本が実行していた処理が `Bun.build` と brotli / gzip であることは、sample にシンボルがない（`??? (in bun)`）ため直接証明はできない。根拠は以下の 2 点:
+  - 修正前後比較: ローカルの `UV_THREADPOOL_SIZE=3` 再現と CI 所要時間の変化
+  - HTTP 非配信 daemon の sample に `Bundler` スレッドが存在していた点（`Bun.build` 呼び出し時のみ立つかは未検証）
+- `Bun.build` 自体がこの pool を使うかは bun ソースで未確認。pool サイズ決定ロジック（`UV_THREADPOOL_SIZE` またはコア数）は commit `44784603` の message にある bun 1.4.4 ソース読解（`src/threading/work_pool.rs`、`src/bun_core/util.rs` の `get_thread_count`）に基づく
+- ローカル再現の待ち時間（159〜223ms、441ms）が CI の約 1 秒より短い理由（コア性能差や他負荷）は未計測
 
 ## 実用的な示唆 / ベストプラクティス
 
-- process に 1 つの thread の pool を占める重い仕事 (bundle、圧縮) は、それを使う経路 (HTTP の listener) がある時だけ始める。非同期の fs の読み込みは同じ pool で待たされ、event loop が回っていても期限付きの読み込みが切れる
-- 期限付きの読み込みの期限切れを、本当に無い時と同じ答え (`ended`) にする所は、期限切れを log に出す。出さないと、期待値が ended のテストは中身を確かめないまま通る (43040718384)
-- 「非同期の読み込みが遅い」時は、直後の同期の読み込み、event loop の timer の遅れ、別の process からの同じ読み込みの 3 つと比べると、pool の待ち / event loop の停止 / ファイルシステムの待ちを分けられる
-- HTTP を配る daemon (本番の既定) では、起動直後の約 1 秒に同じ待ちが残る。docs/issue/archive/2026-11-12-http-daemon-webui-prepare-holds-fs-pool.md で扱う
+- プロセス共有の thread pool を占有する重い処理（バンドル、圧縮）は、それを実際に利用する経路（HTTP listener）が存在する場合のみ開始する。非同期 fs 読み込みは同一 pool で待たされるため、event loop が正常でも予算付き読み込みがタイムアウトする
+- 予算切れを「不在」と同一結果（`ended`）に倒す箇所では必ず予算切れログを出す。出さないと期待値 `ended` のテストが実質未検証のまま通過してしまう（43040718384）
+- 「非同期読み込みが遅い」現象は、(1) 直後の同期読み込み、(2) event loop のタイマー遅延、(3) 別プロセスからの同一パス参照、の 3 点と比較することで「pool 待ち / event loop 停止 / ファイルシステム遅延」を切り分けられる
+- HTTP を配信する本番既定 daemon では起動直後の約 1 秒に同様の待ちが残るため、`docs/issue/archive/2026-11-12-http-daemon-webui-prepare-holds-fs-pool.md` で別途扱う
 
-## 残した計測と、再発した時に分かること
+## 残した計測と再発時の診断材料
 
-| 計測 | 場所 | いつ動くか | 再発した時に分かること |
+| 計測 | 場所 | 稼働条件 | 再発時に分かること |
 |---|---|---|---|
-| 段の時計と、遅い時の daemon.log の出力 | `packages/daemon/test/helpers.ts` の `stageClock`、served dir のテスト | このテストで常時。出すのは 1500ms 超の時だけ | どの段 (起動 / 名乗り / hello / send / 後始末) に時間が乗ったか |
-| fs の探り針 (`CCMSG_TEST_FS_PROBE`) | `packages/daemon/src/fs-probe.ts`、served dir のテストが env で渡す | env がある時だけ (今はこのテストだけ) | 非同期の stat だけが待ったか (直後の同期は速いか)。pool の thread の数 |
-| 遅い hello の warn | `packages/daemon/src/server.ts` の `slowHelloText` (`HELLO_SLOW_MS` 500)、`repo-derive.ts` の `timedLocationIo` | 本番で常時。出すのは 500ms 以上の時だけ | hello のどの読み込みが待ったか、0ms の timer が遅れたか (event loop の停止か) |
-| 走査の期限切れ・読めなかった record の log | `server.ts` の `session runs: not read in time` / `not read whole`、`session-runs.ts` の `LeftOut`、`peer-inject.ts` の `scan_timed_out` の内訳 | 本番で常時。出すのは外れた時だけ | `ended` / `no_peer_socket` が本当に無い時か期限切れか、読めた件数、timer の遅れ |
-| 前半の send の走査が何も外していないことの assert | `helpers.ts` の `reportLeftOutReads`、served dir のテスト | このテストで常時 | 前半が期限切れのまま中身を確かめずに通る形を、失敗として見せる |
-| 配送できなかった時の daemon.log の出力 | served dir のテスト | 失敗時だけ | serving と isolated の両方の daemon の log |
+| 段階時計と遅延時の `daemon.log` 出力 | `packages/daemon/test/helpers.ts` の `stageClock`、served dir テスト | 本テストで常時（出力は 1,500ms 超時のみ） | どの段階（起動 / 登録 / hello / send / 後始末）に時間が乗ったか |
+| fs probe（`CCMSG_TEST_FS_PROBE`） | `packages/daemon/src/fs-probe.ts`、served dir テストが env 付与 | env 指定時のみ（現在は本テストのみ） | 非同期 `stat` のみ遅延したか（同期は高速か）、pool スレッド数 |
+| 遅延 hello の warn | `packages/daemon/src/server.ts` の `slowHelloText`（`HELLO_SLOW_MS` 500）、`repo-derive.ts` の `timedLocationIo` | 本番常時（500ms 以上時のみ出力） | hello のどの I/O が待ったか、0ms タイマーが遅れたか（event loop 停止有無） |
+| 走査予算切れ・未読 record ログ | `server.ts` の `session runs: not read in time` / `not read whole`、`session-runs.ts` の `LeftOut`、`peer-inject.ts` の `scan_timed_out` 内訳 | 本番常時（漏れ発生時のみ出力） | `ended` / `no_peer_socket` が真の不在か予算切れか、既読件数、タイマー遅延 |
+| 前半 send 走査の漏れゼロ assert | `helpers.ts` の `reportLeftOutReads`、served dir テスト | 本テストで常時 | 前半が予算切れのまま見かけ上 pass するケースを失敗として検出 |
+| 配送失敗時の `daemon.log` 出力 | served dir テスト | 失敗時のみ | serving・isolated 両 daemon のログ |
 
-## 消した計測
+## 削除した計測
 
-- sample (`packages/testkit/src/sample.ts`): macOS で両 daemon の thread を 5ms ごとに 30 秒まで取った。pool の 3 本が待機でなく計算していたことは分かったが、記号が無く中身までは分からない。また、3 core の runner で daemon を 5ms ごとに止めて測りたい時間を乱すので消した
-- /private/tmp の監視 (`packages/testkit/src/tmp-lookup-monitor.ts`、`tmp-lookup-probe.ts`): macOS の test run の間じゅう、別の process が `/private/tmp` の直下を 50ms ごとに引いた。待ちが `/private/tmp` のファイルシステムでなく daemon の process の中にあることが分かり (43040718384 と 43045653045 で 100ms 超 0 回)、要らなくなった
+- sample（`packages/testkit/src/sample.ts`）: macOS で両 daemon の全スレッドを 5ms 間隔で最大 30 秒サンプリングした。pool 3 本が計算中であることは判明したがシンボルがなく中身まで特定できない上、3 core runner で 5ms ごとに daemon を一時停止して計測値を歪めるため削除した
+- `/private/tmp` 監視（`packages/testkit/src/tmp-lookup-monitor.ts`、`tmp-lookup-probe.ts`）: macOS test run 中に別プロセスから `/private/tmp` 直下を 50ms 間隔で参照した。遅延がファイルシステムではなく daemon プロセス内にあることが確認できたため（43040718384・43045653045 で 100ms 超 0 回）不要となり削除した
 
 ## 検証の詳細
 
 ### 原因の連鎖
 
-1. テストの daemon は HTTP を配らないが、修正前は起動の時に webui の `Bun.build` と br / gzip の圧縮を始めていた
-2. 圧縮 (と bundle) は bun の pool を使う。CI の macOS では pool の thread は 3 本で、起動から約 1 秒、全部が埋まる
-3. その間、daemon の非同期の fs の読み込み (hello の所在の導出の stat、send の state file の走査) が pool を待つ。同期の読み込みと event loop は待たない
-4. timer は遅れずに鳴るので、`withinBudget` は期限を延ばさない。走査が期限 1 秒を越え、送り手に `ended` / `no_peer_socket: scan_timed_out` と返る
+1. テスト用 daemon は HTTP 非配信だが、修正前は起動時に webui の `Bun.build` と br / gzip 圧縮を開始していた
+2. 圧縮（およびバンドル）が bun thread pool を消費し、macOS CI の 3 本すべてが起動から約 1 秒間占有される
+3. その間、daemon の非同期 fs 読み込み（hello の所在導出 `stat`、send の state file 走査）が pool 空き待ちとなる（同期読み込みと event loop はブロックされない）
+4. タイマー遅延がないため `withinBudget` は予算を延長せず、走査が 1 秒予算を超えて `ended` / `no_peer_socket: scan_timed_out` が返る
 
-### run 43045653045 (v0.252.0、修正前、テストは 2137.19ms で通過)
+### run 43045653045（v0.252.0、修正前、テストは 2137.19ms で通過）
 
-段の時計:
+段階時計:
 
 ```
 served dir test stages (ms): 2133 ms in all: harness made 1, isolated started 89, isolated run connected 0, isolated run hello 12, isolated run named 1, isolated sender hello 3, isolated send 2, serving started 191, serving run connected 0, serving run hello 1113, serving run named 1, serving sender hello 362, serving send 289, frame read 0, serving run closed 0, serving stopped 37, isolated run closed 0, isolated stopped 32, harness disposed 1
 ```
 
-isolated の daemon.log:
+isolated の `daemon.log`:
 
 ```
 2026-11-11T15:12:47.244Z [info] listening on /tmp/ccmsg-run-usirI2/ccmsg-t-VATCGo/s/daemon.sock (v0.252.0)
@@ -83,7 +83,7 @@ isolated の daemon.log:
 2026-11-11T15:12:48.895Z [warn] fs probe: an async stat of /tmp/ccmsg-run-usirI2/ccmsg-t-VATCGo/s/.fs-probe took 155 ms (a sync one right after, 0 ms), 1494 ms into the probe
 ```
 
-serving の daemon.log:
+serving の `daemon.log`:
 
 ```
 2026-11-11T15:12:47.459Z [info] listening on /tmp/ccmsg-run-usirI2/ccmsg-t-3LCltV/s/daemon.sock (v0.252.0)
@@ -96,7 +96,7 @@ serving の daemon.log:
 2026-11-11T15:12:49.238Z [info] peer-inject 187d32440855e7077d7a0b6d8fa4008e/1 -> bbbbbbbb-2222-4333-8444-555555555555.1465 (send_message): delivered
 ```
 
-sample (thread ごとの頻出の stack の先頭、括弧内はサンプル数):
+sample（スレッド別の頻出スタック先頭、括弧内はサンプル数）:
 
 ```
 isolated DispatchQueue_1: com.apple.main-thread (serial) (245): kevent64 (in libsystem_kernel.dylib) 243, __psynch_cvwait (in libsystem_kernel.dylib) 1, ??? (in <unknown binary>) 1
@@ -111,9 +111,9 @@ serving Bun Pool 2 (240): ??? (in bun) 192, __ulock_wait2 (in libsystem_kernel.d
 serving Bundler (240): kevent64 (in libsystem_kernel.dylib) 240
 ```
 
-(他の thread は JIT / Heap / JSC の helper と mi-scavenger で、ほぼ全サンプルが `__psynch_cvwait` / `__ulock_wait` の待機)
+（その他スレッドは JIT / Heap / JSC helper と mi-scavenger で、ほぼ全サンプルが `__psynch_cvwait` / `__ulock_wait` 待機）
 
-同じ run の /private/tmp の監視:
+同 run の `/private/tmp` 監視:
 
 ```
 /private/tmp lookups (every 50 ms; /private/tmp held 1 entries at the start, 2 at the end):
@@ -122,11 +122,11 @@ serving Bundler (240): kevent64 (in libsystem_kernel.dylib) 240
 
 考察:
 
-- 2 つの daemon とも、起動から約 1 秒の間、非同期の stat だけが待っていた (同期は 0ms)
-- main thread は kevent64 で待っていた (event loop は回っていた)
-- pool の 3 本は計算していた
+- 両 daemon とも起動から約 1 秒間、非同期 `stat` のみが待たされていた（同期は 0ms）
+- main thread は `kevent64` 待機（event loop は正常稼働）
+- pool 3 本は計算中だった
 
-### run 43040718384 (commit 885d8068、修正前、テストは 3097.15ms で通過)
+### run 43040718384（commit `885d8068`、修正前、テストは 3097.15ms で通過）
 
 ```
 isolated daemon.log: 2026-11-11T14:43:15.151Z [warn] session runs: not read in time, left out: /private/tmp/ccmsg-run-Dfsurl/pi-cfg-ohUAok/sessions: 0 of 1 files read, 1005 ms into a 1000 ms budget (its timers fired 5 ms late in all)
@@ -140,19 +140,19 @@ served dir test stages (ms): 3096 ms in all: harness made 1, isolated started 11
 
 考察:
 
-- isolated の send は走査が期限切れのまま `ended` を返し、期待値 (`ended`) と一致して通った
-- timer の遅れは 5ms で、process は動いていた
-- 同じ時間帯、別の process の `/private/tmp` の lookup は最長 40ms だった
+- isolated の send は走査予算切れで `ended` を返し、期待値（`ended`）と偶然一致して通過した
+- タイマー遅延は 5ms でプロセス自体は動いていた
+- 同時間帯の別プロセスによる `/private/tmp` lookup は最長 40ms だった
 
-### run 43032030563 (commit e6eceecb、修正前、テストは 1911.47ms で通過)
+### run 43032030563（commit `e6eceecb`、修正前、テストは 1911.47ms で通過）
 
 ```
 served dir test stages (ms): 1911 ms in all: harness made 0, isolated started 81, isolated run named 8, isolated sender hello 2, isolated send 5, serving started 187, serving run named 1342, serving sender hello 2, serving send 254, frame read 0, serving run closed 0, serving stopped 15, isolated run closed 0, isolated stopped 12, harness disposed 1
 ```
 
-考察: 遅い側の山の 1 秒余りは、serving の run の名乗りの段 (1342ms) に乗っていた。isolated の同じ段は 8ms。
+考察: 遅い側の山の 1 秒超が `serving run named` 段（1,342ms）に乗っていた（isolated 側の同段は 8ms）。
 
-### run 43038044547 (v0.251.0、修正前、テストは 3102.21ms で通過)
+### run 43038044547（v0.251.0、修正前、テストは 3102.21ms で通過）
 
 ```
 served dir test stages (ms): 3101 ms in all: harness made 1, isolated started 137, isolated run connected 0, isolated run hello 77, isolated run named 0, isolated sender hello 6, isolated send 8, serving started 360, serving run connected 0, serving run hello 2025, serving run named 2, serving sender hello 201, serving send 260, frame read 0, serving run closed 1, serving stopped 9, isolated run closed 0, isolated stopped 11, harness disposed 2
@@ -161,12 +161,12 @@ served dir test stages (ms): 3101 ms in all: harness made 1, isolated started 13
 
 考察:
 
-- 待った読み込みは、43045653045 では `/.jj` と `/.git`、ここでは `/private/tmp/.jj` だった。どの path を待つかは決まっておらず、その時に pool を待った読み込みが遅くなる
-- timer の遅れ (88ms) は、読み込みの待ち (1727ms) より 1 桁小さい
+- 遅延した読み込みは 43045653045 では `/.jj`・`/.git`、本 run では `/private/tmp/.jj` だった。特定パス固有ではなく、そのタイミングで pool 空き待ちに当たった読み込みが遅くなる
+- タイマー遅延（88ms）は読み込み待ち（1,727ms）より 1 桁小さい
 
-### run 40667786519 (v0.208.0、修正前、テストは 1329.67ms で失敗)
+### run 40667786519（v0.208.0、修正前、テストは 1329.67ms で失敗）
 
-serving の daemon.log (テストが配送できなかった時に出したもの):
+serving の `daemon.log`（配送失敗時のダンプ）:
 
 ```
 2026-10-28T09:56:11.069Z [info] listening on /tmp/ccmsg-run-wy3Slj/ccmsg-t-0xpj2n/s/daemon.sock (v0.208.0)
@@ -181,23 +181,23 @@ serving の daemon.log (テストが配送できなかった時に出したも�
 
 考察:
 
-- run の名乗りから peer-inject の判定まで 1041ms で、`INJECT_SCAN_MS` (1000ms) を越えた
-- この版には fs の探り針も timer の遅れの log も無い。`withinBudget` は timer が 50ms 以上遅れた時だけ期限を延ばすが、判定は 1000ms をわずかに越えた所で出ている。期限は延びておらず、timer の遅れは 50ms 未満だったことになる
-- 同じ run の `agents.test.ts` の 3 件の 5000ms 切れは別の原因 (docs/findings/2026-11-11-macos-autofs-home-slows-bun-child.md)
+- run 登録から peer-inject 判定まで 1,041ms かかり `INJECT_SCAN_MS`（1,000ms）を超過した
+- 本版には fs probe もタイマー遅延ログもないが、`withinBudget` はタイマー遅延 50ms 以上で予算を延長するため、1,000ms わずかに超過した時点で打ち切られていることからタイマー遅延は 50ms 未満だったと分かる
+- 同 run の `agents.test.ts` 3 件の 5,000ms タイムアウトは別原因（`docs/findings/2026-11-11-macos-autofs-home-slows-bun-child.md`）
 
-### 手元の再現 (commit message からの引用)
+### ローカル再現（commit message より引用）
 
 | commit | 条件 | 結果 |
 |---|---|---|
-| 44784603 | UV_THREADPOOL_SIZE=3 にして、FIFO の読み込み 3 本で pool を塞ぐ | 非同期の stat が 1003ms 待ち、同期は 0.06ms |
-| 0897723c (修正前) | UV_THREADPOOL_SIZE=3 で served dir のテスト | 両 daemon の fs の探り針が起動 65〜104ms 後に 159〜223ms の待ち、sample の pool の 3 本は bun の中で計算 |
-| 0897723c (修正後) | 同じ条件 | 待ちは 0、pool は待機 |
+| `44784603` | `UV_THREADPOOL_SIZE=3` とし FIFO 読み込み 3 本で pool を占有 | 非同期 `stat` が 1,003ms 待機、同期は 0.06ms |
+| `0897723c`（修正前） | `UV_THREADPOOL_SIZE=3` で served dir テスト実行 | 両 daemon の fs probe が起動 65〜104ms 後に 159〜223ms 待機、sample の pool 3 本は bun 内で計算 |
+| `0897723c`（修正後） | 同条件 | 待機 0、pool は待機状態 |
 
-docs/issue/archive/2026-11-12-http-daemon-webui-prepare-holds-fs-pool.md には、UV_THREADPOOL_SIZE=3 で webui の app を作った直後からの非同期の stat の最大の待ちが bun 1.4.4 で 441ms、bun 1.4.2 で 174ms、既定 (10 core) で 19〜23ms とある。
+`docs/issue/archive/2026-11-12-http-daemon-webui-prepare-holds-fs-pool.md` によれば、`UV_THREADPOOL_SIZE=3` で webui app 生成直後の非同期 `stat` 最大待ち時間は bun 1.4.4 で 441ms、bun 1.4.2 で 174ms、既定（10 core）で 19〜23ms。
 
-### 修正前後の所要 (macOS、このテスト)
+### 修正前後の所要時間（macOS、本テスト）
 
-修正の直前の 9 本 (調査用の計測を入れた版):
+修正直前の 9 本（調査用計装あり）:
 
 | run | 版 / commit | 所要 (ms) |
 |---|---|---|
@@ -211,7 +211,7 @@ docs/issue/archive/2026-11-12-http-daemon-webui-prepare-holds-fs-pool.md には�
 | 43040718384 | 885d8068 | 3097.15 |
 | 43045653045 | v0.252.0 | 2137.19 |
 
-その前の 29 本 (v0.226.2〜v0.245.0 の Release の run、`gh run list` の新しい順):
+その前の 29 本（v0.226.2〜v0.245.0 の Release run、`gh run list` の新しい順）:
 
 ```
 608.60 2175.32 998.46 2234.15 1934.92 2103.21 1830.56 2601.46 2543.15 726.36 544.58 2221.82 1982.82 696.65 2046.87 2295.90 783.42 2232.52 1329.04 2125.77 1907.61 1573.32(fail) 2203.27 1369.60 1785.04 697.30 973.43 457.04 2197.94
@@ -234,22 +234,22 @@ docs/issue/archive/2026-11-12-http-daemon-webui-prepare-holds-fs-pool.md には�
 
 集計:
 
-| | 本数 | 1000ms 以下 | 800ms 以下 | 落ちた本数 |
+| | 本数 | 1000ms 以下 | 800ms 以下 | 失敗本数 |
 |---|---|---|---|---|
-| 修正前 (上の 38 本) | 38 | 9 | 7 (18%) | 1 (42721104070) |
+| 修正前（上記 38 本） | 38 | 9 | 7 (18%) | 1 (42721104070) |
 | 修正後 | 10 | 10 | 10 | 0 |
 
-- 修正後の ubuntu の所要は 378〜454ms
-- 修正後の run のうち 43200852862 (ubuntu) と 43205737238 (macOS) は、別のテスト `the HTTP fallback's prepare > a daemon that listens for HTTP prepares it once, after the listener is up` で落ちた (`Expected: > 2` / `Received: -1`、23c10fd7 で直した)
-- bun は修正前後のどの run も v1.4.4 (`bun-version: latest` が v1.4.4 を取っていた)
+- 修正後の ubuntu 所要時間は 378〜454ms
+- 修正後 run のうち 43200852862（ubuntu）と 43205737238（macOS）は別テスト `the HTTP fallback's prepare > a daemon that listens for HTTP prepares it once, after the listener is up` で失敗した（`Expected: > 2` / `Received: -1`、`23c10fd7` で修正済み）
+- bun は修正前後すべての run で v1.4.4（`bun-version: latest` が v1.4.4 を取得）
 
-### 裏付けの強さ
+### 統計的な裏付けの強さ
 
-- 通った本数だけで見ると弱い
-  - 修正前の失敗率 4/97 (4.1%) のまま 10 本続けて通る確率は (1 − 4/97)^10 ≈ 0.66
-  - 0 本の失敗から言える失敗率の 95% の上限は 1 − 0.05^(1/10) ≈ 26%
-  - 失敗率 4.1% を 5% の水準で否定するには 72 本、1% の水準なら 110 本続けて通る必要がある
-- 所要の分布で見ると強い
-  - 修正前の分布 (800ms 以下が 38 本中 7 本) のまま 10 本とも 800ms 以下になる確率は (7/38)^10 ≈ 4×10⁻⁸
-  - 「約 6 割が遅い側の山」(commit e6eceecb の message) から見積もっても 0.4^10 ≈ 1×10⁻⁴
-- 修正前に落ちた 4 本の所要 (1330〜2294ms) はどれも 1000ms を超える側にあり、その遅い側の山が修正後に消えた
+- 通過本数のみで見ると弱い:
+  - 修正前失敗率 4/97（4.1%）のまま 10 本連続通過する確率は `(1 − 4/97)^10 ≈ 0.66`
+  - 0 失敗から導ける失敗率の 95% 上限は `1 − 0.05^(1/10) ≈ 26%`
+  - 失敗率 4.1% を 5% 水準で棄却するには 72 本、1% 水準なら 110 本連続通過が必要
+- 所要時間分布で見ると強い:
+  - 修正前分布（800ms 以下が 38 本中 7 本）のまま 10 本連続で 800ms 以下になる確率は `(7/38)^10 ≈ 4×10⁻⁸`
+  - 「約 6 割が遅い側の山」（commit `e6eceecb` message）と保守的に見積もっても `0.4^10 ≈ 1×10⁻⁴`
+- 修正前の失敗 4 本（1,330〜2,294ms）はいずれも 1,000ms 超の遅い山に属しており、その山自体が修正後に消滅した

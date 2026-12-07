@@ -1,326 +1,346 @@
-# DR-0071: hooks module と daemon のやりとりを、module が開いたまま持つ子 (中継プロセス) を通した、daemon との繋ぎっぱなしの接続 1 本にまとめる
+# DR-0071: hooks module と daemon の通信を常駐中継プロセス経由の常時接続 1 本に統合する
 
 - Status: Accepted (2026-12-07、kawaz 裁定) — 🚧 進行中 (段 1〜5 済み)
 - Date: 2026-12-07
 
 ## Context
 
-hooks module と daemon のやりとりは、向きと用途ごとに別の口を通っている。
+従来、hooks module と daemon の通信は方向や用途ごとに別々の口へ分散していた。
 
-| やりとり | 口 | 定めた DR |
+| 通信内容 | 従来の口 | 定めた DR |
 |---|---|---|
-| module → daemon の依頼 (tool の `send` / `peers` / `launch` / `comment_reply` / agy、セッションの事実、会話の行の push、案内の URL、event の見本の知らせ、daemon の依頼への返事) | state dir の `http.sock` の `POST /op`。1 要求 1 接続で、要求ごとに hello を作り、相手の pid を `sessions/<pid>.json` と照らす | [DR-0046](./DR-0046-module-op-over-http.md) |
-| daemon → module の依頼 (`prompt.send`、`session.facts`、`agent.send`、`turn.abort` 等) | module が `$.process.spawn` で起こすサイドカー (`ccmsg sidecar`) が `<state dir>/sidecars/<sid>.<run id>.sock` を bind し、daemon がそこへ connect して依頼の行を書き、サイドカーが stdout に写す。返事は上の `POST /op` の `sidecar_reply` | [DR-0035](./DR-0035-user-input-via-composer-fill.md) §3 |
-| run の生存 | サイドカーが `daemon.sock` に張ったままの接続で `sidecar_hello` を名乗り、daemon はその接続が開いている間を run の生存とする | DR-0035 §3 |
-| CLI の起動 | セッションの開始と `/clear`・`/resume` の `ccmsg sidecar begin`、tool `permit` の `ccmsg sidecar permit`、`describe` の `ccmsg version` (どれも `$.process.run`) | [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §2・§4、[DR-0040](./DR-0040-permit-request-tool.md)、DR-0035 §3 |
+| module → daemon の依頼 (`send` / `peers` / `launch` / `comment_reply` / `agy`、セッション事実、transcript 行 push、案内 URL、event 見本通知、daemon 依頼への返事) | state dir の `http.sock` への `POST /op`。1 リクエスト 1 接続で毎回 hello を生成し、相手 pid を `sessions/<pid>.json` と照合 | [DR-0046](./DR-0046-module-op-over-http.md) |
+| daemon → module の依頼 (`prompt.send`、`session.facts`、`agent.send`、`turn.abort` 等) | module が `$.process.spawn` で起動するサイドカー (`ccmsg sidecar`) が `<state dir>/sidecars/<sid>.<run id>.sock` を bind し、daemon が connect して依頼を書き込み、サイドカーが stdout へ転送。返事は上の `POST /op` の `sidecar_reply` | [DR-0035](./DR-0035-user-input-via-composer-fill.md) §3 |
+| run の生存管理 | サイドカーが `daemon.sock` に張り続ける接続で `sidecar_hello` を名乗り、接続維持中を run 生存とみなす | DR-0035 §3 |
+| CLI の都度起動 | セッション開始・`/clear`・`/resume` の `ccmsg sidecar begin`、tool `permit` の `ccmsg sidecar permit`、`describe` の `ccmsg version` (いずれも `$.process.run`) | [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §2・§4、[DR-0040](./DR-0040-permit-request-tool.md)、DR-0035 §3 |
 
-口が分かれているので、同じ「module と daemon が話す」ための仕掛けを、それぞれの口が別に持っている。
+通信口が分かれているため、「module と daemon が話す」ための基盤機構が各所に重複していた:
 
-- サイドカー (`packages/cli/src/sidecar.ts`): 自分の socket の bind と後始末 (0600、bind 前の unlink、inode で自分の socket かを確かめてから消す)、daemon への名乗りの繋ぎ直し (250 ms から 5 秒)、harness の死を stdout の socket の終わりで知る工夫 (`$.process.spawn` の子は stdin が最初から閉じている)、名乗りのたびに state file から所在を読むこと
-- daemon: `POST /op` の HTTP の自前の読み (`http1.ts`)、要求ごとの hello と pid の照合、同じ process が以前に走らせた session id の記憶 (`op-http.ts` の `PeerSessions`)、サイドカーの socket への connect と書き込み (`sidecar-call.ts`)、run と harness の process の対応付け (`sessions/<pid>.json` の startedAt が run の開始に最も近い行、`sidecar-runs.ts`)
-- module: サイドカーの起こし直し (`hooks/sidecar.ts`、500 ms から倍にして 30 秒まで)、`daemonOp` の結果の 4 分類 (`hooks/daemon-op.ts`)、行の push と事実の送りの直列化
+- **サイドカー** (`packages/cli/src/sidecar.ts`): 独自 socket の bind と後始末 (`0600`、bind 前 unlink、inode 確認後の削除)、daemon への再接続 (250 ms〜5 秒)、harness 終了を stdout socket の切断で検知する工夫 (`$.process.spawn` の子は stdin が最初から閉じている)、名乗りごとの state file 読み込み
+- **daemon**: `POST /op` 用の自前 HTTP パーサ (`http1.ts`)、リクエストごとの hello と pid 照合、同一プロセスの過去 session id 記憶 (`op-http.ts` の `PeerSessions`)、サイドカー socket への connect と書き込み (`sidecar-call.ts`)、run と harness プロセスの推定対応付け (`sessions/<pid>.json` の `startedAt` が run 開始に最も近い行、`sidecar-runs.ts`)
+- **module**: サイドカーの再起動 (`hooks/sidecar.ts`、500 ms から倍増し最大 30 秒)、`daemonOp` 結果の 4 分類 (`hooks/daemon-op.ts`)、行 push と事実送信の直列化
 
-Claude Code 2.1.336 の `$.process.open` は、stdin と stdout を開いたままの子を hooks module に持たせる。子を介せば、module は長く張る双方向の stream を 1 本持てる。
+Claude Code 2.1.336 で導入された `$.process.open` は、stdin と stdout を開いたまま常駐させる子プロセスを hooks module から持てる API である。この子プロセスを中継役とすることで、module は daemon と持続的な双方向ストリームを 1 本だけ維持できる。
 
 kawaz 2026-12-05〜07 の裁定:
 
-- module と daemon の間のやりとりを、`$.process.open` の子を通した daemon との繋ぎっぱなしの接続 1 本にまとめる (「絶対そのほうがシンプル」)
-- 子は判断を持たない中継プロセスにし、名乗り・依頼と返事の対応付け・起こし直しは module に寄せる
-- 新しい経路は今の経路に足し、古い口を消す基準を決めておく
+- module と daemon 間のやりとりを、`$.process.open` の子プロセスを通じた daemon との常時接続 1 本にまとめる (「絶対そのほうがシンプル」)
+- 子プロセスは判断を持たない純粋な中継プロセスとし、名乗り・リクエスト/レスポンスの対応付け・再起動制御は module 側に集約する
+- 新経路は既存経路へ追加導入し、旧口を廃止する基準を明文化する
 - `-p` で起動したセッションは ccmsg で管理しない (2026-12-07「-p 起動分は ccmsg で管理しねーだろ」)
 
-### 実測 (Claude Code 2.1.337、[findings 2026-12-05-process-open-stdio](../findings/2026-12-05-process-open-stdio.md)。2.1.336 の実測は rules リポの reference `claude-mods/dollar-api`)
+### 実測結果 (Claude Code 2.1.337、[findings 2026-12-05-process-open-stdio](../findings/2026-12-05-process-open-stdio.md)。2.1.336 の実測は rules リポの reference `claude-mods/dollar-api`)
 
-- `$.process.open({ argv })` は `{ token, pid }` を返し、`send` / `read` / `end` / `close` が token で動く。`cat` との 200 往復は 73 ms / 93 ms (1 往復 0.4〜0.5 ms)
-- `nc -U` を子にして Unix socket の server と双方向に話せた。絶対 path (約 150 byte) を渡すと `nc` が exit 1 になった (`sun_path` の長さ)
-- 子を持ったまま claude の process を `kill -9` すると、約 1 秒以内に子の stdin が EOF になった (1 回)。子は claude と別の process group に居た
-- 子は開いた hook が返った後も生き、同じ load の別の hook から同じ token で使える (reference、2.1.336 の対話)。寿命は token を持つ load で、plugin の hot reload・unload・`-p` の完了・対話の `/exit` で子は終わる (同)
-- `read` の 1 piece は子の書き込みの単位で、行の単位でも `send` の単位でもない。UTF-8 でない byte を text で読むと U+FFFD に置き換わる (同)
-- `send` は 1 回 4 MiB までで、呼んだ順に書き、待ちが 256 件か 16 MiB を超えると reject する (同)
-- `open` と各 `send` は `process.spawn` の event としても上がり、それを hook する plugin は `input` を書き換えたり、その `send` を断ったりできる (同)
-- 2.1.335 と 2.1.334 には `$.process.open` が無く、呼ぶと TypeError になる (同)
+- `$.process.open({ argv })` は `{ token, pid }` を返し、その `token` で `send` / `read` / `end` / `close` を操作できる。`cat` との 200 往復は 73 ms / 93 ms (1 往復 0.4〜0.5 ms)
+- `nc -U` を子プロセスにして Unix socket サーバと双方向通信できた。ただし約 150 byte の絶対パスを渡すと `sun_path` 長制限で `nc` が exit 1 となった
+- 子プロセスを保持したまま claude プロセスを `kill -9` すると、約 1 秒以内に子の stdin が EOF になった (1 回)。子は claude と別 process group に属していた
+- 子プロセスは `open` した hook の終了後も生存し、同一 load 内の別 hook から同じ `token` で利用できる (reference、2.1.336 対話)。寿命は `token` を持つ load に紐づき、plugin の hot reload・unload・`-p` 完了・対話 `/exit` で終了する (同)
+- `read` の 1 piece は子プロセスの write 単位であり、行境界とも `send` 単位とも一致しない。不正 UTF-8 バイト列を text 読みすると U+FFFD に置換される (同)
+- `send` は 1 回最大 4 MiB で呼び出し順に書き込まれ、未処理キューが 256 件または 16 MiB を超えると reject される (同)
+- `open` および各 `send` は `process.spawn` イベントとしても発火し、それを hook する他 plugin は `input` の改変や `send` の拒否が可能 (同)
+- 2.1.335 および 2.1.334 には `$.process.open` が存在せず、呼ぶと `TypeError` になる (同)
 
 ## Decision
 
-### 1. 接続: module が中継プロセスを 1 つ持ち、daemon とのやりとりをそこに流す
+```mermaid
+flowchart LR
+    subgraph Before["Before: 用途別の複数経路"]
+        BM["hooks module"] -->|"POST /op (1要求1接続)"| BHTTP["http.sock"]
+        BM -->|"$.process.spawn"| BS["ccmsg sidecar"]
+        BS -->|"sidecar_hello (生存)"| BDS["daemon.sock"]
+        BDS -->|"connect + 依頼書込"| BSS["sidecars/*.sock"]
+        BSS -->|"stdout"| BM
+        BM -->|"$.process.run (都度起動)"| BP["ccmsg sidecar permit"]
+        BHTTP --> BD["daemon"]
+        BDS --> BD
+    end
 
-- module は `$.process.open` で子を 1 つ起こし、token を module の state に持つ。この子を **中継プロセス** と呼ぶ。中継プロセスは daemon の Unix socket に繋ぎ、module は `send` で書き、`read` で読む
-- module → daemon の依頼、daemon → module の依頼とその返事、run の生存を、この 1 本の接続に流す。daemon は接続が開いている間をその run の生存とする (サイドカーの名乗りの接続と同じ扱い)
-- 中継プロセスは `daemon.sock` に繋ぎ、wire に module の run の名乗りを足す (Q1 の A)。接続の上の行の形は Q2 の推しのとおり
+    subgraph After["After: 単一の双方向多重化接続"]
+        AM["hooks module (名乗り・request_id対応付け・再起動)"] <-->|"stdin / stdout ($.process.open)"| AP["ccmsg sidecar pipe (無判断の中継プロセス)"]
+        AP <-->|"常時接続 (双方向 JSONL 多重化)"| ADS["daemon.sock"]
+        ADS <--> AD["daemon (接続時 PPID 照合・ev: module_request)"]
+    end
+```
+
+### 1. 接続構成: module が中継プロセスを 1 つ常駐させ、daemon との通信を集約する
+
+- module は `$.process.open` で子プロセスを 1 つ起動し、`token` を module の state に保持する。この子を**中継プロセス**と呼ぶ。中継プロセスは daemon の Unix socket に接続し、module は `send` で書き込み、`read` で読み取る
+- module → daemon の依頼、daemon → module の依頼とその返事、および run の生存管理をすべてこの 1 本の接続へ統合する。daemon はこの接続が開いている間を該当 run の生存期間とする (従来のサイドカー名乗り接続と同じ扱い)
+- 中継プロセスは `daemon.sock` に接続し、wire プロトコルに module run の名乗りを追加する (Q1 の案 A)。接続上の行形式は Q2 の方針に従う
 
 ### 2. 中継プロセスは判断を持たない
 
-- 中継プロセスは ccmsg の CLI の subcommand にする (名前は段 1 で決める)。module は `<plugin root>/bin/ccmsg` を argv に起こす
-- 中継プロセスがするのは次だけ:
-  - daemon の socket に繋ぐ
-  - stdin に来たものを socket に流す
-  - daemon から来たものを stdout に流す
-  - stdin が閉じたら終わる
-  - 接続が切れたら終わる
-- 中継プロセスは名乗らず、流すものの中身を読まず、繋ぎ直さず、daemon を起こさない。依頼の種類や名乗りの中身が増えても中継プロセスは変わらない (サイドカーを「書かれた行を写すだけ」にした DR-0035 §3 と同じ考え)
-- `nc -U` は使わない。実装が環境ごとに違い、長い path を渡せない (実測)。CLI (Bun) は `sun_path` を超える path のままで connect できる (macOS の実測、DR-0035 §3、[findings 2026-10-18-unix-socket-long-path-bun](../findings/2026-10-18-unix-socket-long-path-bun.md))
-- harness の死は stdin の EOF で知る (実測)
-- サイドカーの次の役は無くなる:
-  - 自分で bind する socket (`<sid>.<run id>.sock`) と `sidecars/` の置き場
+- 中継プロセスは ccmsg CLI のサブコマンドとして実装する (名前は段 1 で決定)。module は `<plugin root>/bin/ccmsg` を argv で起動する
+- 中継プロセスの責務は以下の 5 点のみに限定する:
+  - daemon の socket へ接続する
+  - stdin に届いたデータをそのまま socket へ流す
+  - daemon から届いたデータをそのまま stdout へ流す
+  - stdin が閉じたら終了する
+  - socket 接続が切れたら終了する
+- 中継プロセスは名乗らず、通過データの内容を解釈せず、再接続せず、daemon も起動しない。依頼種別や名乗り項目が増えても中継プロセス自体は変更不要 (サイドカーを「行を写すだけ」に徹させた DR-0035 §3 と同じ設計思想)
+- `nc -U` は使わない。環境ごとの実装差があり長い socket パスを扱えないため (実測)。CLI (Bun) なら `sun_path` 上限を超えるパスでも connect 可能 (macOS 実測、DR-0035 §3、[findings 2026-10-18-unix-socket-long-path-bun](../findings/2026-10-18-unix-socket-long-path-bun.md))
+- harness の終了は stdin の EOF で検知する (実測)
+- これにより旧サイドカーの以下の仕組みが不要になる:
+  - 独自 socket (`<sid>.<run id>.sock`) の bind と `sidecars/` ディレクトリ
   - daemon からサイドカーへの connect
-  - stdout の socket の終わりで harness の死を知る工夫
-  - 子の中の繋ぎ直し
-- 中継プロセスの subcommand の help は「hooks module が起こす子」に留め、接続の上の行の形はエージェントが普段読む面 (skill、案内、CLI の help) に書かない (DR-0035 §4 と同じ扱い)
+  - stdout socket の切断で harness 終了を検知する工夫
+  - 子プロセス内部での再接続ループ
+- 中継プロセス用サブコマンドの help は「hooks module が起動する子プロセス」程度にとどめ、接続上のプロトコル行形式はエージェント向け文書 (skill、案内、CLI help) には記載しない (DR-0035 §4 と同方針)
 
-### 3. 名乗り・対応付け・起こし直しは module が持つ
+### 3. 名乗り・対応付け・再起動制御は module が担う
 
-- **名乗り**: module が名乗りの行を書く。運ぶのは、`POST /op` の hello が運ぶもの (session id、`ccmsg_version`、`protocol`) と、サイドカーの `sidecar_hello` が運ぶもの (run id、run の開始、`CLAUDE_CONFIG_DIR`、自分の端末と確かめた `HYOUI_SESSION_ID`)。所在 (cwd / repo root / branch) を誰が名乗るかは Q4
-- **依頼と返事の対応付け**: module が依頼ごとに id を振り、返事をその id で、待っている呼び出しに返す (request_id による多重化)。daemon の wire は同じ接続の要求を並行に処理し、返事に `request_id` を付けて返す (`server.ts` の `handleRequest`)
-- **起こし直し**: 中継プロセスが終わったら module が起こし直し、名乗り直す。連続して終わる間は間隔を空ける (サイドカーの起こし直しの backoff と同じ考え)。module の unload では起こし直さない
-- **daemon を起こさない**: 中継プロセスも module も daemon を起こさない。daemon が居なければ中継プロセスは繋げずに終わり、module は起こし直しを続けて、次に立った daemon に名乗る。人が止めた daemon を、セッションの寿命の中で動き続ける口が蘇らせないという [DR-0002](./DR-0002-daemon-supervision.md) §2 の約束は変えない。daemon が立つ契機は `ccmsg sidecar begin` (セッションの開始と `/clear`・`/resume`) と人の CLI。tool `permit` も中継プロセスの接続で頼み、daemon を起こさない (段 5)
+- **名乗り**: module 自身が接続へ名乗り行を書き込む。送信内容は従来の `POST /op` hello (`session_id`、`ccmsg_version`、`protocol`) と `sidecar_hello` (`run_id`、run 開始時刻、`CLAUDE_CONFIG_DIR`、自端末確認済み `HYOUI_SESSION_ID`) の統合。所在 (`cwd` / `repo_root` / `branch`) の扱いは Q4 を参照
+- **リクエスト/レスポンスの対応付け**: module がリクエストごとに一意な `request_id` を採番し、返ってきた応答を `request_id` で待機中の呼び出し元へ振り分ける (多重化)。daemon の wire 層は同一接続上のリクエストを並行処理し、応答に `request_id` を付けて返す (`server.ts` の `handleRequest`)
+- **再起動**: 中継プロセスが終了したら module が再起動して名乗り直す。連続終了時はバックオフで間隔を空ける (旧サイドカー再起動と同じ考え方)。module の unload 時は再起動しない
+- **daemon を起動しない**: 中継プロセスも module も daemon を自動起動しない。daemon 不在時は中継プロセスが接続失敗で終了し、module がバックオフ再起動を繰り返して次に立ち上がった daemon へ名乗る。ユーザが止めた daemon をセッション寿命中の常駐口が蘇らせないという [DR-0002](./DR-0002-daemon-supervision.md) §2 の原則を維持する。daemon 起動の契機は `ccmsg sidecar begin` (セッション開始・`/clear`・`/resume`) とユーザの CLI 操作のみとする。tool `permit` も中継接続経由で依頼し、daemon は起動しない (段 5)
 
-### 4. 頼み手: 中継プロセスの process の親
+### 4. 依頼元の検証: 中継プロセスの親 PID (PPID)
 
-- daemon は接続を受けた時に、相手の process (中継プロセス) の pid を kernel から読む (`peer-pid.ts`)。その親の pid を Claude Code の process とし、その pid の `<config dir>/sessions/<pid>.json` を daemon が届く config dir の中で探して、名乗りの session id と照らす
-- 確かめるのは接続の時に 1 回
-- 見つからない相手、名乗りと違う相手は `unknown_peer` で断る (DR-0046 §3)
-- pid の再利用で取り違える性質 (issue `2026-11-27-http-op-peer-pid-reuse`) は変わらない。その issue の裁定はこの DR では行わない
-- 守れる範囲と守れない範囲は DR-0046 §5 のまま (同じ uid の悪意あるプロセスを止める線ではない)
-- 親の pid の読み方と、中継プロセスの親が Claude Code の process であることの確認は Q7
+- daemon は接続受理時に相手プロセス (中継プロセス) の pid をカーネルから取得する (`peer-pid.ts`)。その親 pid (PPID) を Claude Code プロセスとみなし、daemon が到達できる config dir から `<config dir>/sessions/<pid>.json` を探して名乗りの `session_id` と照合する
+- PID 取得は接続時に 1 回行う
+- 該当ファイルが見つからない、または名乗りと `session_id` が一致しない場合は `unknown_peer` で拒否する (DR-0046 §3)
+- PID 再利用による取り違えの理論的性質 (issue `2026-11-27-http-op-peer-pid-reuse`) は従来と変わらない (当該 issue の裁定は本 DR の対象外)
+- 保護範囲と非保護範囲は DR-0046 §5 と同じ (同一 uid の悪意あるプロセスを遮断する境界ではない)
+- 親 pid の取得方法と中継プロセスの親が Claude Code プロセスであることの実証は Q7 を参照
 
-### 5. 今の経路に足す。古い口は基準を満たしてから消す
+### 5. 段階的追加導入と旧口の廃止基準
 
-- 新しい経路は今の経路を置き換えずに足す。この DR より前の版で起動したセッションの module は、`http.sock` とサイドカーの socket を使い続ける。daemon は古い口を開けたままにして、両方の版の module を同居させる
-- daemon は版ごとの分岐を持たない。扱いは、どの口にどの名乗りで来たかで決まり、module の版の値では決めない
-  - daemon からの依頼の届け先 (段 4): 中継プロセスの名乗り (`module_hello`) が `takes_requests` を持つ run には、その接続に書く。持たない名乗り (段 1〜3 の module。サイドカーでも名乗る) の run と、サイドカーだけが名乗る run には、サイドカーの socket に書く。段 1〜3 の module は中継プロセスを daemon の再起動の後にサイドカーより先に名乗り直すことがあり、名乗った口の数や順で分けると、その間の依頼が読まれない口に書かれるため、名乗りが言う
-- [DR-0002](./DR-0002-daemon-supervision.md) §4 は「後方互換は原則実装しない。必要に見えた時は kawaz に相談する」と定める。古い口を残すのは kawaz の裁定で、互換のための分岐を足すのではなく、既にある受け口を消す時期を次の基準まで遅らせる
-- 古い口は daemon が持つ 2 つ: `http.sock` の `POST /op` と、サイドカーの受け口 (`sidecar_hello` の名乗りと、`sidecars/` の socket への connect)
-- CLI の `ccmsg sidecar` と `ccmsg sidecar permit` は daemon の口ではない。古い版の module は自分の版の CLI を呼ぶ (DR-0046 §8) ので、新しい版の module が使わなくなった段 (4 と 5) で新しい版の CLI から削った (常駐の `ccmsg sidecar` は段 4、`ccmsg sidecar permit` は段 5)
-- 古い口を消す基準:
-  - 段 5 まで終わり、新しい版の module が古い口を使っていない
-  - 古い口を使う版の module のセッションが生きていないことを、daemon が確かめられる。daemon は hello で各セッションの `ccmsg_version` を知る。確かめ方と見せ方は Q10
-  - 消す版を決め、その版より前の module のセッションは起動し直しが要ることを、この DR と CHANGELOG に書く (DR-0002 §4「互換を切る場合は意図的な判断として DR に理由を書く」)
+- 新経路は旧経路を置き換えずに追加する。本 DR 以前のバージョンで起動済みのセッションの module は引き続き `http.sock` とサイドカー socket を使うため、daemon は旧口も開けたまま両バージョンを共存させる
+- daemon 側に module バージョン値による分岐は書かない。処理経路は「どの口にどの名乗りで接続したか」のみで判定する
+  - **daemon からの依頼の届け先 (段 4)**: 中継プロセスの名乗り (`module_hello`) に `takes_requests` がある run には中継接続へ書き込む。`takes_requests` が無い名乗り (段 1〜3 の module。サイドカーでも併用名乗りする) やサイドカーのみ名乗る run にはサイドカー socket へ書き込む。段 1〜3 の module は daemon 再起動後に中継プロセスがサイドカーより先に名乗り直すことがあり、接続数や順序で判定すると依頼が読まれない口へ書かれるため、名乗り自身の能力宣言で分ける
+- [DR-0002](./DR-0002-daemon-supervision.md) §4 は「後方互換は原則実装しない。必要に見えた時は kawaz に相談する」と定めている。旧口を残すのは kawaz 裁定であり、互換分岐を増やすのではなく既存受け口の削除時期を下記基準まで遅らせる形をとる
+- 廃止対象の daemon 旧口は 2 つ: `http.sock` の `POST /op` と、サイドカー受け口 (`sidecar_hello` および `sidecars/` socket への connect)
+- CLI の `ccmsg sidecar` と `ccmsg sidecar permit` は daemon の口ではない。旧版 module は自身の版の CLI を呼ぶ (DR-0046 §8) ため、新版 module が使わなくなった段 (常駐 `ccmsg sidecar` は段 4、`ccmsg sidecar permit` は段 5) で新版 CLI から削除済み
+- **旧口の廃止基準**:
+  - 段 5 まで完了し、新版 module が旧口を一切使っていないこと
+  - 旧口を使う旧版 module のセッションが生存していないことを daemon で確認できること (daemon は hello で各セッションの `ccmsg_version` を把握する。確認方法と表示は Q10)
+  - 廃止バージョンを決め、それ以前の module セッションは再起動が必要になる旨を本 DR と CHANGELOG に明記すること (DR-0002 §4「互換を切る場合は意図的な判断として DR に理由を書く」)
 
-### 6. 移す順
+### 6. 移行ステップ
 
-各段で、実機の対話セッションで確かめてから次へ進む。
+各段で実機の対話セッションにて動作確認してから次段へ進む。
 
-| 段 | 移すもの |
+| 段 | 移行対象 |
 |---|---|
-| 1 | 中継プロセス (CLI の subcommand)、module の中継プロセスの起こし方と起こし直し、新しい名乗り、daemon の受け口と頼み手の確かめ |
-| 2 | 回数の多い `transcript_push` と `sidecar_reply` |
-| 3 | セッションの事実 (`session_facts`)、tool `send` (`send_message`)、tool `peers` (`peer_list`)、agy (`agy_models` / `agy_run` / `agy_status` / `agy_abort`) |
-| 4 | daemon からの依頼 (サイドカーの socket を通っているもの: `prompt.send`、`describe`、`session.facts`、`agent.append`、`agent.send`、`agent.wake`、`notice.append`、`request.override`、`turn.abort`、`session.rename`、`fork.ask`、`fork.stop`) |
+| 1 | 中継プロセス (CLI サブコマンド)、module の中継プロセス起動・再起動制御、新名乗り、daemon の受け口と依頼元検証 |
+| 2 | 呼び出し頻度の高い `transcript_push` と `sidecar_reply` |
+| 3 | セッション事実 (`session_facts`)、tool `send` (`send_message`)、tool `peers` (`peer_list`)、agy (`agy_models` / `agy_run` / `agy_status` / `agy_abort`) |
+| 4 | daemon からの依頼 (旧サイドカー socket 経由のすべて: `prompt.send`、`describe`、`session.facts`、`agent.append`、`agent.send`、`agent.wake`、`notice.append`、`request.override`、`turn.abort`、`session.rename`、`fork.ask`、`fork.stop`) |
 | 5 | tool `permit` (`ccmsg sidecar permit` の `$.process.run`) |
-| 6 | daemon の古い口を消す (§5 の基準) |
+| 6 | daemon の旧口削除 (§5 の基準達成後) |
 
-- 段 1〜3 の間、新しい版の module は中継プロセスとサイドカーの両方を持つ。この間の run の数え方と、上の表に名前の無い依頼をどの段で移すかは Q9
-- 段 1 で確かめること: findings の未確認 (対話のセッションで hook が返った後も同じ token を使い続けること、数時間張った時の挙動、`send` の待ちの上限)、Q7
-- 段 3 の前に確かめること: hook の中で返事を待つ時の予算 (Q12)
+- 段 1〜3 の間、新版 module は中継プロセスとサイドカーを併用する。この期間の run カウント方法と表外 op の移行段は Q9 を参照
+- 段 1 の確認事項: findings の未確認点 (対話セッションで hook 終了後も同一 `token` を継続利用できるか、数時間維持した際の挙動、`send` 待ち上限)、Q7
+- 段 3 前の確認事項: hook 内で応答を待つ際の時間予算 (Q12)
 
 ### 7. `-p` で起動したセッションでは module は何もしない
 
-- `-p` (headless / SDK) のセッションは ccmsg で管理しない。module は中継プロセスを起こさず、`ccmsg sidecar begin`・セッションの事実の送信・`transcript_push`・event の見本 ([DR-0070](./DR-0070-mods-event-samples.md)) もしない
-- 判定は module が今持つもの (`hooks/session-lifecycle.ts`、`hooks/sidecar.ts`):
-  - `session.start` の入力が `isInteractive === false` か `surface === null` なら composer を持たない
-  - hot reload の後に `command.run` が先に来た時は、`$.session.surfaces()` が空なら composer を持たない
-- desktop アプリの Claude のセッションはこの判定に当たらない見込みで、確かめを待たずに進める (kawaz 2026-12-07、Q8)。当たると分かったら判定を直す
+- `-p` (headless / SDK) セッションは ccmsg の管理対象外とする。module は中継プロセスを起動せず、`ccmsg sidecar begin`・セッション事実送信・`transcript_push`・event 見本収集 ([DR-0070](./DR-0070-mods-event-samples.md)) も一切行わない
+- 判定条件は既存のものを流用 (`hooks/session-lifecycle.ts`、`hooks/sidecar.ts`):
+  - `session.start` の入力が `isInteractive === false` または `surface === null` なら composer 無し
+  - hot reload 後に `command.run` が先行した場合は `$.session.surfaces()` が空なら composer 無し
+- desktop アプリの Claude セッションはこの条件には該当しない見込みであり、検証待ちせず進める (kawaz 2026-12-07、Q8)。該当すると判明したら判定条件を修正する
 
-### 8. 要る Claude Code の版
+### 8. 必要な Claude Code バージョン
 
-- 中継プロセスは `$.process.open` を使うので、Claude Code 2.1.336 以降が要る。README の最低版を 2.1.336 に上げる
-- plugin の manifest に `engines` は書かない。DR-0039 Consequences と [DR-0060](./DR-0060-btw-mode.md) のとおり、`engines` は ccmsg の install の経路では効かない
-- 2.1.335 以前で `$.process.open` が無い時、module は中継プロセスを起こさず debug の log に 1 行残す。daemon との経路が無いので、module の無いセッションと同じに見える (別の経路へ落とさない)
+- 中継プロセスが `$.process.open` を使うため、Claude Code 2.1.336 以降が必須。README の最低バージョン要件を 2.1.336 へ引き上げる
+- plugin manifest に `engines` は記述しない (DR-0039 Consequences・[DR-0060](./DR-0060-btw-mode.md) のとおり ccmsg の install 経路では効かないため)
+- 2.1.335 以前で `$.process.open` が無い場合、module は中継プロセスを起動せず debug log に 1 行記録するのみ。daemon との経路が無いため、module 無しセッションと同じ扱いになる (旧経路へのフォールバックはしない)
 
 ## Open Questions
 
-Q1〜Q6・Q9 は推しのとおりに決めた (統括、2026-12-07。kawaz の方針の中の実装の判断)。Q7・Q11 は実測と §8 で決着した。Q8 は kawaz の判断で閉じた。Q12 は段 3 の実機の実測と統括の判断 (案 B) で決めた。残るのは Q10 (段 6 の前に決める)。
+Q1〜Q6・Q9 は推しのとおり決定 (統括、2026-12-07。kawaz 方針内の実装判断)。Q7・Q11 は実測と §8 で決着済み。Q8 は kawaz 判断でクローズ。Q12 は段 3 の実機測定と統括判断 (案 B) で決定。未決は Q10 (段 6 着手前に決定) のみ。
 
-### Q1. 中継プロセスが繋ぐ先
+### Q1. 中継プロセスの接続先 socket
 
 推し: A。
 
-| 軸 | A: `daemon.sock` に繋ぎ、wire に module の run の名乗りを足す | B: state dir に別の socket を足す |
+| 軸 | A: `daemon.sock` に接続し、wire に module run の名乗りを追加 | B: state dir に専用 socket を新設 |
 |---|---|---|
-| 行の形 | wire の 1 行 1 JSON のまま。DR-0046 §1 が `http.sock` を分けた理由は「同じ socket で HTTP も話すと先頭の数バイトで判別することになる」で、中継プロセスは wire の行を話すので当たらない | wire の行を話すなら、socket を分ける理由は行の形には無い |
-| 頼み手の決め方 | `daemon.sock` の hello は自己申告 (DR-0046 §8)。同じ口に、自己申告の接続 (人の CLI 等) と、pid で確かめる接続 (中継プロセス) が並ぶ。確かめるかどうかは名乗りの種類で決まる | その socket に来る接続は全部中継プロセスなので、「接続を受けたら pid を読む」を socket の決まりにできる (`http.sock` と同じ形) |
-| 新しい口を持たない古い daemon に当たった時 | 名乗りが知らない request として断られる。それを `outdated` と読む | socket の file が無い。DR-0046 §6 と同じ見分けになる |
-| 古い口を消した後に daemon が持つ socket | `daemon.sock` の 1 つ | `daemon.sock` と新しい socket の 2 つ |
-| daemon に足すもの | 名乗りの op 1 つと、名乗りの時の pid の読み (`daemon.sock` の listener は `Bun.listen` で、接続の `fd` に届く) | listener 1 つ (bind、0600、起動時の unlink、shutdown の順) と同じ名乗り |
+| 行形式 | wire の 1 行 1 JSON のまま。DR-0046 §1 が `http.sock` を分けた理由は「HTTP と wire を同一 socket で先頭バイト判別したくない」ためであり、wire 形式を話す中継プロセスには当てはまらない | wire 形式を話すなら行形式面で分ける理由は無い |
+| 依頼元の検証 | `daemon.sock` の既存 hello は自己申告 (DR-0046 §8)。同一 socket に自己申告接続 (CLI 等) と pid 検証接続 (中継プロセス) が同居し、検証要否は名乗り種別で分岐する | 該当 socket の接続がすべて中継プロセスのため、「接続受理時に pid 検証」を socket 単位の規則にできる (`http.sock` と同構成) |
+| 旧 daemon への接続時 | 新名乗りが未知リクエストとして拒否され、`outdated` と判定できる | socket ファイル不在となり DR-0046 §6 と同じ判定になる |
+| 旧口削除後の socket 数 | `daemon.sock` の 1 つ | `daemon.sock` + 新 socket の 2 つ |
+| daemon への追加量 | 名乗り op 1 つと名乗り時の pid 読み取り (`daemon.sock` の `Bun.listen` は接続 `fd` へ到達可能) | listener 1 つ (bind・0600・起動時 unlink・shutdown 順) + 同じ名乗り |
 
-A を推す理由: socket を分ける DR-0046 §1 の理由が当たらず、古い口を消した後に daemon の socket が 1 つになり、接続単位の仕掛け (要求の並行処理と `request_id`、接続が閉じた時の後始末 `removeConn`、接続への push) がそのまま使える。kawaz の判断が要る点: 自己申告の hello と pid で確かめる名乗りが同じ socket に並ぶことを良しとするか。
+A を推す理由: `http.sock` を分けた DR-0046 §1 の理由が当てはまらず、旧口削除後に daemon の socket を 1 本へ集約でき、既存の接続基盤 (並行リクエスト処理と `request_id`、切断時クリーンアップ `removeConn`、接続への push) をそのまま再利用できるため。kawaz 判断ポイント: 自己申告 hello と pid 検証名乗りの同居を許容するか。
 
-### Q2. 接続の上の行の形 (多重化)
+### Q2. 接続上の行形式 (多重化)
 
 推し:
 
-- module → daemon: wire の request (`{ op, ..., request_id }`)。`request_id` は module が接続の中で一意に振り、wire の返事を `request_id` で、待っている呼び出しに返す
-- daemon → module の依頼: サイドカーの依頼の行 (`{ v, op, id, args }`、DR-0035 §3) の中身を変えず、wire の event の行 (`ev` を持つ行) に包んで同じ接続に書く。返事は op `sidecar_reply` のまま。依頼の `id` は daemon が振り、`request_id` とは別の欄なので混ざらない
-- 段 4 で決めた形: daemon → module の依頼は `{ "ev": "module_request", "sid": <宛てのセッション>, "request": <依頼の行の中身> }`。`sid` は daemon が依頼を書いた時にその接続で run が名乗っていた id で、module はこれで前の id 宛ての依頼を見分ける (`/clear` の直後に届いた `prompt.send` は `session_changed`)。module は返事を依頼が来た接続に書き、daemon は接続に書いた依頼の返事をその接続からだけ受ける (Q3、Q6)
-- 行の push (`transcript_push`): 前の返事を待ってから次を送り、待つ間の行を 1 回にまとめる今の直列 ([DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §2) を保つ。daemon は同じ接続の要求を並行に処理するので、返事を待たずに続けて書くと行の順が保たれない
+- **module → daemon**: wire リクエスト (`{ op, ..., request_id }`)。`request_id` は module が接続内で一意に採番し、応答の `request_id` で待機中の呼び出しへ返す
+- **daemon → module 依頼**: 既存サイドカー依頼行 (`{ v, op, id, args }`、DR-0035 §3) の中身を変えず、wire イベント行 (`ev` 付き) に包んで同接続へ書く。返事は従来どおり op `sidecar_reply`。依頼の `id` は daemon 採番で `request_id` とは別 field のため衝突しない
+- **段 4 で確定した形式**: daemon → module 依頼は `{ "ev": "module_request", "sid": <宛先セッション>, "request": <依頼行の中身> }`。`sid` は依頼書き込み時にその接続で名乗っていた id であり、module はこれで旧 id 宛て依頼を判別する (`/clear` 直後に届いた `prompt.send` は `session_changed`)。module は返事を依頼元と同じ接続へ返し、daemon も依頼を書いた接続からの返事のみ受理する (Q3、Q6)
+- **transcript 行 push (`transcript_push`)**: 前回応答を待ってから次を送り、待ち中の行を 1 回にまとめる既存の直列化 ([DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §2) を維持する。daemon は同一接続のリクエストを並行処理するため、待たずに連送すると行順が逆転しうる
 
-決めること:
+決めるべき細部:
 
-- 行の境界と文字: `read` の piece は行に揃わないので module が行に組み立てる。多バイト文字の途中で piece が切れると、text の読みでは置換文字になる。中継プロセスが行の終わりごとに書く形と、module が `as: 'bytes'` で読んで自分で復号する形のどちらで防ぐかを、段 1 で実機で確かめて決める (hooks module の中で使える復号の手段も未確認)
-- 大きさ: `send` は 1 回 4 MiB まで。`http.sock` は 8 MiB の body まで受けている。4 MiB を超える行 (まとめた push、大きな tool の結果) を分けるか断るか
-- `send` が `process.spawn` の event として上がること: ccmsg 自身の `*` の hook (event の見本) と、`process.spawn` を hook する他の plugin を、行ごとに通る。往復の費用 (実測の 0.4〜0.5 ms は、隔離した config dir で probe の mod だけを読んだ時の値) と、見本が中継プロセスへの `send` を取らないようにする扱い
+- **行境界と文字コード**: `read` の piece は行境界と一致しないため module 側で行を組み立てる。マルチバイト文字の途中で piece が分断されると text 読みでは置換文字になる。中継プロセス側で行単位出力するか、module が `as: 'bytes'` で読んで自前デコードするかは段 1 の実機検証で決定する (hooks module 内で利用可能なデコード API も要確認)
+- **ペイロード上限**: `send` は 1 回 4 MiB までだが、旧 `http.sock` は 8 MiB body まで受けていた。4 MiB 超の行 (まとめた push、大きな tool 結果) を分割するか拒否するか
+- **`send` の `process.spawn` イベント発火**: ccmsg 自身の `*` hook (event 見本) や `process.spawn` を hook する他 plugin を行ごとに通過する。実環境での往復コスト (実測 0.4〜0.5 ms は隔離 config dir・probe mod 単体時の値) と、event 見本が中継プロセスへの `send` を除外する扱い
 
-### Q3. session id が変わった時 (`/clear`・`/resume`) の名乗り直し
+### Q3. session id 変化時 (`/clear`・`/resume`) の名乗り直し
 
-推し: 中継プロセスを起こし直さず、同じ接続に新しい id の名乗りを書く。
+推し: 中継プロセスは再起動せず、同一接続へ新しい id で名乗り直す。
 
-- サイドカーを id ごとに起こし直しているのは socket の名前が session id を含むからで、中継プロセスには当たらない
-- daemon は名乗りのたびに、接続の時に読んだ pid の `sessions/<pid>.json` を読み直して新しい id と照らす (`/clear` の後は同じ file の `sessionId` が変わる、DR-0046 の実測 1 回)。§4 の「接続の時に 1 回」は pid を読む回数とする
-- 古い id に届いた依頼への返事: daemon は依頼を書いた接続から返った返事を受ける。そうすれば、同じ process が以前に走らせた id の記憶 (`PeerSessions`、DR-0046 §3 の例外) は新しい口には要らない
-- 古い id に届いた `prompt.send` を新しいセッションに入れない世代の仕組み (`hooks/session-lifecycle.ts`) は変えない
-- 別の案: id が変わるたびに中継プロセスを起こし直す。接続と session id が 1 対 1 になるが、起こし直す間は daemon の依頼が届かず、古い id への返事が別の接続から来るので DR-0046 §3 の例外が残る
+- 旧サイドカーを id ごとに再起動していたのは socket 名に `sid` が含まれていたためであり、中継プロセスには当てはまらない
+- daemon は名乗り直しのたびに、接続時に取得した pid の `sessions/<pid>.json` を再読み込みして新 id と照合する (`/clear` 後は同一ファイルの `sessionId` が書き換わる、DR-0046 実測 1 回)。§4 の「接続時に 1 回」はカーネルからの pid 取得回数を指す
+- 旧 id 宛て依頼への返事: daemon が「依頼を書いた接続からの返事」を受理する設計にすれば、同一プロセスの過去 id 記憶 (`PeerSessions`、DR-0046 §3 の例外) は新口に不要になる
+- 旧 id 宛ての `prompt.send` を新セッションへ誤投入しない世代管理 (`hooks/session-lifecycle.ts`) はそのまま維持する
+- 代替案: id 変化ごとに中継プロセスを再起動する案。接続と `sid` は 1 対 1 になるが、再起動中は daemon 依頼が届かず、旧 id への返事が別接続から来るため DR-0046 §3 の例外が残る
 
-### Q4. 所在 (cwd / repo root / branch) を誰が名乗るか
+### Q4. 所在 (`cwd` / `repo_root` / `branch`) を誰が名乗るか
 
-- 所在は `ccmsg sidecar begin` が state file (`<state dir>/sessions/<sid>.json`) に書き、CLI が session として hello する時 (begin 自身、サイドカーの名乗りのたび) に読んで載せている (DR-0039 Consequences)。サイドカーは daemon が再起動した後の名乗り直しでも state file を読むので、所在が戻る
-- 中継プロセスは中身を読まず、module は `repo_root` と `branch` を持たない (DR-0046 Alternatives「module が所在を名乗る」)。サイドカーが無くなると、daemon の再起動の後に所在を名乗る hello が無くなり、登録簿 ([DR-0034](./DR-0034-peer-socket-injection.md) §5) から導ける cwd だけが残る
-- 推し: module が名乗りの前に state file を `$.fs.read` で読んで載せる
+- 所在は `ccmsg sidecar begin` が state file (`<state dir>/sessions/<sid>.json`) に書き、CLI が session role で hello する際 (`begin` 自身・サイドカーの名乗り直し) に読み込んで載せている (DR-0039 Consequences)。サイドカーは daemon 再起動後の再名乗りでも state file を読むため所在が復元される
+- 中継プロセスはペイロードを読まず、module 自身は `repo_root` と `branch` を持たない (DR-0046 Alternatives「module が所在を名乗る」)。サイドカー廃止後は daemon 再起動後に所在付き hello が無くなり、登録簿 ([DR-0034](./DR-0034-peer-socket-injection.md) §5) 由来の `cwd` しか残らなくなる
+- 推し: module が名乗り前に state file を `$.fs.read` で読んで名乗りに載せる
 
-| 軸 | module が state file を読んで名乗りに載せる | 名乗りが所在を持たない時、daemon が state file を読む |
+| 軸 | module が state file を読んで名乗りに載せる | 名乗りに所在が無い場合、daemon が state file を読む |
 |---|---|---|
-| 名乗りの持ち主 | 名乗りは module が持つ (§3) という裁定のまま。daemon の hello の読み方 (所在は 1 組で、名乗るか名乗らないか) は変わらない | 所在だけ daemon が補う。hello の処理に file の読みが足される |
-| state dir の引き方 | module は state dir を既に組み立てている (`stateDirOf`) | daemon は自分の state dir を読む |
-| begin が書き終わる前の名乗り | file がまだ無く、所在を載せられない。begin 自身の hello が所在を届ける今の順序に頼る | 同じ時点では file が無い。begin 自身の hello に頼るのは同じ |
+| 名乗りの責務 | 「名乗りは module が持つ」(§3) 裁定と一貫。daemon 側の hello 解釈 (所在は 1 組で有無のみ) も変わらない | 所在だけ daemon 側で補完する形になり、hello 処理にファイル読み込みが加わる |
+| state dir の参照 | module は既に `stateDirOf` を持っている | daemon は自身の state dir を読む |
+| `begin` 完了前の名乗り | ファイル未作成のため所在を載せられない (`begin` 自身の hello に依存する現行順と同じ) | 同じくファイル未作成で `begin` 自身の hello に依存 |
 
-どちらも「中継プロセスは中身を読まない」を保てる。
+いずれも「中継プロセスは中身を読まない」原則を満たせる。
 
-### Q5. daemon が居ない間と、再起動の時
+### Q5. daemon 不在時と再起動時の振る舞い
 
-決まっていること (§3): 中継プロセスも module も daemon を起こさない。
+確定事項 (§3): 中継プロセスも module も daemon を起動しない。
 
-決めること:
+詰める事項:
 
-- 起こし直しの間隔: サイドカーは 1 つの process の中で 250 ms から 5 秒の間隔で connect を繰り返す。中継プロセスは繋げなければ終わるので、daemon が居ない間は起こし直しのたびに CLI の process が 1 つ起きる (bun の起動を含めて 1 回 0.1〜0.3 秒、DR-0046 Context)。間隔の上限が、daemon が立ってからセッションが名乗るまでの最長の待ちになる (その間は no_module に見える)
-- 起こす前に、module が socket の file の有無を `$.fs.exists` で見て、無ければ中継プロセスを起こさない形にするか
-- 再起動した daemon への名乗り直しで、daemon が `session.facts` を問い、transcript の追いつき (DR-0045 §3) を始める起点を、サイドカーの `sidecar_hello` から中継プロセスの名乗りに置くこと
-- daemon が止まる時に接続へ送る `{ ev: "restarting" }` を module が読み捨てること
-- 新しい口を持たない古い daemon に当たった時: 移した依頼を古い口へ落とさず、`outdated` として返す (推し。DR-0046 §8 と同じで、セッションの開始の `sidecar begin` が古い daemon を置き換える。別の経路へ落とす形は DR-0039 §7・DR-0045 §5 が持たないと決めている)
+- **再起動間隔**: 旧サイドカーは 1 プロセス内で 250 ms〜5 秒間隔の connect を繰り返す。一方、中継プロセスは接続失敗で終了するため、daemon 不在時は再試行のたびに CLI プロセスが 1 つ起動する (Bun 起動含め 1 回 0.1〜0.3 秒、DR-0046 Context)。再試行間隔の上限が、daemon 起動後にセッションが名乗り直すまでの最大待ち時間 (その間は `no_module` 扱い) になる
+- 起動前に module が `$.fs.exists` で socket ファイルの存在を確認し、不在なら中継プロセスを起動しない最適化を入れるか
+- 再起動後の daemon への再名乗り時に、`session.facts` 問い合わせと transcript 追いつき読み込み (DR-0045 §3) を開始するトリガを、旧 `sidecar_hello` から中継プロセスの名乗りへ移すこと
+- daemon 停止時に接続へ送られる `{ ev: "restarting" }` を module が読み捨てること
+- 新口を持たない旧 daemon に接続した場合: 移行済み依頼を旧口へフォールバックせず `outdated` を返す (推し。DR-0046 §8 と同様、セッション開始の `sidecar begin` が旧 daemon を更新する前提。フォールバック経路を持たない方針は DR-0039 §7・DR-0045 §5 と一貫)
 
-### Q6. 中継プロセスが終わった時に、送りかけの要求をどう返すか
+### Q6. 中継プロセス終了時に送信中のリクエストをどう扱うか
 
 推し:
 
-- `send` が済んだ後、返事の前に中継プロセスが終わった要求は、届いたか分からないもの (`daemonOp` の `unanswered`) として、待っている呼び出しに返す
-- 中継プロセスが居ない間 (起こし直しの待ち) に来た依頼は、何も送っていないもの (`no_daemon`) として返す
-- module は送り直さない。行の push は捨て、次の名乗りの追いつきで daemon が jsonl から拾う (DR-0045 §2・§3)。事実は名乗りの時に daemon が問う。tool は「確かめられなかった」を model に返す (DR-0046 §6 の文)
-- daemon の依頼への返事を書く前に中継プロセスが終わった時は、返事を捨てる。daemon は接続が閉じた時点で、その接続に書いた依頼を未確認とする
+- `send` 完了後・応答受信前に中継プロセスが終了したリクエストは、到達不明 (`daemonOp` の `unanswered`) として待機中の呼び出し元へ返す
+- 中継プロセス不在時 (再起動バックオフ中) の依頼は、未送信 (`no_daemon`) として返す
+- module 側で自動再送はしない。行 push は破棄し、次の再名乗り時の追いつき読み込みで daemon が jsonl から回収する (DR-0045 §2・§3)。セッション事実は再名乗り時に daemon が問い合わせる。tool は「確かめられなかった」旨を model へ返す (DR-0046 §6)
+- daemon 依頼への返事を書く前に中継プロセスが終了した場合は返事を捨てる。daemon は接続切断時点で該当接続に送った依頼を未確認扱いとする
 
-### Q7. 親の pid の読み方と、中継プロセスの親が Claude Code の process であること
+### Q7. 親 PID の読み取り方法と中継プロセスの親が Claude Code であることの確認
 
-- 実測 (2.1.337、`-p`、2 回): `$.process.open` で起こした `sh` の `$PPID` は、`$.process.run` で起こした `sh` の `$PPID` (claude の pid) と同じで、`open` が返す `pid` は子自身の `$$` だった
-- launcher (`bin/ccmsg`) は `exec bun run` で bun に置き換わるので、socket に繋ぐ process は `open` が返す `pid` と同じになる見込み。段 1 で中継プロセスそのもので確かめる
-- daemon が別の process の親の pid を読む手段 (外部コマンドを起こさない読み方。macOS は `proc_pidinfo`、Linux は `/proc/<pid>/stat`) は段 1 で決める
+- 実測 (2.1.337、`-p`、2 回): `$.process.open` で起動した `sh` の `$PPID` は `$.process.run` で起動した `sh` の `$PPID` (claude の pid) と一致し、`open` の返り値 `pid` は子自身の `$$` だった
+- ラッパ (`bin/ccmsg`) は `exec bun run` で bun に置き換わるため、socket へ接続するプロセスの pid は `open` が返した `pid` と一致する見込み (段 1 で中継プロセス実物にて確認)
+- daemon が別プロセスの親 pid を外部コマンド起動無しで取得する方法 (macOS は `proc_pidinfo`、Linux は `/proc/<pid>/stat`) は段 1 で確定する
 
-### Q8. `-p` の判定と desktop アプリのセッション
+### Q8. `-p` 判定と desktop アプリセッション
 
-- §7 の判定で、desktop アプリの Claude のセッションが composer を持つ側に入るか未確認
-- ccmsg は desktop のセッションの終了と再起動を扱っている ([DR-0028](./DR-0028-session-kill.md))
-- reference `claude-mods/dollar-api` は `$.process` を「CLI の session のみ」と書く。desktop のセッションで `$.process.open` が使えるか、今のサイドカー (`$.process.spawn`) が動いているかも未確認
-- kawaz 2026-12-07: desktop のセッションが巻き込まれることは無いと見て、確かめを待たずに進める。食い違いが見えたら §7 の判定を直す
+- §7 の判定で desktop アプリの Claude セッションが composer あり側に入るかは未確認
+- ccmsg は desktop セッションの終了と再起動をサポートしている ([DR-0028](./DR-0028-session-kill.md))
+- reference `claude-mods/dollar-api` には `$.process` は「CLI の session のみ」とあり、desktop セッションで `$.process.open` や既存サイドカー (`$.process.spawn`) が動作しているかも未確認
+- kawaz 2026-12-07: desktop セッションが巻き込まれることは無いと見て、検証待ちせず進行する。齟齬が出た場合は §7 の判定を修正する
 
-### Q9. 移す順の細部
+### Q9. 移行順序の細部
 
-- §6 の表に名前の無い依頼: tool `launch` (`launch_tool`)、tool `comment_reply`、案内の URL (`ping`)、event の見本の知らせ (`event_samples`)、`describe` が版を読む `ccmsg version` の起動。推し: `launch_tool`・`comment_reply`・`ping`・`event_samples` は段 3、`describe` の版は段 4 (module は plugin の `package.json` から版を読めるので、CLI を起こさずに答えられる。`hooks/daemon-op.ts` の hello と同じ読み)
-- `ccmsg sidecar begin` は移さない (推し)。state file を書いて daemon を起こす役で、接続は daemon が居ないと張れない (DR-0046 §7 と同じ理由)
-- 段 1〜3 の間、新しい版の module は中継プロセスとサイドカーの両方で同じ run を名乗る。daemon が run を 1 つと数え、依頼の届け先を段 4 で中継プロセスに切り替える扱い。段 4 から新しい版の module はサイドカーを起こさない
+- §6 の表に明記が無い依頼: tool `launch` (`launch_tool`)、tool `comment_reply`、案内 URL (`ping`)、event 見本通知 (`event_samples`)、`describe` のバージョン取得用 `ccmsg version`。推し: `launch_tool`・`comment_reply`・`ping`・`event_samples` は段 3、`describe` のバージョン取得は段 4 (module が plugin の `package.json` から直接読めるため CLI 起動不要、`hooks/daemon-op.ts` の hello と同じ読み方)
+- `ccmsg sidecar begin` は移行しない (推し)。state file 作成と daemon 起動の役割であり、接続は daemon 不在では張れないため (DR-0046 §7 と同理由)
+- 段 1〜3 の間は新版 module が中継プロセスとサイドカーの両方で同じ run を名乗る。daemon 側で同一 run を 1 つとして扱い、依頼届け先を段 4 で中継プロセスへ切り替える。段 4 以降、新版 module はサイドカーを起動しない
 
-### Q10. 古い版の module のセッションが生きていないことの確かめ方
+### Q10. 旧版 module セッションが生存していないことの確認方法
 
-- 材料の注意: daemon がセッションごとに持つ `ccmsg_version` (`PeerInfo.ccmsg_version`) は最後に受けた hello の版で、そのセッションの id を名乗る CLI の hello でも変わる。module の版そのものではない
+- 注意点: daemon がセッション単位で保持する `ccmsg_version` (`PeerInfo.ccmsg_version`) は直近 hello のバージョンであり、同 `sid` を名乗る CLI の hello でも上書きされるため、module 自身のバージョンとは限らない
 - 案:
-  - 古い口で名乗っている run (サイドカーの `sidecar_hello`) が 1 つも生きていないことを見る
-  - 名乗りが運ぶ版を run ごとに持ち、消す版より前の版の run が居ないことを見る
-- 見せる場所 (`ccmsg status`、`ping` の返事、webui) も決めていない
+  - 旧口 (`sidecar_hello`) で名乗っている run が 0 件であることを確認する
+  - 名乗りが運ぶバージョンを run 単位で保持し、廃止対象より古いバージョンの run が 0 件であることを確認する
+- 確認結果の表示先 (`ccmsg status`、`ping` 応答、webui) も未決
 
 ### Q11. `engines`
 
-§8 で決着した。`engines` は書かず、DR-0039 Consequences と DR-0060 の記述のまま。reference `claude-mods/develop` の実測 (2.1.323) では、`engines` が効くのは cache に複製して install する経路だけで、local folder の marketplace と `--plugin-dir` は範囲外でも読む。
+§8 で決着済み。`engines` は書かず、DR-0039 Consequences・DR-0060 の方針を維持する。reference `claude-mods/develop` の実測 (2.1.323) では、`engines` が機能するのは cache 複製を伴う install 経路のみで、ローカルフォルダ marketplace や `--plugin-dir` では範囲外でも読み込まれる。
 
-### Q12. hook の中で返事を待つ時の予算と上限
+### Q12. hook 内で応答を待つ際の時間予算と上限
 
-決めたこと (統括、2026-12-07、案 B): tool の hook が返事を待つ op は、daemon が `TOOL_REPLY_WAIT_MS` (8 秒) までに答える。それまでに終わらない仕事は続け、`running` か `unconfirmed` で答える。module の待ちの上限は op ごとに、daemon の側の期限より長くする。
+決定事項 (統括、2026-12-07、案 B): tool hook が応答を待つ op では、daemon が `TOOL_REPLY_WAIT_MS` (8 秒) 以内に必ず応答を返す。8 秒以内に完了しない処理はバックグラウンドで続行しつつ、`running` または `unconfirmed` で一度返す。module 側の待ち上限は op ごとに daemon 側期限より長く設定する。
 
-#### 予算 (段 3 の実測)
+#### 時間予算の挙動 (段 3 の実測)
 
-- tool の handler (`tool.call`、agy の `tool.run`) と案内 (`prompt.submit` の前の `ping`) は、hook の中で daemon の返事を待つ。`POST /op` ではこの待ちは `$.http.fetch` の待ちで、hook の 10 秒の予算に数えられなかった。中継プロセスでは、返事を待つのは module の中の Promise で、中継プロセスの読みのループが返事の行を受けて解く
-- 段 3 の実機 (対話のセッション、2.1.337) では、`tool.call` の hook が中継プロセスの返事を 12 秒待つと、10 秒で `hook failed closed … (tool.call; its .catch answered)` になった (2 回)
-- 切り分け (同じ版、対話、`command.run` の hook で 12 秒待つ、各 1 回、[findings 2026-12-07-pipe-stage3](../findings/2026-12-07-pipe-stage3.md)):
-  - 別の hook (session.start) が始めた読みのループが解く Promise を待つ: 10 秒で `ran past its 10s budget`
-  - 同じ hook の中で始めた読みのループが解く Promise を待つ: 12 秒で最後まで走った
-  - 前者に加えて、同じ hook の中で `$.process.run` を未決にしておく (待つ・待たないのどちらも): 12 秒で最後まで走った
-- 読み: 予算は、その hook 自身の `$` の呼び出しが未決の間は数えない。中継プロセスの読みのループは session.start の hook の `$` で走るので、他の hook がその返事を待つ時間は数えられる。段 1 の後の実測 ([findings 2026-12-05-process-open-stdio](../findings/2026-12-05-process-open-stdio.md) の追加の実測) は読みのループを同じ hook の中で始めた形で、この条件には当たらない
-- 採らなかった案:
-  - A (返事を待つ間、その hook の `$` の呼び出しを 1 つ未決にしておく): host の予算の数え方という文書に無い挙動に頼る
-  - C (今のまま受け入れる): 10〜15 秒かかった launch の結果が model に届かなくなる (段 3 の前は 15 秒まで同期で返った)
+- tool handler (`tool.call`、agy の `tool.run`) や案内 (`prompt.submit` 前の `ping`) は、hook 内で daemon 応答を待つ。旧 `POST /op` ではこの待ちが `$.http.fetch` の待ちだったため、hook の 10 秒予算に計上されなかった。一方、中継プロセス方式では、中継プロセスの読み取りループが応答行を受けて解決する module 内の Promise を待つ形になる
+- 段 3 の実機 (対話セッション、2.1.337) で `tool.call` hook が中継応答を 12 秒待つと、10 秒時点で `hook failed closed … (tool.call; its .catch answered)` が発生した (2 回)
+- 切り分け検証 (同版・対話・`command.run` hook で 12 秒待ち、各 1 回、[findings 2026-12-07-pipe-stage3](../findings/2026-12-07-pipe-stage3.md)):
+  - 別 hook (`session.start`) で起動した読み取りループが解決する Promise を待つ: 10 秒で `ran past its 10s budget`
+  - 同一 hook 内で起動した読み取りループが解決する Promise を待つ: 12 秒完走
+  - 前者に同一 hook 内の未決 `$.process.run` を併置する (await 有無を問わず): 12 秒完走
+- 解釈: hook の 10 秒予算は、その hook 自身の `$` 呼び出しが未決の間だけカウント停止する。中継プロセスの読み取りループは `session.start` の `$` に属するため、別 hook が応答を待つ時間は予算を消費する。段 1 後の追加実測 ([findings 2026-12-05-process-open-stdio](../findings/2026-12-05-process-open-stdio.md)) は同一 hook 内で読み取りループを始めていたためこの条件に当たらなかった
+- 不採用案:
+  - 案 A (応答待ちの間、同一 hook 内でダミーの `$` 呼び出しを未決にしておく): host の予算計上という非公開仕様に依存する
+  - 案 C (10 秒打ち切りをそのまま許容する): 10〜15 秒かかる `launch` 結果が model に届かなくなる (段 3 以前は 15 秒まで同期返却していた)
 
-#### daemon の待ち (`TOOL_REPLY_WAIT_MS`、protocol の `module-op.ts`)
+#### daemon の応答期限 (`TOOL_REPLY_WAIT_MS`、protocol の `module-op.ts`)
 
-- 8 秒。hook の 10 秒から、hook が頼む前の自分の処理、中継プロセスの往復 (数 ms)、host の worker の行き来に 2 秒を残した
-- `launch_tool`: 起動コマンドの終わりを 8 秒まで待ち、超えたら `running` (DR-0018 §3.7。15 秒から下げた)
-- `agy_run`: 受け付けたか断ったかを 8 秒まで待ち、超えたら `running`。決まった時に、受け付けた結果か断りの文を `launch` と同じ経路で呼んだ会話に入れる (DR-0066 §6)。agy の `init` の待ち (15 秒) はそのまま
-- `send_message`: 配送の終わりを 8 秒まで待ち、超えたら宛先を `unconfirmed` で答える (tool は今の「届いたか確かめられなかった」の文を返す)。配送は続け、終わった結果は daemon.log に書く。会話には知らせない (送った側は「まず相手の返事を待つ」と言われていて、届いた知らせで起こすと turn が増えるだけ)
-- 他の tool の op (`peer_list`・`permit_request`・`comment_reply`・`agy_status`・`agy_abort`) は、daemon が自分の待ちを持たないか、8 秒より短い (`agy_abort` は 5 秒)
+- **8 秒**: hook の 10 秒予算から、依頼前の hook 内処理・中継往復 (数 ms)・host worker 間の行き来用に 2 秒の余白を確保
+- `launch_tool`: 起動コマンド完了を 8 秒まで待ち、超過時は `running` で返す (DR-0018 §3.7。15 秒から短縮)
+- `agy_run`: 受付/拒否の確定を 8 秒まで待ち、超過時は `running` で返す。確定時に受付結果または拒否文を `launch` と同じ経路で呼び出し元会話へ通知する (DR-0066 §6)。agy の `init` 待ち (15 秒) 自体は変更しない
+- `send_message`: 配送完了を 8 秒まで待ち、超過時は宛先を `unconfirmed` として返す (tool は既存の「届いたか確かめられなかった」文を返す)。配送処理自体は続行し、完了結果は daemon.log へ記録する (会話には通知しない: 送信側は「相手の返事を待つ」前提であり、到着通知で起こすと不要な turn が増えるため)
+- その他の tool op (`peer_list`・`permit_request`・`comment_reply`・`agy_status`・`agy_abort`) は daemon 側待ちを持たないか 8 秒未満 (`agy_abort` は 5 秒)
 
-#### module の待ちの上限 (`hooks/module-pipe.ts` の `PIPE_REPLY_WAIT_MS`)
+#### module の応答待ち上限 (`hooks/module-pipe.ts` の `PIPE_REPLY_WAIT_MS`)
 
 | op | 上限 | 理由 |
 |---|---|---|
-| `send_message`・`peer_list`・`launch_tool`・`permit_request`・`comment_reply`・`agy_run`・`agy_status`・`agy_abort` | 9 秒 | daemon が 8 秒までに答える。その 1 秒上で、hook の 10 秒の内に module の「返事が無い」の文を返せる |
-| `agy_models` | 20 秒 | 一覧が `agy models` の読み (15 秒) を待つことがある。その 5 秒上。hook は待たない (名乗りの後に登録し、turn の始まりでは待たずに登録し直す) |
-| `ping` | 3 秒 | prompt を止めて待つので、daemon の都合によらず 3 秒 (DR-0046 §6) |
-| `transcript_push`・`sidecar_reply`・`session_facts`・`event_samples` | 10 秒 | hook は待たない。daemon は読んだその場で答え、自分の待ちを持たない |
+| `send_message`・`peer_list`・`launch_tool`・`permit_request`・`comment_reply`・`agy_run`・`agy_status`・`agy_abort` | 9 秒 | daemon の 8 秒期限 + 1 秒。hook の 10 秒予算内に module 側の「返事が無い」文を返せる |
+| `agy_models` | 20 秒 | 一覧取得が `agy models` (15 秒) を待つ場合があり、+5 秒を確保。hook は待たない (名乗り後に登録し、turn 開始時は非同期で再登録) |
+| `ping` | 3 秒 | prompt をブロックして待つため daemon 都合によらず 3 秒 (DR-0046 §6) |
+| `transcript_push`・`sidecar_reply`・`session_facts`・`event_samples` | 10 秒 | hook は待たず、daemon も即時応答する |
 
-- 上限を超えた依頼は `unanswered` で、遅れて来た返事は捨てる。事実と行の push は前の送りの返事を待ってから次を送るので、上限が無いと返事の無い 1 つが後ろを止め続ける
-- 案内の `ping` は、run の名乗りが通るのを先に待つ (`namedWithin`、最長 3 秒。daemon の socket が無ければ待たない)。prompt を付けて起動したセッション (`launch` の `prompt` 等) は名乗りより先に最初の prompt を出し、待たないと `ccmsg_url` の行が落ちる。この待ちは `prompt.submit` の hook の中で最長 6 秒になり、予算の内
-- agy の tool の登録は、session.start で待たず、名乗りが通った時に一覧を問う (`whenNamed`)。名乗りの前は daemon に問えないため
+- 上限超過リクエストは `unanswered` とし、遅延到着した応答は破棄する。事実送信や行 push は直列実行のため、上限が無いと応答の無い 1 件が後続を永久に詰まらせる
+- 案内用 `ping` は先に run の名乗り完了を待つ (`namedWithin`、最長 3 秒。daemon socket 不在時は待たない)。初回 prompt 付き起動 (`launch` の `prompt` 等) では名乗り完了前に最初の prompt が走るため、待たないと `ccmsg_url` 行が欠落する。合計待ちは `prompt.submit` hook 内で最長 6 秒となり予算内に収まる
+- `agy` tool の登録は `session.start` で待たず、名乗り完了時 (`whenNamed`) に一覧を問い合わせて登録する (名乗り前は daemon へ問い合わせられないため)
 
 ## Alternatives Considered
 
 | 案 | 不採用理由 |
 |---|---|
-| 今の経路のまま (`POST /op` とサイドカー) | 1 つのやりとりのための仕掛け (名乗り、頼み手の照合、繋ぎ直し、harness の死の検知) を、それぞれの口が別々に持ち続ける |
-| `POST /op` に keep-alive を足す (DR-0046 Alternatives の案) | daemon → module の向きを運べない。サイドカーと run の名乗りの接続が残る |
-| 中継プロセスを `nc -U` にする | 実装が環境ごとに違い、長い path を渡せない (実測) |
-| `$.http.stream` で長い接続を持つ | `$.http` は 4 MiB と timeout の枠の下にあり、長く張る接続を置けない (reference `claude-mods/dollar-api`) |
-| 子に名乗りと繋ぎ直しを持たせる (サイドカーの形のまま stdin を足す) | 接続が切れたことが module に見えず、名乗り直しと送りかけの要求の扱いを子と module の両方が持つ。名乗りの中身が変わるたびに子も変わる |
-| 新しい経路で今の経路を一度に置き換える | 動いているセッションには起動した時の版の module が残り (DR-0002 §4)、そのセッションの口が一斉に通らなくなる |
-| daemon が module の版を見て扱いを分ける | 版ごとの分岐が daemon に残り、消す時に分岐の数だけ確かめることになる。口ごとに受け口を分ければ、消すのは口 1 つ |
-| `-p` のセッションでも中継プロセスを起こす | `-p` で起動したセッションは ccmsg で管理しない (kawaz 2026-12-07) |
+| 既存経路のまま (`POST /op` + サイドカー) | 同一通信のための基盤 (名乗り・依頼元照合・再接続・harness 終了検知) が各口へ重複し続ける |
+| `POST /op` に HTTP keep-alive を追加する (DR-0046 Alternatives) | daemon → module 方向を運べず、サイドカーと run 生存接続が残る |
+| 中継プロセスに `nc -U` を使う | 環境ごとの実装差があり、長い socket パスを渡せない (実測) |
+| `$.http.stream` で長寿命接続を維持する | `$.http` は 4 MiB と timeout 制約の下にあり、常時接続を置けない (reference `claude-mods/dollar-api`) |
+| 子プロセスに名乗り・再接続を持たせる (サイドカー拡張) | 切断が module から見えず、再名乗りや送信中リクエストの責務が子と module に分散する。名乗り仕様変更のたびに子プロセスも改修が必要になる |
+| 新経路で旧経路を一斉に置き換える | 稼働中セッションには起動時点の module が残る (DR-0002 §4) ため、既存セッションの通信が一斉に断たれる |
+| daemon 側で module バージョンを見て分岐する | バージョン分岐が daemon に残り廃止時の検証コストが増える。受け口単位で分ければ削除対象が口 1 つで済む |
+| `-p` セッションでも中継プロセスを起動する | `-p` 起動セッションは ccmsg で管理しない (kawaz 2026-12-07) |
 
 ## Consequences
 
-- 古い口を消した後に無くなるもの: `http.sock` と HTTP の自前の読み、要求ごとの hello と pid の照合、`sidecars/` の置き場とサイドカーの socket、daemon からサイドカーへの connect、run と process の対応付けの推定 (run の process は §4 で確かめた pid になる)。CLI の `ccmsg sidecar` (常駐) は段 4 で、`ccmsg sidecar permit` は段 5 で削った。`PeerSessions` が無くなるかは Q3 による
-- セッションごとの子の process は 1 つのまま (サイドカーが中継プロセスに替わる)。tool `permit` の呼び出しごとの CLI の process は段 5 で無くなった
-- 段 5 の後、tool `permit` は daemon を起こさない。daemon が居なければ、許可依頼を出していないと返す (`send` / `peers` と同じ、DR-0046 §6)。daemon が立つ契機は `ccmsg sidecar begin` と人の CLI になる
-- hello と頼み手の照合は、要求ごとから接続ごとになる (名乗り直しの時に照らし直すかは Q3)
-- process の終わり際の `POST /op` は、照合が通らずに断られる (issue `2026-12-01-event-samples-exit-not-taken`。`sessions/<pid>.json` が先に消えていると読める)。接続の時に確かめる形では要求ごとに照合し直さないが、終わり際の知らせが届くようになるかは、中継プロセスが先に閉じられないかを含めて未確認
-- daemon が居ない間、module は起こし直しのたびに CLI の process を 1 つ起こす (Q5)
-- daemon の再起動の後、セッションが名乗り直すまでの待ちは module の起こし直しの間隔で決まる (Q5)
-- `-p` のセッションは、daemon に事実も会話の行も送らなくなる。daemon と webui には登録簿 (DR-0034 §5) の行として出るが、module の事実 (名乗る model、context window、応答中か)、Timeline の live の更新、event の見本を持たない。transcript の全体の読みから出る値 ([DR-0053](./DR-0053-session-row-values-from-transcript.md)) と履歴の読みは残る
-- 中継プロセスへの `send` は行ごとに `process.spawn` の event として他の plugin の hook を通る (Q2)
-- 会話の行の push の中身と、daemon が行から起こす副作用 (DR-0045 §6) は変わらない。変わるのは行を運ぶ経路だけ
-- hook の中で返事を待つ依頼は、待ちが `$.http.fetch` の待ちでなくなり、hook の 10 秒の予算に数えられる。daemon は tool の hook が待つ op に `TOOL_REPLY_WAIT_MS` (8 秒) までに答え、それを超える仕事は後で会話に知らせるか unconfirmed で答える (Q12。DR-0018 §3.7・DR-0066 §6 の本文は直した)
-- 2.1.335 以前の Claude Code では中継プロセスを起こせない (§8、Q11)
-- 置き換わる判断 (本文は実装が進んだ段で直す):
-  - DR-0035 §3: サイドカーの全体 (socket の bind、名乗りの接続と繋ぎ直し、harness の死の検知、module の起こし直し、run と process の対応付け)、返事と事実の送り方、「composer を持たないセッション (`-p` / SDK) も送る」
-  - DR-0046: 口 (§1・§2)、頼み手を要求ごとに決めること (§3)、module 側の client (§6)、移さないとしたもの (§7 の `sidecar permit` と daemon → module の向き)
-  - DR-0039: §3 の「待ち方」(`POST /op` の返事の待ちと host の 30 秒)、§4 の module の transport、§7 の no_module の判定の材料 (「サイドカーが生きている run」)
-  - DR-0045: §2 の push の経路、§3 の live の起点 (`sidecar_hello`)
-  - DR-0002: §2 の「module が CLI を起こすのは 2 つ」とサイドカーの繋ぎ直し、§4・§5 のサイドカーの名乗り直しと daemon が立つ契機の記述
-  - DR-0040: `permit` の CLI の経路
-  - DR-0070: `-p` のセッションでも見本を集めること
-- 触る範囲: hooks (中継プロセスの持ち方、名乗り、対応付け、各依頼の送り先、`-p` の判定)、CLI (中継プロセスの subcommand、段 4 と 5 でサイドカーと `sidecar permit` の削除)、protocol (名乗り、daemon の依頼を運ぶ行)、daemon (受け口、頼み手の確かめ、run の帳簿、依頼の届け先、段 6 で `http.sock` とサイドカーへの connect の削除)、README の最低版 (§8)
+- **旧口廃止後に削除できるもの**: `http.sock` と自前 HTTP パーサ、リクエストごとの hello / pid 照合、`sidecars/` とサイドカー socket、daemon → サイドカーの connect、run とプロセスの推定対応付け (run のプロセスは §4 の検証済み pid で確定)。CLI の常駐 `ccmsg sidecar` は段 4、`ccmsg sidecar permit` は段 5 で削除済み。`PeerSessions` が不要になるかは Q3 に従う
+- セッションあたりの常駐子プロセス数は 1 つのまま (サイドカーが中継プロセスへ置換)。`permit` 呼び出しごとの CLI プロセス起動は段 5 で消滅した
+- 段 5 以降、tool `permit` は daemon を起動しない。daemon 不在時は許可依頼を出していない旨を返す (`send` / `peers` と同じ、DR-0046 §6)。daemon の起動契機は `ccmsg sidecar begin` とユーザの CLI に統一される
+- hello と依頼元照合の頻度がリクエストごとから接続ごと (および Q3 の名乗り直し時) に減る
+- プロセス終了際の `POST /op` は `sessions/<pid>.json` が先に消えているため照合失敗していた (issue `2026-12-01-event-samples-exit-not-taken`)。接続時照合ならリクエストごとの再照合は不要になるが、終了際に中継プロセス自体が先に閉じられないかを含め到達可否は未確認
+- daemon 不在時、module は再起動バックオフのたびに CLI プロセスを 1 つ起動する (Q5)
+- daemon 再起動後、セッションが再名乗りするまでの待ち時間は module の再起動間隔に依存する (Q5)
+- `-p` セッションは daemon へ事実も transcript 行も送らなくなる。daemon / webui には登録簿 (DR-0034 §5) 由来の行として残るが、module 事実 (model・context window・応答中状態)・Timeline の live 更新・event 見本は持たない (transcript 全体読み込み由来の値 ([DR-0053](./DR-0053-session-row-values-from-transcript.md)) と履歴閲覧は維持)
+- 中継プロセスへの `send` は行ごとに `process.spawn` イベントとして他 plugin の hook を通る (Q2)
+- transcript 行 push の内容と daemon 側の副作用 (DR-0045 §6) は変わらず、輸送経路のみが変わる
+- hook 内で応答を待つ依頼は hook の 10 秒予算に計上されるようになるため、daemon は tool hook が待つ op へ `TOOL_REPLY_WAIT_MS` (8 秒) 以内に応答し、超過処理は非同期通知または `unconfirmed` で返す (Q12。DR-0018 §3.7・DR-0066 §6 の本文を更新済み)
+- Claude Code 2.1.335 以前では中継プロセスを起動できない (§8、Q11)
+- **置き換わる既存 DR の記述** (実装進捗に合わせて順次更新):
+  - DR-0035 §3: サイドカー全体 (socket bind・名乗り接続と再接続・harness 終了検知・module 再起動・run/プロセス対応付け)、返事と事実の送信経路、「composer 無しセッション (`-p` / SDK) も送る」
+  - DR-0046: 受け口 (§1・§2)、リクエストごとの依頼元決定 (§3)、module 側クライアント (§6)、移行対象外としていたもの (§7 の `sidecar permit` と daemon → module 方向)
+  - DR-0039: §3 の待ち方 (`POST /op` の応答待ちと host の 30 秒)、§4 の module transport、§7 の `no_module` 判定材料 (「サイドカーが生存している run」)
+  - DR-0045: §2 の push 経路、§3 の live 起点 (`sidecar_hello`)
+  - DR-0002: §2 の「module が CLI を起こすのは 2 つ」とサイドカー再接続、§4・§5 のサイドカー再名乗りと daemon 起動契機
+  - DR-0040: `permit` の CLI 経路
+  - DR-0070: `-p` セッションでの見本収集
+- **変更対象範囲**: hooks (中継プロセス管理・名乗り・対応付け・各依頼送信先・`-p` 判定)、CLI (中継サブコマンド、段 4・5 でサイドカーと `sidecar permit` 削除)、protocol (名乗り・daemon 依頼の行形式)、daemon (受け口・依頼元検証・run 帳簿・依頼届け先、段 6 で `http.sock` とサイドカー connect 削除)、README の最低バージョン (§8)
 
 ## 関連
 
 - [findings 2026-12-05-process-open-stdio](../findings/2026-12-05-process-open-stdio.md) — `$.process.open` の実測
-- [DR-0035](./DR-0035-user-input-via-composer-fill.md) §3 — サイドカー、依頼の行、セッションの事実
-- [DR-0046](./DR-0046-module-op-over-http.md) — `http.sock` の `POST /op`、頼み手の決め方
-- [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §2〜§4・§7 — module の event、tool、transport、no_module
-- [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §2・§3・§6 — 行の push、live の起点、副作用
-- [DR-0002](./DR-0002-daemon-supervision.md) §2・§4 — daemon を起こす契機、版と互換の方針
-- [DR-0034](./DR-0034-peer-socket-injection.md) §5 — `sessions/<pid>.json` の登録簿
-- [DR-0028](./DR-0028-session-kill.md) — desktop アプリのセッションの終了と再起動
-- [DR-0070](./DR-0070-mods-event-samples.md) — event の見本
-- issue `2026-11-27-http-op-peer-pid-reuse` — pid の再利用で頼み手を取り違える性質
-- issue `2026-12-01-event-samples-exit-not-taken` — process の終わり際の照合
+- [DR-0035](./DR-0035-user-input-via-composer-fill.md) §3 — サイドカー、依頼行、セッション事実
+- [DR-0046](./DR-0046-module-op-over-http.md) — `http.sock` の `POST /op`、依頼元の検証
+- [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §2〜§4・§7 — module event・tool・transport・`no_module`
+- [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §2・§3・§6 — 行 push・live 起点・副作用
+- [DR-0002](./DR-0002-daemon-supervision.md) §2・§4 — daemon 起動契機、バージョン・互換方針
+- [DR-0034](./DR-0034-peer-socket-injection.md) §5 — `sessions/<pid>.json` 登録簿
+- [DR-0028](./DR-0028-session-kill.md) — desktop アプリセッションの終了・再起動
+- [DR-0070](./DR-0070-mods-event-samples.md) — event 見本
+- issue `2026-11-27-http-op-peer-pid-reuse` — PID 再利用による依頼元取り違え
+- issue `2026-12-01-event-samples-exit-not-taken` — プロセス終了際の照合失敗
