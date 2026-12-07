@@ -335,6 +335,29 @@ describe("requests on a pipe", () => {
     }
   });
 
+  // DR-0071 §6 stage 5: the module's permit tool asks permit_request on its
+  // pipe, as the session the run is named as (the op takes a session alone,
+  // DR-0040 §2); before the name it is refused, and nothing is asked.
+  test("permit_request is the named session's; before the name it is refused", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    const permit = { blocked: "x", commands: [{ command: "git push" }], voice: "push の許可を" };
+    try {
+      const early = await pipe.ask({ op: "permit_request", permit });
+      expect(refusedReply("permit_request", JSON.stringify(early)).error.code).toBe(
+        "hello_required",
+      );
+      expect((await pipe.ask(nameOf(SID, configDir))).ok).toBe(true);
+      expect(await pipe.ask({ op: "permit_request", permit })).toEqual({
+        ok: true,
+        request_id: "m3",
+      });
+    } finally {
+      await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
   test("a reply to a request written to the run is taken on its pipe", async () => {
     const { ctx, configDir } = await started();
     const pipe = openPipe(ctx);

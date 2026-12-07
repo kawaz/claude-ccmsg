@@ -1,11 +1,11 @@
 // A request for the person's permission (DR-0040): an agent whose action the
 // auto mode classifier stopped asks, through the `permit` tool, for the words
 // that let it run the action again. As schemas (DR-0038): what the model
-// writes into the tool, what the hooks module hands `ccmsg sidecar permit` on
-// standard input, the daemon's reply, the call as a reader of the transcript
-// shows it (the transcript is where a request is kept, DR-0040 §4), the
-// person's state of it the daemon keeps, and an attachment as the daemon reads
-// it when the person opens it.
+// writes into the tool, what the hooks module asks the daemon's
+// `permit_request` with, the daemon's reply, the call as a reader of the
+// transcript shows it (the transcript is where a request is kept, DR-0040
+// §4), the person's state of it the daemon keeps, and an attachment as the
+// daemon reads it when the person opens it.
 //
 // The hooks module bundles this file, so it imports nothing but valibot and
 // parse.ts.
@@ -213,8 +213,8 @@ export const PermitToolInputSchema = v.pipe(
 );
 export type PermitToolInput = Output<typeof PermitToolInputSchema>;
 
-/** What `ccmsg sidecar permit` takes on standard input, and the `permit`
- * field of the `permit_request` op. Strict: the module writes exactly these
+/** The `permit` field of the `permit_request` op: the tool's input as the
+ * module read it. Strict: the module writes exactly these
  * fields, so another is a mistake of the writer. */
 export const PermitInputSchema = v.pipe(
   v.strictObject({
@@ -295,8 +295,7 @@ export const PermitCallInputSchema = v.looseObject({
   project_permissions: v.optional(v.array(PermitProjectPermissionCallSchema)),
 });
 
-/** permit_request's reply, and what `ccmsg sidecar permit` prints: the
- * daemon has the request, and spoke it. */
+/** permit_request's reply: the daemon has the request. */
 export const PermitRequestResponseSchema = v.object({ ok: v.literal(true) });
 export type PermitRequestResponse = Output<typeof PermitRequestResponseSchema>;
 export const PermitRequestResponseTextSchema = jsonText(PermitRequestResponseSchema);

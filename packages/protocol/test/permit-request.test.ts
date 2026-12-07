@@ -1,4 +1,4 @@
-// The `permit` tool's input and what `ccmsg sidecar permit` takes (DR-0040
+// The `permit` tool's input and the `permit` of `permit_request` (DR-0040
 // §2, §6): `voice`, the call the speakers say, goes from the tool to the
 // daemon. And a `permit` call as a reader of the transcript shows it (§4):
 // the call read for what the person is shown, and its result telling whether
@@ -57,9 +57,9 @@ describe("permit voice", () => {
     });
   });
 
-  // 何を保証するか: voice は sidecar permit の入力 (module が tool の入力を
+  // 何を保証するか: voice は permit_request の permit (module が tool の入力を
   // そのまま渡すもの) に通り、tool の入力と同じ規則で断られる。
-  test("ccmsg sidecar permit's input takes a voice, under the same rules", () => {
+  test("permit_request's permit takes a voice, under the same rules", () => {
     expect(parseWith(PermitInputSchema, { ...REQUEST, voice: "プッシュしてもいいですか" }).ok).toBe(
       true,
     );

@@ -6,9 +6,9 @@
 // `permit` (ask the person for permission after the auto mode classifier
 // stopped an action, DR-0040) and `comment_reply` (answer a comment of the
 // person's, DR-0062 §5). Each is answered here without `next`: `send`,
-// `peers`, `launch` and `comment_reply` by asking the daemon on the module's
-// pipe as the session (module-pipe.ts, DR-0071 §6 stage 3), `permit` through
-// `ccmsg sidecar permit`, the result always a text the model reads. `say`
+// `peers`, `launch`, `permit` and `comment_reply` by asking the daemon on the
+// module's pipe as the session (module-pipe.ts, DR-0071 §6 stages 3 and 5),
+// the result always a text the model reads. `say`
 // is the daemon's to speak: it finds the call in the rows the module pushes
 // (DR-0045 §6), so the tool only reads the input. SendMessage is left to the
 // harness.
@@ -61,10 +61,6 @@ import {
   SEND_DESCRIPTION,
 } from "./tool-descriptions.ts";
 import { toolInputSchemas } from "./tool-input-schemas.ts" with { type: "macro" };
-
-/** `permit` budget: the process, a daemon it may have to start (its connect
- * retries, about 10 s), and the daemon reading the attachments. */
-export const PERMIT_TIMEOUT_MS = 30_000;
 
 /** The tools' input schemas for the model, derived from the schemas their
  * handlers read the inputs with when the module is bundled (a macro). */
@@ -123,13 +119,6 @@ async function registerTools($: Engine, state: AgyToolState & PipeState): Promis
   // are the daemon's list of agy's models, asked once the run is named on
   // the module's pipe, which comes after the session's start (DR-0071).
   void whenNamed(state).then(() => registerAgyTool($, state, TOOL_INPUT_SCHEMAS.agy));
-}
-
-/** `ccmsg sidecar permit` for session `sid`. The input goes on standard
- * input: a request's commands may be long, and an argument is bounded in size
- * and shown to every user by `ps`. */
-export function toolArgv(root: string, sid: string): string[] {
-  return [`${root}/bin/ccmsg`, "sidecar", "permit", "--sid", sid];
 }
 
 /** What a tool says when its input is not the tool's. */
@@ -198,19 +187,6 @@ async function sendTool<E>($: Engine, state: PipeState, e: E): Promise<string> {
   $.ui.log(`ccmsg: send answered what is not its reply: ${asked.text}`, { to: "debug" });
   const why = refusal.ok ? `: ${refusal.value.error.msg}` : "";
   return `ccmsg が送信の結果を返さず、届いたか確かめられなかった${why}。${UNCONFIRMED_ADVICE}`;
-}
-
-/** The first line a ccmsg command wrote to standard error. */
-function firstStderrLine(stderr: string): string {
-  return stderr.trim().split("\n")[0] ?? "";
-}
-
-/** A ccmsg command's reason for failing, in words: the daemon's `msg` when
- * the command printed its refusal, the command's own first line otherwise. */
-function failureText(stderr: string): string {
-  const said = firstStderrLine(stderr);
-  const refusal = parseWith(RefusalTextSchema, said);
-  return refusal.ok ? refusal.value.error.msg : said;
 }
 
 /** The `say` tool: the daemon speaks the text and shows it in the webui (🔔)
@@ -311,18 +287,20 @@ async function launchTool<E>($: Engine, state: PipeState, e: E): Promise<string>
   return `ccmsg が起動の結果を返さなかった。${LAUNCH_UNCONFIRMED}`;
 }
 
-/** The `permit` tool: ask the person for permission through `ccmsg sidecar
- * permit`, which hands the request to the daemon. The request is the call's
- * row, which the daemon speaks of as it is pushed (DR-0040 §6) and the
- * session's Timeline draws once this answers that the request went out
- * (§4). Never rejects.
+/** The `permit` tool: ask the person for permission by asking the daemon's
+ * `permit_request` on the module's pipe as the session (DR-0071 §6 stage 5).
+ * The request is the call's row, which the daemon speaks of as it is pushed
+ * (DR-0040 §6) and the session's Timeline draws once this answers that the
+ * request went out (§4). The daemon answers on reading, so the tool's hook
+ * waits within its budget (DR-0071 Q12). No daemon is started: with none,
+ * nothing was asked (DR-0046 §6). Never rejects.
  *
  * Design rationale: a subagent's call is refused rather than shown. The
  * person's permission reaches the main thread (the person writes to the
  * session), and the classifier lets only the conversation the permission is
  * written into run the action again, so a subagent hands what was stopped to
  * whoever delegated to it, which runs it, and asks when stopped itself. */
-async function permitTool<E>($: Engine, e: E): Promise<string> {
+async function permitTool<E>($: Engine, state: PipeState, e: E): Promise<string> {
   const caller = parseWith(CallerSchema, e);
   if (caller.ok && caller.value.agentId !== undefined) {
     return "permit は subagent からは使えない。止められた操作は委譲元に報告して止まる (委譲元が自分で実行し、止められたら委譲元が permit で許可を求める)";
@@ -340,25 +318,26 @@ async function permitTool<E>($: Engine, e: E): Promise<string> {
     );
     return notTheInput("permit", reasons.join("; "));
   }
-  let run: { exitCode: number; stdout: string; stderr: string };
-  try {
-    run = await $.process.run(toolArgv($.plugin.root, await $.session.id()), {
-      stdin: JSON.stringify(read.value),
-      timeoutMs: PERMIT_TIMEOUT_MS,
-    });
-  } catch (error) {
-    $.ui.log(`ccmsg: permit failed: ${errorText(error)}`, { to: "debug" });
-    return `ccmsg sidecar permit が ${String(PERMIT_TIMEOUT_MS / 1000)} 秒以内に終わらなかったか起動できず、許可依頼が出たか確かめられなかった: ${errorText(error)}`;
+  const asked = await askAsSession($, state, { op: "permit_request", permit: read.value });
+  switch (asked.kind) {
+    case "no_daemon":
+      return asked.daemonSocket
+        ? `ccmsg の daemon にまだ繋がっていないので、許可依頼を出していない。${WAIT_FOR_DAEMON}`
+        : `ccmsg の daemon が居ないので、許可依頼を出していない。${START_DAEMON}`;
+    case "outdated":
+      return `ccmsg の daemon がこの plugin より古いので、許可依頼を出していない。${UPDATE_DAEMON}`;
+    case "unanswered":
+      $.ui.log(`ccmsg: permit unanswered: ${asked.reason}`, { to: "debug" });
+      return `ccmsg の daemon から返事が無く、許可依頼が出たか確かめられなかった: ${asked.reason}`;
+    case "answered":
+      break;
   }
-  const answered = parseWith(PermitRequestResponseTextSchema, run.stdout);
   // The Timeline draws the call as the request on this result alone.
-  if (answered.ok) return PERMIT_REQUESTED_TEXT;
-  $.ui.log(`ccmsg: permit exited ${String(run.exitCode)}: ${run.stderr.trim()}`, { to: "debug" });
-  // 3: no daemon could be had, so nothing was shown.
-  if (run.exitCode === 3) {
-    return `ccmsg の daemon に繋がらず、許可依頼を出していない: ${firstStderrLine(run.stderr)}`;
-  }
-  return `許可依頼を出せなかった: ${failureText(run.stderr)}`;
+  if (parseWith(PermitRequestResponseTextSchema, asked.text).ok) return PERMIT_REQUESTED_TEXT;
+  const refusal = parseWith(RefusalTextSchema, asked.text);
+  if (refusal.ok) return `許可依頼を出せなかった: ${refusal.value.error.msg}`;
+  $.ui.log(`ccmsg: permit answered what is not its reply: ${asked.text}`, { to: "debug" });
+  return "ccmsg が許可依頼の結果を返さず、許可依頼が出たか確かめられなかった";
 }
 
 /** The engine's field every call carries: the call's tool_use id. */
@@ -467,7 +446,7 @@ export function registerToolCalls(on: On, state: ForkState & PipeState): void {
     result: await launchTool($, state, e),
   })).catch(async () => ({ result: `ccmsg の launch が途中で止まった。${LAUNCH_UNCONFIRMED}` }));
   on("tool.call", { tool: "mcp__ccmsg-v1__permit" }, async ($, e) => ({
-    result: await permitTool($, e),
+    result: await permitTool($, state, e),
   })).catch(async () => ({
     result: "ccmsg の permit が途中で止まり、許可依頼が出たか確かめられなかった",
   }));

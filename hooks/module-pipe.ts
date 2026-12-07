@@ -21,8 +21,8 @@
 //   (askOverPipe). A pipe that ends settles what is still waiting as
 //   unanswered (Q6). Every request the module asks of the daemon is asked as
 //   the run (pipeOp): the rows that went into the conversation, the
-//   session's facts, the tools' requests, the guidance's URL and the event
-//   samples (DR-0071 §6, stages 2 and 3). One goes out only once the daemon
+//   session's facts, the tools' requests (`permit` among them), the
+//   guidance's URL and the event samples (DR-0071 §6, stages 2, 3 and 5). One goes out only once the daemon
 //   took the name, waits for its reply as long as its op's bound
 //   (PIPE_REPLY_WAIT_MS, Q12), and is not sent again: what does not arrive is
 //   the daemon's to find again, or the caller's to say (Q6).
@@ -92,9 +92,10 @@ export type PipeRequest = Extract<RequestInput, { op: keyof typeof PIPE_REPLY_WA
  * a request the daemon is still working on is not given up on (DR-0071 Q12):
  *
  * - the ops a tool's hook waits on (`send_message`, `peer_list`,
- *   `launch_tool`, `comment_reply`, `agy_run`, `agy_status`, `agy_abort`):
- *   the daemon answers each within TOOL_REPLY_WAIT_MS (8 s), as `running` or
- *   unconfirmed when its work goes on past it. The hook's wait counts against
+ *   `launch_tool`, `permit_request`, `comment_reply`, `agy_run`,
+ *   `agy_status`, `agy_abort`): the daemon answers each within
+ *   TOOL_REPLY_WAIT_MS (8 s), as `running` or unconfirmed when its work goes
+ *   on past it. The hook's wait counts against
  *   its 10 s budget (the read loop that settles it runs on another hook's
  *   `$`), so the module waits 1 s over the daemon's and still answers before
  *   the budget runs out
@@ -118,6 +119,7 @@ export const PIPE_REPLY_WAIT_MS = {
   send_message: TOOL_OP_WAIT_MS,
   peer_list: TOOL_OP_WAIT_MS,
   launch_tool: TOOL_OP_WAIT_MS,
+  permit_request: TOOL_OP_WAIT_MS,
   comment_reply: TOOL_OP_WAIT_MS,
   agy_models: 20_000,
   agy_run: TOOL_OP_WAIT_MS,

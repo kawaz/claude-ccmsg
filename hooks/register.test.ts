@@ -75,7 +75,6 @@ import { beginArgv } from "./session-lifecycle.ts";
 import { RENAME_WAIT_MS } from "./session-rename.ts";
 import { FORK_TURN_WAIT_MS, forksForPlugins } from "./fork-ask.ts";
 import { agentMessage } from "./subagents.ts";
-import { PERMIT_TIMEOUT_MS } from "./tools.ts";
 
 const START = { cwd: "/w", isInteractive: true, surface: "terminal" };
 /** A command.run as the engine raises it for `/<command>`. */
@@ -276,8 +275,8 @@ function fakeEngine(
     onEnter?: (fake: Fake, argv: readonly string[]) => Promise<number>;
     /** What `ccmsg version` does: print this, or throw. */
     version?: string | Error;
-    /** What the ccmsg command a tool runs (`sidecar launch`, `sidecar permit`,
-     * `say`) does, given its argv and what it was run with. */
+    /** What the ccmsg command a tool runs (`sidecar launch`, `say`) does,
+     * given its argv and what it was run with. */
     command?: (
       argv: readonly string[],
       init: { stdin?: string; timeoutMs?: number; env?: Record<string, string> },
@@ -602,7 +601,7 @@ function fakeEngine(
           const exitCode = options.onEnter ? await options.onEnter(fake, argv) : 0;
           return { exitCode, stdout: "", stderr: "" };
         }
-        if (argv[2] === "launch" || argv[2] === "permit") {
+        if (argv[2] === "launch") {
           if (options.command === undefined) throw new Error(`no ${argv.join(" ")} here`);
           return options.command(argv, init ?? {});
         }
@@ -4397,14 +4396,18 @@ describe("the ccmsg tools", () => {
     ).toBe("ccmsg の launch が途中で止まった。起動したか確かめられなかった。`peers` で確かめる");
   });
 
-  // permit hands the request to `ccmsg sidecar permit` on standard input,
-  // the engine's own fields of the call left out (DR-0040 §2).
-  test("permit hands the request to ccmsg sidecar permit and says it was asked", async () => {
-    const seen: { argv: readonly string[]; stdin?: string; timeoutMs?: number }[] = [];
-    const fake = toolFake(async (argv, init) => {
-      seen.push({ argv, ...init });
-      return printing({ ok: true, id: "0f0f/1" })();
-    });
+  /** The daemon's reply to a permit_request it took. */
+  const PERMIT_TAKEN = { ok: true };
+
+  /** Each permit_request the module asked on its pipe. */
+  const permitsAsked = (fake: Fake): object[] =>
+    fake.asked.flatMap(({ body }) => (body.op === "permit_request" ? [body] : []));
+
+  // permit asks the daemon's permit_request on the module's pipe as the
+  // session, the engine's own fields of the call left out (DR-0040 §2,
+  // DR-0071 §6 stage 5): no ccmsg process is started for it.
+  test("permit asks the daemon's permit_request on the pipe as the session and says it was asked", async () => {
+    const fake = await daemonFake(replying(PERMIT_TAKEN));
     const result = await callTool(fake, "mcp__ccmsg-v1__permit", {
       blocked: "`git push` が止められた",
       attachments: ["/w/policy.json"],
@@ -4413,48 +4416,43 @@ describe("the ccmsg tools", () => {
       tool: "mcp__ccmsg-v1__permit",
       tool_use_id: "toolu_1",
     });
-    expect(seen).toEqual([
+    expect(fake.asked).toEqual([
       {
-        argv: ["/plugin/bin/ccmsg", "sidecar", "permit", "--sid", fake.sid.value],
-        stdin: JSON.stringify({
-          blocked: "`git push` が止められた",
-          attachments: ["/w/policy.json"],
-          commands: [{ command: "git push origin main", description: "main を公開する" }],
-          voice: "push の許可をお願いします。",
-        }),
-        timeoutMs: PERMIT_TIMEOUT_MS,
+        sid: fake0,
+        body: {
+          op: "permit_request",
+          permit: {
+            blocked: "`git push` が止められた",
+            attachments: ["/w/policy.json"],
+            commands: [{ command: "git push origin main", description: "main を公開する" }],
+            voice: "push の許可をお願いします。",
+          },
+        },
       },
     ]);
+    expect(fake.runs).toEqual([]);
     // The model is told the request went out, nothing of the files.
     expect(result).toBe("許可依頼を出した");
   });
 
-  // 何を保証するか: voice は依頼の一部として sidecar permit の標準入力に渡る
-  // (読み上げるのは sidecar permit)。
-  test("a permit hands its voice to ccmsg sidecar permit with the request", async () => {
-    const seen: (string | undefined)[] = [];
-    const fake = toolFake(async (_argv, init) => {
-      seen.push(init?.stdin);
-      return printing({ ok: true, id: "0f0f/1" })();
-    });
+  // 何を保証するか: voice は依頼の一部として permit_request で daemon に渡る
+  // (読み上げるのは daemon で、push された呼び出しの行から読む)。
+  test("a permit hands its voice to the daemon with the request", async () => {
+    const fake = await daemonFake(replying(PERMIT_TAKEN));
     const permit = {
       blocked: "`git push` が止められた",
       commands: [{ command: "git push origin main" }],
       voice: "push の許可をお願いします。",
     };
     expect(await callTool(fake, "mcp__ccmsg-v1__permit", permit)).toBe("許可依頼を出した");
-    expect(seen).toEqual([JSON.stringify(permit)]);
+    expect(permitsAsked(fake)).toEqual([{ op: "permit_request", permit }]);
   });
 
-  // 何を保証するか: project_permissions は依頼の一部として sidecar permit の
-  // 標準入力に渡る (* を含む rule もそのまま。判断は人がバブルで見てする)。
-  // add と remove の両方を持つ要素は入口で断り、何も起こさない。
+  // 何を保証するか: project_permissions は依頼の一部として permit_request で
+  // daemon に渡る (* を含む rule もそのまま。判断は人がバブルで見てする)。
+  // add と remove の両方を持つ要素は入口で断り、何も頼まない。
   test("a permit hands its project permissions on, and refuses an entry with both", async () => {
-    const seen: (string | undefined)[] = [];
-    const fake = toolFake(async (_argv, init) => {
-      seen.push(init?.stdin);
-      return printing({ ok: true, id: "0f0f/1" })();
-    });
+    const fake = await daemonFake(replying(PERMIT_TAKEN));
     const permit = {
       blocked: "`just deploy` が止められた",
       commands: [{ command: "just deploy" }],
@@ -4466,20 +4464,20 @@ describe("the ccmsg tools", () => {
       voice: "deploy の許可をお願いします。",
     };
     expect(await callTool(fake, "mcp__ccmsg-v1__permit", permit)).toBe("許可依頼を出した");
-    expect(seen).toEqual([JSON.stringify(permit)]);
+    expect(permitsAsked(fake)).toEqual([{ op: "permit_request", permit }]);
     for (const project_permissions of [[{ add: "Bash(a)", remove: "Bash(b)" }], [{}]]) {
       expect(
         await callTool(fake, "mcp__ccmsg-v1__permit", { ...permit, project_permissions }),
       ).toContain("permit の入力が形に合わない");
     }
-    expect(seen).toHaveLength(1);
+    expect(permitsAsked(fake)).toHaveLength(1);
   });
 
   // Nothing to permit, a path that is not absolute, a field of another
   // type, a command that is its text alone or has none, no voice: answered in
-  // text, and nothing runs.
-  test("an input that is not permit's is answered in text, and nothing runs", async () => {
-    const fake = toolFake(printing({ ok: true, id: "0f0f/1" }));
+  // text, and nothing is asked.
+  test("an input that is not permit's is answered in text, and nothing is asked", async () => {
+    const fake = await daemonFake(replying(PERMIT_TAKEN));
     const voice = "ls の許可をお願いします。";
     for (const input of [
       { blocked: "x", voice },
@@ -4502,13 +4500,14 @@ describe("the ccmsg tools", () => {
         "permit の入力が形に合わない",
       );
     }
+    expect(fake.asked).toEqual([]);
     expect(fake.runs).toEqual([]);
   });
 
   // The person's permission is written to the session, which only the main
   // thread reads: a subagent hands the stopped action to its delegator.
-  test("a subagent's permit is refused, and nothing runs", async () => {
-    const fake = toolFake(printing({ ok: true, id: "0f0f/1" }));
+  test("a subagent's permit is refused, and nothing is asked", async () => {
+    const fake = await daemonFake(replying(PERMIT_TAKEN));
     expect(
       await callTool(fake, "mcp__ccmsg-v1__permit", {
         blocked: "x",
@@ -4516,30 +4515,27 @@ describe("the ccmsg tools", () => {
         agentId: "a1b2",
       }),
     ).toContain("permit は subagent からは使えない");
+    expect(fake.asked).toEqual([]);
     expect(fake.runs).toEqual([]);
   });
 
   // 何を保証するか: voice の無い入力は、voice が要ると model に言って断る。
   test("a permit without a voice is refused, saying a voice is needed", async () => {
-    const fake = toolFake(printing({ ok: true, id: "0f0f/1" }));
+    const fake = await daemonFake(replying(PERMIT_TAKEN));
     expect(
       await callTool(fake, "mcp__ccmsg-v1__permit", {
         blocked: "x",
         commands: [{ command: "ls" }],
       }),
     ).toContain("voice (読み上げる 1 文、日本語) が要る");
-    expect(fake.runs).toEqual([]);
+    expect(fake.asked).toEqual([]);
   });
 
   // 何を保証するか: intent と description が上限の文字数を超えた入力は、どの欄の
-  // 何番目が何文字か・上限・短く書き直すことを model に言って断り、何も起こさない
+  // 何番目が何文字か・上限・短く書き直すことを model に言って断り、何も頼まない
   // (黙って切り詰めない)。コマンドの全文は長くても通る。
   test("a permit whose intent or description is too long is refused, saying where and the limit", async () => {
-    const seen: (string | undefined)[] = [];
-    const fake = toolFake(async (_argv, init) => {
-      seen.push(init?.stdin);
-      return printing({ ok: true, id: "0f0f/1" })();
-    });
+    const fake = await daemonFake(replying(PERMIT_TAKEN));
     const limit = PERMIT_ITEM_TEXT_MAX_LENGTH;
     const voice = "ls の許可をお願いします。";
     expect(
@@ -4552,7 +4548,7 @@ describe("the ccmsg tools", () => {
     ).toBe(
       `permit の入力が形に合わないので何もしていない: intents.1: ${String(limit + 1)} characters, over the limit of ${String(limit)}; write it shorter; commands.0.description: ${String(limit + 5)} characters, over the limit of ${String(limit)}; write it shorter`,
     );
-    expect(seen).toEqual([]);
+    expect(permitsAsked(fake)).toEqual([]);
     expect(
       await callTool(fake, "mcp__ccmsg-v1__permit", {
         blocked: "x",
@@ -4561,18 +4557,14 @@ describe("the ccmsg tools", () => {
         voice,
       }),
     ).toBe("許可依頼を出した");
-    expect(seen).toHaveLength(1);
+    expect(permitsAsked(fake)).toHaveLength(1);
   });
 
   // 何を保証するか: ファイルの rule はどの形の add (Write(...)、/ 1 つで始まる
-  // path、~/ と //) も、どの形の remove も、書かれたまま sidecar に渡る (当たる
+  // path、~/ と //) も、どの形の remove も、書かれたまま daemon に渡る (当たる
   // 形に直すのは daemon で、model には何も返さない。DR-0040 §12)。
   test("a permit hands on a file rule of any form as written", async () => {
-    const seen: (string | undefined)[] = [];
-    const fake = toolFake(async (_argv, init) => {
-      seen.push(init?.stdin);
-      return printing({ ok: true, id: "0f0f/1" })();
-    });
+    const fake = await daemonFake(replying(PERMIT_TAKEN));
     const base = { blocked: "x", voice: "編集の許可をお願いします。" };
     const permissions = [
       { add: "Write(//w/a.toml)" },
@@ -4583,7 +4575,6 @@ describe("the ccmsg tools", () => {
       { remove: "Write(/w/a)" },
       { remove: "Edit(~/a)" },
     ];
-    // In the order the module writes the fields: the request's, then voice.
     const permitOf = (permission: { add: string } | { remove: string }) => ({
       blocked: base.blocked,
       project_permissions: [permission],
@@ -4594,69 +4585,109 @@ describe("the ccmsg tools", () => {
         "許可依頼を出した",
       );
     }
-    expect(seen).toEqual(permissions.map((permission) => JSON.stringify(permitOf(permission))));
+    expect(permitsAsked(fake)).toEqual(
+      permissions.map((permission) => ({ op: "permit_request", permit: permitOf(permission) })),
+    );
   });
 
   // 何を保証するか: daemon が断った依頼は、その理由 (複数行も) をそのまま model
-  // に返す (固定文に丸めない)。
+  // に返す (固定文に丸めない。断りの JSON は見せない)。
   test("a permit the daemon refused returns the daemon's reason", async () => {
     const msg = "permit request one: the first reason\nthe second reason";
-    const fake = toolFake(async () => ({
-      exitCode: 1,
-      stdout: "",
-      stderr: `${JSON.stringify({ ok: false, error: { code: "invalid_args", msg } })}\n`,
-    }));
-    expect(
-      await callTool(fake, "mcp__ccmsg-v1__permit", {
-        blocked: "x",
-        voice: "編集の許可をお願いします。",
-        project_permissions: [{ add: "Edit(~/l/a.toml)" }, { add: "Read(~/l/b)" }],
-      }),
-    ).toBe(`許可依頼を出せなかった: ${msg}`);
+    for (const code of ["invalid_args", "bad_request", "internal"]) {
+      const fake = await daemonFake(replying({ ok: false, error: { code, msg } }));
+      expect(
+        await callTool(fake, "mcp__ccmsg-v1__permit", {
+          blocked: "x",
+          voice: "編集の許可をお願いします。",
+          project_permissions: [{ add: "Edit(~/l/a.toml)" }, { add: "Read(~/l/b)" }],
+        }),
+      ).toBe(`許可依頼を出せなかった: ${msg}`);
+    }
   });
 
-  test("a permit with no daemon, or one the daemon refused, says it was not asked", async () => {
-    const unreachable = toolFake(async () => ({
-      exitCode: 3,
-      stdout: "",
-      stderr: "ccmsg sidecar permit: the daemon could not be reached: ECONNREFUSED\n",
-    }));
-    expect(
-      await callTool(unreachable, "mcp__ccmsg-v1__permit", {
+  // 何を保証するか: 中継プロセスの結果の分類ごとに model へ返す文 (DR-0046 §6、
+  // DR-0071 Q6)。daemon が居ない・まだ繋がっていない・古い時は何も頼まず、
+  // 許可依頼を出していないと言う (daemon は起こさない)。頼んだが返事が無い時と、
+  // 返事が permit_request の返事の形でない時は、出たか確かめられなかったと言う。
+  // どれも結果が PERMIT_REQUESTED_TEXT でないので、TL に依頼として出ない
+  // (DR-0040 §4)。
+  test("a permit with no daemon, one not reached yet, or one too old, was not asked; one with no reply is unconfirmed", async () => {
+    const permit = (fake: Fake) =>
+      callTool(fake, "mcp__ccmsg-v1__permit", {
         blocked: "x",
         commands: [{ command: "ls" }],
         voice: "ls の許可をお願いします。",
-      }),
-    ).toBe(
-      "ccmsg の daemon に繋がらず、許可依頼を出していない: ccmsg sidecar permit: the daemon could not be reached: ECONNREFUSED",
+      });
+    const none = await daemonFake(replying(PERMIT_TAKEN), { sockets: "none" });
+    expect(await permit(none)).toBe(
+      "ccmsg の daemon が居ないので、許可依頼を出していない。daemon を起こす (`ccmsg daemon start`)",
     );
-    const refused = toolFake(async () => ({
-      exitCode: 1,
-      stdout: "",
-      stderr: `${JSON.stringify({ ok: false, error: { code: "invalid_args", msg: "op: unknown op: permit_request" } })}\n`,
-    }));
-    expect(
-      await callTool(refused, "mcp__ccmsg-v1__permit", {
-        blocked: "x",
-        commands: [{ command: "ls" }],
-        voice: "ls の許可をお願いします。",
-      }),
-    ).toBe("許可依頼を出せなかった: op: unknown op: permit_request");
-  });
-
-  test("a permit whose command did not end in time says it is unknown whether it was asked", async () => {
-    const fake = toolFake(async () => {
-      throw new Error("timed out");
+    // No ccmsg process is started for it: nothing that could start a daemon
+    // (DR-0002 §2). The session's start ran `sidecar begin` alone.
+    const ran = none.runs.length;
+    await permit(none);
+    expect(none.runs.length).toBe(ran);
+    // The daemon's socket is there, and the pipe is still to be opened.
+    const unreached = fakeEngine({ daemon: replying(PERMIT_TAKEN) });
+    registerOn(unreached);
+    expect(await permit(unreached)).toBe(
+      "ccmsg の daemon にまだ繋がっていないので、許可依頼を出していない。少し待ってから呼び直す (daemon の起動・再起動の直後は数秒かかる。続くなら daemon を起こす: `ccmsg daemon start`)",
+    );
+    expect(unreached.asked).toEqual([]);
+    expect(unreached.runs).toEqual([]);
+    expect(await permit(await daemonFake(replying(PERMIT_TAKEN), { sockets: "old" }))).toBe(
+      "ccmsg の daemon がこの plugin より古いので、許可依頼を出していない。daemon を更新する (`ccmsg daemon restart`)",
+    );
+    const ended = await daemonFake(async () => {
+      throw new Error("the pipe ends");
     });
+    expect(await permit(ended)).toBe(
+      "ccmsg の daemon から返事が無く、許可依頼が出たか確かめられなかった: the pipe ended before the reply",
+    );
+    const unread = await daemonFake(replying({ ok: false }));
+    expect(await permit(unread)).toBe(
+      "ccmsg が許可依頼の結果を返さず、許可依頼が出たか確かめられなかった",
+    );
+  });
+
+  // 何を保証するか: 返事を待つのは permit_request の上限 (daemon の 8 秒の 1 秒
+  // 上で、tool の hook の 10 秒の予算の内、DR-0071 Q12) までで、過ぎたら出たか
+  // 確かめられなかったと言う。
+  test("a permit waits for its reply within the tool's budget, then says it is unconfirmed", async () => {
+    expect(PIPE_REPLY_WAIT_MS.permit_request).toBe(9_000);
+    const silent = await daemonFake(async () => undefined);
+    const asking = callTool(silent, "mcp__ccmsg-v1__permit", {
+      blocked: "x",
+      commands: [{ command: "ls" }],
+      voice: "ls の許可をお願いします。",
+    });
+    await settle();
+    expect(lastTimer(silent).ms).toBe(PIPE_REPLY_WAIT_MS.permit_request);
+    lastTimer(silent).fn();
+    expect(await asking).toBe(
+      "ccmsg の daemon から返事が無く、許可依頼が出たか確かめられなかった: no reply within 9 s",
+    );
+  });
+
+  // A handler that throws (here its log) is answered by the `.catch`, never
+  // by `next`.
+  test("a permit whose handler fails is answered by its .catch", async () => {
+    // A reply that is neither the request's nor a refusal is logged, which
+    // throws here.
+    const fake = await daemonFake(replying({ ok: false }));
+    fake.$.ui = {
+      log: () => {
+        throw new Error("log broke");
+      },
+    };
     expect(
       await callTool(fake, "mcp__ccmsg-v1__permit", {
         blocked: "x",
         commands: [{ command: "ls" }],
         voice: "ls の許可をお願いします。",
       }),
-    ).toBe(
-      `ccmsg sidecar permit が ${String(PERMIT_TIMEOUT_MS / 1000)} 秒以内に終わらなかったか起動できず、許可依頼が出たか確かめられなかった: Error: timed out`,
-    );
+    ).toBe("ccmsg の permit が途中で止まり、許可依頼が出たか確かめられなかった");
   });
 
   // A field that picks sessions out another way, or the other tool's, is

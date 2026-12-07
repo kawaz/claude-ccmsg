@@ -2708,6 +2708,7 @@ var PIPE_REPLY_WAIT_MS = {
   send_message: TOOL_OP_WAIT_MS,
   peer_list: TOOL_OP_WAIT_MS,
   launch_tool: TOOL_OP_WAIT_MS,
+  permit_request: TOOL_OP_WAIT_MS,
   comment_reply: TOOL_OP_WAIT_MS,
   agy_models: 20000,
   agy_run: TOOL_OP_WAIT_MS,
@@ -3850,7 +3851,6 @@ var PermitPermissionApplyResponseSchema = object({
   applied_at: string()
 });
 
-var PERMIT_TIMEOUT_MS = 30000;
 var TOOL_INPUT_SCHEMAS = {
   send: {
     type: "object",
@@ -4132,9 +4132,6 @@ async function registerTools($, state) {
   }
   whenNamed(state).then(() => registerAgyTool($, state, TOOL_INPUT_SCHEMAS.agy));
 }
-function toolArgv(root, sid) {
-  return [`${root}/bin/ccmsg`, "sidecar", "permit", "--sid", sid];
-}
 function notTheInput2(tool, summary) {
   return `${tool} の入力が形に合わないので何もしていない: ${summary}`;
 }
@@ -4176,15 +4173,6 @@ async function sendTool($, state, e) {
   $.ui.log(`ccmsg: send answered what is not its reply: ${asked.text}`, { to: "debug" });
   const why = refusal.ok ? `: ${refusal.value.error.msg}` : "";
   return `ccmsg が送信の結果を返さず、届いたか確かめられなかった${why}。${UNCONFIRMED_ADVICE}`;
-}
-function firstStderrLine(stderr) {
-  return stderr.trim().split(`
-`)[0] ?? "";
-}
-function failureText(stderr) {
-  const said = firstStderrLine(stderr);
-  const refusal = parseWith(RefusalTextSchema, said);
-  return refusal.ok ? refusal.value.error.msg : said;
 }
 function sayTool(e) {
   const read = parseWith(SayToolInputSchema, e);
@@ -4257,7 +4245,7 @@ async function launchTool($, state, e) {
   $.ui.log(`ccmsg: launch answered what is not its reply: ${asked.text}`, { to: "debug" });
   return `ccmsg が起動の結果を返さなかった。${LAUNCH_UNCONFIRMED}`;
 }
-async function permitTool($, e) {
+async function permitTool($, state, e) {
   const caller = parseWith(CallerSchema2, e);
   if (caller.ok && caller.value.agentId !== undefined) {
     return "permit は subagent からは使えない。止められた操作は委譲元に報告して止まる (委譲元が自分で実行し、止められたら委譲元が permit で許可を求める)";
@@ -4267,24 +4255,25 @@ async function permitTool($, e) {
     const reasons = read.failure.issues.map((issue) => issue.path === "voice" && issue.message !== PERMIT_VOICE_TOO_LONG ? PERMIT_VOICE_REQUIRED : issue.path === "" ? issue.message : `${issue.path}: ${issue.message}`);
     return notTheInput2("permit", reasons.join("; "));
   }
-  let run;
-  try {
-    run = await $.process.run(toolArgv($.plugin.root, await $.session.id()), {
-      stdin: JSON.stringify(read.value),
-      timeoutMs: PERMIT_TIMEOUT_MS
-    });
-  } catch (error) {
-    $.ui.log(`ccmsg: permit failed: ${errorText(error)}`, { to: "debug" });
-    return `ccmsg sidecar permit が ${String(PERMIT_TIMEOUT_MS / 1000)} 秒以内に終わらなかったか起動できず、許可依頼が出たか確かめられなかった: ${errorText(error)}`;
+  const asked = await askAsSession($, state, { op: "permit_request", permit: read.value });
+  switch (asked.kind) {
+    case "no_daemon":
+      return asked.daemonSocket ? `ccmsg の daemon にまだ繋がっていないので、許可依頼を出していない。${WAIT_FOR_DAEMON2}` : `ccmsg の daemon が居ないので、許可依頼を出していない。${START_DAEMON2}`;
+    case "outdated":
+      return `ccmsg の daemon がこの plugin より古いので、許可依頼を出していない。${UPDATE_DAEMON2}`;
+    case "unanswered":
+      $.ui.log(`ccmsg: permit unanswered: ${asked.reason}`, { to: "debug" });
+      return `ccmsg の daemon から返事が無く、許可依頼が出たか確かめられなかった: ${asked.reason}`;
+    case "answered":
+      break;
   }
-  const answered = parseWith(PermitRequestResponseTextSchema, run.stdout);
-  if (answered.ok)
+  if (parseWith(PermitRequestResponseTextSchema, asked.text).ok)
     return PERMIT_REQUESTED_TEXT;
-  $.ui.log(`ccmsg: permit exited ${String(run.exitCode)}: ${run.stderr.trim()}`, { to: "debug" });
-  if (run.exitCode === 3) {
-    return `ccmsg の daemon に繋がらず、許可依頼を出していない: ${firstStderrLine(run.stderr)}`;
-  }
-  return `許可依頼を出せなかった: ${failureText(run.stderr)}`;
+  const refusal = parseWith(RefusalTextSchema, asked.text);
+  if (refusal.ok)
+    return `許可依頼を出せなかった: ${refusal.value.error.msg}`;
+  $.ui.log(`ccmsg: permit answered what is not its reply: ${asked.text}`, { to: "debug" });
+  return "ccmsg が許可依頼の結果を返さず、許可依頼が出たか確かめられなかった";
 }
 var CallIdSchema = object({ tool_use_id: pipe(string(), nonEmpty()) });
 var COMMENT_REPLY_UNCONFIRMED = "記録されていれば webui のコメントのスレッドに出る。同じ返信で呼び直さない (二重に残る)";
@@ -4358,7 +4347,7 @@ function registerToolCalls(on, state) {
     result: await launchTool($, state, e)
   })).catch(async () => ({ result: `ccmsg の launch が途中で止まった。${LAUNCH_UNCONFIRMED}` }));
   on("tool.call", { tool: "mcp__ccmsg-v1__permit" }, async ($, e) => ({
-    result: await permitTool($, e)
+    result: await permitTool($, state, e)
   })).catch(async () => ({
     result: "ccmsg の permit が途中で止まり、許可依頼が出たか確かめられなかった"
   }));

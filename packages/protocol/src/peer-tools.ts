@@ -160,9 +160,8 @@ export const PeerListResponseSchema = v.object({
 export type PeerListResponse = Output<typeof PeerListResponseSchema>;
 export const PeerListResponseTextSchema = jsonText(PeerListResponseSchema);
 
-/** The daemon's refusal of a request, as `POST /op` answers it and as `ccmsg
- * sidecar launch` / `permit` print it on standard error, exiting 1: its `msg`
- * says why in words a reader can act on. */
+/** The daemon's refusal of a request, as the wire and `POST /op` answer it:
+ * its `msg` says why in words a reader can act on. */
 export const RefusalTextSchema = jsonText(ErrorResponseSchema);
 
 // --- the tools ------------------------------------------------------------------
