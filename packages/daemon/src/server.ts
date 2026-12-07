@@ -616,9 +616,10 @@ export interface Daemon {
   /** Requests to a session's hooks module waiting for its sidecar_reply
    * (sidecar-call.ts, DR-0035 §3). */
   sidecarReplies: SidecarReplies;
-  /** The live runs of each session, as their sidecars named them on
-   * connections still open (sidecar-runs.ts, sidecar_hello): where
-   * user_prompt writes, and what input readiness is judged from. */
+  /** The live runs of each session, as their modules' pipes (module_hello)
+   * or an earlier module's sidecars (sidecar_hello) named them on
+   * connections still open, and where each takes requests (sidecar-runs.ts):
+   * where user_prompt writes, and what input readiness is judged from. */
   sidecarRuns: SidecarRuns;
   /** What each session's hooks module last said of its session
    * (session-facts.ts, session_facts). */
@@ -1264,9 +1265,9 @@ async function appendAgyResponse(
   text: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const deps = productionSidecarDeps(daemon.sidecarReplies);
-  for (const { socket } of daemon.sidecarRuns.liveOf(to.sid)) {
+  for (const run of daemon.sidecarRuns.liveOf(to.sid)) {
     const call = await callSidecar(
-      socket,
+      run.to,
       to.sid,
       "notice.append",
       { ...(to.agentId !== undefined ? { agentId: to.agentId } : {}), mark, text },
@@ -1613,7 +1614,7 @@ function forgetSession(daemon: Daemon, sid: string): void {
 }
 
 /** How long the daemon waits for a module to answer `session.facts`: the
- * write, then the module's reply over `POST /op` (a few ms, DR-0046). */
+ * write, then the module's reply on its pipe (a few ms). */
 const SESSION_FACTS_ASK_MS = 5_000;
 
 /** Hold `facts` as `sid`'s unless they are older than the ones held, and push
@@ -1640,7 +1641,7 @@ function takeSessionFacts(daemon: Daemon, sid: string, facts: SessionFacts): voi
  * which leaves the session as it was. */
 async function askSessionFacts(daemon: Daemon, run: SidecarRun): Promise<void> {
   const call = await callSidecar(
-    run.socket,
+    run.to,
     run.sid,
     "session.facts",
     {},
@@ -1761,7 +1762,7 @@ function refreshReadiness(daemon: Daemon): void {
 /** The agents poll's rows with what the session's hooks module says of them
  * (DR-0035 §3):
  * - the terminal (`hyoui_session_id`) the live run tied to the row's process
- *   named (sidecar_hello). The terminal is what the module names, read the
+ *   named (module_hello, or an earlier module's sidecar_hello). The terminal is what the module names, read the
  *   same way the module reads it to press Enter, so a row whose process no
  *   run is tied to carries none: its session has no module (input_readiness
  *   `no_module`), or its module has not named the run yet.
@@ -1804,7 +1805,7 @@ function maybeBroadcastAgents(
 }
 
 /** `sid`'s input readiness (user-prompt.ts inputReadiness), judged from the
- * runs its sidecars named. */
+ * runs its module named. */
 function readinessOf(daemon: Daemon, sid: string): SessionInputReadiness {
   return inputReadiness(sid, {
     runs: daemon.sidecarRuns,
@@ -1982,7 +1983,8 @@ function transcriptFactsOf(daemon: Daemon, sid: string): TranscriptFacts | undef
 export function removeConn(daemon: Daemon, conn: Conn): void {
   daemon.connections.delete(conn);
   daemon.subscribers.delete(conn);
-  // A sidecar's connection closing is its run going.
+  // The connection that named a run (a module's pipe, an earlier module's
+  // sidecar) closing is its run going.
   if (daemon.sidecarRuns.leave(conn)) refreshReadiness(daemon);
   sessionStatusUnsubscribeAll(daemon.sessionStatus, conn);
   daemon.agyTranscripts.unsubscribeAll(conn);
@@ -2310,7 +2312,7 @@ function triesText(tries: readonly AgentSendTry[]): string {
   return tries
     .map(
       (t) =>
-        `${t.id} ${path.basename(t.socket)} ${t.result}` +
+        `${t.id} ${t.to} ${t.result}` +
         (t.message !== undefined ? ` ${JSON.stringify(t.message)}` : ""),
     )
     .join(", ");
@@ -3257,7 +3259,13 @@ async function nameModuleRun(
       ...(req.hyoui_session_id !== undefined ? { hyouiSessionId: req.hyoui_session_id } : {}),
     },
     agentRows(daemon.agentsPoller.cache.agents),
-    { kind: "pipe", pid: harness },
+    {
+      kind: "pipe",
+      pid: harness,
+      ...(req.takes_requests === true
+        ? { write: (line: string) => writeOnPipe(daemon, conn, line) }
+        : {}),
+    },
   );
   daemon.log.info(
     `module ${run.sid}.${run.runId} named pid=${String(harness)} pipe=${String(pid)}` +
@@ -3265,15 +3273,30 @@ async function nameModuleRun(
       ` named by ${daemon.sidecarRuns.namersOf(run.sid, run.runId).join("+")};` +
       ` live runs of the session: ${String(daemon.sidecarRuns.liveOf(run.sid).length)}`,
   );
+  // The reply goes out before the facts are asked: a module that takes
+  // requests on its pipe reads the name as taken before the first of them.
   send(conn, { ok: true });
   refreshReadiness(daemon);
-  // Asked on the pipe's name as on the sidecar's (DR-0071 Q5): the module
-  // answers on its pipe, so what the sidecar's name asked before the pipe was
-  // named (a daemon started again, which both name anew) gets no answer.
-  // The request still goes to the run's sidecar, whose name asks it too
-  // while the pipe's may come first (until stage 4).
+  // Asked at every name, as at a sidecar's (DR-0071 Q5): a daemon started
+  // again has none of the facts the module sent before. A run of a module of
+  // DR-0071 stages 2–3 is asked at its sidecar's socket and answers on its
+  // pipe, so what its sidecar's name asked before the pipe was named gets no
+  // answer, and the pipe's name asks again.
   void askSessionFacts(daemon, run);
   void resendSessionOverride(daemon, run);
+}
+
+/** Write `line` on a module's pipe, the connection `conn`: false when the
+ * connection is gone, so the request is not written (the module never saw
+ * it). A connection that is closing drops what is queued, as any push. */
+function writeOnPipe(daemon: Daemon, conn: Conn, line: string): boolean {
+  if (!daemon.connections.has(conn)) return false;
+  try {
+    conn.write(line);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void> {
@@ -4154,7 +4177,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       );
       daemon.log.info(
         `session_rename: session_id=${sid} result=${outcome.ok ? outcome.outcome : outcome.code}` +
-          ` tries=[${tries.map((t) => `${t.id} ${path.basename(t.socket)} ${t.result}`).join(", ")}]`,
+          ` tries=[${tries.map((t) => `${t.id} ${t.to} ${t.result}`).join(", ")}]`,
       );
       if (!outcome.ok) {
         sendErr(conn, outcome.code, outcome.msg);
@@ -4197,7 +4220,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       daemon.log.info(
         `session-input -> ${req.session_id}${req.mode !== undefined ? ` (${req.mode})` : ""}: ${outcome.outcome}` +
           (outcome.outcome === "not_delivered" ? ` (${outcome.reason})` : "") +
-          ` tries=[${tries.map((t) => `${t.id} ${path.basename(t.socket)} ${t.result}`).join(", ")}]`,
+          ` tries=[${tries.map((t) => `${t.id} ${t.to} ${t.result}`).join(", ")}]`,
       );
       send(
         conn,
@@ -4235,7 +4258,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       );
       daemon.log.info(
         `request-override -> ${sid}: ${JSON.stringify(args)} ${delivery}` +
-          ` tries=[${tries.map((t) => `${t.id} ${path.basename(t.socket)} ${t.result}`).join(", ")}]`,
+          ` tries=[${tries.map((t) => `${t.id} ${t.to} ${t.result}`).join(", ")}]`,
       );
       send(conn, { ok: true, delivery });
       return;
@@ -4261,7 +4284,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       );
       daemon.log.info(
         `turn_abort: session_id=${sid} result=${outcome.ok ? "aborted" : outcome.code}` +
-          ` tries=[${tries.map((t) => `${t.id} ${path.basename(t.socket)} ${t.result}`).join(", ")}]`,
+          ` tries=[${tries.map((t) => `${t.id} ${t.to} ${t.result}`).join(", ")}]`,
       );
       if (!outcome.ok) {
         sendErr(conn, outcome.code, outcome.msg);
@@ -4574,19 +4597,21 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       daemon.log.info(
         `agent-input -> ${req.session_id} ${req.agent_id}: ${outcome.outcome}` +
           (outcome.outcome === "not_delivered" ? ` (${outcome.reason})` : "") +
-          ` tries=[${tries.map((t) => `${t.id} ${path.basename(t.socket)} ${t.result}`).join(", ")}]`,
+          ` tries=[${tries.map((t) => `${t.id} ${t.to} ${t.result}`).join(", ")}]`,
       );
       send(conn, { ok: true, ...outcome });
       return;
     }
 
     case "sidecar_reply": {
-      // The replier is the session the request went to. A module's pipe
-      // answers as the run it names (DR-0071 Q3): a request written to that
-      // run under an id the session has left since (/clear, /resume) is
-      // answered on the pipe named under the new one. A module of an earlier
-      // build asks `POST /op` as the session the request went to (op-http.ts),
-      // the same process even when the session has changed its id since.
+      // The replier is the one the request went to. A request written on a
+      // module's pipe is answered on that pipe (DR-0071 Q3, Q6), under
+      // whatever id the run is named by then (/clear, /resume). One written
+      // to a sidecar's socket is answered by the session it went to: on the
+      // pipe of the run that served it (a module of DR-0071 stages 2–3, its
+      // pipe named under the session's next id since), or over `POST /op` as
+      // that session (an earlier build, op-http.ts), the same process even
+      // when the session has changed its id since.
       if (conn.identity?.role !== "session") {
         sendErr(conn, ErrorCode.bad_request, "op 'sidecar_reply' requires session role");
         return;
@@ -4598,7 +4623,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       const to = daemon.sidecarReplies.sessionOf(reply.id);
       const sid =
         to !== undefined && daemon.sidecarRuns.pipeHasServed(conn, to) ? to : conn.identity.sid;
-      if (!daemon.sidecarReplies.take(sid, reply)) {
+      if (!daemon.sidecarReplies.take(sid, reply, conn)) {
         daemon.log.warn(
           `sidecar_reply ${reply.id} from ${conn.identity.sid} refused: no request is waiting under that id for this session (answered already, past its wait, or sent elsewhere)`,
         );
@@ -5935,7 +5960,8 @@ export async function startDaemon(opts: StartOptions = {}): Promise<void> {
         await resolvePendingTranscripts(daemon, poll);
         // Every round, not only when the rows change: a run named since the
         // last round may find its process in rows that did not change, and a
-        // harness that died leaves a run whose sidecar is still connected.
+        // harness that died leaves a run whose sidecar (an earlier module's) is
+        // still connected.
         const begunAfter = daemon.agentsRoundAt;
         daemon.agentsRoundAt = Date.now();
         const round = {
@@ -5945,11 +5971,11 @@ export async function startDaemon(opts: StartOptions = {}): Promise<void> {
         forgetUnlistedHellos(daemon, round.answeredDirs, begunAfter);
         const { found, dropped } = daemon.sidecarRuns.reconcile(round, begunAfter);
         for (const run of found) {
-          daemon.log.info(`sidecar ${run.sid}.${run.runId} is pid=${String(run.pid)}`);
+          daemon.log.info(`run ${run.sid}.${run.runId} is pid=${String(run.pid)}`);
         }
         for (const run of dropped) {
           daemon.log.info(
-            `sidecar ${run.sid}.${run.runId} dropped: its harness is gone` +
+            `run ${run.sid}.${run.runId} dropped: its harness is gone` +
               (run.pid !== undefined ? ` (pid=${String(run.pid)})` : " (not listed)"),
           );
         }

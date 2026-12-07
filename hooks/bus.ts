@@ -1,5 +1,5 @@
 // The module's one engine registration per event it observes. Each concern
-// (session-lifecycle, sidecar, module-pipe, session-facts, subagents, prompt-send,
+// (session-lifecycle, module-pipe, session-facts, subagents, prompt-send,
 // request-override, turn-abort, fork-ask, guidance, idle-note, tools) states its part in an event here: the fields it reads,
 // which inputs concern it, and what it runs ahead of the event and once it
 // went through. The hook of the event reads the input for each concern, runs
@@ -97,7 +97,6 @@ import {
   sessionStarted,
   SessionStartInputSchema,
 } from "./session-lifecycle.ts";
-import { type SidecarState, startSidecar } from "./sidecar.ts";
 import { type PipeState, startPipe } from "./module-pipe.ts";
 import {
   SubagentTurnInputSchema,
@@ -219,7 +218,6 @@ export async function fanOut<E, R>(
 
 /** What the concerns observing the events read and write. */
 type BusState = LifecycleState &
-  SidecarState &
   PipeState &
   AgyNoticeState &
   AgyToolState &
@@ -243,15 +241,15 @@ export function registerForkReports(on: On, state: ForkState): void {
 /** Register the module's hooks on the events it observes, one each. */
 export function registerBus(on: On, state: BusState): void {
   // session.start also runs on a hot reload, with the session as it was:
-  // begin is idempotent, and the sidecar of the same id is kept. Whether the
-  // session has a composer is known first: the sidecar and the tools go by
-  // it. The tools are awaited, so they are listed by the first turn.
+  // begin is idempotent, and a load's pipe is named under the session's id.
+  // Whether the session has a composer is known first: the pipe and the
+  // tools go by it. The tools are awaited, so they are listed by the first
+  // turn.
   on("session.start", async ($, e, next) =>
     fanOut($, e, next, "session.start", [
       concern("session-lifecycle", SessionStartInputSchema, {
         after: (input) => sessionStarted($, state, input),
       }),
-      concern("sidecar", AnyInputSchema, { after: () => startSidecar($, state) }),
       concern("module-pipe", AnyInputSchema, { after: () => startPipe($, state) }),
       concern("session-facts", AnyInputSchema, {
         after: () => {
@@ -294,10 +292,6 @@ export function registerBus(on: On, state: BusState): void {
       concern("fork-ask", CommandRunInputSchema, {
         when: (input) => input.command === "clear",
         after: () => forksNotReady(state),
-      }),
-      concern("sidecar", CommandRunInputSchema, {
-        when: (input) => changesSessionId(input.command),
-        after: () => startSidecar($, state),
       }),
       // The same pipe, named again under the new id (DR-0071 Q3).
       concern("module-pipe", CommandRunInputSchema, {

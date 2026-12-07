@@ -24,8 +24,8 @@
 // child, or a child that has exited). A check that could not read either pid
 // (hyoui or the shell failing, timing out, printing what does not read) finds
 // out nothing: the run has no terminal for now, and the next prompt.send or
-// sidecar start checks again (sidecar.ts names the terminal once a later
-// check finds it).
+// name of the run checks again (module-pipe.ts names the run again once a
+// later check finds it).
 import * as v from "valibot";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
 import type { Engine } from "./engine.ts";

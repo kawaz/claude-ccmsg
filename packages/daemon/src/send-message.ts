@@ -40,7 +40,7 @@ export interface PeerDeps {
   runs(): Promise<SessionRun[]>;
   /** `dir` as a realpath, or undefined when it does not resolve. */
   realpath(dir: string): Promise<string | undefined>;
-  /** Whether a live run of `sid` has a hooks module (its sidecar is named). */
+  /** Whether a live run of `sid` has a hooks module (its run is named). */
   hasModule(sid: string): boolean;
 }
 

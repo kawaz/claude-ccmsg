@@ -96,7 +96,7 @@ function isDirectory(p: string): boolean {
  *   someone's conversation.
  *
  * A session that announces its config dir to the daemon (hello,
- * sidecar_hello) is served in that dir besides, alone (server.ts
+ * module_hello, sidecar_hello) is served in that dir besides, alone (server.ts
  * sessionScope). */
 export function servedConfigDirs(
   stateDir: string,

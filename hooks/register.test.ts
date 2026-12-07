@@ -70,10 +70,9 @@ import {
   type QueuedSend,
   samePrompt,
 } from "./prompt-send.ts";
-import { PIPE_REPLY_WAIT_MS } from "./module-pipe.ts";
+import { lineSplitter, PIPE_REOPEN_MIN_MS, PIPE_REPLY_WAIT_MS } from "./module-pipe.ts";
 import { beginArgv } from "./session-lifecycle.ts";
 import { RENAME_WAIT_MS } from "./session-rename.ts";
-import { answer, lineSplitter, RESPAWN_MIN_MS } from "./sidecar.ts";
 import { FORK_TURN_WAIT_MS, forksForPlugins } from "./fork-ask.ts";
 import { agentMessage } from "./subagents.ts";
 import { PERMIT_TIMEOUT_MS } from "./tools.ts";
@@ -821,11 +820,56 @@ async function fireStep<E, Y, R>(
   }
 }
 
-/** The `index`th sidecar the module spawned. */
-function spawned(fake: Fake, index: number): Fake["spawns"][number] {
-  const spawn = fake.spawns[index];
-  if (spawn === undefined) throw new Error(`no spawn #${index}`);
-  return spawn;
+/** The daemon writes requests to the run on the module's pipe open now
+ * (DR-0071 §6 stage 4): each line of `text` is a request, as the line a
+ * sidecar would copy, and goes as a `module_request` push to session `sid`
+ * (the session's id now unless given). A line that is not JSON goes as the
+ * text it is. */
+function daemonAsks(fake: Fake, text: string, sid = fake.sid.value): void {
+  const pipe = fake.pipes?.opened.at(-1);
+  if (pipe === undefined) throw new Error("no pipe open");
+  for (const line of text.split("\n")) {
+    if (line === "") continue;
+    pipe.write(`${JSON.stringify({ ev: "module_request", sid, request: requestOf(line) })}\n`);
+  }
+}
+
+/** A request line as the value it carries, or its text when it is not
+ * JSON. */
+function requestOf(line: string): unknown {
+  try {
+    const value: unknown = JSON.parse(line);
+    return value;
+  } catch {
+    return line;
+  }
+}
+
+/** End the pipe open now, as one whose connection closed ends, and open the
+ * next once the wait before it is over; settle until the run is named on it
+ * as the session's id now. */
+async function reopenPipe(fake: Fake): Promise<void> {
+  const ended = fake.pipes?.opened.length ?? 0;
+  fake.pipes?.opened.at(-1)?.exit(1);
+  await settle();
+  const wait = fake.timers.find((t) => t.ms === PIPE_REOPEN_MIN_MS && !t.cancelled);
+  if (wait === undefined) throw new Error("no wait before the next pipe");
+  wait.cancelled = true;
+  wait.fn();
+  await untilNameOn(fake, ended, fake.sid.value);
+}
+
+/** Settle until the run is named as `sid` on the `index`th pipe. */
+async function untilNameOn(fake: Fake, index: number, sid: string): Promise<void> {
+  const named = (): boolean => namesOn(fake, index).some((n) => n.sid === sid);
+  for (let i = 0; i < 20 && !named(); i++) await settle();
+  expect(named()).toBe(true);
+  await settle();
+}
+
+/** The run's names on the `index`th pipe (`module_hello`), in order. */
+function namesOn(fake: Fake, index = 0): JsonObject[] {
+  return (fake.pipes?.opened[index]?.requests ?? []).filter((r) => r.op === "module_hello");
 }
 
 function lastTimer(fake: Fake): Timer {
@@ -1244,7 +1288,8 @@ describe("handlePromptSend: a bash mode command", () => {
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
     await settle();
-    spawned(fake, 0).stream.push(
+    daemonAsks(
+      fake,
       '{"v":1,"op":"prompt.send","id":"b1","args":{"text":"ls -la","mode":"bash"}}\n',
     );
     expect(await nextReply(fake)).toEqual({ id: "b1", ok: true, result: { outcome: "accepted" } });
@@ -1346,29 +1391,28 @@ describe("ccmsg sidecar begin", () => {
   });
 });
 
-describe("the sidecar the module keeps", () => {
-  test("session.start spawns it; a prompt.send line becomes a fill and a reply", async () => {
+// DR-0071 §6 stage 4: the daemon's requests come on the module's pipe; the
+// module starts no sidecar.
+describe("the daemon's requests on the module's pipe", () => {
+  test("session.start opens the pipe and starts no sidecar; a prompt.send request becomes a fill and a reply on it", async () => {
     const fake = fakeEngine({ onEnter: submitComposer });
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
-    await settle();
-    const argv = spawned(fake, 0).argv;
-    expect(argv).toEqual([
-      "/plugin/bin/ccmsg",
-      "sidecar",
-      "--sid",
-      fake.sid.value,
-      "--run",
-      flagOf(argv, "--run"),
-      "--started-at",
-      flagOf(argv, "--started-at"),
-      "--hyoui-session-id",
-      "term-1",
+    await untilNamed(fake);
+    expect(fake.spawns).toEqual([]);
+    expect(fake.pipes?.opened.map((p) => p.argv)).toEqual([
+      ["/plugin/bin/ccmsg", "sidecar", "pipe"],
     ]);
-    // A time off the module's clock: epoch milliseconds.
-    expect(Number.isSafeInteger(Number(flagOf(argv, "--started-at")))).toBe(true);
-    spawned(fake, 0).stream.push('{"v":1,"op":"prompt.send","id":"r9",');
-    spawned(fake, 0).stream.push('"args":{"text":"hello"}}\n');
+    // The push comes in two pieces: the module reads lines, not pieces.
+    const push = JSON.stringify({
+      ev: "module_request",
+      sid: fake.sid.value,
+      request: { v: 1, op: "prompt.send", id: "r9", args: { text: "hello" } },
+    });
+    const pipe = fake.pipes?.opened[0];
+    if (pipe === undefined) throw new Error("no pipe");
+    pipe.write(push.slice(0, 40));
+    pipe.write(`${push.slice(40)}\n`);
     expect(await nextReply(fake)).toEqual({
       id: "r9",
       ok: true,
@@ -1378,22 +1422,23 @@ describe("the sidecar the module keeps", () => {
     expect(fake.runs).toEqual([["hyoui", "input", "term-1", "key:Enter"]]);
   });
 
-  // The sidecar names the run to the daemon with what the module itself
-  // knows — the config dir as `$.env.get` reads it, the terminal checked to
-  // be its own, and when the module was loaded — and not the pid: the daemon
-  // finds the pid itself.
-  test("the sidecar is told the run, the config dir and the terminal, and no pid", async () => {
+  // The name says the run takes the daemon's requests on the pipe, which is
+  // how the daemon knows to write them there rather than to a sidecar's
+  // socket (DR-0071 §5).
+  test("the name carries the run, the config dir and the terminal, and that requests go on the pipe", async () => {
     const fake = fakeEngine({
       env: { CLAUDE_CONFIG_DIR: "/h/.claude-a", HYOUI_SESSION_ID: "term-1" },
     });
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
-    await settle();
-    const argv = spawned(fake, 0).argv;
-    expect(flagOf(argv, "--config-dir")).toBe("/h/.claude-a");
-    expect(flagOf(argv, "--hyoui-session-id")).toBe("term-1");
-    expect(argv).not.toContain("--pid");
-    expect(parseWith(SidecarRunIdSchema, flagOf(argv, "--run")).ok).toBe(true);
+    await untilNamed(fake);
+    const [name] = namesOn(fake);
+    expect(name?.config_dir).toBe("/h/.claude-a");
+    expect(name?.hyoui_session_id).toBe("term-1");
+    expect(name?.takes_requests).toBe(true);
+    expect(parseWith(SidecarRunIdSchema, name?.run_id).ok).toBe(true);
+    // A time off the module's clock.
+    expect(Number.isSafeInteger(name?.started_at)).toBe(true);
     expect(fake.runs).toEqual([]);
   });
 
@@ -1401,36 +1446,33 @@ describe("the sidecar the module keeps", () => {
     const fake = fakeEngine({ env: {} });
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
-    await settle();
-    const argv = spawned(fake, 0).argv;
-    expect(argv).not.toContain("--config-dir");
-    expect(argv).not.toContain("--hyoui-session-id");
+    await untilNamed(fake);
+    const [name] = namesOn(fake);
+    expect(name).toBeDefined();
+    expect(name?.config_dir).toBeUndefined();
+    expect(name?.hyoui_session_id).toBeUndefined();
   });
 
-  // One run, one id, for the module's whole load: a sidecar started again
-  // and a sidecar under a new session id (/clear) name the same run, which is
-  // how the daemon tells a session that changed its id from one that never
-  // had a module.
-  test("the run id and start stay the same across sidecars and session ids", async () => {
+  // One run, one id, for the module's whole load: a pipe opened again and a
+  // name under a new session id (/clear) name the same run, which is how the
+  // daemon tells a session that changed its id from one that never had a
+  // module.
+  test("the run id and start stay the same across pipes and session ids", async () => {
     const fake = fakeEngine();
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
-    await settle();
-    spawned(fake, 0).stream.end();
-    await settle();
-    lastTimer(fake).fn();
-    await settle();
+    await untilNamed(fake);
+    await reopenPipe(fake);
     fake.sid.value = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     await fire(fake, "command.run", command("clear"), async () => ({}));
-    await settle();
-    expect(fake.spawns.length).toBe(3);
-    const runs = fake.spawns.map((s) => [flagOf(s.argv, "--run"), flagOf(s.argv, "--started-at")]);
-    expect(new Set(runs.map((r) => r.join(" "))).size).toBe(1);
-    expect(fake.spawns.map((s) => flagOf(s.argv, "--sid"))).toEqual([
+    await untilNameOn(fake, 1, fake.sid.value);
+    const names = [...namesOn(fake, 0), ...namesOn(fake, 1)];
+    expect(names.map((n) => n.sid)).toEqual([
       "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
       "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
       "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee",
     ]);
+    expect(new Set(names.map((n) => JSON.stringify([n.run_id, n.started_at]))).size).toBe(1);
   });
 
   test("another load of the module is another run", async () => {
@@ -1440,79 +1482,87 @@ describe("the sidecar the module keeps", () => {
     const two = fakeEngine();
     registerOn(two);
     await fire(two, "session.start", START, async () => ({}));
-    await settle();
-    expect(flagOf(spawned(one, 0).argv, "--run")).not.toBe(flagOf(spawned(two, 0).argv, "--run"));
+    await untilNamed(one);
+    await untilNamed(two);
+    expect(namesOn(one)[0]?.run_id).not.toBe(namesOn(two)[0]?.run_id);
   });
 
   // session.start runs again on a reload of the session's modules; under the
-  // same id the sidecar it has is kept.
-  test("session.start twice under one id keeps one sidecar", async () => {
+  // same id the pipe it has is kept, and the run is not named again.
+  test("session.start twice under one id keeps one pipe", async () => {
     const fake = fakeEngine();
     registerOn(fake);
     await Promise.all([
       fire(fake, "session.start", START, async () => ({})),
       fire(fake, "session.start", START, async () => ({})),
     ]);
-    await settle();
-    expect(fake.spawns.length).toBe(1);
+    await untilNamed(fake);
+    expect(fake.pipes?.opened.length).toBe(1);
+    expect(namesOn(fake).length).toBe(1);
   });
 
-  test("a sidecar that ends is started again after a delay", async () => {
-    const fake = fakeEngine();
+  // DR-0071 Q3: a request to the id the session had before /clear, read
+  // after the module moved on, is the old session's: its text is kept out.
+  test("a prompt.send to the id the session left: session_changed, answered on the same pipe", async () => {
+    const fake = fakeEngine({ onEnter: submitComposer });
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
-    await settle();
-    spawned(fake, 0).stream.end();
-    await settle();
-    expect(fake.spawns.length).toBe(1);
-    const respawn = lastTimer(fake);
-    expect(respawn.ms).toBe(RESPAWN_MIN_MS);
-    respawn.fn();
-    await settle();
-    expect(fake.spawns.length).toBe(2);
-    // Dying young again doubles the wait.
-    spawned(fake, 1).stream.end();
-    await settle();
-    expect(lastTimer(fake).ms).toBe(RESPAWN_MIN_MS * 2);
-  });
-
-  // command.run settles after the session moved to its new id (DR-0039 §2).
-  for (const name of ["clear", "resume"]) {
-    test(`a new session id (/${name}) replaces the sidecar`, async () => {
-      const fake = fakeEngine();
-      registerOn(fake);
-      await fire(fake, "session.start", START, async () => ({}));
-      await settle();
-      await fire(fake, "command.run", command(name), async () => {
-        fake.sid.value = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-        return {};
-      });
-      await settle();
-      expect(spawned(fake, 0).stream.returned.value).toBe(true);
-      expect(fake.spawns.map((s) => flagOf(s.argv, "--sid"))).toEqual([
-        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-        "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-      ]);
-      // The replaced sidecar's end is not answered with a respawn (the waits
-      // for the replies of what the module asked on its pipe are cancelled
-      // once answered).
-      expect(fake.timers.filter((t) => !t.cancelled)).toEqual([]);
+    await untilNamed(fake);
+    const oldSid = fake.sid.value;
+    await fire(fake, "session.end", { reason: "clear" }, async () => ({}));
+    await fire(fake, "command.run", command("clear"), async () => {
+      fake.sid.value = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+      return {};
     });
-  }
+    await untilNameOn(fake, 0, fake.sid.value);
+    daemonAsks(fake, '{"v":1,"op":"prompt.send","id":"old","args":{"text":"late"}}', oldSid);
+    expect(await nextReply(fake)).toEqual({
+      id: "old",
+      ok: true,
+      result: { outcome: "not_delivered", reason: "session_changed" },
+    });
+    expect(fake.fills).toEqual([]);
+    expect(fake.pipes?.opened.length).toBe(1);
+  });
 
-  test("another command keeps the sidecar", async () => {
+  // DR-0071 Q6: a reply goes on the pipe its request came on, and is dropped
+  // when that pipe ended first; it is not sent on the next one.
+  test("a reply whose pipe ended first is dropped, and not sent on the next pipe", async () => {
+    let renamed: () => void = () => {};
+    const renaming = new Promise<void>((resolve) => {
+      renamed = resolve;
+    });
+    const fake = fakeEngine({
+      commandRun: async (input) => {
+        if (input.command === "rename") await renaming;
+      },
+    });
+    registerOn(fake);
+    await fire(fake, "session.start", START, async () => ({}));
+    await untilNamed(fake);
+    daemonAsks(fake, '{"v":1,"op":"session.rename","id":"q6","args":{"name":"n"}}');
+    await settle();
+    await reopenPipe(fake);
+    renamed();
+    for (let i = 0; i < 5; i++) await settle();
+    expect(fake.logs).toContain("ccmsg: reply q6 not sent (not_sent): the pipe has ended");
+    expect(fake.replies).toEqual([]);
+    expect(fake.pipes?.opened.length).toBe(2);
+  });
+
+  test("another command keeps the pipe, and names nothing again", async () => {
     const fake = fakeEngine();
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
-    await settle();
+    await untilNamed(fake);
     await fire(fake, "command.run", command("compact"), async () => ({}));
     await settle();
-    expect(fake.spawns.length).toBe(1);
-    expect(spawned(fake, 0).stream.returned.value).toBe(false);
+    expect(fake.pipes?.opened.length).toBe(1);
+    expect(namesOn(fake).length).toBe(1);
   });
 });
 
-describe("sessions without a composer get no sidecar", () => {
+describe("sessions without a composer get no pipe and no sidecar", () => {
   for (const [name, e] of [
     ["isInteractive false (-p)", { isInteractive: false, surface: null }],
     ["surface null", { isInteractive: true, surface: null }],
@@ -1523,6 +1573,7 @@ describe("sessions without a composer get no sidecar", () => {
       await fire(fake, "session.start", e, async () => ({}));
       await fire(fake, "command.run", command("clear"), async () => ({}));
       await settle();
+      expect(fake.pipes?.opened).toEqual([]);
       expect(fake.spawns).toEqual([]);
     });
   }
@@ -1534,10 +1585,11 @@ describe("sessions without a composer get no sidecar", () => {
     registerOn(fake);
     await fire(fake, "command.run", command("clear"), async () => ({}));
     await settle();
+    expect(fake.pipes?.opened).toEqual([]);
     expect(fake.spawns).toEqual([]);
   });
 
-  test("an interactive session.start does start one", async () => {
+  test("an interactive session.start does open one", async () => {
     const fake = fakeEngine();
     registerOn(fake);
     await fire(
@@ -1547,7 +1599,7 @@ describe("sessions without a composer get no sidecar", () => {
       async () => ({}),
     );
     await settle();
-    expect(fake.spawns.length).toBe(1);
+    expect(fake.pipes?.opened.length).toBe(1);
   });
 });
 
@@ -1634,7 +1686,7 @@ describe("a session that changes its id (/clear)", () => {
     await fire(fake, "session.start", START, async () => ({}));
     await settle();
     const oldSid = fake.sid.value;
-    spawned(fake, 0).stream.push('{"v":1,"op":"prompt.send","id":"old","args":{"text":"late"}}\n');
+    daemonAsks(fake, '{"v":1,"op":"prompt.send","id":"old","args":{"text":"late"}}\n');
     await fire(fake, "session.end", { reason: "clear" }, async () => ({}));
     expect(await nextReply(fake)).toEqual({
       id: "old",
@@ -1655,7 +1707,7 @@ async function replyTo(fake: Fake, line: string): Promise<SidecarReply> {
   await fire(fake, "session.start", START, async () => ({}));
   await settle();
   const from = fake.replies.length;
-  spawned(fake, 0).stream.push(`${line}\n`);
+  daemonAsks(fake, `${line}\n`);
   return nextReply(fake, from);
 }
 
@@ -1694,7 +1746,7 @@ describe("requests the module answers without running prompt.send", () => {
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
     await settle();
-    spawned(fake, 0).stream.push(`${lines.join("\n")}\n`);
+    daemonAsks(fake, `${lines.join("\n")}\n`);
     await settle();
     expect(fake.runs).toEqual([]);
     expect(fake.fills).toEqual([]);
@@ -1703,19 +1755,12 @@ describe("requests the module answers without running prompt.send", () => {
     );
   });
 
-  // The reply goes on the module's pipe (DR-0071 §6 stage 2); no pipe open
-  // (no daemon runs, or the pipe is being opened again) is nothing sent.
-  test("a reply that cannot be sent is logged, and answering does not throw", async () => {
-    const fake = fakeEngine();
-    const state = registerOn(fake);
-    expect(
-      await answer(fake.$, state, fake.sid.value, 0, '{"v":1,"op":"describe","id":"q6","args":{}}'),
-    ).toBeUndefined();
-    expect(fake.logs).toContain("ccmsg: reply q6 not sent (no_daemon): no pipe is open");
-  });
-
-  test("describe lists the ops and the ccmsg version beside the module", async () => {
-    const fake = fakeEngine({ version: "1.2.3" });
+  // DR-0071 Q9: the version is the plugin's package.json's, read without
+  // starting the CLI.
+  test("describe lists the ops and the plugin's version", async () => {
+    const fake = fakeEngine({
+      files: { "/plugin/package.json": '{ "name": "ccmsg", "version": "1.2.3" }' },
+    });
     registerOn(fake);
     const reply = await replyTo(fake, '{"v":1,"op":"describe","id":"d1","args":{}}');
     const result: DescribeResult = {
@@ -1737,11 +1782,13 @@ describe("requests the module answers without running prompt.send", () => {
       version: "1.2.3",
     };
     expect(reply).toEqual({ id: "d1", ok: true, result });
-    expect(fake.runs[0]).toEqual(["/plugin/bin/ccmsg", "version"]);
+    expect(fake.runs).toEqual([]);
   });
 
-  test("describe without a version when ccmsg cannot say", async () => {
-    const fake = fakeEngine({ version: new Error("ENOENT") });
+  test("describe without a version when the plugin's package.json does not say it", async () => {
+    const fake = fakeEngine({
+      files: { "/plugin/package.json": new Error("HooksError: $.fs.read failed: ENOENT") },
+    });
     registerOn(fake);
     const reply = await replyTo(fake, '{"v":1,"op":"describe","id":"d2","args":{}}');
     expect(reply).toEqual({ id: "d2", ok: true, result: { v: [1], ops: [...SIDECAR_OP_NAMES] } });
@@ -1781,14 +1828,11 @@ async function untilLastFacts(fake: Fake, pred: (facts: SessionFacts) => boolean
   expect(holds()).toBe(true);
 }
 
-/** The facts the module answers the daemon's `session.facts` with, asked
- * through the latest sidecar as the daemon asks when the run is named
- * (DR-0071 Q5). */
+/** The facts the module answers the daemon's `session.facts` with, asked on
+ * the pipe as the daemon asks when the run is named (DR-0071 Q5). */
 async function askedFacts(fake: Fake): Promise<SessionFacts> {
-  const sidecar = fake.spawns.at(-1);
-  if (sidecar === undefined) throw new Error("no sidecar");
   const from = fake.replies.length;
-  sidecar.stream.push(`{"v":1,"op":"session.facts","id":"f${String(from)}","args":{}}\n`);
+  daemonAsks(fake, `{"v":1,"op":"session.facts","id":"f${String(from)}","args":{}}\n`);
   const reply = await nextReply(fake, from);
   if (!reply.ok) throw new Error("session.facts failed");
   const read = parseWith(SessionFactsSchema, reply.result);
@@ -1814,7 +1858,7 @@ describe("the facts the module sends of its session (session.facts)", () => {
     const fake = fakeEngine();
     await startedSession(fake);
     const from = fake.replies.length;
-    spawned(fake, 0).stream.push('{"v":1,"op":"session.facts","id":"f1","args":{}}\n');
+    daemonAsks(fake, '{"v":1,"op":"session.facts","id":"f1","args":{}}\n');
     const reply = await nextReply(fake, from);
     if (!reply.ok) throw new Error("session.facts failed");
     const read = parseWith(SessionFactsSchema, reply.result);
@@ -2360,7 +2404,8 @@ describe("the overrides of the session's requests", () => {
   /** The daemon hands the session override over the sidecar. */
   async function session(fake: Fake, override: object): Promise<SidecarReply> {
     const at = fake.replies.length;
-    spawned(fake, 0).stream.push(
+    daemonAsks(
+      fake,
       `${JSON.stringify({ v: 1, op: "request.override", id: `o${at}`, args: override })}\n`,
     );
     return nextReply(fake, at);
@@ -2626,7 +2671,7 @@ describe("stopping the main loop's turn (turn.abort)", () => {
   /** The daemon asks turn.abort over the sidecar; the module's reply. */
   async function abort(fake: Fake): Promise<SidecarReply> {
     const at = fake.replies.length;
-    spawned(fake, 0).stream.push(`${ABORT}\n`);
+    daemonAsks(fake, `${ABORT}\n`);
     return nextReply(fake, at);
   }
 
@@ -2749,7 +2794,7 @@ describe("a btw's fork (fork.ask, fork.stop)", () => {
     return { fake, state };
   }
   function send(fake: Fake, line: string): void {
-    spawned(fake, 0).stream.push(line);
+    daemonAsks(fake, line);
   }
   /** Run the module's agent.report hook as the engine would; `beneath` is
    * the report delivered to the parent when the hook passes it on. */
@@ -3112,7 +3157,7 @@ describe("renaming the session (session.rename)", () => {
   /** The daemon asks session.rename over the sidecar; the module's reply. */
   function rename(fake: Fake): Promise<SidecarReply> {
     const at = fake.replies.length;
-    spawned(fake, 0).stream.push(`${RENAME}\n`);
+    daemonAsks(fake, `${RENAME}\n`);
     return nextReply(fake, at);
   }
   /** A `$.command.run` that ends only when the test says. */
@@ -3159,7 +3204,7 @@ describe("renaming the session (session.rename)", () => {
     const pending = held();
     const { fake } = await started({ commandRun: pending.run });
     const at = fake.replies.length;
-    spawned(fake, 0).stream.push(`${RENAME}\n`);
+    daemonAsks(fake, `${RENAME}\n`);
     await settle();
     const timer = fake.timers.find((t) => t.ms === RENAME_WAIT_MS && !t.cancelled);
     if (timer === undefined) throw new Error("no wait for the run");
@@ -3267,7 +3312,8 @@ describe("the subagents", () => {
       { id: B, description: "ccmsg btw", type: "fork" },
     ]);
 
-    spawned(fake, 0).stream.push(
+    daemonAsks(
+      fake,
       `${JSON.stringify({ v: 1, op: "fork.ask", id: "f1", args: { key: "k1", prompt: "q" } })}\n`,
     );
     for (let i = 0; i < 20 && fake.agentSpawns.length === 0; i++) await settle();
@@ -3288,7 +3334,8 @@ describe("the subagents", () => {
     // Each request on the sidecar, and the reply the module sent for it.
     const append = async (agentId: string, text: string) => {
       const before = fake.replies.length;
-      spawned(fake, 0).stream.push(
+      daemonAsks(
+        fake,
         `${JSON.stringify({ v: 1, op: "agent.append", id: "g1", args: { agentId, text } })}\n`,
       );
       return nextReply(fake, before);
@@ -4868,9 +4915,7 @@ describe("notice.append", () => {
 
   async function append(fake: Fake, args: object) {
     const before = fake.replies.length;
-    spawned(fake, 0).stream.push(
-      `${JSON.stringify({ v: 1, op: "notice.append", id: "n1", args })}\n`,
-    );
+    daemonAsks(fake, `${JSON.stringify({ v: 1, op: "notice.append", id: "n1", args })}\n`);
     return nextReply(fake, before);
   }
 
@@ -5363,22 +5408,22 @@ describe("the terminal the module presses keys on is checked to be its own", () 
     });
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
-    await settle();
-    const argv = spawned(fake, 0).argv;
-    expect(argv).not.toContain("--hyoui-session-id");
-    expect(flagOf(argv, "--config-dir")).toBe("/h/.claude-a");
+    await untilNamed(fake);
+    const [name] = namesOn(fake);
+    expect(name?.hyoui_session_id).toBeUndefined();
+    expect(name?.config_dir).toBe("/h/.claude-a");
   });
 
-  test("its own terminal is checked before the sidecar is named, and named", async () => {
+  test("its own terminal is checked before the run is named, and named", async () => {
     const fake = fakeEngine();
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
-    await settle();
+    await untilNamed(fake);
     expect(fake.checks).toEqual(terminalChecks("term-1"));
-    expect(flagOf(spawned(fake, 0).argv, "--hyoui-session-id")).toBe("term-1");
+    expect(namesOn(fake)[0]?.hyoui_session_id).toBe("term-1");
   });
 
-  test("checked once per run: the sidecar and every prompt.send after it share it", async () => {
+  test("checked once per run: the name and every prompt.send after it share it", async () => {
     const fake = fakeEngine({ onEnter: submitComposer });
     const state = registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
@@ -5492,21 +5537,18 @@ describe("the terminal the module presses keys on is checked to be its own", () 
     expect(fake.checks).toEqual(terminalChecks("term-1"));
   });
 
-  test("an unreadable check at the sidecar's start is made again when it starts again", async () => {
+  test("an unreadable check at the run's name is made again when the pipe is opened again", async () => {
     const answers: (CommandRun | Error)[] = [new Error("timed out")];
     const fake = fakeEngine({ hyouiStatus: () => answers.shift() ?? statusOf(4242) });
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
-    await settle();
-    expect(spawned(fake, 0).argv).not.toContain("--hyoui-session-id");
-    spawned(fake, 0).stream.end();
-    await settle();
-    lastTimer(fake).fn();
-    await settle();
-    expect(flagOf(spawned(fake, 1).argv, "--hyoui-session-id")).toBe("term-1");
+    await untilNamed(fake);
+    expect(namesOn(fake, 0)[0]?.hyoui_session_id).toBeUndefined();
+    await reopenPipe(fake);
+    expect(namesOn(fake, 1)[0]?.hyoui_session_id).toBe("term-1");
   });
 
-  test("a prompt.send that confirms the terminal starts the sidecar again to name it", async () => {
+  test("a prompt.send that confirms the terminal names the run again with it, on the same pipe", async () => {
     const answers: (CommandRun | Error)[] = [{ exitCode: 1, stdout: "", stderr: "busy\n" }];
     const fake = fakeEngine({
       onEnter: submitComposer,
@@ -5514,15 +5556,20 @@ describe("the terminal the module presses keys on is checked to be its own", () 
     });
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
-    await settle();
-    expect(spawned(fake, 0).argv).not.toContain("--hyoui-session-id");
-    spawned(fake, 0).stream.push('{"v":1,"op":"prompt.send","id":"r9","args":{"text":"hello"}}\n');
+    await untilNamed(fake);
+    expect(namesOn(fake)[0]?.hyoui_session_id).toBeUndefined();
+    daemonAsks(fake, '{"v":1,"op":"prompt.send","id":"r9","args":{"text":"hello"}}\n');
     expect(await nextReply(fake)).toEqual({ id: "r9", ok: true, result: { outcome: "accepted" } });
-    await settle();
-    expect(spawned(fake, 0).stream.returned.value).toBe(true);
-    lastTimer(fake).fn();
-    await settle();
-    expect(flagOf(spawned(fake, 1).argv, "--hyoui-session-id")).toBe("term-1");
+    for (let i = 0; i < 5; i++) await settle();
+    expect(fake.pipes?.opened.length).toBe(1);
+    const names = namesOn(fake);
+    expect(names.map((n) => [n.sid, n.hyoui_session_id ?? null])).toEqual([
+      [fake.sid.value, null],
+      [fake.sid.value, "term-1"],
+    ]);
+    // The name is read after the reply went: the request is answered first.
+    const ops = (fake.pipes?.opened[0]?.requests ?? []).map((r) => r.op);
+    expect(ops.indexOf("sidecar_reply")).toBeLessThan(ops.lastIndexOf("module_hello"));
   });
 
   // sandbox-exec refuses to run `/bin/ps` (setuid); the shell's own $PPID
@@ -5576,10 +5623,10 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
     requests.filter((r) => r.op !== "agy_models" && r.op !== "session_facts");
   const OTHER_SID = "bbbbbbbb-2222-4333-8444-555555555555";
 
-  // The pipe is the CLI beside the module; its run's name is the run the
-  // sidecar names (the daemon counts one run), with the session's place as
-  // the state file says and the terminal checked to be this claude's.
-  test("session.start opens `ccmsg sidecar pipe` and names the run the sidecar names", async () => {
+  // The pipe is the CLI beside the module; its run's name has the session's
+  // place as the state file says, the terminal checked to be this claude's,
+  // and that the run takes the daemon's requests on the pipe.
+  test("session.start opens `ccmsg sidecar pipe` and names the run on it", async () => {
     const pipes = fakePipes();
     const fake = fakeEngine({
       pipes,
@@ -5602,8 +5649,11 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
     await settle();
     await settle();
     expect(pipes.opened.map((p) => p.argv)).toEqual([["/plugin/bin/ccmsg", "sidecar", "pipe"]]);
-    const sidecarArgv = spawned(fake, 0).argv;
     const [name] = pipes.opened[0]?.requests ?? [];
+    const runId = name?.run_id;
+    const startedAt = name?.started_at;
+    if (typeof runId !== "string" || typeof startedAt !== "number") throw new Error("no run named");
+    expect(parseWith(SidecarRunIdSchema, runId).ok).toBe(true);
     expect(name).toEqual({
       op: "module_hello",
       sid: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
@@ -5613,9 +5663,10 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
       repo_root: "/",
       branch: "main",
       config_dir: "/h/.claude-a",
-      run_id: flagOf(sidecarArgv, "--run"),
-      started_at: Number(flagOf(sidecarArgv, "--started-at")),
+      run_id: runId,
+      started_at: startedAt,
       hyoui_session_id: "term-1",
+      takes_requests: true,
       request_id: "m1",
     });
     expect(fake.logs).toContain(
@@ -5660,7 +5711,8 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
   });
 
   // DR-0071 §8: a Claude Code before 2.1.336 has no `$.process.open`. The
-  // module keeps no pipe and says so once; the sidecar is kept as before.
+  // module keeps no pipe and says so once, and starts no sidecar either: the
+  // daemon has no way to it, as to a session without a module.
   test("a Claude Code without $.process.open: no pipe, one line in the debug log", async () => {
     const fake = fakeEngine({ pipes: null });
     registerOn(fake);
@@ -5674,7 +5726,7 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
     expect(fake.logs.filter((l) => l.startsWith("ccmsg pipe:"))).toEqual([
       "ccmsg pipe: this Claude Code cannot hold a child open ($.process.open, 2.1.336 or later): no pipe to the daemon (TypeError: $.process.open is not a function)",
     ]);
-    expect(fake.spawns.length).toBe(2);
+    expect(fake.spawns).toEqual([]);
     expect(fake.timers).toEqual([]);
   });
 
@@ -5704,7 +5756,7 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
     await fire(fake, "session.start", START, async () => ({}));
     await settle();
     await fire(fake, "session.append", ROW, async () => ({}));
-    spawned(fake, 0).stream.push(`${DESCRIBE}\n`);
+    daemonAsks(fake, `${DESCRIBE}\n`);
     await nextReply(fake);
     await settle();
     const ops = talk(fake.pipes?.opened[0]?.requests).map((r) => r.op);
@@ -5713,22 +5765,20 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
   });
 
   // DR-0071 Q5: a daemon from before the pipe's name is told by its refusal
-  // of the name; neither the rows nor the replies go to it, nor by another
-  // way (POST /op): the session's next begin replaces that daemon.
-  test("a daemon from before the pipe's name: rows and replies are not sent (outdated)", async () => {
+  // of the name; the rows do not go to it, nor by another way (POST /op, a
+  // sidecar for its requests): the session's next begin replaces that
+  // daemon.
+  test("a daemon from before the pipe's name: rows are not sent (outdated), and no sidecar starts", async () => {
     const fake = fakeEngine({ sockets: "old" });
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
     await settle();
     await fire(fake, "session.append", ROW, async () => ({}));
-    spawned(fake, 0).stream.push(`${DESCRIBE}\n`);
     for (let i = 0; i < 5; i++) await settle();
     expect(fake.logs).toContain("ccmsg: transcript_push not delivered (outdated)");
-    expect(fake.logs).toContain(
-      "ccmsg: reply d1 not sent (outdated): the daemon is older than this plugin",
-    );
     expect(fake.pipes?.opened[0]?.requests.map((r) => r.op)).toEqual(["module_hello"]);
     expect(fake.asked).toEqual([]);
+    expect(fake.spawns).toEqual([]);
   });
 
   // DR-0071 Q3: after /clear the same pipe is named under the new id. Until
@@ -5761,9 +5811,7 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
     await settle();
-    spawned(fake, 0).stream.push(
-      '{"v":1,"op":"session.rename","id":"r1","args":{"name":"before clear"}}\n',
-    );
+    daemonAsks(fake, '{"v":1,"op":"session.rename","id":"r1","args":{"name":"before clear"}}\n');
     await settle();
     await fire(fake, "command.run", command("clear"), async () => {
       fake.sid.value = NEW;

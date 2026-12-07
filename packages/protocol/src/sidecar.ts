@@ -1,11 +1,14 @@
-// The sidecar's requests and replies (DR-0035 §3), as schemas (DR-0038).
+// The daemon's requests to a session's hooks module and the module's replies
+// (DR-0035 §3), as schemas (DR-0038).
 //
-// The daemon writes one request per line to a session run's sidecar socket;
-// the sidecar copies the line to the session's hooks module unread. The module
-// answers every request it can name (one with an `id`) with one reply, which
-// it hands the daemon as a SidecarReplyRequest over `POST /op` (DR-0046). A
-// request names an operation (`op`), so what the module can be asked grows by
-// adding ops, not by changing the line.
+// The daemon writes each request on the module's pipe (DR-0071), inside a
+// `module_request` push; to a run of a module from before that, it writes
+// the request as one line to the run's sidecar socket, and the sidecar copies
+// the line to the module unread. The module answers every request it can
+// name (one with an `id`) with one reply, which it hands the daemon as a
+// SidecarReplyRequest on its pipe (a module from before it: over `POST /op`,
+// DR-0046). A request names an operation (`op`), so what the module can be
+// asked grows by adding ops, not by changing the request.
 //
 // The hooks module bundles this file, so it imports nothing but valibot,
 // parse.ts and request-override.ts.
@@ -587,6 +590,32 @@ export const SidecarRequestSchema = v.variant("op", [
 ]);
 export type SidecarRequest = Output<typeof SidecarRequestSchema>;
 export type SidecarRequestOf<Op extends SidecarOp> = Extract<SidecarRequest, { op: Op }>;
+
+// --- a request on the module's pipe ------------------------------------------
+
+/** A request to a session's hooks module as the daemon writes it on the
+ * module's pipe (DR-0071 §6 stage 4, Q2): the request (SidecarRequestSchema),
+ * unchanged, inside a push of the wire, with the session it is to: the id
+ * the run was named under on that pipe when the daemon wrote it. Only a run
+ * whose name says it takes requests on its pipe (`module_hello`'s
+ * `takes_requests`) is written to this way. The module answers it as any
+ * request, with sidecar_reply, on the same pipe. */
+export const MODULE_REQUEST_EVENT = "module_request";
+export const ModuleRequestEventSchema = v.object({
+  ev: v.literal(MODULE_REQUEST_EVENT),
+  sid: v.string(),
+  request: SidecarRequestSchema,
+});
+export type ModuleRequestEvent = Output<typeof ModuleRequestEventSchema>;
+
+/** A `module_request` push as the module reads it first: the request is
+ * read on its own (SidecarRequestSchema), so one the module does not run is
+ * told apart from a line that is not a request at all. */
+export const ModuleRequestEnvelopeSchema = v.object({
+  ev: v.literal(MODULE_REQUEST_EVENT),
+  sid: v.string(),
+  request: v.unknown(),
+});
 
 // --- replies ---------------------------------------------------------------
 

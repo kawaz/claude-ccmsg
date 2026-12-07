@@ -9,6 +9,7 @@
 // sidecar-call.ts.
 import type { ForkAskResult, ForkReason, ForkUsage } from "@ccmsg/protocol";
 import { callSidecar, type SidecarDeps } from "./sidecar-call.ts";
+import type { RunInbox } from "./sidecar-runs.ts";
 import type { SessionRunsView } from "./user-prompt.ts";
 
 /** How long a run's module has to say which ops it runs (`describe`: one
@@ -71,23 +72,23 @@ function endOf(result: ForkAskResult): BtwForkEnd {
 /** What one run's module says it can do for a btw. */
 type RunAbility = "forks" | "old" | "silent";
 
-async function abilityOf(sid: string, socket: string, deps: BtwForkDeps): Promise<RunAbility> {
-  const call = await callSidecar(socket, sid, "describe", {}, deps.describeDeadlineMs, deps);
+async function abilityOf(sid: string, to: RunInbox, deps: BtwForkDeps): Promise<RunAbility> {
+  const call = await callSidecar(to, sid, "describe", {}, deps.describeDeadlineMs, deps);
   if (call.write === "not_written" || call.reply === undefined) return "silent";
   if (!call.reply.ok || !call.reply.value.ok) return "silent";
   return call.reply.value.result.ops.includes("fork.ask") ? "forks" : "old";
 }
 
-/** Stop the fork asked under `key` of the run behind `socket`, and log how
+/** Stop the fork asked under `key` of the run written to at `to`, and log how
  * it went. Never rejects. */
 async function stopFork(
   sid: string,
-  socket: string,
+  to: RunInbox,
   key: string,
   why: string,
   deps: BtwForkDeps,
 ): Promise<void> {
-  const call = await callSidecar(socket, sid, "fork.stop", { key }, deps.describeDeadlineMs, deps);
+  const call = await callSidecar(to, sid, "fork.stop", { key }, deps.describeDeadlineMs, deps);
   const outcome =
     call.write === "not_written"
       ? "not_written"
@@ -130,20 +131,20 @@ export async function askBtwFork(
         };
   }
   let old = false;
-  for (const { socket } of runs) {
-    const ability = await abilityOf(sid, socket, deps);
+  for (const { to } of runs) {
+    const ability = await abilityOf(sid, to, deps);
     if (ability === "old") old = true;
     if (ability !== "forks") continue;
     if (stop.aborted) return { status: "failed", reason: "canceled", error: "取り消した" };
     const key = deps.newId();
     const args = { key, prompt };
-    const onStop = () => void stopFork(sid, socket, key, "canceled", deps);
+    const onStop = () => void stopFork(sid, to, key, "canceled", deps);
     stop.addEventListener("abort", onStop, { once: true });
-    const call = await callSidecar(socket, sid, "fork.ask", args, deps.forkDeadlineMs, deps);
+    const call = await callSidecar(to, sid, "fork.ask", args, deps.forkDeadlineMs, deps);
     stop.removeEventListener("abort", onStop);
     if (call.write === "not_written") continue;
     if (call.reply === undefined) {
-      if (!stop.aborted) void stopFork(sid, socket, key, "timeout", deps);
+      if (!stop.aborted) void stopFork(sid, to, key, "timeout", deps);
       return {
         status: "failed",
         reason: "timeout",

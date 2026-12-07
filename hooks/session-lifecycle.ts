@@ -9,9 +9,8 @@
 // new session: the id's generation moves on.
 //
 // A session without a composer (`-p`, the SDK) is not one ccmsg serves
-// (DR-0071 §7): the module begins nothing for it, and keeps no sidecar, no
-// pipe, no tools; it sends the daemon no facts, no rows and no event
-// samples.
+// (DR-0071 §7): the module begins nothing for it, and keeps no pipe, no
+// tools; it sends the daemon no facts, no rows and no event samples.
 import * as v from "valibot";
 import { errorText, type Output } from "@ccmsg/protocol/parse";
 import type { Engine } from "./engine.ts";
@@ -50,6 +49,16 @@ export function nextGeneration(
 ): void {
   state.generation += 1;
   state.awaiting = undefined;
+}
+
+/** The module serves the session under `sid` from now (its pipe's name goes
+ * under it): an id other than the one served moves the generation on. */
+export function followSessionId(
+  state: Pick<LifecycleState, "sid" | "generation"> & Pick<PromptSendState, "awaiting">,
+  sid: string,
+): void {
+  if (state.sid !== undefined && state.sid !== sid) nextGeneration(state);
+  state.sid = sid;
 }
 
 // The engine's input for each event, as far as this module reads it. The
@@ -107,8 +116,8 @@ export async function sessionBegin(
 
 /** The session started (or was reloaded): whether it has a composer, from
  * what the engine says of it, and its state file. No composer to fill (`-p`,
- * the SDK): nothing begun, no sidecar to keep (DR-0035 §3), no tools (DR-0039
- * §3), nothing sent (DR-0071 §7). */
+ * the SDK): nothing begun, no pipe to keep, no tools (DR-0039 §3), nothing
+ * sent (DR-0071 §7). */
 export function sessionStarted(
   $: Engine,
   state: Pick<LifecycleState, "interactive">,

@@ -7,6 +7,7 @@
 // through sidecar-call.ts. What the module does is hooks/session-rename.ts.
 import { ErrorCode } from "@ccmsg/protocol";
 import { callSidecar, type SidecarDeps } from "./sidecar-call.ts";
+import type { RunInbox } from "./sidecar-runs.ts";
 import type { SessionRunsView } from "./user-prompt.ts";
 
 /** How long the daemon waits for the modules to answer `session.rename`:
@@ -79,7 +80,8 @@ export function productionSessionRenameDeps(
 /** What became of the request at one run, for the daemon log. */
 export interface SessionRenameTry {
   id: string;
-  socket: string;
+  /** Where the try was written (RunInbox's name). */
+  to: string;
   result:
     | "unwritten"
     | "write_uncertain"
@@ -113,27 +115,27 @@ interface RunAnswer {
 /** One run's try: the module's answer, or why there is none. */
 async function tryRun(
   sid: string,
-  socket: string,
+  to: RunInbox,
   name: string,
   deps: SessionRenameDeps,
 ): Promise<RunAnswer> {
-  const call = await callSidecar(socket, sid, "session.rename", { name }, deps.deadlineMs, deps);
+  const call = await callSidecar(to, sid, "session.rename", { name }, deps.deadlineMs, deps);
   const { id } = call;
-  if (call.write === "not_written") return { attempt: { id, socket, result: "unwritten" } };
+  if (call.write === "not_written") return { attempt: { id, to: to.name, result: "unwritten" } };
   if (call.reply === undefined) {
     const result = call.write === "uncertain" ? "write_uncertain" : "unconfirmed";
-    return { attempt: { id, socket, result } };
+    return { attempt: { id, to: to.name, result } };
   }
   // A failure, or a result not of session.rename's shape (a module of
   // another ccmsg), says nothing of the rename.
   if (!call.reply.ok || !call.reply.value.ok) {
-    return { attempt: { id, socket, result: "unreadable" } };
+    return { attempt: { id, to: to.name, result: "unreadable" } };
   }
   const result = call.reply.value.result;
   if (result.outcome === "refused") {
-    return { attempt: { id, socket, result: "refused" }, refusal: result.message };
+    return { attempt: { id, to: to.name, result: "refused" }, refusal: result.message };
   }
-  return { attempt: { id, socket, result: result.outcome } };
+  return { attempt: { id, to: to.name, result: result.outcome } };
 }
 
 /** Ask every live run of `sid` to rename the session to `title` (already
@@ -149,7 +151,7 @@ export async function renameSession(
   deps: SessionRenameDeps,
 ): Promise<{ outcome: SessionRenameOutcome; tries: SessionRenameTry[] }> {
   const answered = await Promise.all(
-    deps.runs.liveOf(sid).map(({ socket }) => tryRun(sid, socket, title, deps)),
+    deps.runs.liveOf(sid).map(({ to }) => tryRun(sid, to, title, deps)),
   );
   const tries = answered.map((a) => a.attempt);
   const outcome = (): SessionRenameOutcome => {

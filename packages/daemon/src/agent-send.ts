@@ -12,6 +12,7 @@
 // same way, as an `agent.wake` request.
 import type { AgentSendReason, SendMessageReason } from "@ccmsg/protocol";
 import { callSidecar, type SidecarCall, type SidecarDeps } from "./sidecar-call.ts";
+import type { RunInbox } from "./sidecar-runs.ts";
 import type { SessionRunsView } from "./user-prompt.ts";
 
 /** The longest an agent send takes to answer: the write and the module's
@@ -42,7 +43,8 @@ export interface AgentSendDeps extends SidecarDeps {
  * said of a send it did not deliver. */
 export interface AgentSendTry {
   id: string;
-  socket: string;
+  /** Where the try was written (RunInbox's name). */
+  to: string;
   result:
     | "unwritten"
     | "write_uncertain"
@@ -69,7 +71,7 @@ export async function agentSend(
   const { sid, agentId, text, from } = message;
   return await askAgent(
     sid,
-    (socket, ms) => callSidecar(socket, sid, "agent.send", { agentId, from, text }, ms, deps),
+    (to, ms) => callSidecar(to, sid, "agent.send", { agentId, from, text }, ms, deps),
     deps,
   );
 }
@@ -83,31 +85,28 @@ export async function agentWake(
   const { sid, agentId } = target;
   return await askAgent(
     sid,
-    (socket, ms) => callSidecar(socket, sid, "agent.wake", { agentId }, ms, deps),
+    (to, ms) => callSidecar(to, sid, "agent.wake", { agentId }, ms, deps),
     deps,
   );
 }
 
-/** Ask the runs of `sid` in turn with `ask` (a run's sidecar socket and the
- * time left), stopping at the first that delivers. */
+/** Ask the runs of `sid` in turn with `ask` (where a run takes requests and
+ * the time left), stopping at the first that delivers. */
 async function askAgent(
   sid: string,
-  ask: (
-    socket: string,
-    ms: number,
-  ) => Promise<SidecarCall<"agent.send"> | SidecarCall<"agent.wake">>,
+  ask: (to: RunInbox, ms: number) => Promise<SidecarCall<"agent.send"> | SidecarCall<"agent.wake">>,
   deps: AgentSendDeps,
 ): Promise<AgentSendOutcome & { tries: AgentSendTry[] }> {
   const tries: AgentSendTry[] = [];
   const until = deps.now() + deps.deadlineMs;
   let noAgent = false;
-  for (const { socket } of deps.runs.liveOf(sid)) {
+  for (const { to } of deps.runs.liveOf(sid)) {
     const remaining = until - deps.now();
     if (remaining <= 0) return { outcome: "unconfirmed", tries };
-    const call = await ask(socket, remaining);
+    const call = await ask(to, remaining);
     const { id } = call;
     if (call.write === "not_written") {
-      tries.push({ id, socket, result: "unwritten" });
+      tries.push({ id, to: to.name, result: "unwritten" });
       continue;
     }
     // No answer (a module of a ccmsg from before the op gives none), or one
@@ -118,16 +117,21 @@ async function askAgent(
     if (answer === undefined) {
       tries.push({
         id,
-        socket,
+        to: to.name,
         result: call.write === "uncertain" ? "write_uncertain" : "unconfirmed",
       });
       return { outcome: "unconfirmed", tries };
     }
     if (answer.outcome === "delivered") {
-      tries.push({ id, socket, result: "delivered" });
+      tries.push({ id, to: to.name, result: "delivered" });
       return { outcome: "delivered", tries };
     }
-    tries.push({ id, socket, result: `not_delivered:${answer.reason}`, message: answer.message });
+    tries.push({
+      id,
+      to: to.name,
+      result: `not_delivered:${answer.reason}`,
+      message: answer.message,
+    });
     // An agent lives in one process of the session: another run may have it.
     // Nothing was delivered, so asking the next cannot deliver it twice. A
     // run that knew the agent and did not deliver to it is the agent's.

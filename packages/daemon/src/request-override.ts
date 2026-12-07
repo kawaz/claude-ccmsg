@@ -158,7 +158,8 @@ export function productionRequestOverrideDeps(deps: SidecarDeps): RequestOverrid
 /** What became of the change at one run, for the daemon log. */
 export interface RequestOverrideTry {
   id: string;
-  socket: string;
+  /** Where the try was written (RunInbox's name). */
+  to: string;
   result: "unwritten" | "write_uncertain" | "applied" | "unconfirmed";
 }
 
@@ -175,14 +176,15 @@ export async function sendRequestOverride(
   deps: RequestOverrideDeps,
 ): Promise<{ delivery: RequestOverrideDelivery; tries: RequestOverrideTry[] }> {
   const tries = await Promise.all(
-    runs.map(async ({ socket }): Promise<RequestOverrideTry> => {
-      const call = await callSidecar(socket, sid, "request.override", args, deps.deadlineMs, deps);
+    runs.map(async ({ to }): Promise<RequestOverrideTry> => {
+      const call = await callSidecar(to, sid, "request.override", args, deps.deadlineMs, deps);
       const { id } = call;
-      if (call.write === "not_written") return { id, socket, result: "unwritten" };
-      if (call.reply?.ok === true && call.reply.value.ok) return { id, socket, result: "applied" };
+      if (call.write === "not_written") return { id, to: to.name, result: "unwritten" };
+      if (call.reply?.ok === true && call.reply.value.ok)
+        return { id, to: to.name, result: "applied" };
       return {
         id,
-        socket,
+        to: to.name,
         result:
           call.write === "uncertain" && call.reply === undefined
             ? "write_uncertain"

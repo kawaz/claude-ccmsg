@@ -180,7 +180,12 @@ describe("RequestOverrideStates", () => {
 
 /** A live run of SID. */
 function runOf(runId: string): SidecarRun {
-  return { sid: SID, runId, startedAt: 1, socket: `/sidecars/${SID}.${runId}.sock` };
+  return {
+    sid: SID,
+    runId,
+    startedAt: 1,
+    to: { kind: "sidecar", socket: `/sidecars/${SID}.${runId}.sock`, name: `${SID}.${runId}.sock` },
+  };
 }
 
 /** Deps whose runs behave as `runs` says, by run id: take no line, take it and

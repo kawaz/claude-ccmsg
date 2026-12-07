@@ -30,7 +30,8 @@ export interface UserMessageDeps extends SidecarDeps {
 /** What became of one try, for the daemon log. */
 export interface UserMessageTry {
   id: string;
-  socket: string;
+  /** Where the try was written (RunInbox's name). */
+  to: string;
   result:
     | "unwritten"
     | "write_uncertain"
@@ -56,13 +57,13 @@ export async function userMessage(
   const until = deps.now() + deps.deadlineMs;
   const tries: UserMessageTry[] = [];
   let answered: AgentAppendReason | undefined;
-  for (const { socket } of deps.runs.liveOf(sid)) {
+  for (const { to } of deps.runs.liveOf(sid)) {
     const remaining = until - deps.now();
     if (remaining <= 0) return { outcome: "unconfirmed", tries };
-    const call = await callSidecar(socket, sid, "agent.append", { agentId, text }, remaining, deps);
+    const call = await callSidecar(to, sid, "agent.append", { agentId, text }, remaining, deps);
     const { id } = call;
     if (call.write === "not_written") {
-      tries.push({ id, socket, result: "unwritten" });
+      tries.push({ id, to: to.name, result: "unwritten" });
       continue;
     }
     // An answer that is not agent.append's (a failure, a module of another
@@ -72,16 +73,16 @@ export async function userMessage(
     if (answer === undefined) {
       tries.push({
         id,
-        socket,
+        to: to.name,
         result: call.write === "uncertain" ? "write_uncertain" : "unconfirmed",
       });
       return { outcome: "unconfirmed", tries };
     }
     if (answer.outcome === "appended") {
-      tries.push({ id, socket, result: "appended" });
+      tries.push({ id, to: to.name, result: "appended" });
       return { outcome: "appended", tries };
     }
-    tries.push({ id, socket, result: `not_delivered:${answer.reason}` });
+    tries.push({ id, to: to.name, result: `not_delivered:${answer.reason}` });
     // A subagent runs in one process of the session: another run may be its.
     // A refusal added nothing, so asking the next cannot add it twice.
     if (answer.reason !== "not_running")

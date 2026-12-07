@@ -4,7 +4,7 @@
 //
 // The daemon neither resolves the session's terminal nor sends Enter: the
 // module fills its own composer and presses Enter on its own terminal. The
-// runs come from what their sidecars named (sidecar-runs.ts), and the request
+// runs come from what their modules named (sidecar-runs.ts), and the request
 // and its reply go through sidecar-call.ts; what this file owns is which run
 // is asked, what a reply means for the person, and the deadline.
 import {
@@ -79,7 +79,8 @@ const TRY_NEXT: ReadonlySet<UserPromptModuleReason> = new Set([
 /** What became of one try, for the daemon log. */
 export interface UserPromptTry {
   id: string;
-  socket: string;
+  /** Where the try was written (RunInbox's name). */
+  to: string;
   result:
     | "unwritten"
     | "write_uncertain"
@@ -120,32 +121,32 @@ export async function userPrompt(
   const until = deps.now() + deps.deadlineMs;
   const tries: UserPromptTry[] = [];
   let unable: UserPromptModuleReason | undefined;
-  for (const { socket } of deps.runs.liveOf(sid)) {
+  for (const { to } of deps.runs.liveOf(sid)) {
     const remaining = until - deps.now();
     if (remaining <= 0) return { outcome: "unconfirmed", tries };
-    const call = await callSidecar(socket, sid, "prompt.send", args, remaining, deps);
+    const call = await callSidecar(to, sid, "prompt.send", args, remaining, deps);
     const { id } = call;
-    // Only a line the sidecar has none of may go to the next run. One that
+    // Only a request the run has none of may go to the next run. One that
     // went in part-way (`uncertain`) and got no reply may still have reached
     // the module, and the next run would put the text in a second time.
     if (call.write === "not_written") {
-      tries.push({ id, socket, result: "unwritten" });
+      tries.push({ id, to: to.name, result: "unwritten" });
       continue;
     }
     if (call.reply === undefined) {
       tries.push({
         id,
-        socket,
+        to: to.name,
         result: call.write === "uncertain" ? "write_uncertain" : "unconfirmed",
       });
       return { outcome: "unconfirmed", tries };
     }
     const read = readPromptSendReply(call.reply);
     if (read.outcome !== "not_delivered") {
-      tries.push({ id, socket, result: read.outcome });
+      tries.push({ id, to: to.name, result: read.outcome });
       return { outcome: read.outcome, tries };
     }
-    tries.push({ id, socket, result: `not_delivered:${read.reason}` });
+    tries.push({ id, to: to.name, result: `not_delivered:${read.reason}` });
     if (!TRY_NEXT.has(read.reason)) return { outcome: "not_delivered", reason: read.reason, tries };
     unable = read.reason;
   }
@@ -169,7 +170,7 @@ export interface InputReadinessDeps {
 
 /** Whether a person's input can reach `sid` now (SessionInputReadiness), from
  * what userPrompt depends on: the live runs, and for each the terminal its
- * module would press Enter on, as its sidecar named it (a module with no
+ * module would press Enter on, as its module named it (a module with no
  * terminal answers `no_terminal`). Ready when one run has a terminal, as userPrompt moves past
  * runs that answer `no_terminal` to the next. */
 export function inputReadiness(sid: string, deps: InputReadinessDeps): SessionInputReadiness {

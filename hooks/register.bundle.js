@@ -1732,6 +1732,17 @@ var SidecarRequestSchema = variant("op", [
   requestSchema("fork.ask", SIDECAR_OPS["fork.ask"].args),
   requestSchema("fork.stop", SIDECAR_OPS["fork.stop"].args)
 ]);
+var MODULE_REQUEST_EVENT = "module_request";
+var ModuleRequestEventSchema = object({
+  ev: literal(MODULE_REQUEST_EVENT),
+  sid: string(),
+  request: SidecarRequestSchema
+});
+var ModuleRequestEnvelopeSchema = object({
+  ev: literal(MODULE_REQUEST_EVENT),
+  sid: string(),
+  request: unknown()
+});
 var SidecarErrorCodeSchema = picklist(["internal"]);
 var SidecarErrorSchema = object({
   code: SidecarErrorCodeSchema,
@@ -1750,9 +1761,6 @@ function sidecarReplySchema(result) {
 }
 var SidecarReplySchema = sidecarReplySchema(unknown());
 var SidecarRequestLineSchema = jsonText(SidecarRequestSchema);
-function readSidecarRequest(line) {
-  return parseWith(SidecarRequestLineSchema, line);
-}
 
 var FORK_ENGINE_SINCE = [2, 1, 330];
 var FORK_TURN_WAIT_MS = 2000;
@@ -1971,7 +1979,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 32 };
+var PROTOCOL_VERSION = { major: 2, minor: 33 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -2001,6 +2009,63 @@ var SessionStateFileSchema = object({
   updated_at: string()
 });
 var SessionStateFileTextSchema = jsonText(SessionStateFileSchema);
+
+function newFactsState() {
+  return {
+    facts: {},
+    overrides: { session: {} },
+    factsSend: { chain: Promise.resolve(), queued: false }
+  };
+}
+function requestOverrideState(state) {
+  const { session, once } = state.overrides;
+  return {
+    session: {
+      model: session.model ?? state.facts.model ?? null,
+      effort: session.effort ?? state.facts.effort ?? null
+    },
+    once: { model: once?.override.model ?? null, effort: once?.override.effort ?? null }
+  };
+}
+async function currentFacts($, state) {
+  return {
+    at: Math.floor(await $.clock.now()),
+    ...state.facts,
+    request_override: requestOverrideState(state)
+  };
+}
+var TakenTextSchema = jsonText(object({ ok: literal(true) }));
+function sendFacts($, state) {
+  if (state.interactive !== true)
+    return;
+  const send = state.factsSend;
+  if (send.queued)
+    return;
+  send.queued = true;
+  send.chain = send.chain.then(async () => {
+    send.queued = false;
+    const [facts, sid] = await Promise.all([currentFacts($, state), $.session.id()]);
+    const asked = await pipeOp($, state, { op: "session_facts", facts }, { asSession: sid });
+    if (asked.kind === "answered" && !parseWith(TakenTextSchema, asked.text).ok) {
+      $.ui.log(`ccmsg: facts refused: ${asked.text}`, { to: "debug" });
+    } else if (asked.kind === "outdated" || asked.kind === "unanswered") {
+      $.ui.log(`ccmsg: facts not sent: ${asked.kind === "outdated" ? "the daemon is older than this plugin" : asked.reason}`, { to: "debug" });
+    }
+  }).catch((e) => {
+    send.queued = false;
+    $.ui.log(`ccmsg: facts not sent: ${errorText(e)}`, { to: "debug" });
+  });
+}
+
+function quoteLeadingSlash(text) {
+  return text.replace(/^(\s*)(\/\w*)/, "$1`$2`");
+}
+function promptTextKey(text) {
+  return quoteLeadingSlash(text.trim());
+}
+function sameLandedText(sent, written) {
+  return promptTextKey(sent) === promptTextKey(written);
+}
 
 var TERMINAL_CHECK_TIMEOUT_MS = 500;
 var HyouiStatusTextSchema = jsonText(looseObject({
@@ -2073,113 +2138,6 @@ async function checkTerminal($) {
     return notTaken($, hyouiSessionId, "found", why);
   }
   return { kind: "found", terminal: hyouiSessionId };
-}
-
-function newLifecycleState() {
-  return { generation: 0 };
-}
-async function hasComposer($, state) {
-  state.interactive ??= (await $.session.surfaces()).length > 0;
-  return state.interactive;
-}
-function nextGeneration(state) {
-  state.generation += 1;
-  state.awaiting = undefined;
-}
-var SessionStartInputSchema = looseObject({
-  isInteractive: optional(boolean()),
-  surface: optional(nullable(string()))
-});
-var SessionEndInputSchema = looseObject({ reason: optional(string()) });
-function changesSessionId(command) {
-  return command === "clear" || command === "resume";
-}
-function beginArgv(root, sid, cwd) {
-  return [`${root}/bin/ccmsg`, "sidecar", "begin", "--sid", sid, "--cwd", cwd];
-}
-var BEGIN_TIMEOUT_MS = 25000;
-async function sessionBegin($, state) {
-  try {
-    if (!await hasComposer($, state))
-      return;
-    const sid = await $.session.id();
-    const cwd = await $.session.root();
-    const done = await $.process.run(beginArgv($.plugin.root, sid, cwd), {
-      timeoutMs: BEGIN_TIMEOUT_MS
-    });
-    if (done.exitCode !== 0) {
-      $.ui.log(`ccmsg: begin exited ${done.exitCode}: ${done.stderr.trim()}`, { to: "debug" });
-    }
-  } catch (e) {
-    $.ui.log(`ccmsg: begin failed: ${errorText(e)}`, { to: "debug" });
-  }
-}
-function sessionStarted($, state, input) {
-  state.interactive = input.isInteractive !== false && input.surface !== null;
-  sessionBegin($, state);
-}
-function sessionCleared(state) {
-  if (state.sid === undefined)
-    return;
-  nextGeneration(state);
-  state.sid = undefined;
-}
-
-function newFactsState() {
-  return {
-    facts: {},
-    overrides: { session: {} },
-    factsSend: { chain: Promise.resolve(), queued: false }
-  };
-}
-function requestOverrideState(state) {
-  const { session, once } = state.overrides;
-  return {
-    session: {
-      model: session.model ?? state.facts.model ?? null,
-      effort: session.effort ?? state.facts.effort ?? null
-    },
-    once: { model: once?.override.model ?? null, effort: once?.override.effort ?? null }
-  };
-}
-async function currentFacts($, state) {
-  return {
-    at: Math.floor(await $.clock.now()),
-    ...state.facts,
-    request_override: requestOverrideState(state)
-  };
-}
-var TakenTextSchema = jsonText(object({ ok: literal(true) }));
-function sendFacts($, state) {
-  if (state.interactive !== true)
-    return;
-  const send = state.factsSend;
-  if (send.queued)
-    return;
-  send.queued = true;
-  send.chain = send.chain.then(async () => {
-    send.queued = false;
-    const [facts, sid] = await Promise.all([currentFacts($, state), $.session.id()]);
-    const asked = await pipeOp($, state, { op: "session_facts", facts }, { asSession: sid });
-    if (asked.kind === "answered" && !parseWith(TakenTextSchema, asked.text).ok) {
-      $.ui.log(`ccmsg: facts refused: ${asked.text}`, { to: "debug" });
-    } else if (asked.kind === "outdated" || asked.kind === "unanswered") {
-      $.ui.log(`ccmsg: facts not sent: ${asked.kind === "outdated" ? "the daemon is older than this plugin" : asked.reason}`, { to: "debug" });
-    }
-  }).catch((e) => {
-    send.queued = false;
-    $.ui.log(`ccmsg: facts not sent: ${errorText(e)}`, { to: "debug" });
-  });
-}
-
-function quoteLeadingSlash(text) {
-  return text.replace(/^(\s*)(\/\w*)/, "$1`$2`");
-}
-function promptTextKey(text) {
-  return quoteLeadingSlash(text.trim());
-}
-function sameLandedText(sent, written) {
-  return promptTextKey(sent) === promptTextKey(written);
 }
 
 var HYOUI_TIMEOUT_MS = 3000;
@@ -2623,56 +2581,19 @@ async function abortMainTurn($, state) {
   }
 }
 
-var REPLY_TIMEOUT_MS = 3000;
-var RESPAWN_MIN_MS = 500;
-var RESPAWN_MAX_MS = 30000;
-var STABLE_MS = 1e4;
-function newSidecarState() {
-  return { delay: RESPAWN_MIN_MS, starting: Promise.resolve() };
-}
 function failed(id, code, message) {
   return { id, ok: false, error: { code, message } };
 }
-function lineSplitter(onLine) {
-  let rest = "";
-  return (piece) => {
-    const parts = (rest + piece).split(`
-`);
-    rest = parts.pop() ?? "";
-    for (const part of parts)
-      if (part.trim() !== "")
-        onLine(part);
-  };
-}
-var TakenTextSchema2 = jsonText(object({ ok: literal(true) }));
-async function sendReply($, state, reply) {
-  try {
-    const asked = await pipeOp($, state, { op: "sidecar_reply", reply });
-    if (asked.kind === "answered") {
-      if (!parseWith(TakenTextSchema2, asked.text).ok) {
-        $.ui.log(`ccmsg: reply ${reply.id} refused: ${asked.text}`, { to: "debug" });
-      }
-      return;
-    }
-    const why = asked.kind === "outdated" ? "the daemon is older than this plugin" : asked.reason;
-    $.ui.log(`ccmsg: reply ${reply.id} not sent (${asked.kind}): ${why}`, { to: "debug" });
-  } catch (e) {
-    $.ui.log(`ccmsg: reply ${reply.id} failed: ${errorText(e)}`, { to: "debug" });
-  }
+function readRequest(request) {
+  return parseWith(SidecarRequestSchema, request);
 }
 async function describe($) {
-  const described = { v: [SIDECAR_REQUEST_VERSION], ops: [...SIDECAR_OP_NAMES] };
-  try {
-    const run = await $.process.run([`${$.plugin.root}/bin/ccmsg`, "version"], {
-      timeoutMs: REPLY_TIMEOUT_MS
-    });
-    const version = run.stdout.trim();
-    if (run.exitCode === 0 && version !== "")
-      return { ...described, version };
-  } catch (e) {
-    $.ui.log(`ccmsg: describe could not read the version: ${errorText(e)}`, { to: "debug" });
-  }
-  return described;
+  const version = await pluginVersion($);
+  return {
+    v: [SIDECAR_REQUEST_VERSION],
+    ops: [...SIDECAR_OP_NAMES],
+    ...version !== undefined ? { version } : {}
+  };
 }
 async function replyTo($, state, sid, generation, request) {
   const { id } = request;
@@ -2718,99 +2639,60 @@ async function replyTo($, state, sid, generation, request) {
     return failed(id, "internal", errorText(e));
   }
 }
-function answer($, state, sid, generation, line) {
-  const read = readSidecarRequest(line);
-  if (!read.ok) {
-    $.ui.log(`ccmsg sidecar: dropped a line that is not a request this module runs (${read.failure.summary}): ${line.slice(0, 200)}`, { to: "debug" });
-    return Promise.resolve();
-  }
-  const { id } = read.value;
-  return replyTo($, state, sid, generation, read.value).then((r) => sendReply($, state, r)).then(() => nameFoundTerminal(state)).catch((e) => {
-    $.ui.log(`ccmsg: request ${id} not answered: ${errorText(e)}`, { to: "debug" });
-  });
+
+function newLifecycleState() {
+  return { generation: 0 };
 }
-async function nameFoundTerminal(state) {
-  const running = state.sidecar;
-  const found = state.checked?.terminal;
-  if (running === undefined || found === undefined || running.terminal === found)
-    return;
-  await running.child.return(undefined);
+async function hasComposer($, state) {
+  state.interactive ??= (await $.session.surfaces()).length > 0;
+  return state.interactive;
 }
-async function sidecarArgv($, sid, run, hyouiSessionId) {
-  const configDir = await $.env.get("CLAUDE_CONFIG_DIR");
-  return [
-    `${$.plugin.root}/bin/ccmsg`,
-    "sidecar",
-    "--sid",
-    sid,
-    "--run",
-    run.id,
-    "--started-at",
-    String(run.startedAt),
-    ...configDir ? ["--config-dir", configDir] : [],
-    ...hyouiSessionId !== undefined ? ["--hyoui-session-id", hyouiSessionId] : []
-  ];
+function nextGeneration(state) {
+  state.generation += 1;
+  state.awaiting = undefined;
 }
-async function runSidecar($, state, sid, argv, terminal) {
-  const child = $.process.spawn({ argv });
-  const mine = { sid, child, terminal };
-  state.sidecar = mine;
-  const startedAt = await $.clock.now();
-  const onLine = lineSplitter((line) => {
-    answer($, state, sid, state.generation, line);
-  });
-  try {
-    for await (const piece of child) {
-      if (piece.stream === "stdout")
-        onLine(piece.text);
-      else
-        $.ui.log(`ccmsg sidecar: ${piece.text.trimEnd()}`, { to: "debug" });
-    }
-  } catch (e) {
-    $.ui.log(`ccmsg sidecar: ${errorText(e)}`, { to: "debug" });
-  }
-  if (state.sidecar !== mine)
-    return;
-  state.sidecar = undefined;
-  const lived = await $.clock.now() - startedAt;
-  if (lived >= STABLE_MS)
-    state.delay = RESPAWN_MIN_MS;
-  const wait = state.delay;
-  state.delay = Math.min(state.delay * 2, RESPAWN_MAX_MS);
-  $.clock.after(wait, () => {
-    if (state.sidecar === undefined)
-      startSidecar($, state);
-  });
-}
-async function runOf($, state) {
-  if (state.run !== undefined)
-    return state.run;
-  const startedAt = await $.clock.now();
-  state.run ??= { id: sidecarRunId(startedAt, Math.random()), startedAt };
-  return state.run;
-}
-function startSidecar($, state) {
-  state.starting = state.starting.then(() => replaceSidecar($, state)).catch((e) => {
-    $.ui.log(`ccmsg sidecar: start failed: ${errorText(e)}`, { to: "debug" });
-  });
-}
-async function replaceSidecar($, state) {
-  if (!await hasComposer($, state))
-    return;
-  const sid = await $.session.id();
+function followSessionId(state, sid) {
   if (state.sid !== undefined && state.sid !== sid)
     nextGeneration(state);
   state.sid = sid;
-  if (state.sidecar?.sid === sid)
+}
+var SessionStartInputSchema = looseObject({
+  isInteractive: optional(boolean()),
+  surface: optional(nullable(string()))
+});
+var SessionEndInputSchema = looseObject({ reason: optional(string()) });
+function changesSessionId(command) {
+  return command === "clear" || command === "resume";
+}
+function beginArgv(root, sid, cwd) {
+  return [`${root}/bin/ccmsg`, "sidecar", "begin", "--sid", sid, "--cwd", cwd];
+}
+var BEGIN_TIMEOUT_MS = 25000;
+async function sessionBegin($, state) {
+  try {
+    if (!await hasComposer($, state))
+      return;
+    const sid = await $.session.id();
+    const cwd = await $.session.root();
+    const done = await $.process.run(beginArgv($.plugin.root, sid, cwd), {
+      timeoutMs: BEGIN_TIMEOUT_MS
+    });
+    if (done.exitCode !== 0) {
+      $.ui.log(`ccmsg: begin exited ${done.exitCode}: ${done.stderr.trim()}`, { to: "debug" });
+    }
+  } catch (e) {
+    $.ui.log(`ccmsg: begin failed: ${errorText(e)}`, { to: "debug" });
+  }
+}
+function sessionStarted($, state, input) {
+  state.interactive = input.isInteractive !== false && input.surface !== null;
+  sessionBegin($, state);
+}
+function sessionCleared(state) {
+  if (state.sid === undefined)
     return;
-  const run = await runOf($, state);
-  const terminal = await ownTerminal($, state);
-  const argv = await sidecarArgv($, sid, run, terminal);
-  const old = state.sidecar;
-  state.sidecar = undefined;
-  if (old !== undefined)
-    await old.child.return(undefined);
-  runSidecar($, state, sid, argv, terminal);
+  nextGeneration(state);
+  state.sid = undefined;
 }
 
 var PIPE_REOPEN_MIN_MS = 250;
@@ -2866,8 +2748,27 @@ async function namedWithin($, state, ms) {
   });
   await Promise.race([whenNamed(state), late]).finally(() => timer?.cancel());
 }
+async function runOf($, state) {
+  if (state.run !== undefined)
+    return state.run;
+  const startedAt = await $.clock.now();
+  state.run ??= { id: sidecarRunId(startedAt, Math.random()), startedAt };
+  return state.run;
+}
+function lineSplitter(onLine) {
+  let rest = "";
+  return (piece) => {
+    const parts = (rest + piece).split(`
+`);
+    rest = parts.pop() ?? "";
+    for (const part of parts)
+      if (part.trim() !== "")
+        onLine(part);
+  };
+}
 var ReplyLineSchema = jsonText(looseObject({ ok: boolean(), request_id: optional(string()) }));
 var PushLineSchema = jsonText(looseObject({ ev: string() }));
+var ModuleRequestLineSchema = jsonText(ModuleRequestEnvelopeSchema);
 var NamedTextSchema = jsonText(looseObject({ ok: literal(true) }));
 var PackageVersionTextSchema = jsonText(object({ version: string() }));
 async function pluginVersion($) {
@@ -2907,11 +2808,12 @@ function startPipe($, state) {
 }
 async function keepPipe($, state) {
   const pipe = state.modulePipe;
-  if (pipe.unavailable)
-    return;
   if (!await hasComposer($, state))
     return;
   const sid = await $.session.id();
+  followSessionId(state, sid);
+  if (pipe.unavailable)
+    return;
   const open = pipe.open;
   if (open !== undefined) {
     if (open.named !== sid)
@@ -2964,7 +2866,7 @@ function reopenLater($, state) {
 }
 async function readPipe($, state, open, openedAt) {
   const onLine = lineSplitter((line) => {
-    takeLine($, open, line);
+    takeLine($, state, open, line);
   });
   try {
     for (;; ) {
@@ -2997,7 +2899,7 @@ async function readPipe($, state, open, openedAt) {
     pipe.delay = PIPE_REOPEN_MIN_MS;
   reopenLater($, state);
 }
-function takeLine($, open, line) {
+function takeLine($, state, open, line) {
   const reply = parseWith(ReplyLineSchema, line);
   if (reply.ok) {
     const id = reply.value.request_id;
@@ -3015,7 +2917,47 @@ function takeLine($, open, line) {
   const push = parseWith(PushLineSchema, line);
   if (push.ok && push.value.ev === "restarting")
     return;
+  if (push.ok && push.value.ev === MODULE_REQUEST_EVENT) {
+    takeRequest($, state, open, line);
+    return;
+  }
   $.ui.log(`ccmsg pipe: dropped a line: ${line.slice(0, 200)}`, { to: "debug" });
+}
+function takeRequest($, state, open, line) {
+  const envelope = parseWith(ModuleRequestLineSchema, line);
+  const read = envelope.ok ? readRequest(envelope.value.request) : envelope;
+  if (!envelope.ok || !read.ok) {
+    const why = read.ok ? "" : read.failure.summary;
+    $.ui.log(`ccmsg pipe: dropped what is not a request this module runs (${why}): ${line.slice(0, 200)}`, { to: "debug" });
+    return;
+  }
+  const { sid } = envelope.value;
+  const request = read.value;
+  replyTo($, state, sid, state.generation, request).then((reply) => replyOn($, open, reply)).then(() => nameFoundTerminal($, state, open)).catch((e) => {
+    $.ui.log(`ccmsg: request ${request.id} not answered: ${errorText(e)}`, { to: "debug" });
+  });
+}
+var TakenTextSchema2 = jsonText(object({ ok: literal(true) }));
+async function replyOn($, open, reply) {
+  const asked = await askOn($, open, { op: "sidecar_reply", reply }, { timeoutMs: PIPE_REPLY_WAIT_MS.sidecar_reply });
+  if (asked.kind !== "answered") {
+    $.ui.log(`ccmsg: reply ${reply.id} not sent (${asked.kind}): ${asked.reason}`, {
+      to: "debug"
+    });
+    return;
+  }
+  if (!parseWith(TakenTextSchema2, asked.text).ok) {
+    $.ui.log(`ccmsg: reply ${reply.id} refused: ${asked.text}`, { to: "debug" });
+  }
+}
+function nameFoundTerminal($, state, open) {
+  const found = state.checked?.terminal;
+  const sid = open.named;
+  if (found === undefined || sid === undefined || open.terminal === found)
+    return;
+  if (open.ended || state.modulePipe.open !== open)
+    return;
+  nameRun($, state, open, sid, 0);
 }
 async function pipeOp($, state, request, options = {}) {
   const open = state.modulePipe.open;
@@ -3138,7 +3080,8 @@ async function moduleHelloOf($, state, sid) {
     ...configDir ? { config_dir: configDir } : {},
     run_id: run.id,
     started_at: run.startedAt,
-    ...terminal !== undefined ? { hyoui_session_id: terminal } : {}
+    ...terminal !== undefined ? { hyoui_session_id: terminal } : {},
+    takes_requests: true
   };
 }
 async function readStateFile($, file) {
@@ -3168,6 +3111,7 @@ async function nameRun($, state, open, sid, attempt) {
     }
     if (parseWith(NamedTextSchema, asked.text).ok) {
       open.taken = sid;
+      open.terminal = hello.hyoui_session_id;
       $.ui.log(`ccmsg pipe: the run is named as ${sid}`, { to: "debug" });
       for (const named of state.modulePipe.namedWaiters.splice(0))
         named();
@@ -4536,7 +4480,6 @@ function registerBus(on, state) {
     concern("session-lifecycle", SessionStartInputSchema, {
       after: (input) => sessionStarted($, state, input)
     }),
-    concern("sidecar", AnyInputSchema, { after: () => startSidecar($, state) }),
     concern("module-pipe", AnyInputSchema, { after: () => startPipe($, state) }),
     concern("session-facts", AnyInputSchema, {
       after: () => {
@@ -4570,10 +4513,6 @@ function registerBus(on, state) {
     concern("fork-ask", CommandRunInputSchema, {
       when: (input) => input.command === "clear",
       after: () => forksNotReady(state)
-    }),
-    concern("sidecar", CommandRunInputSchema, {
-      when: (input) => changesSessionId(input.command),
-      after: () => startSidecar($, state)
     }),
     concern("module-pipe", CommandRunInputSchema, {
       when: (input) => changesSessionId(input.command),
@@ -4967,7 +4906,6 @@ async function engineVersion($) {
 function newState() {
   return {
     ...newLifecycleState(),
-    ...newSidecarState(),
     ...newPipeState(),
     ...newAgyNoticeState(),
     ...newAgyToolState(),

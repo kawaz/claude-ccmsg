@@ -6,9 +6,10 @@
 //
 //   session-lifecycle.ts  whether the session has a composer, the id it runs
 //                         under and its generation, its state file
-//   sidecar.ts            the run's sidecar and the requests through it
 //   module-pipe.ts        the run's pipe to the daemon (DR-0071): its name,
 //                         requests and their replies, opening it again
+//   daemon-requests.ts    the daemon's requests that come on the pipe, run
+//                         by each concern, and their replies
 //   own-terminal.ts       the hyoui terminal checked to be this claude's,
 //                         which the run names and presses keys on
 //   session-facts.ts      the main thread's facts: model, effort, window, turn
@@ -44,8 +45,8 @@
 // imports, valibot and the protocol's sidecar schemas it reads requests by,
 // into the one file register.bundle.js, and `just check-hooks-bundle`
 // (in `just ci` and GitHub CI) fails while that file is not this source's
-// bundle. Every line from the sidecar is read once by the protocol's schema
-// (`readSidecarRequest`) into a typed request or a failure, and every engine
+// bundle. Every request of the daemon's is read once by the protocol's schema
+// (`SidecarRequestSchema`) into a typed request or a failure, and every engine
 // input a hook uses by a schema of the fields it reads. The module loader and
 // `claude plugin validate` read the bundle statically: each call is spelled
 // out as `$.noun.method(...)` with literal arguments where the engine
@@ -70,7 +71,6 @@ import type { TerminalState } from "./own-terminal.ts";
 import { newPromptSendState, type PromptSendState } from "./prompt-send.ts";
 import { newPipeState, type PipeState, seenOnPipe } from "./module-pipe.ts";
 import { type LifecycleState, newLifecycleState } from "./session-lifecycle.ts";
-import { newSidecarState, type SidecarState } from "./sidecar.ts";
 import { registerToolCalls } from "./tools.ts";
 import { newTranscriptPushState, type TranscriptPushState } from "./transcript-push.ts";
 import { newTurnAbortState, type TurnAbortState } from "./turn-abort.ts";
@@ -84,7 +84,6 @@ import { newTurnAbortState, type TurnAbortState } from "./turn-abort.ts";
  * prompt.send), and each concern's functions are typed by the parts they
  * read, so what a concern touches is still stated by its types. */
 export type ModuleState = LifecycleState &
-  SidecarState &
   PipeState &
   AgyNoticeState &
   AgyToolState &
@@ -99,7 +98,6 @@ export type ModuleState = LifecycleState &
 export function newState(): ModuleState {
   return {
     ...newLifecycleState(),
-    ...newSidecarState(),
     ...newPipeState(),
     ...newAgyNoticeState(),
     ...newAgyToolState(),

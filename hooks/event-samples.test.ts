@@ -18,6 +18,7 @@ import {
 } from "./event-samples.ts";
 import { type FakePipe, fakePipes, takesAll } from "./fake-pipe.ts";
 import { newPipeState, startPipe } from "./module-pipe.ts";
+import { newState } from "./register.ts";
 
 const SID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const T0 = Date.parse("2026-12-01T00:00:00.000Z");
@@ -120,7 +121,9 @@ function hostOf(state: EventSamplesState, interactive?: boolean): EventSamplesHo
  * session `sid`, as the session's start does. */
 async function namedAs(fake: Fake, state: EventSamplesHost, sid: string): Promise<void> {
   fake.sid.value = sid;
-  startPipe(fake.$, Object.assign(state, { generation: 0, interactive: true }));
+  // The module's other states beside it: the pipe runs the daemon's
+  // requests on them.
+  startPipe(fake.$, Object.assign(state, { ...newState(), ...state, interactive: true }));
   await settle();
   await settle();
 }

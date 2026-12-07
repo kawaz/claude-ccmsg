@@ -17,7 +17,12 @@ const SID = "11111111-2222-4333-8444-555555555555";
 const RequestTextSchema = jsonText(SidecarRequestSchema);
 
 function runOf(runId: string): SidecarRun {
-  return { sid: SID, runId, startedAt: 1, socket: `/sidecars/${SID}.${runId}.sock` };
+  return {
+    sid: SID,
+    runId,
+    startedAt: 1,
+    to: { kind: "sidecar", socket: `/sidecars/${SID}.${runId}.sock`, name: `${SID}.${runId}.sock` },
+  };
 }
 
 /** How a run behaves: takes no line, takes it and says nothing, answers a

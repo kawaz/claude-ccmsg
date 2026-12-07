@@ -2,8 +2,15 @@
 // no op in particular: the line written, the reply matched to its request.
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { jsonText, parseWith, type SidecarRequest, SidecarRequestSchema } from "@ccmsg/protocol";
+import {
+  jsonText,
+  ModuleRequestEventSchema,
+  parseWith,
+  type SidecarRequest,
+  SidecarRequestSchema,
+} from "@ccmsg/protocol";
 import { callSidecar, SidecarReplies, type SidecarDeps } from "../src/sidecar-call.ts";
+import type { RunInbox } from "../src/sidecar-runs.ts";
 
 const SID = "11111111-2222-4333-8444-555555555555";
 const OTHER = "99999999-2222-4333-8444-555555555555";
@@ -59,6 +66,11 @@ function deps(extra: Partial<SidecarDeps> = {}): SidecarDeps {
 
 const RequestTextSchema = jsonText(SidecarRequestSchema);
 
+/** A run written to at its sidecar's socket `socket`. */
+function atSidecar(socket: string): RunInbox {
+  return { kind: "sidecar", socket, name: path.basename(socket) };
+}
+
 /** The request in a line the daemon wrote. */
 function requestIn(line: string): SidecarRequest {
   const read = parseWith(RequestTextSchema, line);
@@ -82,7 +94,14 @@ describe("callSidecar", () => {
         return "written";
       },
     });
-    const call = await callSidecar(`/sidecars/${SID}.100.sock`, SID, "describe", {}, 1_000, d);
+    const call = await callSidecar(
+      atSidecar(`/sidecars/${SID}.100.sock`),
+      SID,
+      "describe",
+      {},
+      1_000,
+      d,
+    );
     expect(lines).toEqual([
       {
         socket: `${SID}.100.sock`,
@@ -108,7 +127,7 @@ describe("callSidecar", () => {
         return "written";
       },
     });
-    const call = await callSidecar("/s", SID, "describe", {}, 1_000, d);
+    const call = await callSidecar(atSidecar("/s"), SID, "describe", {}, 1_000, d);
     expect(call).toMatchObject({ id: "id1", write: "written", reply: { ok: false } });
   });
 
@@ -120,7 +139,7 @@ describe("callSidecar", () => {
         return "written";
       },
     });
-    expect(await callSidecar("/s", SID, "describe", {}, 1_000, d)).toEqual({
+    expect(await callSidecar(atSidecar("/s"), SID, "describe", {}, 1_000, d)).toEqual({
       id: "id1",
       write: "written",
       reply: { ok: true, value: { id: "id1", ok: false, error } },
@@ -129,7 +148,7 @@ describe("callSidecar", () => {
 
   test("a line nobody took is not written, and its id takes no reply", async () => {
     const d = deps({ write: async () => "not_written" });
-    expect(await callSidecar("/s", SID, "describe", {}, 1_000, d)).toEqual({
+    expect(await callSidecar(atSidecar("/s"), SID, "describe", {}, 1_000, d)).toEqual({
       id: "id1",
       write: "not_written",
     });
@@ -137,7 +156,7 @@ describe("callSidecar", () => {
   });
 
   test("no reply within the time is a written call without a reply", async () => {
-    const call = await callSidecar("/s", SID, "describe", {}, 20, deps());
+    const call = await callSidecar(atSidecar("/s"), SID, "describe", {}, 20, deps());
     expect(call).toEqual({ id: "id1", write: "written", reply: undefined });
   });
 
@@ -151,10 +170,67 @@ describe("callSidecar", () => {
         return "uncertain";
       },
     });
-    expect(await callSidecar("/s", SID, "describe", {}, 1_000, d)).toEqual({
+    expect(await callSidecar(atSidecar("/s"), SID, "describe", {}, 1_000, d)).toEqual({
       id: "id1",
       write: "uncertain",
       reply: { ok: true, value: { id: "id1", ok: true, result } },
     });
+  });
+});
+
+// DR-0071 §6 stage 4: a run that takes requests on its module's pipe is
+// written to there, the request inside a `module_request` push, and its
+// reply is that pipe's alone to give (Q3, Q6).
+describe("callSidecar on a module's pipe", () => {
+  const PushTextSchema = jsonText(ModuleRequestEventSchema);
+
+  function onPipe(via: object, lines: string[], open = true): RunInbox {
+    return {
+      kind: "pipe",
+      via,
+      name: `${SID}.run1 pipe`,
+      write: (line) => {
+        if (!open) return false;
+        lines.push(line);
+        return true;
+      },
+    };
+  }
+
+  test("the request goes on the pipe as a module_request to the session, and the pipe's reply settles it", async () => {
+    const pipe = {};
+    const lines: string[] = [];
+    const d = deps({
+      write: async () => {
+        throw new Error("not a sidecar's socket");
+      },
+    });
+    const called = callSidecar(onPipe(pipe, lines), SID, "describe", {}, 1_000, d);
+    const read = parseWith(PushTextSchema, lines[0] ?? "");
+    if (!read.ok) throw new Error(read.failure.summary);
+    expect(read.value).toEqual({
+      ev: "module_request",
+      sid: SID,
+      request: { v: 1, op: "describe", id: "id1", args: {} },
+    });
+    const result = { v: [1], ops: ["describe"] };
+    // Another connection, even of the session, does not answer it.
+    expect(d.replies.take(SID, { id: "id1", ok: true, result }, {})).toBe(false);
+    // The pipe does, under whatever id its run is named by then.
+    expect(d.replies.take(OTHER, { id: "id1", ok: true, result }, pipe)).toBe(true);
+    expect(await called).toEqual({
+      id: "id1",
+      write: "written",
+      reply: { ok: true, value: { id: "id1", ok: true, result } },
+    });
+  });
+
+  test("a pipe that is gone is not written", async () => {
+    const d = deps();
+    expect(await callSidecar(onPipe({}, [], false), SID, "describe", {}, 1_000, d)).toEqual({
+      id: "id1",
+      write: "not_written",
+    });
+    expect(d.replies.sessionOf("id1")).toBeUndefined();
   });
 });

@@ -561,6 +561,11 @@ export const ModuleHelloRequestSchema = v.object({
   run_id: SidecarHelloRequestSchema.entries.run_id,
   started_at: SidecarHelloRequestSchema.entries.started_at,
   hyoui_session_id: SidecarHelloRequestSchema.entries.hyoui_session_id,
+  /** The run takes the daemon's requests on this pipe (`module_request`
+   * pushes, DR-0071 §6 stage 4) and has no sidecar. Absent: they go to the
+   * socket the run's sidecar binds (a module of DR-0071 stages 1–3, which
+   * names the run on both). */
+  takes_requests: v.optional(v.literal(true)),
 });
 export type ModuleHelloRequest = Output<typeof ModuleHelloRequestSchema>;
 

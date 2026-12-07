@@ -1,25 +1,29 @@
-// The live runs of each session, as their sidecars and their modules' pipes
-// name them (DR-0035 §3, DR-0071 §1).
+// The live runs of each session, as their modules' pipes and their sidecars
+// name them (DR-0071 §1, DR-0035 §3), and where each run takes the daemon's
+// requests.
 //
-// A session's hooks module starts a sidecar, which binds `<sid>.<run id>.sock`
-// and names the run to the daemon (sidecar_hello) on a connection it keeps
-// open. The run is live while that connection is: a name is how a run arrives
-// and a close is how it goes, so nothing here watches the sidecar directory or
-// looks at processes to find runs.
+// A session's hooks module names its run on the connection its pipe holds
+// (module_hello), whose harness process the daemon checked from the kernel,
+// and takes the daemon's requests on that connection (DR-0071 §6 stage 4).
+// The run is live while that connection is: a name is how a run arrives and a
+// close is how it goes, so nothing here looks at processes to find runs.
 //
-// A module of DR-0071 also names the same run on the connection its pipe
-// holds (module_hello), whose harness process the daemon checked from the
-// kernel. Until the daemon's requests move to the pipe (DR-0071 §6, stage 4),
-// one run has both names: it is one run, live while either connection is
-// open, and still written to at its sidecar's socket (DR-0071 Q9).
+// A module from before stage 4 starts a sidecar, which binds
+// `<sid>.<run id>.sock` and names the run (sidecar_hello) on a connection it
+// keeps open; its requests are written to that socket. A module of stages
+// 1–3 names the same run on its pipe as well, without saying it takes
+// requests there: it is one run, live while either connection is open, and
+// written to at its sidecar's socket (DR-0071 Q9). Where a run is written to
+// follows from how it was named, not from the module's version (DR-0071 §5).
 //
-// The sidecar does not know its harness's pid (finding it needs `ps`, which a
-// sandboxed session cannot run). The daemon ties a run to its harness process
-// itself, from Claude Code's state files (`sessions/<pid>.json`, as the
-// agents rows read them): the session's row whose start is nearest the run's. The pid
-// is what tells a run whose harness died, with its sidecar still connected
-// (a sidecar whose output is not a socket notices only when a write to its
-// module fails), from a live one.
+// A sidecar does not know its harness's pid (finding it needs `ps`, which a
+// sandboxed session cannot run). For a run its sidecar alone names, the
+// daemon ties the run to its harness process itself, from Claude Code's
+// state files (`sessions/<pid>.json`, as the agents rows read them): the
+// session's row whose start is nearest the run's. The pid is what tells a run
+// whose harness died, with its sidecar still connected (a sidecar whose
+// output is not a socket notices only when a write to its module fails), from
+// a live one.
 import * as path from "node:path";
 import { sidecarSocketName } from "@ccmsg/protocol";
 
@@ -37,10 +41,23 @@ export interface SidecarRunHello {
   hyouiSessionId?: string;
 }
 
-/** A live run: what its sidecar named, where its socket is, and its harness
- * process once one is found. */
+/** Where the daemon writes a run's requests: on its module's pipe, the
+ * connection that named it (`via`, which a reply must come on), or to the
+ * socket its sidecar binds. `name` says which, for the log. */
+export type RunInbox =
+  | { readonly kind: "sidecar"; readonly socket: string; readonly name: string }
+  | {
+      readonly kind: "pipe";
+      readonly via: object;
+      readonly name: string;
+      /** Write one line on the pipe; false when the connection is gone. */
+      write(line: string): boolean;
+    };
+
+/** A live run: what it was named with, where it takes requests, and its
+ * harness process once one is found. */
 export interface SidecarRun extends SidecarRunHello {
-  socket: string;
+  to: RunInbox;
   pid?: number;
 }
 
@@ -76,8 +93,11 @@ export interface SidecarRunsDeps {
 
 /** Which connection named a run: its sidecar's (sidecar_hello), or its
  * module's pipe (module_hello), which comes with the harness process the
- * daemon checked. */
-export type RunNamer = { kind: "sidecar" } | { kind: "pipe"; pid: number };
+ * daemon checked, and with how to write on it when the name says the run
+ * takes requests there. */
+export type RunNamer =
+  | { kind: "sidecar" }
+  | { kind: "pipe"; pid: number; write?: (line: string) => boolean };
 
 const BY_SIDECAR: RunNamer = { kind: "sidecar" };
 
@@ -85,7 +105,7 @@ const BY_SIDECAR: RunNamer = { kind: "sidecar" };
  * the newest of its kind. */
 interface Held {
   sidecar?: object;
-  pipe?: { owner: object; pid: number };
+  pipe?: { owner: object; pid: number; write?: (line: string) => boolean };
   run: SidecarRun;
   namedAt: number;
 }
@@ -119,7 +139,8 @@ export class SidecarRuns {
    * are the agents poll's latest, for the pid of a run its sidecar alone
    * names; a run not listed there yet gets its pid from a later poll
    * (reconcile). A pipe's name brings the pid the daemon checked, which no
-   * row overrides. */
+   * row overrides. The run takes requests on the pipe that names it when the
+   * name says so, and at its sidecar's socket otherwise. */
   announce(
     owner: object,
     hello: SidecarRunHello,
@@ -129,11 +150,21 @@ export class SidecarRuns {
     const key = runKey(hello.sid, hello.runId);
     if (this.#byOwner.get(owner) !== key) this.leave(owner);
     const held = this.#runs.get(key);
-    const pipe = by.kind === "pipe" ? { owner, pid: by.pid } : held?.pipe;
-    const run: SidecarRun = {
-      ...hello,
-      socket: path.join(this.#deps.sidecarDir, sidecarSocketName(hello.sid, hello.runId)),
-    };
+    const pipe =
+      by.kind === "pipe"
+        ? { owner, pid: by.pid, ...(by.write !== undefined ? { write: by.write } : {}) }
+        : held?.pipe;
+    const name = runKey(hello.sid, hello.runId);
+    const write = pipe?.write;
+    const to: RunInbox =
+      pipe !== undefined && write !== undefined
+        ? { kind: "pipe", via: pipe.owner, name: `${name} pipe`, write }
+        : {
+            kind: "sidecar",
+            socket: path.join(this.#deps.sidecarDir, sidecarSocketName(hello.sid, hello.runId)),
+            name: `${name}.sock`,
+          };
+    const run: SidecarRun = { ...hello, to };
     const pid = pipe?.pid ?? this.#pidAmong(run, rows);
     if (pid !== undefined) run.pid = pid;
     const sidecar = by.kind === "sidecar" ? owner : held?.sidecar;

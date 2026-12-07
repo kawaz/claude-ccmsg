@@ -242,6 +242,14 @@ const PUSHES: {
     { ev: "bash_command_ended", sid: SID, command: "echo '<a&b>'" },
   ],
   restarting: [{ ev: "restarting" }, { ev: "restarting", reason: "upgrade" }],
+  module_request: [
+    {
+      ev: "module_request",
+      sid: SID,
+      request: { v: 1, op: "prompt.send", id: "r1", args: { text: "hi", mode: "bash" } },
+    },
+    { ev: "module_request", sid: SID, request: { v: 1, op: "describe", id: "d1", args: {} } },
+  ],
   agents: [
     {
       ev: "agents",

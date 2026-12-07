@@ -14,22 +14,18 @@ import {
   askOverPipe,
   NAME_RETRY_MS,
   namedWithin,
-  newPipeState,
   PIPE_REOPEN_MAX_MS,
   PIPE_REOPEN_MIN_MS,
   PIPE_REPLY_WAIT_MS,
   PIPE_SEND_MAX_UNITS,
   PIPE_STABLE_MS,
-  type PipeState,
   pipeOp,
   seenOnPipe,
   sendPieces,
   startPipe,
   whenNamed,
 } from "./module-pipe.ts";
-import type { LifecycleState } from "./session-lifecycle.ts";
-import type { SidecarState } from "./sidecar.ts";
-import type { TerminalState } from "./own-terminal.ts";
+import { type ModuleState, newState } from "./register.ts";
 
 const SID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const SOCKET = "/home/k/.local/state/ccmsg/daemon.sock";
@@ -40,7 +36,9 @@ interface Timer {
   cancelled: boolean;
 }
 
-type Host = PipeState & Pick<SidecarState, "run"> & LifecycleState & TerminalState;
+/** The module's state: the pipe runs the daemon's requests on the states of
+ * the concerns they are for. */
+type Host = ModuleState;
 
 function unused(): never {
   throw new Error("not used by the pipe");
@@ -105,7 +103,7 @@ function engine(daemon: FakeDaemon = takesAll) {
       },
     },
   };
-  const state: Host = { ...newPipeState(), generation: 0, interactive: true };
+  const state: Host = { ...newState(), interactive: true };
   return { $, pipes, files, timers, logs, clock, state };
 }
 

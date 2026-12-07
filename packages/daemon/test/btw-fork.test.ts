@@ -26,7 +26,12 @@ const USAGE = {
 const OLD_OPS = SIDECAR_OP_NAMES.filter((op) => op !== "fork.ask" && op !== "fork.stop");
 
 function runOf(runId: string): SidecarRun {
-  return { sid: SID, runId, startedAt: 1, socket: `/sidecars/${SID}.${runId}.sock` };
+  return {
+    sid: SID,
+    runId,
+    startedAt: 1,
+    to: { kind: "sidecar", socket: `/sidecars/${SID}.${runId}.sock`, name: `${SID}.${runId}.sock` },
+  };
 }
 
 /** How a run's module answers: the ops it says it runs (`describe`), and its

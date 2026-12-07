@@ -6,6 +6,7 @@
 // through sidecar-call.ts. What the module does is hooks/turn-abort.ts.
 import { ErrorCode } from "@ccmsg/protocol";
 import { callSidecar, type SidecarDeps } from "./sidecar-call.ts";
+import type { RunInbox } from "./sidecar-runs.ts";
 import type { SessionRunsView } from "./user-prompt.ts";
 
 /** How long the daemon waits for the modules to answer `turn.abort`: the
@@ -31,7 +32,8 @@ export function productionTurnAbortDeps(
 /** What became of the request at one run, for the daemon log. */
 export interface TurnAbortTry {
   id: string;
-  socket: string;
+  /** Where the try was written (RunInbox's name). */
+  to: string;
   result:
     | "unwritten"
     | "write_uncertain"
@@ -63,24 +65,24 @@ interface RunAnswer {
 }
 
 /** One run's try: the module's answer, or why there is none. */
-async function tryRun(sid: string, socket: string, deps: TurnAbortDeps): Promise<RunAnswer> {
-  const call = await callSidecar(socket, sid, "turn.abort", {}, deps.deadlineMs, deps);
+async function tryRun(sid: string, to: RunInbox, deps: TurnAbortDeps): Promise<RunAnswer> {
+  const call = await callSidecar(to, sid, "turn.abort", {}, deps.deadlineMs, deps);
   const { id } = call;
-  if (call.write === "not_written") return { attempt: { id, socket, result: "unwritten" } };
+  if (call.write === "not_written") return { attempt: { id, to: to.name, result: "unwritten" } };
   if (call.reply === undefined) {
     const result = call.write === "uncertain" ? "write_uncertain" : "unconfirmed";
-    return { attempt: { id, socket, result } };
+    return { attempt: { id, to: to.name, result } };
   }
   // A failure, or a result not of turn.abort's shape (a module of another
   // ccmsg), says nothing of the turn.
   if (!call.reply.ok || !call.reply.value.ok) {
-    return { attempt: { id, socket, result: "unreadable" } };
+    return { attempt: { id, to: to.name, result: "unreadable" } };
   }
   const result = call.reply.value.result;
   if (result.outcome === "refused") {
-    return { attempt: { id, socket, result: "refused" }, refusal: result.message };
+    return { attempt: { id, to: to.name, result: "refused" }, refusal: result.message };
   }
-  return { attempt: { id, socket, result: result.outcome } };
+  return { attempt: { id, to: to.name, result: result.outcome } };
 }
 
 /** Ask every live run of `sid` to stop its main loop's turn, all at once: a
@@ -96,9 +98,7 @@ export async function abortTurn(
   sid: string,
   deps: TurnAbortDeps,
 ): Promise<{ outcome: TurnAbortOutcome; tries: TurnAbortTry[] }> {
-  const answered = await Promise.all(
-    deps.runs.liveOf(sid).map(({ socket }) => tryRun(sid, socket, deps)),
-  );
+  const answered = await Promise.all(deps.runs.liveOf(sid).map(({ to }) => tryRun(sid, to, deps)));
   const tries = answered.map((a) => a.attempt);
   const outcome = (): TurnAbortOutcome => {
     if (tries.some((t) => t.result === "aborted")) return { ok: true };

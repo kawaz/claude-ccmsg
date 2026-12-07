@@ -27,6 +27,7 @@ import { AgentTranscriptRefEntries } from "./request-transcripts.ts";
 import { ClaudeVersionSchema, LlmStatusReportSchema } from "./response-host.ts";
 import { AgentInfoSchema, PeerInfoSchema } from "./response-sessions.ts";
 import { SessionErrorEntrySchema, SessionStatusSnapshotSchema } from "./session-status.ts";
+import { ModuleRequestEventSchema } from "./sidecar.ts";
 
 /** One say the person has not read (DR-0045 §7): a `say` tool call of a
  * session, by the id of its tool_use — on its main thread, or of one of its
@@ -348,5 +349,6 @@ export const StreamEventSchema = v.variant("ev", [
   LlmRequestsStreamEventSchema,
   LlmStatusStreamEventSchema,
   ClaudeVersionStreamEventSchema,
+  ModuleRequestEventSchema,
 ]);
 export type StreamEvent = Output<typeof StreamEventSchema>;

@@ -107,7 +107,7 @@ function runOf(runId: string, extra: Partial<SidecarRun> = {}): SidecarRun {
     sid: SID,
     runId,
     startedAt: 1,
-    socket: `/sidecars/${SID}.${runId}.sock`,
+    to: { kind: "sidecar", socket: `/sidecars/${SID}.${runId}.sock`, name: `${SID}.${runId}.sock` },
     ...extra,
   };
 }
@@ -539,7 +539,13 @@ test("a write that stopped part-way is unconfirmed and goes to no other run", as
   });
   try {
     const runs = ["run100", "run200"].map((runId) =>
-      runOf(runId, { socket: path.join(dir, sidecarSocketName(SID, runId)) }),
+      runOf(runId, {
+        to: {
+          kind: "sidecar",
+          socket: path.join(dir, sidecarSocketName(SID, runId)),
+          name: sidecarSocketName(SID, runId),
+        },
+      }),
     );
     const deps: UserPromptDeps = {
       ...productionInputDeps(new SidecarReplies(), { liveOf: () => runs, movedOn: () => false }),

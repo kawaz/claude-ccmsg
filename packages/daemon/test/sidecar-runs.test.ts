@@ -40,7 +40,7 @@ describe("a run is live while its sidecar's connection is open", () => {
         startedAt: T0 + 300,
         configDir: DIR,
         hyouiSessionId: "hy-1",
-        socket: `/sidecars/${SID}.run1.sock`,
+        to: { kind: "sidecar", socket: `/sidecars/${SID}.run1.sock`, name: `${SID}.run1.sock` },
       },
     ]);
     expect(runs.liveOf(OTHER)).toEqual([]);
@@ -226,7 +226,9 @@ describe("a run its sidecar and its module's pipe both name", () => {
     const pipe = {};
     runs.announce(sidecar, hello(), []);
     runs.announce(pipe, hello(), [], PIPE);
-    expect(runs.liveOf(SID).map((r) => r.socket)).toEqual([`/sidecars/${SID}.run1.sock`]);
+    expect(runs.liveOf(SID).map((r) => r.to)).toEqual([
+      { kind: "sidecar", socket: `/sidecars/${SID}.run1.sock`, name: `${SID}.run1.sock` },
+    ]);
     expect(runs.namersOf(SID, "run1")).toEqual(["sidecar", "pipe"]);
     expect(runs.leave(pipe)).toBe(false);
     expect(runs.namersOf(SID, "run1")).toEqual(["sidecar"]);
@@ -345,5 +347,48 @@ describe("which sessions a pipe answers for", () => {
     runs.leave(first);
     runs.announce(second, hello({ sid: OTHER }), [], PIPE);
     expect(runs.pipeHasServed(second, SID)).toBe(true);
+  });
+});
+
+// DR-0071 §5, §6 stage 4: where a run is written to follows from how it was
+// named, not from the module's version.
+describe("where a run takes requests", () => {
+  const written: string[] = [];
+  const TAKING = {
+    kind: "pipe",
+    pid: 300,
+    write: (line: string) => written.push(line) > 0,
+  } as const;
+
+  test("a pipe whose name says it takes requests: on that pipe", () => {
+    const { runs } = registry();
+    const pipe = {};
+    runs.announce(pipe, hello(), [], TAKING);
+    const to = runs.liveOf(SID)[0]?.to;
+    if (to?.kind !== "pipe") throw new Error("not written to on the pipe");
+    expect(to.via).toBe(pipe);
+    expect(to.name).toBe(`${SID}.run1 pipe`);
+    expect(to.write("x\n")).toBe(true);
+    expect(written).toEqual(["x\n"]);
+  });
+
+  test("a pipe that does not say so (a module of stages 1–3): its sidecar's socket", () => {
+    const { runs } = registry();
+    runs.announce({}, hello(), [], { kind: "pipe", pid: 300 });
+    expect(runs.liveOf(SID)[0]?.to.kind).toBe("sidecar");
+  });
+
+  // The pipe opened again under the same run: the new pipe is the one
+  // written on.
+  test("a new pipe naming the run takes its requests from then on", () => {
+    const { runs } = registry();
+    const first = {};
+    const second = {};
+    runs.announce(first, hello(), [], TAKING);
+    runs.announce(second, hello(), [], TAKING);
+    const to = runs.liveOf(SID)[0]?.to;
+    expect(to?.kind === "pipe" ? to.via : undefined).toBe(second);
+    expect(runs.leave(first)).toBe(false);
+    expect(runs.leave(second)).toBe(true);
   });
 });

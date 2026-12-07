@@ -8,22 +8,29 @@
 //   its id (/clear, /resume, on the same pipe: DR-0071 Q3), the module writes
 //   `module_hello`: the session id, the build and the wire's version, where
 //   the session is (from the state file `ccmsg sidecar begin` writes, Q4),
-//   and the run as the sidecar names it (the same run id: the daemon counts
-//   one run, Q9). The daemon checks the session against the pipe's parent
-//   process; a name refused as `unknown_peer` is tried again a few times,
-//   since the process's record of its session may be written just after the
-//   module asked (`sessions/<pid>.json` after /clear) — see NAME_RETRY_MS.
+//   the run (an id drawn when the module was loaded, kept across pipes and
+//   session ids), the terminal checked to be this claude's, and that the run
+//   takes the daemon's requests on this pipe. The daemon checks the session
+//   against the pipe's parent process; a name refused as `unknown_peer` is
+//   tried again a few times, since the process's record of its session may
+//   be written just after the module asked (`sessions/<pid>.json` after
+//   /clear) — see NAME_RETRY_MS. A check made later that finds the terminal
+//   the name did not carry names the run again, with it.
 // - Requests and replies: each request goes out with a `request_id` drawn on
 //   this pipe, and the reply naming it settles the call waiting for it
 //   (askOverPipe). A pipe that ends settles what is still waiting as
 //   unanswered (Q6). Every request the module asks of the daemon is asked as
-//   the run (pipeOp): the rows that went into the conversation, the replies
-//   to the daemon's requests, the session's facts, the tools' requests, the
-//   guidance's URL and the event samples (DR-0071 §6, stages 2 and 3). One
-//   goes out only once the daemon took the name, waits for its reply as long
-//   as its op's bound (PIPE_REPLY_WAIT_MS, Q12), and is not sent again: what
-//   does not arrive is the daemon's to find again, or the caller's to say
-//   (Q6).
+//   the run (pipeOp): the rows that went into the conversation, the
+//   session's facts, the tools' requests, the guidance's URL and the event
+//   samples (DR-0071 §6, stages 2 and 3). One goes out only once the daemon
+//   took the name, waits for its reply as long as its op's bound
+//   (PIPE_REPLY_WAIT_MS, Q12), and is not sent again: what does not arrive is
+//   the daemon's to find again, or the caller's to say (Q6).
+// - The daemon's requests (DR-0071 §6 stage 4): the daemon writes each as a
+//   `module_request` push naming the session it is to, once it took the
+//   run's name on the pipe. Each is run (daemon-requests.ts) and answered on
+//   the pipe it came on, as `sidecar_reply`; a pipe that ended first drops
+//   the reply, and the daemon takes its request as unconfirmed (Q6).
 // - A daemon from before the pipe's name refuses it as an op it does not
 //   know: the pipe is then outdated, and asks nothing of it (Q5).
 // - Opening again: a pipe that ends (the daemon stopped, the pipe was
@@ -31,9 +38,10 @@
 //   young, and named again. Neither the module nor the pipe starts a daemon
 //   (DR-0002 §2): while the daemon's socket is not there no pipe is opened.
 //
-// A session without a composer gets no pipe, as it gets no sidecar. A Claude
-// Code without `$.process.open` (before 2.1.336) gets none either, and one
-// line in the debug log says so (DR-0071 §8).
+// A session without a composer gets no pipe (DR-0071 §7). A Claude Code
+// without `$.process.open` (before 2.1.336) gets none either, and one line in
+// the debug log says so (DR-0071 §8): the daemon then has no way to the
+// module, as for a session without one.
 import * as v from "valibot";
 import type { RequestInput } from "@ccmsg/protocol";
 import {
@@ -46,10 +54,15 @@ import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
 import { RefusalTextSchema } from "@ccmsg/protocol/peer-tools";
 import { PROTOCOL_VERSION } from "@ccmsg/protocol/protocol-version";
 import { SessionStateFileTextSchema } from "@ccmsg/protocol/session-files";
+import {
+  MODULE_REQUEST_EVENT,
+  ModuleRequestEnvelopeSchema,
+  sidecarRunId,
+} from "@ccmsg/protocol/sidecar";
+import { readRequest, type Reply, replyTo, type RequestsHost } from "./daemon-requests.ts";
 import type { Engine } from "./engine.ts";
-import { ownTerminal, type TerminalState } from "./own-terminal.ts";
-import { hasComposer, type LifecycleState } from "./session-lifecycle.ts";
-import { lineSplitter, runOf, type SidecarState } from "./sidecar.ts";
+import { ownTerminal } from "./own-terminal.ts";
+import { followSessionId, hasComposer } from "./session-lifecycle.ts";
 
 /** Waits before opening the pipe again: doubled per pipe that dies young (or
  * per look that finds no daemon's socket), from the first value up to the
@@ -167,12 +180,19 @@ interface OpenPipe {
   /** The session id the daemon last took the run's name under: what the
    * connection is to the daemon until it takes another. */
   taken?: string;
+  /** The terminal the run was last named with on this pipe (undefined: it
+   * named none). */
+  terminal?: string | undefined;
   /** The daemon refused the name as an op it does not know. */
   outdated: boolean;
   ended: boolean;
 }
 
 export interface PipeState {
+  /** This run, as every pipe of this load names it: drawn when the first of
+   * them is named, which is about when the harness started, and kept across
+   * pipes and session ids, so the daemon sees one run (DR-0071 Q9). */
+  run?: { id: string; startedAt: number };
   modulePipe: {
     /** The pipe open now. */
     open?: OpenPipe;
@@ -236,9 +256,32 @@ export async function namedWithin($: Engine, state: PipeState, ms: number): Prom
   await Promise.race([whenNamed(state), late]).finally(() => timer?.cancel());
 }
 
-/** What the pipe reads and writes: its own state, the run as the sidecar
- * names it, whether the session has a composer, and its terminal. */
-type PipeHost = PipeState & Pick<SidecarState, "run"> & LifecycleState & TerminalState;
+/** What the pipe reads and writes: its own state, the session it serves
+ * (whether it has a composer, its id and generation), its terminal, and what
+ * the daemon's requests run on. */
+type PipeHost = PipeState & RequestsHost;
+
+/** This run, as the pipes of this load name it: drawn by the first that asks,
+ * which is about when the harness started. */
+export async function runOf(
+  $: Engine,
+  state: Pick<PipeState, "run">,
+): Promise<{ id: string; startedAt: number }> {
+  if (state.run !== undefined) return state.run;
+  const startedAt = await $.clock.now();
+  state.run ??= { id: sidecarRunId(startedAt, Math.random()), startedAt };
+  return state.run;
+}
+
+/** Split a stream of text pieces into lines; a piece may end mid-line. */
+export function lineSplitter(onLine: (line: string) => void): (piece: string) => void {
+  let rest = "";
+  return (piece) => {
+    const parts = (rest + piece).split("\n");
+    rest = parts.pop() ?? "";
+    for (const part of parts) if (part.trim() !== "") onLine(part);
+  };
+}
 
 /** A line the daemon wrote, as far as the module tells it apart: a reply has
  * `ok` and names the request it answers; a push has `ev`. */
@@ -246,6 +289,7 @@ const ReplyLineSchema = jsonText(
   v.looseObject({ ok: v.boolean(), request_id: v.optional(v.string()) }),
 );
 const PushLineSchema = jsonText(v.looseObject({ ev: v.string() }));
+const ModuleRequestLineSchema = jsonText(ModuleRequestEnvelopeSchema);
 
 /** The daemon's reply to a name it took. */
 const NamedTextSchema = jsonText(v.looseObject({ ok: v.literal(true) }));
@@ -298,7 +342,9 @@ function pipeArgv(root: string): string[] {
 }
 
 /** Keep one pipe, its run named under the session's current id: open one
- * when none is, name the run again on the one there when the id changed. */
+ * when none is, name the run again on the one there when the id changed.
+ * The session's id is the one the module serves from here (followSessionId):
+ * the daemon writes a request under it only once the run is named so. */
 export function startPipe($: Engine, state: PipeHost): void {
   const pipe = state.modulePipe;
   pipe.starting = pipe.starting
@@ -310,9 +356,10 @@ export function startPipe($: Engine, state: PipeHost): void {
 
 async function keepPipe($: Engine, state: PipeHost): Promise<void> {
   const pipe = state.modulePipe;
-  if (pipe.unavailable) return;
   if (!(await hasComposer($, state))) return;
   const sid = await $.session.id();
+  followSessionId(state, sid);
+  if (pipe.unavailable) return;
   const open = pipe.open;
   if (open !== undefined) {
     if (open.named !== sid) void nameRun($, state, open, sid, 0);
@@ -379,7 +426,7 @@ async function readPipe(
   openedAt: number,
 ): Promise<void> {
   const onLine = lineSplitter((line) => {
-    takeLine($, open, line);
+    takeLine($, state, open, line);
   });
   try {
     for (;;) {
@@ -410,9 +457,10 @@ async function readPipe(
 }
 
 /** One line the daemon wrote: a reply settles the call waiting under its
- * request_id; a push is read past (the daemon's `restarting` before it
- * closes the connection, which ends the pipe). */
-function takeLine($: Engine, open: OpenPipe, line: string): void {
+ * request_id; a request of the daemon's (`module_request`) is run and
+ * answered on this pipe; the daemon's `restarting`, before it closes the
+ * connection (which ends the pipe), is read past. */
+function takeLine($: Engine, state: PipeHost, open: OpenPipe, line: string): void {
   const reply = parseWith(ReplyLineSchema, line);
   if (reply.ok) {
     const id = reply.value.request_id;
@@ -429,7 +477,83 @@ function takeLine($: Engine, open: OpenPipe, line: string): void {
   }
   const push = parseWith(PushLineSchema, line);
   if (push.ok && push.value.ev === "restarting") return;
+  if (push.ok && push.value.ev === MODULE_REQUEST_EVENT) {
+    takeRequest($, state, open, line);
+    return;
+  }
   $.ui.log(`ccmsg pipe: dropped a line: ${line.slice(0, 200)}`, { to: "debug" });
+}
+
+/** A request of the daemon's, which came on `open` as the `module_request`
+ * push `line`: run it under the session it is to, in the generation the
+ * module is in as it arrives (a request to an id the session has left is
+ * the old one's: prompt.send keeps its text out), and answer it on `open`.
+ * One that is not a request this module runs is logged and not answered. */
+function takeRequest($: Engine, state: PipeHost, open: OpenPipe, line: string): void {
+  const envelope = parseWith(ModuleRequestLineSchema, line);
+  const read = envelope.ok ? readRequest(envelope.value.request) : envelope;
+  if (!envelope.ok || !read.ok) {
+    const why = read.ok ? "" : read.failure.summary;
+    $.ui.log(
+      `ccmsg pipe: dropped what is not a request this module runs (${why}): ${line.slice(0, 200)}`,
+      { to: "debug" },
+    );
+    return;
+  }
+  const { sid } = envelope.value;
+  const request = read.value;
+  void replyTo($, state, sid, state.generation, request)
+    .then((reply) => replyOn($, open, reply))
+    .then(() => nameFoundTerminal($, state, open))
+    .catch((e: unknown) => {
+      $.ui.log(`ccmsg: request ${request.id} not answered: ${errorText(e)}`, { to: "debug" });
+    });
+}
+
+/** sidecar_reply's reply, as far as the module reads it: whether the daemon
+ * took the reply. */
+const TakenTextSchema = jsonText(v.object({ ok: v.literal(true) }));
+
+/** Hand `reply` to the daemon on `open`, the pipe its request came on. The
+ * daemon takes a reply to a request it wrote on a pipe from that pipe alone,
+ * under whatever id the run is named by then (/clear, /resume: DR-0071 Q3),
+ * so it goes there even when another pipe is open now; a pipe that ended
+ * drops it (Q6), and the daemon takes its request as unconfirmed at its
+ * deadline. Never rejects, and never sends again: what does not land is
+ * logged.
+ *
+ * Design rationale: not pipeOp, which asks as the run named on the pipe open
+ * now. The daemon wrote the request only once it took a name on `open`, so
+ * the connection is the session's whether or not this module has read the
+ * name's reply yet. */
+async function replyOn($: Engine, open: OpenPipe, reply: Reply): Promise<void> {
+  const asked = await askOn(
+    $,
+    open,
+    { op: "sidecar_reply", reply },
+    { timeoutMs: PIPE_REPLY_WAIT_MS.sidecar_reply },
+  );
+  if (asked.kind !== "answered") {
+    $.ui.log(`ccmsg: reply ${reply.id} not sent (${asked.kind}): ${asked.reason}`, {
+      to: "debug",
+    });
+    return;
+  }
+  if (!parseWith(TakenTextSchema, asked.text).ok) {
+    $.ui.log(`ccmsg: reply ${reply.id} refused: ${asked.text}`, { to: "debug" });
+  }
+}
+
+/** When a check made after the run was named (a prompt.send's, after one
+ * that could not read) found the terminal the name did not carry, name the
+ * run again on `open`, so the daemon knows the run has one. Only after the
+ * reply is sent, so the request that found it is answered first. */
+function nameFoundTerminal($: Engine, state: PipeHost, open: OpenPipe): void {
+  const found = state.checked?.terminal;
+  const sid = open.named;
+  if (found === undefined || sid === undefined || open.terminal === found) return;
+  if (open.ended || state.modulePipe.open !== open) return;
+  void nameRun($, state, open, sid, 0);
 }
 
 /** Ask the daemon `request` over the pipe open now, and the outcome. Never
@@ -615,6 +739,7 @@ async function moduleHelloOf(
     run_id: run.id,
     started_at: run.startedAt,
     ...(terminal !== undefined ? { hyoui_session_id: terminal } : {}),
+    takes_requests: true,
   };
 }
 
@@ -660,6 +785,7 @@ async function nameRun(
     }
     if (parseWith(NamedTextSchema, asked.text).ok) {
       open.taken = sid;
+      open.terminal = hello.hyoui_session_id;
       $.ui.log(`ccmsg pipe: the run is named as ${sid}`, { to: "debug" });
       for (const named of state.modulePipe.namedWaiters.splice(0)) named();
       return;
