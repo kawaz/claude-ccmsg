@@ -41,9 +41,10 @@ export function threadPlaceAttributes(place: ThreadPlace | undefined): {
 }
 
 /** The ☆ / ⭐ of one item. An item with a row's uuid toggles its bookmark;
- * one without (its row is not a position of the Timeline: a fold's rows, a
- * worker's say, a filter's say or request outside the window, an agent's
- * Timeline) shows ☆ that does nothing, disabled. Where it stands is app.css's
+ * one without (its row is not a position of the Timeline: a worker's say, a
+ * filter's say or request outside the window), and an item of an agent's
+ * Timeline (it has positions but no bookmarks, DR-0073 §8), shows ☆ that does
+ * nothing, disabled. Where it stands is app.css's
  * (.tl-item-star): right of the jsonl toggle at the item's top right corner,
  * or just above a user's prompt. Its click never selects the item: a
  * button's click is the button's (raw.tsx selectPositionOnClick). */
@@ -66,7 +67,9 @@ export function BookmarkStar({ uuid }: { uuid: string | undefined }) {
       }
       title={
         target === null
-          ? "この項目は TL の位置を持たないのでブックマークできない"
+          ? uuid === undefined
+            ? "この項目は TL の位置を持たないのでブックマークできない"
+            : "エージェントの TL の項目はブックマークできない"
           : on
             ? "ブックマークを外す"
             : "ブックマークする"

@@ -7,13 +7,14 @@
 // 妨げ、2 クリック目が別位置に当たる誤操作を防ぐため)。判断は
 // timeline-position.ts、ここは store / URL / DOM への配線。
 //
-// 位置 (`/timeline/<uuid>`) は親セッションの TL しか指せない — locator の
-// grammar 上、agent TL (`/timeline/agent/...`) の position は常に "head" で、
-// agent ref と uuid を同時に表す形が無い (locator.ts)。agent TL で位置を書き
-// 込むと agent ref が落ち、項目をクリックしただけで親 TL へ弾き出される。
-// 表せない選択なので agent TL では行わない。
+// エージェントの TL (subagent / teammate / workflow の agent、agy の会話) の
+// 位置は、その TL の path の末尾に書く (`/timeline/agent/.../<position>`、
+// DR-0073 §7)。フィルタと `seek` はセッション自身の TL だけが持つ (§8)。
+// セッションへ戻った時の位置として覚える (rememberTimelinePosition) のは、
+// セッション自身の TL の位置だけ: エージェントの行の位置は、セッション自身の
+// TL には無い。
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import { timelineHref, type TimelineFilter } from "../../locator.ts";
+import { positionHref, type AgentRef, type TimelineFilter } from "../../locator.ts";
 import { rememberTimelinePosition, replaceNavigation } from "../../navigation.ts";
 import type { TimelineState } from "../../store.ts";
 import type { ParsedLine } from "../../transcript-model.ts";
@@ -92,18 +93,25 @@ export class PinTracker {
   }
 }
 
+/** 位置 `position` を、セッションへ戻った時の位置として覚える。覚えるのは
+ * セッション自身の TL (`agent` が null) の位置だけ。 */
+function rememberPosition(sid: string, agent: AgentRef | null, position: string): void {
+  if (agent === null) rememberTimelinePosition(sid, position);
+}
+
 export function usePositionPin({
   sid,
+  agent,
   currentPosition,
   currentFilter,
-  agentActive,
 }: {
   sid: string;
+  /** この TL が描くエージェント。セッション自身の TL なら null。 */
+  agent: AgentRef | null;
   /** URL が指す位置 (無選択なら "head")。 */
   currentPosition: string;
   /** URL のフィルタ (DR-0050 §4)。位置を書き換える遷移はこれを引き継ぐ。 */
   currentFilter: TimelineFilter | null;
-  agentActive: boolean;
 }): {
   tracker: PinTracker;
   /** 項目のクリック: その位置を選ぶ。選択中の項目なら解除して head に戻す
@@ -123,24 +131,22 @@ export function usePositionPin({
   const [tracker] = useState(() => new PinTracker());
   const selectPosition = useCallback(
     (uuid: string) => {
-      if (agentActive) return;
       const next = togglePosition(currentPosition, uuid);
       tracker.selected(sid, next);
-      rememberTimelinePosition(sid, next);
-      replaceNavigation(timelineHref(sid, next, currentFilter));
+      rememberPosition(sid, agent, next);
+      replaceNavigation(positionHref(sid, agent, next, currentFilter));
     },
-    [sid, currentPosition, currentFilter, agentActive, tracker],
+    [sid, agent, currentPosition, currentFilter, tracker],
   );
   const landOn = useCallback(
     (uuid: string) => {
-      if (agentActive) return;
       tracker.arriving();
-      rememberTimelinePosition(sid, uuid);
+      rememberPosition(sid, agent, uuid);
       // seek: the URL says how to find the row again (reloaded, or opened in
       // another window, the Timeline reads older pages until it is in).
-      replaceNavigation(timelineHref(sid, uuid, null, true));
+      replaceNavigation(positionHref(sid, agent, uuid, null, true));
     },
-    [sid, agentActive, tracker],
+    [sid, agent, tracker],
   );
   const onScrollMeasured = useCallback(
     (scroller: HTMLElement, nearBottom: boolean) => {
@@ -151,13 +157,14 @@ export function usePositionPin({
         // scroll は発火する)。
         if (currentPosition !== "head") {
           if (!tracker.mayReturnToHead(currentPosition)) return;
-          rememberTimelinePosition(sid, "head");
-          replaceNavigation(timelineHref(sid, "head", currentFilter));
+          rememberPosition(sid, agent, "head");
+          replaceNavigation(positionHref(sid, agent, "head", currentFilter));
           return;
         }
-        rememberTimelinePosition(sid, "head");
+        rememberPosition(sid, agent, "head");
         return;
       }
+      if (agent !== null) return;
       const viewportTop = scroller.getBoundingClientRect().top;
       const visible = [...scroller.querySelectorAll<HTMLElement>("[data-timeline-uuid]")].find(
         (item) => item.getBoundingClientRect().bottom > viewportTop,
@@ -165,7 +172,7 @@ export function usePositionPin({
       const uuid = visible?.dataset.timelineUuid;
       if (uuid) rememberTimelinePosition(sid, uuid);
     },
-    [currentPosition, currentFilter, sid, tracker],
+    [currentPosition, currentFilter, sid, agent, tracker],
   );
   const onUserScrollIntent = useCallback(() => tracker.userScrolled(), [tracker]);
   return { tracker, selectPosition, landOn, onScrollMeasured, onUserScrollIntent };
@@ -189,6 +196,7 @@ export function usePositionPin({
  * 先頭まで読んでも無ければ `onMissing` を呼んで head に戻す。 */
 export function usePositionLanding({
   sid,
+  agent,
   currentPosition,
   currentFilter,
   timelineStatus,
@@ -204,6 +212,8 @@ export function usePositionLanding({
   onMissing,
 }: {
   sid: string;
+  /** この TL が描くエージェント。セッション自身の TL なら null。 */
+  agent: AgentRef | null;
   currentPosition: string;
   /** URL のフィルタ。窓の外の位置を head に戻す時に引き継ぐ。 */
   currentFilter: TimelineFilter | null;
@@ -230,9 +240,9 @@ export function usePositionLanding({
   // seek で過去分を読んでいる位置 (同じ位置で 2 度読み始めない)。
   const seekingRef = useRef("");
   const backToHead = useCallback(() => {
-    rememberTimelinePosition(sid, "head");
-    replaceNavigation(timelineHref(sid, "head", currentFilter));
-  }, [sid, currentFilter]);
+    rememberPosition(sid, agent, "head");
+    replaceNavigation(positionHref(sid, agent, "head", currentFilter));
+  }, [sid, agent, currentFilter]);
   useEffect(() => {
     if (currentPosition === "head") tracker.backToHead();
     if (timelineStatus !== "loaded" || currentPosition === "head") return;
@@ -264,7 +274,7 @@ export function usePositionLanding({
       backToHead();
       return;
     }
-    rememberTimelinePosition(sid, currentPosition);
+    rememberPosition(sid, agent, currentPosition);
     const cause = tracker.claimLanding(key);
     if (cause === null) return;
     // fold の中の行 (行の列の直下でない項目) は、行の中の fold も開く。
@@ -287,6 +297,7 @@ export function usePositionLanding({
     scrollHold.toElement(target, topBelowToolbar, cause);
   }, [
     sid,
+    agent,
     currentPosition,
     timelineStatus,
     parsed,

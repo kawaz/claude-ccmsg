@@ -15,7 +15,13 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { h } from "preact";
 import { useRef } from "preact/hooks";
 import { act } from "preact/test-utils";
-import { timelineHref, type TimelineFilter } from "../src/client/locator.ts";
+import {
+  agentTimelineHref,
+  timelineHref,
+  type AgentRef,
+  type TimelineFilter,
+} from "../src/client/locator.ts";
+import { rememberedTimelinePosition, rememberTimelinePosition } from "../src/client/navigation.ts";
 import type { ScrollCause } from "../src/client/scroll-motion.ts";
 import type { ScrollHold } from "../src/client/useScrollHold.ts";
 import { classifyEndChange } from "../src/client/components/timeline/transcript-end.ts";
@@ -332,7 +338,7 @@ describe("usePositionPin and usePositionLanding", () => {
     position: string;
     status: "loading" | "loaded";
     parsedVersion: number;
-    agentActive?: boolean;
+    agent?: AgentRef | null;
     filter?: TimelineFilter | null;
   }
 
@@ -341,13 +347,13 @@ describe("usePositionPin and usePositionLanding", () => {
   async function mountPin(initial: Props) {
     const { hold, calls, causes } = recordingHold();
     const parsedBy = new Map<number, readonly never[]>();
-    function useProbe({ position, status, parsedVersion, agentActive, filter }: Props) {
+    function useProbe({ position, status, parsedVersion, agent, filter }: Props) {
       const scrollRef = useRef<HTMLDivElement | null>(null);
       const pin = usePositionPin({
         sid: SID,
+        agent: agent ?? null,
         currentPosition: position,
         currentFilter: filter ?? null,
-        agentActive: agentActive ?? false,
       });
       let parsed = parsedBy.get(parsedVersion);
       if (parsed === undefined) {
@@ -356,6 +362,7 @@ describe("usePositionPin and usePositionLanding", () => {
       }
       usePositionLanding({
         sid: SID,
+        agent: agent ?? null,
         currentPosition: position,
         currentFilter: filter ?? null,
         timelineStatus: status,
@@ -561,15 +568,47 @@ describe("usePositionPin and usePositionLanding", () => {
     expect(calls).toEqual([`element:${target}`]);
   });
 
-  test("an agent Timeline does not select positions", async () => {
-    const { hook } = await mountPin({
+  // DR-0073 §2・§7: an agent's Timeline selects positions too, written last in
+  // its own path (never with a filter or seek, §8). The session's own
+  // Timeline's position to return to is left as it was: an agent's row is not
+  // a row of the session's own Timeline.
+  test("an agent Timeline selects positions in its own path and leaves the session's", async () => {
+    const agent: AgentRef = { agentId: "a0123456789abcdef" };
+    const target = UUIDS[0] ?? "";
+    rememberTimelinePosition(SID, uuidOf("a", 7));
+    const { hook, calls, scroller } = await mountPin({
       position: "head",
       status: "loaded",
       parsedVersion: 0,
-      agentActive: true,
+      agent,
     });
-    await act(() => hook.current().pin.selectPosition(UUIDS[0] ?? ""));
-    expect(navigations).toEqual([]);
+    await act(() => hook.current().pin.selectPosition(target));
+    expect(navigations).toEqual([agentTimelineHref(SID, agent, target)]);
+    await hook.rerender({ position: target, status: "loaded", parsedVersion: 0, agent });
+    expect(calls).toEqual([]);
+    await act(() => hook.current().pin.selectPosition(target));
+    expect(navigations.at(-1)).toBe(agentTimelineHref(SID, agent));
+    hook.current().pin.onScrollMeasured(scroller, false);
+    expect(rememberedTimelinePosition(SID)).toBe(uuidOf("a", 7));
+    rememberTimelinePosition(SID, "head");
+  });
+
+  // DR-0073 §3: a position in the URL of an agent's Timeline is landed on as
+  // the session's own is (a machine move), and one not loaded falls back to
+  // the agent's head, not to the session's.
+  test("an agent Timeline lands on its URL's position and falls back to its own head", async () => {
+    const agent: AgentRef = { agyid: "0f1e2d3c-4b5a-4968-8776-655443322110" };
+    const target = UUIDS[1] ?? "";
+    const { hook, calls, causes } = await mountPin({
+      position: target,
+      status: "loaded",
+      parsedVersion: 0,
+      agent,
+    });
+    expect(calls).toEqual([`element:${target}`]);
+    expect(causes).toEqual(["machine"]);
+    await hook.rerender({ position: uuidOf("u", 9), status: "loaded", parsedVersion: 0, agent });
+    expect(navigations).toEqual([agentTimelineHref(SID, agent)]);
   });
 
   test("at the bottom the position is dropped only after the reader scrolled there", async () => {

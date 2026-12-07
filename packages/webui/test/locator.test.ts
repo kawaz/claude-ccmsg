@@ -7,6 +7,7 @@ import {
   parseTimelineFilter,
   parseTimelineSeek,
   parseUrl,
+  positionHref,
   roomHref,
   sessionHref,
   statusHref,
@@ -14,6 +15,7 @@ import {
   timelineHref,
   usageHref,
   usageStatsHref,
+  type AgentRef,
 } from "../src/client/locator.ts";
 
 describe("real-path locators", () => {
@@ -260,6 +262,79 @@ describe("real-path locators", () => {
       expect(parsed.view).toBe("timeline");
       if (parsed.view === "timeline") expect(parsed.agent).toEqual(ref);
     }
+  });
+
+  // DR-0073 §7: an agent's Timeline writes its position last in its path, and
+  // its path without one is its head.
+  test("an agent's Timeline position goes last in its path and round-trips", () => {
+    const uuid = "00000000-0000-4000-8000-000000000101";
+    const cases: Array<[AgentRef, string, string]> = [
+      [{ agentId: "a123" }, uuid, `/s/s1/timeline/agent/sub/a123/${uuid}`],
+      [{ teammate: "worker" }, uuid, `/s/s1/timeline/agent/tm/worker/${uuid}`],
+      [
+        { runId: "wf_0123abcd-001", agentId: "a456" },
+        uuid,
+        `/s/s1/timeline/agent/wf/wf_0123abcd-001/a456/${uuid}`,
+      ],
+      [{ agyid: "0f1e2d3c" }, "12", "/s/s1/timeline/agent/agy/0f1e2d3c/12"],
+      [{ agyid: "0f1e2d3c" }, "0", "/s/s1/timeline/agent/agy/0f1e2d3c/0"],
+    ];
+    for (const [agent, position, path] of cases) {
+      expect(agentTimelineHref("s1", agent, position)).toBe(path);
+      expect(parseUrl(path)).toEqual({
+        view: "timeline",
+        tab: "timeline",
+        sid: "s1",
+        position,
+        agent,
+      });
+    }
+    expect(agentTimelineHref("s1", { agentId: "a123" }, "head")).toBe(
+      "/s/s1/timeline/agent/sub/a123",
+    );
+    expect(parseUrl("/s/s1/timeline/agent/sub/a123")).toEqual({
+      view: "timeline",
+      tab: "timeline",
+      sid: "s1",
+      position: "head",
+      agent: { agentId: "a123" },
+    });
+  });
+
+  // An agy conversation's position is a step_index, spelled one way: a path
+  // with anything else there names no Timeline (as `/r/<room>/m<mid>` does).
+  // A Claude Code agent's is a row's uuid, which is not checked, as the
+  // session's own is not.
+  test("an agy conversation's position is a step number, one spelling of it", () => {
+    for (const bad of ["x", "01", "-1", "1.5", "%zz"]) {
+      const path = `/s/s1/timeline/agent/agy/0f1e2d3c/${bad}`;
+      expect(parseUrl(path)).toEqual({ view: "unknown", pathname: path });
+    }
+    for (const path of [
+      "/s/s1/timeline/agent/sub/a1/u/extra",
+      "/s/s1/timeline/agent/wf/wf_1/a1/u/extra",
+      "/s/s1/timeline/agent/sub/a1/%zz",
+      "/s/s1/timeline/agent/xx/a1",
+    ]) {
+      expect(parseUrl(path)).toEqual({ view: "unknown", pathname: path });
+    }
+  });
+
+  // §8: an agent's Timeline has no filter and no seek, with a position too.
+  test("positionHref writes an agent's position without the session's filter or seek", () => {
+    expect(positionHref("s1", { agentId: "a1" }, "u-1", "say", true)).toBe(
+      "/s/s1/timeline/agent/sub/a1/u-1",
+    );
+    expect(positionHref("s1", null, "u-1", "say", true)).toBe(
+      timelineHref("s1", "u-1", "say", true),
+    );
+    expect(parseUrl("/s/s1/timeline/agent/sub/a1/u-1", "?filter=say&seek=true")).toEqual({
+      view: "timeline",
+      tab: "timeline",
+      sid: "s1",
+      position: "u-1",
+      agent: { agentId: "a1" },
+    });
   });
 
   test("malformed and structurally unknown paths become an in-app unknown locator", () => {

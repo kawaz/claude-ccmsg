@@ -319,7 +319,7 @@ export function Timeline({
   );
   const rooms = useStoreState(store, (s) => s.rooms);
   const agentActive = !!(agent && (agent.agentId || agent.teammate));
-  const pin = usePositionPin({ sid, currentPosition, currentFilter, agentActive });
+  const pin = usePositionPin({ sid, agent: agent ?? null, currentPosition, currentFilter });
 
   const translationAvailability = useTranslationAvailability();
   // msg 時刻の相対時間表示 ("3h10m") 用の定期 tick (3 分おきで十分)。
@@ -1364,8 +1364,7 @@ export function Timeline({
 
   // assistant バブルのハンバーガーから開く、選択中の項目に対する dump
   // (BubbleActions)。項目クリックで付く位置選択 (`/timeline/<uuid>`) を
-  // そのまま入力に使う。agent TL は位置選択を URL で表せない
-  // (selectPosition が no-op) ので渡さない = ハンバーガーを出さない。
+  // そのまま入力に使う。エージェントの TL には出さない (DR-0073 §8)。
   const bubbleActions = useMemo<BubbleActions | undefined>(
     () =>
       agentActive
@@ -1451,6 +1450,7 @@ export function Timeline({
   const [missingPosition, setMissingPosition] = useState<string | null>(null);
   usePositionLanding({
     sid,
+    agent: agent ?? null,
     currentPosition,
     currentFilter,
     timelineStatus: timeline.status,

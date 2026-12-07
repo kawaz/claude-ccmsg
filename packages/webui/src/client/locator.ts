@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { isStatsPeriod, periodDays, type StatsPeriod } from "./llm-stats-view.ts";
 import {
   LLM_STATS_DAYS_MAX,
@@ -15,8 +16,9 @@ export interface AgentRef {
   agentId?: string;
   runId?: string;
   teammate?: string;
-  /** An agy conversation the session started (DR-0066), by its agyid: its
-   * Timeline reads agy's own transcript, not a Claude Code one. */
+  /** An agy conversation the session started (DR-0066), or one of its
+   * descendants (DR-0073 §1), by its conversation id: its Timeline reads agy's
+   * own transcript, not a Claude Code one. */
   agyid?: string;
 }
 
@@ -181,39 +183,10 @@ export function parseUrl(pathname: string, search = ""): Locator {
   }
 
   if (segments[3] === "agent") {
-    const kind = segments[4];
-    if (kind === "tm" && segments.length === 6) {
-      const teammate = decodeNonEmpty(segments[5] ?? "");
-      return teammate
-        ? { view: "timeline", tab: "timeline", sid, position: "head", agent: { teammate } }
-        : { view: "unknown", pathname };
-    }
-    if (kind === "sub" && segments.length === 6) {
-      const agentId = decodeNonEmpty(segments[5] ?? "");
-      return agentId
-        ? { view: "timeline", tab: "timeline", sid, position: "head", agent: { agentId } }
-        : { view: "unknown", pathname };
-    }
-    if (kind === "agy" && segments.length === 6) {
-      const agyid = decodeNonEmpty(segments[5] ?? "");
-      return agyid
-        ? { view: "timeline", tab: "timeline", sid, position: "head", agent: { agyid } }
-        : { view: "unknown", pathname };
-    }
-    if (kind === "wf" && segments.length === 7) {
-      const runId = decodeNonEmpty(segments[5] ?? "");
-      const agentId = decodeNonEmpty(segments[6] ?? "");
-      return runId && agentId
-        ? {
-            view: "timeline",
-            tab: "timeline",
-            sid,
-            position: "head",
-            agent: { runId, agentId },
-          }
-        : { view: "unknown", pathname };
-    }
-    return { view: "unknown", pathname };
+    const read = parseAgentPath(segments.slice(4));
+    return read === null
+      ? { view: "unknown", pathname }
+      : { view: "timeline", tab: "timeline", sid, position: read.position, agent: read.agent };
   }
 
   if (segments.length === 4) {
@@ -232,6 +205,43 @@ export function parseUrl(pathname: string, search = ""): Locator {
     }
   }
   return { view: "unknown", pathname };
+}
+
+/** A position on an agy conversation's Timeline: the `step_index` of a step of
+ * agy's transcript, in decimal without leading zeros (DR-0073 §2, §7). */
+const AgyStepPositionSchema = v.pipe(v.string(), v.regex(/^(?:0|[1-9][0-9]*)$/));
+
+/** The segments after `/s/<sid>/timeline/agent/` (DR-0025 §7, DR-0073 §7):
+ * which agent, then its position when one is written. A Claude Code agent's
+ * position is a row's uuid, as the session's own Timeline's is; an agy
+ * conversation's is a step's `step_index`. Null for segments of no agent's
+ * Timeline. */
+function parseAgentPath(segments: readonly string[]): { agent: AgentRef; position: string } | null {
+  const [kind, ...rest] = segments;
+  const ids = kind === "wf" ? 2 : 1;
+  if (rest.length !== ids && rest.length !== ids + 1) return null;
+  const decoded: string[] = [];
+  for (const segment of rest) {
+    const value = decodeNonEmpty(segment);
+    if (value === null) return null;
+    decoded.push(value);
+  }
+  const [first = "", second = ""] = decoded;
+  const position = decoded[ids] ?? "head";
+  switch (kind) {
+    case "tm":
+      return { agent: { teammate: first }, position };
+    case "sub":
+      return { agent: { agentId: first }, position };
+    case "wf":
+      return { agent: { runId: first, agentId: second }, position };
+    case "agy":
+      return position === "head" || v.is(AgyStepPositionSchema, position)
+        ? { agent: { agyid: first }, position }
+        : null;
+    default:
+      return null;
+  }
 }
 
 /** `?days=N` off the spend URL — present only when the reader typed a window
@@ -320,15 +330,35 @@ export function statusHref(sid: string): string {
   return `${sessionHref(sid)}/status`;
 }
 
-export function agentTimelineHref(sid: string, ref: AgentRef): string {
+/** The Timeline of agent `ref` of session `sid`, at `position` (`head`, or a
+ * row's uuid for a Claude Code agent and a step's `step_index` for an agy
+ * conversation, DR-0073 §7): the position goes last in the path, and `head`
+ * is the path without one. */
+export function agentTimelineHref(sid: string, ref: AgentRef, position = "head"): string {
   const base = `${sessionHref(sid)}/timeline/agent`;
-  if (ref.teammate !== undefined) return `${base}/tm/${encodeURIComponent(ref.teammate)}`;
-  if (ref.agyid !== undefined) return `${base}/agy/${encodeURIComponent(ref.agyid)}`;
+  const at = position === "head" ? "" : `/${encodeURIComponent(position)}`;
+  if (ref.teammate !== undefined) return `${base}/tm/${encodeURIComponent(ref.teammate)}${at}`;
+  if (ref.agyid !== undefined) return `${base}/agy/${encodeURIComponent(ref.agyid)}${at}`;
   if (ref.agentId !== undefined) {
     const agent = encodeURIComponent(ref.agentId);
     return ref.runId !== undefined
-      ? `${base}/wf/${encodeURIComponent(ref.runId)}/${agent}`
-      : `${base}/sub/${agent}`;
+      ? `${base}/wf/${encodeURIComponent(ref.runId)}/${agent}${at}`
+      : `${base}/sub/${agent}${at}`;
   }
-  return timelineHref(sid);
+  return timelineHref(sid, position);
+}
+
+/** The Timeline at `position`: the session's own (with its `filter` and
+ * `seek`) or agent `agent`'s. An agent's Timeline has neither a filter nor
+ * `seek` (DR-0025 §7, DR-0073 §8). */
+export function positionHref(
+  sid: string,
+  agent: AgentRef | null,
+  position: string,
+  filter: TimelineFilter | null = null,
+  seek = false,
+): string {
+  return agent === null
+    ? timelineHref(sid, position, filter, seek)
+    : agentTimelineHref(sid, agent, position);
 }
