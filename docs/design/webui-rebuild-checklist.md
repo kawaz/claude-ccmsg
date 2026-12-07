@@ -78,7 +78,7 @@
 | 配信レイテンシ計測 | `trace.ts` | — | 保留 | 開発用計測。新 webui で同じ計測が必要かは未定 |
 | `prefers-reduced-motion` の尊重 | `Timeline.tsx:4417` | — | 移す | アクセシビリティ |
 | ccmsg 本文キャッシュ | `CCMSG_BODY_CACHE` (`setBounded`) | DR-0027 | 移す | 上限付きで実害なし |
-| agent TL では位置 pin を書かない分岐 | `Timeline.tsx:3122-3140` | — | 落とす候補 | URL 文法の制約が component 分岐に漏れた場当たり回避 (棚卸し §5.6)。**ただし §12 の URL 文法で agent + position を同時に表せることが条件** |
+| agent TL の位置 pin | `usePositionPin.ts` (`positionHref`) | DR-0073 §2・§7 | 移す | エージェントの TL の位置は path の末尾に載り、セッション自身の TL と同じ hook で選択・着地する |
 | `TimelineItem.tsx` (room チャットの 1 行) | `TimelineItem.tsx` | DR-0003 | 移す | 機能としては §5 Rooms 側。名前が Timeline と紛らわしいだけ (棚卸し §5.1) |
 | `TimelineItem.issueRepoForRoom` | 同上 | — | 落とす候補 | 参照 0 |
 | `transcript-model` の 3 export | `isThinkingEntry` / `isSpawnPromptLine` / `parseSlashCommandPrompt` | DR-0009 | 落とす候補 | 参照 0。ただし純関数で移植コストはほぼゼロ、必要になれば復活は容易 |

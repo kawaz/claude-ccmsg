@@ -47,6 +47,13 @@ agy の会話の TL の URL は `/s/<sid>/timeline/agent/agy/<conversationId>`�
   - 子と孫もこの形で開ける (今は daemon の会話の記録のある会話だけ)
   - daemon が返す範囲が「そのセッションの始めた会話かその子孫」になる (今は daemon の記録のある会話なら、どのセッションの URL からでも返す)。確かめるには、daemon がどのセッションの TL かを知る必要がある (今の `agy_transcript_subscribe` は agyid だけを持つ)
 
+実装で決めた点 (2026-12-08):
+
+- 子を辿る時、子の id が daemon の会話の記録 (`<state dir>/agy/<id>/conversation.json`) を持ち、その `created_by` がリクエストの `sid` でない会話は、子として辿らない (別のセッションの会話を、自分の会話の子として読ませない)
+- 残る経路: daemon の記録を持たない brain の会話は、自分の会話の `subagents/` に偽の記録を配置すれば、子として読める。親子関係は brain の内容だけでは裏付けられない
+- 読み取りは symlink を辿る ([DR-0008](./DR-0008-workspace-file-access.md)): 会話のディレクトリ・`.system_generated`・`logs`・`subagents`・`steps`・transcript が symlink でも、要求のパスの字面で判定して読む。`subagents/` の中の記録のファイルは、Claude Code の agent のファイル ([DR-0025](./DR-0025-workflow-drilldown.md) §5) と同じく、symlink でない通常のファイルだけを読む
+- 購読中は、範囲を確認した結果 (その会話のディレクトリ) を購読に保持し、同じ接続・同じセッションの `agy_step_output_read` で再利用する。探索の件数・深さの上限は設けない
+
 ### 2. メッセージごとのリンク
 
 エージェントの TL (claude の subagent と agy) でも、main と同じくメッセージごとのリンクを持つ。吹き出しをクリックすると URL がその位置に置き換わり、位置の付いた URL を開くとそこへスクロールする (kawaz 2026-12-07)。
@@ -89,6 +96,9 @@ kawaz の決定 (上の Decision) で決まっていなかった点を、統括�
 
 `<position>` は、claude の agent では行の uuid、agy では `step_index` の数字。
 
+- agy の道具の結果の step (`GENERIC`) は、直前の `PLANNER_RESPONSE` の道具のカードに統合して表示する (DR-0066 §12)。結果の step の位置を開いた場合は、その結果を表示しているカード (呼び出し側の step) に着地し、選択として表示する。クリックで URL に書き込む位置は、カードの呼び出し側の step
+- URL に位置が無い時は末尾を表示する。位置の行が読み込んだ範囲に無い時は、位置の無い URL に置き換えて末尾へ移動する (機械的な移動なので即時、DR-0056)。セッション自身の TL も同じ
+
 ### 8. エージェントの TL に足さないもの
 
 位置を持った後も、ブックマークの ☆、位置を使う dump のメニュー、`seek=true` は、エージェントの TL には足さない (今回の範囲外)。
@@ -98,12 +108,15 @@ kawaz の決定 (上の Decision) で決まっていなかった点を、統括�
 - エージェントの TL の既定で閉じるのは、agent との通信 (A: SendMessage、Agent の spawn、agy の依頼と応答) と、ファイルの書き換え (E: Edit / Write)
 - ccmsg (C)、thinking (T)、Read のカードは、今もエージェントの TL の既定で閉じている
 - fold の群 (items) の既定は変えない
+- 結果として、エージェントの TL では既定でどの fold の群も開かない。fold の群は、T・C・A・E のうち開く種類の項目を含む時だけ既定で開く (`timeline-auto-open.ts` の `foldGroupShouldAutoOpen`) ため
 - 既に localStorage に覚えている設定は、そのまま使う (人が選んだ値なので消さない)
 - agy の TL に、fold の既定のチェックボックスは足さない
 
 ### 10. agy の子の TL
 
 - 開いている間は、子の transcript のファイルの変更を監視して、伸びた分を届ける (時間で見に行かない)
+  - 監視するのは transcript のあるディレクトリ (`logs/`)。購読時に `logs/` が未作成なら、存在する最も近い親ディレクトリを監視し、`logs/` が作成された時点で監視を移して差分を配信する。監視を設定できない場合は購読を拒否する
+  - macOS の Bun の `fs.watch` は、監視を作成した直後の変更を通知しないことがある ([findings](../findings/2026-12-08-agy-child-transcript-watch.md))。その間の追記は、次の追記の通知で配信する (読み込みは前回の位置から末尾まで)
 - `agy_step_output_read` も、`agy_transcript_subscribe` と同じ範囲 (そのセッションの始めた会話とその子孫) で許す
 - `agy_transcript_subscribe` と `agy_step_output_read` は、どのセッションの TL かを渡す引数を持つ
 

@@ -184,7 +184,7 @@ flowchart LR
 - 本体 TL と同様に、開いた時・別セッションから戻った時・再接続時に読み込み済み末尾から `after` でキャッチアップする (購読開始前や切断中に書かれた行を補う)。「更新」ボタンは末尾を再読込する
 - 開く agent が切り替わったら、そのセッションの TL 読み込み済み内容を破棄して読み直す
 - ツールバーの 🔔 / 🔐 と `filter` は表示しない (集計対象は main thread の未読であり、agent TL には該当バブルが無いため、DR-0050 §3)
-- TL 内の位置 (行の uuid) は本体 TL と同じく吹き出しのクリックで選択し、§7 の位置付き path に書く。位置付き URL で開くとその行へ着地し、無い時は末尾 ([DR-0073](./DR-0073-agent-timeline-links-and-scroll.md) §2・§3)。位置を使う吹き出しの dump メニューは表示しない (DR-0073 §8)
+- TL 内の位置 (行の uuid) は本体 TL と同じく吹き出しのクリックで選択し、§7 の位置付き path に書く。位置付き URL で開くとその行へ着地する。URL に位置が無い時は末尾を表示し、位置の行が読み込んだ範囲に無い時は位置の無い URL に置き換えて末尾へ移動する ([DR-0073](./DR-0073-agent-timeline-links-and-scroll.md) §2・§3・§7)。位置を使う吹き出しの dump メニューは表示しない (DR-0073 §8)
 
 ### 7. URL
 
@@ -196,7 +196,7 @@ flowchart LR
 | `/s/<sid>/timeline/agent/agy/<conversationId>` | agy 会話とその子孫の TL ([DR-0073](./DR-0073-agent-timeline-links-and-scroll.md) §1) |
 
 - 各 segment は URL エンコードする。`?filter=` と `?seek=` は読まない
-- TL 位置は path 末尾に付ける (`/s/<sid>/timeline/agent/sub/<agentId>/<position>` 等、DR-0073 §7)。`<position>` は agent TL では行の uuid、agy 会話 TL では `step_index` の数字。位置が無ければ `head`
+- TL 位置は path 末尾に付ける (`/s/<sid>/timeline/agent/sub/<agentId>/<position>` 等、DR-0073 §7)。`<position>` は agent TL では行の uuid、agy 会話 TL では `step_index` の数字。URL に位置が無ければ `head`
 - URL 文法の正本は [webui-url-grammar](../design/webui-url-grammar.md)
 
 ### 8. 扱わないこと
