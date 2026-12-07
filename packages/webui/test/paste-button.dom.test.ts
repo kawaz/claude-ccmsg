@@ -1,19 +1,16 @@
-// 本文を書く欄の貼り付けのボタン (📋、DR-0065 §8、kawaz 2026-11-25)。
-// 何を保証するか:
-//   - クリップボードが読めない (拒否・失敗) か空なら、並びを出さず、何も入れず、何も添付しない
-//   - 中身で分ける: markdown に直す HTML なら [plain | markdown | attachment (size)]、text/plain
-//     (HTML が無い・色付けだけの HTML) なら [plain | markdown | quote | block | attachment (size)]、
-//     文字でないもの (画像) だけなら選ばせずに添付にする
-//   - 選ぶと、その入れ方の文字を今の選択の位置に入れて閉じる。attachment は text/plain を
-//     pasted.txt の添付にする
-//   - 📋 と並びの押し始めは textarea のフォーカスを動かさない。選んだ後もフォーカスは textarea
-//   - 並びの外を押す・Esc・欄への入力で、何も入れずに閉じる。Esc は並びだけを閉じ、外 (フォームや
-//     ダイアログの Esc) へ届かない
-//   - md の間は押せない。添付を持たない欄は attachment を出さず、文字でない中身を入れない
+// 入力欄の貼り付けメニューボタン (📋、DR-0065 §8) の検証。
+// 保証内容:
+//   - クリップボード読取不可 (拒否・失敗) または空の場合はメニューを開かず挿入も添付もしない
+//   - 内容に応じた候補構成: markdown 変換可能な HTML なら [plain | markdown | attachment (size)]、
+//     プレーンテキスト (HTML なし・装飾のみの HTML) なら [plain | markdown | quote | block | attachment (size)]、
+//     画像など非テキストのみならメニューを出さず即座に添付する
+//   - 候補選択時は選択範囲へ挿入してメニューを閉じる (attachment は text/plain を pasted.txt として添付)
+//   - 📋 やメニュー項目の mousedown で textarea のフォーカスを奪わず、選択後もフォーカスは textarea に残る
+//   - 外側クリック・Esc・textarea 入力で何もせず閉じる (Esc はメニューのみ閉じ親ダイアログへ伝播しない)
+//   - md プレビュー中は無効。添付非対応の欄では attachment を出さず非テキストも無視する
 //
-// happy-dom は execCommand を持たないので、選択を置き換えて input を出す偽物
-// (stubInsertText) にする。⌘Z で戻ること・並びの置き場は実ブラウザの e2e
-// (paste-button.e2e.ts) が見る。
+// happy-dom には execCommand がないため stubInsertText で置換する。
+// ⌘Z アンドゥやメニュー配置の実測は e2e/paste-button.e2e.ts で検証する。
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
@@ -67,7 +64,7 @@ interface Mounted {
   showMarkdown: () => Promise<void>;
 }
 
-/** 欄 (md | source の箱の中の textarea) と 📋。`attachments` の無い欄は添付を持たない。 */
+/** 入力欄 (md | source コンテナ内の textarea) と 📋 ボタン。`attachments` 省略時は添付非対応。 */
 async function mount({ attachments = true } = {}): Promise<Mounted> {
   const root = document.createElement("div");
   document.body.append(root);

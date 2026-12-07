@@ -1,9 +1,8 @@
-// セッション宛の入力欄の保存領域 (session-input-store.ts): 下書きの読み書き・
-// sweep と、送信の記録 (DR-0035 §5)。部品 (SessionInputComposer) はこの領域を
-// 映すだけなので、送信の境界 (unmount 後の応答、送信中のリロード、別タブの
-// 下書き、再送、無応答の期限切れ、A→B の置き換え) はここで固定する。返事の
-// 分類と文言は session-input.test.ts。 A tiny in-memory `localStorage` polyfill lets the sweep run
-// under bun test where `window.localStorage` isn't available.
+// セッション入力ストア (session-input-store.ts): 下書きの永続化・sweep と
+// 送信記録 (DR-0035 §5)。SessionInputComposer はこのストアを描画するだけなので、
+// 送信境界 (unmount 後応答、送信中リロード、別タブ下書き、再送、タイムアウト、A→B 上書き)
+// はここで検証する。応答分類と文言は session-input.test.ts 側。
+// bun test には window.localStorage がないため、最小のインメモリ polyfill を使用する。
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { AgentInfo, PeerInfo } from "@ccmsg/protocol";
 import type { ErrorResponse, UserPromptResponse } from "@ccmsg/protocol";
@@ -497,8 +496,7 @@ function deferredRequest() {
 }
 
 describe("send records (DR-0035 §5)", () => {
-  // 何を保証するか (指摘 1): 送信の記録は ws に送る前に書かれる。依頼が
-  // 出た時点で既に記録があるので、返事の前にページが消えても印は残る。
+  // 送信記録は ws 送信前に書き込む (応答前にページが閉じても送信済み痕跡を残すため)。
   test("writes the record before the request goes out", async () => {
     saveDraft("sid-1", "hello");
     let recordsAtRequest: readonly unknown[] = [];
@@ -511,8 +509,8 @@ describe("send records (DR-0035 §5)", () => {
     expect(recordsAtRequest[0]).toMatchObject({ text: "hello", state: "sending" });
   });
 
-  // 何を保証するか (指摘 1): 送信中にページが消えた (= このページの待ち状態が
-  // 失われた) 後に読むと、送信中の記録は未確認として見える。
+  // 送信中にページが閉じた (= このページの待機状態が失われた) 後に読み直すと、
+  // sending 状態の記録は unconfirmed として扱われる。
   test("a sending record left by a vanished page shows as unconfirmed", () => {
     saveDraft("sid-2", "lost reply");
     const record = beginSend("sid-2", { text: "lost reply" });
@@ -524,7 +522,7 @@ describe("send records (DR-0035 §5)", () => {
     expect(loadDraft("sid-2")?.text).toBe("lost reply");
   });
 
-  // 何を保証するか: accepted は記録を消し、下書きが送った文のままなら消す。
+  // accepted 応答時は送信記録を消し、下書きが送信文のままなら下書きも消す。
   test("accepted clears the record and the unchanged draft", async () => {
     saveDraft("sid-3", "send me");
     const outcome = await sendSessionInput("sid-3", { text: "send me" }, "send me", async () => ({
@@ -537,9 +535,8 @@ describe("send records (DR-0035 §5)", () => {
     expect(isSending("sid-3")).toBe(false);
   });
 
-  // 何を保証するか (指摘 3): 返事を待つ間に別タブ (または unmount 後に戻った
-  // 部品) が新しい下書きを書いたら、古い送信の accepted はそれを消さない。
-  // 部品が居なくても応答は保存領域に対して処理される。
+  // 応答待ち中に別タブまたは再マウント後の入力欄が新しい下書きを書いた場合、
+  // 古い送信の accepted では新しい下書きを消さない (コンポーネント不在でもストア側で完結する)。
   test("accepted keeps a draft written after the send (other tab / remount)", async () => {
     saveDraft("sid-4", "A");
     const d = deferredRequest();
@@ -551,8 +548,8 @@ describe("send records (DR-0035 §5)", () => {
     expect(loadSends("sid-4")).toEqual([]);
   });
 
-  // 何を保証するか (指摘 5): 未確認の送信 A の後に送り直して届かなかった時、
-  // A の未確認の記録は残り、失敗は別に持たれる (失敗の表示が未確認を隠さない)。
+  // 未確認の送信 A の後に再送して届かなかった場合、A の未確認記録は残し、
+  // 失敗状態は別管理する (失敗表示で未確認記録を覆い隠さない)。
   test("a failed resend keeps the earlier unconfirmed record", async () => {
     saveDraft("sid-5", "A");
     await sendSessionInput("sid-5", { text: "A" }, "A", async () => ({
@@ -572,7 +569,7 @@ describe("send records (DR-0035 §5)", () => {
     expect(loadDraft("sid-5")?.text).toBe("A");
   });
 
-  // 何を保証するか: not_delivered / 送れなかった時は記録を消し、下書きは残す。
+  // not_delivered / 送信失敗時は送信記録を消し、下書きは残す。
   test("not_delivered and failed drop the record and keep the draft", async () => {
     saveDraft("sid-6", "keep");
     await sendSessionInput("sid-6", { text: "keep" }, "keep", async () => ({
@@ -588,8 +585,7 @@ describe("send records (DR-0035 §5)", () => {
     expect(lastFailure("sid-6")?.kind).toBe("failed");
   });
 
-  // 何を保証するか (指摘 6): ws の期限切れ (request_timeout) は未確認になり、
-  // 送信中の状態が解ける。
+  // ws タイムアウト (request_timeout) は未確認扱いとし、送信中ロックを解除する。
   test("a timed-out request becomes unconfirmed and releases the lock", async () => {
     saveDraft("sid-7", "slow");
     const outcome = await sendSessionInput("sid-7", { text: "slow" }, "slow", async () => ({
@@ -601,9 +597,8 @@ describe("send records (DR-0035 §5)", () => {
     expect(unconfirmedSends(loadSends("sid-7"))).toHaveLength(1);
   });
 
-  // 何を保証するか (指摘 7): 未確認の文 A を B に書き換えた後、A の記録を
-  // 「届いていたので消す」と、記録だけが消えて下書き B は残る。下書きが A の
-  // ままなら下書きも消える。
+  // 未確認の文 A を下書き B に書き換えた後に A の記録を破棄しても下書き B は残る。
+  // 下書きが A のままなら下書きも同時に消す。
   test("discarding a record clears the draft only while it still holds that text", async () => {
     saveDraft("sid-8", "A");
     await sendSessionInput("sid-8", { text: "A" }, "A", async () => ({

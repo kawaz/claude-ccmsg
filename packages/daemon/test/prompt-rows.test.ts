@@ -1,21 +1,21 @@
 // The rows of a session's transcript that may be the person's prompts, for
 // the webui's 👤 filter (prompt_rows, DR-0058 §11).
 // 何を保証するか:
-//   - transcript の順で、uuid を持ち tool の結果を持たない type:"user" の行と、
-//     uuid を持つ queued_command の attachment の行 (tool の実行中に送った発言)
-//     をその行だけで返す (どれが発言かは webui が決める)。assistant の行、tool の
-//     結果の行、他の attachment の行、uuid の無い行、読めない行は返さない
-//   - 読んだ所 (最後の完全な行の終わり) を覚え、次は足された行だけを読む。
-//     書きかけの最後の行は次に読む
-//   - transcript が別のファイルに替わった (path か inode が違う) 時と、覚えた所
-//     より短くなった時は先頭から読み直し、古いファイルの行を返さない
-//   - 覚える行は合計の大きさで上限を持ち、超えたら最も前に聞かれたセッションから
-//     落とす。落ちたセッションは次に聞かれた時に先頭から読み直す
-//   - 同じセッションへの要求が重なっても、同じ行を 2 回足さない
-//   - since を付けると、timestamp がその時刻以降の行だけを返す (時刻の無い行・
-//     読めない行は返さない)。読みと保持は付けない時と同じで、後の since 無しの
-//     要求は全部の行を返す (入力欄の未確認の送信の照合、DR-0035 §5)
-//   - op は user role だけで、session role は断る
+//   - transcript 順で、uuid を持ち tool_result を持たない type:"user" 行と、uuid を持つ
+//     queued_command attachment 行 (ツール実行中の発言) の行だけを返す (どれが発言かの
+//     判定は webui 側)。assistant 行・tool_result 行・他 attachment 行・uuid 欠落行・
+//     不正行は返さない
+//   - 既読位置 (最後の完全な行末) を記憶し、次回は追記分だけを読む。書きかけの末尾行は
+//     次回に回す
+//   - transcript が別ファイルに切り替わった (path または inode の変化) 時と、記憶位置より
+//     短くなった時は先頭から読み直し、旧ファイルの行を返さない
+//   - 保持行は合計サイズに上限を設け、超過時は最も古く参照されたセッションから破棄する。
+//     破棄されたセッションは次回参照時に先頭から読み直す
+//   - 同一セッションへの同時要求でも同じ行を二重に追加しない
+//   - since 指定時は timestamp がその時刻以降の行だけ返す (時刻無し・不正行は除外)。
+//     読み込みとキャッシュ保持は since 無しと同じで、後続の since 無し要求は全行を返す
+//     (入力欄の未確認送信の照合、DR-0035 §5)
+//   - user role 限定で、session role は拒否する
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";

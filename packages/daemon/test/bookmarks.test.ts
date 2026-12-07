@@ -1,13 +1,12 @@
 // The person's bookmarks of Timeline items (DR-0058).
 // 何を保証するか:
-//   - bookmark_set はセッションごとの uuid の列を付けた順に持ち、ファイルに書いて
-//     から答え、変わった時だけ全タブ (user role の購読者) に ev:"bookmarks" を送る。
-//     session role は断る。購読の時は空でも送る
-//   - bookmarks.json は読み戻せ、読めないファイルは空から始めてログに出す
-//   - bookmark_rows はそのセッションのブックマークの行を transcript の順で返す。
-//     行の後に、次の行と、その行の tool の呼び出しの結果の行を付ける。transcript
-//     に無い uuid は返さない。全部が揃った行は覚えて読み直さない。結果がまだ無い
-//     行はあるところまで返し、次に読み直す
+//   - bookmark_set はセッションごとの uuid 列を登録順に保持し、ファイルへ書き込んでから
+//     応答し、変化があった時だけ全タブ (user role 購読者) に ev:"bookmarks" を配信する。
+//     session role は拒否する。購読開始時は空でも送る
+//   - bookmarks.json は再読込でき、読めないファイルは空から始めてログ出力する
+//   - bookmark_rows は対象セッションのブックマーク行を transcript 順で返す。各行の後に、
+//     直後の行とその行のツール呼び出し結果行を付随させる。transcript に無い uuid は返さない。
+//     必要な行が揃ったものはキャッシュして再読込せず、結果が未着の行はある分だけ返して次回再読込する
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";

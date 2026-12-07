@@ -6,16 +6,16 @@
 // the value. None of it is written anywhere the daemon logs or keeps state.
 //
 // 何を保証するか:
-//   - 知らせの文は kawaz の指定の 2 行 (1 行目そのまま、2 行目は ID 入りの取り出しコマンド)
-//   - 取り出しは貼られたとおりの値 (改行・CR・空白・非 ASCII を足さず削らない) で、期限内は何回でも
-//   - 知らせが届かなかった値は預からず、座は空になる (前の値は送った時点で消えていて戻らない)
-//   - 1 セッションに 1 つ: 新しい値を送った時点で前の ID は使えなくなる
+//   - 通知文は所定の 2 行 (1 行目そのまま、2 行目は ID 入りの取り出しコマンド)
+//   - 取り出しは貼られたとおりの値 (改行・CR・空白・非 ASCII を足さず削らない) で、期限内は何回でも可
+//   - 通知が届かなかった値は預からず、預かりは空になる (前の値は送信時点で消えており戻らない)
+//   - 1 セッションにつき 1 件: 新しい値を送った時点で前の ID は使えなくなる
 //   - 削除 (secret_discard { session_id }) でそのセッションの値が消える
-//   - webui (user role の接続) への応答 (secret_put / secret_status) と push に ID と値が無い
-//   - secret_status は預かりの残りのミリ秒と文字数だけを返し、預かりが無ければ held が無い
-//   - 4 つの op は user role だけ
+//   - webui (user role 接続) への応答 (secret_put / secret_status) と push に ID・値を含めない
+//   - secret_status は残りミリ秒と文字数だけを返し、預かりが無ければ held を含めない
+//   - 4 つの op は user role 限定
 //   - 値の文字列が daemon.log・trace・state dir / data dir のどのファイルにも現れない
-//     (形の違う secret_put の断りの文を含む)
+//     (不正な secret_put のエラー文を含む)
 // 期限 (5 分) で消えることは時計を差し替えた単体テスト (secret-store.test.ts) が持つ。
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";

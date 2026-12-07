@@ -1,32 +1,27 @@
-// 許可依頼バブル (PermitRequestBubble) を Timeline にマウントして、読み手に
-// 見えるものと「まとめて許可」が写すものを固定する。
-// - 依頼は transcript の permit の行で、結果が PERMIT_REQUESTED_TEXT のものだけが
-//   その行の位置にバブルになる (断られた呼び出し・結果の無い呼び出しは出ない、
-//   subagent の TL の呼び出しは断られているので出ない)
-// - 止められた行動・添付 (パスだけの折り畳み)・許可してほしいこと (intent と
-//   コマンド) の節を出し、添付が無ければその節を出さない
-// - 添付は開いた時に daemon から読み (permit_attachment_read)、中身か読めない
-//   理由を差し込む。読めた後は開き直しても読み直さない
-// - 「まとめて許可」は許可の文をクリップボードに写し、写せたら「コピーしました」
-//   を出して依頼を既読にする。写せなければそう言い、既読にしない
-// - 未読 (ev:"permit_state" の unread に居る) は閉じた錠 🔐、既読は開いた錠 🔓。
-//   未読の帯と枠は --danger、既読 (許可済みも) は墨で、既読にした・許可した
-//   その場で墨に戻る。既読になってもバブルは消えない
-// - 許可の文には添付のパスを全部並べる。開いたか、読めたかは問わない
-// - 外枠は TL の他の吹き出しと同じ部品 (.tl-bubble / -body / -footer / -time)
-// - 結果の行が後から live で届くと、その時にバブルになる
-// - 本文の最後の行は右端に「まとめて許可」、その左に「既読」。「既読」は写さず
-//   入力欄も開かずに既読にし、既読の依頼では押せない。理由はボタンの左に出す
-// - 「! で実行」は各コマンド (複数行も) の下にあり、押すとコマンドが終わる
-//   (ev:"bash_command_ended") まで「実行中…」、終わったら「実行済み」のまま。
-//   受け付けられなければ戻して注記を出す。状態はバブルの描き直しで消えない
-// - 「! で実行」の右と各 intent の下に「やらない」があり、その項目の種類と位置を
-//   permit_dismiss で送る。やらないにした項目は押せない「やらない」。実行中・
-//   実行済み (このタブの、または daemon の marks の run) には出さない。daemon が
-//   実行済みと数えたコマンドは「実行済み」で出る
-// daemon の代わりに、store へ ev:"permit_state" と同じ action を流し、
-// permit_read で受けた id を未読から外して返し、permit_attachment_read には
-// パスごとに決めた答えを返す。
+// 許可依頼バブル (PermitRequestBubble) の Timeline マウントテスト。
+// 保証内容:
+// - transcript の permit 呼び出しのうち結果が PERMIT_REQUESTED_TEXT のもののみバブル化する
+//   (拒否・未完了呼び出しや subagent TL の呼び出しは表示しない)
+// - ブロックされた行動・添付 (パス見出しの折り畳み)・許可対象 (intent / コマンド) を表示し、
+//   添付がない場合は添付セクションを省略する
+// - 添付は展開時に daemon から読み込み (permit_attachment_read)、内容またはエラー理由を表示する
+//   (取得成功後は再展開しても再取得しない)
+// - 「まとめて許可」は許可文をクリップボードへコピーし、成功時に「コピーしました」を表示して既読化する
+//   (コピー失敗時はエラーを表示し既読にしない)
+// - 未読 (ev:"permit_state" の unread) は閉じた錠 🔐 + --danger の帯/枠、既読 (許可済み含む) は
+//   開いた錠 🔓 + 通常色に戻り、既読化してもバブル自体は消さない
+// - 許可文には展開・読込成否を問わず全添付パスを含める
+// - 外枠は他バブルと共通部品 (.tl-bubble / -body / -footer / -time) を使う
+// - 結果行が後から live 到着した時点でバブル化する
+// - 本文最終行は右端に「まとめて許可」、その左に「既読」(コピーも入力欄展開もせず既読化、既読時は無効)。
+//   エラー理由はボタン左側に表示する
+// - 各コマンド (複数行含む) 下部の「! で実行」は押下後 ev:"bash_command_ended" まで「実行中…」、
+//   完了後は「実行済み」を維持する (却下時は戻して注記表示。再描画を跨いでも状態を保持)
+// - 「! で実行」の右と各 intent 下部に「やらない」(permit_dismiss) があり、設定済み項目は無効化される。
+//   実行中・実行済みコマンド (自タブまたは daemon の marks.run) には出さず、実行済みコマンドは
+//   初期表示から「実行済み」にする
+// daemon モックとして store へ ev:"permit_state" 同等の action を流し、permit_read で既読更新、
+// permit_attachment_read でパスごとの固定応答を返す。
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { h } from "preact";
 import { act } from "preact/test-utils";
@@ -427,9 +422,8 @@ describe("permission request bubbles", () => {
     ]);
   });
 
-  // 何を保証するか: 項目を持つ欄 (添付・許可してほしいこと・settings の修正
-  // 許可) は、項目を 1 件ずつ ul > li に描く (kawaz 2026-11-26: 段落が並ぶだけ
-  // では区切りが分からない)。
+  // 複数項目を持つセクション (添付・許可対象・settings 修正許可) は視認性のため
+  // 項目ごとに ul > li で描画する。
   test("draw each list as ul > li, one item each", async () => {
     const { root } = await openWith(
       permitRows(1, ID, {
@@ -461,9 +455,8 @@ describe("permission request bubbles", () => {
     ]);
   });
 
-  // 何を保証するか: intents と commands の項目は、最初から選んだ (✅) 状態で
-  // 出る (kawaz 2026-11-26: いちいちチェックするのが面倒)。何も押さずに「まとめて
-  // 許可」を押すと全部を写し、✅ を外した項目は許可の文に入らない。
+  // intents と commands は初期状態で全選択 (✅) とし、そのまま「まとめて許可」で全件コピーできる
+  // (✅ を外した項目は許可文から除外される)。
   test("every intent and command starts picked, and one taken off is left out", async () => {
     const written: string[] = [];
     stubClipboard(async (text) => {
@@ -543,11 +536,9 @@ describe("permission request bubbles", () => {
     ]);
   });
 
-  // 何を保証するか: 「まとめて許可」は選んだ (✅) 項目の許可の文を写し、写せたら
-  // 「コピーしました」を出して、permit_grant で依頼を許可済み (既読でもある)
-  // にして選んだ項目を run にし、入力欄を開く。許可済みの依頼のボタンは塗りを
-  // 外した「許可済み」になり、押すともう一度写す。「既読」は「既読済み」で
-  // 押せない。
+  // 「まとめて許可」は選択済み (✅) 項目の許可文をコピーし、成功時に「コピーしました」を
+  // 表示して permit_grant で許可済み (既読含む)・選択項目 run とし入力欄を開く。
+  // 許可済み後は塗りなしの「許可済み」ボタン (再押下で再コピー)、既読は「既読済み」(無効) になる。
   test("まとめて許可 copies the permission, says it did, marks the request granted, and opens the composer", async () => {
     const written: string[] = [];
     stubClipboard(async (text) => {
@@ -619,10 +610,8 @@ describe("permission request bubbles", () => {
     ]);
   });
 
-  // 何を保証するか: 未読 (既読にも許可済みにもしていない) の依頼は帯と枠を
-  // 未読のバッジと同じ --danger で塗り、既読・許可済みの依頼は墨のまま。
-  // 「既読」を押した・「まとめて許可」で写したその場で墨に戻る (kawaz
-  // 2026-11-21: フィルタで中身を省いても、どれが未読か一目で分かるように)。
+  // 未読の依頼は未読バッジと同じ --danger で帯と枠を強調し、既読・許可済みは通常色にする
+  // (「既読」や「まとめて許可」実行時に即座に通常色へ戻り、フィルタ表示中でも未読を識別できる)。
   test("an unread request's band and frame are red, ink again once read or granted", async () => {
     stubClipboard(async () => {});
     const style = document.createElement("style");
@@ -686,8 +675,8 @@ describe("permission request bubbles", () => {
     }
   });
 
-  // 何を保証するか: 「既読」は許可の文を写さず、入力欄も開かずに依頼を既読に
-  // する (Sessions 一覧の 🔐 の数から外す)。既読の依頼では押せない。
+  // 「既読」はコピーも入力欄展開も行わずに依頼を既読化する
+  // (Sessions 一覧の 🔐 件数から外す)。既読済み依頼では無効。
   test("既読 marks the request read without copying or opening the composer", async () => {
     const written: string[] = [];
     stubClipboard(async (text) => {
@@ -938,13 +927,10 @@ describe("! で実行", () => {
     expect(stateOf(firstBang(root))).toEqual(["idle", "! で実行", false]);
   });
 
-  // 何を保証するか: 押すと依頼したセッションへ bash mode で送り、コマンドが
-  // 終わる (そのセッションの同じコマンドの <bash-input> の行が届く) まで
-  // 「実行中…」で押せない。別のセッションの行や別のコマンドの行では終わらない。
-  // 終わったら「実行済み」(終了コードは行に無いので成功か失敗かは出さない)。
-  // 「実行済み」を押すと送らずに「! で実行」に戻り、もう一度押すとまた送って
-  // 「実行中…」になる。「まとめて許可」とは独立で、写さず、既読にせず、入力欄も
-  // 開かない。
+  // 「! で実行」押下で依頼先セッションへ bash mode 送信し、同セッション・同コマンドの
+  // `<bash-input>` 行到着まで「実行中…」(無効)、完了後は「実行済み」(終了コード非表示) にする。
+  // 「実行済み」押下時は送信せず「! で実行」へ戻し、再押下で再実行できる。
+  // 「まとめて許可」とは独立しており、コピー・既読化・入力欄展開は行わない。
   test("runs the command as bash mode, 実行中… until its row comes, then 実行済み, which a press puts back", async () => {
     const asked: unknown[][] = [];
     const { root, store, reads, composerOpens } = await openWith(ONE_AND_MANY, {
@@ -983,13 +969,9 @@ describe("! で実行", () => {
     expect(composerOpens()).toBe(0);
   });
 
-  // 何を保証するか: intents と commands の行の頭に ✔️ と ✖️ のトグルがあり、項目の
-  // 行は種類と位置 (data-permit-kind / data-permit-index) を持つ。状態は 3 つ
-  // (何もなし ✔️✖️ / 選んだ ✅✖️ / やらない ✔️❌) で、✅ と ❌ は同時に立たない。
-  // どの項目も選んだ ✅✖️ で始まる (kawaz 2026-11-26)。
-  // ✅ はタブの中だけで daemon に送らない。❌ は permit_dismiss で on / off を送り、
-  // daemon が marks に載せた dismiss で ❌ になる。❌ の項目でも「! で実行」は押せる。
-  // 何も実行せず、既読にもしない。
+  // intents と commands の行頭には ✔️ / ✖️ トグルがあり、data-permit-kind / data-permit-index
+  // を持つ。状態は「未選択 ✔️✖️ / 選択 ✅✖️ / やらない ✔️❌」の 3 種で初期値は ✅✖️ (✅ と ❌ は排他)。
+  // ✅ はクライアント内状態のみで送信せず、❌ は permit_dismiss で同期する (❌ でも「! で実行」は押せる)。
   test("✔️ and ✖️ of each intent and command: three states, ✅ the tab's, ❌ the daemon's", async () => {
     const asked: unknown[][] = [];
     const { root, store, dismissals, reads, grants } = await openWith(

@@ -4,12 +4,12 @@
 // `launch_tool` (launch-tool.test.ts), and their work goes on past it.
 //
 // 何を保証するか (各 test の doc comment 参照):
-//   - tool の待ちは hook の 10 秒の予算の内
-//   - 待ちの内に配送が終わらなかった send_message は、宛先を unconfirmed で
-//     答え、配送は続けて daemon.log に結果を書く
-//   - 待ちの内に受け付けも断りもしなかった agy_run は running で答え、
-//     受け付けた結果 (agyid・seq・ahead と、新しい会話なら agy の TMPDIR) を
-//     呼んだセッションの会話へ daemon からの知らせとして入れる
+//   - ツールの待機上限は hook の 10 秒予算内に収まる
+//   - 待機時間内に配送が終わらなかった send_message は、宛先を unconfirmed で返し、
+//     配送自体は継続して結果を daemon.log に書く
+//   - 待機時間内に受理も拒否も確定しなかった agy_run は running で返し、受理された結果
+//     (agyid・seq・ahead、新規会話なら agy の TMPDIR) を呼び出し元セッションの会話へ
+//     daemon からの通知として送る
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -92,17 +92,17 @@ async function untilLogged(ctx: InProcessDaemon, pattern: RegExp): Promise<strin
 }
 
 describe("the wait of a tool's request", () => {
-  // 何を保証するか: tool の hook は返事の待ちが 10 秒の予算に数えられるので、
-  // daemon の待ちはその内に収まり、module の待ち (1 秒上) も収まる。
+  // 何を保証するか: ツール hook は応答待ちが 10 秒予算に含まれるため、
+  // daemon の待機上限はその内に収まり、module の待機上限 (1 秒上) も収まる。
   test("is inside a hook's 10 s budget, and the daemon's default", async () => {
     expect(TOOL_REPLY_WAIT_MS).toBeLessThan(10_000 - 1_000);
     const ctx = await daemon();
     expect(ctx.daemon.toolWaitMs).toBe(TOOL_REPLY_WAIT_MS);
   });
 
-  // 何を保証するか: 待ちの内に配送が終わらなかった send_message は、宛先の
-  // セッションを unconfirmed (tool は「届いたか確かめられなかった」と返す) で
-  // 答え、配送は続く (宛先に届く)。終わった配送の結果は daemon.log に残る。
+  // 何を保証するか: 待機時間内に配送が終わらなかった send_message は、宛先セッションを
+  // unconfirmed (ツールは「届いたか確かめられなかった」と返す) で応答し、配送は継続して
+  // 宛先に届ける。完了した配送結果は daemon.log に残る。
   test("a send not delivered within the wait is answered unconfirmed, and goes on", async () => {
     const ctx = await daemon();
     ctx.daemon.toolWaitMs = 1;
@@ -119,10 +119,10 @@ describe("the wait of a tool's request", () => {
     );
   });
 
-  // 何を保証するか: agy の起動 (init の待ち) が待ちを超えた agy_run は running で
-  // 答え、受け付けた時に agyid・seq・ahead と、新しい会話の agy の TMPDIR (呼んだ
-  // セッションの TMPDIR の下に作ったもの、§2) を呼んだセッションの会話へ daemon
-  // からの知らせとして入れる (DR-0066 §6、launch の running と同じ経路)。
+  // 何を保証するか: agy 起動 (init 待ち) が待機上限を超えた agy_run は running を返し、
+  // 受理時に agyid・seq・ahead と新規会話の agy TMPDIR (呼び出し元セッションの TMPDIR
+  // 配下に作成、§2) を呼び出し元セッションの会話へ daemon からの通知として送る
+  // (DR-0066 §6、launch の running と同じ経路)。
   test("an agy run not taken within the wait is answered running, and told when taken", async () => {
     const work = fs.realpathSync(tmp("ccmsg-tool-wait-"));
     const sessionTmpdir = fs.realpathSync(tmp("ccmsg-tool-wait-session-"));
@@ -157,9 +157,9 @@ describe("the wait of a tool's request", () => {
     await untilLogged(ctx, new RegExp(`agy_run: told ${SENDER}: delivered`));
   });
 
-  // 何を保証するか: 待ちを超えて断られた agy_run (ここでは agy が init の前に
-  // 終わる、A23) は、断りの文 (tool が同期で返すのと同じ agyRefusalText) を
-  // 知らせで入れる。
+  // 何を保証するか: 待機上限を超えて拒否された agy_run (ここでは agy が init 前に
+  // 終了、A23) は、拒否メッセージ (ツールが同期で返すのと同じ agyRefusalText) を
+  // 通知として送る。
   test("an agy run refused after the wait is told with the refusal's words", async () => {
     const work = fs.realpathSync(tmp("ccmsg-tool-wait-"));
     const sessionTmpdir = fs.realpathSync(tmp("ccmsg-tool-wait-session-"));

@@ -5,11 +5,11 @@
 // live pid because only running processes are sent to).
 //
 // 何を保証するか (各 test の doc comment 参照):
-//   - 待ちの内に終わった起動は、session_launch と同じ結果 (+ outcome: "done") で答える
-//   - 待ちを超えた起動は running で答え、終わった時に結果を呼んだセッションの
-//     会話へ daemon からの知らせとして入れる
-//   - subagent からの起動の結果はその subagent 宛て。届かなければ daemon.log
-//   - 断られた起動は session_launch と同じ error。user role は断る
+//   - 待機時間内に終わった起動は、session_launch と同じ結果 (+ outcome: "done") を返す
+//   - 待機時間を超えた起動は running を返し、完了時に呼び出し元セッションの会話へ
+//     daemon からの通知として送る
+//   - subagent からの起動結果はその subagent 宛て。届かなければ daemon.log に記録する
+//   - 拒否された起動は session_launch と同じ error。user role は拒否する
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -88,9 +88,9 @@ async function liveSession(ctx: InProcessDaemon): Promise<{ h: FakeHarness; c: T
 }
 
 describe("launch_tool", () => {
-  // 何を保証するか: 待ちの内に終わった起動は、session_launch の返事の欄に
-  // outcome: "done" を付けて同期で答える。起動コマンドは session_launch と
-  // 同じ入力 (新しいセッションの id 付き) を読む。
+  // 何を保証するか: 待機時間内に終わった起動は、session_launch の応答フィールドに
+  // outcome: "done" を付けて同期で返す。起動コマンドには session_launch と同じ入力
+  // (新しいセッションの id 付き) が渡る。
   test("a launch that ends within the wait is answered with what the command did", async () => {
     const dir = fs.realpathSync(tmp("ccmsg-launch-tool-"));
     const ctx = await daemon(launcherConfig(echoCommand(dir), dir));
@@ -112,9 +112,9 @@ describe("launch_tool", () => {
     });
   });
 
-  // 何を保証するか: 待ちを超えた起動は running で答え、起動コマンドが終わった時に
-  // 結果を呼んだセッションの会話へ daemon からの知らせとして入れる。文は
-  // 同期の時の tool の結果と同じ JSON。
+  // 何を保証するか: 待機時間を超えた起動は running を返し、起動コマンド終了時に
+  // 結果を呼び出し元セッションの会話へ daemon からの通知として送る。本文は
+  // 同期時のツール結果と同じ JSON。
   test("a launch past the wait is answered running, and its outcome is told when it ends", async () => {
     const dir = fs.realpathSync(tmp("ccmsg-launch-tool-"));
     const ctx = await daemon(launcherConfig(gatedCommand(dir), dir));
@@ -136,8 +136,8 @@ describe("launch_tool", () => {
     expect(body).toContain(`ccmsg の launch (cwd: ${dir}) が終わった: ${told}`);
   });
 
-  // 何を保証するか: subagent からの起動の結果はその subagent 宛て。subagent に
-  // 届けられない時 (ここでは module が返事をしない) は、main には入れずに
+  // 何を保証するか: subagent からの起動結果はその subagent 宛て。subagent へ
+  // 届けられない場合 (ここでは module が応答しない) は、main には送らず
   // daemon.log に残す。
   test("a subagent's launch past the wait is told to it, and logged when it cannot be", async () => {
     const dir = fs.realpathSync(tmp("ccmsg-launch-tool-"));
@@ -160,8 +160,8 @@ describe("launch_tool", () => {
     expect(h.frames.filter((f) => f.type === "user")).toEqual([]);
   });
 
-  // 何を保証するか: 起動の前に断るものは session_launch と同じ error で答える。
-  // user role は断る (人の起動は session_launch)。
+  // 何を保証するか: 起動前に拒否する条件は session_launch と同じ error を返す。
+  // user role は拒否する (ユーザーからの起動は session_launch を使う)。
   test("a refused launch answers the error; the user role is refused", async () => {
     const dir = fs.realpathSync(tmp("ccmsg-launch-tool-"));
     const ctx = await daemon(launcherConfig(echoCommand(dir), dir));

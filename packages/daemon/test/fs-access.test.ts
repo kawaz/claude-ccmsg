@@ -2264,9 +2264,9 @@ describe("repo_root containment (DR-0008 addendum)", () => {
     const ctx = await startInProcessDaemon();
     // The daemon's own HOME (DaemonHost.home), not this process's.
     const home = ctx.daemon.home;
-    // $HOME 配下に container/{main,feature} を作る — 修正2 の ancestor-or-self
-    // 拒否は「home 自身 / home の祖先」だけを狙うもので、home の子孫である
-    // 通常の repo container まで巻き込んで拒否してはいけないことの確認。
+    // $HOME 配下に container/{main,feature} を作る — ancestor-or-self 拒否は
+    // 「home 自身 / home の祖先」だけを狙うもので、home の子孫である通常の repo
+    // container まで巻き込んで拒否してはいけないことの確認。
     const container = fs.mkdtempSync(path.join(home, ".ccmsg-fsroot-homeok-test-"));
     const main = path.join(container, "main");
     const feature = path.join(container, "feature");
@@ -2420,11 +2420,10 @@ describe("validateRepoRoot decision table", () => {
   });
 
   // (d) cwd から見て 2 階層以上離れた深い ancestor でも、strict ancestor
-  // でありさえすれば仕様として採用される (kawaz 環境の repos ディレクトリ
-  // 構成のような、cwd の直接の親より上位の container を container として
-  // 指定するケースを想定した運用 knob。DR-0008 は「$HOME / "/" 自体を除く
-  // strict ancestor なら widen 先として許容する」設計であり、階層数そのもの
-  // には上限を設けていない — 意図的な許容であって見落としではない)。
+  // でありさえすれば仕様として採用される (repos ディレクトリ配下のように、
+  // cwd の直接の親より上位の container を指定するケースを想定した運用 knob。
+  // DR-0008 は「$HOME / "/" 自体を除く strict ancestor なら widen 先として許容する」
+  // 設計であり、階層数そのものには上限を設けていない — 意図的な許容であって見落としではない)。
   test("cwd の直接の親より深い ancestor でも strict ancestor なら採用される", async () => {
     const shallow = path.join(dir, "repos"); // ~/.local/share/repos 相当
     const cwd = path.join(shallow, "github.com", "kawaz", "claude-ccmsg", "main");

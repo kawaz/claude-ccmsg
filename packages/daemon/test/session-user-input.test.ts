@@ -115,7 +115,7 @@ function inputAt(peers: readonly PeerInfo[], sid: string): string | undefined {
 }
 
 describe("classifyUserInputRow", () => {
-  // The two counted kinds (kawaz 2026-08-31: 通常のプロンプト + ccmsg の
+  // カウント対象の 2 種 (2026-08-31: 通常のプロンプト + ccmsg の
   // from:"u1")。判定は wire field で行い、prefix カタログには依存しない。
   // 引数付き slash command (/clear に次タスクの本文を渡した形)
   // はユーザが書いたテキストなので数える。素の command (args 空/無し) は数えない。
@@ -187,8 +187,8 @@ describe("classifyUserInputRow", () => {
     expect(classifyUserInputRow(row(assistantLine(T2)))).toBeUndefined();
   });
 
-  // サブエージェント転写に届いた spawn prompt は「親が書いた指示書」であって
-  // kawaz の発話ではない。
+  // サブエージェントの transcript に届いた spawn prompt は「親が書いた指示書」であって
+  // ユーザーの発話ではない。
   test("a sidechain row does not count", () => {
     const sub = rowOf(typedPromptRow("調べて", T1, { isSidechain: true }));
     expect(classifyUserInputRow(sub)).toBeUndefined();

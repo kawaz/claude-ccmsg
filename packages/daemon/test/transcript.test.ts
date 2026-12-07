@@ -1156,8 +1156,8 @@ describe("transcript live Timeline (DR-0045 §2 / §4)", () => {
 });
 
 // 何を保証するか (DR-0025 §4): transcript_read の agent_id / run_id / teammate は
-// webui の閲覧の機能なので user role だけが使える。user role は sid の隣の agent の
-// transcript を読め、session role はこの 3 つのどれかを付けると bad_request で、
+// webui の閲覧機能なので user role のみ使える。user role は sid 配下の agent の
+// transcript を読め、session role はこれら 3 つのいずれかを付けると bad_request になり、
 // agent の transcript も自分の transcript も返らない。
 describe("transcript_read の agent の引数と role (DR-0025 §4)", () => {
   const AGENT_ID = "a1111111111111111";
@@ -1240,7 +1240,7 @@ describe("transcript_read の agent の引数と role (DR-0025 §4)", () => {
 // TL 宛てかを見分ける。agent の行の push の時に jsonl にまだ行が無いこと
 // (append の後に書かれる) はセッション本体と同じで、同じ待ち方で書かれた後に
 // 届ける。agent の transcript を読めるのは user role だけで、agent の指定は
-// transcript_read と同じ検査 (traversal を表せない id の正規表現、session の
+// transcript_read と同じ検査 (traversal を許さない id 正規表現、session の
 // ディレクトリの外に出ない、symlink のファイルは読まない) を通る。
 describe("agent の Timeline の live (DR-0025 §4)", () => {
   const AGENT_ID = "a1111111111111111";

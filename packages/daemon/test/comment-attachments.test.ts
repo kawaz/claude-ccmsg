@@ -3,19 +3,19 @@
 // fakes, as in prompt-queue.test.ts: the prompts the store puts in are
 // recorded, and the transcript's prompts are what the test says they are.
 // 何を保証するか:
-//   - 添付つきの comment_add は、添付を state dir の下 (<sid>.att-<uuid><ext>) に移し、
-//     セッションの続きの番号を振り、本文の [FILE<n>] を同じ対応で書き換える
-//   - 番号は FAB の下書きと 1 本の列で続き、コメントと下書きの [FILE<n>] は重ならない
-//     (daemon を起こし直して読み戻しても続きから振る)
-//   - 直した時、記録に既にある添付 (パスで見分ける) の番号は変わらず、新しい添付だけが
-//     続きの番号を取る。添付を省いた直しは今の添付を保つ
-//   - アップロードの置き場のファイルでない添付は invalid_args で断り、何も保存しない
-//   - 添付が無くなったコメントは送らず draft のまま残り (attachment_missing)、同じ送信の
-//     他のコメントは送る
-//   - 送るブロックの body は [FILE<n>] を [FILE<n>:<name>](<path>) に置き換えた形で、
-//     届いたの確定もその形で一致させる (置き換える前の形の行では届いたにしない)
-//   - 「今すぐ送る」のコメントも、添付を移してから置き換えた形で送る
-//   - 添付のファイルはコメントを消しても送っても消えない
+//   - 添付付きの comment_add は、添付を state dir 配下 (<sid>.att-<uuid><ext>) へ移し、
+//     セッション通番を割り当てて本文の [FILE<n>] を同じ対応で書き換える
+//   - 番号は FAB 下書きと 1 本の通番で続き、コメントと下書きの [FILE<n>] が重複しない
+//     (daemon 再起動後の再読込でも続きから採番する)
+//   - 編集時、記録済みの添付 (パスで識別) は番号を維持し、新規添付だけに続き番号を振る。
+//     attachments を省略した編集では現在の添付を維持する
+//   - アップロード置き場外のファイル添付は invalid_args で拒否し、何も保存しない
+//   - 添付ファイルが失われたコメントは送らず draft のまま残し (attachment_missing)、
+//     同一送信内の他コメントは通常どおり送る
+//   - 送信ブロックの body は [FILE<n>] を [FILE<n>:<name>](<path>) へ置換した形で、
+//     到達確定も置換後の形で一致させる (置換前の行では delivered にしない)
+//   - 「今すぐ送る」コメントも、添付を移してリンクへ置換してから送る
+//   - 添付ファイルはコメントの削除・送信では消さない
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -239,9 +239,9 @@ describe("a comment's attachments are kept as a FAB's draft's", () => {
 });
 
 describe("changing a comment's attachments", () => {
-  // 直した時、記録に既にある添付 (パスで見分ける) は番号を変えず、まだ無い添付だけに
-  // セッションの続きの番号を振る。人が読む番号が直すたびに変わらないため。外した添付の
-  // ファイルは消さない (30 日の掃除に任せる)。
+  // 編集時、記録済みの添付 (パスで識別) は番号を変えず、新規添付だけにセッションの
+  // 続き番号を振る (編集のたびに表示番号が変わらないようにするため)。外した添付の
+  // ファイルは消さない (30 日の定期掃除に任せる)。
   test("an attachment it holds keeps its number; a new one gets the next; one taken off stays on disk", async () => {
     const f = fixture(tmp("comment-att-"));
     const comment = await commented(f.store, "[FILE1] [FILE2]", [
@@ -288,7 +288,7 @@ describe("changing a comment's attachments", () => {
     expect(changed.value.body).toBe("[FILE1] [FILE3]");
   });
 
-  // comment_update の attachments は省ける: 省いた直しは本文だけを変え、今の添付を保つ。
+  // comment_update の attachments は省略可: 省略した編集では本文だけを更新し、現在の添付を維持する。
   test("a change without attachments keeps the ones it holds", async () => {
     const f = fixture(tmp("comment-att-"));
     const comment = await commented(f.store, "[FILE1]", [
@@ -328,8 +328,8 @@ describe("sending a comment with attachments", () => {
     ]);
   });
 
-  // 届いたの確定は、送ったブロックと全部のキーが一致した時: 比べるのは置き換えた後の
-  // body。置き換える前の形 ([FILE1] のまま) の行は送ったものと違う文なので届いたにしない。
+  // 到達確定は送信ブロックと全キーが一致した時のみ: 比較対象は置換後の body。
+  // 置換前 ([FILE1] のまま) の行は送信内容と異なるため delivered にしない。
   test("delivered is seen by the block as sent, links put in; the placeholder form is not it", async () => {
     const f = fixture(tmp("comment-att-"));
     const comment = await commented(f.store, "[FILE1] を見て", [

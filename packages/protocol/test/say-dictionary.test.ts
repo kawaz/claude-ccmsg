@@ -20,9 +20,9 @@ function say(entries: readonly SayDictionaryEntry[], text: string): string {
 const DAEMON = { word: "daemon", reading: "デーモン" };
 
 describe("applySayDictionary", () => {
-  // 何を保証するか: 語の両側が英数字でない所でだけ当たる (kawaz 裁定の
-  // `[_\b]` 区切り)。下線・空白・日本語・文字列の端はどれも区切りで、
-  // 語の一部 (daemonize / mydaemon / daemon2) には当たらない。
+  // 何を保証するか: 語の両側が英数字でない境界 (`[_\b]` 区切り) でのみマッチする。
+  // アンダースコア・空白・日本語・文字列端は区切りとなり、語の一部 (daemonize / mydaemon /
+  // daemon2) にはマッチしない。
   test("finds a word only where neither side is a letter or a digit", () => {
     expect(say([DAEMON], "daemon")).toBe("デーモン");
     expect(say([DAEMON], "the daemon runs")).toBe("the デーモン runs");
@@ -35,8 +35,7 @@ describe("applySayDictionary", () => {
     expect(say([DAEMON], "daemon2 2daemon")).toBe("daemon2 2daemon");
   });
 
-  // 何を保証するか: 大文字小文字を無視して当たり、置き換えるのは辞書の読み
-  // (当たった語の綴りは残さない)。
+  // 何を保証するか: 大文字・小文字を区別せずマッチし、辞書の読みでそのまま置換する。
   test("matches without regard to case", () => {
     expect(say([DAEMON], "DAEMON Daemon dAeMoN")).toBe("デーモン デーモン デーモン");
     expect(say([{ word: "1Password", reading: "ワンパスワード" }], "1PASSWORD の")).toBe(
@@ -44,8 +43,7 @@ describe("applySayDictionary", () => {
     );
   });
 
-  // 何を保証するか: 同じ位置に複数の語が当たる時は長い方 (辞書の並びに
-  // よらない)。
+  // 何を保証するか: 同じ位置に複数の語がマッチする場合は最長一致 (辞書の並び順によらない)。
   test("takes the longest word where several start at one place", () => {
     const entries = [
       { word: "CI", reading: "シーアイ" },
@@ -55,14 +53,14 @@ describe("applySayDictionary", () => {
     expect(say([...entries].reverse(), "CI-bot と CI")).toBe("シーアイボット と シーアイ");
   });
 
-  // 何を保証するか: 辞書に無い語はそのまま。空の辞書は何も変えない。
+  // 何を保証するか: 辞書に無い語はそのまま残る。空の辞書は何も変換しない。
   test("leaves words the dictionary does not hold as they are", () => {
     expect(say([DAEMON], "plugin と sidecar")).toBe("plugin と sidecar");
     expect(say([], "daemon")).toBe("daemon");
     expect(compileSayDictionary([]).pattern).toBeNull();
   });
 
-  // 何を保証するか: 語に正規表現の記号があっても文字どおりに当たる。
+  // 何を保証するか: 語に正規表現のメタ文字が含まれてもリテラルとしてマッチする。
   test("takes the characters of a word literally", () => {
     expect(say([{ word: "C++", reading: "シープラプラ" }], "C++ と Cxx")).toBe(
       "シープラプラ と Cxx",
@@ -70,7 +68,7 @@ describe("applySayDictionary", () => {
     expect(say([{ word: "a.b", reading: "エービー" }], "axb a.b")).toBe("axb エービー");
   });
 
-  // 何を保証するか: 同じ語 (大文字小文字違い含む) が 2 度あれば後の行が勝つ。
+  // 何を保証するか: 同じ語 (大文字・小文字違いを含む) が重複した場合は後の行が勝つ。
   test("a later entry for a word wins", () => {
     const entries = [DAEMON, { word: "Daemon", reading: "ディーモン" }];
     expect(say(entries, "daemon")).toBe("ディーモン");
@@ -78,8 +76,8 @@ describe("applySayDictionary", () => {
 });
 
 describe("readSayDictionaryLines", () => {
-  // 何を保証するか: `word<TAB>読み` が entry、`#` 始まりと空行は何でもない行、
-  // 末尾の改行で空の行は増えず、CRLF の \r は改行の一部。
+  // 何を保証するか: `word<TAB>読み` を entry、`#` 始まりと空行を無視行として扱い、
+  // 末尾改行で空行が増えず、CRLF の \r は改行の一部として処理される。
   test("reads entries, comments and empty lines", () => {
     const lines = readSayDictionaryLines("# c\r\ndaemon\tデーモン\r\n\n  \njj\tジェイ ジェイ\n");
     expect(lines.map((l) => l.kind)).toEqual(["other", "entry", "other", "other", "entry"]);
@@ -91,8 +89,8 @@ describe("readSayDictionaryLines", () => {
     expect(readSayDictionaryLines("")).toEqual([]);
   });
 
-  // 何を保証するか: 読めない行は捨てずに行番号と理由で返す (警告の材料)。
-  // タブが無い / 多い / 語が空 / 読みが空白だけ、のそれぞれで理由が言える。
+  // 何を保証するか: 解釈できない行は捨てずに行番号と理由付きで返す (警告用)。
+  // タブ不足・タブ過多・語が空・読みが空白のみ、の各ケースで理由を報告する。
   test("reports each line that does not read, by its line number", () => {
     const lines = readSayDictionaryLines("no tab\na\tb\tc\n\tよみ\nword\t  \nok\tオーケー\n");
     expect(sayDictionaryEntries(lines)).toEqual([{ word: "ok", reading: "オーケー" }]);
@@ -106,9 +104,9 @@ describe("readSayDictionaryLines", () => {
 });
 
 describe("userSayDictionary", () => {
-  // 何を保証するか: ファイルが無い間は同梱の初期辞書 (kawaz 裁定の 11 語) が効く。
-  // ファイルの行は同梱の後に重なり、同じ語はファイルが勝つ (大文字小文字を問わず)。
-  // 読めない行は行番号つきで返り、残りの行は効く。
+  // 何を保証するか: ユーザー辞書が無い間は同梱の初期辞書 (11 語) が効く。
+  // ユーザー辞書の行は同梱辞書に上書きされ、同じ語はファイル側が優先される (大小文字不問)。
+  // 不正な行は行番号付きで報告され、残りの正常な行はそのまま有効になる。
   test("lays the file over the shipped words, the file winning", () => {
     const shipped = userSayDictionary(undefined);
     expect(applySayDictionary(shipped.dictionary, "1Password の daemon と jj の PR")).toBe(

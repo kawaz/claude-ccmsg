@@ -2,10 +2,9 @@
 // `comment_reply`, and the text its call answers when the reply was recorded,
 // which a reader of the transcript reads the reply's cid from.
 // 何を保証するか:
-//   - tool の入力は cid (c と英小文字・数字 4 字) と空白だけでない本文で、他は読めない
-//   - 記録した時の結果の文から新しい cid が読める (返信先の引用に括弧や改行が
-//     あっても)。エラーの結果、断りや subagent の断りの文、cid の食い違う文からは
-//     読めない
+//   - ツール入力は cid (`c` + 英小文字・数字 4 文字) と空白以外の文字を含む本文のみ受理する
+//   - 記録時の結果文から新しい cid を抽出できる (返信先の引用に括弧や改行が含まれても可)。
+//     エラー結果・拒否文 (subagent からの拒否を含む)・cid が一致しない文からは抽出しない
 import { describe, expect, test } from "bun:test";
 import {
   commentReplyRecorded,

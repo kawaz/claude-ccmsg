@@ -2,19 +2,19 @@
 // lines of the session's comments file, set by the op read_mark_set (the
 // person's only), told to the tabs that look at the session.
 // 何を保証するか:
-//   - read_mark_set は user role だけ。session role は bad_request で断り、何も保存しない。
-//     uuid が UUID の形でなければ invalid_args、daemon が transcript を見つけられない
-//     セッションは session_not_found で、どちらも何も保存しない
-//   - 既読の付け外しは 1 行ずつ追記し、同じ uuid の後の行が勝つ (read が false の行が前の
-//     既読に勝つ)。同じ状態への設定は行を書かず、何も送らない。行が書けなければ
-//     state_not_writable で断り、メモリも配りも変えない。daemon.log に op ごとに 1 行
-//   - 購読の始まりの ev:"comments" が既読の記録 (read が true のもの) を持ち、変わるたびに
-//     ev:"read_mark" がそのセッションを購読している全ての接続 (別のデバイスのタブも) に届く。
-//     購読していない接続・購読をやめた接続には届かない (Files / Status / Timeline のどのタブも
-//     同じ session_status_subscribe なので、購読の有無だけを見る)
-//   - daemon を起こし直しても、ファイルから読んだ既読が配られる
-//   - 既読の付け外しは、セッションに何も送らず (module の接続に何も届かない)、transcript を
-//     書かない。say の未読を変えず、say_read は応答の既読を変えない
+//   - read_mark_set は user role 限定。session role は bad_request で拒否し何も保存しない。
+//     uuid が UUID 形式でなければ invalid_args、daemon が transcript を特定できない
+//     セッションは session_not_found とし、いずれも何も保存しない
+//   - 既読の付け外しは 1 行ずつ追記し、同一 uuid は後の行が優先する (read: false が前の
+//     既読を上書きする)。同状態への再設定は追記も配信もしない。書き込み不可時は
+//     state_not_writable で拒否し、メモリ状態も配信も変えない。daemon.log に op ごと 1 行
+//   - 購読開始時の ev:"comments" に既読記録 (read: true) が含まれ、更新のたびに
+//     ev:"read_mark" が当該セッション購読中の全接続 (他デバイスのタブを含む) へ届く。
+//     未購読・購読解除済みの接続には届かない (Files / Status / Timeline のどのタブも
+//     同じ session_status_subscribe なので購読の有無だけを見る)
+//   - daemon 再起動後も、ファイルから読み戻した既読が配信される
+//   - 既読の付け外しはセッションへ何も送らず (module 接続へ何も届かない)、transcript も
+//     書き換えない。say 未読には影響せず、say_read も応答既読に影響しない
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";

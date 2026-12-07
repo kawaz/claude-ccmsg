@@ -1,8 +1,8 @@
 // The one word an agent's response body is when it has nothing to tell the
 // person (DR-0062 §5).
 // 何を保証するか:
-//   - この 1 語 (NOTHING_TO_REPLY_TEXT) は、ccmsg の skill がエージェントに書かせる語と同じ
-//     (webui はこの語で応答を畳むので、skill だけ変わると畳まれなくなる)
+//   - NOTHING_TO_REPLY_TEXT は ccmsg の skill がエージェントに書かせる語と一致する
+//     (webui はこの語で応答を折りたたむため、skill 側だけ変わると折りたたまれなくなる)
 import { describe, expect, test } from "bun:test";
 import { NOTHING_TO_REPLY_TEXT } from "../src/nothing-to-reply.ts";
 

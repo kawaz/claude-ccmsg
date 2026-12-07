@@ -1,12 +1,9 @@
-// Composer 入力欄の keydown 分岐を仕様として固定する unit test。
-// kawaz 方針 (2026-07-13): Cmd+Enter (macOS) or Ctrl+Enter (Linux/Windows) で
-// 送信、それ以外の Enter (素の Enter / Shift+Enter / Alt+Enter) はどれも
-// textarea 既定の改行動作をそのまま (送信しない)。IME 変換確定 Enter
-// (isComposing=true) は送信も改行も奪わず default に任せる。
+// Composer 入力欄の keydown 分岐の単体テスト。
+// Cmd+Enter (macOS) または Ctrl+Enter (Linux/Windows) のみ送信とし、それ以外の Enter
+// (素の Enter / Shift+Enter / Alt+Enter) は textarea 既定の改行に任せる。
+// IME 変換確定 Enter (isComposing=true) も送信・改行を奪わず既定動作に任せる。
 //
-// Composer.tsx の JSX 描画を通さず、pure 分岐を module 化した
-// composer-keydown.ts の shouldSendOnKeyDown を直接叩く。webui/test は
-// bun test の JSX runtime を巻き込まないため .ts の import に揃える慣習。
+// JSX 描画を通さず純関数の shouldSendOnKeyDown を直接検証する。
 import { describe, expect, test } from "bun:test";
 import { shouldSendOnKeyDown } from "../src/client/components/composer-keydown.ts";
 
@@ -56,7 +53,7 @@ describe("shouldSendOnKeyDown", () => {
     expect(shouldSendOnKeyDown({ key: "Enter", isComposing: true, ctrlKey: true })).toBe(false);
   });
 
-  // Alt/Option+Enter は送信対象外 (kawaz spec: 「Cmd or Ctrl のみ」)。
+  // Alt/Option+Enter は送信対象外 (Cmd または Ctrl のみ)。
   test("returns false for Alt+Enter (not a send modifier)", () => {
     expect(shouldSendOnKeyDown({ key: "Enter", altKey: true })).toBe(false);
   });

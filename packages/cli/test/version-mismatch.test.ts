@@ -9,7 +9,7 @@
 //   3. version が一致していれば daemon は再起動しない (= 誤爆しない側の輪郭、
 //      毎ターン hook の常時 ensure がコストゼロで済むための不変条件)。
 //   4. daemon が client より新しい (= client が古い) 場合も daemon は再起動しない
-//      (= newer-wins ポリシー、docs/issue/2026-07-10-daemon-version-flapping-on-gradual-rollout.md。
+//      (= newer-wins ポリシー、docs/issue/archive/2026-07-10-daemon-version-flapping-on-gradual-rollout.md。
 //      gradual rollout 中の新旧混在で降格・昇格の綱引きが起きないための不変条件)。
 //   5. protocol の major が違って hello を断る daemon も、ping で版を読んで
 //      1. と同じく入れ替えられる。
@@ -180,12 +180,12 @@ describe("DR-0002 §4 version mismatch upgrade", () => {
 
   test("hello を断る protocol の major 違いの旧 daemon も、ping で版を読んで入れ替える", async () => {
     // 「何を保証するか」: protocol の major を上げた plugin に更新した直後、
-    // 走っている旧 daemon (major 1) は新しい client の hello を断る
-    // (DR-0002 §4)。ensureDaemon が hello の応答だけで版を読むと、断られた
+    // 走っている旧 daemon (major 1) は新しい client の hello を拒否する
+    // (DR-0002 §4)。ensureDaemon が hello の応答だけで版を読むと、拒否された
     // まま旧 daemon を入れ替えられず、新しい client が全部止まる。hello 不要の
-    // ping は旧 daemon も答える (protocol は名乗らない) ので、そこで版を読んで
-    // 入れ替える。major 1 の daemon の実バイナリは無いので、hello を断り、ping
-    // に答え、shutdown で居なくなる UDS の相手で代える。
+    // ping は旧 daemon も応答する (protocol は名乗らない) ので、そこで版を読んで
+    // 入れ替える。major 1 daemon の実バイナリは無いので、hello を拒否し ping に
+    // 応答して shutdown で終了する UDS サーバーで代用する。
     const shutdownReasons: Array<string | undefined> = [];
     const oldDaemon = Bun.listen<undefined>({
       unix: env.sock,
@@ -329,7 +329,7 @@ describe("DR-0002 §4 version mismatch upgrade", () => {
   test("daemon が新しい (client が古い) 場合は再起動しない (newer-wins ポリシー)", async () => {
     // 「何を保証するか」: gradual rollout 中に旧 client が新 daemon へ接続しても、
     // 旧 client 側が「version 不一致」を理由に新 daemon を降格させてはいけない
-    // (docs/issue/2026-07-10-daemon-version-flapping-on-gradual-rollout.md)。
+    // (docs/issue/archive/2026-07-10-daemon-version-flapping-on-gradual-rollout.md)。
     // ここでは「daemon の方が client より新しい」を、実 VERSION より大きい
     // synthetic override ("99.0.0") を daemon に名乗らせることで再現する
     // (client 側はテストプロセスの実 VERSION のままで固定、それより確実に新しい

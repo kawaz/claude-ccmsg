@@ -4,28 +4,27 @@
 // refused. The session is fakes: the prompt the store puts in is recorded,
 // and the transcript's prompts are what the test says they are.
 // 何を保証するか:
-//   - 送るのは未送信 (draft) のコメントだけ。送る前に sending になり、まとめて送った
-//     コメントはブロックの行を改行で並べた (JSONL) 1 つのプロンプトで入る。他の状態・見ていた版の
-//     違い・知らない cid は送らずに項目ごとに断る
-//   - 入った (accepted) コメントは sent、届いたか分からないものは unconfirmed、入らな
-//     かったものは理由付きで draft に戻る。transcript の人の発言にブロックが見えたら
-//     delivered になり、その行の uuid を持つ
-//   - 同じセッションの送信は 1 本の列で、前の送信の答えが出るまで次を入れない
-//   - 送った後に始まった turn が終わっても transcript に見えないものは unconfirmed に
-//     なる。turn の途中で送ったものはその turn の終わりでは落とさない
-//   - 直す・消すは未送信のものだけで、見ていた版が違えば conflict
-//   - 未送信・削除済みへの返信は not_found。解決にできないスレッド (始まりが未送信、
-//     未送信を含む、見ていた後に記録が足された) は断る。解決済みのスレッドに返信が
-//     足されると解決が外れる
-//   - 記録はファイルから読み戻せ、送っている途中で止まったものは unconfirmed として
-//     読まれる。タブには購読の始まりに全部 (削除済みを除く) が、以後は変わるたびに 1 件
-//     ずつ届く
-//   - エージェントの返信 (comment_reply、§5) は本体に送った人のコメントとエージェント
-//     自身の返信にだけ付き、新しい cid の記録 (本文は持たず、本文の冒頭 (30 文字) と
-//     tool_use の id を持つ) になって、返信先の冒頭を返す。未送信・削除済み・btw の
-//     コメント・btw の答え・知らない cid は not_found で何も残さない。同じ tool_use の
-//     id の 2 回目は新しく作らず前の cid を返す。解決済みのスレッドに返信が足される
-//     と解決が外れる。行が書けなければ state_not_writable で何も変えない
+//   - 送信対象は未送信 (draft) コメントのみ。送信前に sending になり、まとめて送った
+//     コメントはブロック行を改行で並べた JSONL の 1 プロンプトとして投入される。
+//     他の状態・版不一致・未知 cid は送らずに項目ごとに拒否する
+//   - 受理された (accepted) コメントは sent、到達不明は unconfirmed、失敗分は理由付きで
+//     draft に戻る。transcript のユーザー発言にブロックが現れたら delivered となり、
+//     その行の uuid を保持する
+//   - 同一セッションの送信は直列で、先行送信の結果が出るまで次を投入しない
+//   - 送信後に始まった turn が終わっても transcript に現れないものは unconfirmed にする。
+//     turn 途中で送ったものはその turn 終了時点では落とさない
+//   - 編集・削除は未送信のみ可能で、版が食い違えば conflict
+//   - 未送信・削除済みへの返信は not_found。解決できないスレッド (先頭が未送信、
+//     未送信を含む、参照後に記録が追加された) は拒否する。解決済みスレッドに返信が
+//     追加されると解決状態が解除される
+//   - 記録はファイルから再読込でき、送信途中で停止したものは unconfirmed として復元される。
+//     タブには購読開始時に全件 (削除済みを除く) が、以降は更新のたびに 1 件ずつ届く
+//   - エージェント返信 (comment_reply、§5) は本体へ送ったユーザーコメントとエージェント
+//     自身の返信にのみ付けられ、新 cid の記録 (本文は持たず冒頭 30 文字と tool_use id を
+//     保持) を作って返信先の冒頭を返す。未送信・削除済み・btw コメント・btw 回答・未知 cid
+//     は not_found で何も残さない。同一 tool_use id の再呼び出しは新規作成せず既存 cid を
+//     返す。解決済みスレッドへの返信は解決状態を解除する。書き込み不可時は state_not_writable
+//     で状態を変えない
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -644,8 +643,8 @@ describe("threads", () => {
     expect(thread?.resolved_at).toBeUndefined();
   });
 
-  // 何を保証するか (DR-0062 §6、kawaz 2026-11-24): 解決済みのスレッドに人が返信を付けて
-  // 送っても未解決に戻ったまま (付けた時点で外れ、送っても付き直さない)。
+  // 何を保証するか (DR-0062 §6、2026-11-24): 解決済みスレッドにユーザーが返信を追加して
+  // 送っても未解決のまま (追加時点で解除され、送信しても再解決しない)。
   test("a reply added to a resolved thread and sent leaves it open", async () => {
     const { f, root } = await sentThread(tmp("comments-"));
     await f.store.resolve(SID, { cid: root.cid, resolved: true, seenCid: root.cid });
@@ -658,8 +657,8 @@ describe("threads", () => {
     expect(thread?.resolved_at).toBeUndefined();
   });
 
-  // 何を保証するか (DR-0062 §6、kawaz 2026-11-24): どの吹き出しの解決のボタンから押しても、
-  // 印はスレッドの最初の人のコメントの cid (root) に付く。返信の返信が続くスレッドでも。
+  // 何を保証するか (DR-0062 §6、2026-11-24): どの吹き出しの解決ボタンを押しても、
+  // 解決印はスレッド先頭のユーザーコメントの cid (root) に付く (返信の返信が続く場合も同様)。
   test("pressed on a reply of a reply, the mark goes on the thread's first comment", async () => {
     const { f, root } = await sentThread(tmp("comments-"));
     const agentReply = await f.store.reply(SID, { cid: root.cid, body: "答え", toolUseId: "t1" });

@@ -1,30 +1,27 @@
 // 許可依頼 (DR-0040) の daemon 側の契約。
 //
 // 何を保証するか (各 test の doc comment 参照):
-//   - permit_request は { ok } で答えるだけ。読み上げず、依頼の中身は持たず、
-//     タブには何も送らない (依頼は transcript の permit の行)
-//   - push で受けた main の permit の tool_use を、tool_use の id ごとに 1 度だけ
-//     voice で読み上げ、発声コマンドにその呼び出しの行を開く webui の URL を
-//     渡す。subagent の呼び出し、入力が tool の形に合わない呼び出し、追いつきで
-//     読んだ行は読み上げない。追いつきの最中の push は、追いつきが読み終わって
-//     から読んだ行かどうかで分ける
-//   - 依頼は transcript の permit の tool_use のうち、tool_result が
-//     PERMIT_REQUESTED_TEXT のものだけ。断られた (subagent の) 呼び出し、結果の
-//     まだ無い呼び出し、main の transcript の sidechain の行は依頼でない
-//   - 未読は live のセッションの fold、live でないセッションの一回読み、
-//     notification_list の全走査から集め、ev:"permit_state" で user role に届く。
-//     同じ id は 1 件
-//   - notification_list は main と agent の transcript の依頼を時刻順に返す
-//   - permit_read は tool_use の id で既読にし、ファイルに書いてから答える。
-//     知らない id は全部断る
-//   - permit_attachment_read は、その依頼が名指したパスだけを読む。daemon が
-//     まだ読んでいないセッションの依頼は、その場で transcript を読んで探す
-//   - permit-state.json は既読・since・適用を持ち、読み戻せる。読めなければ
-//     今から始め直す
-//   - 操作の項目 (commands と project_permissions) が全部済んだ依頼は、人が
-//     既読にしなくても未読から外れる: 各コマンドの <bash-input> の行が依頼の
-//     結果の行より後に来て、各 project_permission が適用された時。intents の
-//     ある依頼は外れない
+//   - permit_request は { ok } を返すだけ。読み上げず、依頼の中身は保持せず、
+//     タブにも何も送らない (依頼の正本は transcript の permit 行)
+//   - push で受けた main の permit tool_use を、tool_use id ごとに 1 度だけ voice で
+//     読み上げ、発声コマンドにその行を開く webui URL を渡す。subagent 呼び出し、
+//     入力形式不正の呼び出し、キャッチアップで既読の行は読み上げない。キャッチアップ中の
+//     push は、キャッチアップ完了後に既読かどうかで振り分ける
+//   - 依頼とみなすのは transcript の permit tool_use のうち tool_result が
+//     PERMIT_REQUESTED_TEXT のもののみ。拒否された (subagent の) 呼び出し、結果未着の
+//     呼び出し、main transcript の sidechain 行は依頼としない
+//   - 未読は live セッションの fold、非 live セッションの 1 回読み、notification_list の
+//     全走査から集約し、ev:"permit_state" で user role へ配信する (同一 id は 1 件)
+//   - notification_list は main と agent transcript の依頼を時刻順に返す
+//   - permit_read は tool_use id で既読にし、ファイルへ書き込んでから応答する。
+//     未知 id が含まれれば全体拒否する
+//   - permit_attachment_read はその依頼が指定したパスだけを読む。daemon が未読の
+//     セッションの依頼はその場で transcript を読んで探す
+//   - permit-state.json は既読・since・適用を永続化して再読込できる。読めなければ
+//     現在時刻からやり直す
+//   - 操作項目 (commands と project_permissions) がすべて済んだ依頼は、ユーザーが
+//     既読にしなくても未読から外れる: 各コマンドの `<bash-input>` 行が依頼結果行の
+//     後に現れ、各 project_permission が適用された時。intents を含む依頼は外れない
 //
 // wire 越しに確かめる op なので、同じプロセスに立てた daemon に UDS で繋ぐ。
 import { describe, expect, test } from "bun:test";
@@ -200,10 +197,9 @@ describe("permit_request op", () => {
     }
   });
 
-  // 何を保証するか: エージェントが書いたファイルの rule は、どの形でも
-  // (symlink を通る path を実体の綴り無しで、Write、/ 1 つで) 断らずに受ける。
-  // 当たる形への直しは daemon が依頼を見つけた時に行い、エージェントには
-  // 知らせない (DR-0040 §12)。
+  // 何を保証するか: エージェントが書いたファイルルールは形式を問わず (symlink 経由、
+  // Write、`/` 1 つ始まりでも) 拒否せず受理する。マッチする形式への正規化は daemon が
+  // 依頼を検出した際に行い、エージェントには知らせない (DR-0040 §12)。
   test("takes a file rule of any form, without asking the agent for more", async () => {
     const ctx = await startInProcessDaemon();
     try {

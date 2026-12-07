@@ -3,14 +3,14 @@
 //
 // 何を保証するか (各 test の doc comment 参照):
 //   - config に say_command が無い daemon は組み込み ([daemon の bun, 同梱の
-//     default-say-command.ts]) を使う。テストの run の lifeline の下では何も起こさない。
+//     default-say-command.ts]) を使う。テスト実行の lifeline 下では何も起動しない。
 //     say_command があればそれを使う
 //   - 組み込みは stdin の JSON の spoken を `[say, "--", spoken]` で渡し、say の
-//     終了コードで終わる。spoken 以外の欄は見ない (知らない欄で断らない)。
-//     spoken の無い入力と say が無い時は鳴らさず 0 以外で終わる
+//     終了コードで終了する。spoken 以外のフィールドは無視する (未知フィールドで拒否しない)。
+//     spoken の無い入力や say 不在時は発声せず非ゼロで終了する
 //
-// 該当なし: 組み込みが実物の /usr/bin/say を起こすこと (音が出る)。say の場所は
-// 引数で差し替えて、記録するだけのコマンドで確かめる。
+// 対象外: 組み込みが実物の /usr/bin/say を起動すること (音が出るため)。say のパスは
+// 引数で差し替え、記録用コマンドで検証する。
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -76,9 +76,8 @@ describe("the built-in say command", () => {
     expect(SYSTEM_SAY).toBe("/usr/bin/say");
   });
 
-  // 何を保証するか: 使う欄は spoken だけで、知らない欄・知らない kind・
-  // session の中身が何であっても spoken を読み上げる (daemon が欄を足しても
-  // 鳴り続ける)。
+  // 何を保証するか: 参照するのは spoken のみ。未知フィールド・未知 kind・
+  // session の内容にかかわらず spoken を読み上げる (daemon がフィールドを追加しても壊れない)。
   test("reads spoken only, letting every other field through", async () => {
     const work = tmpDir("ccmsg-default-say-");
     const file = path.join(work, "argv");
@@ -93,9 +92,8 @@ describe("the built-in say command", () => {
     expect(fs.readFileSync(file, "utf8")).toBe("--\na\n--\nb\n--\nc\n");
   });
 
-  // 何を保証するか: 読めない入力 (JSON でない、spoken が無い、spoken が文字列で
-  // ない) には鳴らさず、理由を stderr に書いて 0 以外で終わる。スクリプトとして
-  // 起こした時も同じ (読めない入力なので say には届かない)。
+  // 何を保証するか: 不正入力 (非 JSON、spoken 欠落、spoken が文字列以外) では発声せず、
+  // 理由を stderr に出して非ゼロ終了する。スクリプト直接実行時も同様 (say には到達しない)。
   test("an input with no spoken ends non-zero, without speaking", async () => {
     const work = tmpDir("ccmsg-default-say-");
     const file = path.join(work, "argv");

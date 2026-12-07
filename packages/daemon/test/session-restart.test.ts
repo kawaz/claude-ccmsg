@@ -922,9 +922,9 @@ describe("restartSession", () => {
     ]);
   });
 
-  // 何を保証するか: 再起動の model がフルのモデル名なら、書いたとおりに resume へ渡す
-  // (kawaz 2026-12-01)。読み替えないので、セッションが動いている簡易名と同じ系列でも別の
-  // model として扱い、書かれていない effort は起動コマンドに任せる。
+  // 何を保証するか: 再起動の model がフルモデル名なら、そのまま resume へ渡す
+  // (2026-12-01)。読み替えないため、稼働中の簡易名と同系列でも別モデルとして扱い、
+  // 未指定の effort は起動コマンドに任せる。
   test("a full model name goes to the resume as it is written", async () => {
     for (const model of ["claude-opus-5-5", "opus[1m]"]) {
       const calls: { launches: LaunchInput[]; stopped: number } = { launches: [], stopped: 0 };

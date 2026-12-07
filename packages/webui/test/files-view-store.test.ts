@@ -1,8 +1,7 @@
-// Files タブ表示状態 (選択ファイル + viewMode) の per-sid 永続化ヘルパ。
-// 1on1 draft (session-input-store.test.ts) と同じ
-// 保存・削除ルールを踏襲していることをテストで固定する: round-trip、
-// 壊れた record の拒否、mount-time sweep の 2 規則 (peers 不在 / 10 日超
-// 非アクティブ)、誤爆防止 (無関係 key と fresh record を残す)。
+// Files タブの表示状態 (選択ファイル + viewMode) の per-sid 永続化テスト。
+// 1on1 draft (session-input-store.test.ts) と同じ保存・削除規則を保証する:
+// round-trip、不正 record の拒否、mount 時 sweep (peers 不在 / 10 日超非アクティブ)、
+// 無関係キーや fresh record の保護。
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { PeerInfo } from "@ccmsg/protocol";
 import {
@@ -17,8 +16,7 @@ import {
 import { initialState, type AppState } from "../src/client/store.ts";
 import { defined, MemStorage, stubGlobal, peerLocation } from "./helpers.ts";
 
-// helpers が直接 browser global の localStorage を読むため、bun test では
-// テストごとに空のものを生やし、終わったら外す。
+// テストごとに空の localStorage を差し替え、終了時に復元する。
 let restoreStorage = () => {};
 
 beforeEach(() => {
@@ -43,9 +41,8 @@ function stateWithPeers(peers: PeerInfo[]): AppState {
 }
 
 describe("filesView save/load round-trip", () => {
-  // 何を保証するか: 保存した path + viewMode が sid をキーに verbatim で
-  // 取り出せる (タブ切替・リロード後の復元の土台)。updatedAt は保存側が
-  // 自動で刻む (sweep の fallback 基準になるため record に必ず載る)。
+  // 保存した path + viewMode が sid ごとにそのまま復元でき、sweep のフォールバック
+  // 基準となる updatedAt が自動付与されること。
   test("saveFilesView + loadFilesView round-trips path and viewMode", () => {
     saveFilesView("sid-a", { path: "docs/README.md", viewMode: "preview" });
     const got = loadFilesView("sid-a");
@@ -55,10 +52,7 @@ describe("filesView save/load round-trip", () => {
     expect(Number.isFinite(Date.parse(defined(got, "the saved view").updatedAt))).toBe(true);
   });
 
-  // 何を保証するか (壊れた record の拒否): 手編集・旧版・別アプリ由来の
-  // 不正 JSON / 型不一致 (viewMode が "code"/"preview" 以外) は null 扱いで
-  // 復元経路に乗らない — 壊れた値で viewer が未定義状態になるより
-  // 「復元なし」に degrade するのが安全側。
+  // 不正な JSON や未知の viewMode を含む壊れた record は安全側に倒し null を返す。
   test("loadFilesView rejects malformed records", () => {
     localStorage.setItem(filesViewKey("sid-b"), "not json");
     expect(loadFilesView("sid-b")).toBeNull();
@@ -73,20 +67,16 @@ describe("filesView save/load round-trip", () => {
 });
 
 describe("resolveMarkdownViewMode / …Persist (A→B→A 復元)", () => {
-  // 何を保証するか: saved.viewMode は per-sid の markdown モードで、markdown
-  // ファイルを開くたびに path が一致しなくても復元する。path 一致を条件に
-  // すると、markdown A(preview) → 別ファイル B → A と戻った時に、B 選択時に
-  // record が {B, code} で上書きされて A で preview に戻らない。
+  // saved.viewMode は per-sid の markdown 表示モードとして扱い、path が違っても
+  // 復元する (path 一致を要求すると A(preview) → B → A の遷移で preview が失われる)。
   test("markdown file restores saved viewMode regardless of path mismatch", () => {
     const saved = { path: "docs/OTHER.md", viewMode: "preview" as const, updatedAt: "t" };
     expect(resolveMarkdownViewMode(saved, "docs/QUESTIONS.md")).toBe("preview");
     expect(resolveMarkdownViewMode(saved, "docs/QUESTIONS.markdown")).toBe("preview");
   });
 
-  // 何を保証するか: まだ一度もトグルしていないセッション (saved が null) では
-  // markdown をプレビューで開く (kawaz 2026-12-02「プレビュー可能なファイルは
-  // デフォでプレビューにして欲しい」)。対極: "code" の記憶があれば記憶が勝ち、
-  // 勝手にプレビューへ戻さない。
+  // 未保存 (saved が null) の markdown は既定で preview を開く。
+  // 一方 "code" が記憶されていればその選択を維持する。
   test("markdown file opens in preview without memory and keeps a remembered code", () => {
     expect(resolveMarkdownViewMode(null, "docs/README.md")).toBe("preview");
     expect(
@@ -97,18 +87,15 @@ describe("resolveMarkdownViewMode / …Persist (A→B→A 復元)", () => {
     ).toBe("code");
   });
 
-  // 何を保証するか (非 markdown): 非 markdown path では viewer 表示は常に
-  // code (toggle 自体が render されない) — 復元値も無条件 "code"。
+  // 非 markdown ファイルはトグルが存在しないため常に "code" を返す。
   test("non-markdown file always resolves to code", () => {
     const saved = { path: "src/foo.ts", viewMode: "preview" as const, updatedAt: "t" };
     expect(resolveMarkdownViewMode(saved, "src/foo.ts")).toBe("code");
     expect(resolveMarkdownViewMode(saved, "package.json")).toBe("code");
   });
 
-  // 何を保証するか (継承の要): 非 markdown ファイルを選んだときの record
-  // 上書きで saved.viewMode ("preview" 等) を "code" に落とすと A→B(非md)→A
-  // の遷移で markdown モードが失われる。resolveMarkdownViewModePersist は
-  // 非 markdown 選択時に saved.viewMode をそのまま継承する。
+  // 非 markdown を開いた時に saved.viewMode を "code" で上書きすると
+  // A(preview) → B(非md) → A でモード記憶が失われるため、既存の記憶を継承する。
   test("persist inherits saved markdown mode when selecting a non-markdown path", () => {
     const saved = { path: "docs/QUESTIONS.md", viewMode: "preview" as const, updatedAt: "t" };
     // .ts を選んでも markdown モード ("preview") の記憶を維持
@@ -117,9 +104,7 @@ describe("resolveMarkdownViewMode / …Persist (A→B→A 復元)", () => {
     expect(resolveMarkdownViewModePersist(null, "src/foo.ts", "code")).toBe("preview");
   });
 
-  // 何を保証するか (markdown 側): markdown を開いたときは restored 値を
-  // そのまま record.viewMode に反映 (= その値がその後の per-sid markdown
-  // モードの last choice になる)。
+  // markdown を開いた時は復元後の viewMode をそのまま記憶に書き戻す。
   test("persist writes restored value verbatim for markdown paths", () => {
     expect(resolveMarkdownViewModePersist(null, "docs/README.md", "preview")).toBe("preview");
     expect(
@@ -131,9 +116,8 @@ describe("resolveMarkdownViewMode / …Persist (A→B→A 復元)", () => {
     ).toBe("code");
   });
 
-  // 何を保証するか (A→B→A シナリオの integration): saveFilesView / loadFilesView
-  // と組み合わせて FileViewer restore effect と同じ順序で状態遷移させ、A に
-  // 戻ったときに preview が復活することを固定する。
+  // FileViewer の復元 effect と同じ手順で A(preview) → B(非md) → A を遷移させ、
+  // preview が復元されることを統合検証する。
   test("integration: A(preview) → B(non-md) → A restores preview", () => {
     const sid = "sid-abcs";
     const A = "docs/QUESTIONS.md";
@@ -165,19 +149,17 @@ describe("resolveMarkdownViewMode / …Persist (A→B→A 復元)", () => {
     expect(loadFilesView(sid)?.viewMode).toBe("preview");
   });
 
-  // 行範囲付きで開いた場合 (`file.md:42` のリンク / 検索ヒット)。指定行は
-  // 行番号付きの code ビューにしか存在せず、preview のまま開くと「その行を
-  // 見せろ」という要求に対して何も見えない。記憶より行指定が優先する。
+  // 行範囲指定 (`file.md:42` 等) では指定行を行番号付きで表示する必要があるため、
+  // 記憶された preview モードより code 表示を優先する。
   test("a line range forces code even when preview is remembered", () => {
     const saved = { path: "docs/QUESTIONS.md", viewMode: "preview" as const, updatedAt: "t" };
     expect(resolveMarkdownViewMode(saved, "docs/QUESTIONS.md", true)).toBe("code");
-    // 行指定なしでは従来どおり記憶を復元する (引き継ぎ挙動は現状維持)
+    // 行指定なしでは従来どおり記憶を復元する
     expect(resolveMarkdownViewMode(saved, "docs/QUESTIONS.md", false)).toBe("preview");
   });
 
-  // 強制はその 1 回のナビゲーションだけのもの。記憶に "code" を焼き付けると、
-  // 行付きリンクを 1 度踏んだ以降すべての markdown が code で開く — r26
-  // mid=112 で潰した「一度 .ts を開くと記憶が消える」の再来になる。
+  // 行指定による code 強制はその遷移限りとし、記憶に書き戻さない
+  // (書き戻すと行付きリンクを一度踏んだ後にすべての markdown が code で開いてしまう)。
   test("the forced code mode is not written back to the remembered choice", () => {
     const saved = { path: "docs/QUESTIONS.md", viewMode: "preview" as const, updatedAt: "t" };
     expect(resolveMarkdownViewModePersist(saved, "docs/QUESTIONS.md", "code", true)).toBe(
@@ -206,9 +188,7 @@ describe("resolveMarkdownViewMode / …Persist (A→B→A 復元)", () => {
 });
 
 describe("cleanupStaleFilesViews (1on1 draft と同じ 2 規則の sweep)", () => {
-  // 何を保証するか (規則 a): peers に居ない sid の record は削除される —
-  // 対象セッションが消えており「そのセッションの Files タブ」自体が
-  // もう開けないので、復元先のない record を溜め込まない。
+  // 規則 a: peers に存在しない sid の record は復元先がないため削除する。
   test("removes records whose sid is absent from peers", () => {
     saveFilesView("sid-gone", { path: "a.ts", viewMode: "code" });
     saveFilesView("sid-alive", { path: "b.ts", viewMode: "code" });
@@ -217,10 +197,8 @@ describe("cleanupStaleFilesViews (1on1 draft と同じ 2 規則の sweep)", () =
     expect(loadFilesView("sid-alive")?.path).toBe("b.ts");
   });
 
-  // 何を保証するか (規則 b): peer は居るが 10 日超非アクティブ
-  // (last_activity_at 基準) の record は削除される。10 日は 1on1 draft の
-  // CLEANUP_STALE_DAYS と同じ運用判断 (kawaz「入力フォームと同じ保存と
-  // 削除ルールで良い」)。
+  // 規則 b: peer が存在しても 10 日超非アクティブ (last_activity_at 基準) なら削除する
+  // (1on1 draft の CLEANUP_STALE_DAYS と同じ保持期間)。
   test("removes records for peers inactive beyond the stale window", () => {
     const now = Date.now();
     const staleTs = new Date(now - FILES_VIEW_STALE_MS - 1000).toISOString();
@@ -238,9 +216,8 @@ describe("cleanupStaleFilesViews (1on1 draft と同じ 2 規則の sweep)", () =
     expect(loadFilesView("sid-fresh")?.viewMode).toBe("preview");
   });
 
-  // 何を保証するか (fallback): peer が last_activity_at を持たない場合は
-  // record 自身の updatedAt で判定する (古い daemon / hello 直後の peer でも
-  // sweep が機能する)。fresh な record は残る (誤爆防止の対極ケース)。
+  // peer に last_activity_at がない場合は record 自身の updatedAt で判定し、
+  // 期限内の record は残す。
   test("falls back to the record's own updatedAt when the peer has no activity stamp", () => {
     const now = Date.now();
     localStorage.setItem(
@@ -260,9 +237,8 @@ describe("cleanupStaleFilesViews (1on1 draft と同じ 2 規則の sweep)", () =
     expect(loadFilesView("sid-new-record")?.path).toBe("b.ts");
   });
 
-  // 何を保証するか (誤爆防止の対極): sweep は ccmsg.filesView. prefix の
-  // key だけを対象にする — 1on1 draft (ccmsg.1on1.*) や since cursor
-  // (ccmsg.since_seq) など隣接する localStorage 状態を巻き込まない。
+  // sweep 対象は ccmsg.filesView. プレフィックスのみとし、1on1 draft や since cursor 等の
+  // 無関係な localStorage キーは削除しない。
   test("leaves unrelated localStorage keys alone", () => {
     localStorage.setItem("ccmsg.1on1.sid-x", JSON.stringify({ text: "draft", updatedAt: "t" }));
     localStorage.setItem("ccmsg.since_seq", '{"r1":5}');
@@ -271,10 +247,9 @@ describe("cleanupStaleFilesViews (1on1 draft と同じ 2 規則の sweep)", () =
     expect(localStorage.getItem("ccmsg.since_seq")).toBe('{"r1":5}');
   });
 
-  // 何を保証するか: 今画面で見ているセッション (Files でも Timeline でも) の
-  // record は、peers に居なくても (終わったセッション)、10 日超非アクティブ
-  // でも残る (kawaz 2026-11-25: Timeline から Files に戻ったら最後に見ていた
-  // ファイルを開く)。画面に居ない他のセッションは同じ sweep で今までどおり消える。
+  // 表示中のセッション (Files / Timeline いずれでも) の record は、終了済みや
+  // 10 日超非アクティブであっても削除しない (Timeline から Files に戻った際に
+  // 直前のファイルを復元するため)。非表示の他セッションは通常どおり削除する。
   test("keeps the record of the session on screen", () => {
     const now = Date.now();
     const staleTs = new Date(now - FILES_VIEW_STALE_MS - 1000).toISOString();

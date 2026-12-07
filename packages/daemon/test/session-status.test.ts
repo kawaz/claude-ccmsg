@@ -2600,7 +2600,7 @@ describe("api_error fold (最終 turn が harness の API エラーで終わっ�
   });
 
   test("エラー後に本物の assistant 応答が続けば解除される", async () => {
-    // kawaz 裁定の核心: 「過去に 1 度でもエラーがあったら error」ではなく
+    // 仕様の核心: 「過去に 1 度でもエラーがあったら error」ではなく
     // 「最後の turn がエラーで終わっているか」。復帰したセッションは通常表示に戻る。
     const result = await apply([
       apiErrorRow("API Error: Unable to connect to API (ConnectionRefused)"),

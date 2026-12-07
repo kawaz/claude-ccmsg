@@ -139,8 +139,8 @@ describe("LaunchInputSchema", () => {
     }
   });
 
-  // 何を保証するか: model は簡易名でなくても、空でない文字列なら書いたとおりに読む
-  // (kawaz 2026-12-01)。値の検査・正規化はせず、起動コマンドへそのまま渡す。
+  // 何を保証するか: model は簡易名でなくても、空でない文字列ならそのまま受理する
+  // (2026-12-01)。値の検証・正規化はせず、起動コマンドへそのまま渡す。
   test("a full model name reads as it is written", () => {
     for (const model of ["claude-opus-5-5", "opus[1m]", "claude-sonnet-5-5[1m]", "gpt"]) {
       expect(parseWith(LaunchInputSchema, { cwd: "/w", model, effort: "low" })).toEqual({

@@ -1,20 +1,16 @@
 // The input box's textarea keeps the person's focus and caret across the
-// box's own controls (DR-0062 §3, §15, kawaz 2026-11-24), mounted with the
-// parts the FAB's box and the comment form share.
-// 何を保証するか:
-//   - textarea にフォーカスがある間、btw・後で・送る の 3 分割のボタンの区画 (選ぶのも実行するのも)・
-//     添付の ×・📎 の押し始めは既定の動きを止め (フォーカスとキャレットを動かさない)、押した操作
-//     (click) はそのまま効く
-//   - textarea にフォーカスが無い時 (ボタンにフォーカスして押した等) は止めない (フォーカスを
-//     textarea に移さない)
-//   - 添付の × の後も、textarea のキャレットは本文の同じ所 (外した [FILE<N>] の分だけ前) に居る
-//   - ファイルの選択が閉じた時 (選んだ時も、取り消した時も)、開く前に textarea に居たなら
-//     textarea にフォーカスと元のキャレットの範囲が戻る。選んだファイルはその戻ったキャレットに
-//     入る (onFiles が呼ばれる時にはもう戻っている)。開く前に居なかったなら戻さない
-//   - 3 分割のボタンのキーボードは roving tabindex (kawaz 2026-11-30): Tab が止まるのは選ばれて
-//     いる区画だけ (tabIndex 0、他は -1)。← / → は隣の区画を選び (端から反対の端へ回る)、
-//     フォーカスもそこへ移し、実行しない。Enter / Space はボタンの既定のまま (押すのと同じで、
-//     選ばれている区画を実行する)。送るだけの時は 1 つのボタンで、← / → は何もしない
+// box's own controls (DR-0062 §3, §15), mounted with the parts the FAB's box
+// and the comment form share.
+// 保証内容:
+//   - textarea にフォーカスがある間、3 分割ボタン (btw / 後で / 送る) や添付の ×・📎 の mousedown で
+//     既定動作を止めてフォーカス・キャレットを維持しつつ、click 操作自体はそのまま実行する
+//   - textarea 外にフォーカスがある時は既定動作を止めず、textarea へ勝手にフォーカスを移さない
+//   - 添付の × 削除後も textarea のキャレットは削除した `[FILE<N>]` 分だけ前へ補正して位置を保つ
+//   - ファイル選択ダイアログ終了時 (選択・キャンセルとも)、開く前に textarea にフォーカスがあれば
+//     フォーカスと元の選択範囲を復元する (onFiles 呼び出し時点で復元済み)。未フォーカス時は復元しない
+//   - 3 分割ボタンのキーボード操作は roving tabindex: Tab 停止するのは選択中セグメントのみ
+//     (tabIndex 0、他は -1)。← / → で隣接セグメントへ選択とフォーカスを移し (実行しない)、
+//     Enter / Space で選択中セグメントを実行する。単一「送る」ボタン時は ← / → を無視する
 import { afterEach, describe, expect, test } from "bun:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";

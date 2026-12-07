@@ -35,9 +35,9 @@ function toolIssues(value: object): Record<string, string> {
 }
 
 describe("permit voice", () => {
-  // 何を保証するか: tool の入力では voice は必須で、無ければ voice の field で
-  // 断られる。上限ちょうどまでの文は読める。sidecar の入力 (permit_request) は
-  // voice 無しも読む (daemon はそこの voice を読まない)。
+  // 何を保証するか: ツール入力では voice は必須で、欠落時は voice フィールドで
+  // 拒否される。上限ちょうどまでは受理される。sidecar 入力 (permit_request) は
+  // voice 無しも受理する (daemon はそこの voice を参照しない)。
   test("the tool requires a voice, up to the limit", () => {
     expect(Object.keys(toolIssues(REQUEST_BODY))).toEqual(["voice"]);
     expect(parseWith(PermitInputSchema, REQUEST_BODY).ok).toBe(true);
@@ -45,8 +45,8 @@ describe("permit voice", () => {
     expect(toolIssues({ ...REQUEST, voice: "あ".repeat(PERMIT_VOICE_MAX_LENGTH) })).toEqual({});
   });
 
-  // 何を保証するか: 空・空白だけ・上限超えの voice は voice の field で断られ、
-  // 言い直せる理由が付く (固定文に黙って落とさない)。
+  // 何を保証するか: 空・空白のみ・上限超えの voice は voice フィールドで拒否され、
+  // 書き直しを促す理由が付く (固定文に黙ってフォールバックしない)。
   test("an empty, a whitespace-only and a too long voice are refused on voice", () => {
     for (const voice of ["", "  ", "あ".repeat(PERMIT_VOICE_MAX_LENGTH + 1)]) {
       const issues = toolIssues({ ...REQUEST, voice });
@@ -57,8 +57,8 @@ describe("permit voice", () => {
     });
   });
 
-  // 何を保証するか: voice は permit_request の permit (module が tool の入力を
-  // そのまま渡すもの) に通り、tool の入力と同じ規則で断られる。
+  // 何を保証するか: voice は permit_request の permit (module がツール入力を
+  // そのまま渡すもの) でも受理され、ツール入力と同じ規則で検証される。
   test("permit_request's permit takes a voice, under the same rules", () => {
     expect(parseWith(PermitInputSchema, { ...REQUEST, voice: "プッシュしてもいいですか" }).ok).toBe(
       true,
@@ -78,10 +78,10 @@ describe("permit item text", () => {
   const textOf = (n: number): string =>
     Array.from({ length: n }, (_, i) => ["あ", "👨‍👩‍👧", "é", "a"][i % 4]).join("");
 
-  // 何を保証するか: intents の各要素と commands の各 description は、見た目の
-  // 文字の数 (grapheme) で上限ちょうどまで読め、1 つ超えると断られる。断りは
-  // 欄と位置 (path) を持ち、文に何文字か・上限・短く書き直すことが入る。tool の
-  // 入力と sidecar の入力 (permit_request) の両方で同じ。
+  // 何を保証するか: intents の各要素と commands の各 description は、書記素数
+  // (grapheme) で上限ちょうどまで受理し、1 文字でも超えると拒否する。エラーには
+  // フィールド位置 (path) と文字数・上限・短縮の案内を含める。ツール入力と
+  // sidecar 入力 (permit_request) の両方で同一挙動。
   test("an intent and a description read up to the limit, and one more is refused", () => {
     expect(LIMIT).toBe(40);
     expect(textOf(LIMIT).length).toBeGreaterThan(LIMIT);
@@ -110,8 +110,8 @@ describe("permit item text", () => {
     ]);
   });
 
-  // 何を保証するか: 上限は項目のリストに書く文だけに掛かる。コマンドの全文、
-  // 添付のパス、project_permissions の rule、blocked には掛からない。
+  // 何を保証するか: 項目リストの表示文だけに上限が掛かる。コマンド全文、
+  // 添付パス、project_permissions のルール、blocked には掛からない。
   test("the command, the attachments, the rules and blocked have no such limit", () => {
     const long = textOf(LIMIT * 3);
     expect(
@@ -127,8 +127,8 @@ describe("permit item text", () => {
 });
 
 describe("permit project_permissions", () => {
-  // 何を保証するか: 1 要素は add か remove のどちらか 1 つで、書いた通りに読める。
-  // 無い時は今までどおり読める (任意の field)。
+  // 何を保証するか: 各要素は add または remove のどちらか 1 つで、書いた通りに受理される。
+  // 省略時も従来どおり受理される (任意フィールド)。
   test("an entry is an add or a remove, and the field is optional", () => {
     expect(toolIssues(REQUEST)).toEqual({});
     const permissions = [{ add: "Bash(just deploy)" }, { remove: "Edit(/w/a.toml)" }];
@@ -139,8 +139,8 @@ describe("permit project_permissions", () => {
     );
   });
 
-  // 何を保証するか: add と remove の両方を持つ要素、どちらも持たない要素は
-  // その要素の位置で断られ、理由はどちらか 1 つと言う (黙ってどちらかに寄せない)。
+  // 何を保証するか: add と remove を両方持つ要素・どちらも持たない要素は
+  // 当該要素の位置で拒否し、どちらか一方を指定する旨を返す (暗黙に寄せない)。
   test("an entry with both, or neither, is refused at the entry", () => {
     for (const entry of [{ add: "Bash(a)", remove: "Bash(b)" }, {}, { allow: "Bash(a)" }]) {
       expect(toolIssues({ ...REQUEST, project_permissions: [entry] })).toEqual({
@@ -149,9 +149,8 @@ describe("permit project_permissions", () => {
     }
   });
 
-  // 何を保証するか: * を含む rule も読める。* がワイルドカードかコマンドの
-  // 文字列の一部 (find -name \*.json) かは形で分からないので、判断は人がバブルで
-  // 見てする。
+  // 何を保証するか: `*` を含むルールも受理する。ワイルドカードかコマンド文字列の
+  // 一部 (`find -name \*.json`) かは構文から判別できないため、判断は人がバブル上で行う。
   test("a rule with a * reads, whatever the * means", () => {
     for (const entry of [{ add: "Bash(find . -name \\*.json)" }, { remove: "Bash(git push:*)" }]) {
       expect(toolIssues({ ...REQUEST, project_permissions: [entry] })).toEqual({});
@@ -161,9 +160,9 @@ describe("permit project_permissions", () => {
     ).toBe(true);
   });
 
-  // 何を保証するか: エージェントが書いたファイルの rule は形を問わずに受ける
-  // (Write(...)、/ 1 つで始まる path も。tool も sidecar の入力も断らない)。当たる
-  // 形に直すのは daemon で、エージェントには知らせない (DR-0040 §12)。
+  // 何を保証するか: エージェントが書いたファイルルールは形式を問わず受理する
+  // (`Write(...)` や `/` 1 つ始まりのパスも、ツール入力・sidecar 入力ともに拒否しない)。
+  // マッチする形式への正規化は daemon が行い、エージェントには知らせない (DR-0040 §12)。
   test("an add of a file rule of any form reads, as the agent wrote it", () => {
     const project_permissions = [
       { add: "Write(//w/a.toml)" },
@@ -176,10 +175,10 @@ describe("permit project_permissions", () => {
     expect(parseWith(PermitInputSchema, { ...REQUEST, project_permissions }).ok).toBe(true);
   });
 
-  // 何を保証するか: daemon が足す rule の形の直し方 (findings
-  // 2026-11-18-permission-rule-path-spelling.md): Write は Edit に (Edit が Edit
-  // と Write の両方に効く)、/ 1 つで始まる path は // に (/ 1 つは settings の
-  // 置き場からの相対)。// と ~/ と相対の path、ファイル以外の rule はそのまま。
+  // 何を保証するか: daemon が追加するルールの正規化 (findings
+  // 2026-11-18-permission-rule-path-spelling.md): Write は Edit に (Edit は Edit/Write
+  // 両方に効く)、`/` 1 つ始まりのパスは `//` に (`/` 1 つは settings 配置先からの相対扱い)。
+  // `//`・`~/`・相対パス、およびファイル以外のルールはそのまま保つ。
   test("a file rule is put in a form that matches: Write as Edit, a single / as //", () => {
     expect(
       [
@@ -206,9 +205,8 @@ describe("permit project_permissions", () => {
     ]);
   });
 
-  // 何を保証するか: どの形の add (// と ~/ の絶対パス、相対の path、ファイル
-  // 以外の rule、Bash の中の ~/ と /) も、どの形の remove (当たらない古い rule を
-  // 消せるように) も読める。
+  // 何を保証するか: あらゆる形式の add (`//`・`~/` 絶対パス、相対パス、ファイル以外の
+  // ルール、Bash 内の `~/` と `/`) と remove (無効な古いルールを消せるように) を受理する。
   test("an add and a remove of any form read", () => {
     for (const entry of [
       { add: "Edit(//Users/u/a.toml)" },
@@ -226,8 +224,8 @@ describe("permit project_permissions", () => {
     }
   });
 
-  // 何を保証するか: 空・空白だけのルールと、同じルールを 2 度名指すもの (add と
-  // remove に分けても) は断られる (1 つのルールにボタンは 1 つ)。
+  // 何を保証するか: 空・空白のみのルールと、同一ルールの重複指定 (add と remove に
+  // 分けても) は拒否する (1 ルールにつきボタンは 1 つ)。
   test("an empty rule and a rule named twice are refused", () => {
     expect(toolIssues({ ...REQUEST, project_permissions: [{ add: " " }] })).not.toEqual({});
     expect(
@@ -238,8 +236,8 @@ describe("permit project_permissions", () => {
     ).toEqual({ project_permissions: "each project permission rule is named once" });
   });
 
-  // 何を保証するか: project_permissions だけの依頼も読める (毎回止められる操作の
-  // allow を足すことだけを求める依頼)。何も求めない依頼は今までどおり断られる。
+  // 何を保証するか: project_permissions のみの依頼も受理する (毎回止められる操作の
+  // allow 追加だけを求める依頼)。何も求めない依頼は従来どおり拒否する。
   test("project permissions alone are a request, and nothing at all is not", () => {
     const alone = { blocked: "x", voice: VOICE, project_permissions: [{ add: "Bash(a)" }] };
     expect(parseWith(PermitToolInputSchema, alone).ok).toBe(true);
@@ -251,9 +249,8 @@ describe("permit project_permissions", () => {
 });
 
 describe("a permit call as the transcript holds it", () => {
-  // 何を保証するか: permit の呼び出しは、無い list を空にして読める形に整え、
-  // voice は落とす (読み上げ専用でバブルに出さない)。他の tool と、blocked の
-  // 無い入力は null。
+  // 何を保証するか: permit 呼び出しは省略されたリストを空配列に補完し、voice は落とす
+  // (読み上げ専用のためバブルに出さない)。他ツールや blocked 欠落の入力は null。
   test("reads the call for what the person is shown, the lists it left out empty", () => {
     expect(
       ccmsgPermitCall(CCMSG_TOOLS.permit, {
@@ -273,9 +270,8 @@ describe("a permit call as the transcript holds it", () => {
     expect(ccmsgPermitCall(CCMSG_TOOLS.permit, { intents: ["y"] })).toBeNull();
   });
 
-  // 何を保証するか: 依頼が出たのは、結果がエラーでなく PERMIT_REQUESTED_TEXT の
-  // ものだけ (text でも text の block の list でも)。断りの文・エラーの結果は
-  // 依頼でない。
+  // 何を保証するか: 依頼が発行されたとみなすのは、結果がエラーでなく PERMIT_REQUESTED_TEXT
+  // の場合のみ (文字列でも text ブロック配列でも可)。拒否文やエラー結果は対象外。
   test("a call made a request when its result says so, and only then", () => {
     expect(permitRequested(PERMIT_REQUESTED_TEXT, false)).toBe(true);
     expect(permitRequested(PERMIT_REQUESTED_TEXT, true)).toBe(false);
@@ -294,9 +290,9 @@ describe("a permit call as the transcript holds it", () => {
 });
 
 describe("absoluteFileRuleOf", () => {
-  // 何を保証するか: // と ~/ で始まるファイルの rule だけが絶対パスを名指す
-  // rule として読まれ、~ は渡した home に読む。/ 1 つ・相対・ファイル以外の rule
-  // は名指さない (daemon が realpath を確かめる対象を決める)。
+  // 何を保証するか: `//` または `~/` で始まるファイルルールだけを絶対パス指定として
+  // 解釈し、`~` は渡した home に展開する。`/` 1 つ・相対・ファイル以外のルールは対象外
+  // (daemon が realpath を確認する対象を絞り込むため)。
   test("names the absolute path of a // or ~/ file rule only", () => {
     expect(absoluteFileRuleOf("Edit(//w/a b/日本語.toml)", "/h")).toEqual({
       tool: "Edit",

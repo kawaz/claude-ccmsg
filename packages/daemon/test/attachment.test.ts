@@ -202,7 +202,7 @@ describe("HTTP attachment endpoints (DR-0015)", () => {
   });
 
   test("GET /attachment/<uuid.ext>: round-trip returns bytes with the expected content-type + inline disposition", async () => {
-    // POST → GET の連携。同じ prosess 内 upload → 別 HTTP 呼び出しでダウンロード。
+    // POST → GET の連携。同一プロセス内で upload → 別 HTTP 呼び出しでダウンロード。
     // GET が inline (Content-Disposition) で content-type が保存時の mime、
     // bytes が完全一致することを確認する。webui の <img src> 経路と一致する動作。
     const ctx = await startHttpDaemon();
@@ -263,7 +263,7 @@ describe("HTTP attachment endpoints (DR-0015)", () => {
 
   test("GET /attachment: traversal-shaped path segments are rejected with 404 (never a leaked file)", async () => {
     // security-critical: uuid が UUID v4 形式でない or 拡張子が英数以外を含む
-    // 場合は path を組み立てる前に 404 に倒す。/etc/passwd 等を狙う請求が
+    // 場合は path を組み立てる前に 404 に倒す。/etc/passwd 等を狙うリクエストが
     // 一切ファイルシステムに到達しないことを固定。
     const ctx = await startHttpDaemon();
     try {

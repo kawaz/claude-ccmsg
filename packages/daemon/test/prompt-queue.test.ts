@@ -3,20 +3,20 @@
 // store puts in are recorded, and the transcript's prompts are what the test
 // says they are.
 // 何を保証するか:
-//   - キューに置いた下書きはエージェントに何も送らない。送る時は 1 件ずつ別のプロンプトで入り
-//     (空行で連結しない)、添付は [FILE<n>:<name>](<path>) に置き換えた文で入る
-//   - 全部送る (コメントと下書きを 1 つの queue_send で送る) は渡した順に送り、並んだコメントは
-//     1 つのプロンプト、下書きは 1 件ずつ (コメントと下書きを 1 つのプロンプトに混ぜない)
-//   - queued でない下書き・見ていた版の違う下書き・知らない id は送らずに項目ごとに断る
-//   - 入らなかった (not_delivered) プロンプトがあれば後ろの項目 (コメントも下書きも) を送らず、
+//   - キューに積んだ下書きはその時点ではエージェントへ送らない。送信時は 1 件ずつ別プロンプト
+//     として投入し (空行で連結しない)、添付は [FILE<n>:<name>](<path>) に置換する
+//   - 全部送る (コメントと下書きを 1 回の queue_send で送る) は指定順に送り、連続するコメントは
+//     1 プロンプトにまとめ、下書きは 1 件ずつ送る (コメントと下書きを同一プロンプトに混ぜない)
+//   - queued 以外・版不一致・未知 id の下書きは送らず項目ごとに拒否する
+//   - 失敗 (not_delivered) したプロンプトがあれば後続項目 (コメント・下書きとも) は送らず、
 //     理由付きで queued / draft に戻す
-//   - 添付はキューに置いた時に state dir の下に移り、番号はセッションの中で 1 から続く。直して
-//     も既にある添付の番号は変わらず、記録が消えてファイルが書き直された後も番号は戻らない
-//   - 添付が無くなった下書きは送らずに queued のまま残る (attachment_missing)
-//   - 送った下書きは transcript の人の行に同じ文を見るまで sent / unconfirmed で残り、見たら
-//     記録が消える (添付のファイルは残る)。購読の始まりの drafts に sent は入らない
-//   - 送った後の最初の turn の終わりまでに見えなければ unconfirmed に落ち、下書きに戻す
-//     (queued) か送った扱いにする (記録が消える) ことができる
+//   - 添付はキュー追加時に state dir 配下へ移り、番号はセッション内で 1 から連番。編集しても
+//     既存添付の番号は変わらず、記録が消えてファイルが書き直された後も番号は巻き戻らない
+//   - 添付ファイルが失われた下書きは送らず queued のまま残す (attachment_missing)
+//   - 送信済み下書きは transcript のユーザー行で同文が確認されるまで sent / unconfirmed で残り、
+//     確認後に記録が消える (添付ファイルは残る)。購読開始時の drafts に sent は含めない
+//   - 送信後最初の turn 終了までに確認できなければ unconfirmed に落ち、下書きに戻す (queued)
+//     か送信済み扱いにする (記録削除) ことができる
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -303,8 +303,8 @@ describe("sending drafts", () => {
     expect(f.sent).toEqual(["一つ目", `[FILE1:a.png](${b.attachments[0]?.path ?? ""}) を見て`]);
   });
 
-  // 全部送る (コメントと下書きを 1 つの queue_send で送る) は渡した順に送る (§11、kawaz
-  // 2026-11-24)。渡す順に下書きが先にあれば下書きが先に入る。結果も渡した項目の順で返る。
+  // 全部送る (コメントと下書きを 1 回の queue_send で送る) は指定順に送る (§11、2026-11-24)。
+  // 下書きが先なら下書きを先に投入する。結果も指定項目の順で返る。
   test("sending everything puts the items in in the order given", async () => {
     const f = fixture(tmp("queue-"));
     const draft = await queued(f.store, "下書き");
@@ -320,9 +320,9 @@ describe("sending drafts", () => {
     expect(f.sent[1]).toContain(`"comment":"${comment.cid}"`);
   });
 
-  // 並んだコメントは 1 つのプロンプト (ブロックの行を改行で並べる) にまとめ、下書きは 1 件ずつ
-  // 別のプロンプトにする。コメントと下書きを 1 つのプロンプトに混ぜない (届いたの確定は
-  // ブロックの行だけでできたプロンプトを読むため)。間に下書きを挟んだコメントは別のプロンプト。
+  // 連続するコメントは 1 プロンプト (ブロック行を改行で並べる) にまとめ、下書きは 1 件ずつ
+  // 別プロンプトにする。コメントと下書きを 1 プロンプトに混ぜない (到達確定はブロック行だけで
+  // 構成されたプロンプトを対象とするため)。間に下書きを挟んだコメントは別プロンプトになる。
   test("comments next to each other go as one prompt, a draft between them splits them", async () => {
     const f = fixture(tmp("queue-"));
     const c1 = await unsent(f.store, "一つ目");
@@ -493,9 +493,9 @@ describe("sending drafts", () => {
 });
 
 describe("a sent draft until it is seen", () => {
-  // 送った下書きは transcript の人の行に同じ文 (両端の空白を落として比べる) を見るまで
-  // sent で残り、見たら記録ごと消える (裁定 3)。添付のファイルは消えない (エージェントが
-  // 後から読む)。購読の始まりの drafts に sent は入らない (§10)。
+  // 送信済み下書きは transcript のユーザー行で同文 (前後空白を trim して比較) が確認されるまで
+  // sent で残り、確認後に記録ごと消える。添付ファイルは消さない (エージェントが後から読むため)。
+  // 購読開始時の drafts に sent は含めない (§10)。
   test("a sent draft stays until its row is seen, then its record goes and its files stay", async () => {
     const f = fixture(tmp("queue-"));
     const draft = await queued(f.store, "[FILE1] を見て", [

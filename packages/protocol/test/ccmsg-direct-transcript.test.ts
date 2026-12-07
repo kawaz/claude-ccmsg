@@ -351,8 +351,8 @@ describe("pushNotificationText", () => {
 });
 
 describe("ccmsgSayText", () => {
-  // 何を保証するか: say の tool の呼び出しだけを、入力が tool の形の時に本文で
-  // 読む。形に合わない入力 (module が断って何も起きなかった呼び出し) は null。
+  // 何を保証するか: say ツールの呼び出しのうち入力形式が正しい場合だけ本文を抽出する。
+  // 不正な入力 (module が拒否して何も起きなかった呼び出し等) は null。
   test("reads input.text of a say call whose input is the tool's only", () => {
     expect(ccmsgSayText("mcp__ccmsg-v1__say", { text: "終わりました" })).toBe("終わりました");
     expect(ccmsgSayText("PushNotification", { text: "x" })).toBeNull();

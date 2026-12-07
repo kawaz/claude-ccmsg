@@ -1,7 +1,7 @@
-// tailscale serve origin auto-allow (docs/issue/2026-07-11-tailscale-serve-origin-auto-
-// allow.md). extractProxiedOrigins is pure (no subprocess), so RED/GREEN unit tests here
-// cover the status shape and ServeStatusTextSchema what does not read; the subprocess/timeout seam and the end-to-end WS effect are
-// covered in http-transport.test.ts.
+// tailscale serve origin auto-allow (docs/issue/archive/2026-07-11-tailscale-serve-
+// origin-auto-allow.md). extractProxiedOrigins is pure (no subprocess), so unit tests
+// here cover the status shape and ServeStatusTextSchema rejections; the subprocess/timeout
+// seam and the end-to-end WS effect are covered in http-transport.test.ts.
 import { describe, expect, test } from "bun:test";
 import { parseWith } from "@ccmsg/protocol";
 import {

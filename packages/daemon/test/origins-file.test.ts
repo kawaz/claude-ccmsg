@@ -1,6 +1,6 @@
 // Persisted extra allowed Origins (origins-file.ts) — the reverse-proxy
 // allowance that must survive daemon respawns, unlike CCMSG_HTTP_ALLOW_ORIGIN
-// (docs/issue/2026-07-12-webui-403-behind-caddy). Covers the read path only:
+// (docs/issue/archive/2026-07-12-caddy-origin-allow-persistence.md). Covers the read path only:
 // the write path is `ccmsg origins add/remove` (plain read-modify-write of the
 // same JSON file, exercised via the CLI's own JSON output shape).
 import { describe, expect, test } from "bun:test";

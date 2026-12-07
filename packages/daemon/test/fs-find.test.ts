@@ -366,7 +366,7 @@ describe("fs_find authorization", () => {
     }
   });
 
-  // ディレクトリはヒットに含めない (kawaz r55m76) のと同じく、ディレクトリを指す
+  // ディレクトリ自体はヒットに含めないのと同じく、ディレクトリを指す
   // symlink も含めない (押しても FileViewer で開けない)。file を指すもの・壊れた
   // ものは link そのものとしてヒットに含める。
   test("a symlink to a directory is not a hit; one to a file and a dangling one are", async () => {

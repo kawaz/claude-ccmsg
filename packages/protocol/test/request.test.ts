@@ -1293,7 +1293,7 @@ describe("readRequest: the forms beside each op's type", () => {
     });
   });
 
-  // 何を保証するか: 再起動の model も launch の model と同じく、簡易名でなくても書いたとおりに読む (kawaz 2026-12-01)。
+  // 何を保証するか: 再起動の model も launch と同じく、簡易名でなくてもそのまま受理する (2026-12-01)。
   test("session_restart reads a full model name as it is written", () => {
     for (const model of ["claude-opus-5-5", "opus[1m]", "opus"]) {
       expect(read({ op: "session_restart", session_id: SID, model })).toEqual({

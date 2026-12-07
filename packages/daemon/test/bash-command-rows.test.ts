@@ -4,12 +4,12 @@
 // (ev:"bash_command_ended").
 //
 // 何を保証するか (各 test の doc comment 参照):
-//   - <bash-input> の行 (content が文字列でも text block でも) からコマンドを
-//     そのまま取り出す。出力の行 (<bash-stdout>)、通常の prompt、前後に何か付いた
-//     行、assistant の行はコマンドにしない
-//   - subagent / teammate の行は数えない (bash mode は本体だけ)
-//   - push で受けた新しい行のコマンドを user role の購読者に送る。追いつきで
-//     読んだ行の push (compaction の再 push) では送らない
+//   - `<bash-input>` 行 (content が文字列でも text ブロックでも) からコマンドを
+//     そのまま抽出する。出力行 (`<bash-stdout>`)、通常の prompt、前後に別テキストが
+//     付いた行、assistant 行はコマンドとみなさない
+//   - subagent / teammate 行は対象外 (bash mode はメインスレッドのみ)
+//   - push で受けた新規行のコマンドを user role の購読者に送る。キャッチアップで
+//     既読の行が compaction で再 push されても送らない
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -39,9 +39,9 @@ function userRow(text: string, fields: Partial<TranscriptPushRow> = {}): Transcr
 }
 
 describe("bashInputOf", () => {
-  // 何を保証するか: <bash-input> だけの行のコマンドを、書かれたまま (先頭と中の
-  // 空白、引用符、エスケープされない < & も) 取り出す。content が文字列の行
-  // (transcript の行と同じ形) も読む。
+  // 何を保証するか: `<bash-input>` のみの行からコマンドをそのまま (先頭・途中の空白、
+  // 引用符、未エスケープの `<` `&` も含む) 抽出する。content が文字列の行
+  // (transcript 行と同形式) も扱う。
   test("reads the command of a <bash-input> row as written", () => {
     expect(bashInputOf(userRow("<bash-input>ls -la</bash-input>"))).toBe("ls -la");
     expect(bashInputOf(userRow("<bash-input>  echo   '<a&b>'</bash-input>"))).toBe(
@@ -56,8 +56,8 @@ describe("bashInputOf", () => {
     ).toBe("false");
   });
 
-  // 何を保証するか: コマンドが終わった印にするのは <bash-input> の行だけ。出力
-  // の行、通常の prompt、前後に文字のある行、text でない block の行は null。
+  // 何を保証するか: コマンド終了の根拠にするのは `<bash-input>` 行のみ。出力行、
+  // 通常の prompt、前後に文字のある行、text 以外のブロック行は null。
   test("is null for any other row", () => {
     for (const text of [
       "<bash-stdout>ok</bash-stdout><bash-stderr></bash-stderr>",
@@ -83,8 +83,8 @@ describe("bashInputOf", () => {
 });
 
 describe("bashCommandsEnded", () => {
-  // 何を保証するか: 本体の <bash-input> の行のコマンドを行の順に返し、subagent /
-  // teammate の行と他の行は数えない。
+  // 何を保証するか: メインスレッドの `<bash-input>` 行のコマンドを出現順に返し、
+  // subagent / teammate 行やその他の行は除外する。
   test("the main thread's commands, in order", () => {
     expect(
       bashCommandsEnded([
@@ -118,11 +118,10 @@ async function writeAndPush(session: TestClient, file: string, command: string):
 }
 
 describe("ev:bash_command_ended", () => {
-  // 何を保証するか: push で受けた新しい <bash-input> の行のコマンドを、そのセッ
-  // ションの sid と一緒に user role の購読者へ送る。追いつき (live になった時の
-  // ファイルの頭からの読み) で読んだ行が compaction で再 push されても送らない。
-  // subagent の行も送らない。最初に届く ev が新しい行のものであることで、前の
-  // push が何も送らなかったことを確かめる。
+  // 何を保証するか: push で受けた新規 `<bash-input>` 行のコマンドを、対象セッションの
+  // sid とともに user role の購読者へ送る。キャッチアップ (live 移行時のファイル先頭からの
+  // 読み込み) で既読の行が compaction で再 push されても送らず、subagent 行も送らない。
+  // 最初に届く ev が新規行のものであることで、先行 push が何も送らなかったことを検証する。
   test("tells the tabs of a pushed new row, and not of one read before", async () => {
     const ctx = await startInProcessDaemon();
     const dir = fixtureDir("bash-ended");

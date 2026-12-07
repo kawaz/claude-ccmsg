@@ -4,9 +4,8 @@
 // 何を保証するか (各 test の doc comment 参照):
 //   - realpathLoose は存在するところまで symlink を解決し、まだ無い残りを書いた
 //     まま付ける (Python の os.path.realpath の非 strict と同じ)
-//   - addedRules は、書かれた rule を当たる形に直し (Write → Edit、/ 1 つ →
-//     //)、symlink を通る // / ~/ のファイルの rule には実体の綴りの // の rule を
-//     添える
+//   - addedRules は書かれたルールをマッチする形式に正規化し (Write → Edit、`/` 1 つ →
+//     `//`)、symlink を通る `//`・`~/` のファイルルールには実体パスの `//` ルールも添える
 //
 // fixture は mkdtemp の一時ディレクトリに作る。一時ディレクトリ自体が symlink
 // (/tmp → /private/tmp) の下にあることがあるので、期待値はその realpath を基点
@@ -89,8 +88,8 @@ describe("addedRules", () => {
     }
   });
 
-  // 何を保証するか: 当たらない形は当たる形に直す: Write は Edit に、/ 1 つで
-  // 始まる path は // に (直した上で symlink を通れば実体の rule も添える)。
+  // 何を保証するか: マッチしない形式はマッチする形式に正規化する: Write は Edit に、
+  // `/` 1 つ始まりのパスは `//` に (正規化後に symlink を通れば実体パスのルールも添える)。
   test("puts Write as Edit and a single / as //", async () => {
     const { base, realBase } = fixture();
     expect(await addedRules("Write(src/**)", base)).toEqual(["Edit(src/**)"]);

@@ -161,9 +161,9 @@ describe("resolveAgentTranscript (DR-0025)", () => {
     if (!r.ok) expect(r.code).toBe(ErrorCode.path_forbidden);
   });
 
-  // 何を保証するか (DR-0025 §5): 読むのは、途中のディレクトリの symlink も解決した
-  // 実体が <sid> のディレクトリの下にある通常のファイルだけ。ディレクトリが外を
-  // 指していれば path_forbidden で、外のファイルを解決しない。
+  // 何を保証するか (DR-0025 §5): 読めるのは、途中のディレクトリ symlink も解決した
+  // 実体が <sid> ディレクトリ配下にある通常ファイルのみ。ディレクトリが外を
+  // 指していれば path_forbidden とし、外のファイルは解決しない。
   describe("<sid> の外を指すディレクトリの symlink", () => {
     test("subagents/ 自体が外への symlink なら path_forbidden", async () => {
       const { transcriptFile, sidDir } = buildFixture();
@@ -268,10 +268,10 @@ describe("resolveAgentTranscript (DR-0025)", () => {
 });
 
 describe("listAgentTranscripts (DR-0050 §5)", () => {
-  // 何を保証するか: notification_list が読む agent の transcript は、subagents/ 直下と
-  // workflows/<runId>/ の agent-<id>.jsonl の全部 (名前順)。id は file 名から取る。
-  // meta.json 等の他の file、id / run id の形に合わない名前、symlink は入れない
-  // (directory の外を読ませない)。subagents/ が無ければ空。
+  // 何を保証するか: notification_list が読む agent transcript は、subagents/ 直下と
+  // workflows/<runId>/ の agent-<id>.jsonl の全件 (名前順)。id はファイル名から取得する。
+  // meta.json 等の他ファイル、id/runId 形式に合わない名前、symlink は除外する
+  // (ディレクトリ外を読ませないため)。subagents/ が無ければ空。
   test("lists every agent's transcript, by name, and nothing else", async () => {
     const { transcriptFile, sidDir } = buildFixture();
     const sub = path.join(sidDir, "subagents");

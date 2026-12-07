@@ -478,10 +478,10 @@ describe("HTTP/WS transport (DR-0004)", () => {
       const c = await userConn(ctx);
       const pong = await c.requestOk({ op: "ping" });
       // tailscale CGNAT/ULA ranges removed from the default: source-IP alone can't
-      // distinguish "this daemon's own webui" from "any browser tab kawaz has open"
-      // on a device he owns via tailscale (docs/issue/2026-07-10-webui-transport-
-      // trust-model-security-critical.md). The Origin check (see below) is the
-      // actual trust boundary for browser clients now.
+      // distinguish "this daemon's own webui" from any other browser tab open on a
+      // device via tailscale (docs/issue/archive/2026-07-10-webui-transport-trust-
+      // model-security-critical.md). The Origin check (see below) is the actual
+      // trust boundary for browser clients now.
       expect(pong.httpAllow).toEqual(["127.0.0.0/8", "::1"]);
       c.close();
 
@@ -700,8 +700,8 @@ describe("HTTP/WS transport (DR-0004)", () => {
   });
 });
 
-// tailscale serve origin auto-allow (docs/issue/2026-07-11-tailscale-serve-origin-auto-
-// allow.md): the daemon-startup wiring and its subprocess seam. extractProxiedOrigins'
+// tailscale serve origin auto-allow (docs/issue/archive/2026-07-11-tailscale-serve-
+// origin-auto-allow.md): the daemon-startup wiring and its subprocess seam. extractProxiedOrigins'
 // own JSON-shape unit tests live in tailscale-origin.test.ts; no test here depends on a
 // real tailscale binary (CI has none) — everything goes through CCMSG_TAILSCALE_BIN.
 

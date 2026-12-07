@@ -2,21 +2,19 @@
 // adds, changes, sends and resolves comments, and the ops answer with the
 // shapes the protocol says. The store's behaviour is comments.test.ts's.
 // 何を保証するか:
-//   - session role のコメントの op (添付つきも) は bad_request で断り、何も保存しない
-//   - user role の comment_add は未送信のコメントを返し、続く queue_send / 解決 /
-//     削除が同じセッションの記録に効く。選択範囲のアンカー (選んだ文字・前後・位置) と
-//     ファイルの箇所のアンカー (パス・表示・選んだ文字・前後・行・列・行の文) も
-//     そのまま保存する
-//   - daemon が transcript を見つけられないセッションへのコメントの op は
-//     session_not_found で断り、何も保存しない
-//   - comment_reply (§5、§9) は session role だけで、呼び手のセッションの送った
-//     コメントに新しい cid の返信を記録して { cid, quote } を返す。user role は
-//     bad_request、返信先になれない cid は not_found で、どちらも何も保存しない
-//   - 配線 (DR-0062 §10、§11、P35): session_status_subscribe の始まりに
-//     ev:"comments"、記録が変わると見ている全ての接続に ev:"comment"
-//     (購読をやめた接続には送らない)。push された人の行にブロックがあれば
-//     delivered、turn が responding から idle になると照合できない sent は
-//     unconfirmed
+//   - session role からのコメント op (添付付きを含む) は bad_request で拒否し、何も保存しない
+//   - user role の comment_add は未送信コメントを返し、続く queue_send / 解決 /
+//     削除が同一セッションの記録に反映される。選択範囲アンカー (選択テキスト・前後・位置) と
+//     ファイル箇所アンカー (パス・表示・選択テキスト・前後・行・列・行テキスト) もそのまま保存する
+//   - daemon が transcript を特定できないセッションへのコメント op は
+//     session_not_found で拒否し、何も保存しない
+//   - comment_reply (§5、§9) は session role 限定で、呼び出し元セッションの送信済み
+//     コメントに新 cid の返信を記録して { cid, quote } を返す。user role は
+//     bad_request、返信先にならない cid は not_found とし、いずれも何も保存しない
+//   - 配線 (DR-0062 §10、§11、P35): session_status_subscribe 開始時に ev:"comments"、
+//     記録更新時に購読中の全接続へ ev:"comment" を送る (購読解除済みには送らない)。
+//     push されたユーザー行にブロックがあれば delivered、turn が responding から idle に
+//     遷移すると未照合の sent は unconfirmed になる
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";

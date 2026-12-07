@@ -229,8 +229,8 @@ describe("session_launch: what the launch command reads", () => {
     });
   });
 
-  // 何を保証するか: フルのモデル名 (`[1m]` 付きも) は、daemon が読み替えずに書いたとおり
-  // 起動コマンドへ渡す (kawaz 2026-12-01)。
+  // 何を保証するか: フルのモデル名 (`[1m]` 付きも) は、daemon が読み替えずにそのまま
+  // 起動コマンドへ渡す (2026-12-01)。
   test("a full model name is handed to the command as it is written", async () => {
     const dir = tmp("ccmsg-launch-");
     await withDaemon(launcherConfig([echoCommand(dir)], dir), async (ctx) => {

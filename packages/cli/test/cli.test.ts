@@ -107,10 +107,8 @@ describe("ccmsg CLI end-to-end", () => {
     }
   }, 30000);
 
-  // 何を保証するか: `daemon start` は無セッション状態からでも daemon をデタッチ
-  // 起動でき (kawaz からの依頼「一つもセッションない状態からとりあえず daemon
-  // だけ CLI から起動する方法」)、既に起動していれば再起動せず同じ pid の
-  // status を返す (冪等)。
+  // 何を保証するか: `daemon start` はセッションが無い状態からでも daemon をデタッチ
+  // 起動でき、既に起動していれば再起動せず同じ pid の status を返す (冪等)。
   test("daemon start は無から起動し、起動済みなら再起動せず status のみ返す", async () => {
     const { env, cleanup } = makeEnv();
     try {
@@ -402,7 +400,7 @@ describe("ccmsg CLI end-to-end", () => {
     }
   }, 30000);
 
-  // 何を保証するか (docs/issue/2026-07-12-prevent-u1-masquerade-on-missing-sid.md):
+  // 何を保証するか (docs/issue/archive/2026-07-12-prevent-u1-masquerade-on-missing-sid.md):
   // write 系 op は session identity が取れなければ error で exit 非零。
   // 旧挙動 (identity 無しで u1 名義に暗黙 fallback して post) を明示的に禁止
   // する回帰 test。stderr のエラーメッセージには sid の env 名も明示される。
@@ -906,8 +904,8 @@ describe("ccmsg CLI end-to-end", () => {
   }, 30000);
 
   // session state file が指す transcript_path のファイルが実在しなければ
-  // (rotate/削除済み等) 未申告になる — daemon 側はパス *形状* のみ検証し実在は
-  // 見ないため、実在確認は CLI 側の責務 (指示どおり)。
+  // (rotate/削除済み等) 未申告になる — daemon 側はパス形状のみ検証し実在確認は
+  // 行わないため、実在確認は CLI 側の責務。
   test("session state file の transcript_path が実在しなければ未申告になる", async () => {
     const { env, cleanup } = makeEnv();
     const sessionsDir = path.join(env.CCMSG_STATE_DIR, "sessions");
@@ -981,8 +979,8 @@ describe("ccmsg CLI --version / version (DR-0007 §3)", () => {
   });
 
   // 何を保証するか (DR-0039 §4): CLI にエージェントがセッションへメッセージを
-  // 入れる口は無い。post / reply は他の知らないコマンドと同じく unknown
-  // command として exit 非零になり、daemon に触れない。
+  // 送る口は無い。post / reply は他の未知コマンドと同じく unknown command として
+  // exit 非零になり、daemon にも触れない。
   test("post / reply は unknown command になり、daemon を起こさない", async () => {
     const { env, cleanup } = makeEnv();
     try {
@@ -1007,8 +1005,8 @@ describe("ccmsg CLI --version / version (DR-0007 §3)", () => {
     }
   }, 30000);
 
-  // 何を保証するか (DR-0045 §8): 発声は daemon が say の tool の呼び出しから
-  // 起こすので、CLI に say は無い。他の知らないコマンドと同じく unknown command
+  // 何を保証するか (DR-0045 §8): 発声は daemon が say ツール呼び出しから
+  // 起こすので、CLI に say は無い。他の未知コマンドと同じく unknown command
   // として exit 非零になり、何も喋らない。
   test("say は unknown command になる", async () => {
     const { env, cleanup } = makeEnv();
@@ -1025,7 +1023,7 @@ describe("ccmsg CLI --version / version (DR-0007 §3)", () => {
   });
 
   // 何を保証するか (DR-0036 §2): room を作る・読む・抜けるサブコマンドは無い。
-  // 他の知らないコマンドと同じく unknown command として exit 非零になる。
+  // 他の未知コマンドと同じく unknown command として exit 非零になる。
   test("room のサブコマンドは unknown command になる", async () => {
     const { env, cleanup } = makeEnv();
     try {

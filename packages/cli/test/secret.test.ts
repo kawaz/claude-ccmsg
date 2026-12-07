@@ -6,7 +6,7 @@
 // 何を保証するか:
 //   - 標準出力は値そのもの (改行を足さない・削らない)、exit 0。セッションの中 (CLAUDE_CODE_SESSION_ID
 //     がある) から呼んでも user role で hello して取り出せる
-//   - 知らない ID・ID の無い呼び出し・daemon が動いていない時は、標準出力に何も書かず、
+//   - 未知の ID・ID 未指定・daemon 未起動時は、標準出力に何も書かず、
 //     標準エラーに理由を書いて exit 1
 //   - daemon が動いていない時に daemon を起こさない (起こした daemon は何も預かっていない)
 import { afterEach, describe, expect, test } from "bun:test";

@@ -1,48 +1,33 @@
 // A session's comments in its Timeline (DR-0062 §3, §12, §13), mounted.
-// 何を保証するか:
-//   - 送ったコメントのブロックだけでできた人の発言の行は、ブロックごとのコメントの
-//     吹き出しになり、普通の発言の吹き出しにならない
-//   - 応答の吹き出しと SendMessage の項目は「返信」を持ち、押すとフォームが TL の項目の
-//     並びの外に浮いて開き (どの項目へのコメントかを頭に出し、本文にフォーカス、Esc で
-//     閉じて「返信」にフォーカスを戻す)、
-//     送るとその行の uuid と冒頭の文字 (msg_start_with) のアンカーの comment_add になる。
-//     say と tool の呼び出しは「返信」を持たない
-//   - フォームの下の行は FAB と同じ btw・後で・送る の 3 分割のボタン: 選ばれるのは 1 つで、
-//     既定は送る (保存して溜めたものと一緒に送る)。btw は今すぐ聞き、後では送らずに保存する。
-//     選ばれていない区画を押すと選択が移るだけで何もせず、選ばれている区画を押すとそれを
-//     実行する。区画の字は変わらない。選択は覚えず (localStorage に書かない)、開き直すと送る
-//   - コメントの付いた項目は 💬 と数を持つ
-//   - 送ったが transcript にまだ出ていないコメントは、送った時点の行の後に記録から
-//     描かれる
-//   - 💬 のフィルタは、未送信のコメントと FAB の下書きを送ったものと同じ並びに同じ吹き出し
-//     (コメントの吹き出し / ユーザの発言の吹き出し) で出し、未送信の印 (data-unsent と
-//     未送信と入った名前) を付ける。プレビューのエリア・セクション・状態の字は出さない
-//   - ヘッダ (TL のツールバーの中) のチェックボックスは sent / comment / btw / resolved の順で、
-//     既定は前の 3 つが入っていて、入り切りは行の列の data-comment-show の語になる。
-//     フィルタに入り直すたびに既定に戻る
-//   - 「全部送信 (N)」は溜めた未送信のコメントと FAB の下書きの全部を、書いた時刻の順に
-//     queue_send で送る。チェックボックスで隠れているもの・解決済みのスレッドのものも送る。
-//     未送信が無ければ押せない
-//   - フォームの「送る」は comment_add で保存してから、溜めたものの後ろにそのコメントを置いた
-//     queue_send で送る。「後で」は保存だけ、btw は send_now で 1 件だけ聞く
-//   - 未送信のコメントの 送る・直す・消す は、見ていた版でそのコメント 1 件に効く
-//   - 解決済みのスレッドの吹き出しは解決済みの印を持ち、resolved で行の列に印が付く
-//   - 記録された comment_reply の呼び出しの行はエージェントの返信の吹き出しになり、
-//     頭に返信先の cid と引用と元のコメントへの道を、本文を markdown で持つ。「返信」で
-//     送るのはその返信の cid への comment_add。💬 のフィルタの間も出て、窓の外の返信は
-//     記録の本文の冒頭 (body_start) で出る。🔍 の検索は返信の本文に当たる
-//   - 返信の後の 1 行で nothing_to_reply を言うだけの応答は吹き出しにならず、「N items」の
-//     畳みの中の 1 項目 (「assistant: nothing_to_reply」) になる。この語を含む複数行の
-//     本文は普通の吹き出しのまま。返信の吹き出しはどちらでも出る
-//   - 💬 のフィルタで人のコメントを押すと、押した項目は画面上の位置を保つ (上に返信が開いても
-//     動かず、真ん中へも寄せない。保つ動きは一瞬)
-//   - コメントの行は、コメントの記録が行より後に届いても同じ要素のまま (着地して保っている
-//     位置が外れない)
-//   - 人のコメントの本文は、送ったものも未送信のものも、ユーザの発言の吹き出しと同じ
-//     markdown の描画 (単独の改行も改行のまま) で、本文を書く欄のプレビューと同じ DOM。
-//     足元の md | source で、source は打たれた文字そのもの (リンクも付けず、範囲選択の
-//     コメントの対象にしない)。選んだ表示は吹き出しごと。「直す」の間は欄が自分の
-//     md | source を持つので足元には出さない
+// 保証内容:
+//   - コメントブロックのみからなるユーザ発話行は通常発話ではなくブロック単位のコメントバブルにする
+//   - 応答バブルと SendMessage 項目は「返信」ボタンを持ち、クリックで TL 項目列の外に浮くフォームを
+//     開く (対象見出し付き・本文フォーカス・Esc で閉じて「返信」へフォーカス復帰)。送信時はその行の
+//     uuid + 冒頭テキスト (msg_start_with) アンカーで comment_add する。say・tool 呼び出しには出さない
+//   - フォーム下段は FAB と共通の btw / 後で / 送る の 3 分割ボタン (既定は「送る」)。非選択セグメントの
+//     クリックは選択移動のみ、選択中セグメントのクリックで実行。選択状態は永続化せず開き直すたびに既定へ戻る
+//   - コメント付き項目は 💬 と件数を表示する
+//   - 送信済みだが transcript 未反映のコメントは送信時点の行の直後に記録から補完描画する
+//   - 💬 フィルタでは未送信コメントと FAB 下書きを送信済みと同じ列・同じバブル形式で表示し、
+//     未送信マーク (data-unsent 等) を付ける (プレビュー専用エリアや状態ラベルは出さない)
+//   - ヘッダのチェックボックスは sent / comment / btw / resolved の順 (既定は先頭 3 つ ON) で
+//     data-comment-show に反映され、フィルタ再入場時に既定へ戻る
+//   - 「全部送信 (N)」は未送信コメントと FAB 下書き全件を時刻順に queue_send で送る
+//     (フィルタ非表示・解決済みスレッド内も含む)。未送信 0 件時は無効
+//   - フォームの「送る」は comment_add で保存後に既存キュー末尾へ追加して queue_send、「後で」は保存のみ、
+//     btw は send_now で 1 件のみ質問する
+//   - 未送信コメントの送る・編集・削除は閲覧時のリビジョンで対象 1 件に適用する
+//   - 解決済みスレッドのバブルには解決済みマークが付き、resolved トグルで列の表示属性が切り替わる
+//   - 記録済み comment_reply はエージェント返信バブル (返信先 cid・引用・元コメントリンク + markdown 本文)
+//     になり、「返信」でその cid へ comment_add できる。💬 フィルタや読み込み範囲外 (body_start)、
+//     🔍 検索にも対応する
+//   - 返信直後の 1 行 `nothing_to_reply` 応答はバブルにせず fold 内項目 (「assistant: nothing_to_reply」)
+//     に畳む (複数行なら通常バブル)
+//   - 💬 フィルタでユーザコメントをクリックしても押した項目の画面位置を保持する (上に返信が開いても
+//     ずれず、中央寄せもしない)
+//   - コメント記録が後から届いても行要素の同一性を維持し、位置保持を崩さない
+//   - ユーザコメント本文 (送信済み・未送信とも) はユーザ発話と同じ markdown 描画 (単一改行を保持) で、
+//     フッタの md | source でバブルごとにソース表示を切り替えられる (source はリンク化・範囲コメント対象外)
 import { afterEach, describe, expect, test } from "bun:test";
 import { resetCommentFormDrafts } from "../src/client/components/timeline/comment-form-drafts.ts";
 import { h, render } from "preact";
@@ -332,8 +317,7 @@ describe("comments sent, in the Timeline", () => {
   }
 });
 
-// 人のコメントの本文は、ユーザの発言の吹き出しと同じ markdown の描画 (DR-0010 §6、
-// DR-0062 §12、kawaz 2026-11-25)。
+// ユーザコメント本文はユーザ発話バブルと同じ markdown 描画 (DR-0010 §6, DR-0062 §12)。
 describe("a person's comment's text, as markdown", () => {
   const TEXT = [
     "## 見出し",
@@ -486,9 +470,8 @@ describe("commenting on a bubble", () => {
     expect(document.activeElement).toBe(reply);
   });
 
-  // 何を保証するか (DR-0062 §3、§15、kawaz 2026-11-24): フォームの 3 分割のボタンは FAB と同じ
-  // 部品で同じ決まり。左から btw・後で・送るで、既定は送る。選ばれていない区画を押すと選択が
-  // そこへ移り、何も保存しない。区画の字は選択で変わらない。
+  // DR-0062 §3, §15: フォームの 3 分割ボタンは FAB と共通部品・共通仕様。
+  // 左から btw・後で・送る (既定は送る)。非選択セグメント押下は選択移動のみで保存せず、ラベルも変えない。
   test("the form's split button: btw, 後で and 送る, 送る chosen, and a side not chosen only takes the choice", async () => {
     const { root, adds } = await open([...exchange(1)]);
     await openReply(root);
@@ -629,10 +612,9 @@ describe("commenting on a bubble", () => {
     expect(keys()).toEqual(before);
   });
 
-  // 何を保証するか (DR-0062 §3、kawaz 2026-11-23): フォームは TL の項目の並びに
-  // 差し込まれず、TL の外に浮く。並びに要素が増えると、開いた所から下の項目が
-  // 押し下げられて見ていた場所が動き、狭い画面ではフォームが見ていた箇所から離れる。
-  // 並びの外に出るので、どの項目へのコメントかをフォームの頭に出す。
+  // DR-0062 §3: フォームは TL 項目列に挿入せずオーバーレイ表示する (列に挿入すると
+  // 下の項目が押し下げられて閲覧位置がずれ、狭い画面では対象から離れるため)。
+  // 列の外に出るため、フォーム上部にコメント対象の見出しを表示する。
   test("the form floats outside the Timeline's items, and says what it is on", async () => {
     const { root } = await open([...exchange(1)]);
     const lines = instanceOf(root.querySelector(".tl-lines"), HTMLElement, "the Timeline's items");
@@ -684,9 +666,8 @@ describe("commenting on a bubble", () => {
     expect(adds).toEqual([]);
   });
 
-  // 何を保証するか (kawaz 2026-11-30): フォームの中で Tab / Shift+Tab が止まるのは本文の欄と
-  // 3 分割のボタンの選ばれている区画だけで、その 2 つの間を回る。✕・📎・📋・md | source は
-  // Tab で止まらない (tabIndex -1)。
+  // フォーム内の Tab / Shift+Tab 移動は本文欄と 3 分割ボタンの選択中セグメントのみを循環する。
+  // ✕・📎・📋・md | source は Tab 停止対象外 (tabIndex -1)。
   test("Tab stops at its text and the chosen side alone, going round between them", async () => {
     const { root } = await open([...exchange(1)]);
     await openReply(root);
@@ -912,9 +893,8 @@ describe("the 💬 filter", () => {
     expect(at.hidden).toBe(true);
   });
 
-  // 全部送信は FAB とフォームの「送る」と同じ「全部送る」(kawaz 2026-11-24): 溜めたコメントと
-  // FAB の下書きの全部を、書いた時刻の順に 1 つの queue_send で渡す。チェックボックスで隠した
-  // ものも入り、数はその全部の数。同じ時刻ならコメントが先。
+  // 全部送信は未送信コメントと FAB 下書きを時刻順に 1 つの queue_send で送る
+  // (チェックボックスで非表示の項目も含め、件数も全件数。同時刻ならコメントが先)。
   test("全部送信 sends everything stocked in the order written, whatever the boxes hide", async () => {
     const first = comment({ cid: "c0001", body: "一つ目", updated_at: "v1" });
     const second = comment({
@@ -1026,9 +1006,8 @@ describe("the 💬 filter", () => {
     ]);
   });
 
-  // 何を保証するか (kawaz 2026-12-02): 未送信のコメントの操作は「編集」1 つで、押すと
-  // 浮いたコメントのフォームがそのコメントの本文で開き、後でが選ばれている。後では同じ
-  // cid の記録を見ていた版で直して閉じ、何も送らない。
+  // 未送信コメントの操作は「編集」のみで、クリックすると対象本文と「後で」選択状態の
+  // フローティングフォームが開く。「後で」は同じ cid の記録を閲覧時のリビジョンで更新して閉じ、送信しない。
   test("an unsent comment's 編集 opens the form with its text, and 後で changes it at the version shown", async () => {
     const { root, sends, updates, adds } = await open(
       [...exchange(1)],
@@ -1055,8 +1034,7 @@ describe("the 💬 filter", () => {
     expect(document.activeElement).toBe(editButton(unsentBubble(root)));
   });
 
-  // 送るは新しいコメントのフォームの送ると同じ: 直して保存し、溜めたもの全部の後ろに
-  // そのコメントを置いて送る (kawaz 2026-12-02「フォームと同じで良い」)。
+  // 編集フォームの「送る」は新規フォームと同じ挙動: 更新保存し、既存キュー末尾に追加して送る。
   test("送る in 編集's form changes the comment, then sends it last after everything stocked", async () => {
     const { root, sends, updates } = await open(
       [...exchange(1)],
@@ -1110,8 +1088,8 @@ describe("the 💬 filter", () => {
     expect(sends).toEqual([[{ kind: "comment", cid: "c0001", seen_updated_at: "v1+1" }]]);
   });
 
-  // 削除は編集で開いた時だけ 3 分割のボタンのすぐ左に出る。Tab で止まらず、押してもフォーカス
-  // を取らない。confirm で OK の時だけ消す (kawaz 2026-12-02)。
+  // 削除ボタンは編集モード時のみ 3 分割ボタン左隣に表示し、Tab 停止せずフォーカスも奪わない。
+  // confirm が OK の場合のみ削除する。
   test("削除 stands left of the split button in 編集's form alone, takes no focus, and takes the comment back once confirmed", async () => {
     const { root, deletes } = await open(
       [...exchange(1)],
@@ -1171,8 +1149,8 @@ describe("the 💬 filter", () => {
     expect(root.querySelector(".tl-comment-float")).toBeNull();
   });
 
-  // 本文が空の時の ⌘Enter (kawaz 2026-12-02): 編集で開いたものは confirm で OK なら削除、
-  // 新規は確かめずに閉じる。空の時に区画を押しても今のまま何もしない。
+  // 本文が空の時の ⌘Enter: 編集モードなら confirm 後に削除、新規なら確認なしで閉じる
+  // (空の状態でボタンセグメントを押した場合は従来どおり何もしない)。
   test("⌘Enter with no text takes 編集's comment back once confirmed, and closes a new one's form unasked", async () => {
     const { root, deletes, updates, adds } = await open(
       [...exchange(1)],
@@ -1261,11 +1239,10 @@ describe("the 💬 filter", () => {
   });
 });
 
-// 何を保証するか (DR-0062 §13、kawaz 2026-11-24): 💬 のフィルタで解決が変わったスレッドの項目は
-// 縮んで消える・開く印 (data-thread-motion) を持ち、行の列は動きのある印 (data-comment-motion) を
-// 持つ。フィルタに入った時の最初の描画では、解決済みのスレッドがあっても印を持たない (動かさない)。
-// 別のデバイスからの解決の知らせ (comment_thread の push) でも同じ印が付き、resolved のチェックを
-// 切り替えると解決済みの項目が印を持つ。印の無いスレッドは動かない。
+// DR-0062 §13: 💬 フィルタ内で解決状態が変わったスレッド項目はアニメーション属性
+// (data-thread-motion) を持ち、列には data-comment-motion が付く。初期表示時は解決済みが
+// あってもアニメーションさせず、他デバイスからの comment_thread push や resolved トグル切替でも
+// 対象スレッドのみに属性が付く。
 describe("what folds away and back as a thread is resolved (DR-0062 §13)", () => {
   const prompt = commentsPromptText([
     { comment: "c0001", body: "一つ目" },
@@ -1335,10 +1312,8 @@ describe("what folds away and back as a thread is resolved (DR-0062 §13)", () =
   });
 });
 
-// 何を保証するか (DR-0062 §3、kawaz 2026-11-23): 本体に送ったコメント (入れた・届いた・
-// 届いたか分からない) の吹き出しは「返信」を持ち、送るとそのコメントの cid への
-// comment_add (冒頭の文字を持たない) になる。送信の順番待ち・btw のコメントと、
-// 未送信のコメントの吹き出しは「返信」を持たない。
+// DR-0062 §3: 本体へ送信済みのコメント (queued/delivered/unconfirmed) には「返信」ボタンがあり、
+// その cid 宛の comment_add (msg_start_with なし) を送る。送信待ち・btw・未送信コメントには出さない。
 describe("a reply to a comment sent (DR-0062 §3)", () => {
   test("a delivered comment's bubble carries 返信, and it adds a comment on that cid", async () => {
     const prompt = commentsPromptText([{ comment: "c0001", body: "一つ目" }]);
@@ -1585,10 +1560,9 @@ describe("what the form says when the comment is not sent (DR-0062 §11)", () =>
   });
 });
 
-// 何を保証するか (DR-0062 §3、kawaz 2026-11-24): フォームを閉じる口は右上の ✕ と Esc だけで、
-// 「やめる」のボタンは無い。閉じても書きかけ (本文と添付) は対象ごとにページの間だけ覚え、
-// 同じ対象のフォームを開き直すと続きから書ける。別の対象に替えて戻っても残る。空で閉じると
-// 何も残らず、保存できたら消え、保存に失敗したら残る。localStorage には書かない。
+// DR-0062 §3: フォームを閉じる手段は右上 ✕ と Esc のみ (「やめる」ボタンは置かない)。
+// 閉じても書きかけの本文・添付は対象ごとにページ内メモリで保持し、別対象を開いて戻っても復元する
+// (空閉じ・保存成功で消去、保存失敗時は保持、localStorage へは書かない)。
 describe("what the form held is kept for its target", () => {
   function inputOf(root: HTMLElement): HTMLTextAreaElement {
     return instanceOf(
@@ -1701,9 +1675,8 @@ describe("what the form held is kept for its target", () => {
   });
 });
 
-// 何を保証するか (DR-0062 §3、kawaz 2026-12-02): 書きかけを残して閉じたフォームを開く「返信」は、
-// 閉じた FAB の下書きと同じ合図 (tl-comment-reply-draft のクラスと FAB の title) を出す。開いている
-// 間・空にして閉じた後・保存できた後は出さず、書きかけの無い別の対象の「返信」にも出さない。
+// DR-0062 §3: 書きかけを残して閉じたフォームの「返信」ボタンには、閉じた FAB と同じ下書き表示
+// (tl-comment-reply-draft クラスと title) を付ける。展開中・空閉じ後・保存後や他対象には出さない。
 describe("返信 shows a form closed with something written in it", () => {
   function replyOf(root: HTMLElement, n: number): HTMLButtonElement {
     return instanceOf(
@@ -1781,11 +1754,9 @@ describe("返信 shows a form closed with something written in it", () => {
   });
 });
 
-// 何を保証するか (DR-0062 §3、§11、kawaz 2026-11-24): フォームの「送る」は、溜めた未送信の
-// コメントと FAB の下書き (btw のコメント・届いたか分からない下書きは除く) を書いた時刻の順に
-// 送り、いま書いたコメントを最後に置く (1 つの queue_send)。「後で」は保存だけで何も送らず、
-// btw はそのコメント 1 件だけを send_now で聞く。前のものが届けられなければ、いま書いた
-// コメントも送らずに未送信に戻り、フォームは理由を出して残る。
+// DR-0062 §3, §11: フォームの「送る」は未送信コメントと FAB 下書き (btw・unconfirmed 下書き除く)
+// を時刻順に並べ、新規コメントを末尾に添えて 1 つの queue_send で送る。「後で」は保存のみ、btw は
+// send_now で単独送信。先行項目が送れなければ新規コメントも未送信に戻し、理由を表示してフォームを残す。
 describe("the form's 送る takes along everything stocked", () => {
   const stockedComments = (): CommentRecord[] => [
     comment({ cid: "c0001", body: "溜めた", updated_at: "v1" }),
@@ -1937,9 +1908,8 @@ describe("the 💬 filter, outside the window and from an item's 💬 (DR-0062 �
     expect(root.querySelector(".tl-filter-empty")?.textContent).toBe("コメントはありません");
   });
 
-  // 何を保証するか (DR-0062 §6、kawaz 2026-11-24): 解決済みのスレッドに新しい記録 (人の返信、
-  // エージェントの返信、btw の答え) が付くと daemon が解決を外して配る。届いたらそのスレッドは
-  // 💬 のフィルタの既定の並びに戻る (付いた記録と一緒に)。
+  // DR-0062 §6: 解決済みスレッドに新しい記録 (ユーザ返信・エージェント返信・btw 応答) が
+  // 追加されると daemon が解決を自動解除して配信し、そのスレッドは 💬 フィルタの既定一覧に復帰する。
   test("a resolved thread the daemon opens again for a new record comes back to the filter", async () => {
     const delivered = comment({
       cid: "c0001",
@@ -2071,8 +2041,7 @@ describe("the agent's replies (comment_reply)", () => {
       .sort((a, b) => a.order - b.order)
       .map((item) => item.text);
 
-  // DR-0062 §12 (kawaz 2026-11-24): 返信で言い切った後の応答 (1 行で nothing_to_reply を
-  // 言うだけ) は、同じコメントへの 2 つ目の吹き出しにせず、畳みの中の項目にする。
+  // DR-0062 §12: 返信で言い切った後の 1 行 `nothing_to_reply` 応答はバブルにせず fold 内項目にする。
   test("a one-line nothing_to_reply after the reply folds as an item; a longer body stays a bubble", async () => {
     const prompt = commentsPromptText([
       { comment: "c0001", on: { kind: "msg_start_with", value: "answer 1" }, body: "ここは?" },
@@ -2129,8 +2098,7 @@ describe("the agent's replies (comment_reply)", () => {
     );
   });
 
-  // DR-0062 §13、P10、kawaz 2026-11-23: 💬 のフィルタはスレッドごとに並べ、スレッドの間に
-  // 線を引く。TL の普通の表示は transcript の順のまま (並びの位置を持たない)。
+  // DR-0062 §13, P10: 💬 フィルタではスレッド単位で並べて間に区切り線を引き、通常 TL は transcript 順のまま。
   test("under the 💬 filter, 3 comments sent together and their 3 replies stand by thread, lines between", async () => {
     const prompt = commentsPromptText(
       ["c0001", "c0002", "c0003"].map((cid) => ({
@@ -2164,9 +2132,8 @@ describe("the agent's replies (comment_reply)", () => {
     expect(plain.root.querySelector("[data-thread-order], [data-thread-sep]")).toBeNull();
   });
 
-  // DR-0062 §13 (kawaz 2026-11-24): 💬 のフィルタは人のコメントだけを並べ、エージェントの
-  // 返信は選んだスレッドでだけ出す。人のコメントを押す (キーボードでも) とそのスレッドを
-  // 選び、別のスレッドを選ぶと前のスレッドの返信は隠れる。スレッドの間に線がある。
+  // DR-0062 §13: 💬 フィルタではユーザコメントのみ並べ、エージェント返信は選択中スレッドでのみ展開する。
+  // クリックまたはキーボード操作でスレッドを選択でき、別スレッドを選ぶと前の返信は閉じる。
   test("only the person's comments by default; one pressed opens its thread, another closes it", async () => {
     const prompt = commentsPromptText(
       ["c0001", "c0002", "c0003"].map((cid) => ({
@@ -2247,8 +2214,7 @@ describe("the agent's replies (comment_reply)", () => {
     expect(open3()).toEqual(["返信 c0013"]);
   });
 
-  // DR-0062 §13 (kawaz 2026-11-24): 項目の 💬 から来た時は、その項目のコメントのスレッドが
-  // 開いた (返信が出た) 状態で、ほかの項目のコメントのスレッドは閉じている。
+  // DR-0062 §13: 項目の 💬 ボタンから遷移した時はその項目のコメントスレッドのみ展開し、他は閉じた状態にする。
   test("come by an item's 💬: the threads of its comments are open, another item's not", async () => {
     const prompt = commentsPromptText([
       { comment: "c0001", on: { kind: "msg_start_with", value: "answer 1" }, body: "答えに" },
@@ -2300,9 +2266,8 @@ describe("the agent's replies (comment_reply)", () => {
     ]);
   });
 
-  // 何を保証するか (DR-0062 §13、kawaz 2026-11-24): 返信の返信はスレッドの中に立ち、未送信の返信は
-  // スレッドから離れて一番下に、手前に線を引いて立つ。下にあっても頭の行で何への返信かと元の場所への
-  // ボタンが分かる。隠れたスレッドは線を残さない。
+  // DR-0062 §13: 返信への返信はスレッド内に並ぶが、未送信の返信はスレッドから分離して最下部に区切り線付きで
+  // 並べる (ヘッダから返信先と元位置リンクを確認できる)。非表示スレッドは区切り線を残さない。
   test("a reply to a reply stands in its thread, an unsent reply at the bottom; a hidden thread leaves no line", async () => {
     const prompt = commentsPromptText([
       { comment: "c0001", on: { kind: "msg_start_with", value: "answer 1" }, body: "一つ目" },
@@ -2391,12 +2356,10 @@ describe("the agent's replies (comment_reply)", () => {
     ]);
   });
 
-  // DR-0062 §12 (kawaz 2026-11-24): 返信の続き (それに返信した人のコメント) と返信の間に別の
-  // 項目が挟まっている時だけ、返信の吹き出しの下端の真ん中に「↓続きへ↓」を出し、押すと続きの
-  // 行へ移る。すぐ下に続きがある時・続きが無い時は出さない。続きが 2 つあれば古い方へ移る。
-  // DR-0062 §13 (kawaz 2026-11-24): スレッドの 2 つ目の人のコメント (返信への返信) を持つ
-  // 並び。先頭を押すと開き、もう一度押すと閉じる。2 つ目を押しても閉じない。開いたスレッドの
-  // 項目は高さを抑えず、閉じたスレッドの人のコメントは本文の字だけを抑える。番号「1 / 2」。
+  // DR-0062 §12: 返信とその続き (後続のユーザコメント) の間に別項目が挟まる場合のみ、返信バブル下端に
+  // 「↓続きへ↓」を表示してジャンプできる (隣接時・続きなし時は非表示、複数あれば最古へ移動)。
+  // DR-0062 §13: 2 件目以降のユーザコメントを含むスレッドでは、先頭クリックで開閉し 2 件目クリックでは閉じない。
+  // 展開中は高さ制限を解除し、閉じたスレッドでは本文テキストのみ高さ制限する (連番「1 / 2」)。
   describe("a thread of two of the person's comments", () => {
     const prompt = commentsPromptText([
       { comment: "c0001", on: { kind: "msg_start_with", value: "answer 1" }, body: "一つ目" },
@@ -2609,9 +2572,8 @@ describe("the agent's replies (comment_reply)", () => {
     });
   });
 
-  // DR-0062 §13 (kawaz 2026-11-24): 返信先の人のコメントが一覧に無いエージェントの返信は、
-  // 開く手段が無いので隠さずに自分の位置に出す。それしか無い時も「コメントはありません」に
-  // しない (判定は並びの見える決まりと同じ)。
+  // DR-0062 §13: 返信先のユーザコメントが一覧にないエージェント返信は開く手段がないため隠さずそのまま表示する
+  // (それのみ存在する時も「コメントはありません」扱いにしない)。
   test("an agent's reply whose person's comment is not listed stands shown, and the filter is not empty", async () => {
     const { root } = await open(
       [...exchange(1), ...replyRows(1, "c0099", "c0011", "**返信 c0011**")],
@@ -2810,10 +2772,8 @@ describe("the agent's replies (comment_reply)", () => {
     expect(bodies).toContain("外の返信の先頭");
   });
 
-  // 何を保証するか (DR-0062 §6、P14、kawaz 2026-11-24): スレッドの解決のボタンは吹き出しの
-  // 内側の下端の行の右端に立ち、「返信」を持つ吹き出し (送ったコメント、comment_reply の応答、
-  // 記録から描く窓の外の応答) では「返信」のすぐ左。未送信のコメントには出さない (解決するもの
-  // が無い)。吹き出しの外の足元には無い。
+  // DR-0062 §6, P14: スレッド解決ボタンはバブル内下端行の右端 (「返信」を持つ送信済みコメント・
+  // comment_reply・範囲外記録応答では「返信」のすぐ左) に配置する。未送信コメントやバブル外フッタには出さない。
   test("the thread's ✔️ stands just left of 返信 in the body's bottom row, and not on an unsent comment", async () => {
     const prompt = commentsPromptText([
       { comment: "c0001", on: { kind: "msg_start_with", value: "answer 1" }, body: "ここは?" },

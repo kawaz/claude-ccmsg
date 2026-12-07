@@ -1,17 +1,16 @@
 // 許可依頼の project_permissions (DR-0040 §12) の wire の契約。
 //
 // 何を保証するか (各 test の doc comment 参照):
-//   - 設定ファイルは依頼の permit の行の cwd の .claude/settings.local.json
-//   - permit_permission_apply は依頼の行にある変更だけを、そのファイルにだけ
-//     書く。行に無い rule / add と remove の取り違え / 依頼でない呼び出しは
-//     断り、何も書かない
-//   - project_permissions だけの依頼にも適用できる。* を含む rule もそのまま書く
-//   - 適用は ev:"permit_state" の applied に載って全タブに届く。適用だけでは
-//     依頼は既読にならない (操作の項目が全部済んだ時に外れる、DR-0040 §4)。
-//     適用はファイルに書いてから答える
-//   - permit_settings_read はそのファイルを今の中身で読む (無ければ missing)
-//   - 読めない設定は settings_unreadable で断り、書かない
-//   - role gate: apply と settings_read は user 限定
+//   - 設定ファイルは許可依頼の permit 行の cwd 配下 `.claude/settings.local.json`
+//   - permit_permission_apply は依頼行に含まれる変更のみをそのファイルへ書く。
+//     依頼に無いルール・add/remove の取り違え・依頼でない呼び出しは拒否し何も書かない
+//   - project_permissions のみの依頼にも適用でき、`*` を含むルールもそのまま書く
+//   - 適用結果は ev:"permit_state" の applied に載って全タブへ届く。適用だけでは
+//     依頼は既読にならない (操作項目がすべて済んだ時に外れる、DR-0040 §4)。
+//     適用はファイルへ書き込んでから応答する
+//   - permit_settings_read は現在の設定ファイル内容を返す (未作成なら missing)
+//   - 読めない設定は settings_unreadable で拒否し書き換えない
+//   - role gate: apply と settings_read は user role 限定
 //
 // 書き込みそのものの形 (ソート・インデント・他キー保持) は
 // project-permissions.test.ts。
@@ -190,11 +189,10 @@ describe("permit project_permissions over the wire", () => {
     }
   });
 
-  // 何を保証するか: エージェントが書いたファイルの rule は、daemon が当たる形に
-  // 直した組を書く (DR-0040 §12): Write は Edit に、/ 1 つは // に、symlink を
-  // 通る path には実体の綴りの // の rule を添えて、項目ごとに 1 回で書く。
-  // remove は書かれたまま (当たらない古い rule も消せる)。直した組は
-  // ev:"permit_state" の rules に載る。
+  // 何を保証するか: エージェントが書いたファイルルールは、daemon がマッチする形式に
+  // 正規化した組を書き込む (DR-0040 §12): Write は Edit に、`/` 1 つは `//` に、symlink を
+  // 通るパスには実体パスの `//` ルールも添えて項目ごとに 1 回で書く。remove は記述のまま
+  // (無効な古いルールも消せるように)。正規化した組は ev:"permit_state" の rules に載る。
   test("writes the rules fixed for each item: a form that matches, and the real path's beside", async () => {
     const ctx = await startInProcessDaemon();
     try {

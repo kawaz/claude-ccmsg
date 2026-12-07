@@ -314,7 +314,7 @@ describe("pruneOldSessionFiles", () => {
     expect(fs.existsSync(sessionFilePath(dir, "fresh"))).toBe(true);
   });
 
-  // daemon がセッションごとに残すイベントの見本 (DR-0070) も同じ時機に消える。
+  // daemon がセッションごとに残すイベントの見本 (DR-0070) も同じタイミングで消える。
   test("セッションのイベントの見本のファイルも 30 日超で削除し、30 日以内は残す", () => {
     const samples = (sid: string): string =>
       path.join(dir, "sessions", `${sid}.event-samples.json`);

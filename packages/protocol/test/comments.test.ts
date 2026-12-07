@@ -1,38 +1,37 @@
 // The text a comment reaches the agent as (DR-0062 §4), and the records the
 // daemon keeps of comments (§7).
 // 何を保証するか:
-//   - 1 つのコメントは JSON の 1 行で、キーは comment / on / btw_req / btw_res /
-//     before / select / after / body の順。無いキーは書かない
-//   - 指す先は on の 1 つで、値は種類の語と `:` とその後ろ (msg_start_with: /
-//     comment: / file: / btw:)。読む時は最初の `:` で分け、後ろはそのまま値になる
-//     (file の値の `:` も残る)
-//   - ブロックを読み戻すと元に戻る (parseCommentBlocks(commentBlockText(x)) = x)。
-//     本文や選んだ文字に改行・`"`・`\`・`</comment>`・JSON に見える文字列があっても
-//     戻り、1 つのブロックは改行を含まない (本文の中の文字が別の行に読まれない)
-//   - まとめて送る文はブロックの行を改行で並べたもの (JSONL) で、全部が読み戻せる。
-//     コメントのブロックだけでできた文だけが commentOnlyBlocks で読め、他の行が混ざる
-//     と読めない (TL のコメントの吹き出しと daemon の届いたの確定はこの 1 つの規則。
-//     parseCommentBlocks はどの文からもブロックの行を読む)
-//   - コメントでない JSON の行 (comment か body が無い、知らないキーがある、cid の形
-//     でない、on の種類が無い・知らない、before / select / after が揃っていない、
-//     btw: の on と btw_req / btw_res が揃っていない) と壊れた JSON の行はコメント
-//     でない (人が貼った JSON をコメントと読まない)
-//   - 送る時のブロックはアンカーの種類で決まる: タイミングは comment と body だけ、
-//     メッセージは on:"msg_start_with:…"、選択範囲はそれと before / select / after、
+//   - 1 つのコメントは JSON 1 行で、キーは comment / on / btw_req / btw_res /
+//     before / select / after / body の順。無いキーは出力しない
+//   - 対象は on で表し、値は種別語と `:` とその値 (msg_start_with: / comment: /
+//     file: / btw:)。パース時は最初の `:` で分割し、以降はそのまま値として扱う
+//     (file 値内の `:` も保持される)
+//   - ブロックをパースし直すと元に戻る (parseCommentBlocks(commentBlockText(x)) = x)。
+//     本文や選択テキストに改行・`"`・`\`・`</comment>`・JSON 風の文字列が含まれても
+//     復元でき、1 ブロックは改行を含まない (本文内の文字が別行として解釈されない)
+//   - まとめて送る文はブロック行を改行で並べた JSONL 形式で、全件復元できる。
+//     コメントブロックのみで構成された文だけが commentOnlyBlocks で認識され、他の行が
+//     混ざると対象外になる (TL のコメント吹き出しと daemon の到達確定はこの 1 規則を共有。
+//     parseCommentBlocks は任意の文からブロック行を抽出する)
+//   - コメント形式を満たさない JSON 行 (comment/body 欠落、未知キー、cid 形式違反、
+//     on の種別欠落・未知、before/select/after の不揃い、btw: の on と btw_req/btw_res の
+//     不揃い) や壊れた JSON 行はコメントとみなさない (人が貼った JSON を誤認しない)
+//   - 送信ブロックの構成はアンカー種別で決まる: タイミングは comment と body のみ、
+//     メッセージは on:"msg_start_with:…"、選択範囲はそれに加えて before / select / after、
 //     ファイルは on:"file:…" と before / select / after、返信は on:"comment:<cid>"
-//     だけ (返信先の冒頭は付けない)、btw の答えへの返信は on:"btw:<cid>" と btw の
-//     質問と答えの全文。範囲選択の無いコメントは before / select / after を持たない。
-//     uuid・時刻・描画の位置はどのブロックにも入らない
-//   - msg_start_with は空白を畳んだ先頭 30 文字で、切った時は「…」。before / after は
+//     のみ (返信先の冒頭は付けない)、btw の回答への返信は on:"btw:<cid>" と btw の
+//     質問・回答の全文。範囲選択の無いコメントは before / select / after を持たない。
+//     uuid・時刻・描画位置はどのブロックにも含めない
+//   - msg_start_with は空白を畳んだ先頭 30 文字で、切り詰め時は「…」。before / after は
 //     空白を畳んだ前後 30 文字で「…」を付けない
-//   - select は 2000 文字 (見た目の 1 文字で数える) までそのままで、超えたら先頭と
-//     末尾の 900 文字と、間に省いた数の印に縮める。記録の選んだ文字は縮めない
-//   - file: の値の末尾の行 (`:r1` / `:r1-r2`) は 1 から数え、r1 <= r2。末尾が行でない
-//     値はパスだけと読む。comment_add はファイルの箇所のアンカーを受け、行は 1 から
-//   - 記録の行は jsonl の 1 行として読め、cid の形の違うものは読めない。知らない欄を
-//     持つ行は捨てずに読み、その欄だけを落とす
-//   - 応答の既読の行 (DR-0068 §4) も同じファイルの 1 行として読め、uuid が UUID の形で
-//     ないものは読めない
+//   - select は 2000 文字 (書記素単位) までそのままで、超えたら先頭と末尾の 900 文字と
+//     間の省略文字数表示に縮める。記録側の選択テキストは縮めない
+//   - file: の値末尾の行指定 (`:r1` / `:r1-r2`) は 1 始まりで r1 <= r2。末尾が行指定で
+//     なければパスのみと解釈する。comment_add はファイル箇所のアンカーを受け、行は 1 始まり
+//   - 記録行は JSONL 1 行としてパースでき、cid 形式違反の行は拒否する。未知フィールドを
+//     持つ行は捨てずに読み込み、未知フィールドだけ落とす
+//   - 応答の既読行 (DR-0068 §4) も同じファイルの 1 行として読め、uuid が UUID 形式で
+//     ないものは拒否する
 import { describe, expect, test } from "bun:test";
 import * as v from "valibot";
 import {

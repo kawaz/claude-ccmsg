@@ -228,9 +228,8 @@ describe("the FAB's split button (btw, 後で, 送る)", () => {
     expect(chosen(root)).toBe("now");
   });
 
-  // 選ばれるのは 1 つだけ (kawaz 2026-11-24): 選ばれていない区画を押すと選択がそこへ移り、
-  // 何も実行しない。どの区画も押せる (本文があれば選ばれている区画も)。区画の字は変わらず、
-  // 名前は選ばれている時が実行すること、選ばれていない時が切り替えること。
+  // 3 分割ボタンで選択できるのは常に 1 つだけ: 非選択セグメント押下は選択移動のみで実行しない。
+  // ラベル文字は変えず、aria-label のみ選択中は実行内容・非選択時は切替内容を示す。
   test("a side not chosen takes the choice and runs nothing; the texts stay and the names say what a press does", async () => {
     const { root, calls } = await mountWith();
     await openBox(root);

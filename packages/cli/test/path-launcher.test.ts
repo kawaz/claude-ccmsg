@@ -210,8 +210,8 @@ describe("PATH launcher: 委譲先を決められない時", () => {
   }
 
   test("record が無い: CLAUDE_CONFIG_DIR を設定するよう言う", () => {
-    // kawaz の環境のように ~/.claude が config dir でない (CLAUDE_CONFIG_DIR を常に
-    // 指定する) 所で、環境変数を引き継がない launchd から呼ばれた時に踏む。
+    // ~/.claude が config dir でない環境 (CLAUDE_CONFIG_DIR を常に指定する運用) で、
+    // 環境変数を引き継がない launchd から呼ばれた時に踏む経路。
     const f = makeFixture();
     try {
       fs.writeFileSync(path.join(f.home, ".claude"), "");

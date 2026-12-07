@@ -2,11 +2,10 @@
 // DR-0040 §4).
 //
 // 何を保証するか (各 test の doc comment 参照):
-//   - say-read.json と permit-state.json の状態は、起動の時に走っていない
-//     (プロセスの一覧に居ない) セッションの分を落とす。一覧が 1 件も返さない・
-//     失敗した時は何も落とさない
-//   - 旧来の permit-requests.json は起動時に消し、log に 1 行書く。無ければ何も
-//     しない
+//   - say-read.json と permit-state.json の状態は、起動時に稼働していない
+//     (プロセス一覧に無い) セッションの分を削除する。一覧が 1 件も返らない場合や
+//     取得失敗時は何も削除しない
+//   - 旧来の permit-requests.json は起動時に削除し、log に 1 行書く。無ければ何もしない
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -18,10 +17,9 @@ const KEPT = "3e700000-0000-4000-8000-0000000000a1";
 const GONE = "3e700000-0000-4000-8000-0000000000a2";
 
 describe("the person's state of sessions not running", () => {
-  // 何を保証するか: 起動の時に走っていない (プロセスの一覧に居ない) セッションの
-  // 既読の say・許可依頼の既読 / 許可済み / 適用はファイルから落ち、走っている
-  // セッションの分は残る。一覧が 1 件も返さない (null) 時と一覧が失敗した時は
-  // 何も落とさない。
+  // 何を保証するか: 起動時に稼働していない (プロセス一覧に無い) セッションの
+  // say 既読・許可依頼の既読/許可済み/適用はファイルから削除し、稼働中セッション分は
+  // 残す。一覧取得が null や失敗に終わった時は何も削除しない。
   test("is dropped from both files, a running session's kept", async () => {
     const ctx = await startInProcessDaemon();
     try {

@@ -2,17 +2,14 @@
 // The FAB's box and the comment form share the attaching parts (the upload,
 // the chips, the `[FILE<N>]` put at the caret): what the FAB's box does with
 // them is session-input-composer.dom.test.ts's.
-// 何を保証するか:
-//   - コメントのフォームに貼り付けた・📎 で選んだファイルは upload され、チップ
-//     (FILE<N>: 名前) が出て、本文の caret の位置に [FILE<N>] が入る
-//   - 保存の comment_add に、upload の済んだ添付 (番号・名前・パス) が載る。upload の
-//     途中は保存できない
-//   - 未送信のコメントの吹き出しは、送ったものと同じく添付を置き換えた届く形の本文を出し
-//     (チップは出さない)、「直す」でチップの × と 📎 を持つ。× は本文の [FILE<N>] ごと
-//     外し、保存の comment_update に残った添付が載る
-//   - 送ったコメントの吹き出しは、添付を置き換えた本文 ([FILE<N>:<名前>](<パス>)) を
-//     ユーザの発言と同じ描き方で出し、state dir の下の添付は画像 (他はリンク) で出る。
-//     記録から描く時 (transcript にまだ出ていない) も同じ。届いた FAB の下書きの人の行も同じ
+// 保証内容:
+//   - コメントフォームへの貼り付け・📎 選択でファイルをアップロードし、チップ (`FILE<N>: 名前`) を
+//     表示して本文のキャレット位置へ `[FILE<N>]` を挿入する
+//   - 保存時の comment_add にはアップロード完了済み添付 (番号・名前・パス) を含める (アップロード中は保存不可)
+//   - 未送信コメントバブルは送信済みと同じく添付展開後の本文を表示し (チップ非表示)、編集時にチップの
+//     × と 📎 を持つ (× で本文中の `[FILE<N>]` ごと削除し、comment_update に残存添付を送る)
+//   - 送信済みコメントバブルは添付展開後の本文 (`[FILE<N>:<名前>](<パス>)`) をユーザ発話と同じ形式で
+//     描画し、state dir 配下の画像はインライン表示する (transcript 未反映記録・FAB 下書き送信行も同様)
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { resetCommentFormDrafts } from "../src/client/components/timeline/comment-form-drafts.ts";
 import { h } from "preact";

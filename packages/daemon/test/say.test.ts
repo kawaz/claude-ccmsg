@@ -3,29 +3,25 @@
 // holds which of the main thread's says the person has not read.
 //
 // 何を保証するか (各 test の doc comment 参照):
-//   - push で受けた say の tool_use を、tool_use の id ごとに 1 度だけ発声する。
-//     発声は config の say_command に JSON (kind / session_id / 元の文 text /
-//     読み上げ辞書を当てた spoken) を stdin で渡す。発声は直列
-//   - 追いつきでファイルから読んだ行と、読み済みの行の push (compaction の
-//     再 push) では発声しない
-//   - 追いつきの最中の push は、追いつきが読み終わってから分け、読んでいない
-//     行だけを push の順に発声する。追いつきが読めずに終わった・セッションが
-//     去った時は、その最中の push では発声しない (後からも鳴らない)
-//   - subagent の say も発声する。入力が tool の形に合わない呼び出しは発声しない
-//   - daemon に webui の URL があれば、発声コマンドにその say のバブルを開く
-//     URL を渡す (main の say はその行の位置、subagent / teammate の say は 🔔 の
-//     フィルタ)
-//   - 未読は live のセッションの main thread の say。ev:"say_unread" で user role
-//     に全件届き、say_read で既読になって全タブに更新が届く。二度押しは無変化、
-//     知らない id は全部断る。既読はファイルに書いてから答える
-//   - session が live でなくなると、その say は未読から消える
-//   - live でないセッションの say は、そのセッションの status の一回読み (TL を
-//     開いた時) で数え、未読に入り、say_read で既読にできる。live に
-//     なったら fold に引き継ぎ、二重に数えない
-//   - notification_list はそのセッションの全 say (main と agent の transcript の、既読も
-//     含む) を時刻順に返す。初回だけ全部読み、以後は fold の行と push の差分で
-//     増える (読み直さない)。見つけた say は未読と agent_says に合流し、同じ id
-//     を二重に数えない
+//   - push で受けた say tool_use を、tool_use id ごとに 1 度だけ発声する。
+//     発声時は config の say_command に JSON (kind / session_id / 原文 text /
+//     読み上げ辞書適用後の spoken) を stdin で渡す。発声は直列
+//   - キャッチアップでファイルから読んだ行や、既読行の再 push (compaction による再送)
+//     では発声しない
+//   - キャッチアップ中の push は完了後に振り分け、未読行だけを push 順に発声する。
+//     キャッチアップ失敗時やセッション離脱時は、その間の push を発声しない (後から鳴らない)
+//   - subagent の say も発声する。入力形式が不正な呼び出しは発声しない
+//   - daemon に webui URL があれば、発声コマンドにその say バブルを開く URL を渡す
+//     (main の say は該当行の位置、subagent / teammate の say は 🔔 フィルタ)
+//   - 未読は live セッションの main thread の say。ev:"say_unread" で user role に
+//     全件配信し、say_read で既読化して全タブへ更新を送る。再既読は無変化、未知 id が
+//     含まれれば全体拒否。既読はファイルへ書き込んでから応答する
+//   - セッションが live でなくなると、その say は未読から消える
+//   - 非 live セッションの say は、TL を開いた時の status 1 回読みで集計して未読に入れ、
+//     say_read で既読化できる。live になったら fold へ引き継ぎ二重計上しない
+//   - notification_list は対象セッションの全 say (main と agent transcript、既読含む) を
+//     時刻順に返す。初回のみ全読込し、以降は fold 行と push の差分で増やす (再読込しない)。
+//     検出した say は未読と agent_says に合流し、同一 id を二重計上しない
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";

@@ -1,5 +1,5 @@
 // 回帰テスト: daemon は spawn 元セッションの process group から独立する
-// (kawaz 実測 2026-08-19/20: PC 再起動後、webui の初回リスナーだった hyoui
+// (2026-08-19/20 実測: PC 再起動後、webui の初回リスナーだった hyoui
 // セッションが落ちたら daemon ごと死んだ)。
 //
 // 原因: `spawnDaemon` (client.ts) の Bun.spawn が `detached` を指定していなかった

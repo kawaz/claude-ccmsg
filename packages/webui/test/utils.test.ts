@@ -315,7 +315,7 @@ describe("splitRoomsByArchived", () => {
   });
 });
 
-// mid=61: 1on1 rooms fold into a collapsed "1on1 (N)" group, same pattern as
+// 1on1 rooms fold into a collapsed "1on1 (N)" group, same pattern as
 // splitRoomsByArchived's アーカイブ group — this split runs on whatever
 // splitRoomsByArchived left in `active`.
 describe("splitRoomsByKind", () => {
@@ -748,8 +748,7 @@ describe("clampPaneRatio", () => {
     expect(clampPaneRatio(0.5)).toBe(0.5);
   });
 
-  // コンテナ幅を渡さない復元経路は [0, 1] だけ。ユーザが潰した幅を、幅を
-  // 知らないまま押し戻さない。
+  // コンテナ幅が不明な復元経路では [0, 1] のみクランプし、ユーザが狭めた比率を勝手に押し戻さない。
   test("コンテナ幅なしでは 0..1 のみを守る", () => {
     expect(clampPaneRatio(0.01)).toBe(0.01);
     expect(clampPaneRatio(0.99)).toBe(0.99);
@@ -2002,8 +2001,7 @@ describe("summarizeUserAgent", () => {
     ).toBe("Linux/Firefox");
   });
 
-  // iPadOS Safari は既定で Mac の UA を名乗る (実機 2026-09-06: kawaz の iPad が
-  // `Macintosh/Safari` と出た)。触れる画面を持つ Macintosh は iPad と読む。
+  // iPadOS Safari は既定で Mac の UA を名乗るため、タッチ対応の Macintosh は iPad とみなす。
   test("names an iPad that presents itself as a Mac by its touch screen", () => {
     const desktopSafari =
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
@@ -2024,8 +2022,7 @@ describe("clientBuildLabel / staleClientWarning / protocolSkewWarning", () => {
     );
   });
 
-  // agents の poll だけで知っているセッション (ccmsg の client が hello して
-  // いない) は、どちらの欄も無い。
+  // agents の poll のみで把握しているセッション (client が未 hello) はどちらの欄も持たない。
   test("clientBuildLabel reads a session no client has hello'd for as an unknown build", () => {
     expect(clientBuildLabel({})).toBe("版数不明");
     expect(staleClientWarning(peer({}))).toBeNull();
@@ -2067,8 +2064,7 @@ describe("clientBuildLabel / staleClientWarning / protocolSkewWarning", () => {
     expect(warning?.text).toContain("版数不明");
   });
 
-  // minor 違いは拒否されず繋がっている。黄色の印で、直し方 (セッションの
-  // 起動し直し) とリロードでは直らないことを言う。
+  // minor 不一致は接続を維持したまま黄色警告で通知し、リロードではなくセッション再起動が必要と示す。
   test("protocolSkewWarning marks a client of the daemon's major with another minor", () => {
     const warning = protocolSkewWarning({ major: 2, minor: 0 }, { major: 2, minor: 1 });
     expect(warning?.marker).toBe("△");

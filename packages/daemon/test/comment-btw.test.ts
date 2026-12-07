@@ -456,8 +456,8 @@ describe("threads and replies", () => {
     expect(thread?.resolved_at).toBeUndefined();
   });
 
-  // 何を保証するか (DR-0062 §6、kawaz 2026-11-24): 解決済みのスレッドに新しい btw の答えが
-  // 付く (失敗した答えをもう一度聞く) と、答えが始まった時点で解決を外す。
+  // 何を保証するか (DR-0062 §6、2026-11-24): 解決済みスレッドに新しい btw の回答が
+  // 付く (失敗した回答を再試行する) と、回答開始時点で解決状態を解除する。
   test("a resolved thread asked again is opened again as the new answer starts", async () => {
     const f = fixture(tmp());
     const { comment } = await addBtw(f.store, "q");
@@ -475,7 +475,7 @@ describe("threads and replies", () => {
     expect(thread?.resolved_at).toBeUndefined();
   });
 
-  // btw の質問は本体に届くものではないので、届いたの照合も turn の終わりの未確認もしない。
+  // btw の質問は本体に届くものではないため、到達照合もターン終了時の未確認化も行わない。
   test("a btw sent is never made unconfirmed at a turn's end", async () => {
     const f = fixture(tmp());
     const { comment } = await addBtw(f.store, "q");
