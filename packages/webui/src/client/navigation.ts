@@ -13,6 +13,7 @@ import {
 import { readStorage, sweepStaleBySid, writeStorage } from "./storage.ts";
 import { sessionBookmarkForSid } from "./session-bookmarks.ts";
 import { isHomePath } from "./filepath-ref.ts";
+import { lookUpSession } from "./session-lookup.ts";
 
 const RECENT_PREFIX = "ccmsg.recent.";
 const timelinePositions = new Map<string, string>();
@@ -29,8 +30,13 @@ export type RecentRecord = Output<typeof RecentRecordSchema>;
 const RecentRecordTextSchema = jsonText(RecentRecordSchema);
 
 /** The `info` a navigation this module re-issued carries: `sidebar:
- * "composed"` once the open panel has been carried over. */
-const NavigationInfoSchema = v.looseObject({ sidebar: v.optional(v.string()) });
+ * "composed"` once the open panel has been carried over, `session:
+ * "looked-up"` once the daemon was asked whether the session it names exists
+ * (`unlocatedSession`). */
+const NavigationInfoSchema = v.looseObject({
+  sidebar: v.optional(v.string()),
+  session: v.optional(v.string()),
+});
 
 export type WsClient = ReturnType<typeof createWsClient>;
 
@@ -135,7 +141,7 @@ export async function recentIsValid(
   ws: RecentProbe,
   origin: string = location.origin,
 ): Promise<boolean> {
-  if (!sessionExists(state, sid)) return false;
+  if (!sessionLocated(state, sid)) return false;
   const url = new URL(record.url, origin);
   const locator = parseUrl(url.pathname, url.search);
   if (isAgentTimelineUrl(record.url, origin)) return false;
@@ -184,27 +190,40 @@ function locatorTab(locator: Locator): string | null {
   return null;
 }
 
-function sessionExists(state: AppState, sid: string): boolean {
+/** Whether something loaded here locates `sid`'s session: a peer, an agents
+ * row, a bookmark, or the search hit it was opened from. A session tree alone
+ * does not: opening a session's URL makes one, whatever the sid. */
+function sessionLocated(state: AppState, sid: string): boolean {
   return (
     state.peers.some((peer) => peer.sid === sid) ||
     state.agents.some((agent) => agent.sessionId === sid) ||
     sessionBookmarkForSid(state.sessionBookmarks, sid) !== undefined ||
-    state.sessionTrees.has(sid)
+    state.sessionTrees.get(sid)?.searchHit !== undefined
   );
 }
 
+/** The target `locator` names that is already known not to exist. Only a
+ * room can be: its log's fetch said so. Whether a session exists is the
+ * daemon's to say (`unlocatedSession`, lookUpSession), never inferred from
+ * what is live here — a session that ended is a past one to open. */
 export function missingTarget(state: AppState, locator: Locator): MissingTarget | null {
   if (locator.view === "room" && locator.room) {
     if (state.rooms.get(locator.room)?.history === "missing") {
       return { kind: "room", id: locator.room };
     }
   }
-  const sid = locatorSid(locator);
-  if (sid) {
-    if (!state.peersLoaded || !state.agentsLoaded) return null;
-    if (!sessionExists(state, sid)) return { kind: "session", id: sid };
-  }
   return null;
+}
+
+/** The session `locator` names when nothing loaded here locates it — no peer,
+ * no agents row, no bookmark, no opened search hit — so only the daemon can
+ * say whether it exists (lookUpSession). Null when it names no session, names
+ * a located one, or the peers and agents rows have not arrived yet (a session
+ * that is live but has no transcript yet would read as missing). */
+export function unlocatedSession(state: AppState, locator: Locator): string | null {
+  const sid = locatorSid(locator);
+  if (sid === null || !state.peersLoaded || !state.agentsLoaded) return null;
+  return sessionLocated(state, sid) ? null : sid;
 }
 
 function currentUrl(): string {
@@ -295,6 +314,11 @@ export function navigationTarget(
  * so the intercept keeps the one that is open (kawaz r259m65). */
 const SIDEBAR_COMPOSED = { sidebar: "composed" } as const;
 
+/** `navigate()` info re-issuing a navigation the daemon was asked about (the
+ * session it names was found, or no answer came): let in without asking
+ * again. */
+const SESSION_LOOKED_UP = { ...SIDEBAR_COMPOSED, session: "looked-up" } as const;
+
 export function pushNavigation(url: string, sidebar?: SidebarUrlState): void {
   window.navigation.navigate(navigationTarget(url, location.search, sidebar), {
     history: "push",
@@ -335,6 +359,21 @@ export function setupNavigation(store: Store, ws: WsClient): void {
     else replaceNavigation(target);
   };
 
+  // Counts the navigations the handler below took on (and the initial load as
+  // the 0th), so an answer from the daemon arriving after the user went on is
+  // dropped rather than acted on.
+  let navigations = 0;
+
+  // A URL already in (the initial load, a back/forward) naming a session the
+  // daemon then says has no transcript: the 404 over it, unless the user went
+  // on meanwhile.
+  const reportIfMissing = (sid: string, seq: number): void => {
+    void lookUpSession(ws, store, sid).then((lookup) => {
+      if (lookup !== "missing" || seq !== navigations) return;
+      store.dispatch({ type: "navigation/missing", target: { kind: "session", id: sid } });
+    });
+  };
+
   window.navigation.addEventListener("navigate", (event) => {
     if (!event.canIntercept || event.downloadRequest !== null || event.hashChange) return;
     // A reload (location.reload(), the header reload button, Cmd+R) also fires
@@ -369,11 +408,44 @@ export function setupNavigation(store: Store, ws: WsClient): void {
     const target = parseUrl(targetUrl.pathname, targetUrl.search);
     const current = parseUrl(location.pathname, location.search);
 
+    const seq = ++navigations;
+
     const missing = missingTarget(store.getState(), target);
     if (missing) {
       event.preventDefault();
       store.dispatch({ type: "navigation/missing", target: missing });
       return;
+    }
+
+    // A session nothing here locates (one that ended) is asked of the daemon
+    // before the URL is let in, so one that names nothing gets the 404 with
+    // the screen it was left from still there to return to, as a missing room
+    // does. One found is let in as the past session it is (lookUpSession put
+    // its transcript in the store). No answer lets it in as well: the session
+    // view asks again once connected. A back/forward can't be re-issued as it
+    // came, so it goes in at once and the 404 follows if the daemon says so.
+    const unlocated = unlocatedSession(store.getState(), target);
+    if (unlocated !== null && !(info.ok && info.value.session === "looked-up")) {
+      if (event.cancelable && event.navigationType !== "traverse") {
+        event.preventDefault();
+        const history = event.navigationType === "replace" ? "replace" : "push";
+        void lookUpSession(ws, store, unlocated).then((lookup) => {
+          if (seq !== navigations) return;
+          if (lookup === "missing") {
+            store.dispatch({
+              type: "navigation/missing",
+              target: { kind: "session", id: unlocated },
+            });
+            return;
+          }
+          window.navigation.navigate(`${targetUrl.pathname}${targetUrl.search}${targetUrl.hash}`, {
+            history,
+            info: SESSION_LOOKED_UP,
+          });
+        });
+        return;
+      }
+      reportIfMissing(unlocated, seq);
     }
 
     if (target.view === "session-root") {
@@ -419,9 +491,21 @@ export function setupNavigation(store: Store, ws: WsClient): void {
       const state = store.getState();
       if (!initialLocatorReady(state, initial)) return;
       unsubscribe();
-      const missing = missingTarget(state, initial);
-      if (missing) store.dispatch({ type: "navigation/missing", target: missing });
-      else void redirectSessionRoot(initial.sid, "replace");
+      const unlocated = unlocatedSession(state, initial);
+      if (unlocated === null) {
+        void redirectSessionRoot(initial.sid, "replace");
+        return;
+      }
+      const seq = navigations;
+      void lookUpSession(ws, store, unlocated).then((lookup) => {
+        if (seq !== navigations) return;
+        if (lookup === "missing") {
+          store.dispatch({
+            type: "navigation/missing",
+            target: { kind: "session", id: unlocated },
+          });
+        } else void redirectSessionRoot(initial.sid, "replace");
+      });
     });
   } else {
     apply(new URL(location.href));
@@ -430,7 +514,12 @@ export function setupNavigation(store: Store, ws: WsClient): void {
       if (!initialLocatorReady(state, initial)) return;
       unsubscribe();
       const missing = missingTarget(state, initial);
-      if (missing) store.dispatch({ type: "navigation/missing", target: missing });
+      if (missing) {
+        store.dispatch({ type: "navigation/missing", target: missing });
+        return;
+      }
+      const unlocated = unlocatedSession(state, initial);
+      if (unlocated !== null) reportIfMissing(unlocated, navigations);
     });
   }
 }

@@ -14,6 +14,7 @@ import {
   resolveSessionRootTarget,
   sessionRootHistory,
   transcriptContainsUuid,
+  unlocatedSession,
   urlWithRememberedTimelinePosition,
   withoutTimelineFilter,
   type RecentRecord,
@@ -131,10 +132,42 @@ describe("Navigation API routing decisions", () => {
     expect(missingTarget(loading, { view: "room", room: "missing", mid: null })).toBeNull();
 
     const ready = hydratedState();
-    // The kind travels with the id: the view needs it to say *what* is missing,
-    // which a pre-rendered sentence could not be taken apart to recover.
-    expect(missingTarget(ready, files("missing"))).toEqual({ kind: "session", id: "missing" });
+    // A session nothing live names is not missing by that: it may have ended
+    // and be opened as a past one. Only the daemon's lookup says a sid names
+    // nothing (unlocatedSession, lookUpSession).
+    expect(missingTarget(ready, files("missing"))).toBeNull();
     expect(missingTarget(stateWithSession(), files("s1"))).toBeNull();
+  });
+
+  test("a session is asked of the daemon only once the live lists are in and none of them locates it", () => {
+    // Before the peers and agents rows arrive, a live session without a
+    // transcript yet would read as missing: nothing is asked.
+    expect(unlocatedSession(initialState(), timeline("ended"))).toBeNull();
+    expect(unlocatedSession(hydratedState(), timeline("ended"))).toBe("ended");
+    expect(unlocatedSession(hydratedState(), files("ended"))).toBe("ended");
+    expect(unlocatedSession(hydratedState(), { view: "session-root", sid: "ended" })).toBe("ended");
+    // Live, or already opened from a search hit: nothing to ask.
+    expect(unlocatedSession(stateWithSession(), timeline("s1"))).toBeNull();
+    const opened = reducer(hydratedState(), {
+      type: "session-search/opened",
+      hit: {
+        sid: "ended",
+        config_dir: "/home/u/.claude",
+        file: "/home/u/.claude/projects/-repo/ended.jsonl",
+        cwd: "/repo",
+        repo: null,
+        ws: null,
+        latest_match_at: "2030-01-01T00:00:00.000Z",
+        updated_at: "2030-01-01T00:10:00.000Z",
+        size: 1,
+        matches: [],
+        title: "repo",
+      },
+      search: { queryText: "", caseSensitive: false, regex: false },
+    });
+    expect(unlocatedSession(opened, timeline("ended"))).toBeNull();
+    // A room names no session.
+    expect(unlocatedSession(hydratedState(), { view: "room", room: "r1", mid: null })).toBeNull();
   });
 
   // A room is known to be missing only once the daemon answered its log's

@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "preact/hooks";
 import type { AgentInfo, PeerInfo, PromptDraftRecord } from "@ccmsg/protocol";
 import { DEFAULT_TIMELINE_SEARCH, type AppState, type SessionTreeState } from "../store.ts";
+import { lookUpSession } from "../session-lookup.ts";
 import {
   fileHref,
   filesHref,
@@ -55,17 +56,6 @@ import { SessionPaneToggle } from "./PaneTreeToggle.tsx";
  * catalog's disabled-tab specimen shows the same words the app does. */
 export const NO_TRANSCRIPT_MESSAGE =
   "transcript が見つかりません (ccmsg 未接続 + 実行中セッション一覧にも無し)。Session Search から開き直してください";
-
-/** How far back the lookup of an unlocated session's transcript reaches
- * (SessionView): all of it. A sid names one transcript, so there is no window
- * to narrow a search to.
- *
- * Design rationale: `session_search` has no "no limit" value for
- * `mtime_within` (`<number>[mhd]`, default 5d), and a session ended long ago
- * is opened the same as one ended now; a hundred years stands for no limit.
- * The sid narrows the files before any is read (listCandidateFiles), so the
- * window costs nothing. */
-export const SESSION_LOOKUP_WITHIN = "36500d";
 
 /** Terminal appears only for sessions that have one — an always-present but
  * dead Terminal tab would invite clicks that do nothing. Timeline instead
@@ -292,37 +282,20 @@ export function SessionView({
   );
   // A session nothing here says the transcript of — no peer, no agents row, no
   // bookmark nor search hit (one that ended: its peer and agents row go with
-  // it) — is looked up as Session Search would find it, by its sid, once each
-  // time it comes to that (opened so, or ending while open). What is found is
-  // the hit the session would have been opened from (`searchHit`), so its
-  // Status and Timeline read and fold the transcript, and its cwd is the one
-  // the Status tab's launch and fork use. Nothing found leaves it as it is.
+  // it) — is looked up with the daemon (lookUpSession), once each time it comes
+  // to that (opened so, or ending while open). What is found is the hit the
+  // session would have been opened from (`searchHit`), so its Status and
+  // Timeline read and fold the transcript, and its cwd is the one the Status
+  // tab's launch and fork use. Nothing found leaves it as it is here: the 404
+  // for a sid naming nothing is the navigation's to show (navigation.ts), which
+  // asks the same lookup before it lets a URL in.
   const unlocated = !peer && !agentForSid && storedHit === undefined;
   useEffect(() => {
     if (!active || !sid || !unlocated) return;
     if (slice.connStatus !== "connected") return;
-    let cancelled = false;
-    void ws
-      .sessionSearch({ sid, mtime_within: SESSION_LOOKUP_WITHIN })
-      .then((res) => {
-        if (cancelled || !res.ok) return;
-        const hit = res.hits.find((candidate) => candidate.sid === sid);
-        if (hit === undefined) return;
-        // The hit as Session Search opens it, the Timeline's search kept.
-        const search = store.getState().sessionTrees.get(sid)?.timelineSearch;
-        store.dispatch({
-          type: "session-search/opened",
-          hit,
-          search: search ?? { ...DEFAULT_TIMELINE_SEARCH },
-        });
-      })
-      .catch(() => {
-        // send() rejects while the socket isn't open (ws.ts): the next
-        // connStatus flip to "connected" runs this again.
-      });
-    return () => {
-      cancelled = true;
-    };
+    // An "unknown" answer (the socket closed meanwhile) is asked again on the
+    // next connStatus flip to "connected".
+    void lookUpSession(ws, store, sid);
   }, [active, sid, unlocated, slice.connStatus, store, ws]);
 
   useEffect(() => {

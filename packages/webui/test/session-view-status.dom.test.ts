@@ -17,11 +17,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { h } from "preact";
 import type { AgentInfo, PeerInfo, ReplyOf, SessionSearchHit } from "@ccmsg/protocol";
 import { act } from "preact/test-utils";
-import {
-  NO_TRANSCRIPT_MESSAGE,
-  SESSION_LOOKUP_WITHIN,
-  SessionView,
-} from "../src/client/components/SessionView.tsx";
+import { NO_TRANSCRIPT_MESSAGE, SessionView } from "../src/client/components/SessionView.tsx";
+import { SESSION_LOOKUP_WITHIN } from "../src/client/session-lookup.ts";
 import { DEFAULT_TIMELINE_SEARCH, initialState } from "../src/client/store.ts";
 import { createStore, type Store } from "../src/client/useStore.ts";
 import { createWsClient, type WsHandle } from "../src/client/ws.ts";
