@@ -3207,6 +3207,13 @@ async function nameModuleRun(
   );
   send(conn, { ok: true });
   refreshReadiness(daemon);
+  // Asked on the pipe's name as on the sidecar's (DR-0071 Q5): the module
+  // answers on its pipe, so what the sidecar's name asked before the pipe was
+  // named (a daemon started again, which both name anew) gets no answer.
+  // The request still goes to the run's sidecar, whose name asks it too
+  // while the pipe's may come first (until stage 4).
+  void askSessionFacts(daemon, run);
+  void resendSessionOverride(daemon, run);
 }
 
 async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void> {

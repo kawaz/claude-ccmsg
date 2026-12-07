@@ -21,6 +21,7 @@ import {
 } from "@ccmsg/protocol";
 import { listenOpHttp } from "../src/op-http.ts";
 import { parentOfStat, parentPid } from "../src/parent-pid.ts";
+import { fakeSidecar, requestIn } from "./fake-sidecar.ts";
 import {
   connect,
   type InProcessDaemon,
@@ -354,6 +355,30 @@ describe("requests on a pipe", () => {
       expect((await pipe.ask({ op: "sidecar_reply", reply: next })).ok).toBe(true);
       expect(await ctx.daemon.sidecarReplies.wait("q3", 1_000)).toEqual(next);
     } finally {
+      await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // DR-0071 Q5: the module answers on its pipe, so a name of the sidecar
+  // that comes before the pipe's (a daemon started again) has its facts
+  // asked again once the pipe is named.
+  test("the pipe's name asks the run for its facts, as the sidecar's does", async () => {
+    const { ctx, configDir } = await started();
+    const sidecar = await fakeSidecar(
+      { sock: ctx.sock, stateDir: ctx.daemon.paths.stateDir },
+      SID,
+      RUN,
+    );
+    const pipe = openPipe(ctx);
+    try {
+      const first = await sidecar.lines.next();
+      expect(first.done !== true && requestIn(first.value).op).toBe("session.facts");
+      expect((await pipe.ask(nameOf(SID, configDir))).ok).toBe(true);
+      const second = await sidecar.lines.next();
+      expect(second.done !== true && requestIn(second.value).op).toBe("session.facts");
+    } finally {
+      sidecar.close();
       await pipe.close();
       await stopInProcessDaemon(ctx);
     }
