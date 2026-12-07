@@ -1,103 +1,116 @@
-# DR-0044: webui から走行中のセッションの main loop の turn を中断する (`turn_abort`)
+# DR-0044: webui から走行中セッションの main loop の turn を中断する (`turn_abort`)
 
 - Status: Accepted (2026-10-28、kawaz 裁定) — ✅ 実装済み (protocol の op `turn_abort` と ErrorCode `no_module` / `no_turn` / `abort_failed`、サイドカーの依頼 `turn.abort`、daemon の `abortTurn`、module の関心 `turn-abort`、webui の `TurnResponding` の `中断` ボタン)。実機の確認は [findings 2026-10-28-turn-abort-verify](../findings/2026-10-28-turn-abort-verify.md)
 - Date: 2026-10-28
 
 ## Context
 
-端末 (TUI) では Esc で走っている turn を止められる。webui から見ている時 (スマホ等で端末に行けない時) には、長い応答や tool の連鎖を止める手段が無い。あるのは Status タブの終了・再起動 ([DR-0028](./DR-0028-session-kill.md)) だけで、これはプロセスごと止める。turn を止めたいだけの時には過大で、background のプロセスとチームメートも一緒に止まる。
+端末 (TUI) では Esc で実行中の turn を止められるが、webui 閲覧中 (スマホ等から端末を触れない状況) には長い応答や tool 連鎖を止める手段が無い。既存の手段は Status タブの終了・再起動 ([DR-0028](./DR-0028-session-kill.md)) のみだが、プロセスごと終了するため turn 中断だけには過大であり、background プロセスや teammate まで止まってしまう。
 
-kawaz 提案 (2026-10-28): TL の「応答中…12s」の横にボタンを置き、押すとそのセッションの走行中の turn を中断する (TUI の Esc 相当)。ボタンはアイコン (×) でなく、文字ラベル `中断` のボタンにする (kawaz 2026-10-28 追加)。
+kawaz 提案 (2026-10-28): TL の「応答中…12s」の横にボタンを置き、押すと走行中の turn を中断する (TUI の Esc 相当)。ボタンはアイコン (×) ではなく文字ラベル `中断` とする (kawaz 2026-10-28 追加)。
 
-### 読んで分かった前提
+### 既存仕様・実測の前提
 
-- mods の `$.turn.abort({ turnId })` は、main loop の実行中の turn を中断マーカー無しで止める。型定義は「its running tools stopped」と書くが、実機 (2.1.312) では走っていた Bash は止まらずに background の shell に移った (下の §3)。`turnId` は main loop の `turn.start` がその plugin に渡した id で、実行中の turn の id でなければ両方の id を名指して reject する (型定義 `.claude-plugin/types/claude-code/index.d.ts` の `turn.abort`、reference の `claude-mods/dollar-api`)
-- 人が Esc で止めた turn の `turn.complete` は `reason: 'aborted'` で来る (reference の `claude-mods/dollar-api` の `process` 節の実測)。`$.turn.abort` で止めた turn も `reason: 'aborted'`、`isAborted: true` で来た (findings)
-- `turn.start` / `turn.complete` は subagent・teammate の turn でも起き、main loop のものは `e.agentId` が無い (reference の `claude-mods/events`)
-- TL の「応答中」は module の facts の `turn` (main の `turn.start` / `turn.complete`、[DR-0035](./DR-0035-user-input-via-composer-fill.md) §3) から出る (`session-status-view.ts` の `respondingSince`)。module の無いセッションには出ない
-- daemon から module への依頼はサイドカーの経路 (DR-0035 §3) で、[DR-0041](./DR-0041-request-model-effort-override.md) §3 の `request.override` が同じ形の前例 (op ごとに args と result のスキーマ、生きている全 run に同時に送る)
-- 遅い op は 1 応答の相関 RPC で答え、同じ接続の他の依頼を待たせない ([DR-0029](./DR-0029-async-io-principle.md) 追補)。`session_kill` と `claude_update` ([DR-0043](./DR-0043-sidebar-folds-and-globals.md) §6) もこの形
+- mods の `$.turn.abort({ turnId })` は main loop の実行中 turn を中断マーカー無しで停止する。型定義には「its running tools stopped」とあるが、実機 (2.1.312) では実行中の Bash は終了せず background shell へ移行した (§3)。`turnId` は main loop の `turn.start` が渡した id で、現在実行中の turn でなければ両 id を示して reject する (`.claude-plugin/types/claude-code/index.d.ts`、reference の `claude-mods/dollar-api`)
+- ユーザが Esc で中断した turn の `turn.complete` は `reason: 'aborted'` で発火する (reference の `claude-mods/dollar-api` `process` 節の実測)。`$.turn.abort` でも同様に `reason: 'aborted'`、`isAborted: true` となった (findings)
+- `turn.start` / `turn.complete` は subagent・teammate の turn でも発火し、main loop のイベントは `e.agentId` を持たない (reference の `claude-mods/events`)
+- TL の「応答中」表示は module の facts の `turn` (main の `turn.start` / `turn.complete`、[DR-0035](./DR-0035-user-input-via-composer-fill.md) §3) から導出される (`session-status-view.ts` の `respondingSince`)。module の無いセッションには表示されない
+- daemon → module の依頼はサイドカー経路 (DR-0035 §3) を使う。[DR-0041](./DR-0041-request-model-effort-override.md) §3 の `request.override` が同じ形の前例 (op ごとの args/result スキーマ、生存中の全 run へ同時送信) である
+- 遅い op は 1 応答の相関 RPC で返し、同一接続の他リクエストをブロックしない ([DR-0029](./DR-0029-async-io-principle.md) 追補)。`session_kill` や `claude_update` ([DR-0043](./DR-0043-sidebar-folds-and-globals.md) §6) も同じ形を採る
 
 ## Decision
 
 ### 1. 経路
 
-webui (user role) → daemon の op `turn_abort { session_id }` → daemon がそのセッションの生きている全 run の module にサイドカーの依頼 `turn.abort` (args `{}`) → module が覚えている main loop の turnId で `$.turn.abort({ turnId })`。
+```mermaid
+sequenceDiagram
+  participant W as "webui (user role)"
+  participant D as "daemon"
+  participant M as "hooks module (全生存 run)"
+  participant E as "Claude Code Engine"
+  W->>D: "op: turn_abort { session_id }"
+  D->>M: "sidecar依頼: turn.abort {}"
+  M->>E: "$.turn.abort({ turnId })"
+  E-->>M: "resolve / reject"
+  M-->>D: "aborted / no_turn / refused"
+  D-->>W: "{ ok: true } or error"
+  E-->>M: "turn.complete (reason: aborted)"
+  M->>D: "session_facts (turn: idle)"
+  D->>W: "facts 更新 (応答中表示が消える)"
+```
 
-- module の関心 `turn-abort` が、main loop の `turn.start` (`e.agentId` が無いもの) の `turnId` を覚え、main loop の `turn.complete` で忘れる。subagent・teammate の turn の id は覚えない
-- 依頼の結果は 3 つ: `aborted` (`$.turn.abort` が resolve した)、`no_turn` (覚えている turn が無い。`$.turn.abort` を呼ばない)、`refused` (`$.turn.abort` が reject した。reject の文言を `message` に持つ)
-- run は全部に同時に送る (`request.override` と同じ)。1 つのセッションの 2 つの run (同じ sid の 2 つのプロセス) が両方 turn を走らせていれば両方止まる。押した人の意図は「このセッションの走っている turn を止める」で、run を選ぶ材料を人は持たない
-- 新しい経路は作らない。daemon と module の間はサイドカーの依頼の op を 1 つ足すだけ
+webui (user role) → daemon の op `turn_abort { session_id }` → 対象セッションの生存中の全 run の module へサイドカー依頼 `turn.abort` (args `{}`) → module が保持している main loop の `turnId` で `$.turn.abort({ turnId })` を呼ぶ。
+
+- module の関心 `turn-abort` は、main loop の `turn.start` (`e.agentId` なし) の `turnId` を記憶し、main loop の `turn.complete` で破棄する。subagent・teammate の turnId は記憶しない
+- 依頼の結果は 3 種: `aborted` (`$.turn.abort` が resolve)、`no_turn` (記憶中の turn なし、`$.turn.abort` は呼ばない)、`refused` (`$.turn.abort` が reject、文言を `message` に格納)
+- 生存中の全 run へ同時に送信する (`request.override` と同様)。同一 sid に 2 プロセスが存在し両方 turn を実行していれば両方止まる。ユーザの意図は「このセッションの turn を止める」であり、run を個別に選ぶ手段は持たない
+- 新しい通信経路は作らず、既存のサイドカー依頼に op を 1 つ追加するだけとする
 
 ### 2. op `turn_abort` (user role)
 
 - request: `{ op: "turn_abort", session_id }`
-- response: `{ ok: true }`。どれかの run の module が `aborted` と答えた
+- response: `{ ok: true }` (いずれかの run の module が `aborted` を返した)
 - error:
-  - `bad_request`: user role でない。session role のエージェントが自分や他のセッションの turn を止める口にしない (DR-0028 の `session_kill` と同じ姿勢)
-  - `invalid_args`: `session_id` が無いか空
-  - `session_not_found`: その sid の生きている run が無く、daemon がその sid を走っているセッションに数えていないか、その sid の run が /clear・/resume で別の sid に移っている
-  - `no_module`: セッションは走っているが、その sid の生きている run (サイドカー) が無い。module の無いセッションに、CLI・端末への Esc の送鍵・signal 等の別経路は作らない ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §7)
-  - `abort_failed`: どれも `aborted` でなく、どれかの module が `refused` と答えた (msg に module の文言)、または答えが期限までに無かった・op の形で読めなかった (msg でそう言い、止まったかは分からないと書く)。古い plugin の module は `turn.abort` の行を読めずに答えないので、後者になる
-  - `no_turn`: 答えた module がどれも `no_turn` だった (押した時には turn が終わっていた)
-- 期限は `TURN_ABORT_DEADLINE_MS` = 5 秒 (書き込みと module の返事 1 回。返事は `POST /op` で数 ms ([DR-0046](./DR-0046-module-op-over-http.md))、`request.override` と同じ値)
-- 返事は module の答えを待つので遅い op で、1 応答の相関 RPC で答える。同じ接続の他の依頼を待たせない (DR-0029 追補、`session_kill` と同じ理由)
-- daemon.log に 1 行: `turn_abort: session_id=<sid> result=<aborted|error code> tries=[<id> <socket> <run の結果>, ...]`
+  - `bad_request`: user role でない。session role のエージェントが自身や他セッションの turn を中断できないようにする (DR-0028 の `session_kill` と同方針)
+  - `invalid_args`: `session_id` が無い、または空
+  - `session_not_found`: 該当 sid の生存 run が無く稼働中セッションにも数えられていない、または `/clear`・`/resume` で別 sid へ移行済み
+  - `no_module`: セッションは稼働中だが生存 run (サイドカー) が無い。module 非搭載セッション向けに CLI・端末への Esc 送鍵・signal 等の別経路は作らない ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §7)
+  - `abort_failed`: `aborted` が 1 つも無く、いずれかの module が `refused` を返した (msg に module 文言)、または期限内に応答が無い・op 形式で読めなかった (中断できたか不明と msg に明記)。旧 plugin の module は `turn.abort` を解釈できず無応答となるため後者になる
+  - `no_turn`: 応答した全 module が `no_turn` だった (押下時点で turn 終了済み)
+- 期限は `TURN_ABORT_DEADLINE_MS` = 5 秒 (書き込み + module 応答 1 回。応答は `POST /op` で数 ms ([DR-0046](./DR-0046-module-op-over-http.md))、`request.override` と同値)
+- module 応答を待つ遅い op のため 1 応答の相関 RPC とし、同一接続の他リクエストを待たせない (DR-0029 追補)
+- `daemon.log` に 1 行記録する: `turn_abort: session_id=<sid> result=<aborted|error code> tries=[<id> <socket> <run の結果>, ...]`
 
 ### 3. 中断の痕跡
 
-- `$.turn.abort` は中断マーカーを残さない。transcript に人の中断の行は出ず、model は次の request で中断されたことを知らない (続きを頼むなら人が prompt で伝える)。応答の途中で止めた時は、そこまでの文が `stop_reason` の無い assistant 行として transcript に残る
-- tool の実行中に止めると、走っていた Bash は止まらずに background の shell に移り、その tool_result は「Command running in background with ID: …」になる (TUI に「1 shell still running」)。TUI の Esc はその Bash を kill し、`[Request interrupted by user for tool use]` を残す。`中断` ボタンは turn を止めるが、走っていた Bash を止めるのは Esc と違う (findings の比較)。移った shell はセッションの他の background の shell と同じく、人か model が止める
-- `turn.complete` は `reason: 'aborted'` で来て、module の facts の `turn` は idle になる。webui の応答中の表示はこれで消える
-- 中断したことの記録は daemon も webui も持たない。webui は押したタブだけで「中断しました」を短く出し、保存しない (他のタブ・読み込み直しでは出ない)
+- `$.turn.abort` は中断マーカーを残さない。transcript にユーザ中断行は書かれず、model は次回リクエストで中断された事実を知らない (続きを求める場合はユーザがプロンプトで伝える)。応答途中で止めた場合、そこまでのテキストが `stop_reason` なしの assistant 行として transcript に残る
+- tool 実行中に中断すると、実行中だった Bash は kill されず background shell に移り、`tool_result` は「Command running in background with ID: …」となる (TUI には「1 shell still running」表示)。TUI の Esc は Bash を kill して `[Request interrupted by user for tool use]` を残すため、挙動が異なる (findings の比較)。移行した shell は他の background shell と同様にユーザまたは model が停止する
+- `turn.complete` が `reason: 'aborted'` で発火して facts の `turn` が `idle` に戻り、webui の応答中表示が消える
+- 中断の履歴は daemon にも webui にも永続化しない。押下したタブにのみ「中断しました」を短時間表示し、他タブや再読み込みには残さない
 
 ### 4. webui
 
-- ボタンは文字ラベル `中断` (アイコンにしない) で、TL の末尾の「応答中…12s」の行の中、表示のすぐ横に置く。出るのはその行が出ている間 (module が main の turn を走らせていると言っている間) だけ。accessible name は見えているラベルのまま `中断`、hover の説明は「応答を中断」
-- 押したら確認ダイアログ (`window.confirm`、「応答を中断しますか?」) を出し、OK の時だけ依頼して `中断` ボタンを disabled にする。会話は続く操作だが、押し間違えると turn に使った context が無駄になる (kawaz 2026-11-30「間違えて押しちゃってコンテキスト無駄にしちゃうことがあるので alert とかで確認入れる様にして」)
-- 返事の後:
-  - `ok`: 応答中の行の位置に「中断しました」を 4 秒出す。応答中の行は module の `turn.complete` で facts が idle になった時に、`中断` ボタンごと消える
-  - error: code ごとの短い文を応答中の行の位置に出す (`no_turn` は「中断する応答がありませんでした (既に終わっていた)」、`no_module` は「このセッションには hooks module が無いので中断できません」、`session_not_found` は「セッションが見つかりません」、`abort_failed` と他の code は msg を添える)。次に `中断` ボタンを押すか、別のセッションに移るまで出しておく
-- 押したセッションの view を離れると、出していた結果も消える (保存しない)
-- module の無いセッションには応答中の行が出ないので `中断` ボタンも出ない。`no_module` の文が出るのは、facts の responding が残ったまま run が消えた時などに限られる
+- ボタンはアイコンにせず文字ラベル `中断` とし、TL 末尾の「応答中…12s」行のすぐ横に配置する。表示条件はその行が出ている間 (module が main turn 実行中を報告している間) のみ。accessible name は `中断`、hover 説明は「応答を中断」
+- クリック時に確認ダイアログ (`window.confirm`、「応答を中断しますか?」) を出し、OK 時のみリクエストを送ってボタンを disabled にする。会話自体は継続する操作だが、誤押下で turn のコンテキストを無駄にするため確認を挟む (kawaz 2026-11-30「間違えて押しちゃってコンテキスト無駄にしちゃうことがあるので alert とかで確認入れる様にして」)
+- 応答後の表示:
+  - `ok`: 応答中行の位置に「中断しました」を 4 秒表示する。応答中行自体は `turn.complete` による facts 更新で `中断` ボタンごと消える
+  - error: code ごとの短いメッセージを応答中行の位置に出し、次の `中断` 押下または別セッション遷移まで残す (`no_turn`: 「中断する応答がありませんでした (既に終わっていた)」、`no_module`: 「このセッションには hooks module が無いので中断できません」、`session_not_found`: 「セッションが見つかりません」、`abort_failed` その他: msg を添える)
+- 対象セッションの view を離れると結果表示は消える (保存しない)
+- module の無いセッションには応答中行が出ないため `中断` ボタンも表示されない。`no_module` メッセージが出るのは facts の responding が残ったまま run が消えた場合などに限られる
 
 ### 5. 対象外
 
-- subagent・teammate の turn。`$.turn.abort` は main loop の turn を止める口で、subagent の turn の id は受け付けない。main の turn を止めた時に、その turn の中で走っている前景の Agent と、background で起きた subagent・teammate がどうなるかは未確認 (Bash は §3 のとおり background に移った)
-- 中断の後に自動で何かを送ること (「中断しました」の prompt 等)。中断の後にどうするかは人が決める
+- subagent・teammate の turn。`$.turn.abort` は main loop 専用であり subagent の turnId を受け付けない。main turn 中断時にその turn 内で実行中の前景 Agent や background の subagent・teammate がどうなるかは未確認 (Bash は §3 のとおり background へ移行)
+- 中断後に自動でプロンプト（「中断しました」等）を送信すること。後続行動はユーザが決める
 
 ## Alternatives Considered
 
-- 案: 端末に Esc を送る (hyoui の `input`、tmux の `send-keys`)
-  - 不採用理由: hyoui の外で起動したセッションには端末が無い。ダイアログが開いていると Esc はダイアログを閉じる別の操作になり、送った後に何が起きたかを daemon が確かめられない。module の無いセッションのための別経路になる (DR-0039 §7)
-- 案: Status タブの終了・再起動 (DR-0028) で代える
-  - 不採用理由: プロセスごと止めるので background のプロセスとチームメートも止まり、再起動では cron / schedule も貼り直しになる。turn を止めたいだけには過大で、押すまでに Status タブへ移る必要もある
-- 案: 何もしない (止めたい時は端末で Esc)
-  - 不採用理由: webui から見ている時 (スマホ等) に端末へ行けない。kawaz の提案の動機そのもの
-- 案: daemon が facts の `turn` を見て、idle なら module に聞かずに `no_turn` を返す
-  - 不採用理由: facts は module の写しで、送信の遅れの分だけ古い。止められる turn があるかは module だけが知っているので、module に聞く
-- 案: 受け付けたことだけを先に返し、止まったかは後から push する
-  - 不採用理由: 遅い op は 1 応答の相関 RPC で答え、同じ接続の他の依頼は並行の dispatch が待たせない (DR-0029 追補で 2 段の応答を撤去した理由と同じ)。止まったかは module が `$.turn.abort` の resolve で知り、5 秒の期限の中で答えられる
-- 案: 中断を daemon が記録して全タブに push する、または transcript に印を足す
-  - 不採用理由: kawaz の指定は「保存しない」。`$.turn.abort` が中断マーカーを残さない以上、記録は ccmsg が独自に作る事実になり、transcript と食い違う
+| 案 | 不採用理由 |
+|---|---|
+| 端末へ Esc を送鍵する (hyoui の `input`、tmux `send-keys`) | hyoui 外起動セッションには端末が無い。ダイアログ表示中だと Esc がダイアログ閉じになり結果も daemon が検証できない。module 非搭載用の別経路も増える (DR-0039 §7) |
+| Status タブの終了・再起動 (DR-0028) で代替する | プロセス終了により background プロセスや teammate まで止まり、cron / schedule の再設定も必要。Status タブへの移動も手間 |
+| 何もしない (端末で Esc する運用) | スマホ等で webui から操作している際に端末へ戻れない。提案の動機そのもの |
+| daemon が facts の `turn` を見て `idle` なら module へ聞かずに `no_turn` を返す | facts は module 状態の写しであり伝播遅延分だけ古い。中断可能な turn の有無は module のみが正確に知る |
+| 受付のみ先行応答し、結果は後から push する | 遅い op は 1 応答の相関 RPC とし、並行 dispatch で他リクエストをブロックしない方針 (DR-0029 追補)。中断成否は `$.turn.abort` の resolve で 5 秒以内に確定できる |
+| 中断を daemon が記録して全タブへ push する、または transcript に印を足す | kawaz 指定の「保存しない」に反する。`$.turn.abort` が中断マーカーを残さない以上、ccmsg 独自の記録は transcript と食い違う |
 
 ## Consequences
 
-- protocol は op `turn_abort` が 1 つ、ErrorCode が 3 つ (`no_module`、`no_turn`、`abort_failed`)、サイドカーの依頼の op が 1 つ (`turn.abort`) 増える。module の `describe` の `ops` に `turn.abort` が並ぶ
-- この DR より前の plugin で起動したセッションの module は `turn.abort` を知らず、`中断` ボタンを押すと 5 秒待って `abort_failed` (答えが無い) になる。plugin を上げて起動し直したセッションから効く
-- 人が webui から止めたことは会話にも transcript にも残らない。後から transcript を読む人やエージェントには、turn が途中で終わったことしか分からない
-- **制約: tool の実行中に止めると、turn は止まるが、走っていた Bash は kill されずに background の shell に移って走り続ける** (engine の `$.turn.abort` の振る舞い、§3)。TUI の Esc はその Bash を kill する。`中断` ボタンは turn を止める操作で、走っている処理を止める操作ではない
-- module から走っている tool のプロセスを止める `$` の口は無い。`$.process.run` / `$.process.spawn` が kill できるのは module が自分で起こした子だけで、`tool.call` の hook の `next.signal` は中断を知らせるだけで、`next(e)` の下で engine が走らせる tool の子には届かない
-- 「持たない」ことを壊す変更を止める試験の観点:
-  - user role 以外の `turn_abort` は `bad_request` で、module に何も送らない
-  - module は subagent・teammate の `turn.start` の id で main の turnId を上書きせず、subagent の `turn.complete` で忘れない
-  - 覚えている turn が無い時、module は `$.turn.abort` を呼ばずに `no_turn` を返す
-  - module は main の `turn.complete` の後に覚えた id を使わない (終わった turn を止めにいかない)
-  - 生きている run が無い時、daemon は走っているセッションに `no_module`、そうでないセッションに `session_not_found` を返し、別の経路を試さない
-  - 2 つの run のうち 1 つが `aborted` なら `ok`
-  - module の答えが無い時は `no_turn` でなく `abort_failed`
-  - `中断` ボタンは応答中の行がある時だけ出て、押すと `turn_abort` が 1 回だけ飛び、返事まで disabled
-  - 「中断しました」は押したタブだけに出て、store に入らない
+- protocol に op `turn_abort`、ErrorCode 3 種 (`no_module`、`no_turn`、`abort_failed`)、サイドカー依頼 op `turn.abort` が増える。module の `describe` の `ops` に `turn.abort` が加わる
+- 本 DR 以前の旧 plugin で起動したセッションは `turn.abort` を解釈できず、押下後 5 秒待って `abort_failed` (無応答) になる。plugin 更新後に再起動したセッションから有効になる
+- webui からの中断事実は会話にも transcript にも残らず、後から transcript を見ると turn が途中で終わっていることしか分からない
+- **制約: tool 実行中に中断すると turn は止まるが、実行中だった Bash は kill されず background shell として走り続ける** (engine の `$.turn.abort` の仕様、§3)。TUI の Esc とは異なり、`中断` ボタンは「turn を止める操作」であって「実行中子プロセスを kill する操作」ではない
+- module から実行中 tool プロセスを直接 kill する `$` API は存在しない。`$.process.run` / `$.process.spawn` で止められるのは module 自身が起動した子プロセスのみで、`tool.call` hook の `next.signal` も中断通知に留まり engine が起動した tool の子には届かない
+- 退行防止のテスト観点:
+  - user role 以外の `turn_abort` は `bad_request` を返し module へ何も送らない
+  - module は subagent・teammate の `turn.start` で main の `turnId` を上書きせず、subagent の `turn.complete` でも破棄しない
+  - 記憶中の turn が無い時、module は `$.turn.abort` を呼ばずに `no_turn` を返す
+  - main の `turn.complete` 後に記憶済み id を使わない (終了済み turn を止めに行かない)
+  - 生存 run が無い時、稼働セッションには `no_module`、非稼働セッションには `session_not_found` を返し別経路を試さない
+  - 2 つの run のうち 1 つが `aborted` なら `ok` を返す
+  - module 無応答時は `no_turn` ではなく `abort_failed` を返す
+  - `中断` ボタンは応答中行の表示中のみ出現し、押下すると `turn_abort` が 1 回だけ送信され応答まで disabled になる
+  - 「中断しました」は押下したタブにのみ表示され store に入らない
 
 ## 関連
 

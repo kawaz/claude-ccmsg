@@ -1,104 +1,110 @@
-# DR-0056: スクロールの動かし方は起こしたもので決める (ユーザの操作は短い smooth、機械的なものは一瞬)
+# DR-0056: スクロール演出を発生原因で統一する (ユーザ操作は短い smooth、機械的移動は即時)
 
 - Status: Accepted (2026-11-17、kawaz 指示) — ✅ 実装済み (`scroll-motion.ts` の `ScrollCause` / `scrollBehaviorFor`、`useScrollHold.ts` の `ScrollHold` の `cause` 引数と `movingTo` / `centerTop`、`components/timeline/toolbar-offset.ts` の `nearestBelowToolbar`、`components/timeline/context.ts` の `TimelineScrollHoldContext`、呼び出し側は §4 の表)
 - Date: 2026-11-17
 
 ## Context
 
-TL の日付の帯の ↑ / ↓ (DR-0054 §9) は押すと一瞬で飛び先へ移るので、押した結果どこへどちら向きに動いたかが目で追えなかった。kawaz の指示 (2026-11-17) の要点:
+TL の日付帯の ↑ / ↓ (DR-0054 §9) は押下時に一瞬で移動するため、どちらの方向へどれだけ動いたか目で追えなかった。kawaz の指示 (2026-11-17):
 
 > 機械的に行うスクロールは一瞬で。ボタンを押すなどユーザインタラクションをトリガーにスクロールするときは一瞬で良いのでスムーススクロールにしろって言ってるだろ。
 
 > 日付横の矢印が押した瞬間にスクロールしてることがわかりにくい
 
-「一瞬で良いので」は長く待たせないことを言っている。対象は日付の矢印に限らず、webui の中でスクロールを起こす全ての所。
+「一瞬で良いので」は過剰に待たせない意図であり、対象は日付矢印に限らず webui 内の全スクロール処理とする。
 
 ## 目的
 
-ユーザが押す・選ぶ・キーを打った結果として画面が別の位置へ動く時、どこへどちら向きに動いたかが目で追える。機械が位置を合わせる時 (末尾への追従、位置の復元、高さが変わった時の寄せ直し) は、今までどおり遅れずにその位置にいる。
+ユーザの押下・選択・キー操作による移動では方向と到達先を目で追えるようにし、機械的な位置合わせ (末尾追従・位置復元・高さ変化への追従) は従来どおり無遅延で即時完了させる。
 
-増やしたくないもの: 待ち時間と、場所ごとの動かし方の判断。smooth は見せるためのもので、ユーザを待たせない。どちらで動かすかは呼び出し側が 1 語 (`"user"` / `"machine"`) で言うだけにし、`behavior: "smooth"` を場所ごとに書かない。
+増やしたくないのは待ち時間と箇所ごとのアドホックな分岐である。呼び出し側は原因を 1 語 (`"user"` / `"machine"`) で渡すだけとし、`behavior: "smooth"` を各地へ散らさない。
 
 ## Decision
 
-### 1. 機械的なスクロールは一瞬
+```mermaid
+flowchart LR
+  C["呼び出し側 (cause: 'user' | 'machine')"] --> B["scrollBehaviorFor(cause)"]
+  B -->|"machine / reduced-motion / scrollend非対応"| I["scrollTo({ behavior: 'instant' })"]
+  B -->|"user (通常環境)"| S["scrollTo({ behavior: 'smooth' })"]
+  S -->|"移動中: 高さ変化による上書きを保留"| E["scrollend 到達確認"]
+  E -->|"ずれがあれば最終補正"| I
+  S -->|"ユーザ介入 (wheel/touch/key/scrollbar)"| STOP["現在位置へ instant で即停止・保持解放"]
+```
 
-次のものは一瞬で動かし、smooth にしない。
+### 1. 機械的なスクロールは即時 (`instant`)
 
-- 末尾への追従: 行が足された時、開いた時、初回の読み込み、Timeline タブがまた見えた時、「更新」の後 (`useStickToBottom`)。room の末尾の保持 (`RoomView`)
-- 位置の復元: URL の位置への読み込み直後の着地 (直リンク、戻る / 進む、開き直し。`usePositionLanding`)、room の直リンクの着地、Files のビューアのスクロール位置の復元
-- 高さが変わった時に位置を保つ寄せ直し: 読み足し (「過去分を上に / 下に読み込む」、日付の帯の ↑ の読み足しの間も)、fold の開閉、画像・markdown・highlight・翻訳の後からの伸び (`useScrollHold` の書き直しは全部)
-- フィルタの切り替えで位置を保つ寄せ直し (DR-0050 §6、`useFilterScroll`)
-- 初期表示
+以下は遅延や重なりを防ぐため必ず即時移動とする:
 
-追従が smooth だと、高頻度で届く行ごとに動きが重なって遅れ、追いつかない。
+- **末尾追従**: 行追記、初期表示、タブ再表示、「更新」後 (`useStickToBottom`)、room 末尾保持 (`RoomView`)
+- **位置復元**: 直リンク・戻る/進む・再オープン時の URL 位置着地 (`usePositionLanding`)、room 直リンク着地、Files ビューア位置復元
+- **高さ変化への位置維持**: 過去分読込 (日付帯 ↑ 探索中の読込含む)、fold 開閉、画像・markdown・highlight・翻訳の後伸長 (`useScrollHold` の再適用すべて)
+- **フィルタ切替の位置維持**: DR-0050 §6 (`useFilterScroll`)
 
-### 2. ユーザの操作が起点のスクロールは短い smooth
+### 2. ユーザ操作起点のスクロールはブラウザ標準 smooth
 
-押す・選ぶ・キーを打つの結果として画面が別の位置へ動くものは、ブラウザ標準の smooth で動かす。§4 の表の「user」の行が全部。
+押下・選択・キー操作で別位置へ移る処理 (§4 の `user` 行) はブラウザ標準の smooth を用いる。
 
-- OS の「視差効果を減らす」設定 (`prefers-reduced-motion: reduce`) の時は、ユーザの操作でも一瞬で動かす。ブラウザは programmatic な smooth にこの設定を当てない (Chromium 143 / WebKit 27.2 で、設定を入れても smooth が同じ長さで動いた) ので、こちらで見る (`scrollBehaviorFor`)
-- `scrollend` を持たないブラウザ (Safari 26.1 まで。Chrome は 114、Safari は 26.2 から持つ) では、動き終わりの着地を確かめられない (§3) ので一瞬で動かす
+- OS の「視差効果を減らす」(`prefers-reduced-motion: reduce`) 有効時はユーザ操作でも即時移動とする (Chromium 143 / WebKit 27.2 では programmatic な smooth に設定が自動反映されないため `scrollBehaviorFor` で明示判定する)
+- `scrollend` イベント非対応ブラウザ (Safari 26.1 以前。Chrome 114+ / Safari 26.2+ は対応) では着地完了を検知できないため即時移動へフォールバックする (§3)
 
-### 3. smooth の出し方と着地の確かめ方
+### 3. smooth の実行と着地確認
 
-- 動き自体はブラウザ標準の smooth (`scrollTo({ behavior: "smooth" })`) に任せる。requestAnimationFrame で scrollTop を刻む自前のアニメーションは作らない。一瞬は `behavior: "instant"` と明示する (`"auto"` は要素の CSS の `scroll-behavior` に従ってしまう)
-- TL と room のスクロールは `useScrollHold` を通る (読み込みや描画で高さが変わっても狙った位置を保つ仕組み)。smooth の移動と着地の確かめも `useScrollHold` が持ち、呼び出し側ごとに別の仕組みを作らない。呼び出し側は位置の決め方 (狙う scrollTop を返す関数) と cause を渡す
-- 位置を覚えた最初の 1 回だけ、cause が `"user"` なら smooth で動き始める。行き先が今の位置なら smooth にしない (動かない smooth には `scrollend` が来ない)
-- smooth で動いている間は、高さが変わっても書き直さない (書き直すと動きが途切れる)。動き終わり (`scrollend`) に、その時の配置で狙う位置を計算し直し、ずれていたら一瞬で直す。その後は一瞬の書き直しで保つ
-- `scrollend` は動いている途中にも来る: Chromium は直前の一瞬のスクロール (前の smooth を止めたもの、ブラウザ自身が要素を見せたもの) の分の `scrollend` を smooth を始めた後に出し、その時 smooth はまだ 1 frame も動いていない。WebKit は scroll anchoring の調整の分を、Chromium は wheel の分を動いている途中に出した。動き始めの位置から scroll が離れるまでの `scrollend` は数えない (実ブラウザの TL で、これを数えて日付の帯の ↑ が一瞬の移動に打ち切られた)。離れた後で行き先に着いていない `scrollend` では、次の frame で位置が動いたかを見て、まだ動いていれば終わりとしない
-- 動き出す前に内容が縮んで行き先が今の位置になった時は、もう動かず `scrollend` も来ないので、大きさの変化の時に動きを終わりにする
-- 動いている途中で scroller が隠れると (タブの切り替え)、ブラウザは動きをやめ `scrollend` を出さない (両エンジンで確認)。大きさの変化 (ResizeObserver) で隠れたことを知って動きは終わったとし、また見えた時の大きさの変化で一瞬で置き直す
-- Scroll method の Promise (`await scrollTo(...)`) は Chrome 150 からで Safari に無いので使わない
+- アニメーションはブラウザ標準の `scrollTo({ behavior: "smooth" })` に委ね、`requestAnimationFrame` の自前補間は作らない。即時移動は要素 CSS の `scroll-behavior` の影響を避けるため `behavior: "instant"` を明示する
+- TL と room のスクロールは既存の `useScrollHold` に集約し、smooth 開始と着地確認も同フックが一元管理する。呼び出し側は目標 `scrollTop` 算出関数と `cause` を渡す
+- 初回移動時のみ `cause === "user"` かつ現在位置と目標位置が異なる場合に smooth を開始する (同位置への smooth は `scrollend` が発火しないため)
+- smooth 移動中は内容高さ変化による上書きを行わず、`scrollend` 到達後に現在レイアウトで目標位置を再計算し、ずれがあれば即時補正してから通常の位置保持へ移行する
+- **途中発火 `scrollend` への対策**: Chromium は直前の即時スクロール由来や wheel 由来の `scrollend` を smooth 開始直後に出し、WebKit は scroll anchoring 調整の `scrollend` を途中に出す。そのため開始位置から動き出す前の `scrollend` は無視し、動いた後でも未到達なら次フレームで移動継続中か確認する
+- 開始前に内容縮小で目標位置と一致した場合や、移動中にタブ切替で scroller が非表示になった場合 (`scrollend` が発火しない、両エンジン確認済み) は `ResizeObserver` で移動終了扱いとし、再表示時に即時補正する
+- `await scrollTo(...)` の Promise は Chrome 150+ 専用 (Safari 非対応) のため使用しない
 
-### 4. どこが操作起点で、どこが機械か
+### 4. 箇所ごとの `cause` 分類
 
-呼び出し側が cause を渡す。既定 (渡し忘れ) は害の小さい方の一瞬 (`"machine"`)。
+未指定時の既定は安全な `"machine"` とする。
 
-| 場所 | 何が起こすか | cause |
+| 場所 | 契機 | cause |
 |---|---|---|
-| TL のツールバーの ⤒ ⤓ (`Timeline.tsx`) | 押す | user |
-| TL の日付の帯の ↑ ↓ の着地と、端の ⤒ ⤓ 相当 (`useDayJump.ts`) | 押す | user |
-| 日付の帯の ↑ で前の帯を探して読み足す間の位置の保持 (`scrollAnchor.ts`) | 読み込み | machine |
-| TL の画面内検索の前へ・次へ (閉じた fold を開いてからの寄せも) (`useInViewSearch.ts`) | 押す / キー | user |
-| フィルタの項目のクリックでの TL に移動の着地 (`usePositionPin.ts` の `landOn` → `usePositionLanding`、[DR-0058](./DR-0058-timeline-bookmarks.md) §6) | 押す | user |
-| URL の位置への着地 (直リンク、戻る / 進む、開き直し) (`usePositionLanding`) | 復元 | machine |
-| Bash の command / result の間のリンク (`tools.tsx`) | 押す | user |
-| fold の左端の縦線で閉じた時の summary への寄せ (`folds.tsx`) | 押す | user |
-| 末尾追従・開いた時・初回の読み込み・タブの再表示・「更新」の後 (`useStickToBottom.ts`) | 機械 | machine |
-| 「過去分を上に / 下に読み込む」の位置の保持 (`Timeline.tsx`、`scrollAnchor.ts`) | 読み込み | machine |
-| フィルタに入る / 外す時の寄せ (`useFilterScroll.ts`) | 位置を保つ | machine |
-| room の末尾の保持、開いた時の末尾 (`RoomView.tsx`) | 機械 | machine |
-| room の直リンクの着地 (ログが届いて room を描き終えるまで) (`RoomView.tsx`) | 復元 | machine |
-| 描き終えた room の中で別のメッセージを指した時 (メッセージのリンク、戻る / 進む) (`RoomView.tsx`) | 押す | user |
-| markdown の目次・文書内リンクで見出しへ (`markdown-view.tsx`) | 押す | user |
-| 狭い幅のサイドバーと本文の行き来 (☰、`App.tsx`) | 押す | user |
-| 狭い幅の開いた時の横位置 (`App.tsx`) | 初期表示 | machine |
-| Files のビューアの位置の復元 (`FileViewer.tsx`) | 復元 | machine (instant を明示) |
-| Files のビューアの検索の前後 (`FileViewer.tsx`) | 押す | user (preview では CSS の `scroll-behavior: smooth`。視差効果を減らす設定では一瞬) |
-| Files のビューアの行番号と本文のスクロールの同期 (`FileViewer.tsx`、`CodeEditor.tsx`) | 機械 | machine |
+| TL ツールバーの ⤒ ⤓ (`Timeline.tsx`) | 押下 | user |
+| TL 日付帯の ↑ ↓ 着地および端の ⤒ ⤓ 相当 (`useDayJump.ts`) | 押下 | user |
+| 日付帯 ↑ の探索読込中の位置維持 (`scrollAnchor.ts`) | 読込 | machine |
+| TL 画面内検索の前へ・次へ (閉じた fold 展開後含む、`useInViewSearch.ts`) | 押下 / キー | user |
+| フィルタ項目のクリックによる TL 移動着地 (`usePositionPin.ts` `landOn` → `usePositionLanding`、[DR-0058](./DR-0058-timeline-bookmarks.md) §6) | 押下 | user |
+| URL 位置着地 (直リンク・戻る/進む・再オープン、`usePositionLanding`) | 復元 | machine |
+| Bash の command / result 間リンク (`tools.tsx`) | 押下 | user |
+| fold 左端縦線で閉じた時の summary 寄せ (`folds.tsx`) | 押下 | user |
+| 末尾追従・開いた時・初回読込・タブ再表示・「更新」後 (`useStickToBottom.ts`) | 機械 | machine |
+| 「過去分を上に / 下に読み込む」の位置維持 (`Timeline.tsx`、`scrollAnchor.ts`) | 読込 | machine |
+| フィルタ入退場時の寄せ (`useFilterScroll.ts`) | 位置維持 | machine |
+| room 末尾保持・初回末尾 (`RoomView.tsx`) | 機械 | machine |
+| room 直リンク着地 (ログ読込完了まで、`RoomView.tsx`) | 復元 | machine |
+| 描画済み room 内の別メッセージ遷移 (リンク・戻る/進む、`RoomView.tsx`) | 押下 | user |
+| Markdown 目次・文書内リンクで見出しへ (`markdown-view.tsx`) | 押下 | user |
+| 狭幅でのサイドバーと本文の往復 (☰、`App.tsx`) | 押下 | user |
+| 狭幅の初期横位置 (`App.tsx`) | 初期表示 | machine |
+| Files ビューア位置復元 (`FileViewer.tsx`) | 復元 | machine (`instant` 明示) |
+| Files ビューア検索の前後 (`FileViewer.tsx`) | 押下 | user (preview は CSS `scroll-behavior: smooth`、視差効果減では即時) |
+| Files ビューア行番号と本文の同期 (`FileViewer.tsx`、`CodeEditor.tsx`) | 機械 | machine |
 
-agent の TL へのリンク (`/timeline/agent/...`) は別の TL を開く遷移で、その TL の初期表示 (末尾) は機械的。
+agent TL リンク (`/timeline/agent/...`) は別 TL を開く遷移のため、初期表示 (末尾) は `machine` とする。
 
-### 5. smooth の途中での割り込み
+### 5. smooth 途中の割り込み
 
-- ユーザが自分でスクロールした (wheel、touch、キー、スクロールバーの pointerdown): 保持を手放し、smooth を今の位置で止める。ブラウザは wheel が来ても programmatic な smooth を止めなかった (headless の Chromium 143 で、wheel の後も元の行き先まで動き続け、途中に `scrollend` を 1 つ出した。WebKit 27.2 でも wheel とキーの後に元の行き先まで動いた。WebKit は動きが約 0.2 秒と短く、操作がその途中のどこで届いたかまでは測れていない。キーの矢印は Chromium では動きを止めた)。止めないと、手放した後に古い smooth が位置を引き戻す。止めるのは今の位置への一瞬のスクロール (両エンジンでその場で止まった)
-- 別のボタンを押した・行が足されて追従が働いた・セッションを切り替えた: 新しい位置を覚える時に古い smooth を止め、新しい移動に替える。古い行き先へは戻らない
-- タブを切り替えた: §3 の隠れた時の扱い
-- 末尾追従の判定 (`useStickToBottom`): smooth の途中の位置は読み手が選んだ位置ではない。途中は今の位置でなく行き先 (`movingTo()`) で最下部付近かを測り、追記にも追従しない。末尾から日付の帯の ↑ で上へ動き始めた直後はまだ最下部付近に見え、そこで追従すると押した移動を打ち消す。⤓ で末尾へ動いている途中に行が足されても、動き終わりに保持が伸びた末尾へ置き直すので、最後は末尾に着く。room の末尾の判定も途中の位置では測らない
+- **ユーザ介入** (wheel・touch・キー・スクロールバー `pointerdown`): 保持を解放し、現在位置への即時スクロールで進行中の smooth を明示停止する (Chromium 143 / WebKit 27.2 では wheel 後も programmatic smooth が元目標へ引き戻すため)
+- **新たな移動・追記追従・セッション切替**: 旧 smooth を停止して新しい移動へ切り替える
+- **タブ切替**: §3 の非表示処理で終了し、再表示時に即時補正する
+- **末尾追従の誤発火防止 (`useStickToBottom`)**: smooth 途中は現在位置ではなく目標位置 (`movingTo()`) で最下部付近かを判定し、追記追従も行わない (末尾から ↑ で上へ動き出した直後に追記で引き戻されるのを防ぐ。⤓ 移動中の追記は `scrollend` 後の再計算で伸びた末尾へ着地する)。room の末尾判定も同様
 
 ## Alternatives Considered
 
 | 案 | 採らない理由 |
 |---|---|
-| scroller に CSS の `scroll-behavior: smooth` を付ける | behavior を言わない全てのスクロールが smooth になり、末尾追従や位置の保持が遅れる。結局呼び出しごとに `instant` を言う必要があり、途中の割り込みと着地の直しは CSS では書けない |
-| requestAnimationFrame で自前に動かし、長さを決める | ブラウザが持っている振る舞いを JS で作り直すことになり、エンジンごとの差を自分で抱える (kawaz「基本自分で制御する系はゴミ」) |
-| 遠い移動は飛び先の手前まで一瞬で動き、最後の 1 画面ほどだけ smooth にする | 標準の機能だけで Chromium の長い smooth を短くできる (§Consequences の実測で 800px なら 0.48 秒)が、ブラウザの標準の動きをそのまま受け入れ、標準に無い長さの制御を作り込まない (kawaz 2026-11-17「別にブラウザの仕様ならそれで良いよ」)。Chromium で遠い移動が約 1.5 秒かかるのは標準の振る舞いとして受け入れる |
-| smooth の途中も高さの変化のたびに smooth で行き先を差し替える | 差し替えるたびに Chromium は動きを始め直し、長くなる (2 度目の smooth は続けて約 0.87 秒動いた)。動き終わりに一瞬で直す方が短い |
+| scroller に CSS `scroll-behavior: smooth` を常設する | 末尾追従や位置維持まで smooth になり遅れる。途中割り込みや着地補正も CSS では制御できない |
+| `requestAnimationFrame` で自前アニメーションを実装する | ブラウザ標準機能の再実装になりエンジン差を自前で抱える (kawaz「基本自分で制御する系はゴミ」) |
+| 長距離移動は手前まで即時ワープし末尾 1 画面だけ smooth にする | ブラウザ標準仕様をそのまま受け入れ、標準外の速度制御は作り込まない (kawaz 2026-11-17「別にブラウザの仕様ならそれで良いよ」) |
+| smooth 途中の高さ変化のたびに smooth で行き先を差し替える | Chromium で再始動ごとに延びて長くなる (2 回目だけで約 0.87 秒)。着地後の即時補正の方が短い |
 
 ## Consequences
 
-- 標準の smooth の長さ (headless、静的な HTML で、動き始めから `scrollend` まで。各 3 回でぶれは 10ms 以内):
+- 標準 smooth 所要時間の実測 (headless 静的 HTML、開始〜`scrollend`、各 3 回・ぶれ 10ms 以内):
 
 | 距離 | Chromium 143 | WebKit 27.2 |
 |---|---|---|
@@ -109,11 +115,11 @@ agent の TL へのリンク (`/timeline/agent/...`) は別の TL を開く遷�
 | 20,000px | 1,509ms | 216ms |
 | 60,000px / 150,000px | 1,517ms | 216ms |
 
-- WebKit は距離に依らず約 0.2 秒。Chromium は距離の平方根に比例して伸び (約 17ms × √距離)、1.5 秒で頭打ちになる。約 3,500px を超える移動 (TL の日付の帯の間、⤒ ⤓) は Chromium で 1 秒を超える。smooth の長さを決める標準の機能 (CSS のプロパティも `scrollTo` の引数も) は無い。短くする標準の範囲の手段は Alternatives の 3 行目 (手前まで一瞬 + 最後だけ smooth) だけ
-- 実際の TL (822 行の fixture、headless、1280×900) での所要 (押してから `scrollend` まで): 日付の帯の ↑ / ↓ で隣の帯へ (約 1,200〜1,600px) は Chromium 630〜700ms、WebKit 約 260ms。⤒ / ⤓ (約 22,000px) は Chromium 約 1,530ms、WebKit 約 250〜280ms。画面内検索の次へ (約 14,000px) は Chromium 約 1,560ms、WebKit 約 270ms。着地は帯がツールバーの直下 (差 0〜1px)
-- 同じ確認で、⤒ の途中の wheel では動きがその場で止まって一番上へ引き戻されず、⤓ の途中と ↑ の途中に行を足しても、⤓ は伸びた末尾に、↑ は飛び先の帯に着いた。↑ の動いている途中にもう 1 度押すと、次の帯へ smooth で動き直して着いた。視差効果を減らす設定では ↑ が 1 回のスクロールで着いた
-- 動いている間の位置は読み手が選んだ位置ではないので、読書位置の記録 (`rememberTimelinePosition`) は行き先に着いた後のスクロールで書き直される
-- headed のブラウザ・実機の iOS / macOS Safari での長さは測っていない
+- WebKit は距離非依存で約 0.2 秒、Chromium は約 `17ms × √距離` で 1.5 秒上限となる (3,500px 超の移動は 1 秒超)
+- 実 TL (822 行 fixture、1280×900) 実測: 隣の日付帯 (約 1,200〜1,600px) は Chromium 630〜700ms / WebKit 約 260ms、⤒/⤓ (約 22,000px) は Chromium 約 1,530ms / WebKit 250〜280ms、画面内検索次へ (約 14,000px) は Chromium 約 1,560ms / WebKit 約 270ms。着地誤差 0〜1px
+- 途中 wheel での即停止、移動中の追記着地、連続 ↑ 押下での目標切替、`prefers-reduced-motion` での即時移動を実ブラウザで確認済み
+- 移動中の途中位置は読書位置 (`rememberTimelinePosition`) に記録せず、着地後のスクロールで更新する
+- headed ブラウザ・実機 iOS / macOS Safari の所要時間は未計測
 
 ## 関連
 

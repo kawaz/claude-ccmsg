@@ -6,7 +6,7 @@ Sponsor: kawaz
 
 ## 1. 背景
 
-webui は ccmsg 接続中セッション + `claude agents --json` 検出分しか見えない。過去セッション(ccmsg 未起動・終了済み) の transcript を探して読む手段が webui に無い。daemon は`~/.claude*/projects/**/*.jsonl` に到達できるので、daemon 仲介だけで検索・閲覧が可能なはず(kawaz)。
+現状の webui は ccmsg 接続中セッションと `claude agents --json` 検出分しか表示できず、過去セッション (ccmsg 未起動・終了済み) の transcript を検索して閲覧する手段がない。daemon は `~/.claude*/projects/**/*.jsonl` へ到達できるため、daemon 仲介で検索と閲覧を実現する (kawaz)。
 
 ## 2. スコープ (kawaz の要件を転記)
 
@@ -14,102 +14,104 @@ webui は ccmsg 接続中セッション + `claude agents --json` 検出分し�
 
 | 項目 | 仕様 |
 |---|---|
-| 検索クエリ | 通常検索は行内の空白区切りワードを AND、改行区切りを OR。AND は セッション全体で判定 (別メッセージが別ワードを満たしてよい)。ダブルクオート句は 1 ワード化し、句内空白は `\s+` マッチ。regex 検索は 1 行 1 パターン、改行区切り OR |
+| 検索クエリ | 通常検索は行内の空白区切りワードを AND、改行区切りを OR。AND はセッション全体で判定 (別メッセージが別ワードを満たしてよい)。ダブルクオート句は 1 ワード化し、句内空白は `\s+` にマッチ。regex 検索は 1 行 1 パターン、改行区切り OR |
 | 大文字小文字 | 既定は区別する。区別しない側へのトグルを持つ |
-| 検索対象トグル | ユーザメッセージ / エージェントメッセージ (それぞれ ccmsg 経由含む) |
-| セッション cwd | スペース区切り複数ワード部分一致 AND |
+| 検索対象トグル | ユーザメッセージ / エージェントメッセージ (それぞれ ccmsg 経由を含む) |
+| セッション cwd | スペース区切り複数ワードの部分一致 AND |
 | SESSION ID | uuid 部分一致可 |
-| 対象 claude_config_dir | 複数設定がある場合のみ表示、トグル |
-| since | どこまで遡るか。`<数>[mhd]`、既定 5d (wire の `mtime_within`) |
-| until | どこから遡り始めるか。since と同じ書式、既定 0 (今)。`0` と空は今 (wire の `mtime_until`、省くと今) |
-| timeout | 読む時間 (ms)。既定 3000。1000〜15000 に収める。範囲の外や数でない入力はエラーにせず、収めた値 (数でなければ既定) で検索し、欄の値を直して見せる (wire の `timeout_ms`、daemon も同じく収める) |
+| 対象 `claude_config_dir` | 複数設定がある場合のみトグル表示 |
+| `since` | 遡る範囲。`<数>[mhd]`、既定 `5d` (wire の `mtime_within`) |
+| `until` | 遡り始める基準。`since` と同書式、既定 `0` (現在)。`0` と空は現在 (wire の `mtime_until`、省略時は現在) |
+| `timeout` | 走査時間 (ms)。既定 `3000`、`1000〜15000` にクランプ。範囲外や非数値はエラーにせず収めた値 (非数値は既定) で検索し、入力欄の値も補正表示する (wire の `timeout_ms`、daemon 側でも同様にクランプ) |
 
 ### 2.2 検索ロジック (kawaz 指定の 3 段)
 
-1. sid / cwd / mtime で jsonl ファイルリストを絞る (メタデータ段)
-2. jsonl をクエリワードで grep 的に行フィルタ (プリフィルタ段)
-3. 対象フィールド厳密 parse で更にフィルタ (strict 段)
+```mermaid
+flowchart LR
+  FILES["~/.claude*/projects/**/*.jsonl"] --> S1["1. メタデータ段 (sid / cwd / since-until mtime 降順)"]
+  S1 --> S2["2. プリフィルタ段 (クエリワードで行を grep 絞り込み)"]
+  S2 --> S3["3. strict 段 (対象フィールドを厳密 JSONL parse)"]
+  S3 --> STOP{"終了判定 (all / timeout / hit_limit 50件)"}
+  STOP -->|"継続"| S2
+  STOP -->|"終了"| RES["最新ヒット時刻降順で最大 50 件 + 探索範囲メタ返却"]
+```
 
-(DR-0020 session_status と同じ grep→parse→strict パターン)
+1. **メタデータ段**: `sid` / `cwd` / `mtime` で jsonl ファイル候補を絞る
+2. **プリフィルタ段**: jsonl をクエリワードで grep 相当の行フィルタにかける
+3. **strict 段**: 対象フィールドを厳密に parse して最終フィルタリングする
+
+([DR-0020](./DR-0020-session-status-tab.md) の `session_status` と同じ `grep → parse → strict` パターン)
 
 #### 読む範囲 (kawaz 2026-11-24)
 
-メタデータ段は until より新しいファイルも、開く前に更新時刻で外す。残った候補を更新時刻の新しい順に読み、次のどれかで止める:
+メタデータ段では `until` より新しいファイルも開く前に更新時刻で除外する。残った候補を更新時刻の新しい順に走査し、次のいずれかで終了する:
 
-- 全部読んだ
-- timeout が過ぎた。読みかけのファイルは最後まで読み、次のファイルを開かない (止まるのはファイルの境目)
-- 当たったセッションが `SESSION_SEARCH_RESULT_MAX` (50) 件に達していて、次に読むファイルの更新時刻が、50 件の中で一番古い「最新の当たりの時刻」(§2.3) より新しくない。ファイルの中の発言はそのファイルの更新時刻より新しくならないので、残りのファイルから 50 件の中に入るセッションは出ない。`。` のような語は全部に当たるので、件数の上限は残す
+- **全件走査完了 (`all`)**: 候補ファイルをすべて読み終えた
+- **時間超過 (`timeout`)**: `timeout` を経過した。読みかけのファイルは最後まで読み切り、次のファイルを開かずに停止する (停止はファイル単位)
+- **件数上限到達 (`hit_limit`)**: ヒットが `SESSION_SEARCH_RESULT_MAX` (50) 件に達し、かつ次に読むファイルの更新時刻が「上位 50 件中で最も古い最新ヒット時刻」(§2.3) 以下になった。ファイル内の発言時刻はそのファイルの更新時刻を超えないため、残りのファイルから上位 50 件に入るセッションは出ない (`。` のような高頻度語対策として上限を維持する)
 
-クエリが空でない時、当たったファイルは最後まで読む。一番新しい当たりはファイルの最後の行にあるかもしれない。
-
-1 回で読む量の上限は持たない。量で止めると、期間を広げても古い方に届かず、どこまで探したかも言えない。範囲は人が since / until で、かける時間は timeout で決める。
-
-応答は当たりに加えて、どこまで探したかを返す: 候補のファイルの数 (`files_total`)、読み終えた数 (`files_searched`)、読み終えた中で一番古いファイルの更新時刻 (`oldest_searched_mtime`)、止まった理由 (`ended_by`: `all` / `timeout` / `hit_limit`)。until が since より古いか同じ (範囲が空) 要求は、読まずに `invalid_args` で断る。
-
-続きを取る仕組みは持たない。先を探すなら、人が until を動かすか timeout を伸ばして検索し直す。
+- **ファイル末尾までの走査**: クエリ非空時、ヒットしたファイルは最後まで読み切る (最新ヒットが最終行にある可能性があるため)
+- **総読み込みバイト上限を持たない**: バイト量で打ち切ると期間を広げても古い方へ届かず探索範囲も説明できない。範囲は `since` / `until`、所要時間は `timeout` でユーザが制御する
+- **探索範囲の返却**: 応答にはヒット一覧に加え、候補ファイル数 (`files_total`)・走査完了数 (`files_searched`)・走査済み最古ファイルの更新時刻 (`oldest_searched_mtime`)・停止理由 (`ended_by`: `all` / `timeout` / `hit_limit`) を含める。`until` が `since` より古いか同じ (空範囲) 要求は読まずに `invalid_args` で拒否する
+- **続き取得なし**: カーソル継続機構は持たない。さらに先を探す場合はユーザが `until` をずらすか `timeout` を伸ばして再検索する
 
 ### 2.3 検索結果リスト
 
-各行: リポ / wt・ws / SID / 最新の当たりの時刻 (今からの時間差) / サイズ (ファイルサイズ) / 検索マッチテキストのサマリ (ユーザ・エージェントメッセージの区別がつく形) をブロックにしてリスト表示。
+各行はブロック形式で「リポ / wt・ws / SID / 最新のヒット時刻 (現在との差) / ファイルサイズ / マッチテキストのサマリ (ユーザ・エージェントの区別付き)」を表示する。
 
-並びと時刻 (kawaz 2026-11-24。要るのは最新の発言の順で、セッションの開始日は要らない):
+**並び順と時刻** (kawaz 2026-11-24。必要なのは最新発言の順であり、セッション開始日ではない):
 
-- 最新の当たりの時刻 (wire の `latest_match_at`) は、そのセッションでクエリの語を含む発言のうち一番新しいものの時刻。クエリが空なら全部の発言が当たりなので、ファイルの最後の書き込み (更新時刻)
-- セッションは最新の当たりの時刻の新しい順に並べる。並べるのは daemon で、webui は届いた順に出す
-- 50 件を超えて当たったら、最新の当たりの時刻が新しい方から 50 件を返す
-- サマリは当たった発言のうち新しい方から 3 件を、新しい順に並べる
+- 最新のヒット時刻 (wire の `latest_match_at`): クエリ語を含む発言のうち最新のものの時刻 (クエリ空時はファイル更新時刻)
+- 並び順: `latest_match_at` の新しい順に daemon が並べ替え、webui は受信順に表示する
+- 上限切り詰め: 50 件超ヒットした場合は `latest_match_at` が新しい上位 50 件を返す
+- サマリ: ヒット発言のうち新しい方から 3 件を新しい順に並べる
 
-結果の下に、どこまで探したかを 1 行で出す:
+結果の下部に探索範囲を 1 行で表示する (「N 日前」は `oldest_searched_mtime` 基準で、1 日未満は時間、1 時間未満は分で表記):
 
-| 止まった理由 | 文 |
+| 止まった理由 | 表示文 |
 |---|---|
-| 全部読んだ | `182 ファイルを全部探した` |
-| timeout | `候補 182 ファイルのうち 84 ファイル、13 日前まで探した結果` |
-| 50 件 (50 件を超えて当たった、または残りのファイルが 50 件に入らない) | `新しい順に 50 件。候補 182 ファイルのうち 84 ファイル、13 日前まで探した結果` |
-
-「N 日前」は読み終えた一番古いファイルの更新時刻から。1 日未満は時間、1 時間未満は分で言う。
+| 全部読んだ (`all`) | `182 ファイルを全部探した` |
+| 時間切れ (`timeout`) | `候補 182 ファイルのうち 84 ファイル、13 日前まで探した結果` |
+| 50 件上限 (`hit_limit`: 50 件超ヒット、または残りファイルが上位 50 件に入り得ない) | `新しい順に 50 件。候補 182 ファイルのうち 84 ファイル、13 日前まで探した結果` |
 
 ### 2.4 選択 → セッションのブックマーク
 
-語: この節の「ブックマーク」はセッション単位のもの (SESSIONS の Bookmarks、セッションのヘッダと検索結果の ☆⭐)。TL の項目のブックマーク ([DR-0058](./DR-0058-timeline-bookmarks.md)) とは別物で、名前の分け方は [DR-0043](./DR-0043-sidebar-folds-and-globals.md) §11
+> 用語: 本節の「ブックマーク」はセッション単位のもの (SESSIONS の Bookmarks、セッションヘッダおよび検索結果の ☆⭐)。Timeline 項目のブックマーク ([DR-0058](./DR-0058-timeline-bookmarks.md)) とは別物であり、用語の区別は [DR-0043](./DR-0043-sidebar-folds-and-globals.md) §11 を参照。
 
-- クリックでそのセッションを選択 → **SESSIONS の Bookmarks**に保存・マーキング
-- ブックマークの identity はセッションの **作業ディレクトリ (`cwd`)** (kawaz 2026-10-02)。同じディレクトリで動くセッションは基本 1 つで、世代交代すると新しい sid が同じディレクトリで動き出すため、ブックマークはディレクトリに付ける (新セッションで付け直さずに済む)。repo 単位 (`repo_root`) には束ねない — 同じ repo でも worktree / workspace ごとに役割が違うため
-- key は接続中 peer の `PeerInfo.cwd` と検索結果の `SessionSearchHit.cwd` の文字列そのもの (両者は同じ「セッションの作業ディレクトリ」を指すので導出なしで揃う)。`cwd` が null の検索結果 (jsonl から復元できなかった) はブックマークできない (☆ を出さない)
-- Files ツリーのお気に入りも同じ `cwd` を key にする (同じ理由で worktree ごとに分ける)
-- 表示規則: ブックマークしたディレクトリに接続中 peer が 1 つ以上あれば、その全員をそのブックマークの下に列挙する (世代交代中の旧・新セッションをどちらも落とさない)。0 ならブックマークした時に凍結した検索ヒットを表示する
-- SESSIONS サイドバーに表示され、Files (パスが現存するなら) / TL 等が閲覧可能
-- ccmsg 接続なしで daemon 仲介のみで動く (transcript_read は path ベースで拡張が要る —現行は hello 済みセッションの announce した path しか読めない、§ 3 設計判断)
+- 検索結果クリックでセッションを選択し、**SESSIONS の Bookmarks** に保存・マーキングする
+- **identity は `cwd`** (kawaz 2026-10-02): 同一ディレクトリで動くセッションは基本的に 1 つであり、世代交代して新 `sid` に切り替わっても付け直さずに済むよう作業ディレクトリ単位で管理する (`repo_root` 単位には束ねない — 同一リポでも worktree / workspace ごとに役割が異なるため)
+- **キーの一致**: 接続中 peer の `PeerInfo.cwd` と検索結果の `SessionSearchHit.cwd` をそのままキーとする (`cwd` が null で復元不能な検索結果はブックマーク不可とし ☆ を出さない)。Files ツリーのお気に入りも同じ `cwd` キーを使う
+- **表示規則**: ブックマーク先ディレクトリに接続中 peer が 1 つ以上あれば全員を配下に列挙する (世代交代中の新旧セッションをどちらも落とさない)。0 件ならブックマーク時に凍結した検索ヒットを表示する
+- SESSIONS サイドバーから Files (パス現存時) や Timeline を閲覧できる。ccmsg 未接続でも daemon 仲介のみで動作する (§3.1)
 
 ## 3. 設計判断 (SS-Q1=a / SS-Q2=a 裁定済み)
 
 ### 3.1 daemon 側: 新 op 群
 
-- `session_search`: § 2.1 のパラメータ → § 2.2 の 3 段 → § 2.3 の行データを返す。クエリ parser は protocol package の直列化可能な AND/OR 正規表現構造を webui と共有する
-- 過去セッションの transcript / files 閲覧 (**SS-Q1=a**): daemon が jsonl から cwd を復元し「仮想 session」として既存 transcript_read / fs_list / fs_read を path ベースで拡張。
-  認可は user role のみ (webui 経由限定)
-- 走査範囲は daemon が既に agents poll で検出している config_dir 群の projects/ 配下に限定
-- 同じ接続から次の `session_search` が来たら、その接続で走っている検索を止め、`search_superseded` で答える (kawaz 2026-11-24)。前の検索の答えはもう待たれていない。接続が切れた時も止める。1 つの session id 丸ごと (UUID) で引く検索 (終了済みのセッションを開いた時の `SessionView` の引き。1 ファイルで一瞬) は止める・止められるの対象にしない。Session Search のパネルと同じ接続を使うので、対象にするとパネルの検索を止めてしまう。違う接続の検索は互いに止めない
+- **`session_search`**: §2.1 のパラメータを受け、§2.2 の 3 段検索を実行して §2.3 の行データを返す。クエリパーサは protocol パッケージの直列化可能な AND/OR 正規表現構造を webui と共有する
+- **過去セッションの閲覧 (`SS-Q1=a`)**: daemon が jsonl から `cwd` を復元し、「仮想セッション」として既存 `transcript_read` / `fs_list` / `fs_read` をパスベースで拡張する。認可は `user` role (webui 経由) のみに限定する
+- **走査範囲**: daemon が agents poll で検出済みの `config_dir` 群の `projects/` 配下に限定する
+- **後発検索によるキャンセル** (kawaz 2026-11-24): 同一接続から次の `session_search` が届いたら、その接続で実行中の検索を中断して `search_superseded` を返す (接続切断時も中断する)。ただし単一 `sid` 完全一致 (UUID) での検索 (終了済みセッションを開いた際の `SessionView` 補完で 1 ファイル一瞬) は中断・被中断の対象外とし、同接続のパネル検索を邪魔しない。異なる接続間の検索は互いに干渉しない
 
-### 3.2 セッションのブックマークの保存先 (**SS-Q2=a**)
+### 3.2 セッションのブックマークの保存先 (`SS-Q2=a`)
 
-webui localStorage。daemon 側の永続化はしない。
+webui の `localStorage` に保存し、daemon 側での永続化は行わない。
 
-- key `ccmsg.sessionBookmarks`、値は `{ v: 1, bookmarks: [...] }`。ブックマークはブックマークした時に凍結した記録で、形は webui が自分のスキーマ (`SessionBookmarkSchema`: sid、cwd、repo、ws、title、transcript の file、updated_at、model / effort) で持ち、protocol の `SessionSearchHit` とは切り離す。protocol が検索結果に field を足しても保存済みのブックマークは読める ([DR-0038](./DR-0038-json-is-parsed-by-schema.md) §3)
-- 読み込みは保存されうる形の union で読む: 今の `{ v: 1, bookmarks }` と、`SessionSearchHit` をそのまま並べた配列 (ブックマークに要る field だけを取り、`cwd` が null の記録はブックマークにならない)。どの形でも読めない値は丸ごと読まず (ブックマークなし)、読めなかったことと理由を console に出す。読んだブックマークは `cwd` で索引し、同じ `cwd` の記録が複数あれば `updated_at` が最新のものを採る
-- 凍結した記録の repo/ws・title は、その sid のセッションが接続中・稼働中の間 live 側の値で補修する
+- **スキーマ分離**: キーは `ccmsg.sessionBookmarks`、値は `{ v: 1, bookmarks: [...] }`。ブックマーク時に凍結した記録は webui 独自スキーマ (`SessionBookmarkSchema`: `sid` / `cwd` / `repo` / `ws` / `title` / transcript file / `updated_at` / `model` / `effort`) で保持し、protocol の `SessionSearchHit` から切り離す (protocol のフィールド追加で保存済みデータが壊れない、[DR-0038](./DR-0038-json-is-parsed-by-schema.md) §3)
+- **読み込みとマイグレーション**: 現行の `{ v: 1, bookmarks }` と、`SessionSearchHit` 配列 (必要フィールドのみ抽出し `cwd === null` を除外) の union として読み込む。どちらでも読めない値は丸ごと無視し (ブックマークなし)、理由を console へ出力する。読み込み後は `cwd` で索引化し、同一 `cwd` が複数ある場合は `updated_at` が最新のものを採用する
+- **live 補修**: 凍結記録の `repo` / `ws`・`title` は、該当 `sid` が接続中・稼働中の間は live 側の値で補修する
 
 ## 4. Phase 分割
 
 | Phase | スコープ |
 |---|---|
 | Phase 0 | 本 DR + 裁定 |
-| Phase 1 | daemon: session_search op (3 段検索) + 過去セッション transcript 読み出しの拡張 |
+| Phase 1 | daemon: `session_search` op (3 段検索) + 過去セッション transcript 読み出しの拡張 |
 | Phase 2 | webui: 検索フォーム + 結果リスト |
-| Phase 3 | webui: セッションのブックマーク (サイドバー統合、Files/TL 閲覧) |
+| Phase 3 | webui: セッションのブックマーク (サイドバー統合、Files / TL 閲覧) |
 
 ## 5. 関連
 
 - kawaz (要件全文)
-- DR-0009 (transcript access) — 読み出し経路の拡張元
-- DR-0020 (session status) — grep→parse→strict の前例
+- [DR-0009](./DR-0009-session-transcript-access.md) (transcript access) — 読み出し経路の拡張元
+- [DR-0020](./DR-0020-session-status-tab.md) (session status) — `grep → parse → strict` の前例
