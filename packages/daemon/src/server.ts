@@ -95,7 +95,11 @@ import {
   readAgyResponse,
   readAgyStepOutput,
 } from "./agy-view.ts";
-import { AgyTranscriptFollows, watchTranscript } from "./agy-transcript-follow.ts";
+import {
+  AgyTranscriptFollows,
+  readTranscriptFrom,
+  watchTranscript,
+} from "./agy-transcript-follow.ts";
 import { productionKillDeps, sessionKill } from "./session-kill.ts";
 import {
   productionSessionRenameDeps,
@@ -735,7 +739,9 @@ export function createDaemon(host: DaemonHost): Daemon {
     }),
     agyTranscripts: new AgyTranscriptFollows<Conn>({
       fileOf: (sid, agyid) => agyTranscriptFile(agyDirOf(daemon), agyHomeOf(daemon), sid, agyid),
-      watch: (file, changed) => watchTranscript(file, changed, { error: (msg) => log.error(msg) }),
+      read: readTranscriptFrom,
+      watch: (target, changed) =>
+        watchTranscript(target, changed, { error: (msg) => log.error(msg) }),
       push: (conn, agyid, read) => send(conn, { ev: "agy_transcript", agyid, ...read }),
       log: { error: (msg) => log.error(msg) },
     }),
@@ -4809,6 +4815,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         req.sid,
         req.agyid,
         req.step,
+        daemon.agyTranscripts.checkedDir(req.sid, req.agyid, conn),
       );
       if (!read.ok) sendErr(conn, read.code, read.msg);
       else send(conn, { ok: true, text: read.value });

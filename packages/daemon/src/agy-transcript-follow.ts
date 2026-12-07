@@ -17,7 +17,8 @@
 // follows it, the directory the transcript is in is watched, and each
 // notification of the transcript reads from where the last read left off (one
 // notification may stand for more than one append; their count is not relied
-// on). agy writes the transcript with no handle kept open between writes: a
+// on). A directory not created yet is watched through the nearest one that
+// exists (watchTranscript). agy writes the transcript with no handle kept open between writes: a
 // child's transcript notified each of its 9 appends, with or before the size
 // seen by stat (macOS, Bun, docs/findings/2026-12-08-agy-child-transcript-watch.md),
 // unlike agy's output, which is written through a handle kept open and
@@ -27,6 +28,12 @@
 // of the output while one runs reads once more after it. The reply and then the
 // events go out in the order the file was read, so a tab appends each event to
 // what it has.
+//
+// A subscription is registered as it starts, before the reads it waits on, so
+// an unsubscribe or a closed connection meanwhile ends it too. After each
+// change of the subscriptions the watch is set to match them: a conversation
+// has a watch exactly while it has a subscription of a descendant (one still
+// starting included), never one without the other.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { errorText } from "@ccmsg/protocol/parse";
@@ -50,6 +57,16 @@ interface Follow<C> {
   again: boolean;
 }
 
+/** One connection's subscription of one conversation: starting (the scope
+ * check and the first read are under way) or following. */
+interface Subscription<C> {
+  sid: string;
+  /** What the scope check found, once it did. */
+  target: AgyTranscriptTarget | null;
+  /** Set once the first read is sent. */
+  follow: Follow<C> | null;
+}
+
 /** A watch of a file, stopped by `close`. */
 export interface FileWatch {
   close(): void;
@@ -60,9 +77,11 @@ export interface AgyTranscriptFollowDeps<C> {
    * `sid`: a conversation `sid` started or one of its descendants
    * (agy-view.ts's agyTranscriptFile). */
   fileOf(sid: string, agyid: string): Promise<AgyViewAnswer<AgyTranscriptTarget>>;
-  /** Call `changed` whenever `file` may have changed, until closed
-   * (watchTranscript). Null when it cannot be watched. */
-  watch(file: string, changed: () => void): FileWatch | null;
+  /** Call `changed` whenever the transcript of `target` may have changed,
+   * until closed (watchTranscript). Null when it cannot be watched. */
+  watch(target: AgyTranscriptTarget, changed: () => void): FileWatch | null;
+  /** The complete lines of `file` from byte `from` (readTranscriptFrom). */
+  read(file: string, from: number): Promise<AgyTranscriptLines>;
   /** Send `conn` the lines conversation `agyid`'s transcript grew by. */
   push(conn: C, agyid: string, read: AgyTranscriptLines): void;
   log: { error(msg: string): void };
@@ -70,8 +89,9 @@ export interface AgyTranscriptFollowDeps<C> {
 
 /** The complete lines of `file` from byte `from`: the lines (empty ones left
  * out) and the offset past the last newline read. A file shorter than `from`
- * (replaced by one that is not its continuation) is read from its start. */
-async function readFrom(file: string, from: number): Promise<AgyTranscriptLines> {
+ * (replaced by one that is not its continuation) is read from its start. A
+ * file that does not exist reads as empty. */
+export async function readTranscriptFrom(file: string, from: number): Promise<AgyTranscriptLines> {
   let handle: fs.promises.FileHandle;
   try {
     handle = await fs.promises.open(file, "r");
@@ -100,30 +120,100 @@ async function readFrom(file: string, from: number): Promise<AgyTranscriptLines>
   }
 }
 
-/** Watches the directory `file` is in for changes of `file` (a write, or a
- * file put in its place), calling `changed` for each. Null, with why in the
- * log, when the directory cannot be watched (not made yet). */
+/** Whether `dir` is a directory (a symbolic link to one included, DR-0008). */
+function isDirectory(dir: string): boolean {
+  try {
+    return fs.statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Watches directory `dir`, calling `listener` with the name of each entry
+ * that changed (null when not known), until closed. Throws when `dir` cannot
+ * be watched. */
+export type WatchDirectory = (dir: string, listener: (name: string | null) => void) => FileWatch;
+
+/** WatchDirectory by the runtime's fs.watch.
+ *
+ * Measured on macOS (Bun 1.4.4): a change made right after the watch is
+ * created can go unnotified (3〜6 of 100 with 4 processes doing the same at
+ * once, 0 of 80 with one; docs/findings/2026-12-08-agy-child-transcript-watch.md).
+ * A write in that window reaches the tab with the next write's notification,
+ * since each read goes from where the last one ended. */
+function watchDirectory(log: { error(msg: string): void }): WatchDirectory {
+  return (dir, listener) => {
+    const watcher = fs.watch(dir, (_event, name) => listener(name));
+    watcher.on("error", (error) => log.error(`agy: ${dir}: watch: ${errorText(error)}`));
+    return watcher;
+  };
+}
+
+/** Watches for changes of the transcript of `target` (a write, or a file put
+ * in its place), calling `changed` for each. The directory watched is the one
+ * the transcript is in (`logs/`); while it is not created yet, the nearest
+ * directory above it that exists, up to agy's brain root, and once a
+ * directory below is created the watch moves down to it, calling `changed`
+ * when it reaches `logs/` (the transcript may be there already). Null, with
+ * why in the log, when no directory can be watched. */
 export function watchTranscript(
-  file: string,
+  target: AgyTranscriptTarget,
   changed: () => void,
   log: { error(msg: string): void },
+  watchDir: WatchDirectory = watchDirectory(log),
 ): FileWatch | null {
-  const name = path.basename(file);
-  try {
-    const watcher = fs.watch(path.dirname(file), (_event, changedName) => {
-      if (changedName === null || changedName === name) changed();
-    });
-    watcher.on("error", (error) => log.error(`agy: ${file}: watch: ${errorText(error)}`));
-    return watcher;
-  } catch (error) {
-    log.error(`agy: ${file}: not watched: ${errorText(error)}`);
+  const name = path.basename(target.file);
+  // From the transcript's directory up to the brain root.
+  const levels: string[] = [];
+  for (let dir = path.dirname(target.file); ; dir = path.dirname(dir)) {
+    levels.push(dir);
+    if (dir === target.brainRoot || dir === path.dirname(dir)) break;
+  }
+  let watch: FileWatch | null = null;
+  let level = -1;
+  let closed = false;
+  const attach = (): boolean => {
+    // Moved down as long as a deeper directory exists: one created while the
+    // watch above it was being set is found here.
+    for (;;) {
+      const deepest = levels.findIndex(isDirectory);
+      if (deepest === -1) return false;
+      if (deepest === level) return true;
+      let next: FileWatch;
+      try {
+        next = watchDir(levels[deepest] ?? "", (changedName) => {
+          // A watch replaced by a deeper one may still notify: not its turn.
+          if (closed || deepest !== level) return;
+          if (level === 0) {
+            if (changedName === null || changedName === name) changed();
+            return;
+          }
+          if (attach() && level === 0) changed();
+        });
+      } catch (error) {
+        log.error(`agy: ${levels[deepest] ?? ""}: not watched: ${errorText(error)}`);
+        return false;
+      }
+      watch?.close();
+      watch = next;
+      level = deepest;
+    }
+  };
+  if (!attach()) {
+    log.error(`agy: ${target.file}: no directory to watch`);
     return null;
   }
+  return {
+    close: () => {
+      closed = true;
+      watch?.close();
+    },
+  };
 }
 
 export class AgyTranscriptFollows<C> {
   /** By agyid, each connection's subscription. */
-  private readonly follows = new Map<string, Map<C, Follow<C>>>();
+  private readonly subscriptions = new Map<string, Map<C, Subscription<C>>>();
   /** By agyid, the watch of a followed descendant's transcript. */
   private readonly watches = new Map<string, FileWatch>();
 
@@ -132,72 +222,127 @@ export class AgyTranscriptFollows<C> {
   /** Follow conversation `agyid` on `conn`, for the Timeline of session
    * `sid`: `reply` gets the transcript as it is now, before any event of the
    * subscription goes out. A subscribe of a conversation `conn` already
-   * follows reads it whole again. */
+   * follows takes the place of the one before (reads it whole again, or, when
+   * refused, leaves `conn` following nothing of it). */
   async subscribe(
     sid: string,
     agyid: string,
     conn: C,
     reply: (answer: AgyViewAnswer<AgyTranscriptLines>) => void,
   ): Promise<void> {
-    const target = await this.deps.fileOf(sid, agyid);
-    if (!target.ok) {
-      reply(target);
+    const subscription: Subscription<C> = { sid, target: null, follow: null };
+    this.byConnOf(agyid).set(conn, subscription);
+    this.syncWatch(agyid);
+    const current = () => this.subscriptions.get(agyid)?.get(conn) === subscription;
+    const end = () => {
+      if (current()) this.unsubscribe(agyid, conn);
+    };
+    const found = await this.deps.fileOf(sid, agyid);
+    if (!found.ok) {
+      end();
+      reply(found);
       return;
     }
-    const { file, descendant } = target.value;
-    // Watched before the first read, so no write after it goes unnoticed.
-    if (descendant && !this.watches.has(agyid)) {
-      const watch = this.deps.watch(file, () => this.wrote(agyid));
-      if (watch !== null) this.watches.set(agyid, watch);
+    const target = found.value;
+    if (current()) {
+      subscription.target = target;
+      // Watched before the first read, so no write after it goes unnoticed.
+      if (!this.syncWatch(agyid)) {
+        end();
+        reply({ ok: false, code: "internal", msg: `agyid ${agyid} の transcript を監視できない` });
+        return;
+      }
     }
     let read: AgyTranscriptLines;
     try {
-      read = await readFrom(file, 0);
+      read = await this.deps.read(target.file, 0);
     } catch (error) {
-      this.stopWatchIfUnfollowed(agyid);
+      end();
       reply({ ok: false, code: "internal", msg: errorText(error) });
       return;
     }
-    let byConn = this.follows.get(agyid);
-    if (byConn === undefined) {
-      byConn = new Map();
-      this.follows.set(agyid, byConn);
-    }
-    const follow: Follow<C> = { conn, file, offset: read.end, running: null, again: false };
-    byConn.set(conn, follow);
     reply({ ok: true, value: read });
+    // Unsubscribed (or subscribed again) while it started: nothing to follow.
+    if (!current()) return;
+    const follow: Follow<C> = {
+      conn,
+      file: target.file,
+      offset: read.end,
+      running: null,
+      again: false,
+    };
+    subscription.follow = follow;
     // A write notified between the watch and the follow above found no one
     // to read for: read on once, which sends nothing if nothing was written.
-    if (descendant) this.readOn(agyid, follow);
+    if (target.descendant) this.readOn(agyid, follow);
   }
 
   unsubscribe(agyid: string, conn: C): void {
-    const byConn = this.follows.get(agyid);
+    const byConn = this.subscriptions.get(agyid);
     if (byConn === undefined) return;
     byConn.delete(conn);
-    if (byConn.size === 0) this.follows.delete(agyid);
-    this.stopWatchIfUnfollowed(agyid);
-  }
-
-  private stopWatchIfUnfollowed(agyid: string): void {
-    if (this.follows.has(agyid)) return;
-    this.watches.get(agyid)?.close();
-    this.watches.delete(agyid);
+    if (byConn.size === 0) this.subscriptions.delete(agyid);
+    this.syncWatch(agyid);
   }
 
   /** A connection that closed follows nothing. */
   unsubscribeAll(conn: C): void {
     // A Map's iteration goes on past the entries deleted on the way.
-    for (const agyid of this.follows.keys()) this.unsubscribe(agyid, conn);
+    for (const agyid of this.subscriptions.keys()) this.unsubscribe(agyid, conn);
+  }
+
+  /** Whether conversation `agyid` has a watch of its transcript. */
+  watching(agyid: string): boolean {
+    return this.watches.has(agyid);
+  }
+
+  /** The conversation's directory the scope check found for `conn`'s
+   * subscription of `agyid` for the Timeline of session `sid`, while it lasts
+   * (agy_step_output_read reads under it without checking again). */
+  checkedDir(sid: string, agyid: string, conn: C): string | undefined {
+    const subscription = this.subscriptions.get(agyid)?.get(conn);
+    return subscription?.sid === sid ? subscription.target?.dir : undefined;
+  }
+
+  private byConnOf(agyid: string): Map<C, Subscription<C>> {
+    let byConn = this.subscriptions.get(agyid);
+    if (byConn === undefined) {
+      byConn = new Map();
+      this.subscriptions.set(agyid, byConn);
+    }
+    return byConn;
+  }
+
+  /** Sets the watch of `agyid` to match its subscriptions: one while any of
+   * them is of a descendant, none otherwise. False when one is needed and
+   * cannot be set. */
+  private syncWatch(agyid: string): boolean {
+    let needed: AgyTranscriptTarget | undefined;
+    for (const subscription of this.subscriptions.get(agyid)?.values() ?? []) {
+      if (subscription.target?.descendant === true) needed = subscription.target;
+    }
+    const watch = this.watches.get(agyid);
+    if (needed === undefined) {
+      watch?.close();
+      this.watches.delete(agyid);
+      return true;
+    }
+    if (watch !== undefined) return true;
+    const made = this.deps.watch(needed, () => this.wrote(agyid));
+    if (made === null) return false;
+    this.watches.set(agyid, made);
+    return true;
   }
 
   /** agy wrote a line of conversation `agyid`'s output, or the transcript of
    * a followed descendant changed: each tab following it is sent what the
    * transcript grew by. */
   wrote(agyid: string): void {
-    const byConn = this.follows.get(agyid);
+    const byConn = this.subscriptions.get(agyid);
     if (byConn === undefined) return;
-    for (const follow of byConn.values()) this.readOn(agyid, follow);
+    for (const subscription of byConn.values()) {
+      if (subscription.follow !== null) this.readOn(agyid, subscription.follow);
+    }
   }
 
   private readOn(agyid: string, follow: Follow<C>): void {
@@ -209,8 +354,8 @@ export class AgyTranscriptFollows<C> {
       do {
         follow.again = false;
         try {
-          const read = await readFrom(follow.file, follow.offset);
-          if (this.follows.get(agyid)?.get(follow.conn) !== follow) return;
+          const read = await this.deps.read(follow.file, follow.offset);
+          if (this.subscriptions.get(agyid)?.get(follow.conn)?.follow !== follow) return;
           follow.offset = read.end;
           if (read.lines.length > 0 || read.start !== read.end) {
             this.deps.push(follow.conn, agyid, read);

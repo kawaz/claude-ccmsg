@@ -8,10 +8,12 @@ import * as path from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
   AgyTranscriptFollows,
+  readTranscriptFrom,
   watchTranscript,
   type AgyTranscriptLines,
+  type WatchDirectory,
 } from "../src/agy-transcript-follow.ts";
-import type { AgyViewAnswer } from "../src/agy-view.ts";
+import type { AgyTranscriptTarget, AgyViewAnswer } from "../src/agy-view.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
 import { defined } from "./helpers.ts";
 
@@ -30,23 +32,49 @@ interface HandWatch {
   closed: boolean;
 }
 
+/** The target of `file`: of a descendant or not, under a brain root of its own. */
+function targetOf(file: string, descendant: boolean): AgyTranscriptTarget {
+  return { file, dir: path.dirname(file), brainRoot: path.dirname(file), descendant };
+}
+
+/** A first read held by the test: let go to read the file, or failed. */
+interface HeldRead {
+  release: () => void;
+  fail: () => void;
+}
+
 /** Follows of transcript `file` for conversation `c1`, a conversation the
  * daemon started, and `k1`, a descendant of it (any other agyid is read for no
  * session), with what they push kept in order, a way to wait for the next
- * push, and the watches made. */
-function follows(file: string) {
+ * push, and the watches made. `holdReads` holds each first read (from byte 0)
+ * until the test lets it go, to order a subscribe against an unsubscribe.
+ * `watchable` false makes every watch fail. */
+function follows(file: string, options: { holdReads?: boolean; watchable?: boolean } = {}) {
   const pushed: Pushed[] = [];
   const waiters: Array<() => void> = [];
   const watches: HandWatch[] = [];
+  const held: HeldRead[] = [];
+  const heldWaiters: Array<() => void> = [];
   const f = new AgyTranscriptFollows<string>({
     fileOf: (_sid, agyid) =>
       Promise.resolve(
         agyid === "c1" || agyid === "k1"
-          ? { ok: true, value: { file, descendant: agyid === "k1" } }
+          ? { ok: true, value: targetOf(file, agyid === "k1") }
           : { ok: false, code: "not_found", msg: `${agyid} は無い` },
       ),
-    watch: (watched, changed) => {
-      const watch: HandWatch = { file: watched, fire: changed, closed: false };
+    read: (read, from) => {
+      if (options.holdReads !== true || from !== 0) return readTranscriptFrom(read, from);
+      return new Promise<AgyTranscriptLines>((resolve, reject) => {
+        held.push({
+          release: () => resolve(readTranscriptFrom(read, from)),
+          fail: () => reject(new Error("読み込みに失敗した")),
+        });
+        heldWaiters.shift()?.();
+      });
+    },
+    watch: (target, changed) => {
+      if (options.watchable === false) return null;
+      const watch: HandWatch = { file: target.file, fire: changed, closed: false };
       watches.push(watch);
       return {
         close: () => {
@@ -61,7 +89,28 @@ function follows(file: string) {
     log: { error: () => {} },
   });
   const nextPush = () => new Promise<void>((resolve) => waiters.push(resolve));
-  return { f, pushed, nextPush, watches };
+  /** The oldest first read held, once one is. */
+  const nextHeld = async (): Promise<HeldRead> => {
+    if (held.length === 0) await new Promise<void>((resolve) => heldWaiters.push(resolve));
+    return defined(held.shift(), "a held read");
+  };
+  /** How many watches are open now. */
+  const open = () => watches.filter((w) => !w.closed).length;
+  return { f, pushed, nextPush, watches, nextHeld, open };
+}
+
+/** Starts subscribing `conn` to `agyid`: the reply comes as the promise. */
+function subscribing(
+  f: AgyTranscriptFollows<string>,
+  agyid: string,
+  conn: string,
+): { replied: Promise<AgyViewAnswer<AgyTranscriptLines>>; done: Promise<void> } {
+  let settle: (answer: AgyViewAnswer<AgyTranscriptLines>) => void = () => {};
+  const replied = new Promise<AgyViewAnswer<AgyTranscriptLines>>((resolve) => {
+    settle = resolve;
+  });
+  const done = f.subscribe("s1", agyid, conn, settle);
+  return { replied, done };
 }
 
 async function subscribe(
@@ -69,12 +118,9 @@ async function subscribe(
   agyid: string,
   conn: string,
 ): Promise<AgyViewAnswer<AgyTranscriptLines>> {
-  let answer: AgyViewAnswer<AgyTranscriptLines> | undefined;
-  await f.subscribe("s1", agyid, conn, (a) => {
-    answer = a;
-  });
-  if (answer === undefined) throw new Error("subscribe did not reply");
-  return answer;
+  const { replied, done } = subscribing(f, agyid, conn);
+  await done;
+  return replied;
 }
 
 function transcript(): string {
@@ -195,30 +241,230 @@ describe("AgyTranscriptFollows", () => {
   });
 });
 
-describe("watchTranscript", () => {
-  test("says each write of the file, and a file put in its place", async () => {
+// DR-0073 §10 と §1: 購読の開始の途中で解除・切断・失敗が起きても、購読が
+// あれば監視があり、購読が無ければ監視は無い。
+describe("AgyTranscriptFollows の購読と監視の順序", () => {
+  test("(a) 最初の読み込みの途中で接続が切れると、購読も監視も残らない", async () => {
     const file = transcript();
-    const changes: Array<() => void> = [];
-    const changed = () => new Promise<void>((resolve) => changes.push(resolve));
-    const watch = watchTranscript(file, () => changes.shift()?.(), { error: () => {} });
-    try {
-      expect(watch).not.toBeNull();
-      const appended = changed();
-      fs.appendFileSync(file, '{"step_index":2}\n');
-      await appended;
-      const replaced = changed();
-      fs.writeFileSync(`${file}.tmp`, '{"step_index":0}\n');
-      fs.renameSync(`${file}.tmp`, file);
-      await replaced;
-    } finally {
-      watch?.close();
-    }
+    const { f, nextHeld, open, pushed } = follows(file, { holdReads: true });
+    const { replied, done } = subscribing(f, "k1", "tab");
+    const read = await nextHeld();
+    expect(open()).toBe(1);
+    f.unsubscribeAll("tab");
+    read.release();
+    await done;
+    expect((await replied).ok).toBe(true);
+    expect(open()).toBe(0);
+    expect(f.watching("k1")).toBe(false);
+    expect(f.checkedDir("s1", "k1", "tab")).toBeUndefined();
+    fs.appendFileSync(file, '{"step_index":2}\n');
+    f.wrote("k1");
+    expect(pushed).toEqual([]);
   });
 
-  test("a directory not made yet is not watched", () => {
+  test("(b) b の最初の読み込みの途中で a が解除しても、b の購読と監視が残る", async () => {
+    const file = transcript();
+    const { f, nextHeld, open, pushed, nextPush, watches } = follows(file, { holdReads: true });
+    const a = subscribing(f, "k1", "a");
+    (await nextHeld()).release();
+    await a.done;
+    const b = subscribing(f, "k1", "b");
+    const readOfB = await nextHeld();
+    f.unsubscribe("k1", "a");
+    expect(open()).toBe(1);
+    readOfB.release();
+    await b.done;
+    expect((await b.replied).ok).toBe(true);
+    expect(open()).toBe(1);
+    fs.appendFileSync(file, '{"step_index":2}\n');
+    const pushedOnce = nextPush();
+    defined(
+      watches.find((w) => !w.closed),
+      "open watch",
+    ).fire();
+    await pushedOnce;
+    expect(pushed.map((p) => p.conn)).toEqual(["b"]);
+    f.unsubscribe("k1", "b");
+    expect(open()).toBe(0);
+  });
+
+  test("(c) 最初の読み込みに失敗した購読は、開始中の別の購読が使う監視を閉じない", async () => {
+    const file = transcript();
+    const { f, nextHeld, open } = follows(file, { holdReads: true });
+    const a = subscribing(f, "k1", "a");
+    const readOfA = await nextHeld();
+    const b = subscribing(f, "k1", "b");
+    const readOfB = await nextHeld();
+    readOfB.fail();
+    await b.done;
+    expect((await b.replied).ok).toBe(false);
+    expect(open()).toBe(1);
+    readOfA.release();
+    await a.done;
+    expect((await a.replied).ok).toBe(true);
+    expect(open()).toBe(1);
+    expect(f.checkedDir("s1", "k1", "a")).toBe(path.dirname(file));
+    expect(f.checkedDir("s1", "k1", "b")).toBeUndefined();
+  });
+
+  test("拒否された購読は、同じ接続・同じ agyid の以前の購読を解除する", async () => {
+    const file = transcript();
+    let refuse = false;
+    const g = new AgyTranscriptFollows<string>({
+      fileOf: () =>
+        Promise.resolve(
+          refuse
+            ? { ok: false, code: "not_found", msg: "範囲外" }
+            : { ok: true, value: targetOf(file, true) },
+        ),
+      read: readTranscriptFrom,
+      watch: () => ({ close: () => {} }),
+      push: () => {},
+      log: { error: () => {} },
+    });
+    await subscribe(g, "k1", "tab");
+    expect(g.checkedDir("s1", "k1", "tab")).toBe(path.dirname(file));
+    refuse = true;
+    expect((await subscribe(g, "k1", "tab")).ok).toBe(false);
+    expect(g.checkedDir("s1", "k1", "tab")).toBeUndefined();
+    expect(g.watching("k1")).toBe(false);
+  });
+
+  test("監視を設定できない子孫の購読は拒否し、購読として残さない", async () => {
+    const { f } = follows(transcript(), { watchable: false });
+    const reply = await subscribe(f, "k1", "tab");
+    expect(reply.ok).toBe(false);
+    expect(f.checkedDir("s1", "k1", "tab")).toBeUndefined();
+  });
+
+  test("確認済みの会話のディレクトリは、同じセッションの購読の間だけ取得できる", async () => {
+    const file = transcript();
+    const { f } = follows(file);
+    await subscribe(f, "k1", "tab");
+    expect(f.checkedDir("s1", "k1", "tab")).toBe(path.dirname(file));
+    expect(f.checkedDir("s2", "k1", "tab")).toBeUndefined();
+    expect(f.checkedDir("s1", "k1", "other")).toBeUndefined();
+    f.unsubscribe("k1", "tab");
+    expect(f.checkedDir("s1", "k1", "tab")).toBeUndefined();
+  });
+});
+
+/** A directory watch a test drives: the directories watched in order, and
+ * a way to say an entry of one of them changed. */
+function handDirectories() {
+  const watched: Array<{ dir: string; listener: (name: string | null) => void; closed: boolean }> =
+    [];
+  const watchDir: WatchDirectory = (dir, listener) => {
+    const entry = { dir, listener, closed: false };
+    watched.push(entry);
+    return {
+      close: () => {
+        entry.closed = true;
+      },
+    };
+  };
+  /** Says entry `name` of the latest watch of `dir` changed. */
+  const notify = (dir: string, name: string | null) =>
+    defined(
+      watched.findLast((w) => w.dir === dir),
+      `a watch of ${dir}`,
+    ).listener(name);
+  return { watched, watchDir, notify };
+}
+
+// The directory watched is chosen by what exists on disk, and what notifies is
+// the test's: the runtime's fs.watch can miss a change made right after the
+// watch is created (docs/findings/2026-12-08-agy-child-transcript-watch.md).
+describe("watchTranscript", () => {
+  function conversationIn(root: string) {
+    const dir = path.join(root, "k1");
+    const logs = path.join(dir, ".system_generated", "logs");
+    return {
+      dir,
+      logs,
+      target: {
+        file: path.join(logs, "transcript_full.jsonl"),
+        dir,
+        brainRoot: root,
+        descendant: true,
+      } satisfies AgyTranscriptTarget,
+    };
+  }
+
+  test("logs/ があれば logs/ を監視し、transcript の変更だけを通知する", () => {
+    const { logs, target } = conversationIn(tmpDir("ccmsg-agy-follow-"));
+    fs.mkdirSync(logs, { recursive: true });
+    const { watched, watchDir, notify } = handDirectories();
+    let changes = 0;
+    const watch = watchTranscript(target, () => changes++, { error: () => {} }, watchDir);
+    expect(watch).not.toBeNull();
+    expect(watched.map((w) => w.dir)).toEqual([logs]);
+    notify(logs, "other.jsonl");
+    expect(changes).toBe(0);
+    notify(logs, "transcript_full.jsonl");
+    notify(logs, null);
+    expect(changes).toBe(2);
+    watch?.close();
+    expect(watched.every((w) => w.closed)).toBe(true);
+    notify(logs, "transcript_full.jsonl");
+    expect(changes).toBe(2);
+  });
+
+  // logs/ が未作成の子 (DR-0073 §10): 存在する最も近い親ディレクトリを監視し、
+  // logs/ が作成された時点で監視を移して通知する。
+  test("logs/ が未作成の間は存在する最も近い親を監視し、作成後は logs/ へ移して通知する", () => {
+    const root = tmpDir("ccmsg-agy-follow-");
+    const { dir, logs, target } = conversationIn(root);
+    const { watched, watchDir, notify } = handDirectories();
+    let changes = 0;
+    const watch = watchTranscript(target, () => changes++, { error: () => {} }, watchDir);
+    expect(watched.map((w) => w.dir)).toEqual([root]);
+    fs.mkdirSync(dir);
+    notify(root, "k1");
+    expect(watched.map((w) => [w.dir, w.closed])).toEqual([
+      [root, true],
+      [dir, false],
+    ]);
+    expect(changes).toBe(0);
+    fs.mkdirSync(logs, { recursive: true });
+    fs.writeFileSync(target.file, '{"step_index":0}\n');
+    notify(dir, ".system_generated");
+    // .system_generated と logs/ は同時に作成されている: logs/ まで移り、通知する。
+    expect(watched.map((w) => [w.dir, w.closed])).toEqual([
+      [root, true],
+      [dir, true],
+      [logs, false],
+    ]);
+    expect(changes).toBe(1);
+    // 置き換えた監視からの遅れた通知は無視する。
+    notify(dir, ".system_generated");
+    expect(changes).toBe(1);
+    notify(logs, "transcript_full.jsonl");
+    expect(changes).toBe(2);
+    watch?.close();
+  });
+
+  test("brain のルートも存在しない場合は監視を設定できない", () => {
     const errors: string[] = [];
-    const file = path.join(tmpDir("ccmsg-agy-follow-"), "logs", "transcript_full.jsonl");
-    expect(watchTranscript(file, () => {}, { error: (msg) => errors.push(msg) })).toBeNull();
-    expect(errors).toHaveLength(1);
+    const { target } = conversationIn(path.join(tmpDir("ccmsg-agy-follow-"), "brain"));
+    const { watched, watchDir } = handDirectories();
+    expect(
+      watchTranscript(target, () => {}, { error: (msg) => errors.push(msg) }, watchDir),
+    ).toBeNull();
+    expect(watched).toEqual([]);
+    expect(errors.length).toBeGreaterThan(0);
+  });
+
+  test("監視の設定に失敗した場合は null を返す", () => {
+    const { logs, target } = conversationIn(tmpDir("ccmsg-agy-follow-"));
+    fs.mkdirSync(logs, { recursive: true });
+    const errors: string[] = [];
+    const refusing: WatchDirectory = () => {
+      throw new Error("EMFILE");
+    };
+    expect(
+      watchTranscript(target, () => {}, { error: (msg) => errors.push(msg) }, refusing),
+    ).toBeNull();
+    expect(errors.length).toBeGreaterThan(0);
   });
 });

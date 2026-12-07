@@ -294,6 +294,15 @@ describe("the conversations a session's Timeline reads", () => {
     expect(crossed.error.code).toBe(ErrorCode.not_found);
   });
 
+  // 子の id が別のセッションの開始した会話の daemon の記録を持つ場合は、子として辿らない。
+  test("a child that is another session's conversation by the daemon's record is not followed", async () => {
+    const daemon = daemonWith({ ...tree, ...subagent("c1", "c2") });
+    const reply = await requestError(daemon, USER, subscribe("s1", "c2"));
+    expect(reply.error.code).toBe(ErrorCode.not_found);
+    // 開始したセッションからは、その会話として読める。
+    expect(await requestOk(daemon, USER, subscribe("s2", "c2"))).toMatchObject({ agyid: "c2" });
+  });
+
   test("a subagent record that names another conversation than its file is not followed", async () => {
     const daemon = daemonWith({
       "agy/c1/conversation.json": record("c1"),
@@ -342,8 +351,14 @@ describe("the conversations a session's Timeline reads", () => {
 // DR-0073 §10: a descendant runs in its root's agy process and writes no
 // output the daemon reads, so its transcript is followed by watching the file
 // while a tab follows it.
+// DR-0073 §10: a descendant runs in its root's agy process and writes no
+// output the daemon reads, so the daemon watches its transcript while a tab
+// follows it. What the watch notifies is watchTranscript's (its own tests);
+// here a notification is given by hand (the runtime's fs.watch can miss a
+// change made right after the watch is created,
+// docs/findings/2026-12-08-agy-child-transcript-watch.md).
 describe("following a descendant's transcript", () => {
-  test("the lines a child's transcript grows by come as ev:agy_transcript", async () => {
+  async function daemonWithChild() {
     const ctx = await startInProcessDaemon();
     const brain = path.join(ctx.daemon.home, ".gemini", "antigravity-cli", "brain");
     const write = (file: string, text: string) => {
@@ -351,12 +366,17 @@ describe("following a descendant's transcript", () => {
       fs.writeFileSync(file, text);
     };
     write(path.join(ctx.daemon.paths.stateDir, "agy", "c1", "conversation.json"), record("c1"));
-    write(
-      path.join(brain, "c1", ".system_generated", "subagents", "k1.json"),
-      JSON.stringify({ conversationId: "k1" }),
-    );
+    const subagentRecord = path.join(brain, "c1", ".system_generated", "subagents", "k1.json");
+    write(subagentRecord, JSON.stringify({ conversationId: "k1" }));
     const transcript = path.join(brain, "k1", ".system_generated", "logs", "transcript_full.jsonl");
     write(transcript, '{"step_index":0}\n');
+    const output = path.join(brain, "k1", ".system_generated", "steps", "2", "output.txt");
+    write(output, "子の出力");
+    return { ctx, subagentRecord, transcript };
+  }
+
+  test("a child's transcript is watched while followed, and the lines it grows by come as ev:agy_transcript", async () => {
+    const { ctx, transcript } = await daemonWithChild();
     try {
       const user = await userConn(ctx);
       const reply = await user.requestOk({
@@ -365,25 +385,40 @@ describe("following a descendant's transcript", () => {
         agyid: "k1",
       });
       expect(reply).toEqual({ ok: true, agyid: "k1", lines: ['{"step_index":0}'], end: 17 });
+      expect(ctx.daemon.agyTranscripts.watching("k1")).toBe(true);
       fs.appendFileSync(transcript, '{"step_index":1}\n');
-      const event = await user.readEvent("agy_transcript");
-      expect(event).toEqual({
+      ctx.daemon.agyTranscripts.wrote("k1");
+      expect(await user.readEvent("agy_transcript")).toEqual({
         ev: "agy_transcript",
         agyid: "k1",
         lines: ['{"step_index":1}'],
         start: 17,
         end: 34,
       });
-      // Once the first is sent, only the watch can say the next one.
-      fs.appendFileSync(transcript, '{"step_index":2}\n');
-      expect(await user.readEvent("agy_transcript")).toEqual({
-        ev: "agy_transcript",
-        agyid: "k1",
-        lines: ['{"step_index":2}'],
-        start: 34,
-        end: 51,
-      });
+      await user.requestOk({ op: "agy_transcript_unsubscribe", agyid: "k1" });
+      expect(ctx.daemon.agyTranscripts.watching("k1")).toBe(false);
       user.close();
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // DR-0073 §10 と範囲の確認の再利用: 購読中は、同じ接続・同じセッションの
+  // agy_step_output_read に確認済みの会話のディレクトリを使う。
+  test("a step's output is read with the scope its connection's subscription checked", async () => {
+    const { ctx, subagentRecord } = await daemonWithChild();
+    try {
+      const user = await userConn(ctx);
+      const other = await userConn(ctx);
+      await user.requestOk({ op: "agy_transcript_subscribe", sid: "s1", agyid: "k1" });
+      // 親の記録を削除すると、範囲を確認し直すリクエストは拒否される。
+      fs.rmSync(subagentRecord);
+      const read = { op: "agy_step_output_read" as const, sid: "s1", agyid: "k1", step: 2 };
+      expect(await user.requestOk(read)).toEqual({ ok: true, text: "子の出力" });
+      const refused = await other.request(read);
+      expect(refused.ok).toBe(false);
+      user.close();
+      other.close();
     } finally {
       await stopInProcessDaemon(ctx);
     }
