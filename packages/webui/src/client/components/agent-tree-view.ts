@@ -380,9 +380,9 @@ export function countRunsErrors(
 
 /** run 行の dot。
  *
- * Design rationale: 走行状態 (live/完了) と異常有無は直交する軸なので、error を
+ * Design rationale: 走行状態 (live/完了) と異常有無は直交する軸であるため、error を
  * dot 色で塗り潰すと「走っているのか止まったのか」が読めなくなる。完了 run は
- * 走行状態の情報量が無いので danger 色に倒し、live run は live 色を保ったまま
+ * 走行状態の情報量が無いため danger 色に倒し、live run は live 色を維持したまま
  * danger の halo を重ねて両方読めるようにする (「畳んだ状態で異常が分かる」を
  * 満たしつつ live 表示を壊さない)。 */
 export function runDotProps(

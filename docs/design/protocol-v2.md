@@ -126,7 +126,7 @@ topic は `peers` / `agents` / `session_status:<sid>` / `transcript:<sid>` / `ro
 - **mesh 認証の統合**: instance 間の認証には [mesh-peer-auth.md](./mesh-peer-auth.md) (Web PKI + 接続ごとの使い捨て鍵による JWS、`iss` / `aud` は endpoint URL の完全一致) を用いる。`role: instance` の `hello` に mesh-peer-auth §5.3 のフィールド (`ver` / `iss` / `aud` / `kid`) を載せ、認証を別チャネルにしない。自 instance の URL (`self`) は [mesh-self-identification.md](./mesh-self-identification.md) により起動時に確定する。
 - **instance 属性の付与**: session 系オブジェクト (`PeerInfo` / `AgentInfo` / `SessionSearchHit`) は `instance` を持つ。
 - **op 転送**: `locality: instance-local` の op は、接続先が担当でなければ mesh 経由で担当 instance へ転送する。到達不能なら `instance_unreachable` を返す。
-- room の持ち主 instance が `mid` / `seq` を発行。他 instance のメンバの post は持ち主へ転送
+- room の持ち主 instance が `mid` / `seq` を発行し、他 instance メンバの post は持ち主へ転送する。
 - **event の relay**: 発生元 instance を event に付与し (`instance` フィールド)、全量置換の意味論を持つ topic (`peers` / `agents`) は **instance ごとの全量置換**とする (複数 instance の全量が衝突しない)。
 
 ## 7. 契約を実行可能にする

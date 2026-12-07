@@ -14,7 +14,7 @@ origin: "kawaz 2026-11-29: 「agy ツールについて今は tl に何も出な
 
 ## 現状のデータ構造
 
-- **依頼**: `mcp__ccmsg-v1__agy` のツール呼び出しとして transcript に残るが、TL では汎用の tool のカードになる。
+- **依頼**: `mcp__ccmsg-v1__agy` のツール呼び出しとして transcript に記録されるが、TL では汎用ツールカードとして表示される。
 - **応答**: `agyid:<agyid> から:` 付きの `plugin_note` として会話に追加される。4096 bytes 以上は `output is <N> bytes, file: <path>` となり本文が TL に直接表示されない。
 - **agy 自身の transcript**: `~/.gemini/antigravity-cli/brain/<agyid>/.system_generated/logs/` に `transcript_full.jsonl` (全文) と `transcript.jsonl` (長文切り詰め、`truncated_fields` 付き) がある。1 行 1 step で、`type` は `USER_INPUT` (依頼)・`PLANNER_RESPONSE` (`content`・`thinking`・`tool_calls`、step ごとの `model` と使用量)・`GENERIC` (ツール結果)。長いツール出力は `.system_generated/steps/<n>/`、会話 DB は `~/.gemini/antigravity-cli/conversations/<agyid>.db` に置かれる。
 - **daemon の保存領域**: `<stateDir>/agy/<agyid>/` に `conversation.json` (メタ記録)、`request-<seq>.json` (依頼)、`response-<seq>.txt` (応答全文)、および実行プロセスの stream-json ログ `run-<…>/stdout.jsonl` (`step_update` に本文差分 `text_delta` が 1 行ずつ並ぶ) を保持している。

@@ -17,7 +17,7 @@ kawaz の「流行っててモダンなのだと何がある？」（2026-07-10�
 
 - 「単一モノリシック state library」時代は終焉し、client state = Zustand（DL 首位）/ server state = TanStack Query の分離がデファクトになった。ただし数画面のツール UI では分離は過剰。
 - **signals は React 以外のほぼ全メジャーで採用された**（Solid 源流 → preact / Angular / Vue / Svelte runes）。一方 TC39 Signals proposal は Stage 1 のままで、production 依拠は非推奨。
-- **「WS サーバイベント + UI 操作を typed action に正規化 → 単一 reducer、effect 層隔離」（DR-0005 §1 の設計）は 2026 年でも real-time frontend の advanced pattern として現役**。event-driven frontend の推奨パイプライン（Transport → Normalization → Reduction）と合流しており、signals はこれを置き換えない (state transition 記述 vs view 更新細粒度化で直交)。
+- **「WS サーバイベント + UI 操作を typed action に正規化 → 単一 reducer、effect 層隔離」（DR-0005 §1 の設計）は 2026 年でも real-time frontend の advanced pattern として現役**。event-driven frontend の推奨パイプライン（Transport → Normalization → Reduction）と合流しており、signals はこれを置き換えない（state transition 記述 vs view 更新細粒度化で直交する）。
 - 「Redux は古い」の実態は plain Redux boilerplate（action type 定数 + switch）への批判。Elm 風 pure update 関数として書くならモダンな設計のまま成立する。
 
 ### ビルドレス / Bun

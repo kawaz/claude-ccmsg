@@ -40,7 +40,7 @@
    * 別色とし、accent 色の FAB 上でも沈まない明るさを選ぶ。 */
   --cache-ring: #22c55e;
   /* keepalive 延命中の輪。本来のキャッシュ窓が閉じた後も延命で支えている状態を
-   * 通常の緑と区別する (同じ緑では本来の窓が「まだ 1 時間ある」としか読めない)。
+   * 通常の緑と区別する (同じ緑では本来の窓が「まだ 1 時間ある」としか読み取れない)。
    * 異常ではないため警告色 (--warn) とは別トークンにする。 */
   --cache-keepalive-ring: #eab308;
   /* 本文より濃い文字色。システムフォントの 400 と 700 の差は本文サイズでは
@@ -1570,10 +1570,10 @@ details[open] > summary > .session-tree-badges {
 
 /* 🔔 (未読 say) と 🔐 (未読の許可依頼) のバッジ (DR-0050 §3, §7)。
  * TL ツールバーと Sessions 行の共通部品 (NotificationBadges)。リンク自体は
- * 余白を持たず <emoji-badge> のサイズそのままにする。2 つの間隔は配置先で決める:
- * TL ツールバーはフィルタの入口なので指で押し違えない間隔 (.tl-toolbar-badges)、
- * Sessions 行は数のはみ出しの分 (.session-row-badges)。選択中 (TL がその種類だけを
- * 出している) の表示は TL ツールバー (.tl-toolbar-badges) だけが持ち、Sessions 行は
+ * 余白を持たず <emoji-badge> のサイズそのままにする。2 つの間隔は配置先で決定する:
+ * TL ツールバーはフィルタの入口であるため指で押し間違えない間隔 (.tl-toolbar-badges)、
+ * Sessions 行は件数のはみ出し分 (.session-row-badges)。選択中 (TL がその種別のみを
+ * 表示している) の表示は TL ツールバー (.tl-toolbar-badges) のみが持ち、Sessions 行は
  * 選択を持たない。
  * バッジ数値の背景は既定の 0.57 ではなく 0.588 とし、その他は部品既定のまま。 */
 .notif-badges {
@@ -3548,9 +3548,9 @@ a.composer-attachment-label:hover {
 }
 
 /* 選択中は枠だけでは分かりにくいため面を塗り、::before で箱の外へ縦 2px・横 4px
- * はみ出して余白を見せる。absolute の ::before で描くので箱 (行の高さ・並び) は広げず、
- * pointer-events: none で押せる範囲にも入れない。縦 2px は行 (⤒ ⤓ のボタンの高さ
- * 25px) の中で正方形 (20px) の上下に空いている 2.5px に収まり、色は --accent (青い 👤 が沈む) と
+ * はみ出して余白を見せる。absolute の ::before で描画するため箱 (行の高さ・並び) は広げず、
+ * pointer-events: none でヒット領域にも含めない。縦 2px は行 (⤒ ⤓ ボタンの高さ
+ * 25px) 内で正方形 (20px) の上下に空いている 2.5px に収まり、色は --accent (青い 👤 が沈む) と
  * --accent-surface (ダークで地と同化) の中間の濃さを取る。 */
 .tl-toolbar-badges .notif-badge[aria-current="true"]::before {
   content: "";
@@ -5041,7 +5041,7 @@ button.session-tab {
 
 /* TL の行の上下に置く全幅ボタン: 最上部の「過去分を上に/下に読み込む」(.tl-load-older)
  * と、フィルタ末尾の「TL に戻る」。押すとその位置に TL が展開されることを全幅で示し、
- * プライマリではない控えめな見た目に揃える。それ以外の操作のボタンには使わない。 */
+ * プライマリではない控えめな見た目に揃える。それ以外の操作ボタンには使用しない。 */
 .tl-wide-button {
   font: inherit;
   font-size: var(--font-size-md);
@@ -5340,7 +5340,7 @@ button.session-tab {
  *
  * Design rationale: `:not(details:not([open]) details)` のように祖先の [open] を
  * :has 内で参照すると、details 開閉のたびに Chrome が全子孫を再計算する
- * (実測: CPU 6 倍遅延の条件で、サイドバーの SESSIONS の fold を開くと中の 3,783 要素、
+ * (実測: CPU 6 倍遅延の条件で、サイドバーの SESSIONS の fold を開くと内部の 3,783 要素、
  * 約 50ms)。判定対象の
  * details 自身の [open] のみを見る形なら再計算は祖先 26 要素に留まる。 */
 .tl-item:has(details):not(:has(details[open]:not(.tl-item details details))) > .tl-item-raw-toggle {
@@ -5378,8 +5378,8 @@ button.session-tab {
 /* 入れ替わるラベルをサイズ固定で表示する部品 (StackedLabels、DR-0058 §3)。
  * 候補を同じセルに重ね、非表示側を visibility: hidden にすることで最大候補幅を
  * 保ち周囲のレイアウト揺れを防ぐ。data-shown のインデックスで切替 (最大 6 候補、
- * STACKED_LABELS_MAX)。用途: ☆/⭐ (StarMark。☆ は文字、⭐ は絵文字で、字の形も
- * 送りもフォントで違う)、SESSIONS 並べ替え (#peers-sort)。 */
+ * STACKED_LABELS_MAX)。用途: ☆/⭐ (StarMark。☆ は文字、⭐ は絵文字であり、字形も
+ * 字送りもフォントで異なる)、SESSIONS 並べ替え (#peers-sort)。 */
 .stacked-labels {
   display: inline-grid;
   place-items: center;
@@ -5411,9 +5411,9 @@ button.session-tab {
 }
 
 /* 項目の ☆ / ⭐ (BookmarkStar、DR-0058 §3)。各項目の右上角に absolute 配置し、
- * サイズは隣の jsonl トグルと同じ高さの正方形にする。項目の先頭の行 (fold の summary など
- * 小さい字の行) より高い箱を置くと、項目の下へはみ出して次の項目との間が詰まって見える
- * (箱は absolute なので項目の高さには入らない)。
+ * サイズは隣の jsonl トグルと同じ高さの正方形にする。項目の先頭行 (fold の summary など
+ * 小さい文字の行) より高い箱を配置すると、項目の下へはみ出して次の項目との間が詰まって見える
+ * (箱は absolute であるため項目の高さには含まれない)。
  * ⭐ (済) は常時表示、☆ は jsonl と同じ条件で表示 (uuid 無し項目は disabled で淡色化)。
  * z-index は付けない: 位置指定要素として本文より前面に出しつつ、sticky な TL ツールバー
  * (z-index: 1) の下へ潜らせるため。 */
@@ -5809,23 +5809,23 @@ button.session-tab {
   padding-top: var(--space-11);
 }
 
-/* 解決の付け外しで出入りする項目 (DR-0062 §13): 💬 のフィルタで
- * resolved が切れている時に解決済みにしたスレッドの項目 (開いていればその返信も、
- * 項目の持つスレッドの間の線も) は、薄くなりながら縦に縮んで消え、下の項目が上がって
- * きてその位置に来る。解決を外して並びに戻る時と、resolved のチェックの入り切りも
- * 同じ動きで開く・閉じる。スクロール位置は動かさない (高さが縮むことで詰まる)。
- * 動くのは、フィルタに入った後に解決が変わったスレッドの項目 (data-thread-motion)
- * と、resolved のチェックを切り替えた後の解決済みの項目だけ (comment-threads.ts の
- * ResolveMoves): フィルタに入った時の最初の描画と、他のチェックボックスの入り切りは
- * 動かさない。線は動きのあるリスト (data-comment-motion) の間だけ、付く・外れるのを
- * 太さと余白で動かす (隣のスレッドが一覧の頭になって線を失う時に、線の分だけ跳ねない)。
+/* 解決状態の切替で出入りする項目 (DR-0062 §13): 💬 フィルタで
+ * resolved が OFF の時に解決済みにしたスレッドの項目 (開いていればその返信も、
+ * 項目の持つスレッド間の区切り線も) は、フェードしながら縦に縮んで消え、下の項目が上がって
+ * きてその位置に来る。解決を解除して列に戻る時と、resolved チェックの ON / OFF も
+ * 同じアニメーションで開く・閉じる。スクロール位置は動かさない (高さが縮むことで詰まる)。
+ * アニメーションするのは、フィルタに入った後に解決状態が変わったスレッドの項目 (data-thread-motion)
+ * と、resolved チェックを切り替えた後の解決済みの項目のみ (comment-threads.ts の
+ * ResolveMoves): フィルタに入った時の初回描画と、他のチェックボックスの ON / OFF は
+ * アニメーションしない。区切り線はアニメーション中のリスト (data-comment-motion) の間のみ、付与・除去を
+ * 太さと余白で補間する (隣のスレッドが一覧の先頭になって区切り線を失う時に、線の分だけ跳ねない)。
  *
- * 作り: 隠すのは今までどおり display: none (下の隠れた形の規則と、上のチェック
- * ボックスの規則)。display を allow-discrete で終わりまで残し、高さを auto と 0 の間で
- * 補間する (interpolate-size)。高さが 0 になった後の行の間 (.tl-lines の gap) は、
- * 下の余白を gap の分だけ負にして消える前に詰める。縮んでいる間は押せず、はみ出しを
- * 切る。縮み終わると display: none で支援技術からも外れる。interpolate-size の無い
- * ブラウザと、動きを減らす設定 (prefers-reduced-motion) では動かさず一瞬で切り替わる。
+ * 実装: 隠すのは従来どおり display: none (下記の非表示状態の規則と、上記のチェック
+ * ボックスの規則)。display を allow-discrete で終了まで残し、高さを auto と 0 の間で
+ * 補間する (interpolate-size)。高さが 0 になった後の行間 (.tl-lines の gap) は、
+ * 下の余白 (margin-bottom) を gap の分だけ負にして消える前に詰める。縮んでいる間はクリックできず、はみ出しを
+ * 切り取る。縮み終わると display: none で支援技術からも外れる。interpolate-size 非対応の
+ * ブラウザと、動きを減らす設定 (prefers-reduced-motion) ではアニメーションせず即時に切り替わる。
  * 時間はパネルの出入り (.timeline-view の padding-right、.tl-auto-open-float) と
  * 同じ 180ms ease-out。 */
 .tl-lines[data-filter="comment"]:not([data-comment-show~="resolved"])
@@ -5888,15 +5888,15 @@ button.session-tab {
   cursor: progress;
 }
 
-/* フィルタ内では項目本文を 5〜6 行分 (8lh。lh は本文の字の normal の行の高さで、
- * ユーザの発言の字の行で約 6 行、markdown の箇条書きで約 5 行) にクランプする
- * (DR-0058 §6)。対象は応答・ユーザ発言本文、人のコメントの本文 (.tl-comment-body)、
- * 許可依頼中身 (.permit-content)、say 本文 (useFilterClamp.ts の
+/* フィルタ内では項目本文を 5〜6 行分 (8lh。lh は本文の文字の normal の行の高さであり、
+ * ユーザ発言の文字の行で約 6 行、markdown の箇条書きで約 5 行) にクランプする
+ * (DR-0058 §6)。対象は応答・ユーザ発言本文、ユーザコメントの本文 (.tl-comment-body)、
+ * 許可依頼の内容 (.permit-content)、say 本文 (useFilterClamp.ts の
  * CLAMPED_BODY_SELECTOR と同期)。未読/既読の識別部や操作行・引用はクランプ外に置き
- * (人のコメントの吹き出しは本文の字だけを抑え、頭の行・引用・操作のボタン・「返信」は
- * 抑えの外)、超過時 (data-clamped) は下 2 行を mask-image でフェードアウトする。
+ * (ユーザコメントの吹き出しは本文テキストのみを制限し、ヘッダ行・引用・操作ボタン・「返信」は
+ * 制限の外)、超過時 (data-clamped) は下 2 行を mask-image でフェードアウトする。
  * クリック展開 (data-expanded) や 💬 フィルタで開いたスレッド (data-thread-open、
- * DR-0062 §13) では解除する。戻す操作は持たない。 */
+ * DR-0062 §13) では解除する。元に戻す操作は持たない。 */
 .tl-lines[data-filter]
   > .tl-item:not([data-expanded], [data-thread-open])
   > :is(.tl-bubble-right, .tl-bubble-assistant):not(.tl-bubble-comment)
@@ -7080,8 +7080,8 @@ a.md-prose-file-link {
 
 /* fold 対象アイテム (thinking / tool_use / tool_result / meta 行 / システム由来 user)
  * はすべて「▶ 時刻 ラベル」の 1 行 summary 形式に統一する。list-style: none で
- * ブラウザ標準の marker を消し (Safari は list-style では消えず ::-webkit-details-marker
- * 側で消す)、::before で ▶/▼ を自前描画し全ブラウザで揃える (.tl-fold-group も共通)。 */
+ * ブラウザ標準の marker を除去し (Safari は list-style では除去されず ::-webkit-details-marker
+ * 側で除去する)、::before で ▶/▼ を自前描画し全ブラウザで揃える (.tl-fold-group も共通)。 */
 .tl-fold summary,
 .tl-fold-group summary {
   cursor: pointer;
@@ -7395,8 +7395,8 @@ a.md-prose-file-link {
   color: var(--fg-muted);
   font-size: var(--font-size-md);
   /* thinking にも通常出力に次ぐメッセージ枠を当てる。アシスタント出力
-   * (.tl-bubble-assistant) と同じ地の色・枠の色を使い、枠を実線でなく破線にし、
-   * 文字を淡色 (--fg-muted) で控えめなサイズにして格の違いを示す。 */
+   * (.tl-bubble-assistant) と同じ背景色・枠線色を使用し、枠線を実線ではなく破線にし、
+   * 文字を淡色 (--fg-muted) かつ控えめなサイズにして格の違いを示す。 */
   background: var(--assistant-bubble-bg);
   --md-surface: var(--assistant-bubble-bg);
   border: 1px dashed var(--assistant-bubble-border);
@@ -8567,9 +8567,9 @@ a.tl-attachment-file-path {
   border: 1px solid var(--border);
   border-radius: 0.6rem;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
-  /* 上下の余白 (パネルの上下の padding と子の間の gap) は詰める: 見出しの行と
-   * 下の操作の行の上下が空かないように (幅を問わず。スマホでは入力中の高さが
-   * 特に貴重)。左右はそのまま。 */
+  /* 上下の余白 (パネルの上下 padding と子要素間の gap) は詰める: 見出し行と
+   * 下の操作行の上下が空かないようにするため (幅を問わない。モバイルでは入力中の高さが
+   * 特に貴重)。左右は維持する。 */
   padding: var(--space-5) var(--space-9);
   display: flex;
   flex-direction: column;
@@ -8645,18 +8645,18 @@ a.tl-attachment-file-path {
   background: var(--bg-alt);
 }
 
-/* タッチの端末では、右下の入力欄の小さいボタン (見出しの × と下の行の 📎・📋) の
- * 押せる範囲を、見た目の大きさ・並び・高さを変えずに縦横 2.25rem (3 分割の送信の
- * ボタンのタッチの端末での高さ) に向けて広げる (DR-0035 §1)。
- * 広げるのはボタンの透明な疑似要素で、そこを押すとボタンを押したことになる。
- * 足りない分を両側に半分ずつ出し、隣の押せるもの・パネルの外の手前で止める:
- *  - × の上はパネルの上の padding、下は次の子 (textarea の枠か編集中の帯) との
- *    gap まで。右はパネルの右の padding いっぱいまで出す。左は止めない (宛先の
- *    名前が長い時は名前の端に掛かる) が、宛先のエージェントの select は × の
- *    範囲より手前に置き、select の範囲は削らない
- *  - 📎 と 📋 は操作の行の gap の真ん中で分け、📋 の右は md | source との gap の
- *    真ん中まで。📎 の左はパネルの左の padding まで出して足りない分を補う。上下は
- *    操作の行の中に収まる */
+/* タッチ端末では、右下の入力欄の小さいボタン (見出しの × と下段の 📎・📋) の
+ * ヒット領域を、見た目の大きさ・並び・高さを変えずに縦横 2.25rem (3 分割送信
+ * ボタンのタッチ端末での高さ) に向けて拡張する (DR-0035 §1)。
+ * 拡張するのはボタンの透明な疑似要素であり、そこの押下はボタンの押下として扱われる。
+ * 不足分を両側に半分ずつ広げ、隣接する押下可能な要素・パネル外の手前で止める:
+ *  - × の上はパネルの上 padding、下は次の子要素 (textarea の枠か編集中の帯) との
+ *    gap まで。右はパネルの右 padding いっぱいまで広げる。左は止めない (宛先の
+ *    名前が長い場合は名前の端に掛かる) が、宛先エージェントの select は × の
+ *    範囲より手前に配置し、select の範囲は削らない
+ *  - 📎 と 📋 は操作行の gap の中央で分割し、📋 の右は md | source との gap の
+ *    中央まで。📎 の左はパネルの左 padding まで広げて不足分を補う。上下は
+ *    操作行内に収まる */
 @media (pointer: coarse) {
   .session-input-panel :is(.composer-panel-close, .session-input-actions .composer-attach-btn) {
     position: relative;
@@ -8905,7 +8905,7 @@ a.tl-attachment-file-path {
 /* 連結された md | source と翻訳タブの横幅調整: 仕切り幅を隣接 2 区画で半分ずつ
  * 負担して選択塗りが仕切り線まで届くようにし、両端は角丸ぶん空ける。短いラベル
  * (md 等) が細くなりすぎないよう最小幅を設けて中央揃えにする。離れて並ぶ単独の
- * タブ (.tl-thinking-tab) と、字の短い 3 分割の送信のボタンの余白は変えない。 */
+ * タブ (.tl-thinking-tab) と、ラベルの短い 3 分割送信ボタンの余白は変更しない。 */
 .joined-buttons > .tl-thinking-tab {
   padding-inline: calc(var(--joined-divide) / 2);
   min-inline-size: var(--joined-min);
@@ -11930,7 +11930,7 @@ button.usage-reset:hover {
  * 進行 (0→1) をそのまま `stroke-dashoffset` に入れれば辺の中央と角で等速に欠ける。
  *
  * --cache-ring-progress は CacheRing.tsx が線要素へ直接書き込む (線の端が半 px
- * 動くたびに、見えている間だけ。線の要素だけが持つ値なので継承不要)。
+ * 動くたびに、表示中のみ。線要素のみが持つ値であるため継承不要)。
  * @property で <number> 登録することで書き込み前も 0 (満ちた輪) として計算でき、
  * Safari 16.4+ / Chrome で安定しているためフォールバックは持たない。 */
 @property --cache-ring-progress {
@@ -12642,7 +12642,7 @@ circle.cache-ring-shape {
 /* --- userscript (DR-0057) --- */
 
 /* GLOBALS の userscript 状態表示: 有効時は緑、無効時は赤 (endpoint 行と同じ素の
- * select で、文字色と枠線の色だけを変える)。?safe 注記が並んでも enabled / disabled が読めるよう
+ * select で、文字色と枠線の色のみを変更する)。?safe 注記が並んでも enabled / disabled が読めるよう
  * select は縮めず注記側を折り返す。 */
 .sidebar-globals-userscript > label {
   flex: none;
@@ -12770,12 +12770,12 @@ select.sidebar-globals-userscript-state.is-disabled {
 
 /* 項目の 💬 (コメント数、DR-0062 P8): 吹き出し外へ常時表示する。左寄せ吹き出しはすぐ右、
  * 右寄せ吹き出しはすぐ左に上端揃えで anchor positioning により吊り、anchor-scope で
- * 名前を項目内へ閉じる (.tl-msg-menu と同様)。吊る先の吹き出しは「返信」の行を持つ要素
- * (コメントの対象の吹き出しの本文の枠、comment-quotes.tsx の region)。
+ * 名前を項目内へ閉じる (.tl-msg-menu と同様)。アンカー先の吹き出しは「返信」の行を持つ要素
+ * (コメント対象の吹き出しの本文枠、comment-quotes.tsx の region)。
  *
  * 左寄せの右余白には「jsonl ☆」組があるためその幅を空け、収まらなければ組の下、
- * さらに狭ければ吹き出し右上内側へ重ねる。右寄せの組は吹き出しの上の外側の右端に
- * 居るので重ならない。右寄せは左余白が無ければ吹き出し上外側の左端へ置く。
+ * さらに狭ければ吹き出し右上内側へ重ねる。右寄せの組は吹き出しの上外側の右端に
+ * 位置するため重ならない。右寄せは左余白が無ければ吹き出し上外側の左端へ置く。
  * anchor-scope 非対応ブラウザは下の @supports 外ルールで jsonl と ☆ の間に配置する。 */
 .tl-item {
   --tl-comments-width: calc(var(--font-size-3xs) * 4);
@@ -12895,7 +12895,7 @@ select.sidebar-globals-userscript-state.is-disabled {
  * - 頭の行 (返信先・選択引用・許可依頼帯・say 送り手) と本文後続の要素は非表示
  * - 足元行と btw 回答は伸縮アニメーションで跳ねないよう display: none ではなく高さ 0 に縮小
  * - 枠上辺左寄りにラベル (「✅既読」「✅解決済み」、--tl-item-fold-label。ItemFolded.tsx が
- *   item-fold.ts の字を入れる) を legend 風に重ねる。形は応答の既読のボタンの押されている時
+ *   item-fold.ts の文言を設定する) を legend 風に重ねる。形状は応答の既読ボタンの押下状態
  *   (.tl-read-mark) と同じ札 (CSS content で代替テキストを空にし選択・コピー・読み上げから
  *   除外、読み上げ名は .tl-item-fold が担う)
  *
@@ -13043,8 +13043,8 @@ select.sidebar-globals-userscript-state.is-disabled {
  * 縮めきってから 1 行形へ切り替える (`transition-behavior: allow-discrete` で遅延)。
  * auto 補間はその時点の中身から高さを測るため、先に切り替えると縮み始めに跳ねる。
  *
- * 項目は上端を基準に下へ伸び縮みし、薄くはしない (💬 フィルタの解決の動きと違い
- * フェードしない)。画面位置の維持と完了後の属性解除は ItemFolded.tsx が担う。補間方式 (interpolate-size)
+ * 項目は上端を基準に下へ伸縮し、フェードしない (💬 フィルタの解決のアニメーションとは
+ * 異なる)。画面位置の維持と完了後の属性解除は ItemFolded.tsx が担う。補間方式 (interpolate-size)
  * と時間 (180ms ease-out) は data-thread-motion と共通で、非対応環境・reduced-motion では即時切替。 */
 @supports (interpolate-size: allow-keywords) {
   @media (prefers-reduced-motion: no-preference) {

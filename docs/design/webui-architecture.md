@@ -6,7 +6,7 @@
 
 ## 1. なぜ全体設計を書き直すか
 
-現状の webui は、店舗 (room 一覧 + room view) だった時期の器のまま workspace (セッション一覧 / Timeline / Files / Status / 検索 / usage) へ拡張されたため、層の境界が無いまま機能が積み上がっている。症状として以下が観測されている。
+現状の webui は、店舗 (room 一覧 + room view) だった時期の構造のまま workspace (セッション一覧 / Timeline / Files / Status / 検索 / usage) へ拡張されたため、層の境界が無いまま機能が積み上がっている。症状として以下が観測されている。
 
 - **無関係な component の再レンダー**: store が単一の `AppState` を丸ごと差し替え、購読に selector が無い (`useStoreState` = 全 action で全購読者を再レンダー)。App がルートで全状態を購読し props で配るため、どの action でもツリー全体が再レンダーされる。
 - **画面幅による DOM 構造の分岐**: 720px の閾値を CSS と JS の双方が持ち、同一概念 (サイドバー幅、フォームの親) が幅によって別要素・別キーになる箇所が残る。

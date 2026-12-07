@@ -192,7 +192,7 @@ describe("permit project_permissions over the wire", () => {
   // 何を保証するか: エージェントが書いたファイルルールは、daemon がマッチする形式に
   // 正規化した組を書き込む (DR-0040 §12): Write は Edit に、`/` 1 つは `//` に、symlink を
   // 通るパスには実体パスの `//` ルールも添えて項目ごとに 1 回で書く。remove は記述のまま
-  // (マッチしない形式で書かれた古いルールも消せるように)。正規化した組は ev:"permit_state" の rules に載る。
+  // (マッチしない形式で書かれた古いルールも削除できるように)。正規化した組は ev:"permit_state" の rules に載る。
   test("writes the rules fixed for each item: a form that matches, and the real path's beside", async () => {
     const ctx = await startInProcessDaemon();
     try {

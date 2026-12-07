@@ -50,7 +50,7 @@ flowchart LR
 | `kind` | `say` / `permit` | 発声の種別。`say` は tool `say` の呼び出し (subagent / teammate 含む)、`permit` は許可依頼 |
 | `session_id` | 文字列 (空でない) | 発声を起こしたセッションの id。subagent / teammate の say は親セッションの id |
 | `text` | 文字列 | 元の文面。`say` は tool の `text`、`permit` は依頼の `voice` |
-| `spoken` | 文字列 | `text` に読み上げ辞書を適用した文面 (`<config dir>/say-dictionary.tsv` を同梱辞書に重ねたもの)。声にするのはこちら |
+| `spoken` | 文字列 | `text` に読み上げ辞書を適用した文面 (`<config dir>/say-dictionary.tsv` を同梱辞書に重ねたもの)。読み上げに使用するのはこちら |
 | `session` | object (任意) | 発声依頼時点での `session_id` のセッション情報。op `peers` (`ccmsg peers`) の各行と同じ形 (`PeerInfoSchema`) で、`name` / `cwd` / `vcs` / `repository` 等のフィールドはその版の `ccmsg peers` に従う。daemon が該当セッションを保持していない場合は省略される |
 | `url` | 文字列 (任意) | 該当の say / 許可依頼バブルを webui で開く URL。`<webui_url>/s/<session_id>/timeline/<位置>` の形式で、`<webui_url>` は発声時点の op `ping` レスポンスの `webui_url` (外部公開 origin の先頭)。daemon に webui URL が無い場合 (loopback のみ、HTTP 無効) は省略される |
 

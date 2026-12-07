@@ -52,7 +52,7 @@
 - **remark（unified 経由）**: 中身は同じ micromark / mdast だが unified の runner 分だけ +9.4KB gz 増える。plugin エコシステムを使わない本アプリには不要で、将来必要になれば後から unified を被せられる。
 - **markdown-it / marked / commonmark.js**: mdast を返さないため renderer 1475 行の全面書き直しが必須（事実 5）。marked は advisory 18 件かつ本計測で唯一の性能異常あり。markdown-it はフラット token を木に戻す層を自作することになり、DR-0010 の設計（AST を走査）と噛み合わない。
 
-**移行時の確認項目** (乗り換えるなら):
+**移行時の確認項目**（移行する場合）:
 
 - `micromark-extension-gfm` + `mdast-util-gfm` を必ずセットで入れる（無しだと table / strikethrough / task list / footnote が出ない）。
 - `packages/webui/test/markdown-task-list.test.ts` / `markdown-view.test.ts` には「`@mizchi/markdown` が受け付けない形」を仕様として固定したケースがある（例: 52 行目付近、1556 行目付近の `protectEmptyTableHeaderCells`）。パーサが正しくなると**これらが green のまま意味を失うか red になる**ため、テスト期待値を CommonMark 準拠に更新する必要がある。ここが移行作業の主コストであり、パーサ差し替え自体は import 3 行。

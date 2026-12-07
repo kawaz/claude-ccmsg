@@ -1401,7 +1401,7 @@ export function classifyBoundaryLine(line: ParsedLine): BoundaryKind | null {
   if (ccmsgMessages.length === 0) return null;
   // peer 発 ccmsg のみの line は boundary にせず fold group へ流す。
   // u1 発を 1 件でも含む line は boundary として standalone にする。
-  // "u1" は protocol の ADMIN_ID。この module は pure で外部 import を持たない (unit-test 容易性のため) のでリテラルで揃える。
+  // "u1" は protocol の ADMIN_ID。この module は pure で外部 import を持たない (unit-test 容易性のため) ことから、リテラルで揃える。
   const hasU1 = ccmsgMessages.some((m) => m.from === "u1");
   return hasU1 ? { kind: "ccmsg", messages: ccmsgMessages } : null;
 }

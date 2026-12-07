@@ -45,7 +45,7 @@ flowchart TB
   CcmsgFiles --> Core
 ```
 
-`src/index.ts` は全ファイルを re-export し、daemon・CLI・webui は `@ccmsg/protocol` から import する。hooks module (`hooks/` の `register.ts` とその依存) だけは bundle サイズを絞るため、`packages/protocol/package.json` の `exports` にあるサブパスから import する。hooks が import しているのは `parse`・`sidecar`・`peer-tools`・`peer-tools-text`・`request-override`・`event-samples`・`launch`・`agy`・`comment-reply`・`nothing-to-reply`・`permit-request`・`landed-prompts`・`module-op`・`protocol-version`・`session-files`・`json-value` の 16 個 (`hooks/*.ts` のテスト以外)。ルートの `@ccmsg/protocol` からは型だけを `import type` で読み (`module-pipe.ts`・`transcript-push.ts`)、bundle には入らない。`index.ts` 自体は系統をまたぐ定数 (`ADMIN_ID`、各種上限値・既定値、`ErrorCode`) と `Identity` 型を持つ。
+`src/index.ts` は全ファイルを re-export し、daemon・CLI・webui は `@ccmsg/protocol` から import する。hooks module (`hooks/` の `register.ts` とその依存) だけは bundle サイズを絞るため、`packages/protocol/package.json` の `exports` にあるサブパスから import する。hooks が import しているのは `parse`・`sidecar`・`peer-tools`・`peer-tools-text`・`request-override`・`event-samples`・`launch`・`agy`・`comment-reply`・`nothing-to-reply`・`permit-request`・`landed-prompts`・`module-op`・`protocol-version`・`session-files`・`json-value` の 16 個 (`hooks/*.ts` のうちテストを除く)。ルートの `@ccmsg/protocol` からは型のみを `import type` で参照し (`module-pipe.ts`・`transcript-push.ts`)、bundle には含まれない。`index.ts` 自体は系統をまたぐ定数 (`ADMIN_ID`、各種上限値・既定値、`ErrorCode`) と `Identity` 型を持つ。
 
 ## ファイルの系統
 

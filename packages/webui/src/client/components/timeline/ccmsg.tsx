@@ -215,8 +215,8 @@ function useCcmsgBody(room: string, mid: number | undefined): CcmsgReadBody | "f
 // ccmsg メッセージ吹き出し。msg/raw 切替は thinking の言語タブと同じ UI 流儀
 // で、raw には抽出元行の text segment 結合をそのまま出す (複数 msg が同じ行
 // 由来の場合は共通の行全文を共有する — 各メッセージ個別の断片ではなく
-// 「この行に何が書いてあったか」を見るためのタブなので、行単位で共通の全文が
-// ふさわしい)。
+// 「この行に何が書いてあったか」を確認するためのタブであるため、行単位で共通の全文が
+// 適切)。
 //
 // from:u1 (ADMIN_ID) は RoomView TimelineItem の .msg-user と揃え、本物のユーザ
 // 発話と同じ右寄せ・user 色で表示する。それ以外 (agent 発) は左寄せの peer 色。

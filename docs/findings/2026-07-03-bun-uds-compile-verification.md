@@ -1,6 +1,6 @@
 # bun UDS / compile 実機検証
 
-DR-0001 §10 が要求する MVP 実装前の bun 実機検証項目（UDS 周りの bun 固有挙動、`bun build --compile` による配布可否、単一インスタンス保証の手段）を検証した結果。結論として、bun 1.3.13 で UDS 通信・単一バイナリ配布・`bun:ffi` 経由の `flock(2)` 排他制御はいずれも実機動作することを確認した (macOS arm64 で確認)。ただし `Bun.file().writer()` は追記不可（常に truncate）であり、socket file の権限も umask 依存のため明示的な `chmod` が必要になる。
+DR-0001 §10 が要求する MVP 実装前の bun 実機検証項目（UDS 周りの bun 固有挙動、`bun build --compile` による配布可否、単一インスタンス保証の手段）を検証した結果。結論として、bun 1.3.13 で UDS 通信・単一バイナリ配布・`bun:ffi` 経由の `flock(2)` 排他制御はいずれも実機動作することを確認した（macOS arm64 で確認）。ただし `Bun.file().writer()` は追記不可（常に truncate）であり、socket file の権限も umask 依存のため明示的な `chmod` が必要になる。
 
 ## 判明した事実
 

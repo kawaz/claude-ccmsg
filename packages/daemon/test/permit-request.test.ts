@@ -15,7 +15,7 @@
 //   - notification_list は main と agent transcript の依頼を時刻順に返す
 //   - permit_read は tool_use id で既読にし、ファイルへ書き込んでから応答する。
 //     未知 id が含まれれば全体拒否する
-//   - permit_attachment_read はその依頼が指定したパスだけを読む。daemon がまだ transcript を読んでいない
+//   - permit_attachment_read はその依頼が指定したパスだけを読む。daemon がまだ transcript を読み込んでいない
 //     セッションの依頼はその場で transcript を読んで探す
 //   - permit-state.json は既読・since・適用を永続化して再読込できる。読めなければ
 //     現在時刻からやり直す

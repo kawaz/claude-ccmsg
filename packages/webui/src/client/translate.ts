@@ -4,9 +4,9 @@ import { setBounded } from "./bounded-map.ts";
 
 // TL 本文 (thinking / assistant 応答) の原文 → 日本語訳を提供する薄いレイヤ。
 // Chrome built-in Translator API (https://developer.chrome.com/docs/ai/translator-api)
-// をグローバル `Translator.create(...)` 経由で使う。バンドルした翻訳ライブラリではなく
-// ブラウザ内蔵モデルを使うため、非対応ブラウザ / OS では `hasTranslatorApi()` が false を
-// 返し、訳タブ (components/timeline/translation.ts の translationTabItems) 自体を出さない。
+// をグローバル `Translator.create(...)` 経由で使用する。バンドルした翻訳ライブラリではなく
+// ブラウザ内蔵モデルを使用するため、非対応ブラウザ / OS では `hasTranslatorApi()` が false を
+// 返し、訳タブ (components/timeline/translation.ts の translationTabItems) 自体を表示しない。
 //
 // Design rationale: 段落 (`\n\n`) 単位で分割し、既に日本語主体の段落は翻訳をスキップする
 // (Translator API に日本語を渡すと崩れることがあるため)。失敗した段落は原文へ
@@ -184,11 +184,11 @@ export type PartialTextListener = (partialText: string) => void;
 
 /** 段落ごとの Promise を resolve した順に `results` へ反映しながら待つ。
  *
- * Design rationale: `Promise.all` の結果だけを返すと、1 テキスト内の全段落が
+ * Design rationale: `Promise.all` の結果のみを返すと、1 テキスト内の全段落が
  * 揃うまで表示が原文のまま固まる (15 段落 thinking で数分)。段落は互いに
- * 独立に訳せるので、届いたものから順に onPartial へ流して部分的に訳文へ
+ * 独立して翻訳できるため、到達したものから順に `onPartial` へ流して部分的に訳文へ
  * 差し替えられるようにする。翻訳不要な段落と失敗段落は原文が入った初期値の
- * ままなので、初期状態から「確定した原文」として扱われる。最終戻り値は
+ * ままであるため、初期状態から「確定した原文」として扱われる。最終戻り値は
  * 全段落結合後の完成訳文。 */
 export async function joinProgressively(
   paragraphs: string[],

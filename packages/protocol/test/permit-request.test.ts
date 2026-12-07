@@ -206,7 +206,7 @@ describe("permit project_permissions", () => {
   });
 
   // 何を保証するか: あらゆる形式の add (`//`・`~/` 絶対パス、相対パス、ファイル以外の
-  // ルール、Bash 内の `~/` と `/`) と remove (マッチしない形式で書かれた古いルールを消せるように) を受理する。
+  // ルール、Bash 内の `~/` と `/`) と remove (マッチしない形式で書かれた古いルールを削除できるように) を受理する。
   test("an add and a remove of any form read", () => {
     for (const entry of [
       { add: "Edit(//Users/u/a.toml)" },

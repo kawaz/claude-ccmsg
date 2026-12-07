@@ -46,7 +46,7 @@ older で先頭まで読み切った Timeline を開いたまま turn が進む�
   - 吹き出しコンポーネント自体が memo 化されておらず、push ごとに全体が再描画されていた。
   - 同様の全再 parse が、約 5 秒後の `peers` push (`ctx` を peer 行の identity で memo していた) と、新規吹き出しのパス存在確認応答 (cache 通知が全吹き出しに配信されていた) でも発生していた。
 - **修正**: linker と `ctx` を値ベースで memo 化、cache 通知に該当パスを載せて対象吹き出しのみ再描画、`Timeline` の `ctx` およびユーザ発言・assistant 吹き出しを memo 化し、テストで固定した。
-- 「候補」のうち「markdown の parse を行ごとに使い回す」は、行ごとの memo (`MarkdownView` の `useMemo`) が効くように直して実現した。
+- 「候補」のうち「markdown の parse を行ごとに使い回す」は、行ごとの memo (`MarkdownView` の `useMemo`) が効くよう修正して実現した。
 
 | ブラウザ (状態 B 相当) | push の sync (前 → 後) | push の settle (前 → 後) | 約 5 秒後の長いフレーム (前 → 後) |
 |---|---|---|---|
@@ -59,5 +59,5 @@ older で先頭まで読み切った Timeline を開いたまま turn が進む�
 - `useTranscriptModel` の窓全体の走査コスト (Chromium で約 8ms)。
 - WebKit の commit 後に次 task まで約 67ms の空きがある (layout / 描画と推定、未分離)。
 - `session_status` の push 時の再描画コスト、ccmsg 吹き出しが多い TL での計測、実機 Safari・有画面 Chrome での計測は未実施。
-- 直し方の判断を DR-0009 / DR-0005 の該当節に反映する。
-- この issue は、残りの script の時間を追うかどうかを決めたら close する。
+- 修正方針の判断を DR-0009 / DR-0005 の該当節に反映する。
+- 本 issue は、残りの script 時間を追跡するかを決定した時点で close する。

@@ -12,7 +12,7 @@ origin: "kawaz の案 (2026-11-26)"
 
 teammate の待機通知 (`idle_notification`) は、ターン末尾に teammate が書いた本文を `result` に載せて統括へ届く。teammate が `SendMessage` で報告を送ってから停止した場合、統括は `SendMessage` の報告と待機通知の `result` で同じ内容を 2 度読むことになり、長い `result` がコンテキストを消費する。
 
-通知そのものは届かせ、中身をほぼ空にする (kawaz 2026-11-26)。
+通知自体は届かせ、内容をほぼ空にする方針 (kawaz 2026-11-26)。
 
 ## 判明している事実
 
