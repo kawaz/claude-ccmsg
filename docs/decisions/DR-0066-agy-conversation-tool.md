@@ -93,7 +93,7 @@ tool の裏では agy を起こし、stream-json で ccmsg が入出力する。
 - C15: `$.tool.register` で登録した tool に、`tool.call` でなく `tool.run` の hook で `{ result }` を返すと、permission の判定を通った上で module が答える形になる。`tool.run` は呼び出しが許可された後にだけ上がる。default の permission mode では PreToolUse → `tool.check` が ask → ダイアログで、Yes で `tool.run` が上がって答え、No で上がらず拒否の結果になった。auto では classifier の判定 (`tool.judge`) が allow なら上がり、deny なら上がらなかった。subagent からの呼び出しも同じで、ダイアログは本体の画面に出て、`e.agentId` に subagent の id が入った (どの升も 2 回)。auto で判定が取れない時は拒否になった。`next` を呼ばずに `tool.call` で答える形 (C1) は、同じ版でも判定の hook が 1 つも上がらなかった。Claude Code 2.1.332 で、代役の Messages API に向けて見たもの。auto の判定は代役が模したもので、本物の server 側の classifier は通していない。teammate からの呼び出しは試していない ([findings 2026-11-25-agy-tool-claude-code-probes](../findings/2026-11-25-agy-tool-claude-code-probes.md))
 - C16: C15 の形の tool の名前 (`mcp__<plugin>__<name>`) を、settings の `permissions.allow` に完全一致で入れると、default ではダイアログが出ず、auto では classifier に聞かず (`tool.judge` が上がらない)、どちらも `tool.run` が上がって答えた。代役が flagged と答える呼び出しも通った。本体と subagent で同じ (各 2 回)。allow の無い時は、default で呼び出しのたびにダイアログが出る。確かめたのは試験用の config dir の settings の allow (C15 と同じ版・条件)
 - C3: module から daemon への依頼は `POST /op` の 1 往復で、host が 30 秒で打ち切る。頼み手のセッションは socket の相手の pid で決まる ([DR-0046](./DR-0046-module-op-over-http.md))
-- C4: `launch` は daemon が外のコマンドを起こす前例。待ちを 15 秒で区切り、超えた結果は daemon からの知らせで呼んだ会話に入れる。届かなければ daemon.log に書いて終わる ([DR-0018](./DR-0018-session-launcher.md) §3.7)
+- C4: `launch` は daemon が外のコマンドを起こす前例。待ちを tool の待ち (`TOOL_REPLY_WAIT_MS`、8 秒、[DR-0071](./DR-0071-module-pipe-connection.md) Q12) で区切り、超えた結果は daemon からの知らせで呼んだ会話に入れる。届かなければ daemon.log に書いて終わる ([DR-0018](./DR-0018-session-launcher.md) §3.7)
 - C5: 知らせは預からない。届け先のセッションが走っていない・module が無い時は `not_delivered` で終わり、後で届け直さない ([DR-0036](./DR-0036-retire-rooms-for-p2p.md) §3)
 - C6: `launch` の 4096 bytes 以上の出力はファイルに退避し、本文の代わりに `output is <N> bytes, file: <path>` を返す (DR-0018 §3.6)
 - C7: daemon は lock で 1 つに保たれ、新しい版の client が接触すると入れ替わる (newer-wins、[DR-0002](./DR-0002-daemon-supervision.md) §4)。daemon が起こして、入れ替わりの後も次の daemon が読み続ける子は今は無い。release は 1 日に 7〜41 回あった (2026-11-21〜25 の Release の commit の数)
@@ -262,7 +262,8 @@ Design rationale: 子の出力は pipe で読むのが普通で、`launch` も�
 | 続きで、daemon が依頼を書けないプロセスがその会話を開いている | 何もせずに断り、依頼を預からない (Q6) | なし |
 
 - 受け付けた run の返事はどの場合も同じ形: `{ agyid, seq, ahead }`。`ahead` は、この依頼より前に書かれて結果がまだの依頼の数
-- **`init` の待ちは 15 秒まで** (`launch` の待ちと同じ値。host が打ち切る 30 秒 (C3) の内で、実測の 3.5〜5.2 秒 (A19) の 3 倍ほど)。過ぎたら process group に SIGTERM、500 ms 後に SIGKILL を送り、起こせなかったものとして返す
+- **run の返事は tool の待ちまでに返す**: tool の hook が返事を待つ時間は hook の 10 秒の予算に数えられる ([DR-0071](./DR-0071-module-pipe-connection.md) Q12) ので、daemon は run を受け付けたか断ったかを `TOOL_REPLY_WAIT_MS` (8 秒) まで待つ。それまでに決まらなければ (`init` の待ち、前の依頼の後ろに並んだ時) `{ outcome: "running" }` を返し、run は続ける。決まった時に、受け付けた結果 (`{ agyid, seq, ahead }` の JSON) か断りの文 (下の表と同じ) を、`launch` の `running` と同じ経路 (daemon からの notify の封筒、subagent からの run はその subagent 宛て、[DR-0018](./DR-0018-session-launcher.md) §3.7) で呼んだ会話に入れる。tool は「起動がまだ終わっていない。受け付けたかは後で届く。投げ直さない」と返す
+- **`init` の待ちは 15 秒まで** (実測の 3.5〜5.2 秒 (A19) の 3 倍ほど。run の返事の待ちとは別で、これを超えると起こせなかったものとして断る)。過ぎたら process group に SIGTERM、500 ms 後に SIGKILL を送り、起こせなかったものとして返す
 - 再開で `init` の ID が agyid と違ったら (A1)、そのプロセスを止めて断る (再開した 19 回はどれも同じだった、A30)。別の会話に黙って続きを書かない
 - 依頼は `init` を受けた後に書く。`init` の前に失敗した run は、会話に何も足していない
 - **記録と書き込みの順**: 依頼の記録 (`seq`、届け先) を置き場に書いてから、標準入力に依頼の行を書き、書き終えたことを記録に足す。記録を先にするのは、書いた依頼が記録に無いと、その `result` が次の依頼の応答として当たってしまうから (§7 は順に当てる)。2 つは 1 つの操作にできないので、間で daemon が落ちた時の扱いを §10 の表で決める。daemon が落ちずに書き込みが 1 バイトも入らなかった時 (プロセスが終わっていた) は、依頼の記録を消して「プロセスが無い」場合に進む

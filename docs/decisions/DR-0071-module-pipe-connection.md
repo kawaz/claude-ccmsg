@@ -128,7 +128,7 @@ kawaz 2026-12-05〜07 の裁定:
 
 ## Open Questions
 
-Q1〜Q6・Q9 は推しのとおりに決めた (統括、2026-12-07。kawaz の方針の中の実装の判断)。Q7・Q11 は実測と §8 で決着した。Q8 は kawaz の判断で閉じた。Q12 は待ちの上限を段 3 で決めたが、tool の hook の待ちが予算に数えられることが段 3 の実機で分かり、その扱いが残る。残るのは Q10 (段 6 の前に決める) と Q12 の予算の扱い。
+Q1〜Q6・Q9 は推しのとおりに決めた (統括、2026-12-07。kawaz の方針の中の実装の判断)。Q7・Q11 は実測と §8 で決着した。Q8 は kawaz の判断で閉じた。Q12 は段 3 の実機の実測と統括の判断 (案 B) で決めた。残るのは Q10 (段 6 の前に決める)。
 
 ### Q1. 中継プロセスが繋ぐ先
 
@@ -236,41 +236,41 @@ A を推す理由: socket を分ける DR-0046 §1 の理由が当たらず、�
 
 ### Q12. hook の中で返事を待つ時の予算と上限
 
-- tool の handler (`tool.call`、agy の `tool.run`) と案内 (`prompt.submit` の前の `ping`) は、hook の中で daemon の返事を待つ。`POST /op` ではこの待ちは `$.http.fetch` の待ちで、hook の 10 秒の予算に数えられない
-- 中継プロセスでは、返事を待つのは module の中の Promise になる (読みのループが返事の行を受けて解く)
-- `$.http.fetch` は返事の無い要求を host が 30 秒で打ち切る (DR-0046 の実測)。中継プロセスにはその打ち切りが無いので、返事が来ない要求の上限は module が持つ
+決めたこと (統括、2026-12-07、案 B): tool の hook が返事を待つ op は、daemon が `TOOL_REPLY_WAIT_MS` (8 秒) までに答える。それまでに終わらない仕事は続け、`running` か `unconfirmed` で答える。module の待ちの上限は op ごとに、daemon の側の期限より長くする。
 
-#### 待ちの上限 (段 3 で決めた、`hooks/module-pipe.ts` の `PIPE_REPLY_WAIT_MS`)
+#### 予算 (段 3 の実測)
 
-op ごとに、daemon がその op に答えるまでの最長より長くする。daemon がまだ働いている依頼を「返事が無い」と打ち切らないため。
+- tool の handler (`tool.call`、agy の `tool.run`) と案内 (`prompt.submit` の前の `ping`) は、hook の中で daemon の返事を待つ。`POST /op` ではこの待ちは `$.http.fetch` の待ちで、hook の 10 秒の予算に数えられなかった。中継プロセスでは、返事を待つのは module の中の Promise で、中継プロセスの読みのループが返事の行を受けて解く
+- 段 3 の実機 (対話のセッション、2.1.337) では、`tool.call` の hook が中継プロセスの返事を 12 秒待つと、10 秒で `hook failed closed … (tool.call; its .catch answered)` になった (2 回)
+- 切り分け (同じ版、対話、`command.run` の hook で 12 秒待つ、各 1 回、[findings 2026-12-07-pipe-stage3](../findings/2026-12-07-pipe-stage3.md)):
+  - 別の hook (session.start) が始めた読みのループが解く Promise を待つ: 10 秒で `ran past its 10s budget`
+  - 同じ hook の中で始めた読みのループが解く Promise を待つ: 12 秒で最後まで走った
+  - 前者に加えて、同じ hook の中で `$.process.run` を未決にしておく (待つ・待たないのどちらも): 12 秒で最後まで走った
+- 読み: 予算は、その hook 自身の `$` の呼び出しが未決の間は数えない。中継プロセスの読みのループは session.start の hook の `$` で走るので、他の hook がその返事を待つ時間は数えられる。段 1 の後の実測 ([findings 2026-12-05-process-open-stdio](../findings/2026-12-05-process-open-stdio.md) の追加の実測) は読みのループを同じ hook の中で始めた形で、この条件には当たらない
+- 採らなかった案:
+  - A (返事を待つ間、その hook の `$` の呼び出しを 1 つ未決にしておく): host の予算の数え方という文書に無い挙動に頼る
+  - C (今のまま受け入れる): 10〜15 秒かかった launch の結果が model に届かなくなる (段 3 の前は 15 秒まで同期で返った)
+
+#### daemon の待ち (`TOOL_REPLY_WAIT_MS`、protocol の `module-op.ts`)
+
+- 8 秒。hook の 10 秒から、hook が頼む前の自分の処理、中継プロセスの往復 (数 ms)、host の worker の行き来に 2 秒を残した
+- `launch_tool`: 起動コマンドの終わりを 8 秒まで待ち、超えたら `running` (DR-0018 §3.7。15 秒から下げた)
+- `agy_run`: 受け付けたか断ったかを 8 秒まで待ち、超えたら `running`。決まった時に、受け付けた結果か断りの文を `launch` と同じ経路で呼んだ会話に入れる (DR-0066 §6)。agy の `init` の待ち (15 秒) はそのまま
+- `send_message`: 配送の終わりを 8 秒まで待ち、超えたら宛先を `unconfirmed` で答える (tool は今の「届いたか確かめられなかった」の文を返す)。配送は続け、終わった結果は daemon.log に書く。会話には知らせない (送った側は「まず相手の返事を待つ」と言われていて、届いた知らせで起こすと turn が増えるだけ)
+- 他の tool の op (`peer_list`・`comment_reply`・`agy_status`・`agy_abort`) は、daemon が自分の待ちを持たないか、8 秒より短い (`agy_abort` は 5 秒)
+
+#### module の待ちの上限 (`hooks/module-pipe.ts` の `PIPE_REPLY_WAIT_MS`)
 
 | op | 上限 | 理由 |
 |---|---|---|
-| `send_message` | 30 秒 | run ごとの書き込み (2 秒)、断りの見張り (0.25 秒)、`sessions/` の読み (1 秒)、subagent 宛てはそのセッションの module 経由 (5 秒)。宛先は並行だが、daemon が送り中の他の送信の後ろに並ぶので最長が決まらない。host が fetch に与える 30 秒 (DR-0046 §6) に揃えた |
-| `launch_tool` | 20 秒 | daemon は `LAUNCH_TOOL_WAIT_MS` (15 秒) までに答える (終わっていなければ running)。その 5 秒上 |
-| `agy_models` | 20 秒 | 一覧が `agy models` の読み (15 秒) を待つことがある。その 5 秒上 |
-| `agy_run` | 50 秒 | 一覧の読み (15 秒)、一覧に無い系列での読み直し (15 秒)、agy の起動の待ち (`AGY_INIT_WAIT_MS`、15 秒)。その 5 秒上 |
-| `agy_abort` | 10 秒 | agy の turn が終わるのを待つ (`AGY_ABORT_WAIT_MS`、5 秒)。その 5 秒上 |
+| `send_message`・`peer_list`・`launch_tool`・`comment_reply`・`agy_run`・`agy_status`・`agy_abort` | 9 秒 | daemon が 8 秒までに答える。その 1 秒上で、hook の 10 秒の内に module の「返事が無い」の文を返せる |
+| `agy_models` | 20 秒 | 一覧が `agy models` の読み (15 秒) を待つことがある。その 5 秒上。hook は待たない (名乗りの後に登録し、turn の始まりでは待たずに登録し直す) |
 | `ping` | 3 秒 | prompt を止めて待つので、daemon の都合によらず 3 秒 (DR-0046 §6) |
-| `transcript_push`・`sidecar_reply`・`session_facts`・`event_samples`・`peer_list`・`comment_reply`・`agy_status` | 10 秒 | daemon は読んだその場で答え、自分の待ちを持たない |
+| `transcript_push`・`sidecar_reply`・`session_facts`・`event_samples` | 10 秒 | hook は待たない。daemon は読んだその場で答え、自分の待ちを持たない |
 
 - 上限を超えた依頼は `unanswered` で、遅れて来た返事は捨てる。事実と行の push は前の送りの返事を待ってから次を送るので、上限が無いと返事の無い 1 つが後ろを止め続ける
-- 案内の `ping` は、run の名乗りが通るのを先に待つ (`namedWithin`、最長 3 秒。daemon の socket が無ければ待たない)。prompt を付けて起動したセッション (`launch` の `prompt` 等) は名乗りより先に最初の prompt を出し、待たないと `ccmsg_url` の行が落ちる
+- 案内の `ping` は、run の名乗りが通るのを先に待つ (`namedWithin`、最長 3 秒。daemon の socket が無ければ待たない)。prompt を付けて起動したセッション (`launch` の `prompt` 等) は名乗りより先に最初の prompt を出し、待たないと `ccmsg_url` の行が落ちる。この待ちは `prompt.submit` の hook の中で最長 6 秒になり、予算の内
 - agy の tool の登録は、session.start で待たず、名乗りが通った時に一覧を問う (`whenNamed`)。名乗りの前は daemon に問えないため
-
-#### 予算 (段 3 の実機で分かったこと、未決)
-
-- 段 1 の後の実測 (`-p` の `command.run`) から「読みのループで解く待ちは予算に数えられない」と結論したが、段 3 の実機 (対話のセッション、2.1.337) で、`tool.call` の hook が中継プロセスの返事を 12 秒待つと 10 秒で `hook failed closed ... (tool.call; its .catch answered)` になった。`launch` の起動コマンドが 12 秒かかる時、model には `.catch` の「途中で止まった」が返り、daemon が 12 秒で返した結果は届かない
-- 切り分けの probe (同じ版、対話、`command.run` の hook で 12 秒、各 1 回、[findings 2026-12-07-pipe-stage3](../findings/2026-12-07-pipe-stage3.md)):
-  - 別の hook (session.start) が始めた読みのループが解く Promise を待つ: 10 秒で `ran past its 10s budget`
-  - 同じ hook の中で始めた読みのループが解く Promise を待つ: 12 秒で最後まで走った
-  - 前者に加えて、同じ hook の中で `$.process.run(["/bin/sleep", …])` を (待たずに、または `Promise.all` で) 走らせておく: 12 秒で最後まで走った (sleep が 30 秒でも hook は 12 秒で返った)
-- 読み: 予算は、その hook 自身の `$` の呼び出しが未決の間は数えない。中継プロセスの読みのループは session.start の hook の `$` で走るので、tool の hook の待ちは数えられる。段 1 の後の実測は、読みのループを同じ hook の中で始めていたと読める (未確認)
-- 影響: tool の hook で 10 秒を超える待ちは `.catch` の文になる (`tool.call` で確認。agy の `tool.run` は確かめていないが同じと見込む)。`launch_tool` (daemon が最長 15 秒待つ)、`agy_run` (起動の待ち 15 秒)、混んだ `send_message`。上の表の 10 秒を超える上限は、tool の hook の中では効かない (hook の外の待ちには効く)
-- 決めること (案):
-  - 案 A: 返事を待つ間、その hook の `$` で終わりを持つ呼び出しを 1 つ未決にしておく (例: hook ごとの使い捨ての子を `open` して `read` し、返事が来たら `close`)。待ちごとに子の process が 1 つ増える
-  - 案 B: daemon の側の tool の op の待ちを 10 秒未満にする (`LAUNCH_TOOL_WAIT_MS` を下げて running を早く返す、agy の起動の待ちを分ける)。daemon と DR-0018 §3.7・DR-0066 の変更になる
-  - 案 C: 今のまま受け入れる (10 秒を超える launch は「確かめられなかった」になり、15 秒を超えたものは結果が後で会話に届く)
 
 ## Alternatives Considered
 
@@ -297,7 +297,7 @@ op ごとに、daemon がその op に答えるまでの最長より長くする
 - `-p` のセッションは、daemon に事実も会話の行も送らなくなる。daemon と webui には登録簿 (DR-0034 §5) の行として出るが、module の事実 (名乗る model、context window、応答中か)、Timeline の live の更新、event の見本を持たない。transcript の全体の読みから出る値 ([DR-0053](./DR-0053-session-row-values-from-transcript.md)) と履歴の読みは残る
 - 中継プロセスへの `send` は行ごとに `process.spawn` の event として他の plugin の hook を通る (Q2)
 - 会話の行の push の中身と、daemon が行から起こす副作用 (DR-0045 §6) は変わらない。変わるのは行を運ぶ経路だけ
-- hook の中で返事を待つ依頼は、待ちが `$.http.fetch` の待ちでなくなる (Q12)
+- hook の中で返事を待つ依頼は、待ちが `$.http.fetch` の待ちでなくなり、hook の 10 秒の予算に数えられる。daemon は tool の hook が待つ op に `TOOL_REPLY_WAIT_MS` (8 秒) までに答え、それを超える仕事は後で会話に知らせるか unconfirmed で答える (Q12。DR-0018 §3.7・DR-0066 §6 の本文は直した)
 - 2.1.335 以前の Claude Code では中継プロセスを起こせない (§8、Q11)
 - 置き換わる判断 (本文は実装が進んだ段で直す):
   - DR-0035 §3: サイドカーの全体 (socket の bind、名乗りの接続と繋ぎ直し、harness の死の検知、module の起こし直し、run と process の対応付け)、返事と事実の送り方、「composer を持たないセッション (`-p` / SDK) も送る」
