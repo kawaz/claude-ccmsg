@@ -28,8 +28,8 @@ Caddy を tsnet (caddy-tailscale plugin) で独立した tailnet ノードにす
    - tsnet は既定 (fake TUN) で `netstack.ProcessLocalIPs=true` になる (`tsnet.go#L868-L884`)。self-addressed の packet は gVisor に直接 loopback される (`netstack.go#L1079-L1086`)
    - source 上は、同じ Mac から実験ノードに届く経路がある。実通信は未検証
 5. **認証**
-   - ノードの登録には、ephemeral を許す auth key (または tag 付きの OAuth。README#L46-L53 は、OAuth で生成した token では ephemeral の設定が効かないと書く) が要る
-   - 接続元から実験ノードへの tcp/443 と udp/443 を許す tailnet の ACL / Grants が要る
+   - ノード登録には、ephemeral を許す auth key (または tag 付きの OAuth。README#L46-L53 によると、OAuth で生成した token では ephemeral 設定が効かない) が必要
+   - 接続元から実験ノードへの tcp/443 と udp/443 を許す tailnet の ACL / Grants が必要
    - `module.go#L267-L295` が、Ephemeral / StateDir / 認証を `tsnet.Server` に渡す
 
 ### 認証と state (source のみ)

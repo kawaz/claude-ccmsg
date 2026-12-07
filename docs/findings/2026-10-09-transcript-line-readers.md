@@ -14,7 +14,7 @@ DR-0038 §1・§3 の「Claude Code の transcript の jsonl の行をスキー�
   - `queue-operation` は `uuid` / `parentUuid` / `cwd` / `isSidechain` を持たない
   - metadata 系の行 (custom-title、ai-title、agent-name、last-prompt、mode、permission-mode、atis-latch、cost-state、旧版の file-history-snapshot) は `timestamp` も `uuid` も持たない
 - `toolUseResult` の形は同じ行の中では決まらない。前の行の tool_use の `name` で決まる (daemon の pendingToolUse、webui の resolveToolResults で突き合わせている)
-- 外から来た値を名前で引く書き方 (DR-0038 §6 と同種) が transcript の読み取りに残っている (§「判断が要る点」5)
+- 外から来た値を名前で引く書き方 (DR-0038 §6 と同種) が transcript の読み取りに残っている (§「判断が必要な点」5)
 - テストは共通の行 fixture を持たず、各テストファイルが手で行を組み立てている (webui の transcript-model.test.ts だけで約 120 件)
 
 ## 実用的な示唆 / ベストプラクティス
@@ -24,30 +24,30 @@ DR-0038 §1・§3 の「Claude Code の transcript の jsonl の行をスキー�
 1 本の大きな union だけにすると、uuid や cwd だけを読む走査まで関係ない field の不正で行ごと失敗し、全行で全体の検証コストを払う。逆に用途ごとにばらばらにスキーマを書くと同じ形を何度も書く。部品を 1 回だけ書いて組み立てる形を勧める。
 
 - **共通の頭**: `RowHead` の entries (`type`、`uuid?`、`parentUuid?: string | null`、`timestamp?`、`cwd?`、`isSidechain?`) を 1 回だけ定義する
-- **行**: `TranscriptRow` を `type` の variant にする (user / assistant / attachment / queue-operation / system / custom-title)。それ以外の type をどう受けるかは判断が要る (下の 2)
-- **部品**: ContentBlock (`type` の variant)、Message、Origin、Attachment (`attachment.type` の variant)、ToolUse (`name` の variant)、道具ごとの ToolResult、JsonValue
-- **安い走査用の投影**: fork-origin、virtual-sessions、transcript.ts、navigation、session-search の先頭部分は、RowHead の entries から組んだ looseObject で読む。同じ部品から組むので形を 2 回書かない
-- **形はすべて loose**: DR-0038 §3 のとおり知らない field は通す
-- 置き場は `packages/protocol` (daemon と webui が同じスキーマを使う)
+- **行**: `TranscriptRow` を `type` の variant にする (user / assistant / attachment / queue-operation / system / custom-title)。それ以外の type をどう受けるかは判断が必要 (下の 2)
+- **部品**: ContentBlock (`type` の variant)、Message、Origin、Attachment (`attachment.type` の variant)、ToolUse (`name` の variant)、tool ごとの ToolResult、JsonValue
+- **安い走査用の投影**: fork-origin、virtual-sessions、transcript.ts、navigation、session-search の先頭部分は、RowHead の entries から組んだ looseObject で読む。同じ部品から組むため、形を二重定義しない
+- **形はすべて loose**: DR-0038 §3 のとおり未知の field は通す
+- 置き場は `packages/protocol` (daemon と webui が同じスキーマを共有する)
 
-### 判断が要る点
+### 判断が必要な点
 
-1. **`toolUseResult` の型の付け方**。案は 2 つ。(a) JSON 値として持ち、tool_use と突き合わせる所で道具ごとのスキーマに通す。(b) 全道具の形の union にする。ただし道具が違っても同じ key が出る (TaskCreate の `task{id, subject}` と、別の道具の `task{task_id, …}`) ので key では判別できない。どちらでも string の場合を型に入れる
-2. **知らない種類の扱い**。CC が増やす `type`、ブロック、`attachment.type`、道具名を失敗にするか Other として受けるか。webui は今は表示し、daemon は無視している。valibot の `variant` は知らない判別値で失敗するので、Other を作るなら判別値を「既知の literal 以外の string」に絞る必要がある。絞らないと、既知の type で形が壊れた行が Other に吸われる
-3. **そのまま表示する値の型**。webui の `tool-use.input`、`unknown-segment.raw`、protocol の `pushNotificationText(name, input: unknown)` は中身を決めずに JSON を表示するか後で見る。`v.lazy` で再帰する JsonValue のスキーマと型を protocol に置くのが自然
-4. **既知の type で形が違う行の表示が変わる**。webui は今は `o.message as Record` のキャストで空の turn として出す。スキーマで失敗させると BrokenLine (失敗の要約つき) になる。この変化を受け入れるか
-5. **名前で引く書き方を残さない**。
+1. **`toolUseResult` の型の付け方**: 案は 2 つ。(a) JSON 値として持ち、tool_use と突き合わせる箇所で tool ごとのスキーマに通す。(b) 全 tool の形の union にする。ただし tool が違っても同じ key が出る (TaskCreate の `task{id, subject}` と別 tool の `task{task_id, …}`) ため key では判別できない。どちらでも string の場合を型に含める
+2. **未知の種類の扱い**: CC が増やす `type`、ブロック、`attachment.type`、tool 名を失敗にするか Other として受けるか。webui は現在表示し、daemon は無視している。valibot の `variant` は未知の判別値で失敗するため、Other を作るなら判別値を「既知の literal 以外の string」に絞る必要がある。絞らないと、既知の type で形が壊れた行が Other に吸われる
+3. **そのまま表示する値の型**: webui の `tool-use.input`、`unknown-segment.raw`、protocol の `pushNotificationText(name, input: unknown)` は中身を決めずに JSON 表示または後続処理に回す。`v.lazy` で再帰する JsonValue のスキーマと型を protocol に置くのが自然
+4. **既知の type で形が違う行の表示変更**: webui は現在 `o.message as Record` のキャストで空の turn として出力する。スキーマで失敗させると BrokenLine (失敗の要約つき) になる。この変化を受け入れるか
+5. **動的な名前引きの排除**:
    - daemon/src/session-status.ts の `ATTACHMENT_PATH_FIELD[type]` → `attachment[fieldName]`
    - webui の `ATTACHMENT_PATH_FIELDS` のループ (`a[name]`)
    - `stringField(obj, ...names)` (webui の parseSpecialTool、daemon の session-dump.ts、workflow-drilldown.ts)
    - webui の `imageResult` の `dims[name]`
-   - `ATTACHMENT_SPECS[type]` はふつうの object literal なので、`attachment.type` が `"constructor"` だと `Object` が spec として呼ばれ、attachment 自身の `trailing` / `fields` / `file` がそのまま採用される (コードからの推論、実機での再現はしていない)。harness が書く値なので危険度は低いが、DR-0038 §6 の不具合と同じ種類
-6. **途中で切れた断片の読み直し**。webui の `tryParseTruncatedCcmsgMessage` は壊れた入力を部分ごとに救う処理で、DR-0038 §6 の「失敗した入力を部分ごとに読み直して細かく分類しない」とぶつかる。本文に埋め込まれた ccmsg event を扱う段で決める
-7. **既定値への読み替え**。session-status の `subject ?? "(unknown)"`、`status ?? "pending"`、`tokenValue` (負の値や非数を 0 にする)、`"" → undefined`、webui の `"?"` / `""` / `null`。fold で前の状態と merge する分と、純粋な既定値 (スキーマの `v.optional(schema, default)` へ移すもの) を分ける
-8. **偽物の行を組み立てている**。webui の parseTranscriptObject の queued_command 分岐は偽の user 行を組み立てて `classifyUserMessage` に渡す。型付きにするなら組み立ても型に従わせる
-9. **session-dump の timestamp 必須**。`parseTranscript` は `timestamp` の無い行を捨てる (metadata 系は全部落ちる)。スキーマ化後も同じ切り方にするか
-10. **テストの組み立て**。手組みの fixture は `parentUuid` / `isSidechain` / `uuid` を省いたものが多い。行のスキーマを必須寄りにすると大量に壊れる。共通の行ビルダーを protocol か testkit に作るか
-11. **性能は未計測**。daemon は文字列の前段フィルタでパースする行を絞っているが、webui は全行、session-dump はファイル全体を同期でパースする。巨大な tool_result 行を looseObject で読むコストは測っていない
+   - `ATTACHMENT_SPECS[type]` は通常の object literal のため、`attachment.type` が `"constructor"` だと `Object` が spec として呼ばれ、attachment 自身の `trailing` / `fields` / `file` がそのまま採用される (コードからの推論、実機での再現はしていない)。harness が書く値なので危険度は低いが、DR-0038 §6 の不具合と同種
+6. **途中で切れた断片の読み直し**: webui の `tryParseTruncatedCcmsgMessage` は壊れた入力を部分ごとに救う処理であり、DR-0038 §6 の「失敗した入力を部分ごとに読み直して細かく分類しない」と衝突する。本文に埋め込まれた ccmsg event を扱う段で判断する
+7. **既定値への読み替え**: session-status の `subject ?? "(unknown)"`、`status ?? "pending"`、`tokenValue` (負の値や非数を 0 にする)、`"" → undefined`、webui の `"?"` / `""` / `null`。fold で前の状態と merge する分と、純粋な既定値 (スキーマの `v.optional(schema, default)` へ移すもの) を分離する
+8. **疑似的な行の組み立て**: webui の parseTranscriptObject の queued_command 分岐は疑似の user 行を組み立てて `classifyUserMessage` に渡している。型付きにするなら組み立ても型に従わせる
+9. **session-dump の timestamp 必須**: `parseTranscript` は `timestamp` のない行を捨てる (metadata 系はすべて落ちる)。スキーマ化後も同じ条件にするか
+10. **テストの組み立て**: 手組みの fixture は `parentUuid` / `isSidechain` / `uuid` を省いたものが多い。行のスキーマを必須寄りにすると大量に壊れる。共通の行ビルダーを protocol か testkit に作るか
+11. **性能は未計測**: daemon は文字列の前段フィルタでパース対象を絞っているが、webui は全行、session-dump はファイル全体を同期パースする。巨大な tool_result 行を looseObject で読むコストは未計測
 
 ## 検証の詳細
 

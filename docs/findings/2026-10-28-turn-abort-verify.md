@@ -1,4 +1,4 @@
-# webui の `中断` ボタンで走行中の turn を中断する (`turn_abort`、DR-0044) を実機で確かめた
+# webui の `中断` ボタンで走行中の turn を中断する (`turn_abort`、DR-0044) を実機で確認した
 
 - Date: 2026-10-28
 - 対象: Claude Code 2.1.312、ccmsg の作業コピー (v0.202.0 の上の DR-0044 の実装)
@@ -54,8 +54,8 @@ turn_abort: session_id=<sid> result=aborted tries=[a3657687… <sid>.<run>.sock 
 
 ## 未検証
 
-- 押してから返事までの間に `中断` ボタンが disabled になる表示は、返事が速く (0.3 秒以内) 実ブラウザでは捉えていない。DOM のテスト (`packages/webui/test/turn-abort.dom.test.ts`) で固定した
-- 前景の Agent (subagent) が走っている間の `中断` ボタン、background の subagent・teammate への影響
-- permission のダイアログで止まっている turn への `中断` ボタン
-- 同じ sid の 2 つの run の両方が turn を走らせている時 (daemon の unit test でだけ確認)
-- この DR より前の plugin で起動したセッションが `abort_failed` (答えが無い) になること (unit test でだけ確認)
+- 押してから応答までの間に `中断` ボタンが disabled になる表示は、応答が速く (0.3 秒以内) 実ブラウザでは捉えていない。DOM テスト (`packages/webui/test/turn-abort.dom.test.ts`) で固定した
+- フォアグラウンドの Agent (subagent) が走っている間の `中断` ボタン、background の subagent・teammate への影響
+- permission ダイアログで止まっている turn への `中断` ボタン
+- 同じ sid の 2 つの run の両方が turn を走らせているとき (daemon の unit test のみで確認)
+- この DR より前の plugin で起動したセッションが `abort_failed` (応答がない) になること (unit test のみで確認)

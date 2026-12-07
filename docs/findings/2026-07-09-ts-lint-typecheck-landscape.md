@@ -1,27 +1,27 @@
 # 2026-07 時点の TS lint / 型検査ツール動向 (claude-ccmsg 向け)
 
-claude-ccmsg での TS lint / formatter / typecheck ツール選定にあたり、2026-07 時点の oxlint / oxfmt / Biome / TypeScript 7 (native port) の動向を調査した結果。
+claude-ccmsg での TS lint / formatter / typecheck ツール選定にあたり、2026-07 時点の oxlint / oxfmt / Biome / TypeScript 7 (native port) の動向を調査した結果。結論として、**oxlint（type-aware 有効化）+ oxfmt + TypeScript 7** の構成を推奨する（なお同日夕方の導入作業時に TypeScript 7.0.2 が GA 済みであることを実機確認し、7.0.2 exact pin で導入済み）。
 
 ## 判明した事実
 
-1. **oxlint に type-aware linting が alpha として搭載された** (2025-12-08 発表)。2026 前半で対応ルール数が拡充し、61 ルール中 59 ルールをサポートするに至った。実装は `tsgolint` (typescript-eslint/tsgolint プロトタイプを oxc org に移管) で、内部で `typescript-go` (= TypeScript 7 のコンパイラ) を呼び出す。
-2. oxlint の type-aware 有効化は `.oxlintrc.json` に `"options": { "typeAware": true, "typeCheck": true }` を設定するか、CLI で `oxlint --type-aware` を渡す。type-aware は root config でのみ設定可能。
-3. **oxfmt** は Prettier drop-in を目指す alpha のフォーマッタで、JS/TS/JSON/YAML/TOML/Markdown/CSS 等をサポートする。「Prettier と 100% 同一出力」は公式ドキュメント上も保証されていない。
-4. oxlint / oxfmt の速度は、公式・第三者記事いずれも oxlint が ESLint の 50〜100倍、Biome の約 2倍、oxfmt が Prettier の 30倍、Biome format の約 2倍と記載している (2026-03 時点で oxlint 1.50.0+ / oxfmt 0.36.0+、以降も更新継続中であることまでは確認できたが、2026-07 時点の正確なバージョン番号は特定できていない)。
-5. **Biome v2.4** (2026 年最初の minor リリース) は、TS コンパイラに依存しない独自の型推論による type-aware lint を提供する初の linter を自称している。v2.4 では推論精度・resolver 修正・crash 対策などが強化された。2026 年のロードマップは plugin system・embedded language・TS 型推論拡張が中心とされている。
-6. **TypeScript 7.0** は 2026-04-21 に Beta、2026-06-18 に RC が発表された。**同日夕方の導入作業時に GA 済みであることを実機確認**: `bun pm view typescript dist-tags` で `latest: "7.0.2"` (リリース 2026-07-08)。当リポは 7.0.2 exact pin で導入済み、`tsc --noEmit` 実測 0.13 秒。
-   - GA 版での実機発見: `tsconfig.json` の `baseUrl` が完全削除され (TS5102)、`paths` の非相対パスも禁止。`paths` を `./` 始まりの相対に書き換える必要があった (意味は不変)。
-7. TS7 の native port バイナリとして別名で提供されていた `tsgo` / `@typescript/native-preview` は Beta/nightly 限定であり、RC 以降は `typescript@rc` パッケージの通常の `tsc` コマンドがそのまま Go-native 実装 (typescript-go) として動作する。
-8. TS7 の速度は TS 6.0 比で概ね 10倍、型検査ロジックは 6.0 と構造的に同一 (methodical port) で意味論は変更されていないとされている。
-9. `bun x tsc --noEmit` は OS ネイティブバイナリを呼ぶ形で `typescript@rc` でも動作し、既存 `tsconfig` をそのまま利用できるとされている。
+1. **oxlint に type-aware linting が alpha として搭載された**（2025-12-08 発表）。2026 年前半で対応ルールが拡充し、61 ルール中 59 ルールをサポートする。実装は `tsgolint`（typescript-eslint/tsgolint プロトタイプを oxc org に移管）で、内部で `typescript-go`（TypeScript 7 のコンパイラ）を呼び出す。
+2. **oxlint の type-aware 有効化**: `.oxlintrc.json` に `"options": { "typeAware": true, "typeCheck": true }` を設定するか、CLI で `oxlint --type-aware` を渡す。type-aware は root config でのみ設定できる。
+3. **oxfmt**: Prettier drop-in を目指す alpha フォーマッタ。JS/TS/JSON/YAML/TOML/Markdown/CSS 等をサポートする。公式ドキュメント上も「Prettier と 100% 同一出力」は保証していない。
+4. **oxlint / oxfmt の速度**: 公式・第三者記事とも、oxlint は ESLint の 50〜100 倍・Biome の約 2 倍、oxfmt は Prettier の 30 倍・Biome format の約 2 倍としている。2026-03 時点で oxlint 1.50.0+ / oxfmt 0.36.0+ であり以降も更新継続中だが、2026-07 時点の正確なバージョン番号は本調査では未特定。
+5. **Biome v2.4**（2026 年最初の minor リリース）: TS コンパイラに依存しない独自の型推論による type-aware lint を提供する初の linter を自称する。v2.4 では推論精度・resolver 修正・crash 対策が強化された。2026 年のロードマップは plugin system・embedded language・TS 型推論拡張が中心。
+6. **TypeScript 7.0**: 2026-04-21 に Beta、2026-06-18 に RC を発表。**同日夕方の導入作業時に GA 済みであることを実機確認**: `bun pm view typescript dist-tags` で `latest: "7.0.2"`（リリース 2026-07-08）。当リポは 7.0.2 exact pin で導入済みで、`tsc --noEmit` 実測 0.13 秒。
+   - GA 版での実機発見: `tsconfig.json` の `baseUrl` が完全削除され（TS5102）、`paths` の非相対パスも禁止された。`paths` を `./` 始まりの相対パスへ書き換える必要があった（意味は不変）。
+7. **TS7 のコマンド形態**: native port バイナリの別名 `tsgo` / `@typescript/native-preview` は Beta/nightly 限定。RC 以降は `typescript@rc` パッケージの通常の `tsc` コマンドがそのまま Go-native 実装（typescript-go）として動作する。
+8. **TS7 の速度と互換性**: 速度は TS 6.0 比で概ね 10 倍。型検査ロジックは 6.0 と構造的に同一（methodical port）で、意味論の変更はないとされる。
+9. **`bun x tsc --noEmit` の動作**: OS ネイティブバイナリを呼ぶ形で `typescript@rc` でも動作し、既存 `tsconfig` をそのまま利用できるとされる。
 
 ## 実用的な示唆
 
-- **linter**: **oxlint (type-aware 有効化) + oxfmt** の一本化を推奨。次点は Biome v2.4。ESLint + typescript-eslint は greenfield では選ばない。
-- **typecheck**: `typescript@rc` の `tsc` (= TypeScript 7.0 RC) への移行を今すぐ検討できる段階。当リポの `bun x tsc --noEmit` はパッケージを `typescript@rc` に差し替えるだけで済む見込み。ただし RC 段階のため、GA 前の突然のバージョン更新で CI が落ちる余地があり、`^` 範囲指定を避けてピン止めするのが無難。
-- **formatter**: linter を oxlint に倒すなら oxfmt で揃えるのが定石。当リポは現状 formatter 未導入のため、oxfmt 採用でも失うものが無く導入コストが最も低い。ただし oxfmt は alpha で Prettier 完全互換ではない点に留意する。
-- 導入する場合の段階案: (1) `typescript@rc` へ差し替え → (2) oxlint を type-aware オフで導入し既存警告を掃除 → (3) type-aware オン → (4) oxfmt 導入 (初回全整形コミットが 1 度発生) → (5) GA 後に `typescript@^7` の patch 固定へ切替。
-- 導入前に `npm view oxlint version` / `npm view oxfmt version` で 2026-07 時点の正確なバージョンを確認する (本調査では 2026-03 時点の 1.50.0 / 0.36.0 までしか特定できていない)。
+- **linter**: **oxlint（type-aware 有効化）+ oxfmt** への一本化を推奨。次点は Biome v2.4。greenfield 構成で ESLint + typescript-eslint は選ばない。
+- **typecheck**: TypeScript 7 の `tsc` へ移行可能。調査時点では `typescript@rc` のピン止めを想定していたが、同日夕方に 7.0.2 GA を確認し、当リポでは `7.0.2` exact pin で導入済み。
+- **formatter**: linter に oxlint を選ぶなら oxfmt で揃えるのが定石。当リポは formatter 未導入のため、oxfmt 採用で失うものがなく導入コストが最も低い。ただし alpha 段階であり Prettier 完全互換ではない点には留意する。
+- **段階導入案**（当初計画）: (1) `typescript@rc` へ差し替え → (2) oxlint を type-aware オフで導入し既存警告を解消 → (3) type-aware オン → (4) oxfmt 導入（初回全整形コミットが 1 回発生）→ (5) GA 後に `typescript@^7` の patch 固定へ切替。
+- 導入前に `npm view oxlint version` / `npm view oxfmt version` で 2026-07 時点の正確なバージョンを確認する（本調査では 2026-03 時点の 1.50.0 / 0.36.0 までしか特定できていない）。
 
 ## 検証の詳細
 

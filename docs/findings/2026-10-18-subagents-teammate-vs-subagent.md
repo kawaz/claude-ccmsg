@@ -11,7 +11,7 @@
 - **split pane の teammate は「走行中の subagent」ではない**。leader で `agentId` 付きの `turn.start` / `turn.complete` は起きず (0/4)、`agentId` 付きの append は `refused: no running loop is <name>@session-<sid8>` で拒まれる (3/3)。`$.agent.list()` には `status: 'running'` → `'idle'` で載る (4/4) が、直送の宛先にはならない。段 6 の一覧から外れているのは、直送の宛先の一覧としては正しい
 - **in-process の teammate と subagent は届く**。tmux の外で `auto` (公式 docs では tmux / iTerm2 の外は in-process に落ちる)、または `in-process` 指定なら、teammate も leader のプロセスの loop になり、`agentId` 付きの `turn.start` / `turn.complete` が起き (4/4)、append が子の次の request に載り (4/4)、facts の `subagents` に出て turn の終わりに消える (4/4)。idle の teammate に SendMessage で仕事を渡すと同じ `agentId` で `turn.start` が起き、再び一覧に出る (1/1)
 - **段 6 の /verify (代役 API) との差**: 代役の台本の Agent の tool_use には `name` が無かったので、子は常に subagent だった。実 model の `name` と、tmux の中で起動したことの 2 つが重なって初めて split pane の teammate になる
-- **今回の module の変更は無し**。報告された現象は、見ていた子が subagent ではなく別セッションだったことによる。split pane の teammate を ccmsg でどう扱うか (別セッションとして peers に出す、leader の webui に「このセッションの teammate」として見せる) は設計が要るので issue に分けた (`docs/issue/` の split-pane-teammate-sessions)
+- **今回の module の変更はなし**。報告された現象は、見ていた子が subagent ではなく別セッションだったことによる。split pane の teammate を ccmsg でどう扱うか (別セッションとして peers に出す、leader の webui に「このセッションの teammate」として見せる) は設計が必要なため issue に分けた (`docs/issue/` の split-pane-teammate-sessions)
 
 ## マトリクス
 
@@ -48,7 +48,7 @@
 
 - 段 6 の一覧 (直送の宛先) に split pane の teammate を足すのは誤り。append は必ず拒まれるので、webui で選ぶと毎回 `not_running` になる
 - `readSubagents` (session の開始・`/clear`・module の読み込み時に `$.agent.list()` の `status === 'running'` を一覧にする) は、その時点で走っている split pane の teammate も拾う。今回の観測では split pane の teammate は `id === teammateId`、in-process の teammate は `id !== teammateId` だったが、これは id の綴りの偶然で API の約束ではないので、これで区別する修正は入れていない (issue に記録)
-- split pane の teammate を ccmsg の別セッションとして扱う (daemon が捨てない、leader と結び付けて webui に出す) かどうかは、teammate の sid を leader 側でどう知るか (team config か、teammate の module が親の sid を知る口があるか) の調査が要る。issue に分けた
+- split pane の teammate を ccmsg の別セッションとして扱う (daemon が捨てない、leader と結び付けて webui に出す) かどうかは、teammate の sid を leader 側でどう知るか (team config か、teammate の module が親の sid を知る口があるか) の調査が必要。issue に分けた
 
 ## 観測の手順で踏んだこと
 

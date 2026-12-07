@@ -1,55 +1,55 @@
-# `$.process.open` (stdin を開いたままの子) の実測 — Claude Code 2.1.337
+# `$.process.open` (常駐 stdio 子プロセス) の実測 — Claude Code 2.1.337
 
 ## 目的
 
-hooks module から、stdin / stdout を開いたまま持つ子を起こせるか (2.1.336 で入った `$.process.open`) を今の版で確かめ、ccmsg のサイドカーと module → daemon の経路に使えるかの材料にする。
+Claude Code 2.1.336 で導入された `$.process.open` を用い、hooks module から stdin / stdout を開いたまま常駐する子プロセスを起動できるか検証する。ccmsg の sidecar および module → daemon 通信経路への採用可否を判断する材料とする。
 
 ## 環境
 
-- Claude Code 2.1.337 (`$.session.version()` の `{ version: "2.1.337", builtAt: "2026-12-04T04:46:11Z" }`)、macOS
-- 隔離 `CLAUDE_CONFIG_DIR`、`env -i`、`claude -p hi --plugin-dir <probe> --model haiku < /dev/null` (未ログインでも `session.start` は走る)
-- probe は `session.start` の hook で `next(e)` の後に試し、結果を `$.fs.write` で JSON に書く mod (`engines: { "claude-code": ">=2.1.336" }`)
+- Claude Code 2.1.337 (`$.session.version()` = `{ version: "2.1.337", builtAt: "2026-12-04T04:46:11Z" }`)、macOS
+- 隔離 `CLAUDE_CONFIG_DIR`、`env -i`、`claude -p hi --plugin-dir <probe> --model haiku < /dev/null` (未ログインでも `session.start` は動作)
+- probe mod (`engines: { "claude-code": ">=2.1.336" }`) が `session.start` hook の `next(e)` 後に検証を実行し、`$.fs.write` で JSON 出力
 
 ## 結果
 
-| 試したこと | 結果 |
+| 検証項目 | 結果 |
 |---|---|
-| `$.process.open({ argv: ['cat'] })` | `{ token: 'tok_…', pid }` が返る |
+| `$.process.open({ argv: ['cat'] })` | `{ token: 'tok_…', pid }` を返却 |
 | `send({ token, text: 'hello\n' })` → `read({ token })` | `"hello\n"` |
-| `send` → 自分の行が返るまで `read` を 200 往復 | 73 ms / 93 ms (2 回)。1 往復 0.4〜0.5 ms |
-| `end({ token })` の後の `read` | `{ exit: { code: 0, signal: null } }` |
-| `open({ argv: ['nc', '-U', 's.sock'], cwd: <socket の dir> })` で Unix socket の server に繋ぐ | server が接続時に書いた `tick 0..2` を `read` で受け、`send('ping\n')` に server の `srv:ping` が返った。子を介して双方向の socket として使える |
-| 同じく絶対 path (約 150 byte) を `nc -U` に渡す | `nc` が exit 1 (`sun_path` の長さ。cwd からの相対 path にすれば通る) |
-| `close({ token })` の後の `read` | `HooksError: <plugin>: process.read: takes a token this hooks module holds open (host check)` |
-| `open` した子 (`sh -c 'cat >/dev/null; echo eof > f'`) を持ったまま、claude の process を `kill -9` | 約 1 秒以内に子の stdin が EOF になり、子は自分で終わった (1 回)。子は claude と別の process group に居た (`ps -g <claude の pgid>` に出ない) |
+| `send` → 応答行受信まで `read` を 200 往復 | 73ms / 93ms (2 回)、1 往復あたり 0.4〜0.5ms |
+| `end({ token })` 後の `read` | `{ exit: { code: 0, signal: null } }` |
+| `open({ argv: ['nc', '-U', 's.sock'], cwd: <ソケット dir> })` で Unix ソケットサーバへ接続 | サーバが接続時に送った `tick 0..2` を `read` で受信し、`send('ping\n')` に対し `srv:ping` を受信。子プロセス経由の双方向ソケットとして利用可能 |
+| 絶対パス (約 150 byte) を `nc -U` へ指定 | `nc` が exit 1 (`sun_path` 長制限。`cwd` からの相対パスなら成功) |
+| `close({ token })` 後の `read` | `HooksError: <plugin>: process.read: takes a token this hooks module holds open (host check)` |
+| `open` した子 (`sh -c 'cat >/dev/null; echo eof > f'`) 稼働中に `claude` を `kill -9` | 約 1 秒以内に子の stdin が EOF になり自己終了 (1 回)。子は `claude` と別プロセスグループ (`ps -g <claude pgid>` に非出現) |
 
-### 追加の実測 (2026-12-07、同じ 2.1.337・同じ隔離環境、各 1〜2 回)
+### 追加実測 (2026-12-07、同 2.1.337・同隔離環境、各 1〜2 回)
 
-| 試したこと | 結果 |
+| 検証項目 | 結果 |
 |---|---|
-| `open` した `sh` の `$PPID` と、`$.process.run` した `sh` の `$PPID` | 同じ値 (claude の pid)。`open` が返す `pid` は子自身の `$$` (2 回) |
-| `-p` の自前の `/command` の `command.run` hook で `$.clock.sleep(12000)` | `command.run hook skipped: ran past its 10s budget` |
-| 同じ hook で、別の async の読みのループ (`$.process.read`) が解く素の Promise を 12 秒待つ。読みのループは同じ hook の中で始めた | 最後まで走り、予算の超過は出なかった |
-| 同じ hook で、hook 自身が `$.process.read` を 12 秒待つ | 最後まで走り、予算の超過は出なかった |
-| `session.start` の hook で上の 2 つ | どちらも 12 秒待って最後まで走った |
+| `open` した `sh` の `$PPID` と `$.process.run` した `sh` の `$PPID` | 同一値 (`claude` の PID)。`open` 戻り値の `pid` は子自身の `$$` (2 回) |
+| `-p` の自前 `/command` の `command.run` hook で `$.clock.sleep(12000)` | `command.run hook skipped: ran past its 10s budget` |
+| 同 hook で、同一 hook 内で開始した別 async 読み取りループ (`$.process.read`) が resolve する素の Promise を 12 秒待機 | 予算超過なしで完了 |
+| 同 hook で、hook 自身が `$.process.read` を 12 秒待機 | 予算超過なしで完了 |
+| `session.start` hook で上記 2 項目 | いずれも 12 秒待機して完了 |
 
-上の 2 行目と 3 行目は、読みのループを待つ hook 自身の中で始めた条件で、中継プロセスの形 (読みのループは session.start の hook が始め、tool の hook がその返事を待つ) とは違う。中継プロセスの形の切り分けは 2026-12-07 に別に測った ([findings 2026-12-07-pipe-stage3](./2026-12-07-pipe-stage3.md)、対話のセッション、2.1.337、`command.run` の hook で 12 秒、各 1 回):
+上記 2・3 行目は読み取りループを同一 hook 内で開始した条件であり、実際の中継プロセス構成 (`session.start` が読み取りループを開始し、別 tool hook が応答を待つ構成) とは異なる。中継プロセス構成での切り分けは 2026-12-07 に別途実測した ([findings 2026-12-07-pipe-stage3](./2026-12-07-pipe-stage3.md)、対話セッション、2.1.337、`command.run` hook 12 秒待機、各 1 回):
 
-| 試したこと | 結果 |
+| 検証項目 | 結果 |
 |---|---|
-| 別の hook (session.start) が始めた読みのループが解く Promise を待つ | 10 秒で `command.run hook skipped: ran past its 10s budget` |
-| 同じ hook の中で `open` し、同じ hook の中で始めた読みのループが解く Promise を待つ | 12 秒で最後まで走った |
-| 1 行目の待ちと並べて、同じ hook の中で `$.process.run(["/bin/sleep", …])` を未決にしておく (待つ・待たないのどちらも) | 12 秒で最後まで走った |
+| 別 hook (`session.start`) が開始した読み取りループが resolve する Promise を待機 | 10 秒で `command.run hook skipped: ran past its 10s budget` |
+| 同一 hook 内で `open` し、同一 hook 内で開始した読み取りループが resolve する Promise を待機 | 12 秒で完了 |
+| 1 行目の待機と並行して同一 hook 内で `$.process.run(["/bin/sleep", …])` を未決にしておく (`await` 有無問わず) | 12 秒で完了 |
 
-## 分かったこと
+## 判明した事実
 
-- 2.1.337 でも `$.process.open` と `send` / `end` / `read` / `close` は reference (claude-mods の dollar-api) の 2.1.336 の記述どおり動く
-- mod の中に直接の socket の API は今も無い (`$.http.fetch` / `$.http.stream` は 1 回の要求と 4 MiB・timeout の枠)。ただし `open` した子を介せば、長く張る双方向の stream (Unix socket を含む) を持てる
-- `open` した子の親は claude の process で、daemon は接続の相手の親の pid から claude に辿れる
-- hook の 10 秒の予算は、その hook 自身の `$` の呼び出し (`$.process.read`、`$.process.run` 等) が未決の間は数えない (`$.clock.sleep` は数えられる)。別の hook が始めた読みのループが解く Promise を待つ時間は数えられる (2026-12-07 の切り分け)。DR-0071 Q12 はこれを受けて、tool の hook が待つ op を daemon が 8 秒までに答える形にした
-- 親の claude が SIGKILL で死んでも、子は stdin の EOF で死を知れる。`$.process.spawn` の子は stdin が最初から閉じているので、今のサイドカーは stdout の socket の終わりで harness の死を知っている (DR-0035 §3)
+- 2.1.337 でも `$.process.open` / `send` / `end` / `read` / `close` はリファレンス (`claude-mods/dollar-api` 2.1.336) どおり動作する
+- module 内に直接ソケット API は依然存在しない (`$.http.fetch` / `$.http.stream` は単発リクエスト・4 MiB・タイムアウト制約あり) が、`open` した子プロセス経由で常駐双方向ストリーム (Unix ソケット含む) を張れる
+- `open` した子の親は `claude` プロセスであり、daemon はピアの親 PID から `claude` を特定できる
+- hook の 10 秒予算は、その hook 自身の `$` 呼び出し (`$.process.read` / `$.process.run` 等) が未決の間は消費されない (`$.clock.sleep` は消費される)。一方、別 hook が開始した読み取りループの Promise 待ちは消費される (2026-12-07 切り分け)。これを受け DR-0071 Q12 では tool hook 待ちの op に daemon が 8 秒以内で応答する設計とした
+- 親 `claude` が SIGKILL で異常終了しても子は stdin の EOF で検知できる (`$.process.spawn` の子は当初から stdin が閉じているため、現行 sidecar は stdout ソケットの切断で harness 終了を検知している: DR-0035 §3)
 
-## 未確認
+## 未確認事項
 
-- 対話のセッションで、hook が返った後に別の hook (`turn.start` / `tool.run`) から同じ token を使い続けること (reference は 2.1.336 の対話で確認済みと書く。2.1.337 では見ていない)
-- 長時間 (数時間) 張った時の挙動、`send` の待ちが 256 件 / 16 MiB を超える時の reject
+- 対話セッションで hook 返却後に別 hook (`turn.start` / `tool.run`) から同一 token を使い続ける挙動 (2.1.336 リファレンスでは確認済み記載、2.1.337 では後続 stage1 で確認)
+- 長時間 (数時間) 接続維持時の安定性、および `send` 待ちキューが 256 件 / 16 MiB を超えた際の reject 挙動

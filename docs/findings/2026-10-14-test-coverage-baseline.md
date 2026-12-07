@@ -4,20 +4,20 @@
 
 ## 判明した事実
 
-- Bun 1.4.2 の `bun test --coverage` は text の要約と lcov (`coverage/lcov.info`) を出せる。設定は `bunfig.toml` の `[test]` に置く (`coverageReporter` / `coverageDir` / `coverageSkipTestFiles` / `coveragePathIgnorePatterns` / `coverageThreshold`)。`--coverage` を付けない `bun test` は計測しないので、設定を置いても `just test` の挙動は変わらない
-- `coverageThreshold` は**ファイル単位**で判定される。集計行 (`All files`) が閾値を上回っていても、1 ファイルでも下回れば exit 1 になる。下回ったファイル名や理由は出力されない (exit code だけが変わる)
-- text 要約の `All files` 行はファイルごとの % の単純平均で、行数で重み付けした合計ではない (同じ計測で `All files` は lines 85.40% / functions 86.83%、lcov の合計は lines 73.47% / functions 84.72%)
-- 計測対象はテストのプロセス内で import されたファイルだけ。テストが子プロセスとして起動する daemon (`daemon run`) と CLI の実行経路は計測されない。そのため `packages/daemon/src/server.ts` / `http.ts` は低く出て、`packages/cli/src/index.ts` は一覧に現れない
+- Bun 1.4.2 の `bun test --coverage` は text 要約と lcov (`coverage/lcov.info`) を出力できる。設定は `bunfig.toml` の `[test]` に置く (`coverageReporter` / `coverageDir` / `coverageSkipTestFiles` / `coveragePathIgnorePatterns` / `coverageThreshold`)。`--coverage` を付けない `bun test` は計測しないため、設定を置いても `just test` の挙動は変わらない
+- `coverageThreshold` は**ファイル単位**で判定される。集計行 (`All files`) が閾値を上回っていても、1 ファイルでも下回れば exit 1 になる。下回ったファイル名や理由は出力されない (exit code のみ変化)
+- text 要約の `All files` 行はファイルごとの % の単純平均であり、行数で重み付けした合計ではない (同じ計測で `All files` は lines 85.40% / functions 86.83%、lcov の合計は lines 73.47% / functions 84.72%)
+- 計測対象はテストプロセス内で import されたファイルのみ。テストが子プロセスとして起動する daemon (`daemon run`) と CLI の実行経路は計測されない。そのため `packages/daemon/src/server.ts` / `http.ts` は低く出て、`packages/cli/src/index.ts` は一覧に現れない
 - `bunfig.toml` に `coverageDir` があると、CLI の `--coverage-dir` を渡しても `coverageDir` 側に出力された
-- `just coverage` (lint・typecheck 込み) は 182 秒、`just test` は 169 秒。テスト本体はどちらも約 170 秒で、計測によるテスト時間の増加は誤差の範囲
+- `just coverage` (lint・typecheck 込み) は 182 秒、`just test` は 169 秒。テスト本体はどちらも約 170 秒で、計測による増加は誤差の範囲
 
 ## 実用的な示唆 / ベストプラクティス
 
-- package 単位で「下がったら落とす」には `coverageThreshold` は使えない (今の時点で 0% のファイルがあり、ファイル単位の閾値は 0 にするしかない)。そこで `just coverage` が `coverage/lcov.info` を package 別に合計し (LH/LF・FNH/FNF)、justfile の `coverage-thresholds` と比べる (`_coverage-check`)
-- 下限は実測値から 2 ポイント引いて切り捨てた値にした。テストを足して実測が上がったら下限も上げる
-- daemon の数字はサブプロセス経由で検証されている部分を含まない。daemon の low coverage ファイルの中には、統合テストで実際には通っているものがある (server.ts など)。in-process で叩けるように切り出すか、子プロセス側も計測する仕組みを作るまで、daemon の % は「in-process の単体テストが届く範囲」と読む
-- 下限は macOS の実測から決めたので、CI では macOS の job だけ `just coverage` を走らせ、ubuntu の job は従来どおり `just test` にしている
-- 実測は計測した bun の版に依存する (1.4.4 で await / 短絡 / 子プロセスの行の過大計上が直り、同じコードで cli は 90 → 84.67 に下がった)。下限を見直す時は CI と同じ bun の版で測る (CI は `bun-version: latest`)
+- package 単位で「下がったら落とす」用途には `coverageThreshold` は使えない (現時点で 0% のファイルがあり、ファイル単位の閾値は 0 にするしかない)。そのため `just coverage` が `coverage/lcov.info` を package 別に合計し (LH/LF・FNH/FNF)、justfile の `coverage-thresholds` と比較する (`_coverage-check`)
+- 下限は実測値から 2 ポイント引いて切り捨てた値とした。テスト追加で実測が上がったら下限も引き上げる
+- daemon の数字はサブプロセス経由で検証されている部分を含まない。daemon の low coverage ファイルの中には統合テストで実際には通っているものがある (server.ts など)。in-process で叩けるように切り出すか、子プロセス側も計測する仕組みを作るまで、daemon の % は「in-process の単体テストが届く範囲」と解釈する
+- 下限は macOS の実測から決めたため、CI では macOS の job のみ `just coverage` を実行し、ubuntu の job は従来どおり `just test` にしている
+- 実測は計測した bun の版に依存する (1.4.4 で await / 短絡 / 子プロセスの行の過大計上が修正され、同じコードで cli は 90 → 84.67 に下がった)。下限を見直すときは CI と同じ bun の版で測る (CI は `bun-version: latest`)
 
 ## 検証の詳細
 
@@ -100,7 +100,7 @@ happy-dom のマウントテスト (use-store-state / file-tree-favorites / room
 
 ## room の書き込みを削った後の下限 (2026-10-15)
 
-DR-0036 §2 で room の書き込み・配送 (daemon の `storage.ts` と server.ts の room 系、webui の room の操作 UI) を削り、読み手 (`room-reader.ts`) と閲覧のテストを足した後の実測 (`just coverage`):
+DR-0036 §2 で room の書き込み・配送 (daemon の `storage.ts` と server.ts の room 系、webui の room 操作 UI) を削り、リーダ (`room-reader.ts`) と閲覧テストを追加した後の実測 (`just coverage`):
 
 | package | lines % (前 → 後) | functions % (前 → 後) | 下限 (前 → 後) |
 |---|---|---|---|
@@ -110,11 +110,11 @@ DR-0036 §2 で room の書き込み・配送 (daemon の `storage.ts` と serve
 | webui | 77.03 → 77.47 | 82.17 → 83.87 | 74 / 80 → 75 / 81 |
 | hooks | 92.22 → 92.22 | 95.30 → 95.30 | 80 / 85 (据え置き) |
 
-daemon の上がり幅の大半は、子プロセスの daemon 経由でしか通らなかった room 系のコードが分母から消えたことによる。下限は実測から 2 を引いて切り捨てた値にし、実測 − 2 が今の下限を下回る値 (protocol / cli の functions) は据え置いた。
+daemon の上昇幅の大半は、子プロセス daemon 経由でしか通らなかった room 系コードが分母から消えたことによる。下限は実測から 2 を引いて切り捨てた値とし、実測 − 2 が既存の下限を下回る項目 (protocol / cli の functions) は据え置いた。
 
-## 同じプロセスの daemon と SessionView のマウントテストを足した後の下限 (2026-10-18)
+## 同一プロセスの daemon と SessionView のマウントテストを足した後の下限 (2026-10-18)
 
-wire 越しに op を確かめるテスト (fs-access / fs-find / transcript / session-status 等 13 ファイル) を、子プロセスの daemon から同じプロセスに立てた daemon (`startInProcessDaemon`) に移し、webui に SessionView をマウントするテストを足した後の実測 (`just coverage`):
+wire 越しに op を確認するテスト (fs-access / fs-find / transcript / session-status 等 13 ファイル) を、子プロセス daemon から同一プロセス内の daemon (`startInProcessDaemon`) へ移し、webui に SessionView をマウントするテストを追加した後の実測 (`just coverage`):
 
 | package | lines % (前 → 後) | functions % (前 → 後) | 下限 (前 → 後) |
 |---|---|---|---|

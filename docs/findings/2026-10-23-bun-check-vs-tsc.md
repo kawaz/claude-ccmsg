@@ -8,7 +8,7 @@
 - 手元の bun 1.4.2 では `bun check` は `Error: Script not found "check"` で exit 1 になる。`bun run --check` / `bun test --check` は**黙って無視され**、型エラーのあるファイルがそのまま実行されて exit 0 になる (1.4.4 では同じファイルが TS2322 で exit 1)
 - bun 1.4.4 の `process.versions.typescript` は `7.0.2`。このリポの devDependencies の `typescript` も `7.0.2` (`bun x tsc --version` は `Version 7.0.2`)
 - このリポでは、tsc と bun check (1.4.4) が読むファイルの集合は一致した (root の tsconfig で 519 件、`packages/webui` の tsconfig で 1151 件。違いは標準ライブラリの d.ts のパス表記 `bundled:///libs/...` だけ)
-- わざと入れた 9 件の型エラー (7 種、下の表) に対して、`tsc --pretty false` と `bun check --no-pretty` の標準出力は**バイト単位で一致**した。bun 1.4.3 と 1.4.4 のどちらも一致。構文エラーがある時に型検査まで進まず TS1109 の 1 件だけを出す挙動も一致した
+- 意図的に入れた 9 件の型エラー (7 種、下の表) に対して、`tsc --pretty false` と `bun check --no-pretty` の標準出力は**バイト単位で一致**した。bun 1.4.3 と 1.4.4 のどちらも一致。構文エラーがあるときに型検査まで進まず TS1109 の 1 件のみを出す挙動も一致した
 - `as` / `any` / `!` (DR-0038 で禁止しているもの) は tsc も bun check も検出しない (型エラーではない)。検出するのは oxlint の `typescript/consistent-type-assertions` / `no-explicit-any` / `no-non-null-assertion` だけ
 - oxlint は `.oxlintrc.json` の `"typeCheck": true` により TypeScript の診断も出している。注入した 9 件の型エラーを oxlint も全部 (同じ TS コード・同じ位置で) 報告した。`just typecheck` は `lint` に依存しているので、今の構成では**同じ型エラーを oxlint と tsc が 2 回出している**。oxlint の `--help` はこの機能を「Enable experimental type checking (includes TypeScript compiler diagnostics)」と書いている
 - 速度 (macOS、10 コア、他のセッションが動いていて load average 10〜35 の中での計測): tsc 2 本は 1.27 s、bun check 2 本は 0.34 s。`just typecheck` 全体は 5.68 s で、tsc の 2 行を bun check に差し替えると 4.84 s (差 0.85 s、15 %)。`just typecheck` の残り 4.5 s は `just lint` (oxlint だけで 1.8 s、そのうち typeCheck の分が 0.5 s)

@@ -42,41 +42,41 @@
 - **C の載り方**: user message の後に置かれた `role: "system"` の message に、`SessionStart hook additional context: <文>` の形で、Environment 等の他の attachment と一緒に入る。transcript では `attachment.type: hook_additional_context` の行として保存され、resume のたびに 1 つずつ増える
 - **C の型**: 結果の `additionalContext` は `string[]` (hook ごとに 1 要素)。文字列を返すと hook ごと捨てられ、debug log に `[ERROR] mods-matrix: classic.SessionStart hook skipped: returned the wrong shape (additionalContext of the wrong type)` が出る (同じ hook の中で先に済ませた `$.session.append` は残る)
 - **D の載り方**: 最初の user message の context block (`<system-reminder>\n# modsMatrix\n...`)。`/clear` の後は新しい session id で作り直され、resume では transcript にある古い block がそのまま使われる (新しく作った答えは送られない)。`-p` の `/compact` の後の resume では、作り直した block が最初の message ではなく最新の user message の先頭に載った (1 回)
-- **A・B・E の位置**: どれも同じ user message の中で、context block の後・人の prompt の前に並ぶ (対話の startup では B → A → E → prompt の順)
+- **A・B・E の位置**: どれも同じ user message の中で、context block の後・ユーザ prompt の前に並ぶ (対話の startup では B → A → E → prompt の順)
 - **resume のたびに積み重なる**: A・C・E は resume ごとに 1 つずつ新しく足される (前の resume で足したものも残る。`--resume` → `--continue` → `-p --continue` → `-p --resume` で 4 組まで積み上がったのを確認)
 
 ### `$.state` と module の生死
 
 | 場面 | module の再 load (`register` の再実行) | `$.state` |
 |---|---|---|
-| startup / resume / continue (対話・`-p`) | 新しい process なので load される | 空から始まる (前の process の値は無い、全件) |
+| startup / resume / continue (対話・`-p`) | 新しい process なので load される | 空から始まる (前の process の値はない、全件) |
 | `/clear` | されない (3/3) | `classic.SessionStart (clear)` の hook の入口ではまだ前の session の値の一部が読める (key によって読めたり消えていたりした: 3/3 で何かしら残っていた)。次の `prompt.submit` の時点では全 key 消えている (3/3) |
 | compact (手動・自動) | されない | 残る (対話 4 回・`-p` 1 回) |
-| hot reload (mod のファイルを保存) | される (instance が変わる) | 残る (1 回)。`session.start` が再び走るので、A はセッションの途中でもう 1 回足された |
+| hot reload (mod のファイルを保存) | される (instance が変わる) | 残る (1 回)。`session.start` が再び走るため、A はセッションの途中でもう 1 回足された |
 
 ## 実用的な示唆 / ベストプラクティス
 
-### classic hook を全廃する時の対応
+### classic hook を全廃するときの対応
 
 | classic.SessionStart の source | mods での拾い方 |
 |---|---|
-| startup / resume | `session.start` (after)。両者の区別が要らない処理 (state file の書き出し、`daemon start`) ならこれ 1 つで足りる。hot reload でも走るので冪等にする |
+| startup / resume | `session.start` (after)。両者の区別が不要な処理 (state file の書き出し、`daemon start`) ならこれ 1 つで足りる。hot reload でも走るため冪等にする |
 | clear | `command.run` を `{ command: 'clear' }` で hook し `await next(e)` の後 (resolve した時点で新しい session は始まっている)、または `session.end` の `reason: 'clear'` で「次の session」を待つ。`classic.SessionStart (clear)` は今回の機械では mod に届いた (3/3) が、classic を全廃する目的なら使わない |
 | compact | `session.compact` の after。session id は変わらない |
 
-`$.state` を「この session で済ませた」の印に使う時、`/clear` の直後の hook の入口で読むと前の session の値が見えることがある。印を読むのは `prompt.submit` 以降にする。
+`$.state` を「この session で済ませた」の印に使うとき、`/clear` 直後の hook の入口で読むと前の session の値が見えることがある。印を読むのは `prompt.submit` 以降にする。
 
 ### 最初の turn の前に文脈を入れる場所
 
-推奨は **`prompt.submit` の before で、`$.state` の印が無ければ `$.session.append` して印を置く** (E)。加えて **`session.compact` の after で「compact 済み」の印を置き、次の `prompt.submit` で足し直す** (I)。
+推奨は **`prompt.submit` の before で、`$.state` の印がなければ `$.session.append` して印を置く** (E)。加えて **`session.compact` の after で「compact 済み」の印を置き、次の `prompt.submit` で足し直す** (I)。
 
-- 理由: 対話と `-p`、startup / resume / continue / `/clear` / compact のすべてで次の request に載ることを確かめた唯一の組み合わせ (C を除く)。`/clear` と resume では `$.state` が空になるので何もしなくても再注入され、compact だけ I で補う。hot reload では `$.state` が残るので二重にならない
-- 位置: 人の prompt と同じ user message の、prompt の直前
-- 代わりの口との比較
+- 理由: 対話と `-p`、startup / resume / continue / `/clear` / compact のすべてで次の request に載ることを確認した唯一の組み合わせ (C を除く)。`/clear` と resume では `$.state` が空になるため何もしなくても再注入され、compact のみ I で補う。hot reload では `$.state` が残るため二重にならない
+- 位置: ユーザ prompt と同じ user message の、prompt の直前
+- 代替手段との比較
 
 | 口 | 全場面で届くか | `-p` | 組織が管理する機械 | 問題 |
 |---|---|---|---|---|
-| E + I (`prompt.submit` + `$.state`) | ○ | ○ | `prompt.submit` と door `note` の append は `sec-default` の対象外 (リファレンス `capabilities` の記述、未検証) | resume のたびに 1 つ増える。最初の `prompt.submit` が来るまでは入らない (人以外の submit、peer の配送等でも最初の 1 回が入る) |
+| E + I (`prompt.submit` + `$.state`) | ○ | ○ | `prompt.submit` と door `note` の append は `sec-default` の対象外 (リファレンス `capabilities` の記述、未検証) | resume のたびに 1 つ増える。最初の `prompt.submit` が来るまでは入らない (ユーザ以外の submit、peer の配送等でも最初の 1 回が入る) |
 | A (`session.start` + append) | `/clear` と compact で × | ○ | 同上 | `/clear` と compact を別に拾う必要がある。hot reload で重複する |
 | C (`classic.SessionStart` の `additionalContext`) | ○ | ○ | user tier の `classic.*` は飛ばされる (リファレンス) | classic を全廃する目的と逆。role `system` の message として prompt の後に載る |
 | D (`prompt.context`) | resume で古いまま | ○ | 飛ばされる (リファレンス) | 中身が resume で更新されない |
@@ -87,8 +87,8 @@
 
 ### 実験の作り方
 
-- 「model に届いたか」は、`ANTHROPIC_BASE_URL` を手元の代役に向けて request の body を記録すると、認証も model の応答も要らずに決まる。compaction も代役が summary を返せば回る (手動・自動とも)。自動 compact は代役が返す `usage.input_tokens` を大きくし、`--settings '{"autoCompactEnabled":true}'` で起こした
-- 隔離 config home の `.claude.json` に `hasCompletedOnboarding`、ダミー鍵の末尾 20 字を `customApiKeyResponses.approved`、作業ディレクトリの realpath を `projects.<path>.hasTrustDialogAccepted: true` で置くと、初回のダイアログ (テーマ・API key の確認・trust) が出ずに対話が始まる
+- 「model に届いたか」は、`ANTHROPIC_BASE_URL` を手元の代役に向けて request の body を記録すれば、認証も model の応答も不要で判定できる。compaction も代役が summary を返せば回る (手動・自動とも)。自動 compact は代役が返す `usage.input_tokens` を大きくし、`--settings '{"autoCompactEnabled":true}'` で起こした
+- 隔離 config home の `.claude.json` に `hasCompletedOnboarding`、ダミー鍵の末尾 20 字を `customApiKeyResponses.approved`、作業ディレクトリの realpath を `projects.<path>.hasTrustDialogAccepted: true` で置くと、初回ダイアログ (テーマ・API key の確認・trust) が出ずに対話が始まる
 - `$.state` を使う mod は、`types/index.d.ts` に `declare module 'claude-code' { interface PluginState { '<plugin>': { <key>: <型> } } }` を置かないと `claude plugin validate` が `mods-matrix.boot is not declared: the manifest's types contract must name it in interface PluginState { ... }` で落ち、読み込めない
 
 ## 検証の詳細
@@ -883,22 +883,22 @@ export function register(on: any): void {
 
 ## DR-0039 の前提の probe
 
-DR-0039 (Proposed) の「Accepted の前提 (probe)」の表の行を、同じ隔離環境・代役の API で確かめた (`isDeferred` の行は実セッションの debug log が要るので対象外)。対話 1 本 (`--permission-mode default --settings '{"autoCompactEnabled":true}'`、`CLAUDE_CODE_MAX_RETRIES=0`) の中で順に行い、途中で probe mod を 1 度 hot reload した (`fail2` の追加)。probe mod `mods-dr39` の source は下。
+DR-0039 (Proposed) の「Accepted の前提 (probe)」の表にある項目を、同じ隔離環境・代役の API で確認した (`isDeferred` の行は実セッションの debug log が必要なため対象外)。対話 1 本 (`--permission-mode default --settings '{"autoCompactEnabled":true}'`、`CLAUDE_CODE_MAX_RETRIES=0`) の中で順に実行し、途中で probe mod を 1 度 hot reload した (`fail2` の追加)。probe mod `mods-dr39` の source は後掲。
 
 ### 結果
 
-| 確かめること | 結果 | サンプル |
+| 確認事項 | 結果 | サンプル |
 |---|---|---|
-| `command.run (clear)` の `next(e)` の後で `$.session.id()` が新しい id を返す | **成り立つ**。after で読んだ id は `classic.SessionStart (clear)` の新 id と一致し、前の id とは違った | 2/2 |
+| `command.run (clear)` の `next(e)` の後で `$.session.id()` が新しい id を返す | **成り立つ**。after で読んだ id は `classic.SessionStart (clear)` の新 id と一致し、前の id とは異なった | 2/2 |
 | セッション内の `/resume` で `session.end (resume)` と `command.run (resume)` の after が起き、新しい id が読める | **成り立つ**。`/resume <sid>` で `command.run (resume)` → `classic.SessionEnd` → `session.end (reason: 'resume'、旧 id)` → `classic.SessionStart (source: 'resume'、再開した id)` → `command.run` の after で `$.session.id()` が再開した id。`session.start` は起きない | 2/2 |
-| busy 中の Enter で `prompt.submit` の `next(e)` が Enter の時点で resolve する | **成り立つ** (tool の実行中の Enter について)。`prompt.submit` は Enter の時点で起き、`next(e)` は 9〜15 ms で resolve し、`classic.UserPromptSubmit` も同じ時点で起きた。queue された prompt は別の turn にならず、実行中の turn の次の request で、tool_result と同じ user message に `The user sent a new message while you were working: ...` の形で入った | 2/2 |
-| `$.process.run` で `daemon start` を呼び、detached の daemon を待たずに返る | **成り立つ** (代役のスクリプトで)。CLI と同じ形 (stdio ignore、`detached: true`、`unref()`) で子を起こしてすぐ終わるスクリプトに対し、`$.process.run` は 25〜26 ms で返り、子は turn の後も生きていた。実物の `ccmsg daemon start` (daemon が応答するまで待つ) は走らせていない | 2/2 (子の生存の確認は 1) |
-| `/clear` とセッション内の `/resume` の後に `$.tool.register` の登録が残る | **成り立つ**。`command.run` の after の `$.tool.list()` に登録した 4 つが残り、次の request の `tools` に載り、呼ぶと handler が答えた | `/clear` 2/2、`/resume` 2/2 |
-| `/model` での切替が `config.set` (key `model`) か `command.run` (`model`) を通る | **`command.run (model)` は常に通る**。picker (既定として保存)、picker (`s` でこの session だけ)、引数付き (`/model <id>`) の全部で起き、after は `classic.PostModelSwitch` の後に resolve した。`config.set` (`key: 'model'`、`origin: composer`) は既定として保存する時だけ起き、picker の「この session だけ」では起きない | `command.run` 4/4 (うち切替あり 2)、`config.set` 3/4 |
-| tool の handler が `{ isError: true, result }` を返した時に model に error として届く | **成り立たない**。`{ isError: true, result }` も `{ isError: true, result, text }` も、tool_result は `is_error` 無しで content が `result` の文字列になった (`text` は使われない)。engine 自身のエラー (下の「no tool.call hook answered」) は `is_error: true` で届く | 3/3 (2 つの形) |
-| API error の行が `$.session.append` の hook を通り、分類と表示文が読める。`turn.complete (reason: 'error')` との順序 | **表示文は読める、分類は読めない**。API error の行は door `response` (`message.type: 'assistant'`、`origin: { kind: 'model', model: '<synthetic>' }`) で通り、`content` に画面と同じ表示文 (例: `API Error: 529 Overloaded-probe. ...`、`API Error: Request rejected (429) · ...`) がある。分類 (transcript の `error` / `apiErrorStatus`) は `e` に無い。順序は `session.append (response)` → `classic.StopFailure` (`error`: 529・500 は `server_error`、400 は `unknown`、429 は `rate_limit`) → `turn.complete` (`{ answer: '', durationMs, isAborted: false, turnId, reason: 'error' }`、分類も表示文も無い) → `session.append (notice)` | 529 / 500 / 400 / 429 の各 1、加えて 500 の 3 |
-| `tool.call` の handler が待てる上限 | **`$.process.run` の待ちは予算に数えられない**。15 秒・40 秒 (`timeoutMs` を 70 秒に) とも待ち切って答えた。**`$.clock.sleep` は数えられ**、12 秒・15 秒とも 10 秒で `tool.call hook skipped: ran past its 10s budget` になり、hook が無いものとして core に落ち、許可ダイアログが出る (Yes で `no tool.call hook answered` のエラー結果 (`is_error: true`)、No で turn が中断)。handler の待ち中に人が Esc を押すと、`$.process.run` は `HooksError: ... $.process.run(sleep) aborted` で即 reject し、子 (sleep) は kill され、`next.signal.aborted` は true、`turn.complete` は `reason: 'aborted'` | process 15 秒・40 秒 各 1、clock 2/2、Esc 2/2 |
-| 自動 compact の後に、§5 の I で案内が足し直される | **成り立つが 1 turn 遅れる**。自動 compact はその turn の `turn.start` の後に起きるので、`session.compact` の after で印を立てても、その turn の request (compaction の直後) には案内が無い。次の `prompt.submit` で足され、次の turn の request から載る | 2/2 |
+| busy 中の Enter で `prompt.submit` の `next(e)` が Enter の時点で resolve する | **成り立つ** (tool 実行中の Enter について)。`prompt.submit` は Enter の時点で起き、`next(e)` は 9〜15 ms で resolve し、`classic.UserPromptSubmit` も同じ時点で起きた。queue された prompt は別の turn にならず、実行中 turn の次の request で tool_result と同じ user message に `The user sent a new message while you were working: ...` の形で入った | 2/2 |
+| `$.process.run` で `daemon start` を呼び、detached の daemon を待たずに返る | **成り立つ** (代役スクリプトで)。CLI と同じ形 (stdio ignore、`detached: true`、`unref()`) で子プロセスを起動してすぐ終了するスクリプトに対し、`$.process.run` は 25〜26 ms で返り、子は turn の後も生存していた。実物の `ccmsg daemon start` (daemon が応答するまで待つ) は実行していない | 2/2 (子の生存確認は 1) |
+| `/clear` とセッション内の `/resume` の後に `$.tool.register` の登録が残る | **成り立つ**。`command.run` の after の `$.tool.list()` に登録した 4 つが残り、次の request の `tools` に載り、呼ぶと handler が応答した | `/clear` 2/2、`/resume` 2/2 |
+| `/model` での切替が `config.set` (key `model`) か `command.run` (`model`) を通る | **`command.run (model)` は常に通る**。picker (既定として保存)、picker (`s` でこの session のみ)、引数付き (`/model <id>`) のすべてで起き、after は `classic.PostModelSwitch` の後に resolve した。`config.set` (`key: 'model'`、`origin: composer`) は既定として保存するときのみ起き、picker の「この session のみ」では起きない | `command.run` 4/4 (うち切替あり 2)、`config.set` 3/4 |
+| tool の handler が `{ isError: true, result }` を返したときに model に error として届く | **成り立たない**。`{ isError: true, result }` も `{ isError: true, result, text }` も、tool_result は `is_error` なしで content が `result` の文字列になった (`text` は使われない)。engine 自身のエラー (下の「no tool.call hook answered」) は `is_error: true` で届く | 3/3 (2 つの形) |
+| API error の行が `$.session.append` の hook を通り、分類と表示文が読める。`turn.complete (reason: 'error')` との順序 | **表示文は読める、分類は読めない**。API error の行は door `response` (`message.type: 'assistant'`、`origin: { kind: 'model', model: '<synthetic>' }`) で通り、`content` に画面と同じ表示文 (例: `API Error: 529 Overloaded-probe. ...`、`API Error: Request rejected (429) · ...`) がある。分類 (transcript の `error` / `apiErrorStatus`) は `e` にない。順序は `session.append (response)` → `classic.StopFailure` (`error`: 529・500 は `server_error`、400 は `unknown`、429 は `rate_limit`) → `turn.complete` (`{ answer: '', durationMs, isAborted: false, turnId, reason: 'error' }`、分類も表示文もない) → `session.append (notice)` | 529 / 500 / 400 / 429 の各 1、加えて 500 の 3 |
+| `tool.call` の handler が待てる上限 | **`$.process.run` の待ちは予算に数えられない**。15 秒・40 秒 (`timeoutMs` を 70 秒に) とも待ち切って応答した。**`$.clock.sleep` は数えられ**、12 秒・15 秒とも 10 秒で `tool.call hook skipped: ran past its 10s budget` になり、hook がないものとして core に落ち、許可ダイアログが出る (Yes で `no tool.call hook answered` のエラー結果 (`is_error: true`)、No で turn が中断)。handler の待ち中にユーザが Esc を押すと、`$.process.run` は `HooksError: ... $.process.run(sleep) aborted` で即 reject し、子プロセス (sleep) は kill され、`next.signal.aborted` は true、`turn.complete` は `reason: 'aborted'` | process 15 秒・40 秒 各 1、clock 2/2、Esc 2/2 |
+| 自動 compact の後に、§5 の I で案内が足し直される | **成り立つが 1 turn 遅れる**。自動 compact はその turn の `turn.start` の後に起きるため、`session.compact` の after で印を立てても、その turn の request (compaction の直後) には案内がない。次の `prompt.submit` で足され、次の turn の request から載る | 2/2 |
 
 ### 補足
 
@@ -1106,5 +1106,5 @@ if (scripted?.error) return Response.json({ type: "error", error: { type: script
 - `dollar-api` の `session` の `append` / `practices` の「main と subagent の見分け」: `agentId` 付きの append は走行中の子の次の request に、直前の tool_result と同じ user message の後ろの text block として載り、main には載らない。終わった子・存在しない id は `refused: no running loop is <agentId>` で reject される (黙って捨てられない)。`turn.*` の `agentId`・`$.agent.list()` の `id`・`tool.call` の `agentId`・`Agent` tool の結果の `agentId` は同じ値
 - `events` の「意味論の注意」: セッション内の `/resume` は `command.run (resume)` → `classic.SessionEnd` → `session.end (reason: resume)` → `classic.SessionStart (source: resume)` で `session.start` は起きず、`command.run` の after では `$.session.id()` が再開した id を返す。`/clear` の after も新しい id を返す。busy 中 (tool の実行中) の Enter は `prompt.submit` と `classic.UserPromptSubmit` がその時点で起き、`next(e)` は数 ms で resolve し、prompt は実行中の turn の次の request に `The user sent a new message while you were working` として入る。`/model` は常に `command.run (model)` を通り (after は `classic.PostModelSwitch` の後)、`config.set (model)` は既定として保存する時だけ
 - `capabilities` の `tool.call` の行: plugin が返す `{ isError: true, result }` は model には `is_error` 無しの tool_result として届く (`text` も使われない)。`session.append` の行: API error の行は door `response`、`origin: { kind: model, model: <synthetic> }` で表示文だけを持ち、分類は `classic.StopFailure` の `error` にしか無い。`turn.complete (reason: error)` の `e` は分類も表示文も持たない
-- `dollar-api` の「制限」の予算: `$.process.run` の待ちは数えられず 40 秒でも通り、`$.clock.sleep` は数えられ 10 秒で hook が skip されて core に落ちる (許可ダイアログ → `no tool.call hook answered`)。人の Esc で `$.process.run` は `aborted` で reject し子は kill される (実測で「未検証」を埋められる)
+- `dollar-api` の「制限」の予算: `$.process.run` の待ちは予算に数えられず 40 秒でも通る。一方、`$.clock.sleep` は数えられ 10 秒で hook が skip されて core に落ちる (許可ダイアログ → `no tool.call hook answered`)。ユーザの Esc で `$.process.run` は `aborted` で reject され子プロセスは kill される (実測で「未検証」を埋められる)
 - `practices` の「model に文脈を足す」: 自動 compact は turn の途中 (`turn.start` の後) に起きるので、`session.compact` の after で立てた印での足し直しは次の turn からになる

@@ -1,4 +1,4 @@
-# webui の Timeline の live を module の push 起点にした形 (DR-0045 の段階 1) を実機で確かめた
+# webui の Timeline の live を module の push 起点にした形 (DR-0045 の段階 1) を実機で確認した
 
 - Date: 2026-10-28
 - 対象: Claude Code 2.1.312、ccmsg の作業コピー (v0.206.0 の上の段階 1)
@@ -31,6 +31,6 @@
 
 ## 未検証
 
-- 上限 (5 秒) まで行が書かれない場面と、その後の push での拾い直し。daemon の単体テスト (`packages/daemon/test/transcript-relay.test.ts`) でだけ確かめた
+- 上限 (5 秒) まで行が書かれない場面と、その後の push での拾い直し。daemon の単体テスト (`packages/daemon/test/transcript-relay.test.ts`) のみで確認した
 - 長い turn、大きな行 (画像を含む行、長い tool の出力) での遅れ
 - 同じセッションを複数のタブで開いた時

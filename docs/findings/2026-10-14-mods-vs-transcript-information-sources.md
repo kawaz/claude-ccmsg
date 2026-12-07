@@ -2,30 +2,30 @@
 
 - Date: 2026-10-14
 - 対象: Claude Code 2.1.299。隔離 config home (`$TMPDIR/ccmsg-mods-probe.*/config`) に probe mod を `--plugin-dir` で載せ、`-p` を 22 回 (モデル・環境変数違い) と対話 1 本 (tmux、モデル切替・`/effort`・`/clear`・失敗 turn) を走らせた。型は engine が mod に書き出した `.claude-plugin/types/claude-code/index.d.ts` (16466 行) を読んだ
-- 制約: 認証なしで走らせた (`-p` は `Not logged in`、対話はダミー鍵と閉じた localhost の base URL)。turn は API に届かず失敗するが、`session.start` / `turn.start` / `turn.step` / `turn.complete` / `session.measure` / classic の各 event と `$.session.*` は発火・応答する。API の応答が要る値 (`context.tokens`、`turn.complete.usage`、subagent・background task・Task 系 tool の実データ) は観測していない。下の表で「型」と書いたものは d.ts の記述、「実測」は probe の記録
+- 制約: 認証なしで実行した (`-p` は `Not logged in`、対話はダミー鍵と閉じた localhost の base URL)。turn は API に届かず失敗するが、`session.start` / `turn.start` / `turn.step` / `turn.complete` / `session.measure` / classic の各 event と `$.session.*` は発火・応答する。API 応答が必要な値 (`context.tokens`、`turn.complete.usage`、subagent・background task・Task 系 tool の実データ) は観測していない。下の表で「型」とあるものは d.ts の記述、「実測」は probe の記録
 - 起点: webui の ctx 表示が起動直後に 200k を分母にする (opus[1m] で起動しても)。`packages/webui/src/client/session-status-view.ts` の `estimateContextLimit` は「使用量が 200k を超えたら 1M」と推定している
 
 ## 判明した事実
 
-- **ctx の分母は `$.session.usage().context.window` がそのまま答える** (実測)。値は engine が今のモデルに使っている window で、status line の `context_window_size` と同じもの (型)
-  - 2.1.299 では 5.x 系 (`haiku` / `sonnet` / `opus` の各 alias → `claude-*-5-5`)、`claude-fable-5`、`claude-opus-4-7`、`claude-opus-4-8` は `[1m]` 無しでも 1,000,000。`claude-haiku-4-5-20251001` と `claude-sonnet-4-5` は 200,000 で、`[1m]` を付けると 1,000,000
-  - したがって今の推定は、1M が既定のモデルで 200k 以下を使っているセッション (起動直後のほぼ全部) で分母を 5 倍小さく出す。kawaz が見た症状はこれ
-  - `/model` で切り替えると window も追従する (sonnet-4-5 → opus-5-5 で 200k → 1M、opus-5-5 → sonnet-4-5 で 1M → 200k を両方向で実測)。切替時に `session.measure` は**発火しない** (型の記述「main-thread の turn ごとと rate limit の変化時」のとおり)。切替は `classic.PreModelSwitch` / `classic.PostModelSwitch` (`from_model` / `to_model` / `requested_model` / `source: "picker"` / `context_tokens`) で分かる
-  - `CLAUDE_CODE_MAX_CONTEXT_TOKENS` は `DISABLE_COMPACT` が真の時だけ効く (binary の該当関数 `dS()`)。効いた時は window がその値になる (`DISABLE_COMPACT=1` + `300000` で sonnet-4-5 も opus-5-5 も 300,000 を実測)。`DISABLE_COMPACT` 無しでは 1,000,000 / 300,000 を与えても window は変わらない (process env、`--settings` の env、`ANTHROPIC_BASE_URL` を他所に向けた場合の 3 通りで実測)。kawaz の個人面の settings の env は `CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000` を持つが `DISABLE_COMPACT` は持たないので、shell の環境から `DISABLE_COMPACT` が来ていない限りこの変数は効いていない (shell の環境は未確認)
-- **`$.session.model()` は `/model` の表示どおりで `[1m]` を保つ** (`claude-opus-5-5[1m]`、実測)。transcript の `message.model` は `[1m]` を落とすので、今の webui は起動時の pin を復元できない
-- **effort を返す `$.session` のメソッドは無い**。`turn.step` の `e.effort` (effort の設定が無い隔離 config での既定値はモデルごとに違い 5.5 系 `medium`、opus-4-7 `xhigh`、fable-5 / opus-4-8 `high`、effort 非対応の 4.5 系は key 無し。`/model` の picker で上げた後は `"high"` を実測) と、tool 系の classic event の `effort.level` が運ぶ
-- **ctx の分子** (`context.tokens` / `percent`) は「live window の最後の応答の input 側 (uncached + cache 書き込み + cache 読み)」で、最初の応答が返るまでと compact 直後は無い (型)。今の transcript の fold と同じ定義。`session.measure` が main-thread の turn ごとに push する。turn の途中 (長い tool の連続) では push されないので、assistant 行ごとに更新される今の fold より粗い。同じ粒度にするなら `turn.step` や `tool.call` の後に `usage()` を読む (未検証)。本調査では認証が無いので値を観測していない (reference の 2.1.284 実測には `tokens` / `window` / `percent` がある)。応答前の見積もりは `$.session.usage({ breakdown: "summary" })` が手元で数える (空の sonnet-4-5 セッションで `totalTokens: 78460`、`rawMaxTokens: 200000`、`autoCompactThreshold: 167000`、`autocompactSource: "auto"`)
+- **ctx の分母は `$.session.usage().context.window` がそのまま返す** (実測)。値は engine が現在のモデルに使っている window であり、status line の `context_window_size` と同じもの (型)
+  - 2.1.299 では 5.x 系 (`haiku` / `sonnet` / `opus` の各 alias → `claude-*-5-5`)、`claude-fable-5`、`claude-opus-4-7`、`claude-opus-4-8` は `[1m]` なしでも 1,000,000。`claude-haiku-4-5-20251001` と `claude-sonnet-4-5` は 200,000 で、`[1m]` を付けると 1,000,000
+  - したがって現在の推定は、1M が既定のモデルで 200k 以下を使っているセッション (起動直後のほぼすべて) で分母を 5 倍小さく出す。kawaz が見た症状はこれ
+  - `/model` で切り替えると window も追従する (sonnet-4-5 → opus-5-5 で 200k → 1M、opus-5-5 → sonnet-4-5 で 1M → 200k を両方向で実測)。切替時に `session.measure` は**発火しない** (型の記述「main-thread の turn ごとと rate limit の変化時」のとおり)。切替は `classic.PreModelSwitch` / `classic.PostModelSwitch` (`from_model` / `to_model` / `requested_model` / `source: "picker"` / `context_tokens`) で検知できる
+  - `CLAUDE_CODE_MAX_CONTEXT_TOKENS` は `DISABLE_COMPACT` が真のときのみ効く (binary の該当関数 `dS()`)。効いたときは window がその値になる (`DISABLE_COMPACT=1` + `300000` で sonnet-4-5・opus-5-5 とも 300,000 を実測)。`DISABLE_COMPACT` なしでは 1,000,000 / 300,000 を与えても window は変わらない (process env、`--settings` の env、`ANTHROPIC_BASE_URL` を他所に向けた場合の 3 通りで実測)。kawaz の個人面の settings の env は `CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000` を持つが `DISABLE_COMPACT` を持たないため、shell の環境から `DISABLE_COMPACT` が渡っていない限りこの変数は効いていない (shell の環境は未確認)
+- **`$.session.model()` は `/model` の表示どおり `[1m]` を保つ** (`claude-opus-5-5[1m]`、実測)。transcript の `message.model` は `[1m]` を落とすため、現在の webui は起動時の pin を復元できない
+- **effort を返す `$.session` のメソッドはない**。`turn.step` の `e.effort` (effort 設定なしの隔離 config での既定値はモデルごとに異なり、5.5 系 `medium`、opus-4-7 `xhigh`、fable-5 / opus-4-8 `high`、effort 非対応の 4.5 系は key なし。`/model` の picker で上げた後は `"high"` を実測) と、tool 系の classic event の `effort.level` が運ぶ
+- **ctx の分子** (`context.tokens` / `percent`) は「live window の最後の応答の input 側 (uncached + cache 書き込み + cache 読み)」で、最初の応答が返るまでと compact 直後は存在しない (型)。現在の transcript の fold と同じ定義。`session.measure` が main-thread の turn ごとに push する。turn の途中 (長い tool の連続) では push されないため、assistant 行ごとに更新される現在の fold より粒度が粗い。同じ粒度にするなら `turn.step` や `tool.call` の後に `usage()` を読む (未検証)。本調査では認証がないため値を観測していない (reference の 2.1.284 実測には `tokens` / `window` / `percent` がある)。応答前の見積もりは `$.session.usage({ breakdown: "summary" })` が手元で計算する (空の sonnet-4-5 セッションで `totalTokens: 78460`、`rawMaxTokens: 200000`、`autoCompactThreshold: 167000`、`autocompactSource: "auto"`)
 - **turn の境目と API error** は event で即時に分かる。`turn.complete.reason` は `answer` / `aborted` / `refusal` / `error` (型)、認証失敗と接続拒否で `error` を実測。直前に `classic.StopFailure` が `error` (enum: `authentication_failed` / `rate_limit` / `overloaded` / `server_error` ...) と `last_assistant_message` を運ぶ (`authentication_failed`、`server_error` を実測)。`turn.start` / `turn.step` / `turn.complete` は subagent の loop でも発火し `agentId` を持つ (型)
 - **`/clear` では `session.start` が起きない** (reference の記述を 2.1.299 でも確認)。順序は `command.run (clear)` → `classic.SessionEnd (reason: clear)` → `session.end (reason: clear)` → `classic.SessionStart (source: clear、新しい session_id と transcript_path)`。直後の `$.session.id()` は新 id、`usage().startedAt` は新しい時刻、`model()` は切替後のものを保つ
 - **transcript path** は classic の全 event の `e.transcript_path` にある (実測)
-- **`$.session.repo()`** は `{ root, remote, internal, name }` (実測)。`root` は worktree でも main working tree の root (型)。branch / worktree 名は無い。cwd の変化は `classic.CwdChanged { old_cwd, new_cwd }` (型)
-- **agent** は `$.agent.list()` が `{ id, teammateId?, description, type, status, parentId?, spawnedBy?, name? }` を返す。`status` は `pending | running | waiting | idle | completed | failed | killed`。ただし workflow の agent は含まず、終わった subagent はしばらくして落ちる (型)。probe では agent を起こせず空配列だけを見た
-- **background task** は `classic.Stop` / `classic.SubagentStop` の `background_tasks` (`{ id, type: shell | subagent | monitor | workflow ..., status, description, command?, agent_type?, name? }`、in-flight のものだけ) と `session_crons` が運ぶ (型、未観測)。一覧を問い合わせる `$` のメソッドは無い
-- **Task 系** (TaskCreate / TaskUpdate) は `tool.call` の入力と `next(e)` の結果、`classic.TaskCreated { task_id, task_subject, ... }` / `classic.TaskCompleted` で取れる (型)。一覧の getter は無い
-- **tool の呼び出し**は `tool.call` の `e` に引数が平たく入り (`file_path` 等)、subagent の loop の呼び出しには `agentId` が付く (型)。今の session-status は本体の transcript しか読まないので、subagent の Read / Write は外部ファイルの許可に入っていない。mods で拾うと範囲が広がる
+- **`$.session.repo()`** は `{ root, remote, internal, name }` (実測)。`root` は worktree でも main working tree の root (型)。branch / worktree 名はない。cwd の変化は `classic.CwdChanged { old_cwd, new_cwd }` (型)
+- **agent** は `$.agent.list()` が `{ id, teammateId?, description, type, status, parentId?, spawnedBy?, name? }` を返す。`status` は `pending | running | waiting | idle | completed | failed | killed`。ただし workflow の agent は含まず、終わった subagent はしばらくして落ちる (型)。probe では agent を起動できず空配列のみ確認
+- **background task** は `classic.Stop` / `classic.SubagentStop` の `background_tasks` (`{ id, type: shell | subagent | monitor | workflow ..., status, description, command?, agent_type?, name? }`、in-flight のみ) と `session_crons` が運ぶ (型、未観測)。一覧を問い合わせる `$` のメソッドはない
+- **Task 系** (TaskCreate / TaskUpdate) は `tool.call` の入力と `next(e)` の結果、`classic.TaskCreated { task_id, task_subject, ... }` / `classic.TaskCompleted` で取得できる (型)。一覧 getter はない
+- **tool 呼び出し**は `tool.call` の `e` に引数がフラットに入り (`file_path` 等)、subagent の loop の呼び出しには `agentId` が付く (型)。現在の session-status は本体の transcript しか読まないため、subagent の Read / Write は外部ファイルの許可に入っていない。mods で拾うと範囲が広がる
 - **`session.append`** は transcript に書かれる行ごとに発火する (`{ message, door: queue | prompt | attachment | command | response, origin, uuid }`、実測)。live の行の流れは取れるが、過去分は取れない
-- **人の入力**は `prompt.submit` の `origin.kind` (`composer` / `sdk` / `peer` / `task-notification` ...) で分かる。composer-fill が入れた文も `composer` になる (既知、DR-0035)
-- `claude agents --json` の `status` は対話の起動直後 `idle`、失敗 turn の再試行中 `busy`、終了後 `idle` に戻る (実測)
+- **ユーザ入力**は `prompt.submit` の `origin.kind` (`composer` / `sdk` / `peer` / `task-notification` ...) で判別できる。composer-fill が入れた文も `composer` になる (既知、DR-0035)
+- `claude agents --json` の `status` は対話起動直後 `idle`、失敗 turn の再試行中 `busy`、終了後 `idle` に戻る (実測)
 
 ## 情報ごとの取得経路と mods での取り方
 
@@ -66,24 +66,24 @@ module が無いセッション (古い plugin、`-p`、他の config home で f
 
 ### mods に置き換える優先順 (効果 ÷ 難易度)
 
-前提として、module → daemon の push 経路 (sidecar の上り方向の op) を 1 本作る。今の sidecar は daemon → module の要求と、`sidecar send` (SendMessage の転送) だけを持つ。
+前提として、module → daemon の push 経路 (sidecar の上り方向の op) を 1 本作る。現在の sidecar は daemon → module の要求と、`sidecar send` (SendMessage の転送) のみを持つ。
 
-1. **ctx の分母と model (`[1m]` 付き)**: 誤表示の直接の原因で、`usage()` / `model()` を読んで送るだけ
-2. **API error**: `classic.StopFailure` の enum で分類が付き、session-errors が全 peer の transcript を tail する必要が module のあるセッションでは無くなる
+1. **ctx の分母と model (`[1m]` 付き)**: 誤表示の直接の原因であり、`usage()` / `model()` を読んで送るだけでよい
+2. **API error**: `classic.StopFailure` の enum で分類が付き、module のあるセッションでは session-errors が全 peer の transcript を tail する必要がなくなる
 3. **ctx の分子と effort**: 分母と同じ `session.measure` / `turn.step` で一緒に送れる
 4. **応答中 / idle**: `turn.start` / `turn.complete` で即時になる。issue mods-consolidation-and-turn-events の 2 の本体。`turn.step` の stream で TL に途中経過を出すかは別の設計判断
-5. **transcript path と `/clear` の追従**: sidecar の hello に `transcript_path` を載せ、`classic.SessionStart (clear)` で更新する。`resolvePendingTranscripts` の poll ごとの走査が module のあるセッションでは要らなくなる
-6. **人の入力**: `prompt.submit (composer)` で即時に送れる。ただし u1 の room 発言は daemon 側で付ける
-7. **agent tree / todo / background**: 効果は大きいが、`$.agent.list()` が終わった subagent と workflow を含まず、Task と background に一覧 getter が無いので、module 側で状態を畳み、daemon の再接続時に丸ごと送り直す設計が要る。subagent の tool 呼び出しが見える範囲の変化 (本体の transcript だけ → subagent 込み) の扱いも決める
+5. **transcript path と `/clear` の追従**: sidecar の hello に `transcript_path` を載せ、`classic.SessionStart (clear)` で更新する。module のあるセッションでは `resolvePendingTranscripts` の poll ごとの走査が不要になる
+6. **ユーザ入力**: `prompt.submit (composer)` で即時に送れる。ただし u1 の room 発言は daemon 側で付ける
+7. **agent tree / todo / background**: 効果は大きいが、`$.agent.list()` が終わった subagent と workflow を含まず、Task と background に一覧 getter がない。module 側で状態を畳み、daemon の再接続時に丸ごと送り直す設計が必要。subagent の tool 呼び出しが見える範囲の変化 (本体の transcript のみ → subagent 込み) の扱いも決める
 
 ### 置き換えられないもの (理由)
 
 - **過去・停止したセッションの情報** (session-search、session-dump、fork-origin、virtual-sessions、agent-transcripts、Timeline の過去行): mods は動いているプロセスの中でしか動かない。`$.session.messages()` は新しい 4096 件までで、形も transcript の行と違う
-- **daemon が居なかった間の分**: mods の event は live だけで、daemon の再起動や sidecar の切断の間に起きたことは届かない。累積する状態 (外部ファイルの許可、todo、agent tree の履歴) は transcript を正として fold し直せる今の形が残る。module 側で `$.state` に畳んで再接続時に全量を送る形なら代われるが、その間に module 自体が reload されると module 変数は消える (`$.state` は残る)
-- **外部ファイルの許可 (DR-0024)**: 上の理由に加え、読み取りの許可は「harness が記録した呼び出し」から決めるのが DR の前提で、live の event だけにすると許可の取りこぼしと、subagent 分で範囲が広がることの両方が設計変更になる。置き換えない
-- **module が無いセッション**: `-p` / SDK (module は sidecar を持たない)、古い plugin、flag の無い config home。transcript と `claude agents --json` の経路は fallback として残る
-- **engine 自身のダイアログによる入力待ち**: event も component も無い。`claude agents --json` の `waitingFor` が残る
-- **harness の pid**: `$` に無い
+- **daemon 不在中の分**: mods の event は live のみで、daemon 再起動や sidecar 切断の間に起きたことは届かない。累積する状態 (外部ファイルの許可、todo、agent tree の履歴) は transcript を正として fold し直せる現行の形が残る。module 側で `$.state` に畳んで再接続時に全量を送る形なら代替できるが、その間に module 自体が reload されると module 変数は消える (`$.state` は残る)
+- **外部ファイルの許可 (DR-0024)**: 上の理由に加え、読み取りの許可は「harness が記録した呼び出し」から決めるのが DR の前提。live の event だけにすると許可の取りこぼしと、subagent 分で範囲が広がることの両方が設計変更になるため置き換えない
+- **module がないセッション**: `-p` / SDK (module は sidecar を持たない)、古い plugin、flag のない config home。transcript と `claude agents --json` の経路は fallback として残る
+- **engine 自身のダイアログによる入力待ち**: event も component もない。`claude agents --json` の `waitingFor` が残る
+- **harness の pid**: `$` にない
 
 ### issue mods-consolidation-and-turn-events への材料
 

@@ -55,8 +55,8 @@ TL の画像はどれも上から: ユーザの発話 → assistant → ccmsg (�
 - `--gray-11` にすると帯と枠は 1 段軽くなり、「許可する」(accent の塗り) が画面で一番強い要素になる。ccmsg の淡い面とも say の琥珀とも、明度と形の差は保たれる。帯の字との明度差はライトで L 0.48 対白、ダークで L 0.78 対 `--bg` で、どちらも読める
 - `--gray-11` の画像は撮影時に style を差し込んで撮った。CSS に入れた後の after の画像 (上の表) も `--gray-11` で撮り直している
 
-## 確かめていないこと
+## 未確認事項
 
-- Safari (iOS / macOS) での見た目。Chromium だけで撮った
-- 「許可する」/「既読」を押した瞬間にアイコンが替わるところをブラウザで見ること。既読のアイコンは既読にした記録を描いたもの (上の画像) で確かめ、押した後に 🔓 / 🔕 に替わり class が変わらないことは DOM の test (`packages/webui/test/permit-request.dom.test.ts`、`packages/webui/test/say-read.dom.test.ts`) で固定した
-- 同じ TL に permit が何件も並んだ時の重さ (今回は 2 件)
+- Safari (iOS / macOS) での見た目。Chromium のみで撮影した
+- 「許可する」/「既読」を押した瞬間にアイコンが替わる挙動をブラウザで見ること。既読アイコンは既読済み記録の描画 (上の画像) で確認し、押下後に 🔓 / 🔕 に替わり class が変わらないことは DOM テスト (`packages/webui/test/permit-request.dom.test.ts`、`packages/webui/test/say-read.dom.test.ts`) で固定した
+- 同じ TL に permit が何件も並んだときの重さ (今回は 2 件)

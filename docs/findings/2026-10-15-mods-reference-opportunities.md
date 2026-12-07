@@ -21,12 +21,12 @@
 
 使っていない口のうち ccmsg の作業に関係するもの: `turn.step`、`$.agent.*`、`agent.spawn`、`tool.call` / `tool.check` / `tool.describe`、`command.run`、`$.session.append`、`$.prompt.submit`、`$.model.fork`、`$.command.run`、`$.tool.register`、`$.ui.status` / `notify` / `toast`、`$.state` / `$.store`、`$.http.fetch` (`socketPath`)、`prompt.context` / `prompt.section`。
 
-### classic を全廃した時 (要点、詳細は B5)
+### classic を全廃したとき (要点、詳細は B5)
 
-- **代わりが取れるもの**: 起動時の state file と daemon の起動 (`session.start` から `$.process.run`)、`/clear` と `/resume` の追従 (`session.end` の `reason` と `command.run` の after)、effort (`turn.step` の `e.effort`)、`prompt.send` の受け付け (`prompt.submit`)、compact の後 (追従の必要が無い)
-- **取れなくなる・遅れるもの**: API error の分類 (`classic.StopFailure` の `error`) と表示文はリファレンスの engine event に対応する欄が無い。モデル切替は即時の event が無く、次の request の `turn.step` まで遅れる。transcript path を返す `$` が無い。これから足す候補では、permission ダイアログの直前 (`classic.PermissionRequest`)、`idle_prompt` の通知、cwd の変化、turn 終わりの background 一覧が classic にしか無い
-- **障害**: 上の API error の分類の代わりが要る (probe 次第)。「module が読まれず command hook だけが走る」セッションの集合は未検証で、そこでは state file と daemon の起動が消える (daemon は CLI の初回使用でも立つので致命ではない、`hooks/session-start.ts:337`)
-- **全廃で得るもの**: 組織が管理する機械 (`sec-default` が座る) では user tier の `classic.*` hook が飛ばされる (リファレンス `overview`、context-notify DR-0003 は `claude plugin validate` の注記として同じことを記録)。今の ccmsg はそこで入力の受け付け・`/clear`・effort・API error が全部働かなくなる
+- **代替できるもの**: 起動時の state file と daemon 起動 (`session.start` から `$.process.run`)、`/clear` と `/resume` の追従 (`session.end` の `reason` と `command.run` の after)、effort (`turn.step` の `e.effort`)、`prompt.send` の受付 (`prompt.submit`)、compact の後 (追従不要)
+- **取れなくなる・遅れるもの**: API error の分類 (`classic.StopFailure` の `error`) と表示文は、リファレンスの engine event に対応する欄がない。モデル切替は即時の event がなく、次の request の `turn.step` まで遅れる。transcript path を返す `$` もない。これから足す候補では、permission ダイアログ直前 (`classic.PermissionRequest`)、`idle_prompt` 通知、cwd の変化、turn 終わりの background 一覧が classic にしかない
+- **障害**: 上記 API error の分類の代替が必要 (probe 次第)。「module が読まれず command hook のみが走る」セッションの集合は未検証で、そこでは state file と daemon 起動が消える (daemon は CLI の初回使用でも起動するため致命的ではない、`hooks/session-start.ts:337`)
+- **全廃で得るもの**: 組織管理下のマシン (`sec-default` が座る) では user tier の `classic.*` hook が飛ばされる (リファレンス `overview`、context-notify DR-0003 は `claude plugin validate` の注記として同じ内容を記録)。現行の ccmsg はそこで入力受付・`/clear`・effort・API error がすべて機能しなくなる
 
 ### 食い違い・ずれの要点 (詳細は「検証の詳細」)
 
@@ -61,26 +61,26 @@
 
 #### B3. エージェント向けの `ccmsg:` 宛先の案内 (issue agent-guidance-for-ccmsg-addresses)
 
-issue の推し (b) SessionStart hook の `additionalContext` は classic (command hook か `classic.SessionStart`) なので、全廃の方針では使えない。Mods の口を並べる。
+issue の推奨案 (b) SessionStart hook の `additionalContext` は classic (command hook か `classic.SessionStart`) なので、全廃の方針では使えない。Mods の口を並べる。
 
 | 口 | 載る場所と寿命 | 組織が管理する機械 | 実装の重さ |
 |---|---|---|---|
-| `tool.describe` で SendMessage の説明に 1〜2 文を足す | tool の説明そのもの。model が SendMessage を使う時に読む場所。session 内 cache、変えると prompt cache が書き直る (リファレンス `capabilities`) | 対象 tool の provider が組織の tier の時だけ飛ばされる。SendMessage は core なので効くと読める | 小 |
-| `$.session.append` (`type: 'user'`) | 会話に 1 行。context-notify DR-0003 の実測: transcript に `isMeta: true` の user 行として残り画面には出ない、次の request で model が読む、継続 turn は起きない。`/clear` で消え、compaction で要約されうる | door `note` は効く (リファレンス `capabilities` 末尾) | 中。`/clear` と compact の後に足し直す契機が要る (`command.run (clear)` の after、`session.compact` は `sec-default` の対象) |
+| `tool.describe` で SendMessage の説明に 1〜2 文を足す | tool の説明そのもの。model が SendMessage を使うときに読む場所。session 内 cache、変えると prompt cache が書き直る (リファレンス `capabilities`) | 対象 tool の provider が組織の tier のときのみ飛ばされる。SendMessage は core なので効くと読める | 小 |
+| `$.session.append` (`type: 'user'`) | 会話に 1 行。context-notify DR-0003 の実測: transcript に `isMeta: true` の user 行として残り画面には出ない、次の request で model が読む、継続 turn は起きない。`/clear` で消え、compaction で要約されうる | door `note` は効く (リファレンス `capabilities` 末尾) | 中。`/clear` と compact の後に足し直す契機が必要 (`command.run (clear)` の after、`session.compact` は `sec-default` の対象) |
 | `prompt.context` の独自 block | 最初の user message の context block。会話ごと 1 回、compaction と `/clear` で再計算 | user tier は飛ばされる | 小 |
-| `$.tool.register` で `mcp__<plugin>__peers` を足す | 宛先を探す道具そのものを model に渡す。context-notify は `isDeferred: false` の check tool を `session.start` で登録し、`tool.call` の `{ result }` で答えている (`context-notify:hooks/register.ts:177-216`) | `tool.register` の拒否は組織の MCP の制限がある時 (リファレンス `overview`) | 中 |
+| `$.tool.register` で `mcp__<plugin>__peers` を足す | 宛先を探すツールそのものを model に渡す。context-notify は `isDeferred: false` の check tool を `session.start` で登録し、`tool.call` の `{ result }` で答えている (`context-notify:hooks/register.ts:177-216`) | `tool.register` の拒否は組織の MCP 制限があるとき (リファレンス `overview`) | 中 |
 
 - 判断の軸: 「案内が SendMessage を書く瞬間に見えるか」なら `tool.describe` が最も近い。「compact / `/clear` を跨いで確実に残るか」なら `prompt.context` が engine に再計算される (ただし組織の機械では飛ばされる)
 - 制約: DR-0035 §4 はサイドカーの socket path と依頼の形式を agent が読む面に書かないと定める。案内は `ccmsg peers` → `addresses` → `SendMessage({ to })` の導線に留める
-- probe: SendMessage が deferred tool (ToolSearch の後ろ) かどうかと、その時 `tool.describe` の書き換えが model に届く時機。`tool.describe` の結果がセッションの最初の turn に間に合うか
+- probe: SendMessage が deferred tool (ToolSearch の後ろ) かどうかと、そのとき `tool.describe` の書き換えが model に届く時機。`tool.describe` の結果がセッションの最初の turn に間に合うか
 
-#### B4. `prompt.send` の受け付け確認を `prompt.submit` に寄せる (issue mods-consolidation の受け入れ条件 2)
+#### B4. `prompt.send` の受付確認を `prompt.submit` に寄せる (issue mods-consolidation の受け入れ条件 2)
 
 - 口: リファレンス `events` (`prompt.submit` の `next(e)` は turn の開始か queue に入った時点で resolve)、`capabilities` の `prompt.submit` (`origin.kind`、`text`)
-- 現状: 受け付けは `classic.UserPromptSubmit` で取り (`hooks/composer-fill.ts:988-1004`)、書きかけの復元は既に `prompt.submit` の after で `origin.kind === 'composer'` と文の一致を見て行っている (`hooks/composer-fill.ts:1005-1022`)。同じ文の一致判定が両方の event に既にある
-- context-notify DR-0003 は `UserPromptSubmit` を使わない理由に「外部注入や別セッションからのメッセージが起点のターンでは発火しない経路がある」と書き、`prompt.submit` は「ユーザ入力に限らずターンを始める入力 (task-notification、別セッションからのメッセージ等) で発火する」と実測している。ccmsg の composer 経路では `classic.UserPromptSubmit` が起きることを ccmsg が実測済み (DR-0035 §5) なので、ccmsg の用途ではどちらでも成り立つ。`prompt.submit` に寄せる時は `origin.kind === 'composer'` で絞ることが要る (今の復元と同じ)
-- 期待効果: 中。classic の全廃に要る。受け付けと復元が 1 つの event にまとまる
-- 制約: DR-0035 §5 の裁定 (成功は `classic.UserPromptSubmit` の時点) の変更が要る
+- 現状: 受付は `classic.UserPromptSubmit` で取り (`hooks/composer-fill.ts:988-1004`)、書きかけの復元は既に `prompt.submit` の after で `origin.kind === 'composer'` と文の一致を見て行っている (`hooks/composer-fill.ts:1005-1022`)。同じ文の一致判定が両方の event に既にある
+- context-notify DR-0003 は `UserPromptSubmit` を使わない理由に「外部注入や別セッションからのメッセージが起点のターンでは発火しない経路がある」と書き、`prompt.submit` は「ユーザ入力に限らずターンを始める入力 (task-notification、別セッションからのメッセージ等) で発火する」と実測している。ccmsg の composer 経路では `classic.UserPromptSubmit` が起きることを ccmsg が実測済み (DR-0035 §5) なので、ccmsg の用途ではどちらでも成り立つ。`prompt.submit` に寄せるときは `origin.kind === 'composer'` で絞る必要がある (現行の復元と同じ)
+- 期待効果: 中。classic の全廃に必要。受付と復元が 1 つの event にまとまる
+- 制約: DR-0035 §5 の裁定 (成功は `classic.UserPromptSubmit` の時点) の変更が必要
 - probe: busy 中の Enter で `prompt.submit` の hook が Enter の時点で呼ばれるか (DR-0035 §5 は `classic.UserPromptSubmit` について 2.1.291 で実測済み。`prompt.submit` は未確認)。`e.text` が末尾空白を落とした後の文か
 
 #### B5. classic を全廃する (方針、event 単位の対応表)
@@ -171,34 +171,34 @@ ccmsg に残る classic は、command hook の SessionStart (`hooks/hooks.json:3
 #### B12. rename を `$.command.run` にする
 
 - 口: リファレンス `dollar-api` の `command.run` (session が idle になってから走る)
-- 置き換えるもの: rename は hyoui で `/rename <title>` と Enter を端末に打っている (`packages/daemon/src/session-rename.ts:75-85`)。hyoui の外のセッションでは使えず、人の打鍵と混ざりうる
-- 期待効果: 小〜中。端末の無いセッションでも rename でき、打鍵の競合が無くなる
+- 置き換えるもの: rename は hyoui で `/rename <title>` と Enter を端末に打っている (`packages/daemon/src/session-rename.ts:75-85`)。hyoui の外のセッションでは使えず、ユーザの打鍵と混ざりうる
+- 期待効果: 小〜中。端末のないセッションでも rename でき、打鍵の競合がなくなる
 - 制約: idle まで待つ。サイドカーのあるセッション (composer のあるもの) に限られる
 - probe: built-in の `rename` が `$.command.run` で走るか
 
 #### B13. webui からダイアログに答える (`dialogs`)
 
-- 口: リファレンス `dialogs` の「待つ形」(AskUserQuestion は `tool.call` の during で外部から `{ result }` を返すとダイアログが閉じる、実測。permission は during では `{ deny }` だけ、許可は `tool.check` で出る前に決める、実測)
-- 足すもの: AskUserQuestion の質問を webui に出し、webui の答えで閉じる (端末の人が先に答えればそちらが勝つ)。permission は webui から拒否だけを返す
-- 期待効果: 中〜大 (人が端末の前に居ない時)
-- 制約: **サイドカーには認証が無い** (DR-0035 §4 は「同じ uid のプロセスが規約 path を組み立てて書くことは防がず、classifier に任せる」と定める)。人の入力は composer に入るだけだが、permission の許可や AskUserQuestion の答えをサイドカー経由で受けると、同じ uid の agent が自分の permission を自分で通す口になる。許可側はこの認証の設計が先に要る。拒否と AskUserQuestion の答えも同じ口を通るので、扱いを DR で決めてから行う。permission の許可を出る前に外へ訊く形は、待つ間ダイアログが出ないので端末の人が答えられない (race できない)。組織が管理する機械では deny rule が mod の allow に勝つ
+- 口: リファレンス `dialogs` の「待つ形」(AskUserQuestion は `tool.call` の during で外部から `{ result }` を返すとダイアログが閉じる、実測。permission は during では `{ deny }` のみ、許可は `tool.check` で出る前に決める、実測)
+- 足すもの: AskUserQuestion の質問を webui に出し、webui の答えで閉じる (端末のユーザが先に答えればそちらが勝つ)。permission は webui から拒否のみを返す
+- 期待効果: 中〜大 (ユーザが端末の前にいないとき)
+- 制約: **サイドカーには認証がない** (DR-0035 §4 は「同じ uid のプロセスが規約 path を組み立てて書くことは防がず、classifier に任せる」と定める)。ユーザ入力は composer に入るだけだが、permission の許可や AskUserQuestion の答えをサイドカー経由で受けると、同じ uid の agent が自分の permission を自分で通す口になる。許可側はこの認証設計が先に必要。拒否と AskUserQuestion の答えも同じ口を通るため、扱いを DR で決めてから実装する。permission の許可を出る前に外へ尋ねる形は、待つ間ダイアログが出ないため端末のユーザが答えられない (race できない)。組織が管理する機械では deny rule が mod の allow に勝つ
 - probe: AskUserQuestion の during で daemon 経由の答えを返す一巡
 
 #### B14. 注入の Enter がダイアログに当たる窓を塞ぐ
 
 - 口: リファレンス `prompt-injection` の「注意」(`refusal: 'dialog'` のまま Enter を送ると、Enter はダイアログに届いて選択中の項目を確定させる、推測・未検証)、`dialogs` の時系列 (`tool.check` がダイアログの前に起きる)
-- 現状: fill の拒否は Enter の前に見ている (`hooks/composer-fill.ts:427-428`) が、fill が通った後から Enter までの間 (`hooks/composer-fill.ts:433-447`、DR-0035 §1 の実測で約 55ms) にダイアログが開くことは見ていない。busy のセッションに入力した時は tool の permission がいつでも出うる
-- 足すもの: module が `tool.check` の `ask` と AskUserQuestion の `tool.call` を受けた時に「ダイアログが出うる」を立て、`tool.call` の resolve で下ろし、Enter の直前にそれを見る (classic を使わないので `classic.PermissionRequest` ではなくこの形)。または Enter の直前に同じ文で fill し直して `refusal: 'dialog'` を見る
-- 期待効果: 当たれば影響が大きい (permission の既定の選択を確定しうる)。起きる頻度は低い
+- 現状: fill の拒否は Enter の前に見ている (`hooks/composer-fill.ts:427-428`) が、fill が通った後から Enter までの間 (`hooks/composer-fill.ts:433-447`、DR-0035 §1 の実測で約 55ms) にダイアログが開くことは見ていない。busy のセッションに入力したときは tool の permission がいつでも出うる
+- 足すもの: module が `tool.check` の `ask` と AskUserQuestion の `tool.call` を受けたときに「ダイアログが出うる」を立て、`tool.call` の resolve で下ろし、Enter の直前にそれを見る (classic を使わないため `classic.PermissionRequest` ではなくこの形)。または Enter の直前に同じ文で fill し直して `refusal: 'dialog'` を見る
+- 期待効果: 当たれば影響が大きい (permission の既定の選択を確定しうる)。発生頻度は低い
 - 制約: 窓は縮むが 0 にはならない。`tool.check` を hook すると全 tool 呼び出しで上がるようになる (B2)
-- probe: まず「ダイアログ表示中の Enter が既定の選択を確定するか」を隔離環境で確かめる (リファレンスの推測の裏取り)
+- probe: まず「ダイアログ表示中の Enter が既定の選択を確定するか」を隔離環境で確認する (リファレンスの推測の裏取り)
 
 #### B15. TUI に ccmsg の状態を 1 行出す (`$.ui.status`)
 
 - 口: リファレンス `dollar-api` の `ui.status` (plugin ごと 1 行を prompt の下に固定)、`ui.toast`
 - 足すもの: daemon に繋がっていない (webui からの入力が届かない) こと、このセッションの `ccmsg:` 宛先、webui から入力が入った直後の告知など
-- 期待効果: 小。端末の人が ccmsg の状態を知れる
-- 制約: `-p` では描かれない。say は CLI が macOS の `say` を叩き、daemon は記録だけを持つ (`packages/daemon/src/server.ts:2377-2390`) ので、`$.audio.speak` / `$.ui.notify` に置き換える利点は見当たらない (CLI の say は module の無いセッションでも動く)
+- 期待効果: 小。端末のユーザが ccmsg の状態を確認できる
+- 制約: `-p` では描かれない。say は CLI が macOS の `say` を叩き、daemon は記録だけを持つ (`packages/daemon/src/server.ts:2377-2390`) ため、`$.audio.speak` / `$.ui.notify` に置き換える利点は見当たらない (CLI の say は module のないセッションでも動く)
 
 #### B16. テストを `claude plugin test` に寄せるか
 

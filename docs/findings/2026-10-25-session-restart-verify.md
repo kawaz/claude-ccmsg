@@ -10,7 +10,7 @@
 
 ## 判明した事実
 
-| 確かめたこと | 結果 |
+| 確認事項 | 結果 |
 |---|---|
 | ボタンの表示 | この時点では Status タブの LIVE の行 (`idle`) の横に「再起動」が出た (後で危険ゾーンの「セッションを終了」の隣に移した。下の「置き場を移した後」) |
 | 押した後の daemon.log | `session_launch: by=user cwd="<ws の realpath>" resume=<sid> prompt_bytes=425 exit_code=0 …` と `session_restart: session_id=<sid> pid=<旧 pid> terminated=true exit_code=0` |

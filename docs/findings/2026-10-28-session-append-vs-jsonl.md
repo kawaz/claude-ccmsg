@@ -29,7 +29,7 @@
 
 | jsonl の行の種類 | append で来たか |
 |---|---|
-| `user` (人の prompt、tool_result、compaction の要約、`/compact` の command の 3 行) | 全部来た |
+| `user` (ユーザの prompt、tool_result、compaction の要約、`/compact` の command の 3 行) | 全部来た |
 | `assistant` (text、tool_use) | 全部来た |
 | `attachment` の各種 (environment、model、deferred_tools_delta、agent_listing_delta、skill_listing、total_tokens_reminder、session_context、date、remote_session_change、prompt_snapshot) | 全部来た |
 | `system` / `compact_boundary` | 来た (`door: "compaction"`) |
@@ -54,7 +54,7 @@ jsonl に行の無い append もあった:
 | attachment | `e` は描画された文 (`<system-reminder>…`) の text block だけ。`name` が attachment の種類 | `attachment` の構造そのもの (例: task_reminder の項目、prompt_snapshot の中身)、`rendered`、`timestamp` 等 |
 | system (compact_boundary) | `e` は `Conversation compacted` の text だけ | `subtype`、`compactMetadata`、`logicalParentUuid`、`timestamp` 等 |
 
-`door` の値と行の対応: `prompt` (人の prompt)、`queue`、`attachment`、`response` (assistant)、`tool-result`、`compaction`、`command`。`origin` は `{ kind: "engine" | "unclassified" | "model" | "tool", model?, tool? }`。
+`door` の値と行の対応: `prompt` (ユーザの prompt)、`queue`、`attachment`、`response` (assistant)、`tool-result`、`compaction`、`command`。`origin` は `{ kind: "engine" | "unclassified" | "model" | "tool", model?, tool? }`。
 
 ### 3. 順と書き込みの時機
 
@@ -95,7 +95,7 @@ jsonl に行の無い append もあった:
 - uuid を持つ jsonl の行は、全部 append で来た。順も同じだった (28 行)
 - jsonl に行の無い append は、peer の 2 件の `queue` だけ
 - 書き込みの時機: 20 ms 後に見つかったのは 5 / 28 件。200 ms 後には 28 / 28 件。`-p` と同じ傾向
-- `e.message` に `promptSource` と `origin` の構造 (peer の名前・本文・pid) は無い。人の入力と peer の区別は `e.origin.kind` (`composer` / `peer`) でできる
+- `e.message` に `promptSource` と `origin` の構造 (peer の名前・本文・pid) はない。ユーザ入力と peer の区別は `e.origin.kind` (`composer` / `peer`) でできる
 - stream の最中に打った prompt が `queued_command` の attachment になる場面 (tool の実行中に打った時) は、この観測では出なかった
 
 ### 6. hook の出力の attachment (追記)
@@ -139,16 +139,16 @@ jsonl に行の無い append もあった:
 | Status の fold (§5) | 足りない (`message.usage` / `model`、task_reminder の attachment の構造、timestamp) |
 | API error と最後のユーザ入力 (§5) | 足りない (assistant の行の error の欄、timestamp、`promptSource` / `origin`) |
 
-- uuid の重複除去は要る。compaction の後に同じ uuid の行がもう一度来る
-- `queue` の append は jsonl に行が無いので、行の正本からは外す
-- content が空の `hook_success` の append (§6) も jsonl に行が無い。push を合図に jsonl を読む側がこの uuid を待つと、hook の走る tool の turn のたびに上限まで待つ
+- uuid の重複除去が必要。compaction の後に同じ uuid の行がもう一度来る
+- `queue` の append は jsonl に行がないため、行の正本からは外す
+- content が空の `hook_success` の append (§6) も jsonl に行がない。push を合図に jsonl を読む側がこの uuid を待つと、hook の走る tool の turn のたびに上限まで待つ
 
 ## 試験の環境に由来すること
 
-- §1〜§4 は `claude -p`、§5 は対話のセッションでの観測
+- §1〜§4 は `claude -p`、§5 は対話セッションでの観測
 - model は代役で、thinking の block、API error の行、画像を含む行は出していない
 - 書き込みの遅れは、行の少ない短い turn での値
-- §6 の hook は、試験用の config home の settings (普段の設定から認証の値を抜いたもの) が読む marketplace から入った plugin のもの (SessionStart、PreToolUse、PostToolUse)。§6 の tool の turn の hook と、起動の時の `hook_success` になった hook は、どれも終了の status 0 で終わっていた。content が空なのが hook の出力が空だったためかは、hook の stdout を直接見ていないので確かめていない
+- §6 の hook は、試験用 config home の settings (普段の設定から認証値を抜いたもの) が読む marketplace から入った plugin のもの (SessionStart、PreToolUse、PostToolUse)。§6 の tool の turn の hook と起動時の `hook_success` になった hook は、いずれも終了 status 0 で終わっていた。content が空なのが hook の出力が空だったためかは、hook の stdout を直接見ていないため未確認
 
 ## 未検証
 

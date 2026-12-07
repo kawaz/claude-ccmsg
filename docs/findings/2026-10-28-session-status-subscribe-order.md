@@ -1,9 +1,9 @@
-# webui の session_status 購読が読み込み直後に切れる不具合を再現し、購読の順序を client で持つ修正を確かめた
+# webui の session_status 購読が読み込み直後に切れる不具合を再現し、購読の順序を client で持つ修正を確認した
 
 - Date: 2026-10-28
 - 対象: issue `2026-10-26-session-status-subscribe-dropped-on-load`
-- 環境: 隔離 daemon (`HOME` / `CCMSG_STATE_DIR` / `CCMSG_CONFIG_DIR` / `CCMSG_DATA_DIR` / `XDG_*` / `TMPDIR` を一時ディレクトリに向け、HTTP は `127.0.0.1:18642`)。daemon は main の commit から切った jj workspace で動かし、修正前は手を入れない tree、修正後はその tree に修正の 4 ファイルだけを写した。webui の bundle は daemon の process ごとに作られるので、修正前後で daemon を起動し直した
-- 受け手のセッション: 本物の claude は使わず、試験用に生成した sid で unix socket から `hello` (role session、`transcript_path` は一時ディレクトリの jsonl) を送って繋ぎっぱなしにする script。status の変化は、その jsonl に TaskCreate の行の組を追記して起こした (daemon の fold が変わり `ev:"session_status"` を push する)
+- 環境: 隔離 daemon (`HOME` / `CCMSG_STATE_DIR` / `CCMSG_CONFIG_DIR` / `CCMSG_DATA_DIR` / `XDG_*` / `TMPDIR` を一時ディレクトリに向け、HTTP は `127.0.0.1:18642`)。daemon は main の commit から切った jj workspace で動かし、修正前は手を入れない tree、修正後はその tree に修正の 4 ファイルのみを写した。webui の bundle は daemon のプロセスごとに作られるため、修正前後で daemon を起動し直した
+- 対象セッション: 本物の claude は使わず、試験用に生成した sid で unix socket から `hello` (role session、`transcript_path` は一時ディレクトリの jsonl) を送って繋ぎっぱなしにするスクリプト。status の変化は、その jsonl に TaskCreate の行の組を追記して起こした (daemon の fold が変わり `ev:"session_status"` を push する)
 - ブラウザ: playwright-cli。`page.routeWebSocket` で `/ws` を中継し、両方向のフレームを接続ごとに記録した
 
 ## 再現の作り方
@@ -60,9 +60,9 @@ SessionView の後始末は subscribe の Promise を待たず unsubscribe を�
 
 - 張り直しの後始末の unsubscribe は書かれず、8 回とも app の接続に push が届いた
 
-## 修正後: 購読を外すべき時に外れるか
+## 修正後: 購読を外すべきときに外れるか
 
-同じページで続けて確かめた。
+同じページで続けて確認した。
 
 | 操作 | app の送信 | 追記後 3 秒の app への push |
 |---|---|---|
@@ -92,7 +92,7 @@ SessionView の後始末は subscribe の Promise を待たず unsubscribe を�
 - 修正では、何も要求が出ていない sid の subscribe は待たずにその場で書くようにした。session_status の上の手順もこの形で取り直し、4 回とも「subscribe → subscribe」で push が届いた
 - 修正後も、セッションの view から `/` へ移ると transcript_unsubscribe と session_status_unsubscribe が書かれ、追記しても両方の push は来なかった。戻ると両方の subscribe が書かれ、両方届いた
 
-## この記録で確かめていないこと
+## 未確認事項
 
-- issue の元の観測の契機 (恐らく agents の行が peers より先に届く場合)。隔離 daemon には agents の行が無いので、ピン留めと peers の遅延で同じ effect の経路 (`statusSource` が null から文字列に変わる張り直し) を作った
-- live tail の欠陥が保留の無い実環境でどれだけ起きるか。daemon の応答は loopback では数 ms で返るので、離れて戻る操作がその間に収まる必要がある
+- issue の元の観測の契機 (恐らく agents の行が peers より先に届く場合)。隔離 daemon には agents の行がないため、ピン留めと peers の遅延で同じ effect の経路 (`statusSource` が null から文字列に変わる張り直し) を作った
+- live tail の欠陥が保留のない実環境でどれだけ起きるか。daemon の応答は loopback では数 ms で返るため、離れて戻る操作がその間に収まる必要がある

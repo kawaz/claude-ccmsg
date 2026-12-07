@@ -191,17 +191,17 @@
 #### 27. `document.title` effect の deps が `[state]`
 
 - 箇所: `App.tsx:187-189`。実質「毎 dispatch」。
-- 直し方: `const title = documentTitleFor(state)` を計算して `[title]` に。
+- 直し方: `const title = documentTitleFor(state)` を計算して deps を `[title]` にする。
 
 #### 28. 型が string に落ちている箇所
 
 - 箇所: `utils.ts:724` `export type SessionStatus = string;`、`SessionList.tsx:845` `Record<string, string>`。union が存在するのに stringly-typed。
-- 直し方: `"busy" | "waiting" | "error" | …` の union を定義し `Record<SessionSection["key"], string>` に。
+- 直し方: `"busy" | "waiting" | "error" | …` の union を定義し `Record<SessionSection["key"], string>` にする。
 
 #### 29. App の「毎 render 条件付き」effect
 
-- 箇所: `App.tsx:174-183` deps 無しの effect が `max <= 0` の間は毎 render 再試行。
-- 直し方: `ResizeObserver` で幅が付いた瞬間に 1 回だけ、または `useLayoutEffect` + 幅を deps に。
+- 箇所: `App.tsx:174-183` deps なしの effect が `max <= 0` の間は毎 render 再試行。
+- 直し方: `ResizeObserver` で幅が付いた瞬間に 1 回だけ実行するか、`useLayoutEffect` + 幅を deps にする。
 
 #### 30. dev 時の hooks 誤用検知が無い
 

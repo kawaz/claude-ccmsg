@@ -1,82 +1,82 @@
-# 画面内検索のハイライト (CSS Custom Highlight) の重さ: live な Range の登録数と DOM 変更の関係
+# 画面内検索ハイライト（CSS Custom Highlight）の負荷: live Range 登録数と DOM 変更の関係
 
 - Date: 2026-11-12
-- 対象: ccmsg v0.264.0 の webui の画面内検索 (`rendered-text-search.ts` / `useInViewSearch.ts`)、playwright-cli 0.1.22 の Chromium 157 (headless) と WebKit (headless、UA は Safari 26.6 相当)
-- 動機: issue `2026-11-10-in-view-search-live-range-webkit` の「一致が多い時に live な Range を CSS.highlights に登録していると WebKit が重くなる」という疑いを計測で確かめる
-- 実 Safari は自動で動かしていない (下の「実 Safari」)
+- 対象: ccmsg v0.264.0 webui の画面内検索（`rendered-text-search.ts` / `useInViewSearch.ts`）、playwright-cli 0.1.22 の Chromium 157（headless）および WebKit（headless、UA は Safari 26.6 相当）
+- 動機: issue `2026-11-10-in-view-search-live-range-webkit` の「一致が多い時に live な Range を `CSS.highlights` に登録していると WebKit が重くなる」という仮説を実測で検証する
+- 実 Safari の自動計測は未実施（下の「実 Safari」参照）
 
 ## 判明した事実
 
-### 検索のハイライト (本題)
+### 検索ハイライト（本題）
 
-- WebKit では、live な Range を Highlight に登録していると、文書のどこで DOM が変わっても次のフレームの描画が登録数に比例して遅れる。リポの外の実験ページでは 1000 個あたり約 28ms で、500〜12000 個の範囲でほぼ直線 (12000 個で +334ms)。この形のページでは超線形にはならなかった
-- WebKit で同じ数の live な Range を作って登録しないだけなら遅れは出ない。遅れは「live であること」と「Highlight に登録していること」が揃った時に出る
-- WebKit で StaticRange に替えると、ハイライトのある箱の外の DOM 変更と、ハイライトのある文字の書き換えでは遅れが消える。ハイライトのある箱に子を足す変更 (TL の push と同じ形) では、StaticRange でも live と同じだけ遅れる
-- Chromium では live / static / 登録なしのどれでも、12000 個まで遅れは出ない
-- 実アプリ (1700 本文の TL、WebKit) で一致 5000 個の時に live な登録が足している時間 (登録なしとの差と比) は、TL の外の DOM 変更 1 回で +115ms (34 → 149ms、4.4 倍)、push 1 回で +198ms (1262 → 1460ms、1.16 倍)、↓ 1 回で +308ms (1069 → 1377ms、1.29 倍)、2 文字目の打鍵で +187ms (1054 → 1241ms、1.18 倍)。一致 1000 個では DOM 変更 1 回で +26ms (1.8 倍)、push・↓・打鍵では +20〜116ms (1.02〜1.11 倍)。スクロールは一致の数によらず中央値で 1〜3 フレーム (最大 133ms)
-- 同じ実アプリで StaticRange に替えても、push は 1430ms で live の 1460ms と変わらない。TL の外の DOM 変更は 149 → 32ms に減る
-- 比で小さく見えるのは、どの操作も検索と関係しない基準の時間が大きいから (下の「TL の基準の重さ」)。WebKit では一致 0 個でも push 1 回が約 1.2 秒、打鍵 1 回が約 1.0 秒、検索語の 1 文字目と空にする打鍵が約 2.1 秒かかる (一致 5000 個ではこの 2 つが 3〜5 秒)。Chromium では検索なしでも push 1 回が 3.3〜4 秒、TL の外の DOM 変更 1 回で同期 layout が 300〜380ms、打鍵 1 回が約 3.5 秒かかる。どちらもハイライトの登録をやめても (下の「登録なし」) 変わらない
+- WebKit では、live な `Range` を `Highlight` に登録していると、文書内のどこで DOM が変更されても次フレーム描画が登録数に比例して遅延する。リポ外の実験ページでは 1,000 個あたり約 28ms、500〜12,000 個の範囲でほぼ線形（12,000 個で +334ms）。このページ構成では超線形は現れなかった
+- WebKit で同数の live `Range` を生成しただけで登録しなければ遅延は発生しない。遅延は「live である」かつ「`Highlight` に登録している」場合に生じる
+- WebKit で `StaticRange` に置き換えると、ハイライト対象コンテナ外の DOM 変更およびハイライト対象テキストの書き換えでは遅延が消える。一方、ハイライト対象コンテナへの子要素追加（TL の push と同じ操作）では `StaticRange` でも live と同等に遅延する
+- Chromium では live / static / 未登録のいずれでも 12,000 個まで遅延しない
+- 実アプリ（1,700 本文の TL、WebKit）で一致 5,000 個時に live 登録が上乗せする時間（未登録比の差と倍率）は、TL 外 DOM 変更 1 回で +115ms（34 → 149ms、4.4 倍）、push 1 回で +198ms（1,262 → 1,460ms、1.16 倍）、↓ 1 回で +308ms（1,069 → 1,377ms、1.29 倍）、2 文字目打鍵で +187ms（1,054 → 1,241ms、1.18 倍）。一致 1,000 個では DOM 変更 1 回で +26ms（1.8 倍）、push・↓・打鍵では +20〜116ms（1.02〜1.11 倍）。スクロールは一致数によらず中央値 1〜3 フレーム（最大 133ms）
+- 同実アプリで `StaticRange` に置き換えても、push は 1,430ms と live の 1,460ms から変わらない（TL 外 DOM 変更は 149 → 32ms に減少）
+- 倍率が小さく見える理由は、検索と無関係なベースコストが大きいため（次節「TL の基準負荷」）。WebKit では一致 0 個でも push 1 回約 1.2 秒、打鍵 1 回約 1.0 秒、検索語 1 文字目とクリア打鍵が約 2.1 秒（一致 5,000 個では 3〜5 秒）。Chromium では検索なしでも push 1 回 3.3〜4 秒、TL 外 DOM 変更 1 回の同期 layout が 300〜380ms、打鍵 1 回約 3.5 秒かかり、いずれもハイライト登録をやめても（「登録なし」）変わらない
 
-### TL の基準の重さ (検索と関係しない)
+### TL の基準負荷（検索と無関係）
 
-issue `2026-11-05-timeline-push-cost-after-older` (読み切った TL では push ごとに重い) と同じ現象の材料として残す。
+issue `2026-11-05-timeline-push-cost-after-older`（読み切った TL で push ごとに重い）と同一現象の計測データとして記録する。
 
-- この fixture の 1700 本文は、TL を普通に開いた最初の読み込みで全部描かれる。transcript が約 970KB で 1 回目の tail read (1 MiB) に収まり、先頭から読まれる。「過去分を上に読み込む」は使っていない。本文がどれも境界行 (吹き出し) なので fold に入らず、全部が DOM に載る。普段のセッションのように tool の呼び出しが fold に入る形より、同じバイト数で DOM に載る行が多い
-- 同じ形の fixture で本文の数を変えた比較 (検索なし、push は 5 回の中央値、DOM 変更は TL の外の div への変更で同期 layout の時間)
+- 本 fixture の 1,700 本文は、TL 初回読み込み（1 MiB tail read）に約 970KB で収まるため「過去分を上に読み込む」を使わずに全件描画される。すべて境界行（吹き出し）で fold に入らないため、tool 呼び出しが fold される通常セッションより同一バイト数あたりの DOM 行数が多い
+- 同一構成の fixture で本文数を変えた比較（検索なし、push は 5 回中央値、DOM 変更は TL 外 div 変更による同期 layout 時間）:
 
-| 本文 | 要素 | Chromium push | Chromium DOM 変更の layout | WebKit push | WebKit DOM 変更の layout |
+| 本文 | 要素数 | Chromium push | Chromium DOM 変更 layout | WebKit push | WebKit DOM 変更 layout |
 |---|---|---|---|---|---|
 | 200 | 約 3,400 | 48ms | 1ms | 71ms | 2ms |
 | 600 | 約 10,000 | 194ms | 16ms | 231ms | 3ms |
 | 1700 | 約 28,000 | 3,700〜5,600ms | 335ms | 1,253ms | 3ms |
 
-- どちらのエンジンでも push は本文の数に対して超線形に伸びる (600 → 1700 で要素は 2.8 倍、push は Chromium で 20 倍以上、WebKit で 5.4 倍)
-- Chromium の内訳 (devtools.timeline の trace、本文 1700、検索なし): push 1 回 (settle 3,037ms) のうち 2,852ms が 1 回の Layout。style の再計算は 0.5ms (60 要素)、paint は 2ms、JS の呼び出しは合計 5ms。Layout は dirty な object 58 個に対して、文書全体の 39,354 個の layout object をやり直していた (partial ではなく、layout の根は文書の 1 段目)。TL の外の div の変更でも同じで、dirty 5〜6 個に対して 39,305 個を 260ms かけてやり直した
-- その 2,852ms の Layout は、JS の呼び出し (FunctionCall、rAF の callback) の中ではなく描画の段で走っていた。issue の元の計測にある `useStickToBottom` の `scrollHeight` の読みによる強制 layout は、この trace では大きく出ていない
-- WebKit では、TL の外の DOM 変更の layout は本文 1700 でも 3ms で、Chromium のような全体のやり直しは見えない。push では、新しい行が DOM に入るのはメッセージを読んでから約 175ms 後で、次のフレームはそれから約 1.03 秒後だった。push の間に layout を強いる読み (`scrollHeight` 等) にかかった時間は 5 回中 4 回が 1〜2ms、1 回が 669ms。残りの約 1 秒が JS か描画かは分けていない (WebKit に LoAF が無い)
-- TL の行には `content-visibility` も containment も当たっていない (`app.css` で `content-visibility` は 0 か所、`contain:` も 0 か所。`container-type` は TL の外のセッション一覧とキャッシュの輪の 2 か所だけ)。TL の箱 `.timeline-view` は `overflow-y: auto` の flex の列、行を並べる `.tl-lines` も flex の列で、どちらにも layout の境界になる指定は無い。computed style でも両エンジンとも、`.timeline-view` / `.tl-lines` / その子 (行) / 吹き出しの `content-visibility` は `visible`、`contain` は `none` (行と吹き出しも `display: flex`)
+- 両エンジンとも push 時間は本文数に対して超線形に増加する（600 → 1,700 で要素数 2.8 倍に対し、push は Chromium で 20 倍超、WebKit で 5.4 倍）
+- Chromium の内訳（`devtools.timeline` trace、本文 1,700、検索なし）: push 1 回（settle 3,037ms）のうち 2,852ms が 1 回の Layout。style 再計算は 0.5ms（60 要素）、paint は 2ms、JS 呼び出し合計 5ms。Layout は dirty object 58 個に対して文書全体の 39,354 layout object を再計算していた（partial layout ではなく文書ルートから再計算）。TL 外 div 変更でも同様に dirty 5〜6 個に対し 39,305 個を 260ms かけて再計算した
+- 上記 2,852ms の Layout は JS 呼び出し（`FunctionCall` / rAF callback）内ではなく描画フェーズで実行されていた。元 issue 計測にあった `useStickToBottom` の `scrollHeight` 読み取りによる強制 layout は、この trace では大きく現れていない
+- WebKit では TL 外 DOM 変更の layout は本文 1,700 でも 3ms と全体再計算は起きない。push では新行の DOM 挿入がメッセージ受信から約 175ms 後、次フレームがさらに約 1.03 秒後だった。push 中に強制 layout 読み取り（`scrollHeight` 等）へ費やした時間は 5 回中 4 回が 1〜2ms、1 回が 669ms。残り約 1 秒が JS か描画かは未分離（WebKit に LoAF がないため）
+- TL 行には `content-visibility` も containment も適用されていない（`app.css` で `content-visibility` 0 件、`contain:` 0 件、`container-type` は TL 外のセッション一覧とキャッシュリングの 2 箇所のみ）。`.timeline-view`（`overflow-y: auto` の flex column）と `.tl-lines`（flex column）にも layout 境界指定はなく、computed style でも両エンジンとも `.timeline-view` / `.tl-lines` / 行 / 吹き出しの `content-visibility` は `visible`、`contain` は `none`（行と吹き出しも `display: flex`）
 
 ## 実用的な示唆 / ベストプラクティス
 
-- WebKit で遅れを決めるのは「登録している live な Range の数」なので、登録を表示範囲の分だけに絞れば遅れはその数に比例して減る。StaticRange への置き換えだけでは、TL の push (箱への子の追加) の遅れは減らない
-- 今の TL の重さの大半は検索のハイライト以外にある。検索を直しても push・打鍵の 1〜4 秒は残る。Chromium では、行が増えると DOM の変更 1 回ごとに文書全体の layout がやり直され、本文の数に対して超線形に伸びることまで分かった。どの CSS の組み合わせが全体のやり直しと超線形を生んでいるか、WebKit の約 1 秒が何かは未特定
-- 検索の上乗せは、差 (ms) と比の両方で見る。基準が 1 秒台の操作では、0.1〜0.3 秒の上乗せが 1.1〜1.3 倍にしか見えない
-- 実 Safari での確認は、下の計測片を TL で一致の多い検索中と検索なしで 1 回ずつ実行すれば足りる
+- WebKit の遅延は「登録中の live `Range` 数」に比例するため、登録を可視範囲に絞れば遅延も比例して削減できる。`StaticRange` 化だけでは TL push（コンテナへの子追加）の遅延は減らない
+- 現在の TL 負荷の大半は検索ハイライト外にある。検索を最適化しても push・打鍵の 1〜4 秒は残存する。Chromium では行数増加に伴い 1 回の DOM 変更で文書全体 layout が超線形に悪化する点まで確認できた（原因となる CSS 組み合わせと WebKit 約 1 秒の内訳は未特定）
+- 検索コストは差分（ms）と倍率の双方で評価すべきである。基準が 1 秒台の操作では 0.1〜0.3 秒の上乗せが 1.1〜1.3 倍にしか見えない
+- 実 Safari での検証は、後述のスニペットを一致の多い検索中と検索なしで各 1 回実行すれば足りる
 
 ## 方法
 
 ### fixture と隔離 daemon
 
-- 隔離 daemon (作業コピーの `packages/daemon/src/index.ts --foreground`、`HOME` / `TMPDIR` / `CCMSG_STATE_DIR` / `CCMSG_CONFIG_DIR` / `CCMSG_DATA_DIR` を一時ディレクトリ、`CCMSG_CLAUDE_CONFIG_DIRS` に試験用の config home だけ)。試験用の config home に `sleep` の pid の `sessions/<pid>.json` と transcript を置いた
-- transcript は user と assistant の本文を交互に 1700 行 (約 970KB、1 回の tail read に収まる)。どれも境界行なので fold に入らず、1700 個の unit が全部 mount される。本文の語は k / q / w / v / z / x / j / y を含まない語だけで作り、検索語をその文字だけで作った: `jy` (0 個)、`kq` (100 個)、`wv` (1000 個)、`zx` (5000 個)。検索語の 1 文字目だけでも一致の数が変わらない
-- push は hooks module の代わりに、試験用の sid として hello して run を名乗る小さなスクリプトが、transcript に user と assistant を 1 行ずつ足して `transcript_push` を送る (webui には `ev:"transcript"` が届く)
-- 条件ごとに fixture を 1700 行に戻し、daemon と送り手を起こし直して TL を開き直した (push で TL が伸びると値が伸びるため。最初の Chromium の通しでは戻さずに測り、1776 → 1874 本文の間で push の値が TL の長さに沿って伸びた)
+- 隔離 daemon（作業コピーの `packages/daemon/src/index.ts --foreground`、`HOME` / `TMPDIR` / `CCMSG_STATE_DIR` / `CCMSG_CONFIG_DIR` / `CCMSG_DATA_DIR` を一時ディレクトリ、`CCMSG_CLAUDE_CONFIG_DIRS` に試験用 config home のみ指定）。試験用 config home に `sleep` pid の `sessions/<pid>.json` と transcript を配置した
+- transcript は user・assistant 本文を交互に 1,700 行（約 970KB、1 回の tail read に収まる）。すべて境界行のため fold されず 1,700 unit が全件 mount される。本文は `k` / `q` / `w` / `v` / `z` / `x` / `j` / `y` を含まない語のみで構成し、検索語をそれら文字のみで作った: `jy`（0 件）、`kq`（100 件）、`wv`（1,000 件）、`zx`（5,000 件）。1 文字目だけでも一致件数が変わらない
+- push は hooks module の代わりに、試験 sid で hello して run 登録する簡易スクリプトが transcript へ user・assistant 各 1 行を追記し `transcript_push` を送信する（webui に `ev:"transcript"` が届く）
+- 条件ごとに fixture を 1,700 行へ初期化し、daemon と送信スクリプトを再起動して TL を開き直した（push で TL が伸びると値も伸びるため。初回 Chromium 計測では初期化せず 1,776 → 1,874 本文の範囲で push 時間が長さに沿って増加した）
 
-### 操作と測るもの
+### 操作と計測指標
 
-- 操作
-  - push: 送り手を叩いて 2 行を足す。t0 はページが WebSocket の `ev:"transcript"` を読んだ時刻
-  - スクロール: TL の箱の `scrollTop` を ±1500px
-  - ↓: 件数の横の ↓ ボタンを `click()`
-  - 打鍵: 検索欄の値を 1 文字ずつ変えて `input` を送る。空 → 1 文字目 (0 → N 個) → 2 文字目 (N → N) → Backspace (N → N) → 空 (N → 0)
-  - TL の外の DOM 変更: body に fixed の div を置き、子を 1 つ足して文字を書き換える (アプリのコードは走らない)
-- 測るもの
-  - settle: t0 から、フレームの間隔が 25ms 未満で 6 回続いた最初のフレームまで (rAF の時刻)。その間の最大のフレーム間隔 (maxGap) も取った
-  - Chromium だけ Long Animation Frame (LoAF) で、フレームのうち描画 (renderStart 以降) とそれより前 (script) を分けた。WebKit は LoAF を持たないので分けられない
-  - TL の外の DOM 変更は、変更の JS の時間と、`offsetHeight` で強制した同期 layout の時間も取った
-- 登録の方式: `HighlightRegistry.prototype.set` をページの中で差し替え、アプリが作った Highlight を (a) そのまま登録 (live、今の実装)、(b) 同じ境界の StaticRange で作り直して登録 (static)、(c) 登録しない (登録なし) の 3 通りにした。アプリのコードは書き換えていないので、(b) (c) でもアプリは live な Range を作って持っている。WebKit は `CSS.highlights` のインスタンスへの代入を黙って無視するので prototype で差し替えた
-- 1 条件 7 回 (Chromium の測り直しは 5 回)。値は中央値 (最小-最大)、単位は ms。計測中に `bun test` は走っていなかった (各条件の前に確認)
+- 操作:
+  - push: 送信スクリプトで 2 行追加。`t0` はページが WebSocket の `ev:"transcript"` を受信した時刻
+  - スクロール: TL コンテナの `scrollTop` を ±1500px 変更
+  - ↓: 件数横の ↓ ボタンを `click()`
+  - 打鍵: 検索欄の値を 1 文字ずつ変更して `input` を発火（空 → 1 文字目 `0 → N` → 2 文字目 `N → N` → Backspace `N → N` → 空 `N → 0`）
+  - TL 外 DOM 変更: `body` に fixed div を置き、子を 1 つ追加してテキスト更新（アプリコードは実行されない）
+- 計測指標:
+  - `settle`: `t0` からフレーム間隔 25ms 未満が 6 回連続した最初のフレームまで（rAF 時刻）。その間の最大フレーム間隔（`maxGap`）も取得
+  - Chromium のみ Long Animation Frame（LoAF）で描画（`renderStart` 以降）と script を分離。WebKit は LoAF 非対応のため未分離
+  - TL 外 DOM 変更は変更 JS 時間と `offsetHeight` で強制した同期 layout 時間も計測
+- 登録方式の切替: ページ内で `HighlightRegistry.prototype.set` を差し替え、アプリ生成の `Highlight` を (a) そのまま登録（live、現行）、(b) 同境界の `StaticRange` で再生成して登録（static）、(c) 未登録（登録なし）の 3 条件とした。アプリコード未改変のため (b)(c) でも live `Range` の生成・保持自体は行われる。WebKit は `CSS.highlights` インスタンスへの代入を無視するため prototype 差し替えを用いた
+- 1 条件 7 回（Chromium 再計測は 5 回）。値は中央値（最小-最大）、単位 ms。計測中は `bun test` が未実行であることを毎回確認した
 
-### 切り分けの実験ページ
+### 切り分け実験ページ
 
-- 一時ディレクトリの HTML を localhost で配った。角丸と背景のある段落 1700 個 (各 30 語) と、`::highlight(h)` の背景色
-- 条件: Range なし / live な Range を N 個作って保持するが登録しない / live を N 個登録 / StaticRange を N 個登録 (各 5 文字、段落に順に散らす)
-- 操作: 箱の外の fixed の div を書き換える (outside) / ハイライトのある箱の末尾に段落を足す (append) / 先頭の段落の文字の先頭に挿入する (editText、その段落の Range がずれる) / スクロール
-- 測るもの: 変更の JS、強制した同期 layout、変更から 2 回目の rAF まで (toFrame)。何もしない時の toFrame は 2 フレームの約 33ms
+- 一時ディレクトリの HTML を localhost で配信。角丸・背景付きの段落 1,700 個（各 30 語）と `::highlight(h)` の背景色
+- 条件: Range なし / live Range N 個を保持のみ（未登録）/ live N 個登録 / `StaticRange` N 個登録（各 5 文字、段落へ順に分散）
+- 操作: コンテナ外 fixed div の書き換え（`outside`）/ ハイライト対象コンテナ末尾への段落追加（`append`）/ 先頭段落の先頭へ文字挿入（`editText`、該当段落の Range がずれる）/ スクロール
+- 計測指標: 変更 JS 時間、強制同期 layout 時間、変更から 2 回目の rAF まで（`toFrame`、無負荷時は 2 フレームの約 33ms）
 
 ## 検証の詳細
 
-### 切り分け: 実験ページ (toFrame、ms)
+### 切り分け: 実験ページ（`toFrame`、ms）
 
 WebKit:
 
@@ -93,9 +93,9 @@ WebKit:
 | 5000 | live・登録 | 200 (184-200) | 183 (183-200) | 200 (199-200) | 33 (33-183) |
 | 5000 | static・登録 | 33 (33-92) | 200 (199-200) | 33 | 34 (33-200) |
 
-JS と同期 layout はどの行も 0〜4ms (static・登録 5000 の outside の最大 19ms だけ例外)。遅れはフレームの描画側にある。
+JS と同期 layout は全行 0〜4ms（`static・登録 5000` の `outside` 最大 19ms のみ例外）。遅延はフレーム描画側にある。
 
-WebKit、N を増やした時 (別の実行。5000 の値は上の表と 1 フレーム分違う):
+WebKit で N を増やした場合（別実行、5000 の値は上表と 1 フレーム差）:
 
 | N | live・outside | live・append | static・outside | static・append |
 |---|---|---|---|---|
@@ -106,120 +106,120 @@ WebKit、N を増やした時 (別の実行。5000 の値は上の表と 1 フ�
 | 8000 | 250 | 250 | 34 | 233 |
 | 12000 | 367 | 366 | 33 | 367 |
 
-Chromium: 上の 2 つの表の全部の行 (N = 100〜12000、全条件、全操作) が 32〜34ms (最大 51ms)。
+Chromium: 上記 2 表の全行（N = 100〜12,000、全条件、全操作）が 32〜34ms（最大 51ms）。
 
-考察: WebKit の遅れは登録した Range の数に比例し、live であっても登録していなければ出ない。StaticRange はハイライトのある文字に触れない変更と文字の書き換えでは遅れを出さないが、ハイライトのある箱への子の追加では live と同じだけ遅れる。WebKit がどの変更で Highlight の描画を無効にするかの仕組みは調べていない (未特定)。issue の元になった編集モードの PoC の超線形 (4281 個で 2.5 秒、8615 個で 9.7 秒) は、この形のページでは再現しなかった。PoC との違い (1 つの大きな編集領域か、段落に分かれた本文か) が効いているかは未検証。
+考察: WebKit の遅延は登録 Range 数に比例し、live でも未登録なら起きない。`StaticRange` はコンテナ外変更とテキスト書き換えでは遅延しないが、ハイライト対象コンテナへの子追加では live と同等に遅延する。WebKit がどの変更で Highlight 描画を無効化するかの内部機序は未特定。元 issue の編集モード PoC の超線形（4,281 個で 2.5 秒、8,615 個で 9.7 秒）は本実験ページでは再現しなかった（単一の大きな編集領域か段落分割本文かの差が効いているかは未検証）。
 
-### 実アプリ: WebKit、今の実装 (live)
+### 実アプリ: WebKit、現行実装（live）
 
 | 操作 | 検索なし | 0 個 (jy) | 100 個 (kq) | 1000 個 (wv) | 5000 個 (zx) |
 |---|---|---|---|---|---|
 | push | 1239 (1210-1921) | 1246 (1231-1257) | 1259 (1248-1927) | 1282 (1255-1977) | 1460 (1427-2170) |
 | スクロール | 29 (17-33) | 33 (17-36) | 33 (16-58) | 35 (17-49) | 25 (17-119) |
 | ↓ | - | - | 1117 (1086-1818) | 1166 (1131-1202) | 1377 (1303-2213) |
-| TL の外の DOM 変更 | 17 (16-27) | 18 (16-29) | 42 (29-45) | 59 (55-63) | 149 (144-155) |
+| TL 外 DOM 変更 | 17 (16-27) | 18 (16-29) | 42 (29-45) | 59 (55-63) | 149 (144-155) |
 | 打鍵: 1 文字目 (0 → N) | - | 2156 (2110-2833) | 2373 (2301-3037) | 2688 (2479-3529) | 3414 (2480-5299) |
 | 打鍵: 2 文字目 (N → N) | - | 1017 (1004-1033) | 1032 (1011-1794) | 1043 (1030-1757) | 1241 (1230-1286) |
 | 打鍵: Backspace (N → N) | - | 1018 (1016-1684) | 1033 (1008-1724) | 1053 (1033-1758) | 1241 (1226-1266) |
 | 打鍵: 空にする (N → 0) | - | 2144 (2111-2798) | 2401 (2273-3014) | 2840 (2479-3538) | 5340 (3378-6595) |
 
-TL の外の DOM 変更の同期 layout はどの列も 2〜3ms。
+TL 外 DOM 変更の同期 layout は全列 2〜3ms。
 
-### 実アプリ: WebKit、登録の方式
+### 実アプリ: WebKit、登録方式比較
 
 | 操作 | live 1000 | static 1000 | 登録なし 1000 | live 5000 | static 5000 | 登録なし 5000 |
 |---|---|---|---|---|---|---|
 | push | 1282 (1255-1977) | 1269 (1263-2021) | 1243 (1218-1290) | 1460 (1427-2170) | 1430 (1401-1468) | 1262 (1252-1951) |
 | ↓ | 1166 (1131-1202) | 1128 (1093-1165) | 1050 (1016-1728) | 1377 (1303-2213) | 1202 (1175-1328) | 1069 (1033-1101) |
-| TL の外の DOM 変更 | 59 (55-63) | 24 (17-34) | 33 (22-40) | 149 (144-155) | 32 (22-42) | 34 (17-65) |
+| TL 外 DOM 変更 | 59 (55-63) | 24 (17-34) | 33 (22-40) | 149 (144-155) | 32 (22-42) | 34 (17-65) |
 | スクロール | 35 (17-49) | 46 (16-59) | 31 (17-57) | 25 (17-119) | 48 (16-133) | 50 (16-58) |
 | 打鍵: 1 文字目 | 2688 (2479-3529) | 2658 (2379-3539) | 2665 (2263-3129) | 3414 (2480-5299) | 4103 (3143-5906) | 3010 (2330-4969) |
 | 打鍵: 2 文字目 | 1043 (1030-1757) | 1040 (1021-1745) | 1023 (1008-1707) | 1241 (1230-1286) | 1150 (1137-1168) | 1054 (1033-1093) |
 | 打鍵: 空にする | 2840 (2479-3538) | 2856 (2490-3489) | 2807 (2434-3457) | 5340 (3378-6595) | 4400 (3310-5348) | 5069 (3943-7122) |
 
-考察: 5000 個で live をやめる (登録なし) と push は約 200ms、↓ は約 300ms、2 文字目は約 190ms 短くなる。StaticRange では TL の外の DOM 変更は登録なしと同じになるが、push は live とほぼ同じ (実験ページの append と同じ形)。1 文字目と空にする打鍵は 3 方式とも幅が広く、方式の差は読み取れない。どの方式でも、一致 0 個の時点で push 約 1.2 秒・打鍵約 1.0 秒・1 文字目と空にする打鍵 2 秒以上がかかっている。WebKit では同期 layout が 2〜3ms なので、この時間は JS か描画のどちらかだが、LoAF が無いので分けていない (未特定)。
+考察: 5,000 個時に登録なしとすると push 約 200ms・↓ 約 300ms・2 文字目約 190ms 短縮する。`StaticRange` では TL 外 DOM 変更は登録なしと同等になるが push は live とほぼ同じ（実験ページの `append` と整合）。1 文字目とクリア打鍵は 3 方式ともばらつきが大きく方式差は読み取れない。どの方式でも一致 0 個時点で push 約 1.2 秒・打鍵約 1.0 秒・1 文字目とクリア打鍵 2 秒超を要しており、WebKit の同期 layout は 2〜3ms のため JS か描画のいずれかだが LoAF 不在で未特定。
 
-### 検索による上乗せ: 差と比 (WebKit)
+### 検索による上乗せ: 差と倍率（WebKit）
 
-基準が 1 秒台だと数百 ms の上乗せが比では小さく見えるので、差と比を並べる。基準は 2 通り。「登録なし」は、検索の計算と描画は同じで、Highlight への登録だけを外したもの (live な Range の登録の寄与)。「検索なし / 一致 0 個」は、検索そのものも含めた上乗せ。
+基準が 1 秒台だと数百 ms の上乗せが倍率上小さく見えるため、差と倍率を併記する。基準は 2 通り: 「登録なし」は検索計算・描画を同一とし Highlight 登録のみ外した値（live Range 登録の寄与）、「検索なし / 一致 0 個」は検索処理全体の上乗せ。
 
 | 操作 | 基準 | 1000 個 live | 1000 個 static | 5000 個 live | 5000 個 static |
 |---|---|---|---|---|---|
 | push | 登録なし (1000: 1243 / 5000: 1262) | +39 (1.03 倍) | +26 (1.02 倍) | +198 (1.16 倍) | +168 (1.13 倍) |
 | push | 検索なし 1239 | +43 (1.03 倍) | +30 (1.02 倍) | +221 (1.18 倍) | +191 (1.15 倍) |
 | ↓ | 登録なし (1050 / 1069) | +116 (1.11 倍) | +78 (1.07 倍) | +308 (1.29 倍) | +133 (1.12 倍) |
-| TL の外の DOM 変更 | 登録なし (33 / 34) | +26 (1.8 倍) | -9 (0.73 倍) | +115 (4.4 倍) | -2 (0.94 倍) |
-| TL の外の DOM 変更 | 検索なし 17 | +42 (3.5 倍) | +7 (1.4 倍) | +132 (8.8 倍) | +15 (1.9 倍) |
+| TL 外 DOM 変更 | 登録なし (33 / 34) | +26 (1.8 倍) | -9 (0.73 倍) | +115 (4.4 倍) | -2 (0.94 倍) |
+| TL 外 DOM 変更 | 検索なし 17 | +42 (3.5 倍) | +7 (1.4 倍) | +132 (8.8 倍) | +15 (1.9 倍) |
 | 打鍵: 2 文字目 | 登録なし (1023 / 1054) | +20 (1.02 倍) | +17 (1.02 倍) | +187 (1.18 倍) | +96 (1.09 倍) |
 | 打鍵: 2 文字目 | 一致 0 個 1017 | +26 (1.03 倍) | +23 (1.02 倍) | +224 (1.22 倍) | +133 (1.13 倍) |
 | 打鍵: 1 文字目 | 登録なし (2665 / 3010) | +23 (1.01 倍) | -7 (1.00 倍) | +404 (1.13 倍) | +1093 (1.36 倍) |
 | 打鍵: 空にする | 登録なし (2807 / 5069) | +33 (1.01 倍) | +49 (1.02 倍) | +271 (1.05 倍) | -669 (0.87 倍) |
 
-- 1 文字目と空にする打鍵は、どの方式も最小と最大の幅が 1〜3 秒あり、差の符号まで揺れる。この 2 行から方式の差は言えない
-- 差の大きさで見ると、5000 個の live の上乗せは 1 操作あたり 0.1〜0.3 秒。基準が 17〜34ms の TL の外の DOM 変更だけが比でも大きく (4.4〜8.8 倍)、基準が 1 秒台の push・↓・打鍵では 1.1〜1.3 倍に見える
+- 1 文字目とクリア打鍵は全方式で最小〜最大の幅が 1〜3 秒あり、差分の符号まで揺れるため方式差は判断できない
+- 絶対値で見ると 5,000 個 live の上乗せは 1 操作あたり 0.1〜0.3 秒。基準 17〜34ms の TL 外 DOM 変更のみ倍率でも大きく見え（4.4〜8.8 倍）、基準 1 秒台の push・↓・打鍵では 1.1〜1.3 倍に見える
 
-Chromium (条件ごとに fixture を戻した測り直し、5000 個。push は maxGap、他は settle の中央値):
+Chromium（条件ごとに fixture 初期化して再計測、5,000 個。push は `maxGap`、他は `settle` 中央値）:
 
 | 操作 | 検索なし / 一致 0 個 | 登録なし | live | static | live - 登録なし |
 |---|---|---|---|---|---|
 | push (maxGap) | 3155 | 3931 | 3396 | 3595 | -535 (0.86 倍) |
-| TL の外の DOM 変更 | 300 | 383 | 350 | 367 | -33 (0.91 倍) |
+| TL 外 DOM 変更 | 300 | 383 | 350 | 367 | -33 (0.91 倍) |
 | 打鍵: 2 文字目 | 3484 (一致 0 個) | 4032 | 3485 | 3675 | -547 (0.86 倍) |
 
-Chromium では差が負になっている。測った順 (検索なし → 一致 0 個 → live → static → 登録なし) に値が伸びており、同じブラウザのプロセスを使い続けたことによる伸びが、方式の差より大きい。登録をやめて下がる様子は無い。
+Chromium では差が負になっている。計測順（検索なし → 一致 0 個 → live → static → 登録なし）に値が漸増しており、同一ブラウザプロセス継続利用による増加の方が方式差より大きい。登録停止で改善する兆候はない。
 
 ### 実アプリ: Chromium
 
-条件ごとに fixture を戻した測り直し (5 回):
+条件ごとに fixture を初期化して再計測（5 回）:
 
 | 操作 | 検索なし | 0 個 (jy) live | 5000 個 live | 5000 個 static | 5000 個 登録なし |
 |---|---|---|---|---|---|
 | push | 3330 (3292-5055) | 5319 (3533-5424) | 5399 (3541-5435) | 3763 (3733-5732) | 4140 (4056-6265) |
 | push の maxGap | 3155 | 3376 | 3396 | 3595 | 3931 |
 | ↓ | - | - | 3587 (3546-5432) | 5789 (3785-7646) | 6238 (4100-6251) |
-| TL の外の DOM 変更 | 300 (293-362) | 331 (311-332) | 350 (333-352) | 367 (349-2413) | 383 (364-2535) |
+| TL 外 DOM 変更 | 300 (293-362) | 331 (311-332) | 350 (333-352) | 367 (349-2413) | 383 (364-2535) |
 | その同期 layout | 295 | 319 | 324 | 340 | 376 |
 | スクロール | 33 | 34 | 32 | 32 | 33 |
 | 打鍵: 1 文字目 | - | 3588 (3575-5398) | 5596 (5543-5846) | 5838 (3920-6113) | 6394 (4254-6641) |
 | 打鍵: 2 文字目 | - | 3484 (3446-5280) | 3485 (3465-3503) | 3675 (3650-5603) | 4032 (3992-6139) |
 | 打鍵: 空にする | - | 5392 (3565-5436) | 4717 (4280-5180) | 4665 (4412-7356) | 7150 (4786-7349) |
 
-- settle は 1 本の長いフレームで終わる回と 2 本続く回に分かれる (約 3.5 秒か約 5.5 秒)。maxGap の方が安定している
-- LoAF では push の script 側が 140〜180ms、残り (3.1〜5 秒) が描画側 (style・layout・paint)
-- 列の並び (検索なし → 登録なし) の順に測っており、値は方式によらず後の列ほど少しずつ伸びている。登録をやめても下がらないので、ハイライトの登録の効果は見えない
-- 最初の通し (fixture を戻さず、7 回、一致 0 / 100 / 1000 / 5000 と live / static / 登録なし) でも同じで、push の maxGap は本文の数に沿って 3849 (1776 本文) から 4967 (1874 本文) まで伸び、検索の有無と方式では変わらなかった
-- 実験ページ (段落 1700 個) の同期 layout は 1ms なので、TL での 300ms 台は TL の DOM と CSS に固有のもの。何が layout を重くしているかは調べていない (未特定)
+- `settle` は 1 本の長いフレームで終わる回と 2 本続く回に分かれる（約 3.5 秒 / 約 5.5 秒）。`maxGap` の方が安定している
+- LoAF 内訳では push の script 側が 140〜180ms、残り（3.1〜5 秒）が描画側（style・layout・paint）
+- 列の左から右の順に計測しており、方式と無関係に後半列ほど漸増している。登録停止でも下がらずハイライト登録の影響は見えない
+- 初回通し計測（fixture 未初期化、7 回、一致 0 / 100 / 1,000 / 5,000 と live / static / 登録なし）でも同様で、push の `maxGap` は本文数に応じて 3,849（1,776 本文）から 4,967（1,874 本文）へ伸び、検索有無・方式による差はなかった
+- 実験ページ（段落 1,700 個）の同期 layout は 1ms のため、TL での 300ms 台は TL 固有の DOM・CSS 構造によるもの（詳細原因は未特定）
 
-### TL の基準の重さ (検索なし)
+### TL の基準負荷（検索なし）
 
-本文の数を変えた比較は、同じ生成器で本文 200 / 600 / 1700 個の fixture を作り、条件ごとに daemon と送り手を起こし直して測った (5 回)。
+本文数別の比較は、同一生成器で 200 / 600 / 1,700 本文の fixture を作成し、条件ごとに daemon と送信スクリプトを再起動して計測した（5 回）。
 
-| 本文 | 要素 (Chromium / WebKit) | `.tl-lines` の子 | Chromium push settle | Chromium push maxGap | Chromium DOM 変更 (同期 layout) | WebKit push settle | WebKit DOM 変更 (同期 layout) |
+| 本文 | 要素数 (Chromium / WebKit) | `.tl-lines` の子 | Chromium push settle | Chromium push maxGap | Chromium DOM 変更（同期 layout） | WebKit push settle | WebKit DOM 変更（同期 layout） |
 |---|---|---|---|---|---|---|---|
 | 200 | 3,452 / 3,252 | 202 | 48 (38-52) | 41 | 17 (1) | 71 (58-78) | 17 (2) |
 | 600 | 10,052 / 9,452 | 602 | 194 (185-200) | 130 | 32 (16) | 231 (229-235) | 17 (3) |
 | 1700 | 28,202 / 26,502 | 1,702 | 5,592 (3,708-5,684) | 3,575 | 342 (335) | 1,253 (1,238-1,277) | 28 (3) |
 
-Chromium の trace (`Tracing` の `devtools.timeline` と `disabled-by-default-devtools.timeline`、renderer の main thread の complete event を名前ごとに合計。本文 1700、検索なし、1 回ずつ):
+Chromium の trace（`Tracing` の `devtools.timeline` と `disabled-by-default-devtools.timeline`、renderer main thread の complete event を名前別合計。本文 1,700、検索なし、各 1 回）:
 
-| 操作 | 全体 | Layout | style の再計算 | Paint / PrePaint | JS (FunctionCall) |
+| 操作 | 全体 | Layout | style 再計算 | Paint / PrePaint | JS (FunctionCall) |
 |---|---|---|---|---|---|
-| push | settle 3,037ms | 1 回 2,852ms (dirty 58 / 全 39,354 object、partial ではない、根は文書の 1 段目) | 0.5ms (60 要素) | 2.2 / 6.0ms | 5.2ms |
-| TL の外の div の変更 | 同期 layout 260ms | 260ms (dirty 6 / 全 39,308 object、partial ではない) | 0.1ms | 3.0 / 1.4ms | 0.2ms |
+| push | settle 3,037ms | 1 回 2,852ms（dirty 58 / 全 39,354 object、非 partial、ルートは文書 1 段目） | 0.5ms (60 要素) | 2.2 / 6.0ms | 5.2ms |
+| TL 外 div 変更 | 同期 layout 260ms | 260ms（dirty 6 / 全 39,308 object、非 partial） | 0.1ms | 3.0 / 1.4ms | 0.2ms |
 
-(TL の外の div の変更の trace には、計測の直前の 761ms の Layout (dirty 5 / 全 39,305) も入っている。同じ形の全体のやり直し)
+（TL 外 div 変更 trace には計測直前の 761ms Layout（dirty 5 / 全 39,305）も含まれており、同じ全体再計算だった）
 
-WebKit の push を、新しい行が DOM に入った時刻 (`.tl-lines` の MutationObserver) で分けた (5 回): DOM に入るまで 163〜184ms、そこから次のフレームまで 1,014〜1,031ms、settle 1,226〜1,254ms。同じ push の間に `scrollHeight` / `scrollTop` / `clientHeight` などの getter (layout を強いる読み) に使った時間は 4 回が 1〜2ms (5 回の読み)、1 回が 669ms (`scrollHeight` の 1 回)。
+WebKit の push を新行 DOM 挿入時刻（`.tl-lines` の MutationObserver）で分割計測（5 回）: DOM 挿入まで 163〜184ms、そこから次フレームまで 1,014〜1,031ms、`settle` 1,226〜1,254ms。同一 push 中に `scrollHeight` / `scrollTop` / `clientHeight` 等（強制 layout 読み取り）へ要した時間は 4 回が 1〜2ms（5 回読み取り）、1 回が 669ms（`scrollHeight` 1 回）。
 
 ## 実 Safari
 
-- この Mac の Safari は 26.5.2 (`safaridriver --version`)。`com.apple.Safari` の設定に `AllowRemoteAutomation` は無く、リモート自動化は有効になっていないと読める。`safaridriver --enable` は設定を変えるので実行していない。有効にしても WebDriver のセッションは Safari の自動化ウィンドウを前面に開くので、画面を使っている人のフォーカスを奪う
-- 人の手で確かめるなら次で足りる (Web インスペクタのコンソールを使うので、Safari の設定で Web 開発者用の機能を表示している必要がある)
-  1. Safari で webui を開き、本文の多いセッションの TL を開く
-  2. 🔍 に一致が数千個になる語を入れる (件数の表示は unit の数なので、目安は件数 M が数百以上)
-  3. Web インスペクタのコンソールに下の計測片を貼って実行し、表示された `highlights` と `median` を控える
-  4. 🔍 を空にして、もう一度実行する
-- headless の WebKit の fixture (一致 5000 個) では `highlights=5003 median=116ms`、検索なしで `highlights=0 median=33ms` だった。実 Safari で同じ程度なら、この findings の WebKit の表がそのまま実 Safari に当てはまると見てよい
+- 本機の Safari は 26.5.2（`safaridriver --version`）。`com.apple.Safari` 設定に `AllowRemoteAutomation` はなくリモート自動化は無効。`safaridriver --enable` は環境設定を書き換える上、WebDriver セッションが前面ウィンドウを開いて操作中ユーザのフォーカスを奪うため実行していない
+- 手動確認は次の手順で実施できる（Safari 設定で Web 開発者機能を有効化しておく）:
+  1. Safari で webui を開き、本文の多いセッションの TL を表示する
+  2. 🔍 に一致が数千件になる語を入力する（件数表示は unit 数なので M が数百以上が目安）
+  3. Web インスペクタのコンソールに下記スニペットを貼り付けて実行し、`highlights` と `median` を控える
+  4. 🔍 を空にして再度実行する
+- headless WebKit fixture（一致 5,000 個）では `highlights=5003 median=116ms`、検索なしで `highlights=0 median=33ms`。実 Safari でも同水準であれば、本 findings の WebKit 表をそのまま実 Safari へ適用できる
 
 ```js
 (async () => {
@@ -241,12 +241,12 @@ WebKit の push を、新しい行が DOM に入った時刻 (`.tl-lines` の Mu
 })()
 ```
 
-## 分からなかったこと
+## 未検証
 
-- 実 Safari での値 (上の手順で人の手が要る)
-- WebKit で一致 0 個でも push 約 1.2 秒・打鍵約 1.0 秒かかる内訳。push では新しい行が DOM に入った後、次のフレームまでの約 1 秒だと分かったが、JS か描画かは分けていない (WebKit に LoAF が無く、プロファイラも使っていない)
-- Chromium の TL で、dirty が数十個の変更でも文書全体 (約 3.9 万 object) の layout がやり直され、本文の数に対して超線形になる理由 (flex の列の入れ子と containment が無いことが関わると見るが、CSS を変えて試していない)
-- Chromium の trace で、強制 layout の呼び元を stack で取っていない (2,852ms の Layout が JS の呼び出しの外だったことだけを見た)
-- 編集モードの PoC で見えた超線形が、この実験ページで出なかった理由
-- この fixture は 1700 個の本文の吹き出しが全部 mount される形で、tool の呼び出しが fold に入る普段のセッションより mount される unit が多い。普段のセッションで mount される unit の数と、そこでの値は測っていない
-- headless の Chromium の値が headed (GPU あり) の Chrome でも同じかは測っていない (layout は main thread なので同じ桁と見込むが未検証)
+- 実 Safari での実測値（上記手順による手動確認が必要）
+- WebKit で一致 0 個でも push 約 1.2 秒・打鍵約 1.0 秒かかる内訳（push は新行 DOM 挿入から次フレームまで約 1 秒と判明したが、JS と描画の分離は LoAF 不在・プロファイラ未使用のため未特定）
+- Chromium の TL で dirty 数十個の変更でも文書全体（約 3.9 万 object）が再 layout され本文数に対し超線形になる原因（flex column の入れ子と containment 不在の関与が疑われるが CSS 改変実験は未実施）
+- Chromium trace で強制 layout 呼び出し元の stack 取得（2,852ms Layout が JS 呼び出し外である点のみ確認）
+- 編集モード PoC で現れた超線形が本実験ページで再現しなかった理由
+- 通常セッション（tool 呼び出しが fold される）で mount される unit 数と実測負荷（本 fixture は 1,700 本文が全件 mount される構成）
+- headless Chromium と headed（GPU あり）Chrome の一致（layout は main thread のため同桁見込みだが未計測）

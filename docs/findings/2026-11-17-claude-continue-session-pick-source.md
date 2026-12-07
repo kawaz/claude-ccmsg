@@ -1,97 +1,95 @@
-# `claude --continue` がどのセッションを選ぶか (配布物のコードから)
+# `claude --continue` はどのセッションを選ぶか（配布物コード解析）
 
 - Date: 2026-11-17
-- 対象: Claude Code 2.1.326 (`claude --version` = `2.1.326 (Claude Code)`)
-- 動機: 起動スクリプトはセッションごとの一時ディレクトリを起動前に決めたい。新規 (`--session-id`) と resume は id が先に分かるが、`--continue` はどの id が続くかが起動前に分からない。daemon も `continue` の時にセッションを特定できない。起動前に外から同じ id を言い当てる手順を得るため、選び方の決まりをコードで確かめる
-- 方法: 読み取りのみ。`claude` は起動していない (`--version` を除く)。実機で起動して選ばれ方を測るのは別の作業が担当している
+- 対象: Claude Code 2.1.326（`claude --version` = `2.1.326 (Claude Code)`）
+- 動機: 起動スクリプトではセッションごとの一時ディレクトリを起動前に決定したい。新規（`--session-id`）と resume は事前に id が分かるが、`--continue` は継続される id が起動前に分からない。daemon も `continue` 起動時はセッションを特定できない。外部から同一 id を予測する手順を得るため、選択ロジックをコードで確認した
+- 方法: 読み取り専用解析。`claude` は起動していない（`--version` 除く）。実機での挙動計測は別調査（[実測版](2026-11-17-claude-continue-session-pick-empirical.md)）が担当
 
-## 配布物の形
+## 配布物の構造
 
-- `claude` は `~/.local/bin/claude` → `~/.local/share/claude/versions/2.1.326` の symlink。実体は Mach-O arm64 の単一実行ファイル (353,037,664 バイト)。bun の `--compile --bytecode` で作られたもので、JS は `__BUN,__bun` セクション (ファイル内オフセット 129,744,896、大きさ 0xd3f4163) にチャンクごとの平文として入っている。各チャンクの先頭は `// @bun @bytecode` と `// Version: 2.1.326`
-- セクションを `dd` で抜き出し、NUL 区切りのチャンクを文字列の literal から辿って読んだ。以下の「位置」は **`__bun` セクション先頭からのバイト位置** (ファイル内の位置はこれに 129,744,896 を足す)
-- minify されており、関数名はチャンクをまたいで衝突する (同じ `Cy` が別チャンクでは yoga のレイアウト関数)。import 文と export 文で名前を解決してから定義を読んだ
+- `claude` は `~/.local/bin/claude` → `~/.local/share/claude/versions/2.1.326` の symlink。実体は Mach-O arm64 単一実行ファイル（353,037,664 バイト）。bun `--compile --bytecode` で生成されており、JS は `__BUN,__bun` セクション（ファイル内オフセット 129,744,896、サイズ `0xd3f4163`）にチャンク単位の平文で格納されている。各チャンク先頭は `// @bun @bytecode` と `// Version: 2.1.326`
+- セクションを `dd` で抽出し、NUL 区切りチャンクを文字列リテラルから辿って読解した。以下の「位置」は **`__bun` セクション先頭からのバイト位置**（ファイル内オフセットは +129,744,896）
+- minify 済みで関数名はチャンク間で衝突する（同一名 `Cy` が別チャンクでは yoga レイアウト関数）。import / export 文でシンボルを解決してから定義を読んだ
 
 ## 判明した事実
 
 ### 1. 入口から「1 つ選ぶ」関数まで
 
-- `-c, --continue` の定義は 175226477 (`"Continue the most recent conversation in the current directory"`)
-- 対話の起動は 175384702 の `if(e.continue){...}`、print (`-p`) は 196983339 の `if(a.continue)try{l("tengu_continue_print",...)`。**どちらも同じ `S0e(void 0, void 0, {...})` を呼び**、第 1 引数が `undefined` の時に `zNs` (165493339) が候補を 1 つ選ぶ。`claude --desktop --continue` (197029904) も同じ `zNs` を使う
-- 対話の起動の抜粋 (175384702):
+- `-c, --continue` の定義は 175226477（`"Continue the most recent conversation in the current directory"`）
+- 対話起動は 175384702 の `if(e.continue){...}`、print（`-p`）は 196983339 の `if(a.continue)try{l("tengu_continue_print",...)`。**双方とも同一の `S0e(void 0, void 0, {...})` を呼び**、第 1 引数が `undefined` の時に `zNs`（165493339）が候補を 1 件選ぶ。`claude --desktop --continue`（197029904）も同じ `zNs` を使用
+- 対話起動の抜粋（175384702）:
 
 ```js
 lo=await S0e(void 0,void 0,{forkSession:!!e.forkSession,...,onNewestRunningInBackground:(so)=>{Ce=so},onOnlyArchived:(so)=>{Ze=qhr(so)},...});
 if(!lo)return ...,await me(j,Ce===void 0?Ze??"No conversation found to continue":nzt(Ce));
 ```
 
-- 経路の違いは 2 つ: print は `--sdk-url` がある時だけ `acceptCustomIds:!0` を渡す。もう 1 つは後述の entrypoint の除外で、自分の entrypoint が `sdk-*` かどうかで変わる
+- 経路差は 2 点: print は `--sdk-url` 指定時のみ `acceptCustomIds:!0` を渡す点と、後述の entrypoint 除外（自身の entrypoint が `sdk-*` かどうか）
 
 ### 2. 候補の集め方
 
-- 候補の一覧は `VBs` (163784466):
+- 候補一覧取得は `VBs`（163784466）:
 
 ```js
 let r=Te(),a=await Cbi(r,ov(y1(n)))??Cy(r),[h,y]=await Promise.all([Fit(a,e,r,n),YQe(r,n)]),k=h;
 ```
 
-- **cwd**: `Te()` (152212572) は `originalCwd`。既定値は `i0i()` (151954288) で、`realpathSync(process.cwd())` を NFC に正規化したもの (`/` だけは realpath しない)。**symlink は解決される**。`$PWD` は使わない
-- **config dir**: `Ye()` (152271741) = `CLAUDE_CONFIG_DIR ?? ~/.claude` を NFC にしたもの。projects は `<config dir>/projects`
-- **ディレクトリ名 (slug)**: `nH` (155424630 付近):
+- **cwd**: `Te()`（152212572）は `originalCwd`。既定は `i0i()`（151954288）で `realpathSync(process.cwd())` を NFC 正規化した値（`/` のみ realpath しない）。**symlink は解決され**、`$PWD` は使わない
+- **config dir**: `Ye()`（152271741）= `CLAUDE_CONFIG_DIR ?? ~/.claude` を NFC 正規化したもの。projects は `<config dir>/projects`
+- **ディレクトリ名（slug）**: `nH`（155424630 付近）:
 
 ```js
 var INe=200;function Oe(e){return Math.abs($Q(e)).toString(36)}function k(e){return e.replace(/[^a-zA-Z0-9]/g,"-")}
 function nH(e){let n=k(e);if(n.length<=INe)return n;return`${n.slice(0,INe)}-${Oe(e)}`}
 ```
 
-  - 英数字以外を 1 文字ずつ `-` にする。`u` フラグの無い正規表現なので **UTF-16 のコード単位ごと** (日本語 1 文字 = `-` 1 個、絵文字 = `--`)
-  - 置き換え後が 200 を超えたら先頭 200 + `-` + hash。hash の `$Q` (152375669) は Java の `hashCode` と同じ式 (`e=(e<<5)-e+t.charCodeAt(n)|0`) を **置き換え前の cwd** にかけ、絶対値を 36 進にしたもの
-- **slug の上書き**: `pD(e){return $mr()??nH(e)}` (155425507)。`$mr` (152272205) は `CLAUDE_CONFIG_DIR` が空でない (または diskless) 時だけ `CLAUDE_CODE_PROJECT_DIR_NAME` を採る。値は `/^[A-Za-z0-9_-]{1,64}$/` で、`con` / `nul` 等の予約名でないこと
-- **どのディレクトリを使うか**: `Cbi` = `RVe(...)[0]` (155427146)。`<projects>/<pD(cwd)>` が在ればそれ。上書きがあって在らず、上書き前の `nH` のディレクトリが在れば、そちらを使う。slug が 200 を超える時は先頭 200 + `-` で始まるディレクトリを読み (`hdr` で同じ cwd のものか確かめる)、最初の 1 つを使う。どれも無ければ `Cy(cwd)` (157512822、`<projects>/<pD(cwd)>`) で、ファイルが無いので候補は 0
-- **ファイルの拾い方**: `O3n` (163887348)。そのディレクトリの直下で、`isFile()` (symlink は外れる) で `.jsonl` で終わり、拡張子を除いた名前が UUID (`/^[0-9a-f]{8}-...-[0-9a-f]{12}$/i`) のものだけ。`<id>/subagents/` 等のサブディレクトリは見ない
-- **足される候補**
-  - `<projects>/<pD(cwd)>/.session-aliases` (`YQe`、163661024) の各行をディレクトリとして読んで足す
-  - cwd に `[^a-zA-Z0-9/\\:-]` (`.` や `_` 等) が含まれ、かつ自分のディレクトリの候補が「全部、同じ slug の別ディレクトリのもの」の時 (**候補が 0 の時も含む**。`Uve` は空の一覧で true を返す)、一覧を `HQe` (163875326) の結果で**置き換える**。`HQe` は projects の全ディレクトリについて最も新しいファイルの記録された cwd を読み、それが今の cwd と一致するディレクトリのファイルを集める
-- **git worktree・親ディレクトリのセッションは `--continue` の候補に入らない**。worktree を足す処理 (`den`、163871519) は `--resume` の一覧の側にだけある
+  - 英数字以外を 1 文字ずつ `-` 置換。`u` フラグなしの正規表現のため **UTF-16 コード単位**（日本語 1 文字 = `-` 1 個、絵文字 = `--`）
+  - 置換後が 200 文字超なら先頭 200 + `-` + hash。hash 関数 `$Q`（152375669）は Java `hashCode` と同式（`e=(e<<5)-e+t.charCodeAt(n)|0`）を**置換前 cwd** へ適用し絶対値を 36 進変換
+- **slug 上書き**: `pD(e){return $mr()??nH(e)}`（155425507）。`$mr`（152272205）は `CLAUDE_CONFIG_DIR` 非空（または diskless）時のみ `CLAUDE_CODE_PROJECT_DIR_NAME` を採用（`/^[A-Za-z0-9_-]{1,64}$/` かつ `con` / `nul` 等の予約名以外）
+- **使用ディレクトリ**: `Cbi` = `RVe(...)[0]`（155427146）。`<projects>/<pD(cwd)>` があればそれを採用。上書きありで不在かつ上書き前 `nH` ディレクトリがあればそちらを採用。slug 200 超時は先頭 200 + `-` で始まるディレクトリを読み（`hdr` で同一 cwd か確認）最初の 1 件を採用。いずれもなければ `Cy(cwd)`（157512822、`<projects>/<pD(cwd)>`）となり候補 0
+- **ファイル収集**: `O3n`（163887348）。対象ディレクトリ直下で `isFile()`（symlink 除外）かつ `.jsonl` 終端、拡張子除去後が UUID（`/^[0-9a-f]{8}-...-[0-9a-f]{12}$/i`）のもののみ。`<id>/subagents/` 等のサブディレクトリは探索しない
+- **追加・置換される候補**:
+  - `<projects>/<pD(cwd)>/.session-aliases`（`YQe`、163661024）の各行をディレクトリとして読んで追加
+  - cwd に `[^a-zA-Z0-9/\\:-]`（`.` や `_` 等）を含み、かつ自ディレクトリ候補がすべて「同一 slug の別ディレクトリ」由来の場合（**候補 0 件も含む**、`Uve` は空配列で `true`）、一覧を `HQe`（163875326）の結果で**置換**する。`HQe` は projects 全ディレクトリの最新ファイル記録 cwd を読み、現在 cwd と一致するディレクトリのファイルを集める
+- **git worktree・親ディレクトリのセッションは `--continue` 候補に入らない**。worktree 追加処理（`den`、163871519）は `--resume` 一覧側にのみ存在する
 
-### 3. 「最も新しい」の基準
+### 3. 「最新」の基準
 
-- **ファイルの mtime (stat、ミリ秒)**。ファイル中の行の `timestamp` ではない。`O3n` が `mtime:N.mtime.getTime(), ctime:N.birthtime.getTime()` を取り、`Fit` (163895322) が mtime の降順に並べ、`MPe` (152389127) で同点を birthtime の降順で並べる:
+- **ファイルの mtime（stat、ミリ秒）**。ファイル内行の `timestamp` ではない。`O3n` が `mtime:N.mtime.getTime(), ctime:N.birthtime.getTime()` を取得し、`Fit`（163895322）が mtime 降順、`MPe`（152389127）が同点時 birthtime 降順にソートする:
 
 ```js
 function MPe(t){return t.sort((e,r)=>{let s=r.modified.getTime()-e.modified.getTime();if(s!==0)return s;return r.created.getTime()-e.created.getTime()})}
 ```
 
-- `.session-aliases` の候補がある時だけ `dae` (163895093) で同じ sessionId を 1 つにまとめる (mtime の新しい方)
-- 選ぶのは `p2s` (163869947): この順に 1 つずつ読み、条件 (4.) を満たす最初のものを返す。読んだ後に `modified` が「最後のメッセージの時刻と mtime の小さい方」に置き換わる (`Ten` 内) が、`--continue` の順番は置き換え前の mtime の順で決まっている
-- mtime も birthtime もミリ秒まで同じ時の順は、stat の Promise が解決した順に Map へ入った順 (`Promise.all` の中で `a.set`) で、外からは決まらない
+- `.session-aliases` 候補がある場合のみ `dae`（163895093）で同一 `sessionId` を mtime が新しい方へ集約する
+- 選択は `p2s`（163869947）: この順に 1 件ずつ読み込み、4. の条件を満たす最初のものを返す。読み込み後に `modified` が `min(最終メッセージ時刻, mtime)` へ置き換わる（`Ten` 内）が、`--continue` 走査順は置き換え前の mtime 順で確定している
+- mtime・birthtime ともミリ秒同点の場合は `Promise.all` 内で stat が完了して `Map` へ入った順となり外部から決定できない
 
 ### 4. 除外・フィルタ
 
-各候補は `bJe` (163889607) が **先頭 64KiB と末尾 64KiB** (`Bk=65536`、`Xxn`) だけを読んで判定する。除かれる条件を、判定する場所ごとに挙げる。
+各候補は `bJe`（163889607）が**先頭 64KiB と末尾 64KiB**（`Bk=65536`、`Xxn`）のみ読んで判定する。
 
-`Ten` (163895892) で除くもの:
+`Ten`（163895892）の除外条件:
 
-- 記録された cwd (末尾の `relocated` 行の `relocatedCwd`、無ければ先頭で最初に `"cwd":` を持つ行の `cwd`) が、今の cwd と slug は同じ (大文字小文字を無視) で別のパスを指し、その realpath も今の cwd と違う (`Bes`)。記録された cwd が今は無ければ除かない
+- 記録 cwd（末尾 `relocated` 行の `relocatedCwd`、なければ先頭で最初に `"cwd":` を持つ行の `cwd`）が現在 cwd と同一 slug（大文字小文字無視）の別パスかつその realpath も現在 cwd と異なる（`Bes`）。記録 cwd が現在存在しなければ除外しない
 - 先頭に `"isSidechain":true`
 - 先頭に `"teamName":"..."`
-- `sessionKind` (先頭で最初に `"parentUuid":` を含む行から読む) が `daemon` / `daemon-worker`
-- `entrypoint` (先頭で最初のもの、無ければ末尾) が `sdk-cli` / `sdk-ts` / `sdk-py`。ただし自分の `CLAUDE_CODE_ENTRYPOINT` もこのどれかなら除かない (`udr`、155413057)
-- `/loop` のセッション (先頭の最初の本物の user 行が `<command-name>/loop</command-name>` を含む)。上と同じ例外がある
+- `sessionKind`（先頭で最初に `"parentUuid":` を含む行から取得）が `daemon` / `daemon-worker`
+- `entrypoint`（先頭最初、なければ末尾）が `sdk-cli` / `sdk-ts` / `sdk-py`（ただし自身の `CLAUDE_CODE_ENTRYPOINT` も該当する場合は除外しない、`udr`、155413057）
+- `/loop` セッション（先頭の最初の実質 user 行が `<command-name>/loop</command-name>` を含む。同上の例外あり）
 
-`zNs` の条件 (165493339) で除くもの:
+`zNs`（165493339）の除外条件:
 
-- `bookkeepingOnly`: 先頭と末尾に `"parentUuid":` が無い (`Bqn`、161565229。64KiB を超えるファイルは先頭から 16MiB まで探す)。summary だけ・メタデータだけのファイルはこれで除かれる
-- `superseded`: 末尾の `continued-in` 行 (`xBr`) の移り先 `<同じディレクトリ>/<移り先 id>.jsonl` が在り、メッセージの行を持つ
-- `archived` (`<projectdir>/<id>/archived.json` の `{archived:true, at}`。`aFo`、161560142): サーバの feature flag `tengu_tender_wren` (`vjt`) が on の時だけ読まれる。mtime が `at` 以下ならそもそも読まずに除き、`at` より後の user 行が無ければ除く
-- 今動いている **対話でない** セッション (`<config dir>/sessions/<pid>.json` の `kind` が `interactive` 以外で、そのプロセスが生きているもの) の id
+- `bookkeepingOnly`: 先頭・末尾に `"parentUuid":` がない（`Bqn`、161565229。64KiB 超ファイルは先頭 16MiB まで探索）。summary のみ・メタデータのみのファイルを除外
+- `superseded`: 末尾 `continued-in` 行（`xBr`）の遷移先 `<同ディレクトリ>/<遷移先 id>.jsonl` が存在しメッセージ行を持つ
+- `archived`（`<projectdir>/<id>/archived.json` の `{archived:true, at}`、`aFo`、161560142）: サーバ feature flag `tengu_tender_wren`（`vjt`）有効時のみ参照。mtime ≤ `at` なら読まずに除外し、`at` 以降の user 行がなければ除外
+- 稼働中の**非対話**セッション（`<config dir>/sessions/<pid>.json` の `kind` が `interactive` 以外かつプロセス生存）の id
 
-`zNs` は次の場合に選ぶのをやめて `null` を返す (エラーになる):
+`zNs` が選択を中断して `null`（エラー）を返す条件:
 
-- fork でない時、`continued-in` の移り先が今動いている対話でないセッションなら、そこで選ぶのをやめる。`Your most recent conversation is running in the background (session ...)` が出る (`nzt`、161564398 付近)
+- fork なしで、`continued-in` の遷移先が稼働中非対話セッションの場合に即中断し `Your most recent conversation is running in the background (session ...)` を出力する（`nzt`、161564398 付近）
 
-どれにも当たらなければ選ばれる:
-
-- 抜粋:
+いずれにも該当しなければ選択される（抜粋）:
 
 ```js
 if(_e.bookkeepingOnly)return!1;if(!n&&_e.continuedInSessionId!==void 0&&y?.has(_e.continuedInSessionId))return r?.({...}),N=!0,"stop";
@@ -99,55 +97,55 @@ if(_e.superseded)return!1;if(_e.archived)return E.push(_e),!1;if(N=!0,n)return!0
 if(y===void 0&&(_e.sessionKind||_e.continuedInSessionId!==void 0))return!1;return!0
 ```
 
-- `y` は動いているセッションの記録を全部読めて、どれも `kind` が `interactive` か (`kind` と `sessionId` を両方持つ) 時だけ作られる。読めない時は `sessionKind` (`bg` 等) か `continued-in` を持つ候補を全部除く
-- `--fork-session` の時 (`n` が true) は、動いているセッションの除外と `continued-in` で止まる判定をしない
-- **今動いている対話のセッション (`kind:"interactive"`) は除かれない**。同じ cwd で別の対話の `claude` が動いていて、そのファイルが最も新しければ、それが選ばれる (`zNs` と `S0e` の中で弾く所は無い。それより後の `Rkr` 以降は読み切れていない)
-- **中身が 0 バイトのファイルは除かれない**: `bJe` は先頭が空なら `{firstPrompt:"",isSidechain:!1,bookkeepingOnly:!1}` を返す。最も新しければ選ばれうる (その後の読み込みがどうなるかは読んでいない)
-- `-p` で作ったセッションは `entrypoint:"sdk-cli"` で記録される。entrypoint は `bXa` / `g` (152695476、152697777) が決める。`CLAUDE_CODE_ENTRYPOINT` が無ければ、対話でない時に `sdk-cli`、対話の時に `cli` を入れる。環境に既に値があればそれを使う (`cli` で対話でない時だけ `sdk-cli` に直す)。だから **対話の `--continue` は `-p` のセッションを飛ばし、`-p --continue` は飛ばさない**
-- 版の古い形式を除く条件は見当たらなかった (読んだ範囲では、ファイル名が UUID であることだけを求める)
+- `y` は稼働セッション記録を全件読め、全件が `kind: "interactive"` または（`kind` と `sessionId` 両方保持）の場合のみ生成される。読めない場合は `sessionKind`（`bg` 等）または `continued-in` を持つ候補をすべて除外する
+- `--fork-session` 時（`n === true`）は稼働セッション除外と `continued-in` 中断判定をスキップする
+- **稼働中の対話セッション（`kind: "interactive"`）は除外されない**。同一 cwd で別の対話 `claude` が稼働中で最新ならそれが選ばれる（`zNs`・`S0e` 内に弾く処理なし、`Rkr` 以降は未読）
+- **0 バイトファイルは除外されない**: `bJe` は先頭空なら `{firstPrompt:"",isSidechain:!1,bookkeepingOnly:!1}` を返すため最新なら選ばれ得る（後続読み込み処理は未読）
+- `-p` 作成セッションは `entrypoint: "sdk-cli"` で記録される。`entrypoint` は `bXa` / `g`（152695476、152697777）が決定し、`CLAUDE_CODE_ENTRYPOINT` 未設定なら非対話で `sdk-cli`、対話で `cli` となる（既存値があれば使用、ただし `cli` かつ非対話のみ `sdk-cli` に補正）。そのため**対話 `--continue` は `-p` セッションをスキップし、`-p --continue` はスキップしない**
+- 旧フォーマットを除外する条件は見つからなかった（読んだ範囲では UUID ファイル名のみ要件）
 
 ### 5. `--continue --fork-session` と `--session-id`
 
-- fork 元を選ぶのも同じ `zNs`。違いは上に書いた 2 つの判定を飛ばすことだけ
-- `--session-id` との組み合わせは `tl` (174800040) で検証し、174866269 で呼ぶ:
+- fork 元選択も同じ `zNs` を使用（上記の 2 判定をスキップするのみ）
+- `--session-id` との組み合わせは `tl`（174800040）で検証し 174866269 で呼ぶ:
 
 ```js
 function tl(e){if(!e.sessionId)return{ok:!0};if((e.continue||e.resume)&&!e.forkSession&&!e.sdkUrl)return{ok:!1,error:"Error: --session-id with --continue or --resume also needs --fork-session."};return{ok:!0}}
 ```
 
-  - **`--continue --session-id X` は断られる**。`--fork-session` を付ければ通り、fork 先の id が X になる (起動時の id は `qvn` (160319817) が `--session-id` から取る)
+  - **`--continue --session-id X` は拒否される**。`--fork-session` を併用すれば通り、fork 先 id が X になる（起動時 id は `qvn` 160319817 が `--session-id` から取得）
 
-### 6. 続けた後の id
+### 6. 継続後の id
 
-- `S0e` は選んだファイルの sessionId (`fg(k)` = ファイル名の UUID) を `sessionId:oe` として返す。対話の側は `Rkr` (173969334) が `Edt(n.sessionIdOverride??e.sessionId,n.forkSession)` で採るかを決め、採るなら `Jb(m,"resume",...)` (152210767) で今のセッションの id をそれに切り替える
-- `Edt` (158210234):
+- `S0e` は選択ファイルの `sessionId`（`fg(k)` = ファイル名 UUID）を `sessionId:oe` として返す。対話側は `Rkr`（173969334）が `Edt(n.sessionIdOverride??e.sessionId,n.forkSession)` で採用可否を判定し、採用なら `Jb(m,"resume",...)`（152210767）で現在セッション id を切り替える
+- `Edt`（158210234）:
 
 ```js
 function Edt(e,o,n={}){if(o)return{adoptedSessionId:null,effectiveFork:!0};if(e===void 0)return{adoptedSessionId:null,effectiveFork:!1};
 if(p3r(e,n))return{adoptedSessionId:e,effectiveFork:!1};return t(`resume: ... rejected by the adoption gate; continuing as a fork under the fresh session id`),...,{adoptedSessionId:null,effectiveFork:!0}}
 ```
 
-- fork でなく、id が `p3r` (`wYe`: UUID か、決まった形の名前) を通れば、**続けたセッションの id は選ばれたファイルの id と同じ**。通らなければ新しい id の fork になる。ただし `O3n` が UUID の名前のファイルしか拾わないので、`--continue` で通らない id が来る経路は見当たらない
-- print の側 (196984826 付近) も `Edt(N.sessionId,!!a.forkSession,{acceptCustomIds:!!a.sdkUrl})` で同じ
+- fork なしで id が `p3r`（`wYe`: UUID または規定名）を通れば、**継続後セッション id は選択ファイル id と同一**。通らなければ新規 id への fork になる（ただし `O3n` が UUID ファイルのみ収集するため `--continue` で弾かれる経路は見当たらない）
+- print 側（196984826 付近）も `Edt(N.sessionId,!!a.forkSession,{acceptCustomIds:!!a.sdkUrl})` で同一
 
-### 7. `--resume` の一覧との違い
+### 7. `--resume` 一覧との違い
 
-`--resume` の一覧の読み込みは `x3n` → `E9e` → `den` (163871519) → `$it` で、並べ替えは同じ `MPe`。ただし 2 つの点で `--continue` と違い、**一覧の先頭が `--continue` の選ぶものとは限らない**。
+`--resume` 一覧は `x3n` → `E9e` → `den`（163871519）→ `$it` で読み込み、ソートは同じ `MPe`。ただし以下 2 点が `--continue` と異なるため、**一覧の先頭が `--continue` の選択結果とは限らない**:
 
-- 集める範囲が広い: git worktree のディレクトリ、`<slug>--claude-worktrees-*` のディレクトリ、aliases を足す
-- 並べる時刻が違う: `Ten` で読んだ後の `modified` (= `min(最後のメッセージの時刻, mtime)`) で並べる。`--continue` は読む前の mtime の順
+- 収集範囲が広い: git worktree ディレクトリ、`<slug>--claude-worktrees-*` ディレクトリ、aliases を追加
+- ソート時刻が異なる: `Ten` 読込後の `modified`（`min(最終メッセージ時刻, mtime)`）でソート（`--continue` は読込前 mtime 順）
 
-### 8. 選ぶはずの id を起動せずに出す手段
+### 8. 起動せずに選択 id を出力する手段
 
-- 見つからなかった。オプション名 (`--dry-run` 等)、環境変数、debug の出力を探したが、`--continue` の選び方だけを走らせて id を出す経路は無い
-  - debug log には除外の理由 (`Session <id> filtered from /resume: ...`) が出るが、起動しないと出ない
-  - `claude --desktop --continue` は同じ `zNs` で id を決めるが、そのまま Desktop アプリへ渡す (副作用がある)
-- `claude agents` の出力は読んでいない
-- 外から確かめるのは無理で、外で同じ決まりを再現するしかない
+- 見つからなかった。オプション（`--dry-run` 等）・環境変数・debug 出力を調査したが、`--continue` 選択のみ実行して id を返す経路はない
+  - debug log には除外理由（`Session <id> filtered from /resume: ...`）が出るが起動が必要
+  - `claude --desktop --continue` は同一の `zNs` で id を決めるが Desktop アプリへそのまま渡す副作用がある
+- `claude agents` の出力は未確認
+- 外部から問い合わせる手段はないため、外部側で同一ロジックを再現する必要がある
 
-### 9. 起動前に外から言い当てる手順
+### 9. 起動前に外部から予測する手順
 
-ASCII だけの cwd の基本形を下に示す (aliases が無く、自分のディレクトリに候補がある場合)。
+ASCII のみの cwd における基本形（aliases なし、自ディレクトリに候補あり）:
 
 ```sh
 cwd=$(cd "$PWD" && pwd -P)                    # realpath (NFC 正規化は省略)
@@ -157,60 +155,60 @@ dir="$cfg/projects/$slug"
 # mtime (ms) の降順、同点は birthtime の降順に並べ、先頭から 4. の条件で除き、最初に残ったものの id
 ```
 
-非 ASCII の cwd、200 文字を超える slug、上書き、aliases、`HQe` の置き換え、4. の除外を入れた手順は、python で書いて合成データで確かめた (下の「再現スクリプト」。実際の claude との突き合わせはまだ)。
+非 ASCII cwd、200 文字超 slug、上書き、aliases、`HQe` 置換、4. の除外を含む手順を python で実装し合成データで検証した（下の「再現スクリプト」、実 claude との突き合わせは別調査）。
 
-外から決められずに残るもの:
+外部から決定しきれない要素:
 
-- サーバの feature flag `tengu_tender_wren` (archived を見るか)。`archived.json` のある候補では結果が分かれうる
-- 環境変数 `CLAUDE_CODE_HOVER_REST` が立っている時 (bg のセッションの子に親が渡す)。この時はファイルでなく storage backend から一覧と時刻を取る (`hir`、`O3n` の先頭)。この backend が何に載っているかは読んでいない。普通に起動した `claude` ではこの環境変数が無く、ファイルを読む (`J()` を立てるのは `pinStorageV5FromEnv` だけ、151971388)
-- mtime も birthtime もミリ秒まで同点の時の順
-- 予想してから claude が読むまでの間に、別のプロセスが追記して mtime が変わること
-- 動いているセッションの判定の細部 (pid の再利用の照合、`pidDomain`)
+- サーバ feature flag `tengu_tender_wren`（`archived.json` 評価有無）
+- 環境変数 `CLAUDE_CODE_HOVER_REST` 設定時（bg セッション子へ親が渡す）はファイルではなく storage backend から一覧・時刻を取得する（`hir`、`O3n` 先頭）。通常起動では未設定（`J()` を立てるのは `pinStorageV5FromEnv` 151971388 のみ）
+- mtime・birthtime ともミリ秒同点の場合の順位
+- 予測から claude 読み込みまでの他プロセス追記による mtime 変動
+- 稼働セッション判定の細部（pid 再利用照合、`pidDomain`）
 
 ## 実用的な示唆
 
-- `--continue` の順番は mtime で決まる。**中身を変えないメタデータの追記 (タイトル等の行) でも、古いセッションが最新になる**。行の `timestamp` は効かない
-- 同じ cwd で動いている対話のセッションも選ばれる。daemon が「`continue` は今動いていないセッションを続ける」と仮定してはいけない
-- 起動前に置き場を決めたいなら、外で id を予想して **`--continue` でなく `--resume <予想した id>` で起動する**方が確実 (予想と claude の選択のずれが消える)。代わりに、`--continue` だけが持つ判定 (bg に移ったセッションで止まる等) は失われる。`--resume <id>` と `--continue` で、起動の他の部分が同じかは確かめていない
-- 対話の `--continue` は `-p` のセッションを飛ばす。webui / daemon が `-p` で走らせたセッションは、後から人が `claude --continue` しても続かない
+- `--continue` 順位は mtime で決まるため、**会話内容を変えないメタデータ追記（タイトル行等）でも旧セッションが最新になる**（行内 `timestamp` は無関係）
+- 同一 cwd で稼働中の対話セッションも選ばれるため、daemon は「`continue` は非稼働セッションを継続する」と仮定してはならない
+- 起動前に一時ディレクトリを確定させたい場合、外部で id を予測して **`--continue` の代わりに `--resume <予測 id>` で起動する**方が確実（予測と実選択のずれを排除できる）。代わりに `--continue` 固有の判定（bg 移行セッションで停止等）は失われる。`--resume <id>` と `--continue` の他部分の同一性は本調査では未確認
+- 対話の `--continue` は `-p` セッションをスキップするため、webui / daemon が `-p` で走らせたセッションは後からユーザが `claude --continue` しても継続されない
 
-## 読み切れなかった所
+## 未読・未確認箇所
 
-- `Rkr` の後 (`Jb` で id を切り替えた後) の流れで、動いている対話のセッションや 0 バイトのファイルを改めて弾くか
-- `xBr` の `oe()` (`continued-in` より後ろにある assistant 行のうち、どれを「続いた」と見なすか) の細部。再現スクリプトは user / assistant の行があれば `continued-in` を無視する近似にした
-- `Bes` が使う `pI` / `HZt` (ネットワークパス等で判定を外す条件) の中身
-- slug が 200 を超える時に、`hdr` がディレクトリをどう確かめるか
-- `.session-aliases` を誰が書くか
-- storage backend (`tengu_hover_rest`) の中身
-- `claude agents` 等のサブコマンドの出力
+- `Rkr` 以降（`Jb` での id 切替後）に稼働中対話セッションや 0 バイトファイルを再排除するか
+- `xBr` の `oe()`（`continued-in` 以降の assistant 行のどれを継続済みとみなすか）の細部（再現スクリプトは user / assistant 行があれば `continued-in` 無視と近似）
+- `Bes` が使う `pI` / `HZt`（ネットワークパス等で判定を外す条件）の中身
+- slug 200 文字超時の `hdr` のディレクトリ確認ロジック
+- `.session-aliases` の書き込み元
+- storage backend（`tengu_hover_rest`）の実装
+- `claude agents` 等サブコマンドの出力
 
 ## 検証の詳細
 
-### 抜き出しの手順
+### 抽出手順
 
-- `otool -l` で `__BUN,__bun` セクションのオフセットと大きさを取り、`dd bs=16384 skip=7919` でセクションを抜き出した
-- `// @bun @bytecode` で始まり NUL で終わる区間を 1 チャンクとして扱った。主な処理は 163193333〜169133225 の 5.9MB のチャンクにある
-- import 文 (`import{a,b as c}from"/$bunfs/root/chunk-xxxx.js"`) の名前を、その名前を export するチャンクの定義へ辿った
+- `otool -l` で `__BUN,__bun` セクションのオフセットとサイズを取得し、`dd bs=16384 skip=7919` で抽出
+- `// @bun @bytecode` 開始・NUL 終端を 1 チャンクとして扱い、主要処理は 163193333〜169133225 の 5.9MB チャンクに所在
+- `import{a,b as c}from"/$bunfs/root/chunk-xxxx.js"` の名前を export 側チャンク定義へ追跡
 
-### 再現スクリプトを合成データで試した結果
+### 再現スクリプトの合成データ検証結果
 
-一時ディレクトリに偽の config dir を作り、`CLAUDE_CONFIG_DIR` をそこへ向けて走らせた。config dir 本体は読んでいない。
+一時ディレクトリにダミー config dir を作り `CLAUDE_CONFIG_DIR` を向けて実行（実 config dir 未読）。
 
-| ファイル (mtime の新しい順) | 中身 | 判定 (対話) |
+| ファイル（mtime 降順） | 中身 | 判定（対話） |
 |---|---|---|
-| E | 先頭に `"isSidechain":true` | 除く (isSidechain) |
-| C | `{"type":"summary",...}` だけ | 除く (bookkeepingOnly) |
-| B | `"entrypoint":"sdk-cli"` | 除く (entrypoint) |
-| A | `"entrypoint":"cli"` の user 行 | 選ぶ |
+| E | 先頭に `"isSidechain":true` | 除外 (`isSidechain`) |
+| C | `{"type":"summary",...}` のみ | 除外 (`bookkeepingOnly`) |
+| B | `"entrypoint":"sdk-cli"` | 除外 (`entrypoint`) |
+| A | `"entrypoint":"cli"` の user 行 | 選択 |
 
-- 対話として走らせると A を、`--print` として走らせると B を選んだ。どちらも 4. の読みと同じ結果
-- サブディレクトリ (`<id>/`) は候補に入らなかった
-- cwd は `/var/...` が `/private/var/...` に解決された slug になった
+- 対話モードでは A、`--print` モードでは B を選択（4. の読解結果と一致）
+- サブディレクトリ（`<id>/`）は候補外
+- cwd は `/var/...` が `/private/var/...` へ解決された slug になった
 
 <details>
 <summary>再現スクリプト (python3、標準ライブラリのみ)</summary>
 
-`python3 -I predict_continue.py [--print] [-v] [<cwd>]`。選ぶ id を 1 行出して終了コード 0。候補が無ければ `NONE` で 1。bg に移ったセッションで止まる時は `STOP: ...` で 2。`-v` で各候補の判定を stderr に出す。
+`python3 -I predict_continue.py [--print] [-v] [<cwd>]`。選択 id を 1 行出力して終了コード 0。候補なしなら `NONE` で 1、bg セッション停止時は `STOP: ...` で 2。`-v` で各候補判定を stderr へ出力。
 
 ```python
 import os, sys, re, json, unicodedata
@@ -488,5 +486,5 @@ sys.exit(1)
 
 </details>
 
-- スクリプトは `--fork-session` を扱っていない (fork の時は、動いているセッションの除外と `continued-in` で止まる判定を飛ばすだけ)
-- `sessions/<pid>.json` の照合は pid が生きているかだけを見ている。claude は pid の再利用も照合している (`Fv` / `procStart`)
+- スクリプトは `--fork-session` 未対応（fork 時は稼働セッション除外と `continued-in` 中断をスキップするのみ）
+- `sessions/<pid>.json` 照合は pid 生存確認のみ（claude 本体は pid 再利用照合 `Fv` / `procStart` も行う）

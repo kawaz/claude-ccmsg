@@ -2,8 +2,8 @@
 
 - 日付: 2026-10-06
 - 対象: Claude Code 2.1.290 (隔離 config home + Haiku の対話セッション、hooks module を inline 読み込み)
-- 目的: v1 daemon は webui の人の msg を peer socket に `<cross-session-message>` 封筒で注入しており、受け手の harness が peer の枠を付けるため、model にユーザの指示として信用されない。kawaz/ccmsg の `docs/decisions/DR-0016` §2.2 の「hooks module で composer に fill し hyoui で Enter」を v1 に持ち込む前に実機で成立を確認する。あわせて 2.1.290 で見つかった `$.prompt.submit({ text, asUser: true })` を fill + Enter と比較する
-- 方法: 隔離環境で hooks module (`register.ts`) とサイドカー (Python の Unix socket server) を動かし、外部スクリプトから JSONL 要求を送って fill / submit / read / dialog を実行。hook ログと transcript JSONL と画面を突き合わせた
+- 目的: v1 daemon は webui からのユーザメッセージを `<cross-session-message>` 封筒で peer socket へ注入している。受信側 harness が peer 枠を付与するため、model にユーザの指示として信用されない。kawaz/ccmsg の `docs/decisions/DR-0016` §2.2 にある「hooks module で composer に fill し hyoui で Enter を送る」方式を v1 に持ち込む前に、実機で成立を確認する。あわせて 2.1.290 で見つかった `$.prompt.submit({ text, asUser: true })` を fill + Enter と比較する
+- 方法: 隔離環境で hooks module (`register.ts`) とサイドカー (Python の Unix socket server) を動かし、外部スクリプトから JSONL 要求を送って fill / submit / read / dialog を実行。hook ログ・transcript JSONL・画面を突き合わせた
 
 ## 判明した事実
 
@@ -52,25 +52,25 @@
 
 DR-0035 段 1 の実装 (claude-ccmsg plugin の hooks module) を、隔離 config・隔離 workspace・隔離 daemon、hyoui 0.14.0 の中で動かした実測。plugin は `--plugin-dir` で読み込み。時系列は「検証の詳細」の 10。
 
-- 2.1.293 では `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` を付けなくても hooks module が読まれた (debug に "not turned on" の行が出ない)
-- `-p` (`claude -p "reply exactly P-OK"`) でも module は読まれ、`classic.SessionStart` が `session.start` より先に決着した。`$.session.surfaces()` は `[]` を返した (debug `nothing attached draws; []`)。`-p` の判定は `session.start` の `isInteractive` / `surface` だけでは間に合わず、`classic.SessionStart` の時点で `$.session.surfaces()` が空かを見る必要がある
-- `/clear` の後は `session.end` (reason clear) → `classic.SessionStart` の順で起き、間は約 150ms。/clear の Enter 直後に旧 sid 宛の入力を投げると、module は世代を進めた後に旧サイドカー宛の依頼を fill せず捨てた。旧 sid 宛の文はどの transcript にも入らず、新しいセッションの composer も空だった。新 sid への依頼は受け付けられた (202ms)。旧サイドカーの `$.process.spawn` は abort で停止し、新しい sid で sidecar が bind された
-- 人の打鍵との競合の実例: `/clear` を打っただけで Enter を送る前に依頼が届いた回は、module が依頼の文を送り、打ちかけの `/clear` を書きかけとして戻した
-- `classic.UserPromptSubmit` の `prompt` と transcript の文は、末尾の空白が削られる。削られた文字はどれも JS の `trimEnd` が削る範囲に入る。fill した文との照合は「完全一致、または fill した文の `trimEnd()` と一致」にすると受け付けを判定できる (完全一致だけだと末尾に改行がある文が受け付けを確認できない)
-- `$.process.spawn` の子の親プロセスは claude 本体の pid
-- engine が `--plugin-dir` の plugin dir に `.claude-plugin/types/` (中に `.gitignore *`) を書く
-- hyoui 0.14.0 では `--namespace` / `HYOUI_NAMESPACE` が廃止 (警告して無視、2026-11 に削除予告)、session id は UUID 必須で `--session` は廃止 (`--session-id UUID` と `--tag`)。`--pty-stdin` は端末の無い起動元から shell / REPL を起動する時だけ要る。claude などの TUI はキーを `/dev/tty` (hyoui の PTY) から読むので付けない
+- 2.1.293 では `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` を付けなくても hooks module が読み込まれた (debug に "not turned on" の行が出ない)
+- `-p` (`claude -p "reply exactly P-OK"`) でも module は読み込まれ、`classic.SessionStart` が `session.start` より先に決着した。`$.session.surfaces()` は `[]` を返した (debug `nothing attached draws; []`)。`-p` の判定は `session.start` の `isInteractive` / `surface` だけでは間に合わず、`classic.SessionStart` の時点で `$.session.surfaces()` が空かを確認する必要がある
+- `/clear` の後は `session.end` (reason clear) → `classic.SessionStart` の順で起き、間隔は約 150ms。`/clear` の Enter 直後に旧 sid 宛の入力を送ると、module は世代を進めた後に旧サイドカー宛の依頼を fill せず捨てた。旧 sid 宛の文はどの transcript にも入らず、新しいセッションの composer も空だった。新 sid への依頼は受け付けられた (202ms)。旧サイドカーの `$.process.spawn` は abort で停止し、新しい sid で sidecar が bind された
+- ユーザの打鍵との競合の実例: `/clear` を打っただけで Enter を送る前に依頼が届いた回は、module が依頼の文を送り、打ちかけの `/clear` を書きかけとして戻した
+- `classic.UserPromptSubmit` の `prompt` と transcript の文は末尾の空白が削られる。削られた文字はすべて JS の `trimEnd` の対象範囲に入る。fill した文との照合を「完全一致、または fill した文の `trimEnd()` と一致」にすれば受付を判定できる (完全一致のみでは末尾に改行がある文の受付を確認できない)
+- `$.process.spawn` の子プロセスの親プロセスは claude 本体の pid
+- engine が `--plugin-dir` の plugin dir に `.claude-plugin/types/` (中に `.gitignore *`) を書き出す
+- hyoui 0.14.0 では `--namespace` / `HYOUI_NAMESPACE` が廃止 (警告して無視、2026-11 に削除予告)、session id は UUID 必須となり `--session` は廃止 (`--session-id UUID` と `--tag`)。`--pty-stdin` は端末のない起動元から shell / REPL を起動するときのみ必要。claude などの TUI はキーを `/dev/tty` (hyoui の PTY) から読むため付けない
 
 ## 実用的な示唆
 
-- v1 の「webui の人の msg を人の発言として届ける」用途には、fill + Enter (`origin:{kind:"composer"}`、保存行は `human` / `typed`) が provenance 上もっとも素直。`asUser:true` は model には枠無しで届くが、hook・transcript では plugin 由来と区別でき、dialog を無視して turn が走る
-- fill と Enter の間に人の打鍵があると連結される。実験中、`key:C-u` 後に残った書きかけと手入力が連結されて送信される事象があった。実装時は fill から Enter までの排他 (人の入力中は fill しない等) を設計に含める
-- 書きかけの退避・復元は `prompt.submit` hook で `e.origin.kind === 'composer'` かつ fill した本文と一致した時に行う方式で動いた
-- busy 時の fill + Enter は queue 配送になるため、即時性が要る用途では 7e の `asUser:true` の挙動 (turn 終了後の独立 turn) と比較して選ぶ
-- 受付 (人の msg を harness が受け取った) の確認は `classic.UserPromptSubmit` で Enter 直後に取れる。busy でも遅れない。model への到達は `session.append` の配送側 (`door=delivery`) まで待つ必要がある
-- サイドカーの socket は `srw-------` (0600) で作ること
-- Enter は mod 自身が `hyoui input --namespace=<ns> <id> key:Enter` を `$.process.run` で実行すればよい。`<id>` と `<ns>` は `$.env.get` で `HYOUI_SESSION_ID` / `HYOUI_NAMESPACE` から取る。fill 成功後、宛先が自セッションであることを照合してから送る
-- ダイアログ中は fill が拒否される (`refusal:"dialog"`) ので、msg を保留して再試行する設計にする。再試行の契機は専用 event が見当たらないため、`tool.call` の `next` resolve から `turn.complete`、`ui.render` (`AbovePrompt`) の並びを候補に、fill を再試行する
+- v1 の「webui からのユーザ入力をユーザ自身の発言として届ける」用途には、fill + Enter (`origin:{kind:"composer"}`、保存行は `human` / `typed`) が provenance 上もっとも素直。`asUser:true` は model には枠無しで届くが、hook・transcript では plugin 由来と区別され、dialog を無視して turn が走る
+- fill と Enter の間にユーザの打鍵があると連結される。実験中、`key:C-u` 後に残った書きかけと手入力が連結されて送信される事象があった。実装時は fill から Enter までの排他 (ユーザ入力中は fill しない等) を設計に含める
+- 書きかけの退避・復元は `prompt.submit` hook で `e.origin.kind === 'composer'` かつ fill した本文と一致したときに行う方式で動いた
+- busy 時の fill + Enter は queue 配送になる。即時性が必要な用途では 7e の `asUser:true` の挙動 (turn 終了後の独立 turn) と比較して選ぶ
+- 受付 (ユーザ入力を harness が受け取ったこと) の確認は `classic.UserPromptSubmit` で Enter 直後に取れる。busy でも遅れない。model への到達は `session.append` の配送側 (`door=delivery`) まで待つ必要がある
+- サイドカーの socket は `srw-------` (0600) で作る
+- Enter は mod 自身が `hyoui input --namespace=<ns> <id> key:Enter` を `$.process.run` で実行すればよい。`<id>` と `<ns>` は `$.env.get` で `HYOUI_SESSION_ID` / `HYOUI_NAMESPACE` から取得する。fill 成功後、宛先が自セッションであることを照合してから送る
+- ダイアログ中は fill が拒否される (`refusal:"dialog"`) ため、メッセージを保留して再試行する設計にする。再試行の契機は専用 event が見当たらないため、`tool.call` の `next` resolve → `turn.complete` → `ui.render` (`AbovePrompt`) の並びを候補にする
 - 隔離 claude の認証は、起動コマンドの `--settings` に `apiKeyHelper` と `env.ANTHROPIC_BASE_URL` をセットで渡す形が通った (ヘルパの鍵は llm-gateway 用なので BASE_URL も同じ gateway を指す必要がある)。隔離 config の settings.json には何も書かない。env を名前で引き継ぐ形や lab-setup の手順 (認証値を隔離 settings に写す) よりこの形を推奨する
 
 ## 一次資料との差分

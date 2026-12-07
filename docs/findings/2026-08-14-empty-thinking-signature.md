@@ -1,28 +1,22 @@
 # 空 thinking と signature の調査
 
+2026-08-11 以降の空 thinking（`thinking: ""`）急増は `display: "omitted"` の正規仕様による挙動であり、`signature` は thinking 本文の暗号化コピー（opaque）である。タイムライン UI では非表示にせず「思考あり・内容非公開」のプレースホルダとして fold 表示すべきであり、opaque な `signature` 自体は UI や生ログに出さない。
+
 ## 判明した事実
 
-1. signature は thinking 全文の暗号化コピー。公式 docs (Thinking encryption 節) は
-   "Full thinking content is encrypted and returned in the signature field" と明記しており、マルチターンでサーバが復号して思考コンテキストを復元するための持ち回り用データ。opaque と明言されており ("don't interpret or parse it")、クライアント側での解釈は想定されていない。
-2. `thinking: ""` は `display: "omitted"` の正規仕様。Fable 5 / Mythos 5 / Opus 5 / Sonnet 5 /
-   Opus 4.8 / 4.7 のデフォルト挙動で、「思考自体は行ったが本文を返さない」状態を表す。課金は本文の有無で変わらない ("Omitting reduces latency, not cost")。思考自体をスキップした場合はthinking ブロック自体が生成されない。summarized 設定でも生の chain-of-thought は返らない。
-3. 実測 (直近 45 日分、624 セッションファイル、thinking ブロック 20,107 件):
-   空 (`thinking: ""`) 804 件 / 非空 19,303 件 / `redacted_thinking` 0 件。
-   signature の長さは thinking 本文の長さと相関 (r=0.802)。本文長のバケット別に signature 長の中央値を見ると 548 → 37,148 (最大 232KB) と単調に増加しており、signature が本文を内包していることの実測的な裏付けになっている。
-4. signature の中身: base64 デコード後のバイト列はエントロピー 7.44〜7.83 bits/byte で暗号化
-   blob の特徴を示す。protobuf 風ヘッダにモデル名・`"thinking"` という文字列・UUID のみが平文で確認でき、可読な思考本文は含まれない (復号自体は未試行)。
-5. 時系列: 2026-08-11 を境に空 thinking の出現率が急増している (それ以前は 0〜3%/日、以降は
-   34〜40%/日)。同一セッション内で空/非空が混在するケースが 9 セッションあり、リクエスト単位で挙動が揺れていることを示す。ccmsg 側の実装起因ではなく、Claude Code の display 指定挙動かサーバ側の変更を示唆する。
-6. `redacted_thinking` は `data` フィールドを持つ別型のブロックで、安全性の理由による墨消し用途。
-   今回の調査対象 (空 thinking の急増) とは別現象であり、実測でも 0 件だった。
+1. **`signature` は thinking 全文の暗号化コピー**: 公式 docs（Thinking encryption 節）は "Full thinking content is encrypted and returned in the signature field" と明記しており、マルチターンでサーバが復号して思考コンテキストを復元するための持ち回りデータである。opaque と明言されており（"don't interpret or parse it"）、クライアント側での解釈は想定されていない。
+2. **`thinking: ""` は `display: "omitted"` の正規仕様**: Fable 5 / Mythos 5 / Opus 5 / Sonnet 5 / Opus 4.8 / 4.7 の既定挙動で、「思考自体は行ったが本文を返さない」状態を表す。課金は本文の有無で変わらない（"Omitting reduces latency, not cost"）。思考自体をスキップした場合は thinking ブロック自体が生成されない。summarized 設定でも生の chain-of-thought は返らない。
+3. **実測（直近 45 日分、624 セッションファイル、thinking ブロック 20,107 件）**: 空（`thinking: ""`）804 件 / 非空 19,303 件 / `redacted_thinking` 0 件。`signature` 長は thinking 本文長と相関する（r=0.802）。本文長バケット別の `signature` 長中央値は 548 → 37,148（最大 232KB）と単調増加しており、`signature` が本文を内包することの実測的な裏付けになっている。
+4. **`signature` の中身**: base64 デコード後のバイト列はエントロピー 7.44〜7.83 bits/byte で暗号化 blob の特徴を示す。protobuf 風ヘッダにモデル名・文字列 `"thinking"`・UUID のみが平文で確認でき、可読な思考本文は含まれない（復号自体は未試行）。
+5. **時系列変化**: 2026-08-11 を境に空 thinking の出現率が急増している（それ以前は 0〜3%/日、以降は 34〜40%/日）。同一セッション内で空 / 非空が混在するケースが 9 セッションあり、リクエスト単位で挙動が揺れている。ccmsg 側の実装起因ではなく、Claude Code の display 指定挙動またはサーバ側の変更を示唆する。
+6. **`redacted_thinking` は別現象**: `data` フィールドを持つ別型のブロックで、安全性の理由による墨消し用途。今回の調査対象（空 thinking 急増）とは別であり、実測でも 0 件だった。
 
 ## 実用的な示唆 / ベストプラクティス
 
-- タイムライン UI での表示: 空 thinking は単純に非表示にせず「思考あり・内容は非公開」を示すプレースホルダとして fold 表示するのが妥当。非表示にすると「思考せず即答した」と誤読されるリスクがあるが、実際には思考は行われており課金も発生している。
-- signature は opaque と明言され、かつ最大 232KB に達し得る大きさのため、UI 上には出さない(ログや debug 表示に出す場合も base64 のまま生の値を晒さない配慮が要る)。
-- `type === "thinking"` のみでフィルタするパーサは `redacted_thinking` を無言で取りこぼす。
-  型分岐にこのケースを明示的に含めておくとフィルタ漏れを予防できる。
-- 思考量の代理指標として signature の長さを使わない。正規の指標は`usage.output_tokens_details.thinking_tokens`。
+- **タイムライン UI での表示**: 空 thinking は単純に非表示にせず、「思考あり・内容は非公開」を示すプレースホルダとして fold 表示するのが妥当。非表示にすると「思考せず即答した」と誤読されるリスクがあるが、実際には思考が行われ課金も発生している。
+- **`signature` の扱い**: opaque と明言され最大 232KB に達し得るため、UI 上には出さない（ログや debug 表示に出す場合も base64 の生値をそのまま晒さない配慮が必要）。
+- **`redacted_thinking` への備え**: `type === "thinking"` のみでフィルタするパーサは `redacted_thinking` を無言で取りこぼす。型分岐に明示的に含めておくとフィルタ漏れを防げる。
+- **思考量の指標**: 代理指標として `signature` 長を使わない。正規の指標は `usage.output_tokens_details.thinking_tokens`。
 
 ## 検証の詳細
 
@@ -67,5 +61,4 @@ signature を base64 デコードし、エントロピーとヘッダ部分の�
 
 同一セッション内で空/非空が混在するケースが 9 セッション確認され、セッション単位ではなくリクエスト単位で display 挙動が変わっていることを示す。ccmsg 実装のバグではなく、Claude Code 側の display 指定またはサーバ側挙動変更に起因すると考えられる。
 
-出典: https://platform.claude.com/docs/en/build-with-claude/thinking (Thinking encryption 節)。
-集計スクリプトはセッション限りの scratchpad に置いたため本リポには残していない。
+出典: https://platform.claude.com/docs/en/build-with-claude/thinking（Thinking encryption 節）。集計スクリプトはセッション限りの scratchpad に置いたため本リポには残していない。

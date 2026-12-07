@@ -1,84 +1,84 @@
-# 頭が `/` の文は composer で slash コマンドとして読まれる (実測)
+# 先頭が `/` の文は composer でスラッシュコマンドとして解釈される (実測)
 
 - Date: 2026-11-22
 - 対象: Claude Code 2.1.330 (macOS)
-- 動機: webui の入力欄から `/ 1文字のときは…` のように頭に `/` を置いた文を送ると、TUI に `Commands are in the form /command [args]` が出てプロンプトとして届かなかった。送り方 (fill + Enter) の問題か TUI の仕様かを切り分け、プロンプトとして届ける手を決める ([DR-0035](../decisions/DR-0035-user-input-via-composer-fill.md) §1)
+- 動機: webui の入力欄から `/ 1文字のときは…` のように先頭が `/` の文を送信すると、TUI に `Commands are in the form /command [args]` が表示されプロンプトとして届かなかった。送信方式 (fill + Enter) の問題か TUI の仕様かを切り分け、プロンプトとして届ける回避策を決定する ([DR-0035](../decisions/DR-0035-user-input-via-composer-fill.md) §1)
 - 方法:
-  - 認証のある普段使いの config dir で、リポの外の一時ディレクトリ (`git init` だけした空のディレクトリ) を cwd に、使い捨てのセッションを hyoui の中で `--model haiku` で起動した。計測するセッション自身の環境変数のうち子の claude を計測するセッションの子として扱わせるもの (`CLAUDE_CODE_CHILD_SESSION` / `CLAUDE_CODE_SESSION_ID` / `CLAUDE_CODE_MESSAGING_SOCKET` / `CLAUDE_CODE_MESSAGING_TOKEN` / `CLAUDE_CODE_ENTRYPOINT` / `CLAUDE_CODE_SESSION_ATTENDED` / `CLAUDE_CODE_EXECPATH`) は `env -u` で落とした
-  - 観測用の小さな mod を `--plugin-dir` で読み込んだ。ファイルで受けた依頼で `$.prompt.fill({ text, mode: "replace" })` / `$.prompt.submit(...)` を呼び、`prompt.submit` と `command.run` の `e` と結果を記録する
-  - 3 つの入れ方を比べた: 打鍵 (`hyoui input <id> "text:<文>"` → `key:Enter`)、fill + Enter (mod の fill の後に `hyoui input <id> key:Enter`。hooks/prompt-send.ts のプロンプトの経路と同じ手順)、貼り付け (`hyoui input <id> "paste:<文>"` → `key:Enter`)
-  - 判定は TUI の画面、`prompt.submit` / `command.run` が起きたか、transcript の人の行
-  - ccmsg の daemon と webui を通した経路は回していない。module の中で起きることは上の fill + Enter と同じ
+  - 認証済みの通常 config dir を使用し、リポジトリ外の一時ディレクトリ (`git init` 済みの空ディレクトリ) を cwd として、使い捨てセッションを hyoui 内で `--model haiku` で起動した。計測側セッションの環境変数のうち子セッション扱いさせるもの (`CLAUDE_CODE_CHILD_SESSION` / `CLAUDE_CODE_SESSION_ID` / `CLAUDE_CODE_MESSAGING_SOCKET` / `CLAUDE_CODE_MESSAGING_TOKEN` / `CLAUDE_CODE_ENTRYPOINT` / `CLAUDE_CODE_SESSION_ATTENDED` / `CLAUDE_CODE_EXECPATH`) は `env -u` で除去した
+  - 観測用の小規模 mod を `--plugin-dir` で読み込み、ファイル経由の指示で `$.prompt.fill({ text, mode: "replace" })` や `$.prompt.submit(...)` を実行し、`prompt.submit`・`command.run` のイベントと結果を記録した
+  - 3 種類の入力経路を比較した: 打鍵 (`hyoui input <id> "text:<文>"` → `key:Enter`)、fill + Enter (mod の fill 後に `hyoui input <id> key:Enter`、`hooks/prompt-send.ts` と同一手順)、ペースト (`hyoui input <id> "paste:<文>"` → `key:Enter`)
+  - 判定基準は TUI 表示、`prompt.submit` / `command.run` の発火有無、および transcript のユーザ行とした
+  - ccmsg の daemon / webui 経由の一巡は未実行 (module 内部の挙動は上記 fill + Enter と同一)
 
 ## 判明した事実
 
-### 入れ方による違いは無い
+### 入力方式による差はない
 
-打鍵・fill + Enter・貼り付けで、同じ文は同じ扱いになった (下の表で入れ方を書いていない行は fill + Enter で測った)。頭が `/` の文が届かないのは送り方の問題ではなく、composer が文を slash コマンドとして読む仕様による。
+打鍵・fill + Enter・ペーストのいずれも、同一入力に対して同一の挙動となった (下表で方式を明記していない行は fill + Enter で計測)。先頭 `/` の文が届かないのは送信方式の問題ではなく、composer が先頭 `/` をスラッシュコマンドとして解釈する TUI 側の仕様である。
 
-### 頭が `/` の文の扱い (セッションが idle の時)
+### 先頭が `/` の入力の挙動 (セッション idle 時)
 
 | 入力 | 結果 | `prompt.submit` / `command.run` |
 |---|---|---|
-| `/ abc` (打鍵・fill・貼り付け) | `Commands are in the form /command [args]` (人の行として残り、composer は空になる) | どちらも起きない |
-| `/ 1文字のときは検索すべきではないですね` | `Commands are in the form /command [args]` | どちらも起きない |
-| `/foo bar` (打鍵・fill・貼り付け) | `Unknown command: /foo. Did you mean /loop?` と `Args from unknown skill: bar` | どちらも起きない |
-| `/abc` | `Unknown command: /abc. Did you mean /bg?` | どちらも起きない |
-| `/foo-bar x` | `Unknown command: /foo-bar` と `Args from unknown skill: x` | どちらも起きない |
-| `/a:b x` | `Unknown command: /a:b` と `Args from unknown skill: x` | どちらも起きない |
-| `/123` | `Unknown command: /123` | どちらも起きない |
-| `/abc` + 改行 + `続き` (打鍵・fill) | `Unknown command: /abc` と `Args from unknown skill: 続き` (2 行目以降も引数になる) | どちらも起きない |
-| `/context` (打鍵・fill・貼り付け) | コマンドとして走る | `command.run` (`origin.kind: "composer"`)。`prompt.submit` は起きない |
-| `/context は何を表示する` | コマンドとして走り、残りは引数 | `command.run` (`args: "は何を表示する"`) |
-| `/設計の話` | プロンプトとして届く | `prompt.submit` (`text: "/設計の話"`) |
-| `/1文字は検索しない` | プロンプトとして届く | `prompt.submit` |
-| `/.x` | プロンプトとして届く | `prompt.submit` |
-| `/color/red` | プロンプトとして届く | `prompt.submit` (webui の入力欄から、書き換えを入れる前の版でも同じくプロンプトとして届いた) |
-| `// abc` | プロンプトとして届く | `prompt.submit` |
-| `／abc` (全角の斜線、打鍵・fill) | プロンプトとして届く | `prompt.submit` |
-| "`/rename` red" (頭をバッククォートにした文) | プロンプトとして届き、セッションの名前は変わらない | `prompt.submit` (`text` はバッククォートのまま) |
+| `/ abc` (打鍵・fill・ペースト) | `Commands are in the form /command [args]` (ユーザ行として残り、composer は空になる) | いずれも発火しない |
+| `/ 1文字のときは検索すべきではないですね` | `Commands are in the form /command [args]` | いずれも発火しない |
+| `/foo bar` (打鍵・fill・ペースト) | `Unknown command: /foo. Did you mean /loop?` と `Args from unknown skill: bar` | いずれも発火しない |
+| `/abc` | `Unknown command: /abc. Did you mean /bg?` | いずれも発火しない |
+| `/foo-bar x` | `Unknown command: /foo-bar` と `Args from unknown skill: x` | いずれも発火しない |
+| `/a:b x` | `Unknown command: /a:b` と `Args from unknown skill: x` | いずれも発火しない |
+| `/123` | `Unknown command: /123` | いずれも発火しない |
+| `/abc` + 改行 + `続き` (打鍵・fill) | `Unknown command: /abc` と `Args from unknown skill: 続き` (2 行目以降も引数扱い) | いずれも発火しない |
+| `/context` (打鍵・fill・ペースト) | コマンドとして実行 | `command.run` (`origin.kind: "composer"`)。`prompt.submit` は発火しない |
+| `/context は何を表示する` | コマンドとして実行、残りは引数 | `command.run` (`args: "は何を表示する"`) |
+| `/設計の話` | プロンプトとして到達 | `prompt.submit` (`text: "/設計の話"`) |
+| `/1文字は検索しない` | プロンプトとして到達 | `prompt.submit` |
+| `/.x` | プロンプトとして到達 | `prompt.submit` |
+| `/color/red` | プロンプトとして到達 | `prompt.submit` (書き換え導入前の webui 入力欄からも同様に到達) |
+| `// abc` | プロンプトとして到達 | `prompt.submit` |
+| `／abc` (全角スラッシュ、打鍵・fill) | プロンプトとして到達 | `prompt.submit` |
+| `` `/rename` red `` (先頭をバッククォートで囲んだ文) | プロンプトとして到達し、セッション名は変更されない | `prompt.submit` (`text` はバッククォート付きのまま) |
 
-- **頭をバッククォートにした文はプロンプトとして届き、transcript の人の行の本文もバッククォートのまま** ("`/rename` red"、`promptSource: "typed"`、`origin.kind: "human"`)。TUI の画面ではバッククォートの部分がコードとして描かれ、`/rename red` と見える
-- コマンドとして走った文と、`Commands are in the form` / `Unknown command` になった文では、`prompt.submit` が起きない。webui の入力欄から送ると、受け付けを確かめる材料が無く、結果は未確認になる (hooks/prompt-send.ts のコードから読んだ帰結。ccmsg の経路では測っていない)
+- **先頭をバッククォートで囲んだ文はプロンプトとして届き、transcript のユーザ行本文にもバッククォート付きでそのまま残る** (`` `/rename` red ``、`promptSource: "typed"`、`origin.kind: "human"`)。TUI 画面上はインラインコードとして描画され `/rename red` と表示される
+- コマンド実行となった文や `Commands are in the form` / `Unknown command` となった文では `prompt.submit` が発火しない。そのため webui 入力欄から送信すると受付確認ができず未確認状態になる (`hooks/prompt-send.ts` のコードからの帰結、ccmsg 経路での実測はなし)
 
-### 頭の空白・全角空白・改行
+### 先頭の空白・全角空白・改行
 
 | 入力 | 結果 |
 |---|---|
-| ` /context`、` /context は何を表示する` (頭に半角空白、fill) | コマンドとして走る |
-| 頭に半角空白を置いた `/rename red` (TUI に打鍵) | コマンドとして走り、セッションの名前が変わった |
-| 頭に全角空白 (U+3000) を置いた `/` で始まる文 (TUI に打鍵) | コマンドとして走った |
-| ` /abc`、` / abc`、` /foo bar` (頭に半角空白、idle の時、打鍵・fill) | プロンプトとして届いた (`text` は頭の空白付き) |
-| ` / abc` (頭に半角空白、turn の実行中に fill) | turn の後に `Commands are in the form /command [args]`。`prompt.submit` は起きない |
+| ` /context`、` /context は何を表示する` (先頭半角空白、fill) | コマンドとして実行 |
+| 先頭半角空白の `/rename red` (TUI 打鍵) | コマンドとして実行、セッション名が変更 |
+| 先頭全角空白 (U+3000) の `/` 始まり文 (TUI 打鍵) | コマンドとして実行 |
+| ` /abc`、` / abc`、` /foo bar` (先頭半角空白、idle 時、打鍵・fill) | プロンプトとして到達 (`text` に先頭空白あり) |
+| ` / abc` (先頭半角空白、turn 実行中に fill) | turn 終了後に `Commands are in the form /command [args]`。`prompt.submit` は発火しない |
 
-- **頭の空白は slash コマンドの読みを止めない**。ある名前のコマンドは頭に空白があっても走る。idle の時に頭の空白付きの ` /abc` 等がプロンプトとして届いたのは、無いコマンドの時だけ見えた振る舞いで、turn の実行中は届かない (turn の実行中に入れた文は頭の空白が落ちる)。下の「実装」の読みでは ` /abc` も `Unknown command` になるはずで、idle の時に届く仕組みは特定していない
-- 打鍵の 2 行 (半角空白の `/rename red`、全角空白) は、ユーザが自分の TUI で打った観測
+- **先頭に空白を置いてもスラッシュコマンド解釈は回避できない**。実在するコマンドは先頭空白付きでも実行される。idle 時に先頭空白付きの ` /abc` 等がプロンプトとして届いたのは未定義コマンド時に限られた挙動であり、turn 実行中は届かない (turn 実行中に入力された文は先頭空白が除去される)。下記の実装コード上は ` /abc` も `Unknown command` になるはずであり、idle 時に到達する仕組みは未特定
+- 打鍵の 2 行 (半角空白 `/rename red`、全角空白) はユーザ自身の TUI 打鍵による観測
 
-### plugin の API
+### プラグイン API
 
 | 呼び出し | 結果 |
 |---|---|
 | `$.prompt.submit({ text: "/ abc" })` | reject: `prompt.submit: submits a prompt to the model; a text beginning with / would run a command as the user; run one with $.command.run({ command }) (host check)` |
-| `$.prompt.submit({ text: "/ abc", asUser: true })` | 同じ reject |
-| `$.prompt.submit({ text: " / abc" })` | 同じ reject |
+| `$.prompt.submit({ text: "/ abc", asUser: true })` | 同一 reject |
+| `$.prompt.submit({ text: " / abc" })` | 同一 reject |
 
-`$.prompt.submit` は頭の空白を除いて `/` で始まる文を拒む。型定義と実機で、slash コマンドの読みを通らずに `/` で始まる文をプロンプトとして入れる口は見つからなかった。`Commands are in the form` になる文では `prompt.submit` も `command.run` も起きないので、hook で Enter の後に拾うこともできない。
+`$.prompt.submit` は先頭空白を除いて `/` で始まる文を拒否する。型定義・実機双方で確認した限り、スラッシュコマンド判定を迂回して `/` 始まりの文をプロンプト投入する API は存在しない。また `Commands are in the form` 時は `prompt.submit` も `command.run` も発火しないため、Enter 後に hook で拾うこともできない。
 
 ### 実装と changelog
 
-- バイナリに入っている 2.1.330 の JS を読んだ。slash コマンドかの判定は文を `trim()` してから `/` で始まるかを見る。コマンド名は `/` の後から最初の空白の手前まで。名前が空なら `Commands are in the form` を返して model に送らない (headless では送る)。名前が `^[a-zA-Z0-9_][a-zA-Z0-9:_-]*$` に合わなければプロンプトとして送る。名前の形は合うが無いコマンドなら `Unknown command` で、`/<名前>` がファイルとして在ればプロンプトとして送る
-- 上の表の `/foo-bar`・`/a:b`・`/123` (形が合う、無い → `Unknown command`) と `/設計の話`・`/.x`・`/color/red`・`//` (形が合わない → プロンプト) は、この規則と一致する
-- 名前が空の時の処理と判定の形は、手元に残る 2.1.321 と 2.1.326 でも同じだった。それより前の版は確かめていない
-- changelog の関係しそうな記述: 2.1.319 `Fixed slash commands typed after a leading space, tab or newline being sent to Claude as plain text instead of running`、2.1.246 `Fixed prompts beginning with /-- (e.g. Lean doc comments) being rejected as an unknown slash command instead of being sent to Claude`、2.1.132 `Fixed pasting text starting with / silently swallowing the input or triggering an unknown-command reply`。名前が空 (`/ `) の扱いを変えた記述は無い
+- バイナリ同梱の 2.1.330 JS を確認したところ、スラッシュコマンド判定は入力を `trim()` した後に `/` 始まりかを調べる。コマンド名は `/` の直後から最初の空白の手前までを切り出す。名前が空なら `Commands are in the form` を返してモデルへ送らない (headless では送信)。名前が `^[a-zA-Z0-9_][a-zA-Z0-9:_-]*$` に一致しなければプロンプトとして送信。一致するが未定義コマンドの場合は `Unknown command` となる (ただし `/<名前>` が実在ファイルならプロンプト送信)
+- 上表の `/foo-bar`・`/a:b`・`/123` (パターン一致・未定義 → `Unknown command`) および `/設計の話`・`/.x`・`/color/red`・`//` (パターン不一致 → プロンプト) はこの規則と完全に一致する
+- 名前が空のケースと判定ロジックは手元に残る 2.1.321 および 2.1.326 でも同一だった (それ以前は未確認)
+- changelog の関連記述: 2.1.319 `Fixed slash commands typed after a leading space, tab or newline being sent to Claude as plain text instead of running`、2.1.246 `Fixed prompts beginning with /-- (e.g. Lean doc comments) being rejected as an unknown slash command instead of being sent to Claude`、2.1.132 `Fixed pasting text starting with / silently swallowing the input or triggering an unknown-command reply`。空コマンド名 (`/ `) の扱いに触れた記述はなし
 
 ## 実用的な示唆
 
-- 人の文を頭が `/` のまま composer に入れると、名前の形次第でコマンドの実行・エラー・プロンプトのどれかになり、人には予測できない。頭の空白で避ける手は効かない (ある名前のコマンドは走り、turn の実行中は無い名前も届かない)
-- 頭をバッククォートにすると、どの名前でもプロンプトとして届き、transcript の行の本文も入れた文のまま残るので、送った文との照合に使える。ccmsg は prompt の頭 (空白の後) の `/` と直後の ASCII の語の文字をバッククォートで囲んで入れる ([DR-0035](../decisions/DR-0035-user-input-via-composer-fill.md) §1)
-- 本物のコマンドを人の入力として走らせる手は、plugin なら `$.command.run({ command, args })`
+- 先頭が `/` のままユーザ文を composer に投入すると、コマンド名パターン次第でコマンド実行・エラー・プロンプト送信に分岐し予測不能となる。先頭空白による回避も無効 (実在コマンドは実行され、turn 中は未定義名も届かない)
+- 先頭をバッククォートで囲めば、コマンド名の種類を問わずプロンプトとして到達し、transcript の本文も入力そのまま保持されるため照合にも利用できる。ccmsg ではプロンプト先頭 (空白後) の `/` と直後の ASCII 単語文字をバッククォートで囲んで投入する方針を採用した ([DR-0035](../decisions/DR-0035-user-input-via-composer-fill.md) §1)
+- 意図的にスラッシュコマンドをユーザ入力として実行したい場合、プラグインからは `$.command.run({ command, args })` を使用する
 
-## 確かめていないこと
+## 未確認事項
 
-- ゼロ幅の文字 (U+200B / U+2060 / U+FEFF) を頭に置いた文の扱い。`$.prompt.fill` は端末で何も描かれない code point を除いて入れる (型定義の記述) ので、fill の経路では残らない見込み
-- 頭をバッククォートにした文を turn の実行中に入れた時の扱い (頭の文字が空白でないので、頭の空白が落ちることの影響は受けない見込み)
-- webui の入力欄から daemon を通した経路での一巡
+- ゼロ幅文字 (U+200B / U+2060 / U+FEFF) を先頭に置いた場合の挙動。`$.prompt.fill` は端末に描画されないコードポイントを除去する仕様 (型定義記載) のため、fill 経路では残らない見込み
+- 先頭バッククォート化した文を turn 実行中に投入した際の挙動 (先頭が空白でないため先頭空白除去の影響は受けない見込み)
+- webui 入力欄から daemon を通した E2E の一巡確認

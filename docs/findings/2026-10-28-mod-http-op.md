@@ -1,8 +1,8 @@
-# hooks module から daemon への `POST /op` (DR-0046) を実機で確かめた
+# hooks module から daemon への `POST /op` (DR-0046) を実機で確認した
 
 - Date: 2026-10-28
 - 対象: Claude Code 2.1.312、Bun 1.4.2、ccmsg の作業コピー (v0.205.0 の上の DR-0046 の実装)
-- 動機: [DR-0046](../decisions/DR-0046-module-op-over-http.md) の前提 (`$.http.fetch` の `socketPath` が任意の Unix socket に繋がるか、`init` に無い時間の上限、socket の相手の pid が何で、Bun で読めるか) を確かめ、実装した口で tool `send` / `peers`、事実、案内の URL が CLI の process を起こさずに通ること、旧 CLI 経由との往復時間の差、1 要求 1 接続の負荷を見る
+- 動機: [DR-0046](../decisions/DR-0046-module-op-over-http.md) の前提 (`$.http.fetch` の `socketPath` が任意の Unix socket に繋がるか、`init` にない時間上限、socket の相手 pid が何で Bun で読めるか) を確認する。あわせて、実装した口で tool `send` / `peers`、事実、案内の URL が CLI プロセスを起こさずに通ること、旧 CLI 経由との往復時間差、1 要求 1 接続の負荷を見る
 - 方法:
   - `$.http.fetch` の前提: `session.start` で fetch を並べる小さな mod を `claude -p --plugin-dir` で読み、一時ディレクトリの Bun の HTTP server (Unix socket、path の長さ違い、500 を返すもの、答えないもの) に向けた。結果は mod が `$.fs.write` でファイルに書いた
   - 実装の確認: daemon は作業コピーの `packages/daemon/src/index.ts --foreground` を、`CCMSG_STATE_DIR` / `CCMSG_CONFIG_DIR` / `CCMSG_DATA_DIR` / `HOME` を一時ディレクトリに向け、`CCMSG_CLAUDE_CONFIG_DIRS` に試験用の config home だけを名指し、`CCMSG_HTTP_ALLOW_ORIGIN=https://ccmsg-verify.example.com` で起動した (verify skill の手順)
@@ -40,7 +40,7 @@
 
 ## socket の相手の pid
 
-| 確かめたこと | 結果 |
+| 確認事項 | 結果 |
 |---|---|
 | `Bun.listen({ unix })` の socket が fd を持つか | `fd` を持つ (bun-types 1.3.14 / 1.4.4 の `Socket` の型には無い) |
 | その fd に `getsockopt(SOL_LOCAL, LOCAL_PEERPID)` (macOS、`bun:ffi`) | 繋いだ子の process の pid が返った |
@@ -54,8 +54,7 @@
 
 ## 実装の口で通したこと
 
-下の表は自己申告の hello で頼み手を決めていた段階の実装で通したもの。相手の pid で決める実装に変えた後も、A の `peers` / B 宛ての `send` (届いた)、CLI の起動の記録 (起動時の `sidecar begin` / `sidecar` / `sidecar reply` だけ)、`ps` の採取 (234 回、ccmsg の CLI の process 無し)、事実の到着、curl の `unknown_peer`、`/clear` の後の事実を通した。
-
+下の表は自己申告の hello で依頼元を決めていた段階の実装で通したもの。相手 pid で決める実装に変えた後も、A の `peers` / B 宛ての `send` (届いた)、CLI の起動記録 (起動時の `sidecar begin` / `sidecar` / `sidecar reply` のみ)、`ps` の採取 (234 回、ccmsg の CLI プロセスなし)、事実の到着、curl の `unknown_peer`、`/clear` 後の事実を通した。
 
 | 場面 | 操作 | 結果 |
 |---|---|---|
@@ -71,17 +70,17 @@
 
 daemon を止めると `daemon.sock` と `http.sock` はどちらも消えていた。
 
-## サイドカーの依頼への返事を `POST /op` に移した後
+## サイドカーの依頼への応答を `POST /op` に移した後
 
-返事を `sidecar_reply` で `POST /op` から渡す実装 (同じ process が以前に走らせた id を名乗れる、DR-0046 §3) で、試験セッション B を起こし直して確かめた。
+応答を `sidecar_reply` で `POST /op` から渡す実装 (同じプロセスが以前に走らせた id を名乗れる、DR-0046 §3) で、試験セッション B を起こし直して確認した。
 
 | 場面 | 結果 |
 |---|---|
-| B の起動 | CLI の起動の記録は `sidecar begin` と常駐の `sidecar` の 2 行だけ。daemon がサイドカーの名乗りで問う `session.facts` への返事の `sidecar reply` は無くなった |
-| user role で B に `user_prompt` | 5 ms で `{ ok: true, outcome: "not_delivered", reason: "no_terminal" }` (試験セッションに hyoui の端末が無いので、module が `prompt.send` に答えた結果)。返事は `POST /op` で届いた |
+| B の起動 | CLI の起動記録は `sidecar begin` と常駐 `sidecar` の 2 行のみ。daemon がサイドカーの名乗りで問う `session.facts` への応答の `sidecar reply` はなくなった |
+| user role で B に `user_prompt` | 5 ms で `{ ok: true, outcome: "not_delivered", reason: "no_terminal" }` (試験セッションに hyoui 端末がないため、module が `prompt.send` に応答した結果)。応答は `POST /op` で届いた |
 | B で 1 turn | `session_status` に module の事実 (`window: 1000000`、`turn: idle`) |
 
-`/clear` の前に届いた依頼への古い id での返事は、実機で起こす手順を作っておらず、daemon の endpoint のテスト (`op-http.test.ts`) でだけ確かめた。
+`/clear` の前に届いた依頼への古い id での応答は、実機で起こす手順を作っておらず、daemon の endpoint テスト (`op-http.test.ts`) のみで確認した。
 
 ## 往復時間 (同じ daemon、host の中から 10 回ずつ、ms)
 
@@ -116,7 +115,7 @@ daemon を止めると `daemon.sock` と `http.sock` はどちらも消えてい
 
 ## 未検証
 
-- 待ちの間に人が Esc を押した時に `$.http.fetch` がどう終わるか (`$.process.run` は `aborted` で reject する)
+- 待ちの間にユーザが Esc を押したときに `$.http.fetch` がどう終わるか (`$.process.run` は `aborted` で reject する)
 - `tool.call` の hook の中で、時計の待ちが 10 秒の予算に数えられるか (案内の `ping` の 3 秒の上限は予算より短いので、どちらでも飛ばされない)
 - `send_message` の往復時間 (配送の待ち、拒否の窓 0.25 秒を含むので、transport の差が見えにくい)
 - 長い state dir (`daemon.sock` の path が 104 byte を超える環境) での `http.sock` への fetch。上の表で 189 byte まで繋がったので、Bun が bind できる長さなら繋がると読める

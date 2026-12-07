@@ -2,8 +2,8 @@
 
 - Date: 2026-10-30
 - 対象: Claude Code 2.1.314、hyoui 0.16.4、bun 1.4.2、zsh 5.9 (macOS の /bin/zsh)
-- 動機: 起動コマンドの契約 ([launch-command](../design/launch-command.md)) で `prompt` を claude の位置引数でなく stdin に書くことにした (位置引数は `ps` に見え、長さの上限に当たり、option として読まれうる)。`hyoui run --detached` を通した対話の claude が stdin の中身を最初の prompt として受け取るか、起動コマンドがどう stdin を渡せば欠けないかを確かめる
-- 方法: cwd は trust 済みのリポの作業コピー、`CLAUDE_CONFIG_DIR` は実 config dir、model は haiku。起動したセッションは `--name 🤖ccmsg-verify-launch` で、確かめた後に `/exit` した。判定は `ps` の引数、`lsof` の fd 0、hyoui の画面、transcript の user 行の `message.content`
+- 動機: 起動コマンドの契約 ([launch-command](../design/launch-command.md)) で `prompt` を claude の位置引数でなく stdin に書くことにした (位置引数は `ps` に見え、長さ上限に当たり、option として読まれうる)。`hyoui run --detached` を通した対話の claude が stdin の中身を最初の prompt として受け取るか、起動コマンドがどう stdin を渡せば欠けないかを確認する
+- 方法: cwd は trust 済みのリポの作業コピー、`CLAUDE_CONFIG_DIR` は実 config dir、model は haiku。起動したセッションは `--name 🤖ccmsg-verify-launch` で、確認後に `/exit` した。判定は `ps` の引数、`lsof` の fd 0、hyoui の画面、transcript の user 行の `message.content`
 
 ## 判明した事実
 

@@ -2,14 +2,14 @@
 
 - Date: 2026-10-26
 - 対象: Claude Code 2.1.310。隔離 `CLAUDE_CONFIG_DIR` / `HOME` / `TMPDIR` / `XDG_*_HOME`、Messages API の代役 (`ANTHROPIC_BASE_URL` を手元の HTTP server に向ける)、tmux の対話 session (`--name "🤖ccmsg-verify-cmdrun-builtin"`)
-- 方法: `--plugin-dir` で観測 mod (`on('*')` で全 event を記録) と下の probe mod を載せた。probe mod は `/probe-model <name>` / `/probe-effort <level>` から `$.command.run` で組み込みの `model` / `effort` を呼び、その前後の `$.session.model()` と `$.config.list()` を記録する。あわせて `command.run` / `config.set` / `classic.PostModelSwitch` / `turn.step` を hook で記録した。比べるため、人が打つ `/model opus` → `/effort high` も同じ session で実行した。その後、同じ config home で session を起動し直し、session だけの切替 (A: `turn.step` の書き換え、B: `config.set` の deny) を試した。隔離 config の `settings.json` は各段で写しを取った。初期値は `{"model":"opus","env":{"CLAUDE_CODE_ENABLE_FUNCTION_HOOKS":"1"}}`
+- 方法: `--plugin-dir` で観測 mod (`on('*')` で全 event を記録) と下の probe mod を載せた。probe mod は `/probe-model <name>` / `/probe-effort <level>` から `$.command.run` で組み込みの `model` / `effort` を呼び、その前後の `$.session.model()` と `$.config.list()` を記録する。あわせて `command.run` / `config.set` / `classic.PostModelSwitch` / `turn.step` を hook で記録した。比較のため、ユーザが打つ `/model opus` → `/effort high` も同じ session で実行した。その後、同じ config home で session を起動し直し、session のみの切替 (A: `turn.step` の書き換え、B: `config.set` の deny) を試した。隔離 config の `settings.json` は各段で写しを取った。初期値は `{"model":"opus","env":{"CLAUDE_CODE_ENABLE_FUNCTION_HOOKS":"1"}}`
 
 ## 結論
 
-- `$.command.run({ command: 'model' | 'effort', args })` で組み込みの `/model` / `/effort` が走り、その session の model と effort が切り替わる。**人が引数付きで打った時と同じく、既定として settings.json に保存される** (画面の出力も「saved as your default for new sessions」)
+- `$.command.run({ command: 'model' | 'effort', args })` で組み込みの `/model` / `/effort` が走り、その session の model と effort が切り替わる。**ユーザが引数付きで打ったときと同じく、既定として settings.json に保存される** (画面の出力も「saved as your default for new sessions」)
 - 条件は、`command.run` hook がまだ返っていない間に呼ばないこと。hook の中で await すると host check で即座に reject される。hook が `{ text }` を返した後に投げれば (await せずに投げ、呼び出しが hook の return より後になる形)、session が idle になってから走る
 - `/model` は `config.set (key: 'model')` を起こすが、`/effort` は `config.set` を起こさない。effort は `modelSettings.<model id>.effortLevel` に model ごとに保存される
-- **保存せず、その session にだけ効かせる切替は `turn.step` の書き換えでできる** (下の「session だけの切替」の A)。`config.set` を deny して `/model` の保存だけを止める形 (同 B) は、切替ごと取り消されるので使えない
+- **保存せず、その session にのみ効かせる切替は `turn.step` の書き換えでできる** (下の「session だけの切替」の A)。`config.set` を deny して `/model` の保存だけを止める形 (同 B) は、切替ごと取り消されるため使えない
 
 ## マトリクス
 
@@ -214,4 +214,4 @@ export function register(on: any): void {
 - hook が return する前の同期区間で `$.command.run` を呼んだ場合 (今回の await しない版は、呼ぶ前に別の `$` を await している)
 - `turn.complete` などの turn の後の event から `$.command.run` を呼んだ場合 (reject の文言では勧められている形)
 - headless (`-p`) での挙動、`immediate: true` で登録した command から呼んだ場合
-- 人が打った `/effort high` の後の `turn.step` の `e.effort` (turn は回していない。settings.json と画面の表示だけで確かめた)
+- ユーザが打った `/effort high` の後の `turn.step` の `e.effort` (turn は回していない。settings.json と画面表示のみで確認した)

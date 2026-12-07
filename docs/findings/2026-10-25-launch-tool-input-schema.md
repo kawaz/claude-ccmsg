@@ -16,7 +16,7 @@
 
 ## 判定
 
-合併した object を採る ([DR-0018](../decisions/DR-0018-session-launcher.md) §3.7 のとおり)。top-level の `oneOf` / `anyOf` は、API に送られる前に Claude Code が tool ごと落とすので、API が受けるかを確かめる段まで進まない。合併は `hooks/tool-input-schemas.ts` の macro が variant の option から導き、どの type で必須・任意・受けないかを各 field の description に足す。
+合併した object を採る ([DR-0018](../decisions/DR-0018-session-launcher.md) §3.7 のとおり)。top-level の `oneOf` / `anyOf` は API に送られる前に Claude Code が tool ごと落とすため、API が受けるかを確認する段階まで進まない。合併は `hooks/tool-input-schemas.ts` の macro が variant の option から導き、どの type で必須・任意・受けないかを各 field の description に足す。
 
 ## 実用的な示唆
 

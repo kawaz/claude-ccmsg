@@ -1,9 +1,9 @@
-# webui からの model / effort の上書き (DR-0041) を実機で確かめた
+# webui からの model / effort の上書き (DR-0041) を実機で確認した
 
 - Date: 2026-10-26
 - 対象: Claude Code 2.1.310。隔離 `CLAUDE_CONFIG_DIR`、隔離 daemon (`CCMSG_STATE_DIR` / `CCMSG_CONFIG_DIR` / `CCMSG_DATA_DIR`、HTTP は loopback)、Messages API の代役 (`ANTHROPIC_BASE_URL` を手元の HTTP server に向け、request の `model` / `output_config` / `anthropic-beta` を記録)。試験用セッションは hyoui の中で `--name "🤖ccmsg-verify-override"`、`--plugin-dir` にこのリポ、`--model 'opus[1m]' --effort high --permission-mode default --allowedTools Bash Agent` で起動した
-- 操作: 通しの上書きは user role の op `session_override` (wire と webui の状態行の picker)、単発の上書きは op `user_prompt` の `model` / `effort` (wire と webui の FAB)。人の入力は `hyoui input` で打った
-- 代役は、最後の user の文に `RUN_TOOL` があれば合図のファイルができるまで待つ Bash の tool_use を、`RUN_AGENT` があれば Agent の tool_use を返し、それ以外は短い文を返す
+- 操作: 通しの上書きは user role の op `session_override` (wire と webui の状態行の picker)、単発の上書きは op `user_prompt` の `model` / `effort` (wire と webui の FAB)。ユーザ入力は `hyoui input` で打った
+- 代役は、最後の user 文に `RUN_TOOL` があれば合図ファイルができるまで待つ Bash の tool_use を、`RUN_AGENT` があれば Agent の tool_use を返し、それ以外は短い文を返す
 
 ## この記録の範囲
 
@@ -52,13 +52,13 @@
 
 その他の観測:
 
-- `session_override` の無効値 (`effort: "minimal"`) は `invalid_args` で断られた
-- 起動し直す前のプロセスを止めている最中に通しを変えた時の応答は `delivery: "unconfirmed"` で、上書きは daemon に残り、名乗り直した run に `applied` で届いた (daemon の log `session-override -> <sid>.<run> (named): applied`)
-- webui: 状態行は `ctx 1k/1M (0%) · opus-5-5[1m] · low⁺ · …` のように上書きの効いた field に `⁺` と警告色が付き、hover は `effort low (通しの上書き。セッション自身は high)。押すと通しの上書きを変える`。押すと状態行の下に model / effort の 2 つの選択が開き、選ぶと `session_override` が送られた。FAB の単発の選択は受け付けの後に「上書きなし」に戻った。Status タブの OVERRIDE 行は daemon が持つ通しを選択に出し、上書きの効いた ctx 行も同じ表記になった
+- `session_override` の無効値 (`effort: "minimal"`) は `invalid_args` で拒否された
+- 起動し直す前のプロセスを止めている最中に通しを変えたときの応答は `delivery: "unconfirmed"` となり、上書きは daemon に残り、名乗り直した run に `applied` で届いた (daemon の log `session-override -> <sid>.<run> (named): applied`)
+- webui: 状態行は `ctx 1k/1M (0%) · opus-5-5[1m] · low⁺ · …` のように上書きの効いた field に `⁺` と警告色が付き、hover は `effort low (通しの上書き。セッション自身は high)。押すと通しの上書きを変える`。押すと状態行の下に model / effort の 2 つの選択が開き、選ぶと `session_override` が送られた。FAB の単発選択は受付後に「上書きなし」に戻った。Status タブの OVERRIDE 行は daemon が持つ通しを選択に出し、上書きの効いた ctx 行も同じ表記になった
 
 ## 本機能の外で見つかったこと
 
-- **webui の session_status の購読が、ページを読み込んだ直後に切れることがある**。Timeline を開いた読み込みで、app は `session_status_subscribe` を 2 回 (q4 / q8) 送り、q4 の応答の後に `session_status_unsubscribe` (q11) を送った (playwright で WS の送受信を記録)。その後の上書きの変更で、daemon は同じページから別に開いて購読した WS には `ev:"session_status"` を push したが、app の接続には 1 件も来ず、状態行と Status タブは読み込み直すまで変わらなかった。daemon は同じ接続の購読を重ねて持たないので、後から届いた解除が 2 つ目の購読ごと消した、と読める (SessionView の購読の effect が `statusSource` の変化で張り直す時の後始末。原因は未確定で、effect の張り直しの順序の確認が要る)。上書きの picker を使った直後の表示が変わらないのはこのためで、上書きそのものは request に効いていた
+- **webui の session_status の購読が、ページを読み込んだ直後に切れることがある**。Timeline を開いた読み込みで、app は `session_status_subscribe` を 2 回 (q4 / q8) 送り、q4 の応答後に `session_status_unsubscribe` (q11) を送った (playwright で WS の送受信を記録)。その後の上書き変更で、daemon は同じページから別に開いて購読した WS には `ev:"session_status"` を push したが、app の接続には 1 件も来ず、状態行と Status タブは再読み込みするまで変わらなかった。daemon は同じ接続の購読を重ねて持たないため、後から届いた解除が 2 つ目の購読ごと消したと読める (SessionView の購読 effect が `statusSource` の変化で張り直すときの後始末。原因は未確定で、effect 張り直しの順序の確認が必要)。上書き picker を使った直後に表示が変わらないのはこのためで、上書き自体は request に効いていた
 
 ## 未観測
 

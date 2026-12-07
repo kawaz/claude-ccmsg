@@ -1,8 +1,6 @@
 # webui カラー全数棚卸し (2026-09-08)
 
-対象: `packages/webui/src` 全体 (`public/app.css` 9381 行 + `client/**` の tsx/ts)。
-目的は「色のハードコードを無くし、テーマカラー等いくつかの入力から全色を自動算出する」
-方針のための現状把握。数値はすべて grep の実出力に基づく。
+対象: `packages/webui/src` 全体（`public/app.css` 9381 行 + `client/**` の tsx/ts）。「色のハードコードを無くし、テーマカラー等いくつかの入力から全色を自動算出する」方針のための現状把握。数値はすべて grep の実出力に基づく。結論として、直接ハードコードは 9 行にすぎない一方、「success / waiting / overlay / shadow」の役割トークン欠如、未定義変数（`--muted` / `--ok` / `--err` / `--fg-error`）の放置、および緑・琥珀・赤の系統分裂が自動算出移行の主障害になっている。
 
 ## 判明した事実
 
@@ -63,15 +61,11 @@
 | `--search-current-color` | `#111827` | `#ffffff` | 現在ヒット |
 | `--series-1`〜`-8`, `--series-other` | `#2a78d6` `#eb6834` `#1baf7a` `#eda100` `#e87ba4` `#008300` `#4a3aa7` `#e34948` `#898781` | `#3987e5` `#d95926` `#199e70` `#c98500` `#d55181` `#008300` `#9085e9` `#e66767` `#898781` | 使用量グラフの系列 (`.stats-chart` scope) |
 
-導出トークン (component scope で宣言、`--md-surface` からの距離で持つ):
-`--md-quote-bg` (4%) / `--md-quote-rule` (28%) / `--md-hr-rule` (22%) /
-`--md-details-bg` (5%) / `--md-details-rule` (20%) / `--md-table-rule` (20%) /
-`--md-table-head-bg` (8%) / `--md-inline-code-bg` / `--md-inline-code-rule` /
-`--md-inline-code-fg` / `--md-block-code-bg`。前 7 つは `color-mix(in oklab, …)`、code 系 3 つは `oklch(from var(--md-surface) …)` で色相を差し替える。
+導出トークン（component scope で宣言、`--md-surface` からの距離で持つ）: `--md-quote-bg`（4%）/ `--md-quote-rule`（28%）/ `--md-hr-rule`（22%）/ `--md-details-bg`（5%）/ `--md-details-rule`（20%）/ `--md-table-rule`（20%）/ `--md-table-head-bg`（8%）/ `--md-inline-code-bg` / `--md-inline-code-rule` / `--md-inline-code-fg` / `--md-block-code-bg`。前 7 つは `color-mix(in oklab, …)`、code 系 3 つは `oklch(from var(--md-surface) …)` で色相を差し替える。
 
 ### 定義されていないのに参照されている変数 (= fallback リテラルが実効値)
 
-`--muted` `--ok` `--err` `--fg-error` は app.css / client のどこにも定義がなく、**fallback の生値が常に効いている = テーマ非依存**。
+`--muted` / `--ok` / `--err` / `--fg-error` は `app.css` / `client` のどこにも定義がなく、**fallback の生値が常に効いている（テーマ非依存）**。
 
 | 参照 | 実効値 | 箇所 |
 |---|---|---|
@@ -82,27 +76,15 @@
 | `var(--bg-secondary, var(--bg))` | `var(--bg)` | `app.css:1897` (色は正しく落ちる) |
 | `var(--hover-bg, var(--border))` | `var(--border)` | `app.css:2120` `:2861` (同上) |
 
-逆に、**定義済みトークンに付いた死んだ fallback** (到達しない生値) が 12 箇所ある:
-`var(--danger, #c33)` ×3 (`:2815` `:2816` `:2856`)、`var(--warn, #ba5)` ×3 (`:6941` `:7002` `:7016`)、`var(--accent, #48a)` (`:6944`)、`var(--bg-alt, #eef)` /
-`var(--border, #ccd)` (`:7037` `:7038`)、`var(--bg, #fff)` (`:7207`)、`var(--fg-muted, #888)` (`:4600`)、`var(--accent, #4a9eff)` (`:7893`)。
+逆に、**定義済みトークンに付いた死んだ fallback**（到達しない生値）が 12 箇所ある: `var(--danger, #c33)` ×3（`:2815` `:2816` `:2856`）、`var(--warn, #ba5)` ×3（`:6941` `:7002` `:7016`）、`var(--accent, #48a)`（`:6944`）、`var(--bg-alt, #eef)` / `var(--border, #ccd)`（`:7037` `:7038`）、`var(--bg, #fff)`（`:7207`）、`var(--fg-muted, #888)`（`:4600`）、`var(--accent, #4a9eff)`（`:7893`）。
 
 ## 実用的な示唆
 
-1. **「入力から全色を算出する」の障害は生 hex ではなく、そもそも役割トークンが無い色**。
-   直接ハードコードは 9 行しかない (下表) が、そのどれもが「success」「waiting」
-   「overlay」「shadow」といった**トークンが存在しない役割**を埋めるために書かれている。
-   算出方式に移す前に、まず役割の空欄 (`--success` / `--info` / `--overlay` /
-   `--shadow-*`) を作る側の作業が要る。
-2. **緑 4 種・琥珀 5 種・赤 4 種が別の場所で別の値で持たれている** (次節の重複)。
-   状態色を 1 系統に寄せれば、テーマカラー + 状態色の hue 数点が入力になる。
-3. **`--muted` / `--ok` / `--err` / `--fg-error` は定義が存在しない**ので、ダークテーマで `#888` `#4a8` `#c55` `#c33` がそのまま出ている。
-   自動算出の前に、この 4 つは既存トークンへ寄せるか正式に定義するかの判断が要る。
-4. **seed 由来の色が 2 つの色空間に分裂している**。`avatar.tsx` は
-   `hsl(h 65% 45%)` / `hsl(h 55% 92%)` (S/L 固定 = テーマ非依存)、吹き出しは `oklch(0.96 0.03 h)` / dark `oklch(0.24 0.025 h)`。
-   同じ `hueForSeed()` の出力を使いながら、明度の持ち方が別。
-   算出方式に一本化するなら、この 2 つを同じ式から出すのが自然に見える。
-5. **md 装飾だけは既に「面からの距離」で算出済み** (`--md-surface` + `color-mix` /
-   `oklch(from …)`)。ここが方針のモデルケースで、`.say` / member-hue / 状態色はまだ絶対値。同じ考え方を広げる余地がそのまま残っている。
+1. **「入力から全色を算出する」際の障害は生 hex ではなく、そもそも役割トークンがない色**: 直接ハードコードは 9 行しかない（下表）が、いずれも「success」「waiting」「overlay」「shadow」といった**トークンが存在しない役割**を埋めるために書かれている。算出方式へ移す前に、まず役割の空欄（`--success` / `--info` / `--overlay` / `--shadow-*`）を定義する必要がある。
+2. **緑 4 種・琥珀 5 種・赤 4 種が別箇所で別値として持たれている（次節の重複）**: 状態色を 1 系統に寄せれば、テーマカラー + 状態色の hue 数点が入力になる。
+3. **`--muted` / `--ok` / `--err` / `--fg-error` は未定義**: ダークテーマでも `#888` `#4a8` `#c55` `#c33` がそのまま描画されている。自動算出の前に、既存トークンへ寄せるか正式定義するかの判断が必要。
+4. **seed 由来の色が 2 つの色空間に分裂している**: `avatar.tsx` は `hsl(h 65% 45%)` / `hsl(h 55% 92%)`（S/L 固定＝テーマ非依存）、吹き出しは `oklch(0.96 0.03 h)` / dark `oklch(0.24 0.025 h)`。同じ `hueForSeed()` の出力を使いながら明度の持ち方が異なるため、算出方式に一本化するなら同じ式から導くのが自然。
+5. **md 装飾だけは既に「面からの距離」で算出済み**: `--md-surface` + `color-mix` / `oklch(from …)` が方針のモデルケースになっている。`.say` / member-hue / 状態色はまだ絶対値のままなので、同じ考え方を広げる余地がある。
 
 ### トークン外の直接ハードコード (9 行)
 
@@ -146,8 +128,7 @@ grep -nEi '#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(|oklab\(|color-mix\(|\b(white
   packages/webui/src/public/app.css packages/webui/src/client -r
 ```
 
-`white-space` / HTML 実体 (`&#8635;` 等) / コメント中の言及は除外して数えた。
-`var(--x` の全参照と `--x:` の全定義を突き合わせて未定義変数を割り出した。
+`white-space` / HTML 実体（`&#8635;` 等）/ コメント中の言及は除外して集計した。`var(--x` の全参照と `--x:` の全定義を突き合わせて未定義変数を割り出した。
 
 ### color-mix() の全 34 箇所
 
@@ -189,8 +170,7 @@ grep -nEi '#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(|oklab\(|color-mix\(|\b(white
 | `.say` 琥珀 (dark) | 2612, 2613, 2616 | `0.24 0.025 80` / `0.45 0.05 80` / `0.72 0.14 80` |
 | md コード導出 | 5250, 5253, 5271 | `oklch(from var(--md-surface) calc(l + --md-code-l-shift × 1 / 2.4 / 0.4) 0.06 / 0.12 / 0.025 var(--md-code-hue))` |
 
-`--member-hue` を注入している箇所: `TimelineItem.tsx:126`、`Timeline.tsx:906` `:2676`、`CatalogView.tsx:646` `:663`、`CatalogMdColors.tsx:168`。値は `hueForSeed()`
-(`avatar.tsx:51`、FNV-1a → mulberry32 → 0-359) の出力。
+`--member-hue` を注入している箇所: `TimelineItem.tsx:126`、`Timeline.tsx:906` `:2676`、`CatalogView.tsx:646` `:663`、`CatalogMdColors.tsx:168`。値は `hueForSeed()`（`avatar.tsx:51`、FNV-1a → mulberry32 → 0-359）の出力。
 
 ### tsx / ts 側の色
 
@@ -208,12 +188,11 @@ grep -nEi '#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(|oklab\(|color-mix\(|\b(white
 
 ### シンタックスハイライト (Shiki)
 
-`client/highlight.ts` が `github-light` / `github-dark` の 2 テーマを読み、トークンごとに`--shiki-light` / `--shiki-dark` (+ `-font-style` / `-font-weight` /
-`-text-decoration`) をインライン style で吐く。`app.css:4186-4196` の `.shiki-tok` が`prefers-color-scheme` で light/dark を切り替える。**色数は Shiki テーマ側が持つ**ためwebui のソースには 1 つも現れず、テーマカラーからの算出対象にもならない (外部依存)。
+`client/highlight.ts` が `github-light` / `github-dark` の 2 テーマを読み、トークンごとに `--shiki-light` / `--shiki-dark`（+ `-font-style` / `-font-weight` / `-text-decoration`）をインライン style で出力する。`app.css:4186-4196` の `.shiki-tok` が `prefers-color-scheme` で light / dark を切り替える。**色数は Shiki テーマ側が持つ**ため webui のソースには 1 つも現れず、テーマカラーからの算出対象にもならない（外部依存）。
 
 ### ターミナル
 
-ターミナルは hyoui gateway への iframe embed で、ANSI パレットは webui 側に存在しない(`grep -i '\bansi\b' client` のヒットは `transcript-model.ts` の ANSI エスケープ**除去**正規表現のみ)。webui が渡す色は上表の `bg:%233b82f6` 1 つだけ。
+ターミナルは hyoui gateway への iframe embed であり、ANSI パレットは webui 側に存在しない（`grep -i '\bansi\b' client` のヒットは `transcript-model.ts` の ANSI エスケープ**除去**正規表現のみ）。webui が渡す色は上表の `bg:%233b82f6` 1 つだけ。
 
 ### 意味役割での再グルーピング (所見)
 
@@ -233,12 +212,3 @@ grep -nEi '#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(|oklab\(|color-mix\(|\b(white
 | 影 / overlay | `rgba(0,0,0,α)` ×7、`rgba(0,0,0,0.85)`、`rgba(255,255,255,0.15)` | テーマの地の明度から導出可能。現状トークンが 1 つも無い |
 | md 装飾 | `--md-surface` からの距離 (11 トークン) | **既に算出済み**。テーマ入力の追加は不要 |
 | シンタックスハイライト | Shiki の 2 テーマ | 外部依存。算出対象外 |
-
-## jj status
-
-```
-Working copy changes:
-A docs/findings/2026-09-08-webui-color-inventory.md
-Working copy  (@) : tpzwluwu 850bc18b (no description set)
-Parent commit (@-): vuqxzqnl 6bc0722a main | docs(findings): Claude Code の cross-session messaging socket の静的解析 (ccmsg の配送経路候補、実機送信は未確認)
-```

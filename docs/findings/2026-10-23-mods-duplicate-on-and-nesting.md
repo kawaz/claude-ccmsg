@@ -3,7 +3,7 @@
 - Date: 2026-10-23
 - 対象: Claude Code 2.1.308 (型定義 `.claude-plugin/types/claude-code/index.d.ts` の 1 行目が同じ版)
 - 動機: hooks module を関心ごとに分け、関心ごとに `on()` を登録しようとした。型定義の `On` は「a plugin's registrations nest in order, first outermost; a repeat throws」と書くだけで、何が repeat かを書いていない
-- 方法: 一時ディレクトリに最小の plugin (`hooks/hooks.json` が `register.ts` を名指す) を置き、`claude plugin validate .` と `claude plugin test .` (engine 自身の host に plugin を読ませる) で確かめた。test は `$.session.start(...)` の後に `$.command.run(...)` を呼び、command.run の hook が返す文に session.start の各 hook が記録した順を載せて読んだ。test の側の `on('session.start', ($, e) => ({ cwd: e.cwd }))` が core の代わりに答える (無いと `no implementation for session.start`)。対話セッションでは、ccmsg の module (matcher 付きの同じ event の登録を含む形と、event ごと 1 本の形) を `--plugin-dir` で読ませ、debug log の `hooks module ... loaded` を見た
+- 方法: 一時ディレクトリに最小の plugin (`hooks/hooks.json` が `register.ts` を名指す) を置き、`claude plugin validate .` と `claude plugin test .` (engine 自身の host に plugin を読ませる) で確認した。test は `$.session.start(...)` の後に `$.command.run(...)` を呼び、`command.run` の hook が返す文に `session.start` の各 hook が記録した順を載せて読んだ。test 側の `on('session.start', ($, e) => ({ cwd: e.cwd }))` が core の代わりに答える (ないと `no implementation for session.start`)。対話セッションでは、ccmsg の module (matcher 付きの同じ event 登録を含む形と、event ごと 1 本の形) を `--plugin-dir` で読ませ、debug log の `hooks module ... loaded` を確認した
 
 ## 結論
 
@@ -64,9 +64,9 @@ reference `claude-mods/develop` の「test」の項に足す候補:
 
 ## ハンドラ数の上限 (裏取り)
 
-「hooks module の event に対するハンドラ登録が 10 個まで、のような上限が changelog に入った」という記憶を一次資料で確かめた。
+「hooks module の event に対するハンドラ登録が 10 個まで、のような上限が changelog に入った」という記憶を一次資料で確認した。
 
-結論: **見つからなかった**。mods の `on()` の登録数に上限を定める記述は、changelog にも公式 docs にも engine の型定義にも無い。
+結論: **見つからなかった**。mods の `on()` の登録数に上限を定める記述は、changelog・公式 docs・engine の型定義のいずれにもない。
 
 見た場所と結果:
 

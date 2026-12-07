@@ -2,7 +2,7 @@
 
 - Date: 2026-10-25
 - 対象: Claude Code 2.1.309、ccmsg の作業コピー (v0.193.3 の上の未 push の変更)
-- 動機: [DR-0018](../decisions/DR-0018-session-launcher.md) の起動の入力を、claude のオプション名の field (`cwd` / `model` / `effort` / `continue` / `resume` / `resume_session_at` / `fork_session` / `name` / `prompt`) にし、tool の入力から `resume_session_at` を外し、起動コマンドの入力に `requested_by` を足した。tool と webui の両方から起動コマンドの代役まで通ることを実機で確かめる
+- 動機: [DR-0018](../decisions/DR-0018-session-launcher.md) の起動入力を claude のオプション名の field (`cwd` / `model` / `effort` / `continue` / `resume` / `resume_session_at` / `fork_session` / `name` / `prompt`) に変更し、tool 入力から `resume_session_at` を外し、起動コマンド入力に `requested_by` を追加した。tool と webui の両方から起動コマンドの代役まで通ることを実機で確認する
 - 方法:
   - daemon は作業コピーの `packages/daemon/src/index.ts --foreground` を、`CCMSG_STATE_DIR` / `CCMSG_CONFIG_DIR` / `CCMSG_DATA_DIR` / `HOME` / `CLAUDE_CONFIG_DIR` を一時ディレクトリに向けて起動した (verify skill の手順)。`CLAUDE_CONFIG_DIR` の `settings.json` は `{"modelSettings":{"fable":{"effortLevel":"xhigh"},"opus":{"effortLevel":"low"}}}`。`CCMSG_CLAUDE_CONFIG_DIRS` は試験セッションの config dir だけを指す
   - config の `session_launcher.launch_command` は、標準入力を一時ファイルに書いて 1 行を出し exit 0 で終わる代役のスクリプト
@@ -47,13 +47,13 @@
 
 - 方法: hyoui 0.16.4 (`/opt/homebrew/bin/hyoui`) を、`HYOUI_STATE_DIR` / `XDG_CONFIG_HOME` を一時ディレクトリに向けて使った (手元の hyoui のセッション一覧に載せないため)。`PATH` の先頭に `claude` の代役 (受けた argv を 1 つずつ `[…]` でファイルに書き、`CCMSG_LAUNCH_REQUESTED_BY` と cwd も書いて exit 0) を置き、`env -i` の環境で `bun packages/daemon/src/default-launch-command.ts` に新規の入力を標準入力で渡した。cwd は一時ディレクトリ
 
-| 確かめたこと | 結果 |
+| 確認事項 | 結果 |
 |---|---|
-| 新規の入力 `{"cwd":…,"model":"opus","effort":"high","name":"🤖ccmsg-verify-builtin","prompt":"-p hi<改行>line2","session_id":"11111111-…"}` | 組み込みは exit 0 で、標準出力に hyoui の session id が 1 行出た (`hyoui run --detached` の出力がそのまま) |
-| hyoui が detached で起こした代役が受けた argv | `[--session-id][11111111-…][--model][opus][--effort][high][--name][🤖ccmsg-verify-builtin][--][-p hi<改行>line2]`。契約の写し方どおりで、`-` で始まり改行を含む prompt も 1 つの引数のまま `--` の後ろに届いた |
+| 新規の入力 `{"cwd":…,"model":"opus","effort":"high","name":"🤖ccmsg-verify-builtin","prompt":"-p hi<改行>line2","session_id":"11111111-…"}` | 組み込みは exit 0 で、標準出力に hyoui の session id が 1 行出た (`hyoui run --detached` の出力そのまま) |
+| hyoui が detached で起こした代役が受けた argv | `[--session-id][11111111-…][--model][opus][--effort][high][--name][🤖ccmsg-verify-builtin][--][-p hi<改行>line2]`。契約どおり、`-` で始まり改行を含む prompt も 1 引数のまま `--` の後ろに届いた |
 | 代役から見た環境と cwd | `CCMSG_LAUNCH_REQUESTED_BY=user` が届き、cwd は起動した一時ディレクトリ (realpath) |
-| 終了コードが hyoui のもの | `HYOUI_STATE_DIR` をファイルの下に向けて hyoui を失敗させると (`hyoui: socket path 解決失敗: Not a directory`)、組み込みは exit 1 で、同じ環境で `hyoui run --detached -- claude --continue` を直接叩いた時の exit 1 と同じ。代役は起こされなかった |
-| 後片付け | 代役はすぐ終わるので、hyoui のセッションは子の終了と一緒に消えた (`hyoui list` は `no sessions found`、残ったプロセスも無い)。`hyoui kill` は要らなかった |
+| 終了コードが hyoui のもの | `HYOUI_STATE_DIR` をファイルの下に向けて hyoui を失敗させると (`hyoui: socket path 解決失敗: Not a directory`)、組み込みは exit 1 で、同じ環境で `hyoui run --detached -- claude --continue` を直接叩いたときの exit 1 と同じ。代役は起動されなかった |
+| 後片付け | 代役はすぐ終わるため、hyoui のセッションは子の終了とともに消えた (`hyoui list` は `no sessions found`、残存プロセスもなし)。`hyoui kill` は不要だった |
 
 ## 未観測
 

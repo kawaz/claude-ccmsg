@@ -2,19 +2,19 @@
 
 - 日付: 2026-10-09
 - 対象: Claude Code 2.1.295 (隔離 config home 2 つ、モデル haiku、hyoui 0.14 内の対話セッション、実験用 plugin を `--plugin-dir` で読み込み)。時刻は UTC
-- 目的: DR-0037 の前提 (hooks module の `session.send` で `ccmsg:` 宛の SendMessage を横取りし、daemon 経由で別セッションに届ける) が成立するかを実機で確かめる。結論は DR-0037 §4 に反映済みで、本書はその根拠の記録
-- 方法: config home X と Y を別にした隔離セッションを起動し、実験用 plugin の hook ログ・双方の transcript・debug ログを突き合わせた。注入は実験用スクリプトが相手の peer socket に直接書いた (daemon の `peer_message_status` 待ちの判定は再現していない)。cwd の確認用にセッション Z と W を追加した
+- 目的: DR-0037 の前提 (hooks module の `session.send` で `ccmsg:` 宛の SendMessage を横取りし、daemon 経由で別セッションに届ける) が成立するかを実機で確認する。結論は DR-0037 §4 に反映済みであり、本書はその根拠の記録
+- 方法: config home X と Y を分けた隔離セッションを起動し、実験用 plugin の hook ログ・双方の transcript・debug ログを突き合わせた。注入は実験用スクリプトが相手の peer socket に直接書き込んだ (daemon の `peer_message_status` 待ちの判定は再現していない)。cwd の確認用にセッション Z と W を追加した
 
 ## 判明した事実
 
 1. model に見える送信結果の文面は harness が決める。hook の戻り値は定型文に包まれる (表 1)
 2. hook が throw すると harness は本来の宛先解決に戻り、`ccmsg:...` を名前として探して `No agent named ... is reachable` を返す
-3. hook 内の await は 3 秒・10 秒で成功し、その間 turn の進行表示 (`Puttering… (13s …)`) が続く。`$.process.run` の既定の期限は 30 秒で、超えると throw になる。`timeoutMs: 45000` を明示すれば 30 秒を超えて待てる。`session.send` hook 自体の時間予算は未検証
-4. 本来の SendMessage は、受け手の `session.receive` hook が握りつぶしても送り手に成功を返す。拒否は送り手に伝わらない
-5. config home をまたぐ往復が閉じる。X の hook が横取りして Y の socket に `from="ccmsg:<X の sid>"` で注入すると、Y には peer として届く
+3. hook 内の await は 3 秒・10 秒で成功し、その間 turn の進行表示 (`Puttering… (13s …)`) が続く。`$.process.run` の既定タイムアウトは 30 秒で、超えると throw になる。`timeoutMs: 45000` を明示すれば 30 秒を超えて待てる。`session.send` hook 自体の時間予算は未検証
+4. 本来の SendMessage は、受信側の `session.receive` hook が握りつぶしても送信側に成功を返す。拒否は送信側に伝わらない
+5. config home をまたぐ往復が成立する。X の hook が横取りして Y の socket に `from="ccmsg:<X の sid>"` で注入すると、Y には peer として届く
 6. 複数宛の一部失敗を `isDelivered: false` で返すと、届いた分があっても model には `Not sent` と見える。`isDelivered: true` は成功の定型文になる
 7. 起動の cwd に symlink や末尾 `/` があっても、state file と `claude agents --json` の cwd は realpath に揃う
-8. 隔離したセッションの messaging socket は、`XDG_RUNTIME_DIR` / `CLAUDE_CODE_TMPDIR` / `TMPDIR` を作業ディレクトリ内に向けると、その中の `cc-socks/<pid>.sock` に作られる
+8. 隔離セッションの messaging socket は、`XDG_RUNTIME_DIR` / `CLAUDE_CODE_TMPDIR` / `TMPDIR` を作業ディレクトリ内に向けると、その中の `cc-socks/<pid>.sock` に作られる
 
 ### 表 1: 送信結果の文面 (X の transcript の model-visible tool_result)
 
@@ -43,18 +43,18 @@
 ## 実用的な示唆
 
 - `reason` は括弧の中に入って `Not sent: a plugin hook refused it (<reason>).` になる。原因と次の行動が分かる 1 文にする
-- `session.send` hook は失敗をすべて捕まえて `{ isDelivered: false, reason }` で返す。throw すると宛先が `ccmsg:...` のまま harness の名前解決に流れ、原因が隠れる
-- 外部呼び出しには `timeoutMs` を明示し、全体を十数秒に収める。期限超過は「届いたか確かめられなかった」の `reason` で返す
-- 受け手の拒否は本来の SendMessage でも送り手に返らない。相手の socket に書けた時点で成功を返してよい
-- 複数宛の一部失敗は `isDelivered: true` を返す (推し)。`false` だと届いた相手がいても `Not sent` に見え、送り直して二重に届く。届かなかった内訳を伝える手段は別に要る
-- `ccmsg:path:<dir>` は realpath にして完全一致で比べる
+- `session.send` hook は失敗をすべて捕捉して `{ isDelivered: false, reason }` で返す。throw すると宛先が `ccmsg:...` のまま harness の名前解決に流れ、原因が隠れる
+- 外部呼び出しには `timeoutMs` を明示し、全体を十数秒に収める。タイムアウト時は「届いたか確認できなかった」旨の `reason` で返す
+- 受信側の拒否は本来の SendMessage でも送信側に返らない。相手の socket に書き込めた時点で成功を返してよい
+- 複数宛の一部失敗は `isDelivered: true` を返すことを推奨する。`false` だと届いた相手がいても `Not sent` に見え、再送による二重配送を招く。届かなかった内訳を伝える手段は別途必要
+- `ccmsg:path:<dir>` は realpath に正規化して完全一致で比較する
 - 隔離実験で `ccmsg` の socket を実セッションと分けるには、runtime 系の 3 変数を作業ディレクトリに向ける
 
 ## 実装後の e2e (2026-10-13、Claude Code 2.1.296)
 
-DR-0037 段 1-3 の実装 (daemon の `address_send`、hooks module の `session.send`、`ccmsg sidecar send`) を、隔離 daemon (`HOME` を一時ディレクトリに向け、その下の config home 2 つだけを agents poll に見せる)・隔離 config home 2 つ・hyoui 内の対話セッション 2 つ (haiku、`--plugin-dir` で作業コピー) で動かした。daemon の `peers` 返事の `addresses` は両セッションに `ccmsg:<sid>` と `ccmsg:path:<cwd>` を出した。
+DR-0037 段 1-3 の実装 (daemon の `address_send`、hooks module の `session.send`、`ccmsg sidecar send`) を、隔離 daemon (`HOME` を一時ディレクトリに向け、その下の config home 2 つだけを agents poll に見せる)・隔離 config home 2 つ・hyoui 内の対話セッション 2 つ (haiku、`--plugin-dir` で作業コピー) で動かした。daemon の `peers` 応答の `addresses` は両セッションに `ccmsg:<sid>` と `ccmsg:path:<cwd>` を返した。
 
-| 送信 | 送り手の model が読んだ結果 | daemon の注入 |
+| 送信 | 送信側 model が読んだ結果 | daemon の注入 |
 |---|---|---|
 | X → `ccmsg:<Y の sid>` | `Delivered by a plugin hook; nothing else was sent.` | Y の run に 1 回 |
 | Y → envelope の `from` (`ccmsg:<X の sid>`) | 同上 | X の run に 1 回 |
@@ -63,9 +63,9 @@ DR-0037 段 1-3 の実装 (daemon の `address_send`、hooks module の `session
 | X → 誰も居ないディレクトリ | 同じ文面 (宛先がそのディレクトリ) | なし |
 | X → `ccmsg:nobody` | `Not sent: a plugin hook refused it (宛先 ccmsg:nobody は ccmsg:<sid>、ccmsg:<sid>.<pid>、ccmsg:path:<絶対パス> のどれでもない。…).` | なし |
 
-- Y の model は届いた封筒の `from` をそのまま SendMessage の `to` に書いて返した (tool_use の input `to: "ccmsg:<X の sid>"`)。transcript の行は `origin: {kind: "peer", from: "uds:<daemon の受領拒否用 socket>"}` で、model が読む本文は `Another Claude session sent a message:` に続く daemon の封筒 (`from="ccmsg:<X の sid>"`)。frame の `from` が `uds:` でも、返信先は封筒の `from` で決まった
-- 初回は 1 通の SendMessage が相手に 2 通届いた。agents poll が見る `$HOME/.claude-*` (`/tmp` の symlink 経由) と registry の config dir (realpath、`/private/tmp`) が同じ config dir を 2 通りに名指し、同じ run を 2 回列挙していた。config dir を realpath にそろえ、run を pid で 1 つにまとめて直した後は 1 回ずつ
-- 同じ sid が 2 つの process で動く場合 (`ccmsg:<sid>.<pid>`) と、受け手の拒否 (`peer_message_status`) の実機は確かめていない (単体テストと偽の harness で確認)
+- Y の model は届いた封筒の `from` をそのまま SendMessage の `to` に指定して返した (tool_use の input `to: "ccmsg:<X の sid>"`)。transcript の行は `origin: {kind: "peer", from: "uds:<daemon の受領拒否用 socket>"}` で、model が読む本文は `Another Claude session sent a message:` に続く daemon の封筒 (`from="ccmsg:<X の sid>"`)。frame の `from` が `uds:` でも、返信先は封筒の `from` で決まった
+- 初回は 1 通の SendMessage が相手に 2 通届いた。agents poll が見る `$HOME/.claude-*` (`/tmp` の symlink 経由) と registry の config dir (realpath、`/private/tmp`) が同じ config dir を 2 通りに名指し、同じ run を 2 回列挙していたため。config dir を realpath に揃え、run を pid で 1 つにまとめて修正した後は 1 回ずつとなった
+- 同じ sid が 2 つのプロセスで動く場合 (`ccmsg:<sid>.<pid>`) と受信側の拒否 (`peer_message_status`) の実機確認は行っていない (単体テストと偽の harness で確認)
 
 ## 未確認事項
 

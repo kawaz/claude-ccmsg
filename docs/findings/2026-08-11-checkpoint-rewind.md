@@ -1,12 +1,12 @@
 # checkpoint / rewind と ccmsg 受信メッセージ
 
-対象: Claude Code v2.1.224 (実測)。ccmsg 受信メッセージが `/rewind` の選択肢に出ない問題の原因特定と、任意地点へ rewind する手段。
+対象: Claude Code v2.1.224（実測）。ccmsg 受信メッセージが `/rewind` の選択肢に出ない原因を特定し、任意地点へ rewind する手段を検証した。結論として、ccmsg 受信は `origin.kind: "task-notification"` のため `/rewind` の述語で構造的に除外される。任意地点への rewind は非公開オプション `--resume-session-at=<uuid>` + `--fork-session` が本命となる（ただし v2.1.237 以降は `-p` 専用になったため、対話利用には print bootstrap の二段起動が必要）。
 
 ## 判明した事実
 
 ### 1. rewind メニューに載る条件は実装上の述語で確定している
 
-`/rewind` メニューの一覧は、セッションの message 配列を述語 `K6e` で filter した結果そのもの(バンドル内 `...e.filter(K6e)...` が rewind メニュー component の一覧ソース)。`K6e` の実体:
+`/rewind` メニューの一覧は、セッションの message 配列を述語 `K6e` で filter した結果そのもの（バンドル内 `...e.filter(K6e)...` が rewind メニュー component の一覧ソース）。`K6e` の実体:
 
 ```js
 function K6e(e){
@@ -25,12 +25,11 @@ function $je(e){
 }
 ```
 
-重要な非対称: 判定は「`origin` が human であること」ではなく **「`origin` があるなら human でなければ落とす」**。
-`origin` が付いていないレコードは通る。
+重要な非対称性として、判定は「`origin` が human であること」ではなく**「`origin` があるなら human でなければ落とす」**になっている。`origin` が付いていないレコードは通過する。
 
 ### 2. ccmsg 受信メッセージは `origin.kind: "task-notification"` で届く = 構造的に除外される
 
-実セッション (`fef5e6c9-...jsonl`、3946 行) の `type:"user"` レコードの内訳:
+実セッション（`fef5e6c9-...jsonl`、3946 行）の `type:"user"` レコードの内訳:
 
 | promptSource | origin.kind | isMeta | 件数 | 正体 |
 |---|---|---|---:|---|
@@ -40,24 +39,19 @@ function $je(e){
 | `typed` | `human` | false | 3 | kawaz の実タイプ |
 | `queued` | `human` | false | 1 | kawaz の queue 投入 |
 
-`task-notification` 288 件の本文はすべて `<event>{"type":"msg",...}` 形式 = ccmsg subscribe ストリームの実配送。
-teammate 経路は `origin.kind:"peer"` かつ `isMeta:true` で二重に除外される。
+`task-notification` 288 件の本文はすべて `<event>{"type":"msg",...}` 形式であり、ccmsg subscribe ストリームの実配送にあたる。teammate 経路は `origin.kind:"peer"` かつ `isMeta:true` で二重に除外される。
 
-**このセッションで rewind 選択肢になるのは 4 件だけ** (3946 行のうち)。kawaz の体感はこの数字そのもの。
+**このセッションで rewind 選択肢になるのは 3946 行中 4 件だけ**であり、kawaz の体感と一致する。
 
 ### 3. 配送経路の `origin` はコアが決めるので、plugin 側から human 化できない
 
-`origin` は配送チャネルごとにコアが分類して付与する。human に分類される外部経路は`client_platform` の allowlist 判定を通った bridge 経由の inbound (Slack / claude.ai 系) のみで、allowlist 外は `demoting unwrapped inbound message to peer origin` の warn を出して peer に降格される。
-ローカル plugin / Monitor stdout からこの分類を選ぶ手段は無い。
+`origin` は配送チャネルごとにコアが分類して付与する。human に分類される外部経路は `client_platform` の allowlist 判定を通った bridge 経由の inbound（Slack / claude.ai 系）のみで、allowlist 外は `demoting unwrapped inbound message to peer origin` の warn を出して peer に降格される。ローカル plugin や Monitor stdout からこの分類を選ぶ手段はない。
 
 ### 4. `--resume-session-at=<uuid>` = 任意地点 rewind の native 手段 (これが本命)
 
-> **Addendum 2026-08-21 (v2.1.237 実測)**: 本節・以降の実測は v2.1.227 時点のもの。
-> v2.1.237 では `--resume-session-at` は **print mode (`-p`) 専用**になり、対話起動では黙って無視される (指定あり / なしで input tokens 完全一致、バイナリ内説明にも
-> "use with --resume in print mode" と明記)。対話で使うには print bootstrap の二段起動が必要 (DR-0018 §3.3.1 が現行の正)。
+> **Addendum 2026-08-21 (v2.1.237 実測)**: 本節・以降の実測は v2.1.227 時点のもの。v2.1.237 では `--resume-session-at` は **print mode (`-p`) 専用**になり、対話起動では黙って無視される（指定あり / なしで input tokens 完全一致、バイナリ内説明にも "use with --resume in print mode" と明記）。対話で使うには print bootstrap の二段起動が必要（DR-0018 §3.3.1 が現行の正）。
 
-`claude --help` に出ない**非公開オプション**が実在する: `--resume-session-at=`, `--resume-drops-turn=`
-(`--fork-session` は help 掲載あり)。
+`claude --help` に載らない**非公開オプション**として `--resume-session-at=` と `--resume-drops-turn=` が実在する（`--fork-session` は help 掲載あり）。
 
 実装:
 
@@ -70,10 +64,9 @@ if(t.resumeSessionAt){
 }
 ```
 
-つまり **セッションを読み込んだ後、メモリ上の message 配列を指定 uuid まで (その uuid を含む) で切る**。
-**jsonl ファイルには一切手を触れない**。`--fork-session` と併用すれば新 sid のセッションになる。
+つまり**セッションを読み込んだ後、メモリ上の message 配列を指定 uuid まで（その uuid を含む）で切り詰める**。**jsonl ファイルには一切手を触れない**。`--fork-session` と併用すれば新 sid のセッションとして起動する。
 
-実測 (隔離環境、ALPHA/BRAVO/CHARLIE の 3 turn セッション):
+実測（隔離環境、ALPHA/BRAVO/CHARLIE の 3 turn セッション）:
 
 | `--resume-session-at` に渡した uuid | 「今までの codeword を全部」への応答 |
 |---|---|
@@ -86,39 +79,34 @@ if(t.resumeSessionAt){
 
 ### 5. fork は履歴を「コピー」する (参照ではない) ので、fork ファイルは自己完結する
 
-fork で生成されたファイルは、**先祖レコードを uuid と timestamp を保ったまま複製し、`sessionId` だけ新 sid に書き換えたもの**。
-ファイル横断の uuid 解決はしていない。
+fork で生成されたファイルは、**先祖レコードを uuid と timestamp を保ったまま複製し、`sessionId` だけ新 sid に書き換えたもの**で、ファイル横断の uuid 解決はしていない。
 
-- 実 fork 3 本 (`5b537ed3` / `6b50a9d5` / `6f4f4c8f`) は先頭 33 レコードの uuid 列が**順序込みで完全一致**し、`first_ts` も同一。
-  それぞれ fork 地点から独立に伸びて 46 / 46 / 121 uuid になっている。
-- 隔離実測でも、ok1 地点で fork したファイル (15 行) は `ALPHA` を含み `BRAVO` / `CHARLIE` を含まない。
+- 実 fork 3 本（`5b537ed3` / `6b50a9d5` / `6f4f4c8f`）は先頭 33 レコードの uuid 列が**順序込みで完全一致**し、`first_ts` も同一。それぞれ fork 地点から独立に伸びて 46 / 46 / 121 uuid になっている。
+- 隔離実測でも、ok1 地点で fork したファイル（15 行）は `ALPHA` を含み `BRAVO` / `CHARLIE` を含まない。
 
-したがって **「切り詰めると履歴が消える」心配は当たらない**。fork は元ファイルを読み取るだけで、新ファイルに切り詰め済みのコピーを作る。元は無傷のまま残る。
+したがって**「切り詰めると履歴が消える」心配は当たらない**。fork は元ファイルを読み取るだけで、新ファイルに切り詰め済みのコピーを作り、元ファイルは無傷のまま残る。
 
-なお `last-prompt` + `leafUuid` のヘッダだけを持つ手製ファイルは resume できない(`No conversation found with session ID: ...`)。実体のメッセージレコードが要る。
+なお `last-prompt` + `leafUuid` のヘッダだけを持つ手製ファイルは resume できない（`No conversation found with session ID: ...`）。実体のメッセージレコードが必要。
 
 ### 6. 切る位置は「戻したい user turn の 1 つ手前」
 
-`slice(0, u+1)` は **指定 uuid を含む**。実測で、CHARLIE の user レコードの uuid を渡すとその prompt が未応答のまま残り、モデルがまず `ok3` と答えてから次の質問に答えた (結果 `ALPHA, BRAVO, CHARLIE`)。
+`slice(0, u+1)` は**指定 uuid を含む**。実測で CHARLIE の user レコードの uuid を渡すと、その prompt が未応答のまま残り、モデルがまず `ok3` と答えてから次の質問に答えた（結果 `ALPHA, BRAVO, CHARLIE`）。
 
-「msg X の直前に戻す」なら、渡すのは **X の 1 つ前の assistant レコードの uuid**。X 自身の uuid ではない。
+「msg X の直前に戻す」なら、渡すのは **X の 1 つ前の assistant レコードの uuid**であり、X 自身の uuid ではない。
 
 ### 7. `--fork-session` を付けない場合は同一ファイル内で分岐する (破壊はしない)
 
-使い捨てコピーで実測: `--resume-session-at` のみ (fork なし) だと応答は正しく切り詰まる (`ALPHA, BRAVO`) が、新しい turn は**同じファイルに追記**され、32 行 → 41 行になった。**CHARLIE のレコードは消えずに残る**。
-つまりファイルが枝分かれした DAG になり、有効な leaf が新しい枝へ移る。非破壊だが、1 ファイルに複数の枝が同居するので、外部から読む側 (ccmsg webui 等) は leaf 追跡が要る。
+使い捨てコピーで実測したところ、`--resume-session-at` のみ（fork なし）では応答は正しく切り詰まる（`ALPHA, BRAVO`）が、新しい turn は**同じファイルに追記**され 32 行 → 41 行になった。**CHARLIE のレコードは消えずに残る**。つまりファイルが枝分かれした DAG となり、有効な leaf が新しい枝へ移る。非破壊だが 1 ファイルに複数の枝が同居するため、外部から読む側（ccmsg webui 等）は leaf 追跡が必要になる。
 
 **webui から使うなら `--fork-session` 併用が明確に安全**。
 
 ### 8. コード状態は戻らない前提でよい
 
-公式仕様上、bash 由来の変更とサブエージェント (background) の編集は checkpoint に追跡されない。
-ccmsg の作業実体は大半がサブエージェント編集なので、**コード復元は元々期待できない**。
-実 fork ファイルには `file-history-snapshot` が 23 件コピーされていたので fork がコード履歴を引き継ぐ余地はあるが、そこは未検証 (下記)。
+公式仕様上、bash 由来の変更とサブエージェント（background）の編集は checkpoint に追跡されない。ccmsg の作業実体は大半がサブエージェント編集のため、**コード復元はもともと期待できない**。実 fork ファイルには `file-history-snapshot` が 23 件コピーされていたため fork がコード履歴を引き継ぐ余地はあるが、未検証（下記）。
 
 ### 9. `--resume-session-at` の成否を決めるのはレコードの種類ではなく「生きた枝に載っているか」
 
-「どの uuid なら動くのか、ダメなパターンはあるのか」を隔離環境で実測した (v2.1.227、haiku、tool 使用を含む 2 turn + subagent 1 回のセッション)。判定は起動できただけでなく**resume 後に 1 発話が正常に返ったか**まで。
+「どの uuid なら動くのか、失敗するパターンはあるのか」を隔離環境で実測した（v2.1.227、haiku、tool 使用を含む 2 turn + subagent 1 回のセッション）。判定は起動可否だけでなく**resume 後に 1 発話が正常に返るか**まで確認した。
 
 | 指定した uuid のレコード | 結果 |
 |---|---|
@@ -133,37 +121,35 @@ ccmsg の作業実体は大半がサブエージェント編集なので、**コ
 | subagent transcript (`subagents/agent-*.jsonl`) のレコード | ❌ 同上 |
 | 存在しない uuid | ❌ 同上 |
 
-**種類は一切関係ない。** 最有力の失敗候補だった「tool_use と tool_result の間で切る」ケースも普通に成功する。fork ファイルを見ると **dangling な tool_use をそのまま残したまま**次の user発話が続いており (合成 tool_result は挿入されていない)、それでも API 呼び出しは通っている。
+**レコード種別は一切関係ない。** 最有力の失敗候補だった「`tool_use` と `tool_result` の間で切る」ケースも正常に成功する。fork ファイルを見ると **dangling な `tool_use` をそのまま残したまま**次の user 発話が続いており（合成 `tool_result` は挿入されない）、それでも API 呼び出しは通る。
 
-効いているのは 1 つだけ: **`c.messages` に載っているか**。`c.messages` はファイルの全行ではなく **最終行から `parentUuid` を遡って再構成した鎖**なので、
+成否を分けるのは **`c.messages` に載っているか**の 1 点のみ。`c.messages` はファイルの全行ではなく**最終行から `parentUuid` を遡って再構成した鎖**のため、以下は失敗する。
 
-- `--fork-session` なしの resume で枝分かれしたファイル (事実 7) の**旧枝側**のレコードは、ファイルに残っていて webui にも描画されるのに **resume では読み込まれない = 指定すると必ず失敗する**
-- 別ファイルである subagent transcript のレコードも当然載らない
+- `--fork-session` なしの resume で枝分かれしたファイル（事実 7）の**旧枝側**レコード: ファイルに残っており webui にも描画されるが、**resume では読み込まれないため指定すると必ず失敗する**。
+- 別ファイルである subagent transcript のレコード: 当然載らない。
 
-実測手順: 使い捨てコピーに対し `--fork-session` なしで途中 resume して枝を作り(旧枝の末尾レコードは残存)、その旧枝の uuid を `--resume-session-at` に渡すと失敗した。
-一方その直前の共通祖先は成功する。
+実測手順として、使い捨てコピーに `--fork-session` なしで途中 resume して枝を作り（旧枝の末尾レコードは残存）、その旧枝の uuid を `--resume-session-at` に渡したところ失敗した。一方、その直前の共通祖先は成功した。
 
-なお **手で追記したレコードも同様に失敗する**。injection 実験で、`parentUuid` の鎖に繋がない (= 次の行の `parentUuid` を書き換えない) と `isMeta` の値に関係なく`No message found` になった。「isMeta だから落ちた」と誤読しかけたが、`isMeta:false` の対照実験も同じく落ちたので原因は鎖の断絶。実レコードでの `isMeta:true` は上表のとおり成功する。
+なお**手で追記したレコードも同様に失敗する**。injection 実験で `parentUuid` の鎖に繋がない（次の行の `parentUuid` を書き換えない）と、`isMeta` の値に関係なく `No message found` になった。「`isMeta` だから落ちた」と誤読しかけたが、`isMeta:false` の対照実験でも同様に落ちたため原因は鎖の断絶と確定。実レコードの `isMeta:true` は上表のとおり成功する。
 
 #### webui への含意
 
-fork 地点として提示してよいのは **生きた鎖の上のレコードだけ**。種類で絞る必要は無い(assistant / thinking / tool_use / tool_result / attachment / isMeta すべて可)。
-webui は最終行から `parentUuid` を遡って鎖を求め、そこに無い項目には fork 導線を出さない。
+fork 地点として提示してよいのは**生きた鎖の上のレコードだけ**。種別で絞る必要はない（assistant / thinking / tool_use / tool_result / attachment / isMeta すべて可）。webui は最終行から `parentUuid` を遡って鎖を求め、鎖外の項目には fork 導線を出さない。
 
 ## 実用的な示唆
 
 ### 推奨実装: native の `--resume-session-at` + `--fork-session`
 
-jsonl の手術は不要。webui の「この msg 時点へ会話 rewind」は次の 1 コマンドで足りる:
+jsonl の手動編集は不要。webui の「この msg 時点へ会話 rewind」は次の 1 コマンドで実現できる（v2.1.237 以降は `-p` での print bootstrap 経由、DR-0018 §3.3.1 参照）。
 
 ```bash
 claude --resume <元sid> --resume-session-at=<戻したい地点のuuid> --fork-session
 ```
 
-- 渡す uuid は「戻したい msg の 1 つ前の assistant レコード」(事実 6)
-- 元セッションのファイルは無変更 (事実 4)
-- 新 sid のセッションが切り詰め済みの履歴コピーを持って起動する (事実 5)
-- `--resume-drops-turn=<turnId>` を足すと、破棄範囲が宣言した turn に帰属しない時に refuse する安全弁になる (任意)
+- 渡す uuid は「戻したい msg の 1 つ前の assistant レコード」（事実 6）。
+- 元セッションのファイルは無変更（事実 4）。
+- 新 sid のセッションが切り詰め済みの履歴コピーを持って起動する（事実 5）。
+- `--resume-drops-turn=<turnId>` を追加すると、破棄範囲が宣言した turn に帰属しない場合に refuse する安全弁になる（任意）。
 
 ### 選択肢の比較
 
@@ -177,23 +163,17 @@ claude --resume <元sid> --resume-session-at=<戻したい地点のuuid> --fork-
 
 ### 推し: B
 
-A は原理的に閉じている上、仮に開いても副作用 (通知で checkpoint 上限を食う / turn 境界が増えて prompt cache が切れる) が利得を上回る。
-B は native 機能で、ファイルを一切触らないので破壊性が無く、実測で期待どおり動く。
+A は原理的に閉じているうえ、仮に開いても副作用（通知で checkpoint 上限を消費する、turn 境界が増えて prompt cache が切れる）が利得を上回る。B は native 機能でファイルを一切触らないため破壊性がなく、実測で期待どおり動作する。
 
-**唯一の懸念は B が非公開オプションであること**。`claude --help` に出ないため、バージョン更新で挙動が変わる可能性がある。
-実装するなら起動時に 1 度だけ生存確認 (既知 uuid で dry-run し、`No message found with message.uuid of:` 以外のエラーが出ないか) を入れて、失敗時は機能を無効化する形が安全。
+**唯一の懸念は B が非公開オプションであること**。`claude --help` に載らないため、バージョン更新で挙動が変わる可能性がある。実装時は起動時に 1 回だけ生存確認（既知 uuid で dry-run し、`No message found with message.uuid of:` 以外のエラーが出ないか）を入れ、失敗時は機能を無効化する構成が安全。
 
 ## 検証の詳細
 
 ### 何をどう観測したか
 
-**実装の抽出**: `claude` は単一バイナリ (`~/.local/share/claude/versions/2.1.224`、265MB、bun compile) だがJS バンドルを内包しているので `rg -a` でバイナリを直接 grep して該当関数を復元した。
-rewind メニュー component の `e.filter(K6e)` を起点に述語を取り、`--fork-session` 周辺の文字列テーブルから `--resume-session-at=` / `--resume-drops-turn=` を発見して`resumeSessionAt` の実装ブロックまで辿った。
-これは TUI 越しの代理観測ではなく**実装の一次情報**。
+**実装の抽出**: `claude` は単一バイナリ（`~/.local/share/claude/versions/2.1.224`、265MB、bun compile）だが JS バンドルを内包しているため、`rg -a` でバイナリを直接 grep して該当関数を復元した。rewind メニュー component の `e.filter(K6e)` を起点に述語を抽出し、`--fork-session` 周辺の文字列テーブルから `--resume-session-at=` / `--resume-drops-turn=` を発見して `resumeSessionAt` の実装ブロックまで辿った。TUI 越しの代理観測ではなく**実装の一次情報**。
 
-**隔離実験**: `CLAUDE_CONFIG_DIR=/tmp/rewind-lab/config`、cwd `/tmp/rewind-lab/work`、`--safe-mode --model haiku --max-budget-usd 0.5` で plugin ロードを止めてコストを抑えた。
-ALPHA / BRAVO / CHARLIE を 1 turn ずつ覚えさせた 3 turn セッションを作り、どの地点まで記憶が残るかで切り詰め位置を判定した。本物のセッション・本番 daemon には触れていない。
-`--fork-session` を付けない検証だけは使い捨てコピーに対して行い、元ファイルには適用していない。
+**隔離実験**: `CLAUDE_CONFIG_DIR=/tmp/rewind-lab/config`、cwd `/tmp/rewind-lab/work`、`--safe-mode --model haiku --max-budget-usd 0.5` で plugin ロードを止めてコストを抑えた。ALPHA / BRAVO / CHARLIE を 1 turn ずつ覚えさせた 3 turn セッションを作り、どの地点まで記憶が残るかで切り詰め位置を判定した。本番のセッションおよび daemon には触れていない。`--fork-session` を付けない検証だけは使い捨てコピーに対して行い、元ファイルには適用していない。
 
 ### 検証マトリクス
 
@@ -218,15 +198,13 @@ ALPHA / BRAVO / CHARLIE を 1 turn ずつ覚えさせた 3 turn セッション�
 
 ### 未検証
 
-- **壊れた uuid を渡した時の claude 本体のエラー文言**は `No message found ...` のみ確認。
-  それ以外の壊れ方 (uuid 形式が不正 等) は試していない。
-- **turn 途中切りが会話品質に与える影響**。API 呼び出しが通って応答が返ることは確認したが、dangling tool_use を含む履歴でモデルの応答が劣化しないかは評価していない。
-- **対話 TUI の `/rewind` メニュー表示そのもの**は自動化できないため目視していない。
-  事実 1 は実装述語からの確定であって画面確認ではない (述語はメニュー生成元なので乖離余地は無いと判断)。
-- **`--resume-drops-turn` の実挙動**。実装ブロックとエラー文言は読んだが、実際に渡して refuse させる検証はしていない。
-- **fork がコード履歴 (`file-history-snapshot`) を実用的に引き継ぐか**。実 fork ファイルに 23 件コピーされている事実は確認したが、fork 先で `/rewind` のコード復元が機能するかは未確認。事実 8 のとおり ccmsg 用途では期待していないので優先度は低い。
-- **非公開オプションの安定性**。v2.1.224 でのみ確認。過去/将来バージョンでの存在は未確認。
+- **壊れた uuid を渡したときの claude 本体のエラー文言**: `No message found ...` のみ確認。uuid 形式不正など他の壊れ方は未検証。
+- **turn 途中切りが会話品質に与える影響**: API 呼び出しが通り応答が返ることは確認したが、dangling `tool_use` を含む履歴でモデルの応答品質が劣化しないかは未評価。
+- **対話 TUI の `/rewind` メニュー表示そのもの**: 自動化できないため目視はしていない。事実 1 は実装述語からの確定であり画面確認ではない（述語はメニュー生成元のため乖離余地はないと判断）。
+- **`--resume-drops-turn` の実挙動**: 実装ブロックとエラー文言は読んだが、実際に渡して refuse させる検証は未実施。
+- **fork がコード履歴（`file-history-snapshot`）を実用的に引き継ぐか**: 実 fork ファイルに 23 件コピーされている事実は確認したが、fork 先で `/rewind` のコード復元が機能するかは未確認。事実 8 のとおり ccmsg 用途では期待しないため優先度は低い。
+- **非公開オプションの安定性**: v2.1.224 で確認（v2.1.237 の変化は §4 Addendum 参照）。さらに過去 / 将来バージョンでの挙動は未確認。
 
 ### 後片付け
 
-隔離環境 `/tmp/rewind-lab/` は削除しようとしたが権限プロンプトで拒否されたため**残置**している。不要なら手動で削除。
+隔離環境 `/tmp/rewind-lab/` は削除時に権限プロンプトで拒否されたため**残置**している。不要なら手動で削除する。

@@ -1,34 +1,34 @@
 # bun UDS / compile 実機検証
 
-DR-0001 §10 が要求する MVP 実装前の bun 実機検証項目 (UDS 周りの bun 固有挙動 / `bun build --compile` での配布可否 / 単一インスタンス保証の手段) を検証した結果。
+DR-0001 §10 が要求する MVP 実装前の bun 実機検証項目（UDS 周りの bun 固有挙動、`bun build --compile` による配布可否、単一インスタンス保証の手段）を検証した結果。結論として、bun 1.3.13 で UDS 通信・単一バイナリ配布・`bun:ffi` 経由の `flock(2)` 排他制御はいずれも実機動作することを確認した。ただし `Bun.file().writer()` は追記不可（常に truncate）であり、socket file の権限も umask 依存のため明示的な `chmod` が必要になる。
 
 ## 判明した事実
 
-1. **bun バージョン**: 1.3.13 がインストール済み (`which bun && bun --version` で確認)。
+1. **bun バージョン**: 1.3.13 がインストール済み（`which bun && bun --version` で確認）。
 
-2. **UDS server/client**: `Bun.listen({unix: <path>})` / `Bun.connect({unix: <path>})` で line-delimited JSON の双方向通信が正常動作する。複数リクエストの連続送受信、マルチバイト文字 (日本語) を含むペイロードも問題なく往復した。
+2. **UDS server/client**: `Bun.listen({unix: <path>})` / `Bun.connect({unix: <path>})` で line-delimited JSON の双方向通信が正常動作する。複数リクエストの連続送受信、マルチバイト文字（日本語）を含むペイロードも問題なく往復した。
 
-3. **socket file の権限**: `Bun.listen({unix: ...})` に mode を指定する API は無く、生成される socket file のパーミッションは **プロセスの umask 依存**になる (検証環境は umask 077 のため 0700 で作成された)。`fs.chmodSync(path, 0o600)` を bind 直後に呼べば明示的に 0600 へ変更できる。umask に依存させたくない場合は明示 chmod が必須。
+3. **socket file の権限**: `Bun.listen({unix: ...})` に mode 指定 API はなく、生成される socket file のパーミッションは**プロセスの umask 依存**になる（検証環境は umask 077 のため 0700 で作成）。bind 直後に `fs.chmodSync(path, 0o600)` を呼べば明示的に 0600 へ変更できる。umask に依存させないためには明示的な `chmod` が必須。
 
-4. **`bun build --compile`**: 単一バイナリの生成に成功した (Mach-O 64-bit arm64 executable、サイズ約 63MB — bun ランタイムを丸ごと同梱するため大きい)。生成したバイナリは **PATH から bun を除去した環境でも単独起動し、UDS 通信も正常動作**した。ランタイム非依存の配布物として機能する。
+4. **`bun build --compile`**: 単一バイナリの生成に成功した（Mach-O 64-bit arm64 executable、サイズ約 63MB — bun ランタイムを丸ごと同梱するため大きい）。生成バイナリは **PATH から bun を除去した環境でも単独起動し、UDS 通信も正常動作**した。ランタイム非依存の配布物として機能する。
 
-5. **flock 相当の排他制御**: macOS には `flock(1)` コマンドが存在しない (Linux util-linux 由来のツール)。`Bun.file` / Node 互換 `fs` モジュールにも `flock(2)` 相当の高レベル API は無い (`Object.getOwnPropertyNames` で `Bun.file()` の prototype を確認、`fs` のメソッド一覧にも lock 系は無し)。**`bun:ffi` の `dlopen` で `libSystem.B.dylib` の `flock(2)` を直接呼び出す方式**が実機で機能することを確認した。ロック保持中の別プロセスからの `flock(fd, LOCK_EX|LOCK_NB)` は `rc=-1` で失敗し、保持プロセスが `LOCK_UN` で解放した後は再取得 (`rc=0`) できた。
+5. **flock 相当の排他制御**: macOS には `flock(1)` コマンドが存在しない（Linux util-linux 由来）。`Bun.file` および Node 互換 `fs` モジュールにも `flock(2)` 相当の高レベル API はない（`Object.getOwnPropertyNames` で `Bun.file()` の prototype を確認、`fs` のメソッド一覧にも lock 系なし）。**`bun:ffi` の `dlopen` で `libSystem.B.dylib` の `flock(2)` を直接呼び出す方式**が実機で機能することを確認した。ロック保持中の別プロセスからの `flock(fd, LOCK_EX|LOCK_NB)` は `rc=-1` で失敗し、保持プロセスが `LOCK_UN` で解放した後は再取得（`rc=0`）できた。
 
-   検証中の一時的な誤検出について: 初回の検証コードは `process.on('SIGTERM', ...)` のみでプロセスを待機させようとしたが、他に pending なイベントループハンドルが無いため登録直後にプロセスが自然終了してしまい、「2 プロセス目もロック取得に成功する」という偽陽性が出た。`setInterval` で明示的に keep-alive したところ正しい排他動作が確認できた。daemon 実装では UDS の `listen` 自体がハンドルを保持するため通常は問題にならないが、シグナル待ち単体に頼るコードを書く際は要注意。
+   検証中の偽陽性について: 初回検証コードでは `process.on('SIGTERM', ...)` のみで待機させようとしたが、他に pending なイベントループハンドルがなく登録直後に自然終了したため、「2 プロセス目もロック取得に成功する」偽陽性が発生した。`setInterval` で明示的に keep-alive したところ正しい排他動作を確認できた。daemon 実装では UDS の `listen` 自体がハンドルを保持するため通常問題にならないが、シグナル待ち単体に頼るコードでは注意が必要。
 
-6. **O_APPEND 追記**: `fs.appendFileSync(path, ...)` と `fs.createWriteStream(path, {flags: 'a'})` はどちらも複数回の呼び出しにわたって正しく追記される。一方で **`Bun.file(path).writer()` はデフォルトで truncate (上書き) 動作**であり、`writer({append: true})` のようにオプションを渡しても truncate されてしまうことを確認した (1.3.13 時点、期待する追記動作にならない)。
+6. **O_APPEND 追記**: `fs.appendFileSync(path, ...)` と `fs.createWriteStream(path, {flags: 'a'})` はいずれも複数回呼び出しで正しく追記される。一方 **`Bun.file(path).writer()` は既定で truncate（上書き）動作**であり、`writer({append: true})` を渡しても truncate される（1.3.13 時点、追記用途には使えない）。
 
-7. **途中で切れた行の破損検出**: プロセスが書き込み途中で kill されたケースを模して、改行なしで JSON の途中まで書かれた断片をファイル末尾に追記したところ、行分割 + `JSON.parse` で該当行のみ `Unterminated string` 例外として検出できた。前後の正常な行のパースには影響しない。
+7. **途中で切れた行の破損検出**: 書き込み途中でプロセスが kill された状況を模擬し、改行なしで途中まで書かれた JSON 断片をファイル末尾に追記した。行分割 + `JSON.parse` により、該当行のみ `Unterminated string` 例外として検出でき、前後の正常行のパースには影響しなかった。
 
-8. **UDS パス長 (MVP 実装時の追試)**: macOS の伝統的な socket パス上限は 104 bytes とされるが、Bun 1.3.13 は約 180 文字の socket path でも bind に成功した。実装・テストは短い state dir パス前提のため実運用影響はないが、104 制約は Bun 経由では文書より緩い可能性がある。
+8. **UDS パス長（MVP 実装時の追試）**: macOS の伝統的な socket パス上限は 104 bytes とされるが、Bun 1.3.13 は約 180 文字の socket path でも bind に成功した。実装・テストは短い state dir パスを前提とするため実運用上の影響はないが、Bun 経由では 104 bytes 制約が文書より緩い可能性がある。
 
 ## 実用的な示唆
 
-- **JSONL への追記実装は `fs.appendFileSync` か `fs.createWriteStream(path, {flags: 'a'})` を使う。`Bun.file().writer()` は追記用途では使わない** (truncate されるため room イベントログ等の追記ストレージに使うと事故る)。
-- UDS socket file は bind 直後に `fs.chmodSync(path, 0o600)` を明示的に呼び、umask に依存しない権限保証をする。
-- 単一インスタンス保証 (DR-0002 の要求項目) は `bun:ffi` 経由の `flock(2)` FFI 呼び出しで実現できる。ロックファイルパス + `LOCK_EX|LOCK_NB` で「既に daemon が起動していれば起動失敗」を作れる。ただし `dlopen('libSystem.B.dylib', ...)` は macOS 前提の実装であり、Linux 対応時は `libc.so.6` 等のライブラリ名切替と再検証が必要 (今回は macOS のみ検証)。
-- `bun build --compile` は配布用単一バイナリとして実用に足る (ランタイム非依存で起動できる)。サイズは約 63MB あるため、配布サイズを気にする場面では考慮が必要。
-- テスト用の bun プロセスをバックグラウンドで待機させる場合、`process.on('SIGTERM')` の登録だけではイベントループが維持されず即終了することがある。keep-alive 目的の待機ロジックには `setInterval` 等の pending ハンドルが必要 (daemon 本体は listen ソケットがハンドルになるため該当しないが、テストコードや補助スクリプトを書く際に踏みやすい落とし穴)。
+- **JSONL 追記には `fs.appendFileSync` または `fs.createWriteStream(path, {flags: 'a'})` を使う。`Bun.file().writer()` は追記用途で使わない**（truncate されるため、room イベントログ等の追記ストレージでは既存データが失われる）。
+- UDS socket file は bind 直後に `fs.chmodSync(path, 0o600)` を明示呼び出しし、umask に依存しない権限を保証する。
+- 単一インスタンス保証（DR-0002 の要求項目）は `bun:ffi` 経由の `flock(2)` で実現できる。ロックファイルパス + `LOCK_EX|LOCK_NB` で「既存 daemon 起動中なら起動失敗」を構成できる。ただし `dlopen('libSystem.B.dylib', ...)` は macOS 前提であり、Linux 対応時は `libc.so.6` 等へのライブラリ名切替と再検証が必要（今回は macOS のみ検証）。
+- `bun build --compile` はランタイム非依存の配布用単一バイナリとして実用可能。ただしサイズが約 63MB あるため、配布サイズを気にする場面では考慮が要る。
+- テスト用の bun プロセスをバックグラウンド待機させる場合、`process.on('SIGTERM')` の登録だけではイベントループが維持されず即終了することがある。keep-alive 目的の待機には `setInterval` 等の pending ハンドルを用意する（daemon 本体は listen ソケットがハンドルとなるため該当しないが、テストや補助スクリプトで踏みやすい注意点）。
 
 ## 検証の詳細
 

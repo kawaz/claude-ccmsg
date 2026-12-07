@@ -13,8 +13,8 @@
   - `refuseOneOnOneWrite`
   - ErrorCode の `room_not_found` / `not_a_member` / `broadcast_agent_target_required` / `self_reply` / `msg_not_found`
   - `IDENTITY_OPS` の room 系の行
-- 読み取り専用の閲覧には、一覧 (`rooms`) と本文 (`room_history`) に加えて `read` も要る。webui の Timeline (`packages/webui/src/client/components/Timeline.tsx` の `useCcmsgBody`) が、過去の transcript に出る room メッセージの全文を `read` で取り寄せて差し替えている
-- `classifyCcmsgSendResult` についての DR-0036 Consequences の懸念は、段 A で解消済み。直送の CLI は届いた時に `{"delivered":true,"mid":…}` を返し、`ok` を含まない (`packages/cli/src/index.ts` の `runDirectSend`)
+- 読み取り専用の閲覧には、一覧 (`rooms`) と本文 (`room_history`) に加えて `read` も必要。webui の Timeline (`packages/webui/src/client/components/Timeline.tsx` の `useCcmsgBody`) が、過去の transcript に出る room メッセージの全文を `read` で取得して差し替えている
+- `classifyCcmsgSendResult` に関する DR-0036 Consequences の懸念は段 A で解消済み。直送 CLI は到達時に `{"delivered":true,"mid":…}` を返し、`ok` を含まない (`packages/cli/src/index.ts` の `runDirectSend`)
 - notify の配送 (`notifySession`) と net_online は room に依存しない
 - dump (`packages/daemon/src/session-dump.ts`) は `rooms/` を自前で直接読む。`storage.ts` と daemon のメモリ上の room は経由しない
 - session-search が `ADMIN_ID` を使うのは、transcript の task-notification に埋め込まれた room msg の `from:"u1"` を user と判定するため。room ファイルを検索しているわけではない
@@ -22,18 +22,18 @@
   - 規模: 396 ファイル、6.5MB。うち 1on1 が 218、broadcast が 1 (r33)
   - 最近の更新: 14 日以内に更新されたものが 47、30 日以内が 98
   - 2026-10-13 時点でも、業務面のセッション同士が room (r394 / r396) で `post` / `reply` を使って会話していた。直送の送り口 (段 A) ができた後も、エージェントは room を使い続けている
-- 迷子になった試験用の v1 daemon が data dir を共有したまま動いており、broadcast room に同じ seq の行 (342 組) を書いていた。この daemon は停止済み
+- 迷子になった試験用の v1 daemon が data dir を共有したまま動いており、broadcast room に同じ seq の行 (342 組) を書き込んでいた。この daemon は停止済み
 
 ## 実用的な示唆 / ベストプラクティス
 
-- room は今も使われている。段 C の最初の段では、CLI の `post rN` / `reply rNmM` をいきなり消さず、`ccmsg post <sid>` と `ccmsg peers` へ案内するエラーにする
-- 閲覧用の op は 2 案ある (詳細は「閲覧に要るもの」)。読み取り専用の読み手を新しく作り、session-dump と共有する案 B を推奨する。daemon のメモリ上の room と書き込み経路がすべて消え、room ファイルを読む処理が `storage.ts` と `session-dump.ts` に二重にある状態も解消できる
-- 過去の transcript を描くための部分は room と一緒に消さない:
+- room は現在も使われている。段 C の最初の段では、CLI の `post rN` / `reply rNmM` をいきなり削除せず、`ccmsg post <sid>` と `ccmsg peers` へ案内するエラーにする
+- 閲覧用の op は 2 案ある (詳細は「閲覧に必要なもの」)。読み取り専用のリーダを新設し、session-dump と共有する案 B を推奨する。daemon のメモリ上の room と書き込み経路がすべて消え、room ファイルの読み込み処理が `storage.ts` と `session-dump.ts` に二重化している状態も解消できる
+- 過去の transcript を描画するための部分は room と一緒に削除しない:
   - transcript-model / ccmsg-direct-transcript の room 封筒と `rNmM` の抽出
   - `classifyCcmsgSendResult` の `other-ccmsg` 分岐
   - session-search の `ADMIN_ID`
   - webui の u1 発の行の描画
-- 削除の順序は、書き込みを閉じる → 配送をなくす → storage を読み取り専用にする → 閲覧の UI を最小にする → docs とする (「削除の順序案」)
+- 削除の順序は、書き込みを閉じる → 配送をなくす → storage を読み取り専用にする → 閲覧 UI を最小にする → docs とする (「削除の順序案」)
 
 ## 検証の詳細
 
@@ -57,14 +57,14 @@
 | per-room seq / `since` / `since_seq` | `--since` | `saveSince` | `storage.appendEvent`、`backfillSeq` |
 | broadcast room | `--kind broadcast` | RoomView のバッジ | `joinAllBroadcasts` / `leaveAllBroadcasts` (hello と forgetSession から呼ばれる)、`isSuppressedForBroadcastStream` |
 
-### 閲覧に要るもの
+### 閲覧に必要なもの
 
-一覧 (id / title / 件数 `last_mid` / 最終更新 `last_ts`)、本文、TL の全文の取り寄せの 3 つ。
+一覧 (id / title / 件数 `last_mid` / 最終更新 `last_ts`)、本文、TL の全文取得の 3 つ。
 
 | 案 | 形 | 消せる `storage.ts` の範囲 |
 |---|---|---|
-| A: op 名を残して返事を縮める | `rooms` (members・`live_members`・kind・archived を残すか落とすか選ぶ)、`room_history` (配信 event として流すのをやめ、返事に events を入れる)、`read` | `appendEvent`・`scheduleFsync`・`flushRoom`・`closeRoom`・`fd`・`fsyncTimer`・dedup の欄・`nextAgentMemberId`・`createdAt`・next/prev。`loadRoom` で壊れた末尾行を切り詰めて書き戻す処理も「読むときに捨てる」に変える。起動時の `scanRooms` とメモリ上の保持は残る |
-| B: 読み取り専用の新しい読み手 | 要求のたびにファイルを読み、`mtime-cache.ts` で使い回す。session-dump の `loadContextRooms` と room メッセージの読み込みを同じ読み手にまとめる | `storage.ts` を丸ごと消せる。`daemon.rooms` / `dedupIndex` / 起動時の scan も消える |
+| A: op 名を残して応答を縮小する | `rooms` (members・`live_members`・kind・archived を残すか落とすか選択)、`room_history` (配信 event として流すのをやめ、応答に events を入れる)、`read` | `appendEvent`・`scheduleFsync`・`flushRoom`・`closeRoom`・`fd`・`fsyncTimer`・dedup の欄・`nextAgentMemberId`・`createdAt`・next/prev。`loadRoom` で壊れた末尾行を切り詰めて書き戻す処理も「読み込み時に捨てる」に変更。起動時の `scanRooms` とメモリ上の保持は残る |
+| B: 読み取り専用の新しいリーダ | 要求のたびにファイルを読み、`mtime-cache.ts` で再利用する。session-dump の `loadContextRooms` と room メッセージの読み込みを同じリーダにまとめる | `storage.ts` を丸ごと削除できる。`daemon.rooms` / `dedupIndex` / 起動時の scan も不要になる |
 
 ### room 以外が room の仕組みに依存している箇所
 
@@ -142,12 +142,12 @@ docs/runbooks には room の記述が無い。protocol-v2*・daemon-v2・webui-
    - C1 にまとめてもよい
 5. C5 docs: 上の「docs」の一覧と、DR-0036 の Status を更新する
 
-### 判断が要る点
+### 判断が必要な点
 
 1. 閲覧用の op を案 A と案 B のどちらにするか (推奨は B)
-2. TL の全文の取り寄せのために `read` を残すか、`room_history` で 1 回取って cache する形で代えるか
-3. URL の `/s/<sid>/rooms` を消すか、読み取り専用で残すか (`/r/…` は残すのが妥当)
-4. CLI の `post rN` / `reply rNmM` を、案内するエラーとして当面残すか (C1 では残すことを推す)。`ccmsg rooms` / `ccmsg read` を CLI に残すか
-5. broadcast room (r33、3622 行、大半が member / leave の行) を閲覧の一覧に含めるか
+2. TL の全文取得のために `read` を残すか、`room_history` で 1 回取得してキャッシュする形で代替するか
+3. URL の `/s/<sid>/rooms` を削除するか、読み取り専用で残すか (`/r/…` は残すのが妥当)
+4. CLI の `post rN` / `reply rNmM` を案内エラーとして当面残すか (C1 では残すことを推奨)。`ccmsg rooms` / `ccmsg read` を CLI に残すか
+5. broadcast room (r33、3622 行、大半が member / leave の行) を閲覧一覧に含めるか
 6. 閲覧で 1on1 の折り畳み・archive の折り畳み・kind のバッジを残すか
-7. 壊れた末尾行を見つけたとき、今のように切り詰めて書き戻すか、読むときに捨てるだけにするか
+7. 壊れた末尾行を見つけたとき、従来どおり切り詰めて書き戻すか、読み込み時に捨てるだけにするか

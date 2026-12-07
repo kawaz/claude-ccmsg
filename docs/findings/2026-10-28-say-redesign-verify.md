@@ -1,6 +1,6 @@
-# say を tool の発声・transcript の表示・daemon の未読に分けた形を実機で確かめた (不採用の案 B の実装での観測)
+# say を tool の発声・transcript の表示・daemon の未読に分けた形を実機で確認した (不採用の案 B の実装での観測)
 
-**この記録は不採用になった案 B の実装での観測**。その形は、module が発声して、hook が `ccmsg sidecar say-mark` で未読のマーカーを daemon に知らせるもの。kawaz 2026-10-28 の裁定で DR-0045 は次の構造に変わり、この実装は作業コピーから戻した。
+**この記録は不採用になった案 B の実装での観測**。その形は、module が発声して、hook が `ccmsg sidecar say-mark` で未読マーカーを daemon に知らせるもの。kawaz 2026-10-28 の裁定で DR-0045 は次の構造に変わり、この実装は作業コピーから戻した。
 - module は会話の行を daemon に流すだけ
 - daemon が行を正本として発声・既読を持つ
 
@@ -9,7 +9,7 @@
 - 辞書の適用と、読めない行の扱い
 - TL の 🔔 を transcript から描くこと
 - 既読の集合を state dir に持って再起動を越えること
-- 旧版 CLI の op `say` が断られても音は鳴ること
+- 旧版 CLI の op `say` が拒否されても音は鳴ること
 - tool から daemon を起こす副作用
 
 - Date: 2026-10-28
@@ -57,8 +57,8 @@
 
 ## 未検証
 
-- 本物の `/usr/bin/say` の音 (この試験の発声は記録用の script)。`/usr/bin/say -o <file> -- "-v テスト"` が本文を音声のファイルに書くことは別に確かめた (DR-0045 §1)
-- subagent からの say (印を付けない分岐)。module の単体テスト (`hooks/register.test.ts`) でだけ確かめた
+- 本物の `/usr/bin/say` の音 (この試験の発声は記録用スクリプト)。`/usr/bin/say -o <file> -- "-v テスト"` が本文を音声ファイルに書くことは別途確認した (DR-0045 §1)
+- subagent からの say (印を付けない分岐)。module の単体テスト (`hooks/register.test.ts`) のみで確認した
 - model が本物の時の tool_use の id の形。試験の id は代役が付けた `toolu_t<epoch ms>`。実 transcript の id は `toolu_01…` の形で、照合は id の形に依らない
 
 ## 再現の材料 (docs-lint、統括への報告用)

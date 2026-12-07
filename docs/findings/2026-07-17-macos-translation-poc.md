@@ -6,24 +6,24 @@
 
 ## 判明した事実
 
-1. **`TranslationSession` は Swift CLI から UI なしで直接利用できる。** `Foundation` と `Translation` だけを import した Mach-O CLI を `swiftc` で単発コンパイルし、`NSApplication` / RunLoop / SwiftUI `.translationTask` を起動せずに en→ja 翻訳できた。生成バイナリの直接依存にも AppKit / SwiftUI は含まれない。
+1. **`TranslationSession` は Swift CLI から UI なしで直接利用できる。** `Foundation` と `Translation` のみを import した Mach-O CLI を `swiftc` で単発コンパイルし、`NSApplication` / RunLoop / SwiftUI `.translationTask` を起動せずに en→ja 翻訳できた。生成バイナリの直接依存にも AppKit / SwiftUI は含まれない。
 2. **stdin/stdout helper CLI の構成は成立する。** pipe から受けた UTF-8 テキストを `TranslationSession(installedSource:target:)` に渡し、翻訳結果だけを stdout に返す試行が終了コード 0 で成功した。
-3. **en→ja モデルは検証機にインストール済みだった。** `LanguageAvailability.status(from:to:)` は `installed`、session の `isReady` は翻訳前から `true` だった。`prepareTranslation()` は成功した。
-4. **未インストール言語は headless session からダウンロード要求できない。** en→ar は `supported` だが未インストールで、`TranslationSession(installedSource:target:)` は `canRequestDownloads=false`、`isReady=false`、`prepareTranslation()` は `TranslationError.notInstalled` (`Languages must be downloaded on-device.`) になった。プログラムはダウンロード要求へ遷移せずエラーを返した。
-5. **日英混在テキストは丸ごと翻訳できるが、同じ文中の日本語が保たれるのは敬体の時だけ。** 改行なしで英語から日本語へ切り替わる入力では英語部分が日本語化される。既存の日本語部分は、敬体 (「ここから日本語です。」) なら同一文字列のまま残るが、常体なら敬体に書き換わる (「検証済みの結果だけを述べる。」→「検証済みの結果のみを述べます。」、「原因はまだ分からない。」→「原因はまだわかりません。」、2026-10-18 の追加検証)。日本語だけの入力は常体・敬体とも同一文字列で返った。
-6. **空行 (`\n\n`) は保たれるが、単独の改行 (`\n`) は空行に広がる。** 空行を挟む 3 段落の入力は、段落境界の `\n\n` を保ったまま英語段落だけが翻訳され、日本語段落は同一文字列のまま残った。一方、1 行ずつ `\n` で区切った入力 (2 行、3 行、箇条書き 3 項目) は、どれも各行の間が `\n\n` になって返った (2026-10-18 の追加検証)。daemon の翻訳サービスは、テキストを空行で段落に分けて 1 段落ずつ batch の要素として送り、訳の中の連続する改行を 1 つに畳んで元の行の構造に戻している。
-7. **短い英文 1 件の翻訳処理は 3 試行で 1,319.914–1,396.205 ms、10 件バッチは 6,623.983–7,330.883 ms だった。** いずれも新しい CLI プロセスで測定した。session 準備は約 80–88 ms、プロセス全体の wall time は 1 件で 1.41–1.85 秒、10 件で 6.71–7.42 秒だった。
+3. **en→ja モデルは検証機にインストール済みだった。** `LanguageAvailability.status(from:to:)` は `installed`、session の `isReady` は翻訳前から `true` で、`prepareTranslation()` も成功した。
+4. **未インストール言語は headless session からダウンロード要求できない。** en→ar は `supported` だが未インストールであり、`TranslationSession(installedSource:target:)` は `canRequestDownloads=false`、`isReady=false`、`prepareTranslation()` は `TranslationError.notInstalled`（`Languages must be downloaded on-device.`）となった。ダウンロード要求へ遷移せずエラーを返す。
+5. **日英混在テキストは丸ごと翻訳できるが、文中の日本語がそのまま保たれるのは敬体のときだけ。** 改行なしで英語から日本語へ切り替わる入力では英語部分が日本語化される。既存日本語部分は、敬体（「ここから日本語です。」）なら同一文字列のまま残るが、常体は敬体に書き換わる（「検証済みの結果だけを述べる。」→「検証済みの結果のみを述べます。」、「原因はまだ分からない。」→「原因はまだわかりません。」、2026-10-18 追加検証）。日本語のみの入力は常体・敬体とも同一文字列で返った。
+6. **空行（`\n\n`）は保たれるが、単独の改行（`\n`）は空行に広がる。** 空行を挟む 3 段落の入力は、段落境界の `\n\n` を保ったまま英語段落だけが翻訳され、日本語段落は同一文字列で残った。一方、1 行ずつ `\n` で区切った入力（2 行、3 行、箇条書き 3 項目）は、すべて各行の間が `\n\n` になって返った（2026-10-18 追加検証）。daemon の翻訳サービスでは、テキストを空行で段落分割して 1 段落ずつ batch 要素として送り、訳文中の連続改行を 1 つに畳んで元の行構造に戻している。
+7. **短い英文 1 件の翻訳処理は 3 試行で 1,319.914–1,396.205 ms、10 件バッチは 6,623.983–7,330.883 ms だった。** いずれも新規 CLI プロセスで測定した。session 準備は約 80–88 ms、プロセス全体の wall time は 1 件で 1.41–1.85 秒、10 件で 6.71–7.42 秒だった。
 8. **非常に短い英文の自動言語判定は失敗しうる。** `LanguageAvailability.status(for: "Hello, world.", to: ja)` は `unableToIdentifyLanguage` になった一方、source を `en` と明示した session で同じ文を翻訳すると `こんにちは、世界。` が返った。
-9. **バッククォートの中は、コードらしい語なら残り、普通の英語なら訳される。** `` `just test` `` / `` `git status` `` / `` `translateWatchdogTimeoutMs` `` はバッククォートごと残ったが、`` `not measured` `` は「測定されていない」とかぎ括弧付きで訳され、バッククォートが消えた (2026-10-18 の追加検証)。
+9. **バッククォート内はコードらしい語なら残り、一般の英語句は訳される。** `` `just test` `` / `` `git status` `` / `` `translateWatchdogTimeoutMs` `` はバッククォートごと残ったが、`` `not measured` `` は「測定されていない」とかぎ括弧付きで訳され、バッククォートが消えた（2026-10-18 追加検証）。
 
 ## 実用的な示唆 / ベストプラクティス
 
 - **DR-0023 Phase 1 の stdin/stdout helper CLI 設計は成立する。メニューバー常駐 `.app` は不要。** 公開 API だけで headless CLI が実動し、pipe 入出力まで確認できた。
 - helper は source/target を明示して `TranslationSession(installedSource:target:)` を使う。短文の自動言語判定を前提にしない。
 - 初回利用前提として、必要な言語モデルが OS にインストール済みか `LanguageAvailability` で確認する。未インストール時は helper 内からダウンロード UI を出そうとせず、daemon から「端末の翻訳言語をダウンロードする」旨を案内するエラーを返す。
-- host 翻訳に渡す時、空行で区切った段落の構造と敬体の日本語は保たれるが、段落の中の改行と、英語と同じ文に混ざった常体の日本語は保たれない (5、6)。行の構造は daemon が段落ごとに送って戻す。混在した日本語の書き換えと、バッククォートの中の英語の翻訳 (9) は手当てしていない: webui は日本語の比率が 0.1 を超える段落を翻訳に回さないので、翻訳に回るのは英語が主の段落に短い日本語が混ざったものだけで、書き換わるのは訳のタブの表示だけ (原文のタブはそのまま)。
-- 10 件は個別プロセス起動ではなく 1 session の batch API にまとめる。今回の 10 件バッチ中央値 6.738 秒は、短文 1 件中央値 1.391 秒の単純な 10 倍より短い。
-- session 準備は翻訳本体より短いが、短文 1 件でも全体で約 1.5 秒かかる。Phase 1 ではまず都度起動でも成立するが、連続リクエストの UI 応答性を重視するなら helper/session の常駐化を別途比較する価値がある。
+- **混在テキスト・改行・バッククォートの扱い**: 空行区切りの段落構造と敬体の日本語は保たれるが、段落内改行と英語混在文の常体日本語は保たれない（5・6）。行構造は daemon が段落単位の送信と連続改行の畳み込みで復元している。混在日本語の敬体化とバッククォート内英語句の翻訳（9）は未対処だが、webui は日本語比率 0.1 超の段落を翻訳対象外とするため影響は英語主体の段落に限られ、表示も訳タブのみに留まる（原文タブは不変）。
+- **バッチ化の効果**: 10 件は個別プロセス起動ではなく 1 session の batch API にまとめる。10 件バッチ中央値 6.738 秒は、短文 1 件中央値 1.391 秒の単純 10 倍より大幅に短い。
+- **常駐化の検討余地**: session 準備は翻訳本体より短いが、短文 1 件でも全体で約 1.5 秒かかる。Phase 1 では都度起動で成立するものの、連続リクエストの UI 応答性を重視するなら helper/session 常駐化を別途比較する価値がある。
 
 ## 検証の詳細
 
@@ -149,9 +149,9 @@ macOS 26 の同じ検証機で、daemon が使う helper (`packages/translate-he
 
 段落ごとに送って連続する改行を畳む daemon の翻訳サービスを通すと、上の 3 つの改行の例は `\n` 区切りのまま返った。
 
-### OS の on-device モデルが混んでいる時の所要と、返らない長文 (2026-10-18)
+### OS の on-device モデル競合時のレイテンシと長文ハング (2026-10-18)
 
-翻訳の推論は OS の on-device モデル (modelmanagerd 配下) を OS 自身の文章解析 (textunderstandingd の TextPersonExtraction、ほぼ 1 時間ごとに数分) と共有している。daemon の翻訳サービス (既定の watchdog) で短い 1 文を途切れなく送り続け、解析の開始 (modelmanagerd のログ) から 4 分間を測った。
+翻訳推論は OS の on-device モデル（modelmanagerd 配下）を OS 自身の文章解析（textunderstandingd の TextPersonExtraction、ほぼ 1 時間ごとに数分間実行）と共有している。daemon の翻訳サービス（既定の watchdog）で短い 1 文を途切れなく送り続け、解析開始（modelmanagerd のログ）から 4 分間を測定した。
 
 | 項目 | 値 |
 |---|---|
@@ -160,9 +160,9 @@ macOS 26 の同じ検証機で、daemon が使う helper (`packages/translate-he
 | 遅かったもの | 解析の開始から 50 秒の間に 10.8 / 5.0 / 7.9 / 6.5 / 3.6 s。その間の 1 件が 11 s の期限 (当時の短い入力の値) で kill された |
 | 同じ日の別の解析の時間帯 (modelmanagerd のログ) | 12.5 / 30.6 / 13.2 / 10.5 / 17.0 s |
 
-解析が走っていない時は 1 文 0.5〜0.7 s。CPU の負荷だけでは遅くならない (load average 27 で 1.2〜1.6 s)。
+解析が走っていないときは 1 文 0.5〜0.7 s。CPU 負荷だけでは遅くならない（load average 27 でも 1.2〜1.6 s）。
 
-返らない長文: 14.7k 文字の 1 段落を helper に送ると、modelmanagerd に推論の request が約 2 分で 208 件作られた後に止まり、推論のプロセスの CPU が 0 % のまま 12 分経っても答えが返らなかった (helper を kill して打ち切り)。その間 helper の stdout / stderr には何も出ず、プロセスは生きていた。待たされているだけの request と外から見分ける手がかりは無く、daemon の watchdog は固定の期限 (入力の長さに比例) で判断している (`packages/daemon/src/translate-helper.ts` の `WATCHDOG_BASE_MS`)。
+**長文ハング**: 14.7k 文字の 1 段落を helper に送ると、modelmanagerd 側に推論リクエストが約 2 分で 208 件生成された後で停止し、推論プロセスの CPU が 0% のまま 12 分経過しても応答が返らなかった（helper を kill して打ち切り）。その間 helper の stdout / stderr には出力がなくプロセスは生存したままだった。待機中のリクエストと外部から判別する手段がないため、daemon の watchdog は入力長に比例した固定期限で打ち切りを判断している（`packages/daemon/src/translate-helper.ts` の `WATCHDOG_BASE_MS`）。
 
 ### 未インストール言語モデル
 

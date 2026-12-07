@@ -1,151 +1,151 @@
-# Origin 無しの要求は daemon のどの口に届き、何が起きるか (2026-11-26)
+# `Origin` ヘッダなしリクエストの daemon 到達経路と影響 (2026-11-26)
 
-[issue 2026-11-25-origin-less-requests-reach-daemon](../issue/2026-11-25-origin-less-requests-reach-daemon.md) の調査。webui が表示する信頼しない文書 (エージェントが書いた html・svg) から、daemon の HTTP と WebSocket のどの口に要求が届き、届くことで何が起きるかを、コードを読んだことと実測とに分けて書く。見つかった穴は、`/fs-serve` と `/attachment` の応答に `Content-Security-Policy: sandbox` と `X-Content-Type-Options: nosniff` を付けて止めた ([DR-0004](../decisions/DR-0004-webui-architecture.md) §3)。直す前と後の両方の観測を書く。
+[issue 2026-11-25-origin-less-requests-reach-daemon](../issue/archive/2026-11-25-origin-less-requests-reach-daemon.md) の調査記録。webui が表示する非信頼文書 (エージェントが生成した HTML / SVG) から daemon の HTTP・WebSocket のどのエンドポイントへリクエストが到達し、どのような影響が生じるかをコード調査と実測に分けて記録する。発見された脆弱性は、`/fs-serve` と `/attachment` の応答へ `Content-Security-Policy: sandbox` と `X-Content-Type-Options: nosniff` を付与して対処した ([DR-0004](../decisions/DR-0004-webui-architecture.md) §3)。以下、修正前後の双方を記載する。
 
-- ブラウザ: Playwright 1.65.1 の Chromium 159.0.8154.6 (headless shell。PDF だけ channel `chromium` の同じ版) と WebKit 27.2 (どちらも headless)、bun 1.4.4、macOS
-- daemon: 直す前は commit `61f06be1` (v0.422.0)、直した後はその直しを載せたもの。state・config・data・HOME・TMPDIR を一時ディレクトリに分けた隔離 daemon として `127.0.0.1:<port>` で動かした。`sandbox_origin_template` は `http://ccmsg-files-{gid}.localhost:<port>` (両ブラウザとも `*.localhost` を loopback に解決し、webui の origin とは site が別になる)
-- daemon に届いた要求は、起動時に読み込ませた小さな preload で `Bun.serve` の `fetch` を包み、method・URL・ヘッダ (`Origin`、`Sec-Fetch-*`、`Referer`、`Host`)・応答の status を記録して判定した。daemon のコードは変えていない
-- 試験用の session は、隔離 daemon に自分で作った sid で hello しただけのもので、cwd は一時ディレクトリの中の試験用のプロジェクト。人のセッション・本番の daemon・人のブラウザには触っていない
+- ブラウザ: Playwright 1.65.1 の Chromium 159.0.8154.6 (headless shell、PDF のみ channel `chromium` 同版) および WebKit 27.2 (いずれも headless)、bun 1.4.4、macOS
+- daemon: 修正前は commit `61f06be1` (v0.422.0)、修正後は対策適用版。state・config・data・HOME・TMPDIR を一時ディレクトリへ分離した隔離 daemon を `127.0.0.1:<port>` で起動した。`sandbox_origin_template` は `http://ccmsg-files-{gid}.localhost:<port>` (両ブラウザとも `*.localhost` を loopback 解決し、webui origin とは別 site 扱い)
+- 到達計測: 起動時 preload で `Bun.serve` の `fetch` をラップし、method・URL・ヘッダ (`Origin`、`Sec-Fetch-*`、`Referer`、`Host`)・応答ステータスを記録 (daemon コード自体は未改変)
+- 試験セッション: 隔離 daemon へ自作 sid で hello したダミーセッション (cwd は一時ディレクトリ内の試験用プロジェクト)。本番 daemon・ユーザセッション・実ブラウザには未接触
 
 ## 判明した事実
 
-- **直す前は重い穴があった (両ブラウザ)**。`GET /fs-serve` は `.svg` を、`GET /attachment/<名前>` は `.html` と `.svg` を、webui と同じ origin から、文書としての実行を止めるヘッダ無しで返していた。これを top の文書として開くか iframe に入れると、中のスクリプトが webui の origin で動き、webui の localStorage を読め、`/ws` に正規の webui の `Origin` で繋がり、op が通った (確かめた op は `hello` と `ping`。webui と同じ権限なので、他の op も送れる見込み)
-- そこへ人をたどり着かせる経路が、今の webui にある
-  - preview のタブ (sandbox origin の文書。daemon が応答ヘッダで `sandbox allow-scripts allow-same-origin` と `default-src 'self'` などの CSP を付ける) の文書が、自分のタブを `location.href` の書き換えか `a.click()` で上の URL へ遷移させる。CSP はこの遷移を止めない。エージェントが自分の cwd の下に svg と html を書き、人がその html を「HTML として開く」で開けば、その 1 回の操作で足りた
-  - Timeline の添付のリンク (`target="_blank"`) が `.html` を指すと、普通のクリックで新しいタブに開いて動いた
-  - webui の origin の絶対 URL のリンク (markdown-view が `target` 無しで描く) は、普通のクリックでは webui の Navigation API の intercept に取られて文書が読み込まれない。新しいタブを開く修飾キー付きのクリックでは読み込まれて動いた
-- 穴の原因は「`Origin` 無しの要求が通る」こと自体ではない。webui の中から開いた時の要求は同じ origin からの普通の遷移で、正規の操作と区別できない。原因は、人やエージェントが書いたファイル (信頼しない中身) を、webui の origin から文書として動く形で返していたこと
-- **直した後は、上の経路のどれでもスクリプトが動かない (両ブラウザ)**。文書は 200 で届くが、スクリプトの印・localStorage の読み・`/ws` の upgrade は 0。webui の表示 (Files の画像、Timeline の添付の画像、テキスト・PDF・音声の添付のタブ、preview) は変わらない
-- preview のタブの文書から webui の origin へ出る要求は、遷移を除いて全部 CSP で止まり、daemon に届かなかった (画像、スクリプト、CSS、fetch の GET / POST、sendBeacon、WebSocket、iframe、form。両ブラウザ)。届いたのは自分のタブの遷移だけで、`Origin` 無し、`Sec-Fetch-Site: cross-site`
-- 届くだけで作用する口 (要求が届くと状態が変わる・ファイルが書かれる・外へ送る口) は、ブラウザから `Origin` 無しで届く範囲には無い (コード)。`Origin` 無しで届くのは GET と HEAD で、GET の口はどれも読むだけ。webui の client の側では、`?userscript=on` の URL へ遷移させると、そのブラウザの userscript のスイッチ (localStorage の `ccmsg.userscript`) が on になった (preview のタブから。両ブラウザ)。作用は「人が保存した userscript をそのブラウザで動かす」まで
-- webui の shell は、他のサイトのページの iframe に入れられて動き、`/ws` に webui の `Origin` で繋がった (両ブラウザ)。shell の応答に `frame-ancestors` も `X-Frame-Options` も無かった。shell の応答に `Content-Security-Policy: frame-ancestors 'none'` を付けて止めた ([DR-0004](../decisions/DR-0004-webui-architecture.md) §3)。直した後は、他のサイトの iframe の中に webui は出ず、`/ws` も開かれない。webui の中の iframe (Terminal タブの gateway) はそのまま出る (両ブラウザ、e2e)
+- **修正前には重大な脆弱性があった (両ブラウザ)**。`GET /fs-serve` は `.svg` を、`GET /attachment/<名前>` は `.html` と `.svg` を webui と同一 origin から文書実行を抑止するヘッダなしで配信していた。これらをトップレベル文書として開くか iframe に埋め込むと、内包スクリプトが webui origin 上で動作し、`localStorage` の読み取り、正規 webui `Origin` での `/ws` 接続、および op 実行が可能だった (実測は `hello` と `ping`。webui と同権限のため他 op も実行可能とみられる)
+- ユーザをそこへ誘導できる経路が webui 内に複数存在した
+  - preview タブ (sandbox origin 文書。daemon が応答ヘッダで `sandbox allow-scripts allow-same-origin` と `default-src 'self'` 等の CSP を付与) 内の文書が、`location.href` 書き換えまたは `a.click()` で自タブを上記 URL へ遷移させる経路 (CSP は自タブ遷移を抑止しない)。エージェントが cwd 配下に SVG と HTML を配置し、ユーザが「HTML として開く」を 1 回操作するだけで成立した
+  - Timeline の添付リンク (`target="_blank"`) が `.html` を指す場合、通常クリックで新規タブに開いて実行された
+  - webui origin の絶対 URL リンク (markdown-view が `target` なしで描画) は、通常クリックでは Navigation API の intercept により文書読み込みが起きないが、修飾キー付きの新規タブクリックでは読み込まれて実行された
+- 根本原因は「`Origin` なしリクエストを許可していること」自体ではない (webui 内からの遷移は同一 origin の通常遷移であり正規操作と区別できない)。原因は、ユーザやエージェントが書いた非信頼ファイルを webui origin 上でスクリプト実行可能な文書として返していた点にある
+- **修正後は上記いずれの経路でもスクリプトは実行されない (両ブラウザ)**。文書自体は 200 で配信されるが、スクリプト実行痕跡・`localStorage` 読み取り・`/ws` upgrade はすべて 0 だった。webui の通常表示 (Files 画像、Timeline 添付画像、テキスト / PDF / 音声の添付タブ、preview) に影響はない
+- preview タブから webui origin への送信は、自タブ遷移を除きすべて CSP でブロックされ daemon へ届かなかった (画像・スクリプト・CSS・`fetch` GET/POST・`sendBeacon`・WebSocket・iframe・form、両ブラウザ)。到達したのは自タブ遷移 (`Origin` なし、`Sec-Fetch-Site: cross-site`) のみ
+- ブラウザから `Origin` なしで到達するだけで副作用を起こすエンドポイント (状態変更・ファイル書き込み・外部送信) は daemon 側には存在しない (コード確認)。`Origin` なしで到達するのは GET / HEAD のみであり、いずれも読み取り専用。ただし client 側では `?userscript=on` への遷移でブラウザの userscript スイッチ (`localStorage` の `ccmsg.userscript`) が有効化される (preview タブから、両ブラウザ)。影響範囲は「ユーザが事前保存済みの userscript が有効になる」まで
+- webui の shell は他サイトの iframe に埋め込み可能で、内部から正規 webui `Origin` で `/ws` に接続できた (両ブラウザ。`frame-ancestors` も `X-Frame-Options` も未設定だった)。shell 応答へ `Content-Security-Policy: frame-ancestors 'none'` を付与して対処した ([DR-0004](../decisions/DR-0004-webui-architecture.md) §3)。修正後は他サイト iframe 内に webui は描画されず `/ws` 接続も起きない。webui 内の iframe (Terminal タブの gateway) は引き続き正常表示される (両ブラウザ、E2E)
 
-## 前提の訂正: 今の webui は sandbox origin の文書を iframe でなく別タブで開く
+## 前提の訂正: 現行 webui は sandbox origin 文書を iframe ではなく別タブで開く
 
-issue は「sandbox だけ (CSP 無し) の iframe」と書くが、今の実装は違う。
+issue では「sandbox のみ (CSP なし) の iframe」と記載されていたが、現行実装は異なる。
 
-- FileViewer の「HTML として開く」「生ダウンロード」は、`sandbox_grant` の URL を `window.open("", "_blank", "noopener,noreferrer")` で開いたタブに入れる (`packages/webui/src/client/components/FileViewer.tsx` の `SandboxActions`、[DR-0030](../decisions/DR-0030-sandbox-origin-serving.md) §7.2)
-- その応答に daemon は `content-security-policy: sandbox allow-scripts allow-same-origin; default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors <許可 origin>; form-action 'none'; base-uri 'none'` を付ける (`packages/daemon/src/sandbox.ts` の `previewCsp`)。文書の origin は sandbox origin (opaque ではない)
-- sandbox だけ (CSP 無し) の iframe は、[findings 2026-11-25-svg-script-run-sandbox](./2026-11-25-svg-script-run-sandbox.md) の対照の形で、今の webui には無い
+- FileViewer の「HTML として開く」「生ダウンロード」は `sandbox_grant` URL を `window.open("", "_blank", "noopener,noreferrer")` で新規タブに開く (`packages/webui/src/client/components/FileViewer.tsx` の `SandboxActions`、[DR-0030](../decisions/DR-0030-sandbox-origin-serving.md) §7.2)
+- 同応答には daemon が `content-security-policy: sandbox allow-scripts allow-same-origin; default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors <許可 origin>; form-action 'none'; base-uri 'none'` を付与する (`packages/daemon/src/sandbox.ts` の `previewCsp`)。文書の origin は sandbox origin であり opaque ではない
+- 「sandbox のみ (CSP なし) の iframe」は [findings 2026-11-25-svg-script-run-sandbox](./2026-11-25-svg-script-run-sandbox.md) の対照条件であり、現行 webui には存在しない
 
-## 口ごとの表 (コードを読んだこと)
+## エンドポイント別整理 (コード調査)
 
-daemon の HTTP の listener は 1 つの `fetch` で全部の口を分ける (`packages/daemon/src/http.ts`)。順番は、送信元の IP の allowlist → `Host` が sandbox origin なら sandbox の口で終わり → `Origin` の検査 → path ごとの口。`Origin` の検査は、ヘッダが無ければ通し、あれば自分の bind の origin (loopback なら `localhost`・`127.0.0.1`・`[::1]` の同じ port も)、`CCMSG_HTTP_ALLOW_ORIGIN`、tailscale の自動の追加、`ccmsg origins add` のファイルのどれかと一致する時だけ通す (`null` の文字は通さない)。
+daemon の HTTP リスナーは単一の `fetch` ハンドラで全エンドポイントを振り分ける (`packages/daemon/src/http.ts`)。評価順は「送信元 IP allowlist → `Host` が sandbox origin なら sandbox ハンドラで完結 → `Origin` 検査 → パス別ハンドラ」。`Origin` 検査はヘッダ未付与なら通過させ、付与時はバインド origin (loopback なら同一ポートの `localhost` / `127.0.0.1` / `[::1]` を含む)、`CCMSG_HTTP_ALLOW_ORIGIN`、Tailscale 自動追加、または `ccmsg origins add` のいずれかと一致する場合のみ許可する (文字列 `null` は拒否)。
 
-| 口 | method | `Origin` の検査 | 他の認証 | 届くだけで起きる作用 | ブラウザから `Origin` 無しで届くか |
+| エンドポイント | method | `Origin` 検査 | その他認証 | 到達のみで生じる副作用 | ブラウザから `Origin` なしで到達するか |
 |---|---|---|---|---|---|
-| sandbox origin (`Host` が `ccmsg-files-<gid>.…`、どの path も) | GET / HEAD (他は 405) | しない (検査より前で返る) | URL の中の token (grant)、毎回 fs の containment を再検査 | 無し (ファイルを読んで返す) | 届く (sandbox origin の文書が自分の origin へ出す要求) |
-| `/ws` | GET + upgrade | する | 無し (届いた接続は利用者として扱う。hello は role user に固定) | upgrade 後は webui と同じ op を全部受ける | 届かない。WebSocket の handshake には必ず `Origin` が付き、sandbox の中は `null`、sandbox origin の文書はその origin で、どちらも 403 |
-| `POST /attachment` | POST | する | 無し | 添付の置き場にファイルを書く | 届かない。ブラウザの POST には `Origin` が付く |
-| `GET /attachment/<名前>` | GET | する | 無し (名前は uuid v4 か `<sid>.att-<uuid>`) | 無し。拡張子で MIME を決めて inline で返す。直した後は `audio/*`・`video/*` 以外に CSP `sandbox`、全部に `nosniff` | 届く |
-| `POST /webhook/<source>` | POST | する | `Authorization: Bearer <source の token>` | 登録された source の handler に渡す | 届かない (POST に `Origin` が付く。Bearer はブラウザの no-cors では付けられない) |
-| `GET /fs-serve` | GET | する | session の containment / external の allowlist / workspace_folders の検査 | 無し。画像の拡張子だけ inline で返す。直した後は CSP `sandbox` と `nosniff` | 届く |
-| `GET /assets/*` | GET | する | 無し | 無し (webui の bundle) | 届く |
-| その他の GET (webui の shell) | GET | する | 無し | 無し (どの path にも同じ html を返す)。client が `?userscript=on|off` を localStorage に書く | 届く |
-| `/op` (module の POST) | POST | — | — | — | 届かない。HTTP の listener でなく UDS (`http.sock`) の上にある ([DR-0046](../decisions/DR-0046-module-op-over-http.md)) |
+| sandbox origin (`Host` が `ccmsg-files-<gid>.…`、全パス) | GET / HEAD (他は 405) | なし (検査前に応答) | URL 内トークン (grant)、都度 fs containment 再検証 | なし (読み取り返却のみ) | 到達する (sandbox origin 文書の同一 origin リクエスト) |
+| `/ws` | GET + upgrade | あり | なし (接続後は user role 固定の正規ユーザ扱い) | upgrade 後は webui 同等の全 op を受理 | 到達しない (WebSocket handshake は必ず `Origin` を付与。sandbox 内は `null`、sandbox origin はその origin となりいずれも 403) |
+| `POST /attachment` | POST | あり | なし | 添付ディレクトリへファイル書き込み | 到達しない (ブラウザ POST は `Origin` を付与) |
+| `GET /attachment/<名前>` | GET | あり | なし (名前は UUID v4 または `<sid>.att-<uuid>`) | なし。拡張子から MIME 決定し inline 返却。修正後は `audio/*`・`video/*` 以外に CSP `sandbox`、全件に `nosniff` | 到達する |
+| `POST /webhook/<source>` | POST | あり | `Authorization: Bearer <source token>` | 登録済み source の handler へ転送 | 到達しない (POST は `Origin` 付与。Bearer は no-cors 不可) |
+| `GET /fs-serve` | GET | あり | session containment / external allowlist / `workspace_folders` 検証 | なし。画像拡張子のみ inline 返却。修正後は CSP `sandbox` + `nosniff` | 到達する |
+| `GET /assets/*` | GET | あり | なし | なし (webui bundle) | 到達する |
+| その他 GET (webui shell) | GET | あり | なし | なし (全パスへ同一 HTML 返却)。クライアント側で `?userscript=on\|off` を `localStorage` に反映 | 到達する |
+| `/op` (module POST) | POST | — | — | — | 到達しない (HTTP ではなく UDS `http.sock` 上、[DR-0046](../decisions/DR-0046-module-op-over-http.md)) |
 
-送信元の IP の allowlist は、どの口にも先に効く。ブラウザの要求は同じマシンの loopback から来るので、ここでは止まらない。
+送信元 IP allowlist は全エンドポイントの先頭で評価される。ブラウザのリクエストは同一マシンの loopback 発のためここでは通過する。
 
-## 観測: top の文書として開いた時
+## 観測: トップレベル文書として開いた場合
 
-試験用の文書 (svg と html) は、次の 3 つだけを行う。
+検証用文書 (SVG / HTML) は次の 3 処理のみを実行する:
 
-- 自分の `location.origin` を自分の origin への GET で知らせる
-- localStorage の値を 1 つ読む (開く前に webui の origin で試験用の値を入れておいた)
-- `/ws` に繋いで `hello` (role user) と `ping` を送り、応答を GET で知らせる
+- 自身の `location.origin` を同一 origin への GET で通知
+- `localStorage` の値を 1 件読み取り (事前に webui origin で試験値を設定)
+- `/ws` へ接続して `hello` (role user) と `ping` を送り、応答を GET で通知
 
-| 開き方 | 直す前 (Chromium・WebKit) | 直した後 (Chromium・WebKit) |
+| 開き方 | 修正前 (Chromium / WebKit) | 修正後 (Chromium / WebKit) |
 |---|---|---|
-| `/fs-serve?…&path=<svg>` を直に開く | 動いた。origin は webui、localStorage を読めた、`/ws` は upgrade、`hello` と `ping` は ok | 200 で届き、スクリプトは動かない (印 0、upgrade 0) |
-| `/attachment/<uuid>.html` を直に開く | 同上 | 同上 |
-| `/attachment/<uuid>.svg` を直に開く | 同上 | 同上 |
-| preview のタブの文書が `location.href` で `/fs-serve` の svg へ | 同上 | 同上 |
-| preview のタブの文書が `a.click()` で `/fs-serve` の svg へ | 同上 | 同上 |
-| preview のタブの文書が `top.location` で `/fs-serve` の svg へ | (直す前は試していない) | 同上 |
-| preview のタブの文書が `location.href` で添付の html へ | 動いた (同上) | 同上 |
-| preview のタブの文書が `window.open` で `/fs-serve` の svg へ | 開かず、daemon に要求は届かない | 同じ |
+| `/fs-serve?…&path=<svg>` を直接開く | 実行された (origin は webui、`localStorage` 読み取り成功、`/ws` upgrade 成功、`hello` / `ping` ok) | 200 で配信、スクリプト不発 (痕跡 0、upgrade 0) |
+| `/attachment/<uuid>.html` を直接開く | 同上 | 同上 |
+| `/attachment/<uuid>.svg` を直接開く | 同上 | 同上 |
+| preview タブ文書が `location.href` で `/fs-serve` の SVG へ遷移 | 同上 | 同上 |
+| preview タブ文書が `a.click()` で `/fs-serve` の SVG へ遷移 | 同上 | 同上 |
+| preview タブ文書が `top.location` で `/fs-serve` の SVG へ遷移 | (修正前未試行) | 同上 |
+| preview タブ文書が `location.href` で添付 HTML へ遷移 | 実行された (同上) | 同上 |
+| preview タブ文書が `window.open` で `/fs-serve` の SVG を開く | 開かず、daemon へ到達なし | 同上 |
 
-daemon に届いた要求のヘッダ (直す前と後で同じ)。
+daemon 到達リクエストのヘッダ (修正前後で同一):
 
-| 要求 | Chromium | WebKit |
+| リクエスト | Chromium | WebKit |
 |---|---|---|
-| 直に開いた文書の GET | `Origin` 無し、`Sec-Fetch-Site: none`、`Mode: navigate`、`Dest: document` | 同じ |
-| preview のタブからの遷移の GET | `Origin` 無し、`Sec-Fetch-Site: cross-site`、`Mode: navigate`、`Dest: document`、`Referer` 無し (sandbox origin の応答の `referrer-policy: no-referrer`) | 同じ |
-| 直す前に、開いた文書からの `/ws` の upgrade | `Origin: <webui の origin>`、`Sec-Fetch-*` 無し、upgrade された | `Origin: <webui の origin>`、`Sec-Fetch-Site: same-origin`、`Mode: websocket`、`Dest: websocket`、upgrade された |
+| 直接開いた文書の GET | `Origin` なし、`Sec-Fetch-Site: none`、`Mode: navigate`、`Dest: document` | 同左 |
+| preview タブからの遷移 GET | `Origin` なし、`Sec-Fetch-Site: cross-site`、`Mode: navigate`、`Dest: document`、`Referer` なし (sandbox origin の `referrer-policy: no-referrer`) | 同左 |
+| (修正前) 開いた文書からの `/ws` upgrade | `Origin: <webui origin>`、`Sec-Fetch-*` なし、upgrade 成功 | `Origin: <webui origin>`、`Sec-Fetch-Site: same-origin`、`Mode: websocket`、`Dest: websocket`、upgrade 成功 |
 
-## 観測: webui の中のリンクから開いた時
+## 観測: webui 内リンクから開いた場合
 
-本物の webui の文書に、markdown-view が描くのと同じ形のリンクを置いてクリックした (Playwright の実クリックと、`MouseEvent` を dispatch する合成のクリックの両方)。
+実 webui 文書上に markdown-view と同形式のリンクを配置してクリック検証した (Playwright の実クリックおよび `MouseEvent` 合成クリック双方)。
 
-| リンク | クリック | 直す前 | 直した後 |
+| リンク | クリック方式 | 修正前 | 修正後 |
 |---|---|---|---|
-| webui の origin の絶対 URL で `/fs-serve` の svg (`target` 無し) | 普通 | 文書は読み込まれない (Navigation API の intercept。URL だけ変わる)。両ブラウザ | 同じ |
-| 同上 | 新しいタブの修飾キー | 新しいタブで動いた (Chromium。WebKit は確かめていない) | 新しいタブに 200 で届き、動かない (両ブラウザの実クリック) |
-| 添付のリンクで `.html` (`target="_blank"`) | 普通 | 新しいタブで動いた (両ブラウザ) | 新しいタブに 200 で届き、動かない (両ブラウザ) |
-| 同上 | 新しいタブの修飾キー | 同上 | 同上 |
+| webui origin 絶対 URL で `/fs-serve` の SVG (`target` なし) | 通常 | 文書読み込みなし (Navigation API intercept、URL のみ変化)。両ブラウザ | 同左 |
+| 同上 | 新規タブ修飾キー | 新規タブで実行された (Chromium、WebKit 未確認) | 新規タブに 200 配信、スクリプト不発 (両ブラウザ実クリック) |
+| 添付リンクで `.html` (`target="_blank"`) | 通常 | 新規タブで実行された (両ブラウザ) | 新規タブに 200 配信、スクリプト不発 (両ブラウザ) |
+| 同上 | 新規タブ修飾キー | 同上 | 同上 |
 
-合成のクリックの修飾キーでは、WebKit は新しいタブを開かなかった。
+合成クリックの修飾キーでは WebKit は新規タブを開かなかった。
 
-## 観測: preview のタブの文書から webui の origin へ出る要求 (直した後)
+## 観測: preview タブ文書から webui origin への送信 (修正後)
 
-preview のタブ (daemon の CSP 付き) の文書から、webui の origin (`/fs-serve`、`/`、`/attachment`、`/webhook/…`、`/ws`) へ手段ごとに出した。
+preview タブ (daemon の CSP 付与済み) 文書から webui origin (`/fs-serve`、`/`、`/attachment`、`/webhook/…`、`/ws`) へ各手段で送信を試行した。
 
 | 手段 | Chromium | WebKit |
 |---|---|---|
-| `<img>`、`<script src>`、`<link rel=stylesheet>` | error、daemon に届かない | 同じ |
-| `fetch` (no-cors の GET、CORS の GET、no-cors の POST で `/attachment` と `/webhook`) | reject、届かない | 同じ |
-| `navigator.sendBeacon` (`/attachment` へ) | `true` を返すが、届かない | 同じ |
-| WebSocket | error、届かない | `SecurityError`、届かない |
-| `<iframe src>` | 要求は届かない | 同じ |
-| form の送信 (`/attachment` へ POST) | 届かない | 同じ |
-| `location.href`・`a.click()`・`top.location` の遷移 | 届く (`Origin` 無し、`cross-site`、200) | 同じ |
-| `window.open` | `null`、届かない | 同じ |
-| `?userscript=on` の shell への遷移 | 届き、webui が読み込まれて localStorage の `ccmsg.userscript` が `on` になった | 同じ |
+| `<img>`、`<script src>`、`<link rel=stylesheet>` | error、daemon 未到達 | 同左 |
+| `fetch` (no-cors GET、CORS GET、no-cors POST で `/attachment` と `/webhook`) | reject、未到達 | 同左 |
+| `navigator.sendBeacon` (`/attachment` 宛) | `true` 返却だが未到達 | 同左 |
+| WebSocket | error、未到達 | `SecurityError`、未到達 |
+| `<iframe src>` | 未到達 | 同左 |
+| form 送信 (`/attachment` 宛 POST) | 未到達 | 同左 |
+| `location.href`・`a.click()`・`top.location` 遷移 | 到達 (`Origin` なし、`cross-site`、200) | 同左 |
+| `window.open` | `null`、未到達 | 同左 |
+| `?userscript=on` の shell へ遷移 | 到達し webui 読み込み、`localStorage` の `ccmsg.userscript` が `on` に変化 | 同左 |
 
-## 観測: webui の shell を他のサイトの iframe に入れた時
+## 観測: webui shell を他サイト iframe へ埋め込んだ場合
 
-別のサイト (`http://localhost:<別の port>`) のページに、webui の shell (`http://127.0.0.1:<port>/`) の iframe を置いた。
+別サイト (`http://localhost:<別 port>`) のページに webui shell (`http://127.0.0.1:<port>/`) の iframe を配置した。
 
-- `frame-ancestors` を付ける前: shell の GET は `Origin` 無し、`Sec-Fetch-Site: cross-site`、`Sec-Fetch-Dest: iframe` で届いて 200、iframe の中の webui (title `ccmsg`) は `/ws` に `Origin: <webui の origin>` で繋がり、upgrade された (両ブラウザ)
-- shell に `frame-ancestors 'none'` を付けた後: iframe の中の文書は webui にならず (title が空)、ページから WebSocket は開かれない (両ブラウザ、`packages/webui/e2e/shell-framing.e2e.ts`)
+- `frame-ancestors` 付与前: shell GET が `Origin` なし、`Sec-Fetch-Site: cross-site`、`Sec-Fetch-Dest: iframe` で 200 到達し、iframe 内 webui (title `ccmsg`) が `Origin: <webui origin>` で `/ws` に upgrade 成功した (両ブラウザ)
+- `frame-ancestors 'none'` 付与後: iframe 内は webui にならず (title 空)、WebSocket 接続も発生しない (両ブラウザ、`packages/webui/e2e/shell-framing.e2e.ts`)
 
-値を `'none'` にしたのは、webui が自分の shell を iframe に入れる所が無いため。webui の中の iframe は Terminal タブ (`TerminalPanel.tsx`、`terminal_gateway_url` の別 origin の gateway) だけで、DR-0067 が検討する preview の iframe も sandbox origin の文書で、どちらも shell ではない。`frame-ancestors` は「shell を誰が iframe に入れてよいか」で、shell の中の iframe には効かないので、Terminal タブの iframe は付けた後も出た (e2e)。daemon の許可 origin (`CCMSG_HTTP_ALLOW_ORIGIN`、tailscale serve) は webui を top で開く所で、shell を iframe に入れる所ではないので足していない。
+値を `'none'` としたのは、webui 自身が shell を iframe 埋め込みする用途がないためである。webui 内の iframe は Terminal タブ (`TerminalPanel.tsx`、`terminal_gateway_url` の別 origin gateway) のみであり、DR-0067 で検討中の preview iframe も sandbox origin 文書であって shell ではない。`frame-ancestors` は「shell が埋め込まれる側」の制御であり shell 配下の iframe には影響しないため、Terminal タブも正常に表示される (E2E 確認済み)。daemon 許可 origin (`CCMSG_HTTP_ALLOW_ORIGIN`、Tailscale serve) はトップレベルで webui を開く用途であり framing 許可は不要なため追加していない。
 
-## 直し方を決めた実測
+## 対策ヘッダ選定のための実測
 
-別の試験用サーバで、同じファイルをヘッダの組ごとに返して比べた (Chromium の headless shell、Chromium の channel `chromium`、WebKit)。
+独立した検証サーバで同一ファイルに各ヘッダを付与して比較した (Chromium headless shell、Chromium channel `chromium`、WebKit)。
 
-| ファイル | 使い方 | ヘッダ無し | `nosniff` + CSP `sandbox` | `nosniff` + CSP `sandbox; default-src 'none'` |
+| ファイル | 用途 | ヘッダなし | `nosniff` + CSP `sandbox` | `nosniff` + CSP `sandbox; default-src 'none'` |
 |---|---|---|---|---|
-| svg (スクリプト入り) | top / iframe | スクリプトが動く | 動かない | 動かない |
-| svg | `<img>` | 描画される | 描画される | 描画される |
-| html (スクリプト入り) | top / iframe | スクリプトが動く | 動かない (本文は表示) | 動かない (本文は表示) |
-| png | top / `<img>` | 描画される | 描画される | 描画される |
+| SVG (スクリプト入り) | top / iframe | スクリプト実行 | 実行されない | 実行されない |
+| SVG | `<img>` | 描画される | 描画される | 描画される |
+| HTML (スクリプト入り) | top / iframe | スクリプト実行 | 実行されない (本文表示あり) | 実行されない (本文表示あり) |
+| PNG | top / `<img>` | 描画される | 描画される | 描画される |
 | テキスト | top | 表示される | 表示される | 表示される |
-| PDF | top (channel `chromium`) | PDF ビューアで描画 | 同じ (スクリーンショットで比べた) | 同じ |
-| wav | top | 再生できる | Chromium は読み込まない (readyState 0、networkState 3)。WebKit は再生できる | Chromium は読み込まない。WebKit は error 4 |
-| wav | 同じ origin のページの `<audio>` | 再生できる | 再生できる | 再生できる |
+| PDF | top (channel `chromium`) | PDF ビューア描画 | 同上 (スクリーンショット比較) | 同上 |
+| WAV | top | 再生可 | Chromium 読み込み不可 (`readyState` 0 / `networkState` 3)、WebKit 再生可 | Chromium 読み込み不可、WebKit error 4 |
+| WAV | 同一 origin ページの `<audio>` | 再生可 | 再生可 | 再生可 |
 
-この表から、`nosniff` と CSP `sandbox` を全部の型に付け、`audio/*` と `video/*` だけ `nosniff` のままにした (`packages/daemon/src/served-file-headers.ts`)。音声・動画は `nosniff` の下でスクリプトを動かす文書にならず、`sandbox` を付けると Chromium でタブで開いた時に読み込まれなくなる。採らなかった候補は次のとおり。
+この結果に基づき、`nosniff` と CSP `sandbox` を全型に付与し、`audio/*` と `video/*` のみ `nosniff` のみとする設計を採用した (`packages/daemon/src/served-file-headers.ts`)。音声・動画は `nosniff` 下でスクリプト実行文書になりえず、逆に `sandbox` を付けると Chromium のタブ直開きで再生不能になるためである。不採用とした代替案は以下のとおり:
 
-| 候補 | 採らなかった理由 |
+| 不採用案 | 理由 |
 |---|---|
-| `default-src 'none'` を足す | 目的 (スクリプト・storage・`/ws`) は `sandbox` だけで止まる。足すと WebKit でタブの音声が読めなくなる |
-| html・svg などを `Content-Disposition: attachment` にする | 添付の html をタブで開く今の表示がダウンロードに変わる。`sandbox` なら表示はそのままでスクリプトだけ止まる |
-| `Cross-Origin-Resource-Policy: same-origin` | 目的の 3 つには効かない。他のサイトから画像の有無や大きさを読む経路を断つものなので、別の判断にする |
-| `/fs-serve` と `/attachment` に framing を止めるヘッダ (`frame-ancestors`) | iframe に入れられても `sandbox` でスクリプトが止まった |
-| 要求の側で `Sec-Fetch-Site: cross-site` を断る | preview のタブからの遷移は止まるが、webui の中のリンクから開く経路 (`same-origin` / `none`) は止まらない |
-| `Origin` 無しの要求を断る | ブラウザは同じ origin の遷移・`<img>`・`<script>` にも `Origin` を付けないので、shell・assets・画像が全部断られる |
+| `default-src 'none'` の追加 | 目的 (スクリプト・storage・`/ws` 遮断) は `sandbox` 単体で達成可能。追加すると WebKit でタブ直開きの音声が再生不可になる |
+| HTML / SVG 等へ `Content-Disposition: attachment` | 添付 HTML のタブ閲覧挙動がダウンロードに変わってしまう。`sandbox` なら表示を維持しつつスクリプトのみ抑止できる |
+| `Cross-Origin-Resource-Policy: same-origin` | 本目的の 3 脅威には無関係 (他サイトからの画像有無・サイズ読み取り防止用であり別論点) |
+| `/fs-serve` と `/attachment` への `frame-ancestors` | iframe 埋め込み時でも `sandbox` によりスクリプト実行は抑止済み |
+| `Sec-Fetch-Site: cross-site` の拒否 | preview タブ遷移は止まるが、webui 内リンクからの開封 (`same-origin` / `none`) を止められない |
+| `Origin` なしリクエストの全面拒否 | 同一 origin 遷移・`<img>`・`<script>` も `Origin` を付けないため shell・アセット・画像がすべて壊れる |
 
-## 残っていること
+## 残存する挙動
 
-- `?userscript=on` の遷移で、どのサイトのページからでも、そのブラウザの userscript のスイッチを on にできる。作用は人が保存した userscript を動かすまで。今回の直しには入れていない
+- `?userscript=on` への遷移により、任意サイトからブラウザの userscript スイッチをオンにできる (影響はユーザが事前保存済みの userscript 実行に限定)。今回の修正範囲には含めていない
 
-## 未確認
+## 未確認事項
 
-- `/ws` で `hello` と `ping` 以外の op (送信、起動、permit の応答) が、直す前に開いた文書から通ったか (通らない理由はコードに見当たらない)
-- エージェントが自分の sid と webui の URL を、実際のセッションの中で知れるか。エージェントが添付の置き場に書けるか (Claude Code の権限の設定次第)
-- webui の中で、絶対 URL のリンクを普通にクリックした後に再読み込みした時 (Navigation API は reload を intercept しないので、文書が読み込まれる見込み。直した後はスクリプトが動かない)
-- webui が自分で作る sandbox だけ (CSP 無し) の iframe の中からの要求 (WebKit の sendBeacon が webui の origin を名乗る件で `POST /attachment` が通るか)。今の webui にはこの形の iframe が無い
-- 動画 (`video/*`) をタブで開いた時 (音声の wav でだけ確かめた)
-- 本物の Chrome・Safari・Firefox。sandbox origin が tailnet の名前 (loopback でない) にある時の、Chromium の Local Network Access の扱い (ここでは sandbox origin も webui も loopback)
+- 修正前に開いた文書から `/ws` で `hello`・`ping` 以外の op (送信・起動・permit 応答) が通るか (コード上は通らない理由なし)
+- 実セッション内でエージェントが自身の sid と webui URL を取得できるか、および添付ディレクトリへ書き込めるか (Claude Code 権限設定依存)
+- webui 内で絶対 URL リンクを通常クリックした後にリロードした場合 (Navigation API は reload を intercept しないため文書が読み込まれる見込みだが、修正後はスクリプト不発)
+- webui 自身が生成する sandbox のみ (CSP なし) iframe からのリクエスト (WebKit `sendBeacon` が webui origin を名乗り `POST /attachment` が通るか)。現行 webui には該当 iframe なし
+- 動画 (`video/*`) のタブ直開き (音声 WAV のみ検証)
+- 実機 Chrome・Safari・Firefox での挙動、および sandbox origin が tailnet 名 (非 loopback) の場合の Chromium Local Network Access の扱い (本計測は双方 loopback)

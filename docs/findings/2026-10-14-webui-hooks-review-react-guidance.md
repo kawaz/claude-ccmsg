@@ -24,7 +24,7 @@ reviewer-sol-high が `packages/webui/src/client` の hook 558 箇所を react.d
 
 ### low
 
-- `key={i}` の構造的変動箇所は要件別に精査が要る
+- `key={i}` の構造的変動箇所は要件別に精査が必要
 
 ## 実用的な示唆 / ベストプラクティス
 

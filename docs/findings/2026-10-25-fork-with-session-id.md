@@ -3,7 +3,7 @@
 - Date: 2026-10-25
 - 対象: Claude Code 2.1.309
 - 動機: MCP tool `launch` ([DR-0018](../decisions/DR-0018-session-launcher.md)) は `new` と `fork` で daemon が UUID を生成して起動コマンドに渡し、その id を response で返す。`fork` で `--resume <sid> --fork-session` に `--session-id <uuid>` を足して効くか、`--resume-session-at` と併用できるかで、fork の id を hello 待ちにせず返せるかが決まる
-- 方法: 一時ディレクトリに `CLAUDE_CONFIG_DIR` / `HOME` / `TMPDIR` / cwd を置き、`env -i` で `PATH` / `TERM` / `DISABLE_AUTOUPDATER` 以外の環境変数を落として `claude` を起動した。認証情報は無いので、model の応答が要る prompt は `Not logged in · Please run /login` の assistant 行で終わり、API の呼び出しは起きない (`duration_api_ms: 0`)。`-p` は `--output-format json` の `session_id` と、config dir の `projects/<cwd の slug>/` に増えた transcript のファイル名・中の行の `sessionId` で判定した。対話は端末の proxy の下で起動し、画面のダンプと transcript で判定した。元のセッションは `-p --session-id <S> 'hi'` で作った (user 行 1 つ + `Not logged in` の assistant 行 1 つ)
+- 方法: 一時ディレクトリに `CLAUDE_CONFIG_DIR` / `HOME` / `TMPDIR` / cwd を置き、`env -i` で `PATH` / `TERM` / `DISABLE_AUTOUPDATER` 以外の環境変数を落として `claude` を起動した。認証情報はないため、model の応答が必要な prompt は `Not logged in · Please run /login` の assistant 行で終わり、API 呼び出しは起きない (`duration_api_ms: 0`)。`-p` は `--output-format json` の `session_id` と、config dir の `projects/<cwd の slug>/` に増えた transcript ファイル名・行の `sessionId` で判定した。対話は端末 proxy の下で起動し、画面ダンプと transcript で判定した。元のセッションは `-p --session-id <S> 'hi'` で作成した (user 行 1 つ + `Not logged in` の assistant 行 1 つ)
 
 ## 判明した事実
 
@@ -17,11 +17,11 @@
 
 ## 実用的な示唆
 
-- `fork` の新しい id は daemon が先に決めて起動コマンドに渡せる。hello を待って id を知る必要は無い
-- fork 地点 (`resume_at`) を指定する fork は対話の一段では成り立たない。`-p` の一段目で `--resume <元> --fork-session --session-id <新> --resume-session-at <地点>` に prompt `/exit` を渡して切り詰め済みのセッションを作り、二段目で `--resume <新>` を対話で起動する。`/exit` は `-p` では `/exit isn't available in this environment.` を返すだけで API を呼ばず (`num_turns: 0`、`total_cost_usd: 0`)、この一段目の所要は 0.6〜0.7 秒だった (3/3、plugin も settings も無い config dir での値)。二段目の `--resume <新>` は fork でないので `--session-id` を付けない (付けると上のエラー)
-- fork 地点を指定しない fork は、対話の一段 `--resume <元> --fork-session --session-id <新>` で足りる
+- `fork` の新しい id は daemon が先に決めて起動コマンドに渡せる。hello を待って id を知る必要はない
+- fork 地点 (`resume_at`) を指定する fork は対話の 1 段では成り立たない。`-p` の 1 段目で `--resume <元> --fork-session --session-id <新> --resume-session-at <地点>` に prompt `/exit` を渡して切り詰め済みのセッションを作り、2 段目で `--resume <新>` を対話起動する。`/exit` は `-p` では `/exit isn't available in this environment.` を返すだけで API を呼ばず (`num_turns: 0`、`total_cost_usd: 0`)、この 1 段目の所要は 0.6〜0.7 秒だった (3/3、plugin も settings もない config dir での値)。2 段目の `--resume <新>` は fork ではないため `--session-id` を付けない (付けると上記のエラー)
+- fork 地点を指定しない fork は、対話の 1 段 `--resume <元> --fork-session --session-id <新>` で足りる
 - `continue` / `resume` には `--session-id` を渡さない。`resume` の id は元の id のまま変わらない (`-p --resume <id>` の `session_id` は `<id>`、transcript は増えない)
-- id の衝突は claude 自身が `already in use` で拒むので、起動コマンドの非零 exit として呼び手に返る。UUID v4 を毎回生成する限り実用上は起きない
+- id の衝突は claude 自身が `already in use` で拒否するため、起動コマンドの非ゼロ exit として呼び出し元に返る。UUID v4 を毎回生成する限り実用上は起きない
 
 ## 検証の詳細
 

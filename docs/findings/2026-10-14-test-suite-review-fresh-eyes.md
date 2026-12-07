@@ -96,19 +96,19 @@
 
 #### #4 固定ポート
 
-`packages/daemon/test/llm-stats-op.test.ts:11` (`GATEWAY_PORT = 18941`)、`llm-usage-op.test.ts:10` (`18921`)。2 つの worktree で同時に `bun test` (複数セッション並走はこのリポの運用そのもの) すると EADDRINUSE。`http-transport.test.ts:775` は `port: 0` で正しくやっている。`Bun.serve({ port: 0 })` + `gateway.port` に。
+`packages/daemon/test/llm-stats-op.test.ts:11` (`GATEWAY_PORT = 18941`)、`llm-usage-op.test.ts:10` (`18921`)。2 つの worktree で同時に `bun test` を実行すると (複数セッション並走はこのリポの運用そのもの) EADDRINUSE になる。`http-transport.test.ts:775` は `port: 0` で正しく扱っている。`Bun.serve({ port: 0 })` + `gateway.port` に変える。
 
 #### #5 送信フレームを index で固定 (handshake の手順を固定)
 
-`ws.test.ts:1474, 1518, 1569, 1619` ほか `sentBody(ws, n)` / `sent[n]` / `sent.length).toBe(n)` 37 箇所。`sentBody(ws1, 2)` = subscribe は hello → rooms → subscribe の順序に依存。handshake に 1 request 足す・順序を変えるだけで 37 箇所落ちるが、仕様 (subscribe が cursor を運ぶ) は変わらない。`sentOp(ws, "subscribe")` のような op で引く helper に。
+`ws.test.ts:1474, 1518, 1569, 1619` ほか `sentBody(ws, n)` / `sent[n]` / `sent.length).toBe(n)` が 37 箇所。`sentBody(ws1, 2)` = subscribe は hello → rooms → subscribe の順序に依存する。handshake に 1 request 追加するか順序を変えるだけで 37 箇所落ちるが、仕様 (subscribe が cursor を運ぶ) は変わらない。`sentOp(ws, "subscribe")` のように op で引く helper に置き換える。
 
 #### #6 fs.watch 経路のテストが poll 経路に差し替えられ、watch の回帰が見えなくなった
 
-commit `d062e2fe3b45`、`packages/daemon/test/session-input.test.ts` の `startPolledDaemon` (`CCMSG_AGENTS_POLL_MS: "150"`)。Design rationale は書かれているが、「CI の FSEvents が不安定だから観測対象を変える」は実装の都合で緩めた形。`server.ts:3483` の `fs.watch` → readiness 再判定の経路は今どのテストでも検証されない。watch の経路は unit で `sidecarWatch` に偽イベントを入れて「再判定が走る」を確かめ、poll は poll で別テスト。統合テストは「どちらかで追従する」のままでよい。
+commit `d062e2fe3b45`、`packages/daemon/test/session-input.test.ts` の `startPolledDaemon` (`CCMSG_AGENTS_POLL_MS: "150"`)。Design rationale は書かれているが、「CI の FSEvents が不安定だから観測対象を変える」は実装の都合で緩めた形。`server.ts:3483` の `fs.watch` → readiness 再判定の経路は現在どのテストでも検証されていない。watch 経路は unit で `sidecarWatch` に偽イベントを入れて「再判定が走る」ことを確認し、poll は poll で別テストにする。統合テストは「どちらかで追従する」のままでよい。
 
 #### #7 JSON を文字列として assert
 
-`integration.test.ts:383-384, 835, 910, 1131, 1262`、`broadcast.test.ts:488-489, 560-651`、`one-on-one.test.ts:335` (`toContain('"type":"leave","id":"a2"')`、`includes('"type":"member"')`)。キー順・空白・エスケープに依存。`helpers.ts:253` に `jsonObjectOf` が既にある。行を `StorageEventSchema` で読んで filter する helper に。
+`integration.test.ts:383-384, 835, 910, 1131, 1262`、`broadcast.test.ts:488-489, 560-651`、`one-on-one.test.ts:335` (`toContain('"type":"leave","id":"a2"')`、`includes('"type":"member"')`)。キー順・空白・エスケープに依存している。`helpers.ts:253` に `jsonObjectOf` が既にある。行を `StorageEventSchema` で読んで filter する helper に変える。
 
 #### #8 削られた仕様固定: `storedDraftChange` の「既に映している中身なら null」
 

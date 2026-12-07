@@ -34,6 +34,10 @@ macOS (APFS の system volume)、bun 1.4.2。別 device は `hdiutil create -fs 
 
 `just test` (lint / typecheck を含む): 4250 pass / 1 skip / 0 fail (skip は上の copy の test)。
 
-## 追記: claude の代役のプロセスが ubuntu-26.04 で即座に終わる (session-restart.test)
+## 追記: claude の代役プロセスが ubuntu-26.04 で即座に終了する (session-restart.test)
 
-`packages/daemon/test/session-restart.test.ts` は restart の対象のプロセスの代役を、`/bin/sleep` を `<一時ディレクトリ>/claude` に copy して起動していた (daemon の pid の検証は `ps -p <pid> -o command=` の argv[0] の basename が `claude` であることを見る、[DR-0028](../decisions/DR-0028-session-kill.md))。macOS の `/bin/sleep` は単体の実行ファイルなので通るが、CI の `ci (ubuntu-latest)` では `coreutils: unknown program 'claude'` を出して終わり、daemon は `not_found` で断って 2 件が落ちた。ubuntu-26.04 の coreutils は argv[0] で実行するプログラムを選ぶ multi-call binary (uutils) で、`claude` という名前のプログラムを持たないため、と読める (手元の nix の coreutils も multi-call で、`claude` の名前で起こすと同じ文を出して exit 1 で終わった)。`#!/bin/sh` のスクリプトを `claude` の名前で置く形は使えない: 起動したプロセスの argv は `/bin/sh <スクリプト>` になり、argv[0] が `/bin/sh` なので pid の検証に通らない (macOS の `ps` で確認)。代役は、テストを走らせている bun (`process.execPath`) への `claude` という名前の symlink を `-e` で timer を持たせて起動する形にした。argv[0] は `<一時ディレクトリ>/claude` のまま `ps` に出て (macOS で確認)、SIGTERM で終わる。bun は argv[0] で振る舞いを変えるのが `bunx` / `node` の名前の時だけで、coreutils の実体に依存しない。未検証: ubuntu-26.04 の runner でこの形が通ること (手元に Linux が無い。push 後の CI で確かめる)。
+- **原因**: `packages/daemon/test/session-restart.test.ts` は restart 対象プロセスの代役として `/bin/sleep` を `<一時ディレクトリ>/claude` にコピーして起動していた (daemon の pid 検証は `ps -p <pid> -o command=` の `argv[0]` の basename が `claude` かを見る、[DR-0028](../decisions/DR-0028-session-kill.md))。macOS の `/bin/sleep` は単体バイナリなので通るが、CI の `ci (ubuntu-latest)` では `coreutils: unknown program 'claude'` を出して終了し、daemon が `not_found` で拒否して 2 件落ちた
+- **背景**: ubuntu-26.04 の coreutils は `argv[0]` で実行するプログラムを選ぶ multi-call binary (uutils) であり、`claude` という名前のプログラムを持たないためと読める (手元の nix の coreutils も multi-call で、`claude` の名前で起動すると同じ文を出して exit 1 で終了した)
+- **スクリプト案が使えない理由**: `#!/bin/sh` スクリプトを `claude` の名前で置く形は使えない。起動プロセスの argv が `/bin/sh <スクリプト>` になり、`argv[0]` が `/bin/sh` となるため pid 検証に通らない (macOS の `ps` で確認)
+- **対策**: 代役は、テストを実行している bun (`process.execPath`) への `claude` という名前の symlink に `-e` で timer を持たせて起動する形にした。`argv[0]` は `<一時ディレクトリ>/claude` のまま `ps` に出て (macOS で確認)、SIGTERM で終了する。bun は `argv[0]` で挙動を変えるのが `bunx` / `node` の名前のときのみであり、coreutils の実体に依存しない
+- **未検証**: ubuntu-26.04 runner でこの形が通ること (手元に Linux がないため、push 後の CI で確認する)

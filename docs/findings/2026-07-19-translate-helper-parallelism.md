@@ -4,24 +4,26 @@
 - Related: [DR-0023](../decisions/DR-0023-daemon-local-translation.md), [2026-07-17 macOS Translation PoC](./2026-07-17-macos-translation-poc.md)
 - Environment: macOS 26.5.2 (25F84), macOS SDK 26.5, Apple Swift 6.3.3, arm64, en→ja model installed
 
+結論として、Apple の `Translation.framework` はプロセス・マシン単位で翻訳処理を直列化しているため、helper 側で Task 並列・session pool・複数プロセス化を行っても総所要時間は改善せず、むしろ first response が悪化する。したがって **helper の直列 `readLine()` 実装を維持する**。
+
 ## 判明した事実
 
-1. **現行 helper (1 session + `while let line = readLine()` 直列) は N 個の並列リクエストを直列処理する。** N=16 のとき daemon から一気に stdin に流し込んでも、応答は等間隔 (~700ms) で 1 個ずつ返り、total は 11.2s (= N × 700ms 相当) だった。arrivals 順は入力順と一致していた。
-2. **helper 内での並列化 (Task + `withTaskGroup`) は total を改善しない。** 同一 session を Task 並列で叩く Variant A では total 11.2s (現状比 -0.7%)。arrivals 順が乱れただけで実効的な並列化は発生していない。
-3. **`TranslationSession` を複数インスタンス化 (session pool) しても改善しない。** pool size 2/4/8 いずれも total は 11.1-11.9s、現状と誤差レベルの差。first response は逆に 615-975ms へ後退 (pool 初期化と round-robin の分散オーバーヘッド)。
-4. **helper プロセスを複数立ち上げて負荷分散すると悪化する。** 2 プロセスに N=16 を折半すると total 20.1s (現状比 +79%)、4 プロセスも同水準。同一マシンで並列に走らせても翻訳時間は増えるだけで減らない。
-5. **1 リクエストに N 個 text を詰めた batch (`translations(from:)` 1 呼び出し) と、1 text × N リクエストの直列は同じスループット。** N=16 でどちらも per-item ~560-580ms、total 8.9-9.3s (batch は request/response の overhead が 1 回で済むぶん 20% 弱速い)。
-6. **Translation.framework は プロセス / マシン単位で翻訳処理を serialize している。** session を分けても、プロセスを分けても総所要時間が変わらず、プロセス分けは context switch 分だけ悪化する挙動から、Neural Engine / 共有翻訳エンジン側で単一 worker が待ち行列を捌いていると推定される。API 側 (session、Task、プロセス) で並列度を上げる余地は無い。
-7. **並列送信のもとで現状の直列 readLine は「先頭段落が最も早く返る」性質を持つ。** N=16 で first response は 302ms、Variant B (pool) は 726ms。段落を UI に順次表示する UX では現状のほうが体感が良い。
+1. **現行 helper（1 session + `while let line = readLine()` 直列）は N 個の並列リクエストを直列処理する。** N=16 のとき daemon から一気に stdin に流し込んでも、応答は等間隔（~700ms）で 1 件ずつ返り、total は 11.2s（N × 700ms 相当）だった。到着順は入力順と一致した。
+2. **helper 内での並列化（Task + `withTaskGroup`）は total を改善しない。** 同一 session を Task 並列で叩く Variant A では total 11.2s（現状比 -0.7%）。到着順が乱れただけで実効的な並列化は起きなかった。
+3. **`TranslationSession` を複数インスタンス化（session pool）しても改善しない。** pool size 2 / 4 / 8 のいずれも total は 11.1–11.9s で現状と誤差範囲。first response は逆に 615–975ms へ悪化した（pool 初期化と round-robin のオーバーヘッド）。
+4. **helper プロセスを複数起動して負荷分散すると悪化する。** 2 プロセスに N=16 を折半すると total 20.1s（現状比 +79%）、4 プロセスも同水準。同一マシンで並列実行しても翻訳時間は増えるだけで減らない。
+5. **1 リクエストに N 個のテキストを詰めた batch（`translations(from:)` 1 呼び出し）と、1 text × N リクエストの直列はスループットがほぼ同等。** N=16 でどちらも per-item ~560–580ms、total 8.9–9.3s（batch は request/response の往復オーバーヘッドが 1 回で済むぶん 20% 弱速い）。
+6. **`Translation.framework` はプロセス / マシン単位で翻訳処理を直列化している。** session を分けてもプロセスを分けても総所要時間が変わらず、プロセス分割では context switch 分だけ悪化する。Neural Engine / 共有翻訳エンジン側で単一 worker が待ち行列を処理していると推定され、API 側（session・Task・プロセス）で並列度を上げる余地はない。
+7. **並列送信下での直列 `readLine()` は「先頭段落が最も早く返る」性質を持つ。** N=16 で first response は 302ms、Variant B（pool）は 726ms。段落を UI に順次表示する UX では現状のほうが体感が良い。
 
 ## 実用的な示唆 / ベストプラクティス
 
-- **helper の並列化は実装しない (= 現状維持)**。DR-0023 の 1 op = 1 段落の設計は helper 側での並列度に依存していない。
-- **理由**: Translation.framework がプロセス/デバイス側で serialize しているため、helper 内で session / Task / process を増やしても total は変わらない。追加した並列化コード (Actor Writer、Dispatcher、TaskGroup 管理) の複雑さと first-response の悪化だけが残る (design-priority.md「悪くする変更を入れない」)。
-- **1 op = 1 段落は保つ**。1 request に 8 段落詰め込むと 4-8s wedge のあいだ daemon はキャンセル手段なく待たされる。1 op = 1 段落なら watchdog (input length に比例) を段落単位で発火でき、次段落の受信は独立に進む。
-- **並列送信は保つ (webui 側 `Promise.all(paragraphs.map(...))`)**。helper が直列でも、request 発火が並列なら「先頭段落から順に arrive する」効果があり、UI に段落単位で流し込める。webui が段落間で await にすると first response が入力順の 1 番目に固定される (= 現状) が、それは並列送信でも変わらない (先頭が最初に完成するのが実測値だから)。
-- **将来 Translation.framework が並列化されたら再実測する**。同じベンチスクリプト (`scratchpad/bench.ts`) で回帰確認できる。
-- **kawaz 指摘** への回答: 直列 readLine は「並列化サボり」ではなく **Translation.framework 側の制約に合わせた設計** で、並列化しても総所要時間は変わらず (むしろ first response が遅くなる)。helper 内での並列度向上は現状の Apple の翻訳エンジン API では不可能。
+- **helper の並列化は実装しない（現状維持）。** DR-0023 の 1 op = 1 段落の設計は helper 側での並列度に依存していない。
+- **判断根拠**: `Translation.framework` がデバイス側で直列化しているため、helper 内で session / Task / process を増やしても total は変わらない。並列化コード（Actor Writer、Dispatcher、TaskGroup 管理）の複雑さと first response 悪化だけが残る（`design-priority.md`「悪くする変更を入れない」）。
+- **1 op = 1 段落を維持する**: 1 request に 8 段落を詰め込むと 4–8s の処理中に daemon からキャンセルする手段がない。1 op = 1 段落なら入力長比例の watchdog を段落単位で発火でき、次段落の受信も独立に進む。
+- **webui 側の並列送信（`Promise.all(paragraphs.map(...))`）を維持する**: helper が直列でもリクエスト発火が並列なら先頭段落から順次到着し、UI へ段落単位で流し込める（実測上も先頭段落が最初に完了する）。
+- **将来 `Translation.framework` が並列化されたら再実測する**: 同じベンチスクリプト（`scratchpad/bench.ts`）で回帰確認できる。
+- **kawaz 指摘への回答**: 直列 `readLine()` は「並列化サボり」ではなく **`Translation.framework` の制約に合わせた設計**であり、並列化しても総所要時間は変わらない（むしろ first response が遅くなる）。現行の Apple 翻訳エンジン API では helper 内の並列度向上は不可能。
 
 ## 検証の詳細
 
@@ -92,4 +94,4 @@ Translation.framework は XPC 経由で system service (`translationd` 相当) �
 - Variant A helper: `scratchpad/main-parallel-task.swift`
 - Variant B helper: `scratchpad/main-parallel-pool.swift`
 
-いずれも scratchpad (`/private/tmp/claude-501/-Users-kawaz--local-share-repos-github-com-kawaz-claude-ccmsg/fef5e6c9-cf46-4361-855e-fd204f82222d/scratchpad/`) に置いた。リポには含めない (再計測時は同じ手順で作り直せる)。
+いずれもリポジトリ外の作業用 scratchpad に置いた。リポジトリには含めない（再計測時は同じ手順で再現できる）。

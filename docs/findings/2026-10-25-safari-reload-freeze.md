@@ -313,14 +313,14 @@ pcap で「fragment が出ていて、iPhone からの ACK が途切れ、Caddy 
 - Mac の Chrome で `chrome://flags/#enable-quic` を Disabled にして画像を貼る。止まらなくなれば、画像の件は HTTP/3 の経路の問題
 - iOS の Safari には利用者が HTTP/3 を切る設定が無い (kawaz が実機で確認) ので、iPhone の側からは切り分けられない
 
-## 直し方の候補 (前段側の作業、確かめてから)
+## 直し方の候補 (前段側の作業、確認してから)
 
-狙いは、前段の Caddy が 1280 バイトを超える QUIC の packet を出さないようにすること、または HTTP/3 を使わせないこと。
+狙いは、前段の Caddy が 1280 バイトを超える QUIC パケットを出さないようにすること、または HTTP/3 を使わせないこと。
 
-- **quic-go の packet size の探索を止める**: quic-go には `quic.Config.DisablePathMTUDiscovery` がある (v0.63.0 の型定義で確認)。止めれば packet size は `InitialPacketSize` (Caddy では 1200) のままで、IPv4 で MTU 1280 の interface に収まる。ただし Caddy v2.11.7 はこの項目を設定として出していない。`ListenQUIC` の `quic.Config` は `InitialPacketSize: 1200`、`Allow0RTT`、`Tracer` の 3 つだけで、利用者が変えられるのは `allow_0rtt` だけ。前段の binary に入っている quic-go の環境変数は `QUIC_GO_DISABLE_ECN` / `QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING` / `QUIC_GO_DISABLE_CLIENTHELLO_SCRAMBLING` / `QUIC_GO_LOG_LEVEL` で、size の探索を止めるものは無い。止めるには Caddy の source を変えた build が要る
-  - 前段の `bin/caddy` は、前段のリポの `just caddy-fetch` が Caddy の公式の build server (`caddyserver.com/api/download`、route53 と caddy-exec の plugin 入り) から取ってきて ad-hoc 署名したもので、手元では build していない。source を変えるには、手元で build する形 (xcaddy で Caddy の本体を手元で変えた source に差し替える等。手順は未確認) に切り替える必要がある
-- **Tailscale の IPv6 で繋ぐようにする**: IPv6 では DF が効き (上の表)、EMSGSIZE で interface の MTU に収まる大きさ (UDP の本文で 1232 バイト) に留まる。前段のホスト名の DNS の答え方の変更になる
-- **Tailscale を通る client に HTTP/3 を出さない**: 前段の site は tailnet からの接続しか受けず、この Mac の Chrome も自分の Tailscale の address 経由で繋いでいる。そのため実質は前段で HTTP/3 を止めること (`servers { protocols h1 h2 }`) と同じ。ホストを絞るなら `Alt-Svc` を落とす形 (この形を使った報告はあるが、ここでは試していない)
+- **quic-go の packet size 探索を止める**: quic-go には `quic.Config.DisablePathMTUDiscovery` がある (v0.63.0 の型定義で確認)。止めれば packet size は `InitialPacketSize` (Caddy では 1200) のままとなり、IPv4 で MTU 1280 の interface に収まる。ただし Caddy v2.11.7 はこの項目を設定として公開していない。`ListenQUIC` の `quic.Config` は `InitialPacketSize: 1200`、`Allow0RTT`、`Tracer` の 3 つだけで、利用者が変えられるのは `allow_0rtt` のみ。前段 binary に含まれる quic-go の環境変数は `QUIC_GO_DISABLE_ECN` / `QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING` / `QUIC_GO_DISABLE_CLIENTHELLO_SCRAMBLING` / `QUIC_GO_LOG_LEVEL` で、size 探索を止めるものはない。止めるには Caddy のソースを変更したビルドが必要
+  - 前段の `bin/caddy` は、前段リポの `just caddy-fetch` が Caddy 公式ビルドサーバ (`caddyserver.com/api/download`、route53 と caddy-exec plugin 入り) から取得して ad-hoc 署名したものであり、手元ではビルドしていない。ソースを変えるには、手元ビルド (xcaddy で Caddy 本体をローカル変更ソースに差し替える等。手順未確認) への切り替えが必要
+- **Tailscale の IPv6 で繋ぐようにする**: IPv6 では DF が効き (上の表)、EMSGSIZE で interface の MTU に収まる大きさ (UDP ペイロード 1232 バイト) に留まる。前段ホスト名の DNS 応答の変更になる
+- **Tailscale 経由のクライアントに HTTP/3 を出さない**: 前段の site は tailnet からの接続しか受けず、この Mac の Chrome も自身の Tailscale address 経由で繋いでいる。そのため実質は前段で HTTP/3 を止めること (`servers { protocols h1 h2 }`) と同じ。ホストを絞るなら `Alt-Svc` を落とす形 (この形を使った報告はあるが、ここでは未検証)
 
 ## ローカルで試したこと
 

@@ -2,8 +2,8 @@
 
 - Date: 2026-10-25
 - 対象: Claude Code 2.1.309
-- 動機: 起動コマンドの例 ([runbook session-launcher-setup](../runbooks/session-launcher-setup.md)) と契約 ([launch-command](../design/launch-command.md)) は、起動の入力の `prompt` を `claude … -- "<prompt>"` の形で渡す。`-` で始まる prompt (`--version`、`-p hi`) が claude の option として読まれず、本文のまま最初の prompt になるかを確かめる
-- 方法: 一時ディレクトリに `CLAUDE_CONFIG_DIR` / `HOME` / `TMPDIR` / cwd を置き、`env -i` で `PATH` / `TERM` / `DISABLE_AUTOUPDATER` 以外の環境変数を落として `claude -p --output-format json <args> </dev/null` を起動した。認証情報は無いので、model の応答が要る prompt は API を呼ばずに終わる (`duration_api_ms: 0`)。判定は stdout の `session_id` と、config dir の `projects/<cwd の slug>/<session_id>.jsonl` の user 行の `message.content`
+- 動機: 起動コマンドの例 ([runbook session-launcher-setup](../runbooks/session-launcher-setup.md)) と契約 ([launch-command](../design/launch-command.md)) は、起動入力の `prompt` を `claude … -- "<prompt>"` の形で渡す。`-` で始まる prompt (`--version`、`-p hi`) が claude の option として読まれず、本文のまま最初の prompt になるかを確認する
+- 方法: 一時ディレクトリに `CLAUDE_CONFIG_DIR` / `HOME` / `TMPDIR` / cwd を置き、`env -i` で `PATH` / `TERM` / `DISABLE_AUTOUPDATER` 以外の環境変数を落として `claude -p --output-format json <args> </dev/null` を起動した。認証情報はないため、model の応答が必要な prompt は API を呼ばずに終了する (`duration_api_ms: 0`)。判定は stdout の `session_id` と、config dir の `projects/<cwd の slug>/<session_id>.jsonl` の user 行の `message.content`
 
 ## 判明した事実
 
