@@ -68,7 +68,7 @@ import { type FactsState, newFactsState } from "./facts.ts";
 import { type ForkState, newForkState } from "./fork-ask.ts";
 import type { TerminalState } from "./own-terminal.ts";
 import { newPromptSendState, type PromptSendState } from "./prompt-send.ts";
-import { newPipeState, type PipeState } from "./module-pipe.ts";
+import { newPipeState, type PipeState, seenOnPipe } from "./module-pipe.ts";
 import { type LifecycleState, newLifecycleState } from "./session-lifecycle.ts";
 import { newSidecarState, type SidecarState } from "./sidecar.ts";
 import { registerToolCalls } from "./tools.ts";
@@ -120,6 +120,6 @@ export function register(on: On): ModuleState {
   registerBus(on, state);
   registerForkReports(on, state);
   registerToolCalls(on, state);
-  registerEventSamples(on, state);
+  registerEventSamples(on, state, (event, e) => seenOnPipe(state, event, e));
   return state;
 }

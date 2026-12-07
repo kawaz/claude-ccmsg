@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as v from "valibot";
 import { type JsonObject, JsonObjectSchema } from "@ccmsg/protocol";
-import { stateDirOf } from "@ccmsg/protocol/module-op";
+import { stateDirOf, unknownOpRefusalMsg } from "@ccmsg/protocol/module-op";
 import { NOTHING_TO_REPLY_TEXT } from "@ccmsg/protocol/nothing-to-reply";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
 import { CCMSG_TOOLS } from "@ccmsg/protocol/peer-tools";
@@ -29,7 +29,13 @@ import {
   SidecarRunIdSchema,
 } from "@ccmsg/protocol/sidecar";
 import { concern, fanOut } from "./bus.ts";
-import { type FakePipes, fakePipes } from "./fake-pipe.ts";
+import {
+  type FakeDaemon,
+  type FakePipe,
+  type FakePipes,
+  fakePipes,
+  takesAll,
+} from "./fake-pipe.ts";
 import { type ModuleState, register } from "./register.ts";
 import {
   AnyInputSchema,
@@ -190,11 +196,15 @@ interface Fake {
   /** Each `POST /op` the module made other than `session_facts`,
    * `sidecar_reply` and `ping`: the socket and the body, in order. */
   asked: { socketPath: string | undefined; body: JsonObject }[];
-  /** Each reply the module handed the daemon (`sidecar_reply`), with the sid
-   * its hello named, in order. Kept apart from `asked` as the facts are. */
+  /** Each reply the module handed the daemon (`sidecar_reply`, on its pipe),
+   * with the session the pipe's run was named as when it came, in order.
+   * Kept apart from `asked` as the facts are. */
   replies: { sid: string; reply: SidecarReply }[];
-  /** The bodies of each `transcript_push` the module asked, in order. */
+  /** Each `transcript_push` the module asked on its pipe, in order. */
   pushes: JsonObject[];
+  /** The children the module holds open (`$.process.open`, DR-0071): its
+   * pipes, whose other end is the daemon of this engine. */
+  pipes: FakePipes | undefined;
 
   /** Each `ccmsg sidecar begin` the module ran, with the sid and the cwd it
    * named, in order. Kept apart from `runs` as the facts are. */
@@ -326,15 +336,16 @@ function fakeEngine(
      * Error is what reading it rejects with. The plugin's package.json is
      * there unless given. */
     files?: Record<string, string | Error>;
-    /** What the daemon answers a `transcript_push` with, given the body: ok
-     * when absent. */
-    pushed?: (body: JsonObject) => Promise<{ status: number; text: string }>;
+    /** What the daemon answers a `transcript_push` with, given the request:
+     * ok when absent. */
+    pushed?: (request: JsonObject) => Promise<{ text: string }>;
     /** What the daemon answers `agy_models` with: AGY_CHOICES when absent,
      * a function answering each ask in turn. */
     agyModels?: () => OpAnswer;
     /** The children the module holds open (`$.process.open`, DR-0071):
-     * absent, an engine without `$.process.open`. */
-    pipes?: FakePipes;
+     * pipes to this engine's daemon when absent; null, an engine without
+     * `$.process.open` (a Claude Code before 2.1.336). */
+    pipes?: FakePipes | null;
   } = {},
 ): Fake {
   // HYOUI_NAMESPACE is still exported by environments set up for older hyoui;
@@ -385,6 +396,49 @@ function fakeEngine(
   const socketThere = (file: string): boolean =>
     (sockets === "up" && file === `${stateDir()}/http.sock`) ||
     (sockets !== "none" && file === `${stateDir()}/daemon.sock`);
+  // The daemon at the other end of the pipes: it takes the run's name (a
+  // daemon from before the name refuses the op it does not know), and keeps
+  // what each request on a pipe carries.
+  const named = new Map<FakePipe, string>();
+  const pipeDaemon: FakeDaemon = (pipe, request) => {
+    const answer = (body: JsonObject): void => {
+      pipe.write(`${JSON.stringify({ ...body, request_id: request.request_id ?? null })}\n`);
+    };
+    if (request.op === "module_hello") {
+      if (sockets === "old") {
+        answer({
+          ok: false,
+          error: { code: "invalid_args", msg: unknownOpRefusalMsg("module_hello") },
+        });
+        return;
+      }
+      if (typeof request.sid === "string") named.set(pipe, request.sid);
+      answer({ ok: true });
+      return;
+    }
+    if (request.op === "sidecar_reply") {
+      const read = parseWith(ReplyRequestSchema, request);
+      if (!read.ok) throw new Error(`reply not readable: ${read.failure.summary}`);
+      replies.push({ sid: named.get(pipe) ?? "", reply: read.value.reply });
+      answer({ ok: true });
+      return;
+    }
+    if (request.op === "transcript_push") {
+      pushes.push(request);
+      if (options.pushed === undefined) {
+        answer({ ok: true });
+        return;
+      }
+      void options.pushed(request).then(({ text }) => {
+        const read = parseWith(OpBodyTextSchema, text);
+        if (!read.ok) throw new Error(`not a reply: ${read.failure.summary}`);
+        answer(read.value);
+      });
+      return;
+    }
+    answer({ ok: true });
+  };
+  const pipes = options.pipes === null ? undefined : (options.pipes ?? fakePipes(pipeDaemon));
   const answering = (status: number, reply: object) => ({
     status,
     ok: status >= 200 && status < 300,
@@ -531,19 +585,19 @@ function fakeEngine(
         spawns.push({ argv, stream });
         return stream.gen;
       },
-      // Without `pipes`, the engine of a Claude Code before 2.1.336, which
-      // has no `$.process.open`.
+      // Without pipes, the engine of a Claude Code before 2.1.336, which has
+      // no `$.process.open`.
       open: async (request) => {
-        if (options.pipes === undefined) throw new TypeError("$.process.open is not a function");
-        return options.pipes.open(request);
+        if (pipes === undefined) throw new TypeError("$.process.open is not a function");
+        return pipes.open(request);
       },
       send: async (input) => {
-        if (options.pipes === undefined) throw new TypeError("$.process.send is not a function");
-        return options.pipes.send(input);
+        if (pipes === undefined) throw new TypeError("$.process.send is not a function");
+        return pipes.send(input);
       },
       read: async (input) => {
-        if (options.pipes === undefined) throw new TypeError("$.process.read is not a function");
-        return options.pipes.read(input);
+        if (pipes === undefined) throw new TypeError("$.process.read is not a function");
+        return pipes.read(input);
       },
     },
     tool: {
@@ -568,22 +622,6 @@ function fakeEngine(
           if (!read.ok) throw new Error(`facts not readable: ${read.failure.summary}`);
           factsSent.push({ sid: request.value.hello.sid, facts: read.value.facts });
           return answering(200, { ok: true, request_id: "op" });
-        }
-        if (request.value.op === "sidecar_reply") {
-          const read = parseWith(ReplyRequestSchema, body.value);
-          if (!read.ok) throw new Error(`reply not readable: ${read.failure.summary}`);
-          replies.push({ sid: request.value.hello.sid, reply: read.value.reply });
-          return answering(200, { ok: true, request_id: "op" });
-        }
-        if (request.value.op === "transcript_push") {
-          pushes.push(body.value);
-          if (options.pushed === undefined) return answering(200, { ok: true, request_id: "op" });
-          const answered = await options.pushed(body.value);
-          return {
-            ...answered,
-            ok: answered.status >= 200 && answered.status < 300,
-            headers: { "content-type": "application/json" },
-          };
         }
         if (request.value.op === "agy_models") {
           agyModelsAsked.count += 1;
@@ -649,6 +687,7 @@ function fakeEngine(
     asked,
     replies,
     pushes,
+    pipes,
     begins,
     runs,
     checks,
@@ -1578,8 +1617,8 @@ describe("a session that changes its id (/clear)", () => {
       result: { outcome: "not_delivered", reason: "session_changed" },
     });
     expect(fake.fills).toEqual([]);
-    // Answered under the id the request came to, which the daemon pairs it
-    // with: the same process ran it (DR-0046 §3).
+    // Answered on the pipe of the run the request came to, which the daemon
+    // pairs it with (DR-0071 Q3).
     expect(fake.replies.map((r) => r.sid)).toEqual([oldSid]);
     expect(fake.runs).toEqual([]);
   });
@@ -1639,20 +1678,15 @@ describe("requests the module answers without running prompt.send", () => {
     );
   });
 
+  // The reply goes on the module's pipe (DR-0071 §6 stage 2); no pipe open
+  // (no daemon runs, or the pipe is being opened again) is nothing sent.
   test("a reply that cannot be sent is logged, and answering does not throw", async () => {
     const fake = fakeEngine();
-    fake.$.http = {
-      fetch: async () => {
-        throw new Error("aborted: no complete answer within 30000ms");
-      },
-    };
     const state = registerOn(fake);
     expect(
       await answer(fake.$, state, fake.sid.value, 0, '{"v":1,"op":"describe","id":"q6","args":{}}'),
     ).toBeUndefined();
-    expect(fake.logs).toContain(
-      "ccmsg: reply q6 not sent: Error: aborted: no complete answer within 30000ms",
-    );
+    expect(fake.logs).toContain("ccmsg: reply q6 not sent (no_daemon): no pipe is open");
   });
 
   test("describe lists the ops and the ccmsg version beside the module", async () => {
@@ -5055,11 +5089,19 @@ describe("transcript_push", () => {
   const rowsOf = (body: JsonObject | undefined) => body?.["rows"];
   const PushedUuidsSchema = v.object({ rows: v.array(v.object({ uuid: v.string() })) });
 
+  /** The session started: the module's pipe, which the pushes go on, is
+   * open and its run named (DR-0071 §6 stage 2). */
+  async function started(fake: Fake): Promise<void> {
+    await fire(fake, "session.start", START, async () => ({}));
+    await settle();
+  }
+
   // 何を保証するか: 行は会話に入った後に、uuid・door・中身をそのまま渡す。
   // subagent の行は agent_id を付ける。module は中身を読まない。
   test("a row that went in is pushed as it is, a subagent's with its agent id", async () => {
     const fake = fakeEngine();
     registerOn(fake);
+    await started(fake);
     await fire(fake, "session.append", ROW, async () => ({}));
     await settle();
     await fire(
@@ -5090,6 +5132,7 @@ describe("transcript_push", () => {
   test("a row with empty content is not pushed, one with content is", async () => {
     const fake = fakeEngine();
     registerOn(fake);
+    await started(fake);
     const hook = (uuid: string, content: JsonObject[]) => ({
       uuid,
       door: "hook-context",
@@ -5123,6 +5166,7 @@ describe("transcript_push", () => {
       },
     });
     registerOn(fake);
+    await started(fake);
     for (const uuid of ["r1", "r2", "r3"]) {
       await fire(fake, "session.append", { ...ROW, uuid }, async () => ({}));
     }
@@ -5505,7 +5549,7 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
   // DR-0071 §8: a Claude Code before 2.1.336 has no `$.process.open`. The
   // module keeps no pipe and says so once; the sidecar is kept as before.
   test("a Claude Code without $.process.open: no pipe, one line in the debug log", async () => {
-    const fake = fakeEngine();
+    const fake = fakeEngine({ pipes: null });
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
     await settle();
@@ -5535,4 +5579,154 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
       expect(pipes.opened).toEqual([]);
     });
   }
+
+  const ROW = { uuid: "u-1", door: "prompt", message: { type: "user" } };
+  const DESCRIBE = '{"v":1,"op":"describe","id":"d1","args":{}}';
+
+  // DR-0071 §6 stage 2: the rows that went into the conversation and the
+  // replies to the daemon's requests go on the pipe, not `POST /op`.
+  test("the rows and the replies go on the pipe as the run named there", async () => {
+    const fake = fakeEngine();
+    registerOn(fake);
+    await fire(fake, "session.start", START, async () => ({}));
+    await settle();
+    await fire(fake, "session.append", ROW, async () => ({}));
+    spawned(fake, 0).stream.push(`${DESCRIBE}\n`);
+    await nextReply(fake);
+    await settle();
+    const ops = fake.pipes?.opened[0]?.requests.map((r) => r.op);
+    expect(ops).toEqual(["module_hello", "transcript_push", "sidecar_reply"]);
+    expect(fake.asked).toEqual([]);
+  });
+
+  // DR-0071 Q5: a daemon from before the pipe's name is told by its refusal
+  // of the name; neither the rows nor the replies go to it, nor by another
+  // way (POST /op): the session's next begin replaces that daemon.
+  test("a daemon from before the pipe's name: rows and replies are not sent (outdated)", async () => {
+    const fake = fakeEngine({ sockets: "old" });
+    registerOn(fake);
+    await fire(fake, "session.start", START, async () => ({}));
+    await settle();
+    await fire(fake, "session.append", ROW, async () => ({}));
+    spawned(fake, 0).stream.push(`${DESCRIBE}\n`);
+    for (let i = 0; i < 5; i++) await settle();
+    expect(fake.logs).toContain("ccmsg: transcript_push not delivered (outdated)");
+    expect(fake.logs).toContain(
+      "ccmsg: reply d1 not sent (outdated): the daemon is older than this plugin",
+    );
+    expect(fake.pipes?.opened[0]?.requests.map((r) => r.op)).toEqual(["module_hello"]);
+    expect(fake.asked).toEqual([]);
+  });
+
+  // DR-0071 Q3: after /clear the same pipe is named under the new id. Until
+  // the daemon took that name, a row of the new session is not sent (the
+  // daemon would read it off the old id's transcript); a reply to a request
+  // that came under the old id goes on the pipe as it is, for the daemon
+  // pairs it with the run the request was written to.
+  test("/clear: until the new name is taken, rows are not sent and replies go", async () => {
+    const NEW = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const held: { request?: JsonObject; pipe?: FakePipe } = {};
+    const pipes = fakePipes((pipe, request) => {
+      if (request.op === "module_hello" && request.sid === NEW) {
+        held.request = request;
+        held.pipe = pipe;
+        return;
+      }
+      takesAll(pipe, request);
+    });
+    // A /rename that came before /clear runs until the test lets it end.
+    let renamed: () => void = () => {};
+    const renaming = new Promise<void>((resolve) => {
+      renamed = resolve;
+    });
+    const fake = fakeEngine({
+      pipes,
+      commandRun: async (input) => {
+        if (input.command === "rename") await renaming;
+      },
+    });
+    registerOn(fake);
+    await fire(fake, "session.start", START, async () => ({}));
+    await settle();
+    spawned(fake, 0).stream.push(
+      '{"v":1,"op":"session.rename","id":"r1","args":{"name":"before clear"}}\n',
+    );
+    await settle();
+    await fire(fake, "command.run", command("clear"), async () => {
+      fake.sid.value = NEW;
+      return {};
+    });
+    await settle();
+    await fire(fake, "session.append", ROW, async () => ({}));
+    await settle();
+    expect(fake.logs).toContain("ccmsg: transcript_push not delivered (no_daemon)");
+    // The request that came under the old id is answered now.
+    renamed();
+    for (let i = 0; i < 5; i++) await settle();
+    const requests = () => pipes.opened[0]?.requests.map((r) => [r.op, r.sid ?? null]) ?? [];
+    expect(requests()).toEqual([
+      ["module_hello", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"],
+      ["module_hello", NEW],
+      ["sidecar_reply", null],
+    ]);
+    if (held.pipe === undefined || held.request === undefined) throw new Error("no new name");
+    takesAll(held.pipe, held.request);
+    await settle();
+    await fire(fake, "session.append", { ...ROW, uuid: "u-2" }, async () => ({}));
+    await settle();
+    expect(requests().at(-1)).toEqual(["transcript_push", null]);
+  });
+
+  // DR-0070: the engine raises the module's own calls on its pipe through
+  // the `*` hook too (an open and each send as `process.spawn`, each read as
+  // `process.read`). The sends and the reads are not kept; the open is.
+  test("the module's own sends to its pipe and reads of it are not kept as samples", async () => {
+    const inner = fakePipes();
+    const argv = ["/plugin/bin/ccmsg", "sidecar", "pipe"];
+    const raised: { fake?: Fake } = {};
+    const raise = async (event: string, e: object): Promise<void> => {
+      const fake = raised.fake;
+      const hook = fake?.hooks["*"][0]?.[0];
+      if (fake === undefined || hook === undefined) return;
+      await hook(
+        fake.$,
+        e,
+        Object.assign(async () => ({}), { event }),
+      );
+    };
+    const pipes: FakePipes = {
+      opened: inner.opened,
+      open: async (request) => {
+        await raise("process.spawn", { argv: request.argv, cwd: "/w", child: "hch_1" });
+        return inner.open(request);
+      },
+      send: async (input) => {
+        await raise("process.spawn", { argv, cwd: "/w", child: "hch_1", input: input.text });
+        return inner.send(input);
+      },
+      read: async (input) => {
+        await raise("process.read", { token: input.token, as: "text", subject: { argv } });
+        return inner.read(input);
+      },
+    };
+    const fake = fakeEngine({ pipes });
+    raised.fake = fake;
+    const state = registerOn(fake);
+    await fire(fake, "session.start", START, async () => ({}));
+    await settle();
+    await fire(fake, "session.append", ROW, async () => ({}));
+    await settle();
+    await raise("process.spawn", {
+      argv: ["git", "status"],
+      cwd: "/w",
+      child: "hch_2",
+      input: "x",
+    });
+    expect(inner.opened[0]?.requests.map((r) => r.op)).toEqual(["module_hello", "transcript_push"]);
+    expect(state.eventSamples.kinds.get("process.read")).toBeUndefined();
+    expect(state.eventSamples.kinds.get("process.spawn")?.map((r) => r.event)).toEqual([
+      { argv: ["git", "status"], cwd: "/w", child: "hch_2", input: "x" },
+      { argv, cwd: "/w", child: "hch_1" },
+    ]);
+  });
 });

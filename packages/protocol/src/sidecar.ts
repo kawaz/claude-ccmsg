@@ -634,10 +634,11 @@ export function sidecarReplySchema<R extends v.GenericSchema>(result: R): Sideca
   ]);
 }
 
-/** A reply as it travels: from the module, over `POST /op` (DR-0046), to the
- * daemon. Its `result` is the op's, and which op a reply answers is known
- * only to whoever sent the request, so the result is read there, by the op's
- * schema (`SIDECAR_OPS[op].result`), and not on the way. That keeps a result
+/** A reply as it travels: from the module, on its pipe (DR-0071), or over
+ * `POST /op` (DR-0046) from a module of an earlier build, to the daemon. Its
+ * `result` is the op's, and which op a reply answers is known only to
+ * whoever sent the request, so the result is read there, by the op's schema
+ * (`SIDECAR_OPS[op].result`), and not on the way. That keeps a result
  * of a shape one side does not know (another ccmsg version) an answer the
  * asker can act on at once, rather than a reply refused in transit and waited
  * for in vain. */

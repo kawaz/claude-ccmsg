@@ -2,15 +2,18 @@
 // as they go in (DR-0045 §2): what the engine's `session.append` carries, not
 // read for what it says. The daemon reads the transcript's jsonl on them for
 // the Timelines that follow the session, and later finds in them what it acts
-// on. One push at a time, in the order the rows went in; the rows that went
-// in while a push was out go together in the next. A push that does not
-// arrive is dropped, and its rows are read from the jsonl with the next one.
+// on. The pushes go on the module's pipe as the run (DR-0071 §6, stage 2),
+// one at a time, in the order the rows went in; the rows that went in while a
+// push was out go together in the next (the daemon serves the requests of a
+// connection side by side, so two pushes out at once could land out of
+// order). A push that does not arrive is dropped, not sent again, and its
+// rows are read from the jsonl with the next one (DR-0071 Q6).
 import * as v from "valibot";
 import type { TranscriptPushRow } from "@ccmsg/protocol";
 import { JsonValueSchema } from "@ccmsg/protocol/json-value";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
-import { daemonOp } from "./daemon-op.ts";
 import type { Engine } from "./engine.ts";
+import { type PipeState, pipeOp } from "./module-pipe.ts";
 
 /** What the module reads of `session.append`: the row's uuid, the door it
  * went in by, whose conversation it is in, and the row as the engine has it. */
@@ -48,7 +51,7 @@ export function newTranscriptPushState(): TranscriptPushState {
  * a row with no content, are not pushed. Never rejects. */
 export function rowAppended<R>(
   $: Engine,
-  state: TranscriptPushState,
+  state: TranscriptPushState & PipeState,
   input: v.InferOutput<typeof SessionAppendInputSchema>,
   result: R,
 ): void {
@@ -64,13 +67,14 @@ export function rowAppended<R>(
 }
 
 /** Push the rows waiting, and those that come while each push is out, until
- * none waits. */
-async function pushAll($: Engine, state: TranscriptPushState): Promise<void> {
+ * none waits. Each push is asked as the session's id now. */
+async function pushAll($: Engine, state: TranscriptPushState & PipeState): Promise<void> {
   state.pushing = true;
   try {
     while (state.unpushed.length > 0) {
       const rows = state.unpushed.splice(0);
-      const asked = await daemonOp($, { op: "transcript_push", rows });
+      const sid = await $.session.id();
+      const asked = await pipeOp($, state, { op: "transcript_push", rows }, { asSession: sid });
       if (asked.kind === "answered") {
         if (!parseWith(PushedTextSchema, asked.text).ok) {
           $.ui.log(`ccmsg: transcript_push refused: ${asked.text}`, { to: "debug" });

@@ -7,14 +7,20 @@ import { describe, expect, test } from "bun:test";
 import type { JsonObject } from "@ccmsg/protocol";
 import type { Engine } from "./engine.ts";
 import { type FakeDaemon, type FakePipe, fakePipes, takesAll } from "./fake-pipe.ts";
+import { unknownOpRefusalMsg } from "@ccmsg/protocol/module-op";
 import {
   askOverPipe,
   NAME_RETRY_MS,
   newPipeState,
   PIPE_REOPEN_MAX_MS,
   PIPE_REOPEN_MIN_MS,
+  PIPE_REPLY_MAX_MS,
+  PIPE_SEND_MAX_UNITS,
   PIPE_STABLE_MS,
   type PipeState,
+  pipeOp,
+  seenOnPipe,
+  sendPieces,
   startPipe,
 } from "./module-pipe.ts";
 import type { LifecycleState } from "./session-lifecycle.ts";
@@ -370,5 +376,246 @@ describe("requests and their replies", () => {
       'ccmsg pipe: dropped a line: {"ev":"peers","peers":[]}',
       "ccmsg pipe: dropped a line: not json",
     ]);
+  });
+});
+
+// DR-0071 §6 stage 2: what the module asks as its run (the rows that went
+// into the conversation, the replies to the daemon's requests) goes on the
+// pipe once the daemon took the run's name, and is never sent again (Q6).
+describe("asking the daemon as the run (pipeOp)", () => {
+  /** A daemon that takes the name and answers nothing else: the test writes
+   * those replies. */
+  const namesOnly: FakeDaemon = (pipe, request) => {
+    if (request.op === "module_hello") takesAll(pipe, request);
+  };
+
+  async function named(daemon: FakeDaemon = takesAll) {
+    const held = engine(daemon);
+    startPipe(held.$, held.state);
+    await settle();
+    return { ...held, pipe: pipeAt(held.pipes, 0) };
+  }
+
+  test("named: the request goes out on the pipe and its reply is the answer", async () => {
+    const { $, state, pipe } = await named();
+    const asked = await pipeOp($, state, { op: "ping" });
+    expect(pipe.requests.map((r) => r.op)).toEqual(["module_hello", "ping"]);
+    expect(asked).toEqual({ kind: "answered", text: '{"ok":true,"request_id":"m2"}' });
+  });
+
+  test("no pipe open: no_daemon, nothing sent", async () => {
+    const { $, state } = engine();
+    expect(await pipeOp($, state, { op: "ping" })).toEqual({
+      kind: "no_daemon",
+      reason: "no pipe is open",
+    });
+  });
+
+  test("before the daemon took the name: no_daemon, nothing sent", async () => {
+    const { $, state, pipe } = await named(silent);
+    expect(await pipeOp($, state, { op: "ping" })).toEqual({
+      kind: "no_daemon",
+      reason: "the run is not named yet",
+    });
+    expect(pipe.requests.map((r) => r.op)).toEqual(["module_hello"]);
+  });
+
+  // The rows of the session's conversation are its id's now: asked as the
+  // session, a request goes out only while the run is named as it.
+  test("asked as a session the run is not named as: no_daemon, nothing sent", async () => {
+    const { $, state, pipe } = await named();
+    const other = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    expect(await pipeOp($, state, { op: "ping" }, { asSession: other })).toEqual({
+      kind: "no_daemon",
+      reason: `the run is named as ${SID}, not ${other}`,
+    });
+    expect((await pipeOp($, state, { op: "ping" }, { asSession: SID })).kind).toBe("answered");
+    expect(pipe.requests.map((r) => r.op)).toEqual(["module_hello", "ping"]);
+  });
+
+  test("the pipe ending before the reply: unanswered, and not sent again on the next pipe", async () => {
+    const { $, state, pipe, pipes, timers } = await named(namesOnly);
+    const asked = pipeOp($, state, { op: "ping" });
+    await settle();
+    pipe.exit(0);
+    expect(await asked).toEqual({ kind: "unanswered", reason: "the pipe ended before the reply" });
+    fireTimer(timers, PIPE_REOPEN_MIN_MS);
+    await settle();
+    expect(pipeAt(pipes, 1).requests.map((r) => r.op)).toEqual(["module_hello"]);
+    // While no pipe is open, nothing is sent.
+    pipeAt(pipes, 1).exit(0);
+    await settle();
+    expect((await pipeOp($, state, { op: "ping" })).kind).toBe("no_daemon");
+  });
+
+  test("no reply within the bound: unanswered, and what waits behind it goes on", async () => {
+    const { $, state, pipe, timers } = await named(namesOnly);
+    const asked = pipeOp($, state, { op: "ping" });
+    await settle();
+    fireTimer(timers, PIPE_REPLY_MAX_MS);
+    expect(await asked).toEqual({
+      kind: "unanswered",
+      reason: `no reply within ${String(PIPE_REPLY_MAX_MS / 1000)} s`,
+    });
+    const next = pipeOp($, state, { op: "ping" });
+    await settle();
+    pipe.write(`${JSON.stringify({ ok: true, request_id: pipe.requests[2]?.request_id })}\n`);
+    expect((await next).kind).toBe("answered");
+  });
+
+  // DR-0071 Q5: a daemon from before module_hello refuses it as an op it does
+  // not know. Nothing is asked of it; the session's next begin brings up a
+  // daemon of this build, whose new connection is named.
+  test("a daemon from before the name: outdated, nothing asked, the name not tried again", async () => {
+    const old: FakeDaemon = (pipe, request) => {
+      pipe.write(
+        `${JSON.stringify({
+          ok: false,
+          error: { code: "invalid_args", msg: unknownOpRefusalMsg("module_hello") },
+          request_id: request.request_id,
+        })}\n`,
+      );
+    };
+    const { $, state, pipe, timers, logs } = await named(old);
+    expect(await pipeOp($, state, { op: "transcript_push", rows: [] })).toEqual({
+      kind: "outdated",
+    });
+    expect(pipe.requests.map((r) => r.op)).toEqual(["module_hello"]);
+    expect(timers).toEqual([]);
+    expect(logs).toContain(
+      "ccmsg pipe: the daemon is older than this plugin (it does not know module_hello): nothing is asked on the pipe until a newer daemon runs",
+    );
+  });
+});
+
+describe("a request longer than one send", () => {
+  test("cut into pieces of the most a send carries, none between a surrogate pair's halves", () => {
+    const text = `${"a".repeat(PIPE_SEND_MAX_UNITS - 1)}😀${"b".repeat(5)}`;
+    const pieces = sendPieces(text);
+    expect(pieces.map((p) => p.length)).toEqual([PIPE_SEND_MAX_UNITS - 1, 7]);
+    expect(pieces.join("")).toBe(text);
+    expect(sendPieces("short")).toEqual(["short"]);
+  });
+
+  test("its pieces go back to back and the daemon reads the one request they make", async () => {
+    const { $, pipes, state } = engine();
+    const sent: number[] = [];
+    $.process = {
+      ...$.process,
+      send: (input) => {
+        sent.push(input.text.length);
+        return pipes.send(input);
+      },
+    };
+    startPipe($, state);
+    await settle();
+    const text = "あ".repeat(PIPE_SEND_MAX_UNITS + 10);
+    const rows = [{ uuid: "u1", door: "prompt", message: { text } }];
+    const asked = await pipeOp($, state, { op: "transcript_push", rows });
+    expect(asked.kind).toBe("answered");
+    expect(sent.length).toBe(3);
+    const request = pipeAt(pipes, 0).requests[1];
+    expect([request?.op, request?.rows]).toEqual(["transcript_push", rows]);
+  });
+
+  // Some of the line went: the daemon read a broken line, and answers no
+  // request under its id.
+  test("a piece refused after another went: unanswered", async () => {
+    const { $, pipes, state } = engine();
+    let sends = 0;
+    $.process = {
+      ...$.process,
+      send: (input) => {
+        sends += 1;
+        if (sends === 3) return Promise.reject(new Error("$.process.spawn: denied by a plugin"));
+        return sends === 2 ? Promise.resolve({}) : pipes.send(input);
+      },
+    };
+    startPipe($, state);
+    await settle();
+    const message = { text: "x".repeat(PIPE_SEND_MAX_UNITS) };
+    const asked = await pipeOp($, state, {
+      op: "transcript_push",
+      rows: [{ uuid: "u1", door: "prompt", message }],
+    });
+    expect(asked).toEqual({
+      kind: "unanswered",
+      reason: "part of the request was not sent: Error: $.process.spawn: denied by a plugin",
+    });
+  });
+});
+
+// DR-0070: the module's own talk on its pipe is not kept as event samples.
+// The engine raises an open and each send as `process.spawn` naming the
+// child (`hch_<uuid>`), and each read as `process.read` naming the token,
+// before it does them (it lets a hook refuse them).
+describe("the pipe's own events (seenOnPipe)", () => {
+  const PIPE_ARGV = ["/plugin/bin/ccmsg", "sidecar", "pipe"];
+
+  test("its sends and reads are its own; its open, another child's and another token's are not", async () => {
+    const { $, pipes, state } = engine();
+    const raised: { event: string; e: object; own: boolean }[] = [];
+    const raise = (event: string, e: object): void => {
+      raised.push({ event, e, own: seenOnPipe(state, event, e) });
+    };
+    $.process = {
+      ...$.process,
+      open: (request) => {
+        raise("process.spawn", { argv: request.argv, cwd: "/w", child: "hch_pipe" });
+        return pipes.open(request);
+      },
+      send: (input) => {
+        raise("process.spawn", {
+          argv: PIPE_ARGV,
+          cwd: "/w",
+          child: "hch_pipe",
+          input: input.text,
+        });
+        return pipes.send(input);
+      },
+      read: (input) => {
+        raise("process.read", { token: input.token, as: "text", subject: { argv: PIPE_ARGV } });
+        return pipes.read(input);
+      },
+    };
+    startPipe($, state);
+    await settle();
+    await pipeOp($, state, { op: "ping" });
+    raise("process.spawn", { argv: ["git", "status"], cwd: "/w", child: "hch_git", input: "x" });
+    raise("process.spawn", { argv: ["cat"], cwd: "/w", child: "hch_cat" });
+    raise("process.read", { token: "tok_other", as: "text" });
+    raise("process.run", { argv: PIPE_ARGV });
+    expect(raised.map((r) => [r.event, r.own])).toEqual([
+      ["process.spawn", false],
+      ["process.read", true],
+      ["process.spawn", true],
+      ["process.read", true],
+      ["process.spawn", true],
+      ["process.read", true],
+      ["process.spawn", false],
+      ["process.spawn", false],
+      ["process.read", false],
+      ["process.run", false],
+    ]);
+  });
+
+  // The child is learned from the module's own open alone: another
+  // process.spawn with no input (another plugin's open, a spawn) seen while
+  // it is under way does not take its place.
+  test("the child is the one the module's own open started", async () => {
+    const { $, pipes, state } = engine();
+    $.process = {
+      ...$.process,
+      open: (request) => {
+        seenOnPipe(state, "process.spawn", { argv: ["other"], cwd: "/w", child: "hch_other" });
+        seenOnPipe(state, "process.spawn", { argv: request.argv, cwd: "/w", child: "hch_pipe" });
+        return pipes.open(request);
+      },
+    };
+    startPipe($, state);
+    await settle();
+    const send = (child: string) =>
+      seenOnPipe(state, "process.spawn", { argv: PIPE_ARGV, child, input: "{}\n" });
+    expect([send("hch_pipe"), send("hch_other")]).toEqual([true, false]);
   });
 });

@@ -11,8 +11,8 @@
 //
 // A line is a request naming an op (`{ v, op, id, args }`); every request
 // with an id gets one reply (`{ id, ok, result }` or `{ id, ok: false, error }`),
-// which goes back to the daemon as the op `sidecar_reply` (daemon-op.ts,
-// DR-0046). A line that is
+// which goes back to the daemon as the op `sidecar_reply` on the module's pipe
+// (module-pipe.ts, DR-0071 §6 stage 2). A line that is
 // not a request this module runs is logged and not answered: the daemon,
 // getting no reply, takes the request as unconfirmed at its deadline. The ops
 // are each concern's: `prompt.send` (prompt-send.ts), `session.facts`
@@ -35,10 +35,10 @@ import {
   sidecarRunId,
 } from "@ccmsg/protocol/sidecar";
 import { type AgyNoticeState, appendNotice } from "./agy.ts";
-import { daemonOp } from "./daemon-op.ts";
 import type { Engine, SpawnChunk, SpawnEnd } from "./engine.ts";
 import { currentFacts, type FactsState } from "./facts.ts";
 import { askFork, type ForkState, stopFork } from "./fork-ask.ts";
+import { type PipeState, pipeOp } from "./module-pipe.ts";
 import { ownTerminal, type TerminalState } from "./own-terminal.ts";
 import { type PromptSendState, type QueuedSend, queuePromptSend } from "./prompt-send.ts";
 import { requestOverrideSet } from "./request-override.ts";
@@ -84,6 +84,7 @@ export function newSidecarState(): SidecarState {
 /** What the sidecar reads and writes: its own state, the session it serves,
  * and what the ops it answers run on. */
 type SidecarHost = SidecarState &
+  PipeState &
   AgyNoticeState &
   LifecycleState &
   PromptSendState &
@@ -125,27 +126,24 @@ export function lineSplitter(onLine: (line: string) => void): (piece: string) =>
  * took the reply. */
 const TakenTextSchema = jsonText(v.object({ ok: v.literal(true) }));
 
-/** Hand `reply` to the daemon, as session `sid`: the id the request came
- * under, which the daemon pairs the reply with even when the session has
- * changed its id since (/clear, /resume, DR-0046 §3). Never rejects: a reply
- * that does not land is logged, and the daemon takes its request as
- * unconfirmed at the deadline. */
-async function sendReply($: Engine, sid: string, reply: Reply): Promise<void> {
+/** Hand `reply` to the daemon on the module's pipe, as the run named there.
+ * The daemon pairs it with its request by the run the request was written
+ * to, so a reply to a request that came under an id the session has left
+ * since (/clear, /resume) is taken on the pipe named under the new one
+ * (DR-0071 Q3). Never rejects: a reply that does not land is logged, not sent
+ * again (Q6), and the daemon takes its request as unconfirmed at the
+ * deadline. */
+async function sendReply($: Engine, state: PipeState, reply: Reply): Promise<void> {
   try {
-    const asked = await daemonOp($, { op: "sidecar_reply", reply }, { sid });
+    const asked = await pipeOp($, state, { op: "sidecar_reply", reply });
     if (asked.kind === "answered") {
       if (!parseWith(TakenTextSchema, asked.text).ok) {
         $.ui.log(`ccmsg: reply ${reply.id} refused: ${asked.text}`, { to: "debug" });
       }
       return;
     }
-    const why =
-      asked.kind === "unanswered"
-        ? asked.reason
-        : asked.kind === "outdated"
-          ? "the daemon is older than this plugin"
-          : "no daemon runs";
-    $.ui.log(`ccmsg: reply ${reply.id} not sent: ${why}`, { to: "debug" });
+    const why = asked.kind === "outdated" ? "the daemon is older than this plugin" : asked.reason;
+    $.ui.log(`ccmsg: reply ${reply.id} not sent (${asked.kind}): ${why}`, { to: "debug" });
   } catch (e) {
     $.ui.log(`ccmsg: reply ${reply.id} failed: ${errorText(e)}`, { to: "debug" });
   }
@@ -243,7 +241,7 @@ export function answer(
   // sendReply catches its own failures; this catches anything else, so the
   // promise never rejects for the caller that drops it.
   return replyTo($, state, sid, generation, read.value)
-    .then((r) => sendReply($, sid, r))
+    .then((r) => sendReply($, state, r))
     .then(() => nameFoundTerminal(state))
     .catch((e: unknown) => {
       $.ui.log(`ccmsg: request ${id} not answered: ${errorText(e)}`, { to: "debug" });

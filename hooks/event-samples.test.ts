@@ -101,8 +101,12 @@ function fakeEngine(): Fake {
   }
 }
 
-/** The module's `*` hook and its `.catch`, as registerEventSamples gives them. */
-function registered(state: EventSamplesState): { hook: StarHook; caught: StarHook } {
+/** The module's `*` hook and its `.catch`, as registerEventSamples gives them
+ * (with `isOwnTalk` when given). */
+function registered(
+  state: EventSamplesState,
+  isOwnTalk?: (event: string, e: unknown) => boolean,
+): { hook: StarHook; caught: StarHook } {
   const held: Partial<{ [K in HookedEvent]: HookArgs[K] }> = {};
   const caughtBy: Partial<{ [K in HookedEvent]: HookOf[K] }> = {};
   const on: On = (event, ...args) => {
@@ -113,7 +117,7 @@ function registered(state: EventSamplesState): { hook: StarHook; caught: StarHoo
       },
     };
   };
-  registerEventSamples(on, state);
+  registerEventSamples(on, state, isOwnTalk);
   const hook = held["*"]?.[0];
   const caught = caughtBy["*"];
   if (hook === undefined || caught === undefined) throw new Error("`*` not registered");
@@ -281,6 +285,23 @@ describe("what is kept", () => {
     await fire(fake, hook, "process.run", { argv: ["git", "status"] });
     expect(state.eventSamples.kinds.get("process.run")?.map((r) => r.event)).toEqual([
       { argv: ["git", "status"] },
+    ]);
+  });
+});
+
+// The module's own talk with the daemon on its pipe (module-pipe.ts) comes
+// with every request: passed on, not kept (DR-0071 Q2).
+describe("the module's own talk", () => {
+  test("an event isOwnTalk picks out goes on through next and is not kept", async () => {
+    const fake = fakeEngine();
+    const state = newEventSamplesState();
+    const own = { token: "tok_pipe" };
+    const { hook } = registered(state, (_event, e) => e === own);
+    const passed = await fire(fake, hook, "process.read", own);
+    expect(passed.calls).toEqual([own]);
+    await fire(fake, hook, "process.read", { token: "tok_other" });
+    expect(state.eventSamples.kinds.get("process.read")?.map((r) => r.event)).toEqual([
+      { token: "tok_other" },
     ]);
   });
 });

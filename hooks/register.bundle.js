@@ -1433,6 +1433,12 @@ var PeersToolInputSchema = pipe(looseObject({}), refusesFieldsOf("peers", ["cwd_
 var DAEMON_SOCKET = "daemon.sock";
 var OP_HTTP_SOCKET = "http.sock";
 var OP_HTTP_PATH = "/op";
+function unknownOpText(op) {
+  return `unknown op: ${op}`;
+}
+function unknownOpRefusalMsg(op) {
+  return `op: ${unknownOpText(op)}`;
+}
 function stateDirOf(env, home) {
   if (env.CCMSG_STATE_DIR)
     return env.CCMSG_STATE_DIR;
@@ -1444,7 +1450,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 30 };
+var PROTOCOL_VERSION = { major: 2, minor: 31 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -3105,6 +3111,330 @@ function sessionCleared(state) {
   state.sid = undefined;
 }
 
+var ClaudeSessionFileSchema = looseObject({
+  pid: number(),
+  sessionId: string(),
+  kind: optional(string()),
+  startedAt: optional(number()),
+  version: optional(string()),
+  entrypoint: optional(string()),
+  status: optional(string()),
+  statusUpdatedAt: optional(number()),
+  waitingFor: optional(string()),
+  cwd: optional(string()),
+  name: optional(string()),
+  messagingSocketPath: optional(string()),
+  peerProtocol: optional(number())
+});
+var ClaudeSessionFileTextSchema = jsonText(ClaudeSessionFileSchema);
+var SessionStateFileSchema = object({
+  cwd: optional(string()),
+  repo_root: optional(string()),
+  branch: optional(string()),
+  updated_at: string()
+});
+var SessionStateFileTextSchema = jsonText(SessionStateFileSchema);
+
+var PIPE_REOPEN_MIN_MS = 250;
+var PIPE_REOPEN_MAX_MS = 5000;
+var PIPE_STABLE_MS = 1e4;
+var NAME_RETRY_MS = [250, 500, 1000, 2000, 4000, 5000, 5000];
+var PIPE_REPLY_MAX_MS = 30000;
+var PIPE_SEND_MAX_UNITS = 1 << 20;
+function newPipeState() {
+  return {
+    modulePipe: { delay: PIPE_REOPEN_MIN_MS, starting: Promise.resolve(), unavailable: false }
+  };
+}
+var ReplyLineSchema = jsonText(looseObject({ ok: boolean(), request_id: optional(string()) }));
+var PushLineSchema = jsonText(looseObject({ ev: string() }));
+var NamedTextSchema = jsonText(looseObject({ ok: literal(true) }));
+function pipeArgv(root) {
+  return [`${root}/bin/ccmsg`, "sidecar", "pipe"];
+}
+function startPipe($, state) {
+  const pipe = state.modulePipe;
+  pipe.starting = pipe.starting.then(() => keepPipe($, state)).catch((e) => {
+    $.ui.log(`ccmsg pipe: start failed: ${errorText(e)}`, { to: "debug" });
+  });
+}
+async function keepPipe($, state) {
+  const pipe = state.modulePipe;
+  if (pipe.unavailable)
+    return;
+  state.interactive ??= (await $.session.surfaces()).length > 0;
+  if (!state.interactive)
+    return;
+  const sid = await $.session.id();
+  const open = pipe.open;
+  if (open !== undefined) {
+    if (open.named !== sid)
+      nameRun($, state, open, sid, 0);
+    return;
+  }
+  const stateDir = await moduleStateDir($);
+  if (await exists($, `${stateDir}/${DAEMON_SOCKET}`) === false) {
+    reopenLater($, state);
+    return;
+  }
+  const argv = pipeArgv($.plugin.root);
+  const opening = { argv };
+  pipe.opening = opening;
+  let opened;
+  try {
+    opened = await $.process.open({ argv });
+  } catch (e) {
+    pipe.opening = undefined;
+    if (e instanceof TypeError) {
+      pipe.unavailable = true;
+      $.ui.log(`ccmsg pipe: this Claude Code cannot hold a child open ($.process.open, 2.1.336 or later): no pipe to the daemon (${errorText(e)})`, { to: "debug" });
+      return;
+    }
+    $.ui.log(`ccmsg pipe: not opened: ${errorText(e)}`, { to: "debug" });
+    reopenLater($, state);
+    return;
+  }
+  pipe.opening = undefined;
+  const mine = {
+    token: opened.token,
+    child: opening.child,
+    waiting: new Map,
+    sent: 0,
+    outdated: false,
+    ended: false
+  };
+  pipe.open = mine;
+  readPipe($, state, mine, await $.clock.now());
+  nameRun($, state, mine, sid, 0);
+}
+function reopenLater($, state) {
+  const pipe = state.modulePipe;
+  const wait = pipe.delay;
+  pipe.delay = Math.min(pipe.delay * 2, PIPE_REOPEN_MAX_MS);
+  $.clock.after(wait, () => {
+    if (pipe.open === undefined)
+      startPipe($, state);
+  });
+}
+async function readPipe($, state, open, openedAt) {
+  const onLine = lineSplitter((line) => {
+    takeLine($, open, line);
+  });
+  try {
+    for (;; ) {
+      const piece = await $.process.read({ token: open.token });
+      if ("exit" in piece) {
+        const { code, signal } = piece.exit;
+        $.ui.log(`ccmsg pipe: ended (code ${String(code)}, signal ${String(signal)})`, {
+          to: "debug"
+        });
+        break;
+      }
+      if (piece.stream === "stdout")
+        onLine(piece.text);
+      else
+        $.ui.log(`ccmsg pipe: ${piece.text.trimEnd()}`, { to: "debug" });
+    }
+  } catch (e) {
+    $.ui.log(`ccmsg pipe: ${errorText(e)}`, { to: "debug" });
+  }
+  open.ended = true;
+  for (const settle of open.waiting.values()) {
+    settle({ kind: "unanswered", reason: "the pipe ended before the reply" });
+  }
+  open.waiting.clear();
+  const pipe = state.modulePipe;
+  if (pipe.open !== open)
+    return;
+  pipe.open = undefined;
+  if (await $.clock.now() - openedAt >= PIPE_STABLE_MS)
+    pipe.delay = PIPE_REOPEN_MIN_MS;
+  reopenLater($, state);
+}
+function takeLine($, open, line) {
+  const reply = parseWith(ReplyLineSchema, line);
+  if (reply.ok) {
+    const id = reply.value.request_id;
+    const settle = id === undefined ? undefined : open.waiting.get(id);
+    if (id === undefined || settle === undefined) {
+      $.ui.log(`ccmsg pipe: a reply no request waits for: ${line.slice(0, 200)}`, {
+        to: "debug"
+      });
+      return;
+    }
+    open.waiting.delete(id);
+    settle({ kind: "answered", text: line });
+    return;
+  }
+  const push = parseWith(PushLineSchema, line);
+  if (push.ok && push.value.ev === "restarting")
+    return;
+  $.ui.log(`ccmsg pipe: dropped a line: ${line.slice(0, 200)}`, { to: "debug" });
+}
+async function pipeOp($, state, request, options = {}) {
+  const open = state.modulePipe.open;
+  if (open === undefined || open.ended)
+    return { kind: "no_daemon", reason: "no pipe is open" };
+  if (open.outdated)
+    return { kind: "outdated" };
+  const { taken } = open;
+  if (taken === undefined)
+    return { kind: "no_daemon", reason: "the run is not named yet" };
+  const { asSession } = options;
+  if (asSession !== undefined && taken !== asSession) {
+    return { kind: "no_daemon", reason: `the run is named as ${taken}, not ${asSession}` };
+  }
+  const asked = await askOn($, open, request, { timeoutMs: PIPE_REPLY_MAX_MS });
+  return asked.kind === "not_sent" ? { kind: "no_daemon", reason: asked.reason } : asked;
+}
+var SpawnSeenSchema = looseObject({
+  argv: array(string()),
+  child: string(),
+  input: optional(string())
+});
+var ReadSeenSchema = looseObject({ token: string() });
+function seenOnPipe(state, event, e) {
+  const pipe = state.modulePipe;
+  if (event === "process.read") {
+    const read = parseWith(ReadSeenSchema, e);
+    return read.ok && pipe.open !== undefined && read.value.token === pipe.open.token;
+  }
+  if (event !== "process.spawn")
+    return false;
+  const spawn = parseWith(SpawnSeenSchema, e);
+  if (!spawn.ok)
+    return false;
+  const { argv, child, input } = spawn.value;
+  if (input !== undefined)
+    return pipe.open !== undefined && child === pipe.open.child;
+  const opening = pipe.opening;
+  if (opening !== undefined && opening.child === undefined && argv.length === opening.argv.length && argv.every((arg, i) => arg === opening.argv[i])) {
+    opening.child = child;
+  }
+  return false;
+}
+function sendPieces(text) {
+  const pieces = [];
+  let at = 0;
+  while (at < text.length) {
+    let end = Math.min(at + PIPE_SEND_MAX_UNITS, text.length);
+    const last = text.charCodeAt(end - 1);
+    if (end < text.length && last >= 55296 && last <= 56319)
+      end -= 1;
+    pieces.push(text.slice(at, end));
+    at = end;
+  }
+  return pieces;
+}
+async function askOn($, open, request, options = {}) {
+  if (open.ended)
+    return { kind: "not_sent", reason: "the pipe has ended" };
+  open.sent += 1;
+  const id = `m${String(open.sent)}`;
+  const answered = new Promise((resolve) => {
+    open.waiting.set(id, resolve);
+  });
+  const line = `${JSON.stringify({ ...request, request_id: id })}
+`;
+  const sends = sendPieces(line).map((text) => $.process.send({ token: open.token, text }));
+  const refused = [];
+  for (const sent of await Promise.allSettled(sends)) {
+    if (sent.status === "rejected")
+      refused.push(sent.reason);
+  }
+  if (refused.length > 0) {
+    open.waiting.delete(id);
+    const why = errorText(refused[0]);
+    return refused.length === sends.length ? { kind: "not_sent", reason: why } : { kind: "unanswered", reason: `part of the request was not sent: ${why}` };
+  }
+  const { timeoutMs } = options;
+  if (timeoutMs === undefined)
+    return answered;
+  const timer = $.clock.after(timeoutMs, () => {
+    const settle = open.waiting.get(id);
+    if (settle === undefined)
+      return;
+    open.waiting.delete(id);
+    settle({ kind: "unanswered", reason: `no reply within ${String(timeoutMs / 1000)} s` });
+  });
+  return answered.finally(() => timer.cancel());
+}
+async function moduleHelloOf($, state, sid) {
+  const [run, version, terminal, configDir, stateDir] = await Promise.all([
+    runOf($, state),
+    pluginVersion($),
+    ownTerminal($, state),
+    $.env.get("CLAUDE_CONFIG_DIR"),
+    moduleStateDir($)
+  ]);
+  const where = await readStateFile($, `${stateDir}/sessions/${sid}.json`);
+  return {
+    op: "module_hello",
+    sid,
+    protocol: PROTOCOL_VERSION,
+    ...version !== undefined ? { ccmsg_version: version } : {},
+    ...where?.cwd !== undefined ? { cwd: where.cwd } : {},
+    ...where?.repo_root !== undefined ? { repo_root: where.repo_root } : {},
+    ...where?.branch !== undefined ? { branch: where.branch } : {},
+    ...configDir ? { config_dir: configDir } : {},
+    run_id: run.id,
+    started_at: run.startedAt,
+    ...terminal !== undefined ? { hyoui_session_id: terminal } : {}
+  };
+}
+async function readStateFile($, file) {
+  let text;
+  try {
+    text = await $.fs.read(file);
+  } catch {
+    return;
+  }
+  const read = parseWith(SessionStateFileTextSchema, text);
+  if (read.ok)
+    return read.value;
+  $.ui.log(`ccmsg pipe: ${file} not read: ${read.failure.summary}`, { to: "debug" });
+  return;
+}
+async function nameRun($, state, open, sid, attempt) {
+  open.named = sid;
+  const current = () => !open.ended && state.modulePipe.open === open && open.named === sid;
+  try {
+    const hello = await moduleHelloOf($, state, sid);
+    if (!current())
+      return;
+    const asked = await askOn($, open, hello);
+    if (asked.kind !== "answered") {
+      $.ui.log(`ccmsg pipe: the run is not named as ${sid}: ${asked.reason}`, { to: "debug" });
+      return;
+    }
+    if (parseWith(NamedTextSchema, asked.text).ok) {
+      open.taken = sid;
+      $.ui.log(`ccmsg pipe: the run is named as ${sid}`, { to: "debug" });
+      return;
+    }
+    const refused = parseWith(RefusalTextSchema, asked.text);
+    if (refused.ok && refused.value.error.code === "invalid_args" && refused.value.error.msg === unknownOpRefusalMsg("module_hello")) {
+      open.outdated = true;
+      $.ui.log("ccmsg pipe: the daemon is older than this plugin (it does not know module_hello): nothing is asked on the pipe until a newer daemon runs", { to: "debug" });
+      return;
+    }
+    const wait = NAME_RETRY_MS[attempt];
+    if (refused.ok && refused.value.error.code === "unknown_peer" && wait !== undefined) {
+      $.ui.log(`ccmsg pipe: the name as ${sid} was refused (${refused.value.error.msg}); naming again in ${String(wait)} ms`, { to: "debug" });
+      $.clock.after(wait, () => {
+        if (current())
+          nameRun($, state, open, sid, attempt + 1);
+      });
+      return;
+    }
+    $.ui.log(`ccmsg pipe: the name as ${sid} was refused: ${asked.text.slice(0, 300)}`, {
+      to: "debug"
+    });
+  } catch (e) {
+    $.ui.log(`ccmsg pipe: the run is not named as ${sid}: ${errorText(e)}`, { to: "debug" });
+  }
+}
+
 var RENAME_WAIT_MS = 2000;
 async function renameSession($, state, args) {
   const run = $.command.run({ command: "rename", args: args.name }).then(() => ({ outcome: "renamed" }), (e) => {
@@ -3172,17 +3502,17 @@ function lineSplitter(onLine) {
   };
 }
 var TakenTextSchema2 = jsonText(object({ ok: literal(true) }));
-async function sendReply($, sid, reply) {
+async function sendReply($, state, reply) {
   try {
-    const asked = await daemonOp($, { op: "sidecar_reply", reply }, { sid });
+    const asked = await pipeOp($, state, { op: "sidecar_reply", reply });
     if (asked.kind === "answered") {
       if (!parseWith(TakenTextSchema2, asked.text).ok) {
         $.ui.log(`ccmsg: reply ${reply.id} refused: ${asked.text}`, { to: "debug" });
       }
       return;
     }
-    const why = asked.kind === "unanswered" ? asked.reason : asked.kind === "outdated" ? "the daemon is older than this plugin" : "no daemon runs";
-    $.ui.log(`ccmsg: reply ${reply.id} not sent: ${why}`, { to: "debug" });
+    const why = asked.kind === "outdated" ? "the daemon is older than this plugin" : asked.reason;
+    $.ui.log(`ccmsg: reply ${reply.id} not sent (${asked.kind}): ${why}`, { to: "debug" });
   } catch (e) {
     $.ui.log(`ccmsg: reply ${reply.id} failed: ${errorText(e)}`, { to: "debug" });
   }
@@ -3252,7 +3582,7 @@ function answer($, state, sid, generation, line) {
     return Promise.resolve();
   }
   const { id } = read.value;
-  return replyTo($, state, sid, generation, read.value).then((r) => sendReply($, sid, r)).then(() => nameFoundTerminal(state)).catch((e) => {
+  return replyTo($, state, sid, generation, read.value).then((r) => sendReply($, state, r)).then(() => nameFoundTerminal(state)).catch((e) => {
     $.ui.log(`ccmsg: request ${id} not answered: ${errorText(e)}`, { to: "debug" });
   });
 }
@@ -3339,252 +3669,6 @@ async function replaceSidecar($, state) {
   if (old !== undefined)
     await old.child.return(undefined);
   runSidecar($, state, sid, argv, terminal);
-}
-
-var ClaudeSessionFileSchema = looseObject({
-  pid: number(),
-  sessionId: string(),
-  kind: optional(string()),
-  startedAt: optional(number()),
-  version: optional(string()),
-  entrypoint: optional(string()),
-  status: optional(string()),
-  statusUpdatedAt: optional(number()),
-  waitingFor: optional(string()),
-  cwd: optional(string()),
-  name: optional(string()),
-  messagingSocketPath: optional(string()),
-  peerProtocol: optional(number())
-});
-var ClaudeSessionFileTextSchema = jsonText(ClaudeSessionFileSchema);
-var SessionStateFileSchema = object({
-  cwd: optional(string()),
-  repo_root: optional(string()),
-  branch: optional(string()),
-  updated_at: string()
-});
-var SessionStateFileTextSchema = jsonText(SessionStateFileSchema);
-
-var PIPE_REOPEN_MIN_MS = 250;
-var PIPE_REOPEN_MAX_MS = 5000;
-var PIPE_STABLE_MS = 1e4;
-var NAME_RETRY_MS = [250, 500, 1000, 2000, 4000, 5000, 5000];
-function newPipeState() {
-  return {
-    modulePipe: { delay: PIPE_REOPEN_MIN_MS, starting: Promise.resolve(), unavailable: false }
-  };
-}
-var ReplyLineSchema = jsonText(looseObject({ ok: boolean(), request_id: optional(string()) }));
-var PushLineSchema = jsonText(looseObject({ ev: string() }));
-var NamedTextSchema = jsonText(looseObject({ ok: literal(true) }));
-function pipeArgv(root) {
-  return [`${root}/bin/ccmsg`, "sidecar", "pipe"];
-}
-function startPipe($, state) {
-  const pipe = state.modulePipe;
-  pipe.starting = pipe.starting.then(() => keepPipe($, state)).catch((e) => {
-    $.ui.log(`ccmsg pipe: start failed: ${errorText(e)}`, { to: "debug" });
-  });
-}
-async function keepPipe($, state) {
-  const pipe = state.modulePipe;
-  if (pipe.unavailable)
-    return;
-  state.interactive ??= (await $.session.surfaces()).length > 0;
-  if (!state.interactive)
-    return;
-  const sid = await $.session.id();
-  const open = pipe.open;
-  if (open !== undefined) {
-    if (open.named !== sid)
-      nameRun($, state, open, sid, 0);
-    return;
-  }
-  const stateDir = await moduleStateDir($);
-  if (await exists($, `${stateDir}/${DAEMON_SOCKET}`) === false) {
-    reopenLater($, state);
-    return;
-  }
-  let opened;
-  try {
-    opened = await $.process.open({ argv: pipeArgv($.plugin.root) });
-  } catch (e) {
-    if (e instanceof TypeError) {
-      pipe.unavailable = true;
-      $.ui.log(`ccmsg pipe: this Claude Code cannot hold a child open ($.process.open, 2.1.336 or later): no pipe to the daemon (${errorText(e)})`, { to: "debug" });
-      return;
-    }
-    $.ui.log(`ccmsg pipe: not opened: ${errorText(e)}`, { to: "debug" });
-    reopenLater($, state);
-    return;
-  }
-  const mine = { token: opened.token, waiting: new Map, sent: 0, ended: false };
-  pipe.open = mine;
-  readPipe($, state, mine, await $.clock.now());
-  nameRun($, state, mine, sid, 0);
-}
-function reopenLater($, state) {
-  const pipe = state.modulePipe;
-  const wait = pipe.delay;
-  pipe.delay = Math.min(pipe.delay * 2, PIPE_REOPEN_MAX_MS);
-  $.clock.after(wait, () => {
-    if (pipe.open === undefined)
-      startPipe($, state);
-  });
-}
-async function readPipe($, state, open, openedAt) {
-  const onLine = lineSplitter((line) => {
-    takeLine($, open, line);
-  });
-  try {
-    for (;; ) {
-      const piece = await $.process.read({ token: open.token });
-      if ("exit" in piece) {
-        const { code, signal } = piece.exit;
-        $.ui.log(`ccmsg pipe: ended (code ${String(code)}, signal ${String(signal)})`, {
-          to: "debug"
-        });
-        break;
-      }
-      if (piece.stream === "stdout")
-        onLine(piece.text);
-      else
-        $.ui.log(`ccmsg pipe: ${piece.text.trimEnd()}`, { to: "debug" });
-    }
-  } catch (e) {
-    $.ui.log(`ccmsg pipe: ${errorText(e)}`, { to: "debug" });
-  }
-  open.ended = true;
-  for (const settle of open.waiting.values()) {
-    settle({ kind: "unanswered", reason: "the pipe ended before the reply" });
-  }
-  open.waiting.clear();
-  const pipe = state.modulePipe;
-  if (pipe.open !== open)
-    return;
-  pipe.open = undefined;
-  if (await $.clock.now() - openedAt >= PIPE_STABLE_MS)
-    pipe.delay = PIPE_REOPEN_MIN_MS;
-  reopenLater($, state);
-}
-function takeLine($, open, line) {
-  const reply = parseWith(ReplyLineSchema, line);
-  if (reply.ok) {
-    const id = reply.value.request_id;
-    const settle = id === undefined ? undefined : open.waiting.get(id);
-    if (id === undefined || settle === undefined) {
-      $.ui.log(`ccmsg pipe: a reply no request waits for: ${line.slice(0, 200)}`, {
-        to: "debug"
-      });
-      return;
-    }
-    open.waiting.delete(id);
-    settle({ kind: "answered", text: line });
-    return;
-  }
-  const push = parseWith(PushLineSchema, line);
-  if (push.ok && push.value.ev === "restarting")
-    return;
-  $.ui.log(`ccmsg pipe: dropped a line: ${line.slice(0, 200)}`, { to: "debug" });
-}
-async function askOn($, open, request, options = {}) {
-  if (open.ended)
-    return { kind: "not_sent", reason: "the pipe has ended" };
-  open.sent += 1;
-  const id = `m${String(open.sent)}`;
-  const answered = new Promise((resolve) => {
-    open.waiting.set(id, resolve);
-  });
-  try {
-    await $.process.send({
-      token: open.token,
-      text: `${JSON.stringify({ ...request, request_id: id })}
-`
-    });
-  } catch (e) {
-    open.waiting.delete(id);
-    return { kind: "not_sent", reason: errorText(e) };
-  }
-  const { timeoutMs } = options;
-  if (timeoutMs === undefined)
-    return answered;
-  const timer = $.clock.after(timeoutMs, () => {
-    const settle = open.waiting.get(id);
-    if (settle === undefined)
-      return;
-    open.waiting.delete(id);
-    settle({ kind: "unanswered", reason: `no reply within ${String(timeoutMs / 1000)} s` });
-  });
-  return answered.finally(() => timer.cancel());
-}
-async function moduleHelloOf($, state, sid) {
-  const [run, version, terminal, configDir, stateDir] = await Promise.all([
-    runOf($, state),
-    pluginVersion($),
-    ownTerminal($, state),
-    $.env.get("CLAUDE_CONFIG_DIR"),
-    moduleStateDir($)
-  ]);
-  const where = await readStateFile($, `${stateDir}/sessions/${sid}.json`);
-  return {
-    op: "module_hello",
-    sid,
-    protocol: PROTOCOL_VERSION,
-    ...version !== undefined ? { ccmsg_version: version } : {},
-    ...where?.cwd !== undefined ? { cwd: where.cwd } : {},
-    ...where?.repo_root !== undefined ? { repo_root: where.repo_root } : {},
-    ...where?.branch !== undefined ? { branch: where.branch } : {},
-    ...configDir ? { config_dir: configDir } : {},
-    run_id: run.id,
-    started_at: run.startedAt,
-    ...terminal !== undefined ? { hyoui_session_id: terminal } : {}
-  };
-}
-async function readStateFile($, file) {
-  let text;
-  try {
-    text = await $.fs.read(file);
-  } catch {
-    return;
-  }
-  const read = parseWith(SessionStateFileTextSchema, text);
-  if (read.ok)
-    return read.value;
-  $.ui.log(`ccmsg pipe: ${file} not read: ${read.failure.summary}`, { to: "debug" });
-  return;
-}
-async function nameRun($, state, open, sid, attempt) {
-  open.named = sid;
-  const current = () => !open.ended && state.modulePipe.open === open && open.named === sid;
-  try {
-    const hello = await moduleHelloOf($, state, sid);
-    if (!current())
-      return;
-    const asked = await askOn($, open, hello);
-    if (asked.kind !== "answered") {
-      $.ui.log(`ccmsg pipe: the run is not named as ${sid}: ${asked.reason}`, { to: "debug" });
-      return;
-    }
-    if (parseWith(NamedTextSchema, asked.text).ok) {
-      $.ui.log(`ccmsg pipe: the run is named as ${sid}`, { to: "debug" });
-      return;
-    }
-    const refused = parseWith(RefusalTextSchema, asked.text);
-    const wait = NAME_RETRY_MS[attempt];
-    if (refused.ok && refused.value.error.code === "unknown_peer" && wait !== undefined) {
-      $.ui.log(`ccmsg pipe: the name as ${sid} was refused (${refused.value.error.msg}); naming again in ${String(wait)} ms`, { to: "debug" });
-      $.clock.after(wait, () => {
-        if (current())
-          nameRun($, state, open, sid, attempt + 1);
-      });
-      return;
-    }
-    $.ui.log(`ccmsg pipe: the name as ${sid} was refused: ${asked.text.slice(0, 300)}`, {
-      to: "debug"
-    });
-  } catch (e) {
-    $.ui.log(`ccmsg pipe: the run is not named as ${sid}: ${errorText(e)}`, { to: "debug" });
-  }
 }
 
 var CID_PATTERN = /^c[a-z0-9]{4}$/;
@@ -4353,7 +4437,8 @@ async function pushAll($, state) {
   try {
     while (state.unpushed.length > 0) {
       const rows = state.unpushed.splice(0);
-      const asked = await daemonOp($, { op: "transcript_push", rows });
+      const sid = await $.session.id();
+      const asked = await pipeOp($, state, { op: "transcript_push", rows }, { asSession: sid });
       if (asked.kind === "answered") {
         if (!parseWith(PushedTextSchema, asked.text).ok) {
           $.ui.log(`ccmsg: transcript_push refused: ${asked.text}`, { to: "debug" });
@@ -4723,11 +4808,12 @@ var TakenTextSchema3 = jsonText(looseObject({ ok: literal(true) }));
 function writeArgv(file) {
   return ["/bin/sh", "-c", 'umask 077 && cat > "$1"', "sh", file];
 }
-function registerEventSamples(on, state) {
+function registerEventSamples(on, state, isOwnTalk = () => false) {
   on("*", ($, e, next) => {
     let written;
     try {
-      written = eventSeen($, state, next.event, e);
+      if (!isOwnTalk(next.event, e))
+        written = eventSeen($, state, next.event, e);
     } catch {}
     return written === undefined ? next(e) : written.then(() => next(e), () => next(e));
   }).catch((_$, e, next) => next(e));
@@ -4868,7 +4954,7 @@ function register(on) {
   registerBus(on, state);
   registerForkReports(on, state);
   registerToolCalls(on, state);
-  registerEventSamples(on, state);
+  registerEventSamples(on, state, (event, e) => seenOnPipe(state, event, e));
   return state;
 }
 export {

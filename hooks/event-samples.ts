@@ -174,12 +174,19 @@ export function writeArgv(file: string): string[] {
  * whatever comes of keeping it; at session.end it passes it on once the
  * samples are written. Registered after the module's other hooks, so it is
  * the innermost: what the others do ahead of an event does not wait on its
- * write. */
-export function registerEventSamples(on: On, state: EventSamplesState): void {
+ * write. `isOwnTalk` picks out the events of the module's own talk with the
+ * daemon (its pipe's sends and reads, module-pipe.ts), which are passed on
+ * and not kept: they come with every request, and would push the other
+ * samples of their kinds out. */
+export function registerEventSamples(
+  on: On,
+  state: EventSamplesState,
+  isOwnTalk: (event: string, e: unknown) => boolean = () => false,
+): void {
   on("*", ($, e, next) => {
     let written: Promise<void> | undefined;
     try {
-      written = eventSeen($, state, next.event, e);
+      if (!isOwnTalk(next.event, e)) written = eventSeen($, state, next.event, e);
     } catch {
       // eventSeen catches its own failures; the event goes on regardless.
     }

@@ -2,6 +2,7 @@
 // form its clients send and refuses one whose fields are not of their types,
 // and a line is read once, by the one request schema.
 import { describe, expect, test } from "bun:test";
+import { unknownOpRefusalMsg } from "../src/module-op.ts";
 import type { Parsed } from "../src/parse.ts";
 import {
   readRequest,
@@ -1189,6 +1190,16 @@ describe("readRequest: a line that is not a request is a failure", () => {
       );
     });
   }
+
+  // A module tells a daemon from before an op by the refusal's words
+  // (DR-0071 Q5): what unknownOpRefusalMsg says is what the daemon refuses
+  // with (the failure's summary).
+  test("an op this daemon does not serve is refused in the words a module reads", () => {
+    const read = readRequest(line({ op: "module_hello_next", sid: SID, request_id: "q1" }));
+    expect(read.kind === "invalid_request" && read.failure.summary).toBe(
+      unknownOpRefusalMsg("module_hello_next"),
+    );
+  });
 
   test("no retired op is served, and each renamed one names a served op", () => {
     const served: readonly string[] = REQUEST_OPS;

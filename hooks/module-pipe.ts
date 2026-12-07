@@ -16,7 +16,12 @@
 // - Requests and replies: each request goes out with a `request_id` drawn on
 //   this pipe, and the reply naming it settles the call waiting for it
 //   (askOverPipe). A pipe that ends settles what is still waiting as
-//   unanswered (Q6).
+//   unanswered (Q6). A request asked as the run (pipeOp: the rows that went
+//   into the conversation, the replies to the daemon's requests) goes out
+//   only once the daemon took the name, and is not sent again: what does not
+//   arrive is the daemon's to find again (Q6).
+// - A daemon from before the pipe's name refuses it as an op it does not
+//   know: the pipe is then outdated, and asks nothing of it (Q5).
 // - Opening again: a pipe that ends (the daemon stopped, the pipe was
 //   killed) is opened again after a wait that doubles while pipes keep dying
 //   young, and named again. Neither the module nor the pipe starts a daemon
@@ -27,7 +32,7 @@
 // line in the debug log says so (DR-0071 §8).
 import * as v from "valibot";
 import type { RequestInput } from "@ccmsg/protocol";
-import { DAEMON_SOCKET } from "@ccmsg/protocol/module-op";
+import { DAEMON_SOCKET, unknownOpRefusalMsg } from "@ccmsg/protocol/module-op";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
 import { RefusalTextSchema } from "@ccmsg/protocol/peer-tools";
 import { PROTOCOL_VERSION } from "@ccmsg/protocol/protocol-version";
@@ -56,6 +61,22 @@ export const PIPE_STABLE_MS = 10_000;
  * next change of id or the next pipe. */
 export const NAME_RETRY_MS: readonly number[] = [250, 500, 1_000, 2_000, 4_000, 5_000, 5_000];
 
+/** The longest a request asked as the run (pipeOp) waits for its reply:
+ * past it the request is unanswered, and what waits behind it goes on.
+ *
+ * Design rationale: the 30 s the host gave the fetch of `POST /op`, the way
+ * these requests went before (DR-0046), until the module's own bound is
+ * decided with the requests that wait in a hook (DR-0071 Q12). Without a
+ * bound, a request the daemon never answers would hold back the pushes
+ * behind it for as long as the pipe lives. */
+export const PIPE_REPLY_MAX_MS = 30_000;
+
+/** The most of a request one `$.process.send` carries, in UTF-16 code units:
+ * each is at most 3 bytes in UTF-8, so a piece stays under the 4 MiB a send
+ * takes. A longer request goes in pieces, which the pipe passes on as bytes
+ * and the daemon reads as the one line they make. */
+export const PIPE_SEND_MAX_UNITS = 1 << 20;
+
 /** What came of asking the daemon over the pipe:
  *
  * - `answered`: the daemon's reply, as text, for the caller to read with its
@@ -68,9 +89,28 @@ export type PipeAskOutcome =
   | { readonly kind: "not_sent"; readonly reason: string }
   | { readonly kind: "unanswered"; readonly reason: string };
 
+/** What came of asking the daemon as the run named on the pipe (pipeOp), as
+ * daemonOp's outcomes are told apart (daemon-op.ts):
+ *
+ * - `answered`: the daemon's reply, as text
+ * - `no_daemon`: nothing went out: no pipe is open (no daemon runs, or the
+ *   pipe is being opened again), the run is not named on it (yet, or not as
+ *   the session asked as), or the send was refused
+ * - `outdated`: the daemon is from before the pipe's name; nothing went out
+ * - `unanswered`: the request went out, and the pipe ended before the reply
+ *   or none came within PIPE_REPLY_MAX_MS */
+export type PipeOpOutcome =
+  | { readonly kind: "answered"; readonly text: string }
+  | { readonly kind: "no_daemon"; readonly reason: string }
+  | { readonly kind: "outdated" }
+  | { readonly kind: "unanswered"; readonly reason: string };
+
 /** One pipe the module holds. */
 interface OpenPipe {
   readonly token: string;
+  /** The engine's id of the pipe's child, as the `process.spawn` of its open
+   * named it: what each send to the pipe is raised under (seenOnPipe). */
+  readonly child: string | undefined;
   /** The calls waiting for a reply, by the request_id their request went
    * under. */
   readonly waiting: Map<string, (outcome: PipeAskOutcome) => void>;
@@ -78,6 +118,11 @@ interface OpenPipe {
   sent: number;
   /** The session id the run was last named under on this pipe. */
   named?: string;
+  /** The session id the daemon last took the run's name under: what the
+   * connection is to the daemon until it takes another. */
+  taken?: string;
+  /** The daemon refused the name as an op it does not know. */
+  outdated: boolean;
   ended: boolean;
 }
 
@@ -85,6 +130,14 @@ export interface PipeState {
   modulePipe: {
     /** The pipe open now. */
     open?: OpenPipe;
+    /** The open under way: the argv it starts, and the child the engine
+     * named for it once its `process.spawn` was seen.
+     *
+     * Design rationale: `$.process.open` answers the token and the pid, and
+     * a send is raised as a `process.spawn` naming neither, only the child's
+     * id (`hch_<uuid>`). The open is raised the same way before it answers,
+     * so its child is learned from it while it is under way. */
+    opening?: { readonly argv: readonly string[]; child?: string };
     delay: number;
     /** Opening and naming run one at a time, so a session.start and a
      * command.run arriving together cannot each open a pipe. */
@@ -148,10 +201,14 @@ async function keepPipe($: Engine, state: PipeHost): Promise<void> {
     reopenLater($, state);
     return;
   }
+  const argv = pipeArgv($.plugin.root);
+  const opening: NonNullable<PipeState["modulePipe"]["opening"]> = { argv };
+  pipe.opening = opening;
   let opened: { token: string; pid: number };
   try {
-    opened = await $.process.open({ argv: pipeArgv($.plugin.root) });
+    opened = await $.process.open({ argv });
   } catch (e) {
+    pipe.opening = undefined;
     if (e instanceof TypeError) {
       pipe.unavailable = true;
       $.ui.log(
@@ -164,7 +221,15 @@ async function keepPipe($: Engine, state: PipeHost): Promise<void> {
     reopenLater($, state);
     return;
   }
-  const mine: OpenPipe = { token: opened.token, waiting: new Map(), sent: 0, ended: false };
+  pipe.opening = undefined;
+  const mine: OpenPipe = {
+    token: opened.token,
+    child: opening.child,
+    waiting: new Map(),
+    sent: 0,
+    outdated: false,
+    ended: false,
+  };
   pipe.open = mine;
   void readPipe($, state, mine, await $.clock.now());
   void nameRun($, state, mine, sid, 0);
@@ -259,6 +324,84 @@ export function askOverPipe(
   return askOn($, open, request, options);
 }
 
+/** Ask the daemon `request` as the run named on the pipe, and the outcome.
+ * Never rejects, and never sends again (DR-0071 Q6). With `asSession`, the
+ * request goes out only while the daemon has the run's name as that session
+ * (the rows of the session's conversation are its id's now: under an id the
+ * session has left, the daemon would read them off another transcript). */
+export async function pipeOp(
+  $: Engine,
+  state: PipeState,
+  request: RequestInput,
+  options: { readonly asSession?: string } = {},
+): Promise<PipeOpOutcome> {
+  const open = state.modulePipe.open;
+  if (open === undefined || open.ended) return { kind: "no_daemon", reason: "no pipe is open" };
+  if (open.outdated) return { kind: "outdated" };
+  const { taken } = open;
+  if (taken === undefined) return { kind: "no_daemon", reason: "the run is not named yet" };
+  const { asSession } = options;
+  if (asSession !== undefined && taken !== asSession) {
+    return { kind: "no_daemon", reason: `the run is named as ${taken}, not ${asSession}` };
+  }
+  const asked = await askOn($, open, request, { timeoutMs: PIPE_REPLY_MAX_MS });
+  return asked.kind === "not_sent" ? { kind: "no_daemon", reason: asked.reason } : asked;
+}
+
+/** The parts of a `process.spawn` the samples are told the pipe's apart by:
+ * the engine's id of the child, what a send writes (absent for the open),
+ * and the argv the child was started with. */
+const SpawnSeenSchema = v.looseObject({
+  argv: v.array(v.string()),
+  child: v.string(),
+  input: v.optional(v.string()),
+});
+const ReadSeenSchema = v.looseObject({ token: v.string() });
+
+/** Whether `e`, an event of `event` the `*` hook received, is the module's
+ * own talk on its pipe, which the event samples leave out (DR-0070): a send
+ * to the pipe open now (`process.spawn` with an `input`, under the pipe's
+ * child), or a read of it (`process.read` under its token). The open of the
+ * module's own pipe, seen while it is under way, gives the child it started
+ * (PipeState's `opening`); the open itself is kept as a sample. */
+export function seenOnPipe(state: PipeState, event: string, e: unknown): boolean {
+  const pipe = state.modulePipe;
+  if (event === "process.read") {
+    const read = parseWith(ReadSeenSchema, e);
+    return read.ok && pipe.open !== undefined && read.value.token === pipe.open.token;
+  }
+  if (event !== "process.spawn") return false;
+  const spawn = parseWith(SpawnSeenSchema, e);
+  if (!spawn.ok) return false;
+  const { argv, child, input } = spawn.value;
+  if (input !== undefined) return pipe.open !== undefined && child === pipe.open.child;
+  const opening = pipe.opening;
+  if (
+    opening !== undefined &&
+    opening.child === undefined &&
+    argv.length === opening.argv.length &&
+    argv.every((arg, i) => arg === opening.argv[i])
+  ) {
+    opening.child = child;
+  }
+  return false;
+}
+
+/** `text` in pieces of at most PIPE_SEND_MAX_UNITS, none ending between the
+ * two halves of a surrogate pair. */
+export function sendPieces(text: string): string[] {
+  const pieces: string[] = [];
+  let at = 0;
+  while (at < text.length) {
+    let end = Math.min(at + PIPE_SEND_MAX_UNITS, text.length);
+    const last = text.charCodeAt(end - 1);
+    if (end < text.length && last >= 0xd800 && last <= 0xdbff) end -= 1;
+    pieces.push(text.slice(at, end));
+    at = end;
+  }
+  return pieces;
+}
+
 async function askOn(
   $: Engine,
   open: OpenPipe,
@@ -271,14 +414,23 @@ async function askOn(
   const answered = new Promise<PipeAskOutcome>((resolve) => {
     open.waiting.set(id, resolve);
   });
-  try {
-    await $.process.send({
-      token: open.token,
-      text: `${JSON.stringify({ ...request, request_id: id })}\n`,
-    });
-  } catch (e) {
+  // The pieces are sent back to back, with nothing awaited between them:
+  // the engine writes the sends in the order they were called, so no other
+  // request's line comes between the pieces of this one.
+  const line = `${JSON.stringify({ ...request, request_id: id })}\n`;
+  const sends = sendPieces(line).map((text) => $.process.send({ token: open.token, text }));
+  const refused: unknown[] = [];
+  for (const sent of await Promise.allSettled(sends)) {
+    if (sent.status === "rejected") refused.push(sent.reason);
+  }
+  if (refused.length > 0) {
     open.waiting.delete(id);
-    return { kind: "not_sent", reason: errorText(e) };
+    const why = errorText(refused[0]);
+    // Some pieces went: the daemon read a broken line, and answers no request
+    // under this id.
+    return refused.length === sends.length
+      ? { kind: "not_sent", reason: why }
+      : { kind: "unanswered", reason: `part of the request was not sent: ${why}` };
   }
   const { timeoutMs } = options;
   if (timeoutMs === undefined) return answered;
@@ -363,10 +515,23 @@ async function nameRun(
       return;
     }
     if (parseWith(NamedTextSchema, asked.text).ok) {
+      open.taken = sid;
       $.ui.log(`ccmsg pipe: the run is named as ${sid}`, { to: "debug" });
       return;
     }
     const refused = parseWith(RefusalTextSchema, asked.text);
+    if (
+      refused.ok &&
+      refused.value.error.code === "invalid_args" &&
+      refused.value.error.msg === unknownOpRefusalMsg("module_hello")
+    ) {
+      open.outdated = true;
+      $.ui.log(
+        "ccmsg pipe: the daemon is older than this plugin (it does not know module_hello): nothing is asked on the pipe until a newer daemon runs",
+        { to: "debug" },
+      );
+      return;
+    }
     const wait = NAME_RETRY_MS[attempt];
     if (refused.ok && refused.value.error.code === "unknown_peer" && wait !== undefined) {
       $.ui.log(

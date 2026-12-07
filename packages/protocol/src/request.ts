@@ -30,6 +30,7 @@ import {
   AgyTranscriptSubscribeRequestSchema,
   AgyTranscriptUnsubscribeRequestSchema,
 } from "./agy-view.ts";
+import { unknownOpText } from "./module-op.ts";
 import { JsonTextSchema, type ParseFailure, parseWith, type Output } from "./parse.ts";
 import { HelloRequestSchema, OtherMajorHelloRequestSchema } from "./request-sessions.ts";
 import {
@@ -315,7 +316,7 @@ const RESTART_ADVICE =
  * earlier build served it, and that it is unknown otherwise. */
 function unknownOpMessage(op: string): string {
   const now = RETIRED_OPS.get(op);
-  if (now === undefined) return `unknown op: ${op}`;
+  if (now === undefined) return unknownOpText(op);
   return now === null
     ? `\`${op}\` は削除された (セッションへの送信は send tool)。${RESTART_ADVICE}`
     : `\`${op}\` は \`${now}\` に改名された。${RESTART_ADVICE}`;

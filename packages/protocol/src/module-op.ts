@@ -1,7 +1,9 @@
 // How a hooks module asks the daemon for something (DR-0046): one HTTP
 // request, `POST /op` over the daemon's `<state dir>/http.sock`, whose body is
 // a request of the wire with the `hello` it is asked under, and whose answer
-// is the wire's reply to it.
+// is the wire's reply to it. The module's pipe (DR-0071) speaks the wire on
+// the daemon's `daemon.sock`, and tells a daemon from before an op by its
+// refusal of it.
 //
 // The hooks module bundles this file, so it imports nothing at run time.
 import type { ProtocolVersion } from "./protocol-version.ts";
@@ -16,6 +18,18 @@ export const OP_HTTP_SOCKET = "http.sock";
 
 /** The one path of the socket. */
 export const OP_HTTP_PATH = "/op";
+
+/** Why a daemon does not serve a request naming `op` it has no such op for. */
+export function unknownOpText(op: string): string {
+  return `unknown op: ${op}`;
+}
+
+/** The `msg` of the refusal (`invalid_args`) a daemon answers a request
+ * naming `op` with when it has no such op: the field the request failed at,
+ * then why. A module tells a daemon from before an op by it (DR-0071 Q5). */
+export function unknownOpRefusalMsg(op: string): string {
+  return `op: ${unknownOpText(op)}`;
+}
 
 /** What a request says of who asks, besides the process it comes from (the
  * daemon names the session by that process): the session id it means, which
