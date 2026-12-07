@@ -6,7 +6,7 @@ claude-ccmsg の版ごとの変更点。新しい版が上。[Keep a Changelog](
 
 2026-12-07
 
-- hooks module が daemon と繋ぎっぱなしの接続 (管、`ccmsg sidecar pipe`) を持ち、そこでセッションを名乗るようにした (DR-0071 段 1)。daemon は管の親の process でどのセッションかを確かめる。やりとりの移し替えは次の段からで、今の経路は変わらない
+- hooks module が daemon と繋ぎっぱなしの接続 (中継プロセス、`ccmsg sidecar pipe`) を持ち、そこでセッションを名乗るようにした (DR-0071 段 1)。daemon は中継プロセスの親の process でどのセッションかを確かめる。やりとりの移し替えは次の段からで、今の経路は変わらない
 
 ## v0.475.0 <a id="v0.475.0"></a>
 
