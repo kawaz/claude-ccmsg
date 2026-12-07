@@ -1,18 +1,15 @@
-# docs/inbox/ — kawaz の雑メモ・指示置き場 (先行運用)
+# docs/inbox/ — 雑メモ・指示の一時置き場
 
-kawaz がエージェントの作業とは無関係に、**AI に拾ってほしい雑なメモ・指示**を雑な名前・雑な文面で置くディレクトリ。
+kawaz が作業の合間に、**AI エージェントに拾ってほしいメモや指示**を体裁を気にせず置く一時ディレクトリ。
 
-## AI 側の運用
+## エージェントの運用
 
-- `jj status` / working copy 確認で本ディレクトリの新規ファイルに気づいたら拾い上げる
-- 拾ったら: **すぐ対応する** or **正式 issue 化する** (local-issue plugin の write) のどちらか
-- 処理後は**ファイルを削除**する (対応記録は commit message / issue / DR 側に残す。
-  inbox に残留させない)
-- 急ぎの指示はこの経路に置かれない前提 (急ぎは ccmsg / プロンプト直)。
-  拾い上げは「手が空いた時」で良い
+- `jj status` 等で新規ファイルに気づいたら内容を確認する
+- 確認後は **すぐ対応する** か **`docs/issue/` に正式起票する**（`/local-issue:write`）
+- 処理を終えたら **inbox 内のファイルを削除する**（記録はコミットメッセージ・issue・DR に残し、inbox は常に空を定常状態とする）
+- 緊急の指示はこの経路には置かれない前提のため、手が空いたタイミングで処理してよい
 
 ## 位置づけ
 
-- `docs/issue/` (local-issue plugin 管理、frontmatter + INDEX + archive) とは別物。
-  inbox は plugin 管理外の一時置き場で、常に空が定常状態
-- ccmsg リポでの先行運用 (kawaz 裁定 2026-07-16)。良さそうならclaude-rules-personal でルール化して他リポへ展開する
+- `docs/issue/`（`claude-local-issue` プラグイン管理）とは別枠の一時置き場
+- ccmsg リポジトリでの先行運用（kawaz 裁定 2026-07-16）。手応えが良ければ `claude-rules-personal` でルール化して他リポジトリへ展開する

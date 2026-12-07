@@ -1,6 +1,6 @@
 # テスト規約
 
-このリポのテストを書く・直す・レビューする時の規約。一般的な規約 (テスト改変で green を作らない、網羅観点、テストを仕様書として書く) は kawaz の共通規約を正本とし、ここにはこのリポ固有のものだけを書く。
+このリポジトリでテストを書く・直す・レビューする際の規約。共通規約（テストを緩めて green にしない、網羅観点、仕様としての意図コメント、flaky 対応）は個人共通ルールを正本とし、本書にはこのリポジトリ固有のルールのみを記す。
 
 - [test-integrity](https://github.com/kawaz/claude-rules-personal/blob/main/for-all/rules/test-integrity.md) — テストを緩めて green にしない
 - [test-coverage-checklist](https://github.com/kawaz/claude-rules-personal/blob/main/reference/testing/test-coverage-checklist.md) — RED / GREEN / REFACTOR と網羅観点
@@ -9,76 +9,96 @@
 
 ## 原則
 
-- バグ修正は、まずそのバグで落ちるテストを書き、落ちることを確かめてから直す。再現できる基盤が無い層では、基盤を足すことまでが fix に含まれる。
-- テストが落ちた時に入力・assert・timeout を緩めて green に戻さない (test-integrity)。仕様が変わった時だけ、意図と assert を新しい仕様に合わせて書き換える。
-- テストは仕様 (外から観測できる振る舞い) を固定し、実装の手順 (呼び出し順、内部の中間状態、件数や index) を固定しない。
+- **再現テスト先行**: バグ修正は、先に失敗する再現テストを書いて落ちることを確認してから直す。再現基盤が無い層では、基盤の追加も修正に含める
+- **テストを緩めない**: 失敗時に入力・assert・timeout を緩めて通さない。意図と assert を書き換えるのは仕様変更時のみ
+- **振る舞いを固定する**: 外部から観測できる仕様を検証し、内部手順（呼び出し順・中間状態・件数や配列 index）に依存させない
 
-## 構造
+## テスト層の使い分け
 
-- daemon との通信は `packages/daemon/test/helpers.ts` の `TestClient` を通す。daemon が書いた行は wire スキーマで読み (`readStreamItem`)、スキーマ外のフィールドは失敗にする。
-- hello 済みの接続は同じ helpers.ts の `sessionConn` / `userConn` で作る。テストごとに connect と hello を書き直さない。fixture のディレクトリは `fixtureDir`、CLI の実行は `packages/cli/test/run-cli.ts` の `runCli`。
-- JSON を文字列のまま assert しない。行はスキーマか `jsonObjectOf` で読んでから比較する。
-- transcript / room の行は `packages/protocol/test/transcript-rows.ts` のビルダーで作る。テストごとに行の形を手書きしない。
-- 送信されたフレームは op で引く。何番目か・何件目かで固定しない。
-- daemon の子プロセス起動 (`startTestDaemon`) は、プロセスとして確かめるテストにだけ使う (環境変数で切り替わる振る舞い、lock / pid / 再起動、HTTP、agents poll)。wire 越しに確かめる op (hello した接続の状態が要るもの) は同じプロセスに立てた daemon (`startInProcessDaemon`) に UDS で繋ぐ。1 つの op の応答だけを見るテストは `packages/daemon/test/drive-request.ts` の `stubDaemon` で `handleRequest` を直接叩く。どちらも本番と同じ `createDaemon` で daemon を組む。
+```mermaid
+flowchart LR
+  UNIT["単体 / op 直接呼び出し (stubDaemon)"]
+  INPROC["in-process daemon + UDS (startInProcessDaemon)"]
+  CHILD["子プロセス daemon (startTestDaemon)"]
+  DOM["webui コンポーネント / hook (happy-dom + withDom)"]
+  E2E["実ブラウザ E2E (Playwright: Chromium / WebKit)"]
 
-## 決定性
+  UNIT --> INPROC --> CHILD
+  DOM --> E2E
+```
 
-- 「起きないこと」は sleep で待って主張しない。marker の round-trip (`readEventUntil` 等) で順序づけた後に、溜まったイベントやファイルを読んで主張する。
-- 時間に依存するコードは clock を注入する (`hooks/engine.ts` の `Engine.clock` と同型)。テストは実時間を待たない。実時間の待ちは外部プロセスの観測だけに使い、deadline 付きの retry にする。
-- ポートは `0` で取る。固定ポートを書かない。
-- timeout は preload (`packages/testkit/src/test-env.ts`) の `setDefaultTimeout` で全テストに 1 つ。bun は bunfig.toml の `[test]` の `timeout` を読まない。個別に長くするテストは理由をコメントに書く。
-- 一時ディレクトリは `os.tmpdir()` の下に `mkdtemp` で作り、そのテストの後で消す。ファイルの各テストが作るものは `perTestTmpDir()` (`packages/testkit/src/tmp.ts`) で作れば、テストの終わりに消える。preload は run ごとの dir (`/tmp/ccmsg-run-*`) を作って TMPDIR をそこに向け、テストと、テストが起こすプロセス (CLI・daemon・スクリプト) の一時ファイルをすべてそこに入れて、run の終わりに消す (timeout・失敗でも消える)。最後のテストの後にまだ残っているものは、消さなかったテストのものとして run を落とす。UNIX socket のために短いパスが要るテストは `/tmp` を直に書かず `shortTmpDir` で作る (run の終わりの検査と削除の対象になる)。
-- 開発者の shell の `CCMSG_*` はテストに届かない。preload (`packages/testkit/src/test-env.ts`) がテストのプロセスの環境から `CCMSG_` で始まるものを全部消し、テストの値 (`CCMSG_AGENTS_POLL=off`、`CCMSG_TEST_LIFELINE`) だけを入れる。テストが起こす CLI・daemon はこの環境を継ぐ。要るテストは自分で渡す。
-- daemon は設定をプロセスの環境変数から直に読まず、渡された環境 (`DaemonHost.env`、`daemon.env`) から読む。プロセスの環境を渡すのは本番の組み立ての `startDaemon` だけ。テストの daemon の環境は `packages/daemon/test/helpers.ts` の `testProcessEnv()` (テストのプロセスから `PATH`・`TMPDIR`・`CCMSG_TEST_LIFELINE` だけ) にテストの値を足して組む: `spawnDaemonProc` (と `startTestDaemon`) は dir と HOME と既定の `CCMSG_*` を、`startInProcessDaemon` は HOME・`CLAUDE_CONFIG_DIR` と `env` を、`stubDaemon` は存在しない base の下の HOME・`CLAUDE_CONFIG_DIR` を足す。テストのプロセスの環境をそのまま渡さない。
-- テストが起こす daemon と、テストが daemon に向けて起こす CLI の `HOME` と `CLAUDE_CONFIG_DIR` は、`packages/daemon/test/helpers.ts` の `testHomeEnv(dataDir)` で data dir の中 (`<dataDir>/home` と `<dataDir>/claude-config`) に固定する。daemon は `$HOME/.claude*` と hello が告げる config dir の `projects/` を読むので、継承すると開発者のセッションの transcript を読み、テストの速さと結果が走らせる人の HOME の中身で変わる。`spawnDaemonProc` と `startTestDaemon` (`DaemonCtx.env` にも入る) はこれを入れる。CLI に daemon を起こさせるテストは、CLI に渡す env にこれを入れる (CLI が起こす daemon は CLI の env を継承する)。`.claude*` を置いた HOME を自分で作るテストは、その HOME を extraEnv で渡して上書きする。
-- 同じプロセスに立てる daemon には、環境変数ではなく `DaemonHost.home` で HOME を渡す。daemon は HOME を OS に尋ねず (本番の組み立ての `startDaemon` だけが、`os.homedir()` を渡し、`resolvePaths()` で state / config / data dir を決める)、この home を使う。使う所は `.claude*` の config dir の探索、既定の state dir の daemon かどうかの判定、`CLAUDE_CONFIG_DIR` が無い時の既定の config dir (`<home>/.claude`)、config の `~/` の展開、fs の許可範囲の「HOME とその祖先は root にしない」、ping の `home` で、`$HOME` を扱うテストは `ctx.daemon.home` を使う。`startInProcessDaemon` は `testHomeEnv` の HOME を渡し、`stubDaemon` は存在しない base の下の dir を渡す (config dir は 1 つも見つからない)。テストのプロセスの `HOME` は使えない: bun の `os.homedir()` はプロセスの起動時の `HOME` を読み、`process.env.HOME` を後から書き換えても変わらない。同じプロセスの daemon に向けて起こす CLI にも `testHomeEnv` を渡す (hello で告げる config dir が開発者のものにならないように)。
-- 子プロセスに偽の HOME を渡す時は、OS が特別扱いしない実在する一時 dir にする (`/home/...` は macOS の autofs で、bun の子が秒の桁で遅くなる。`docs/findings/2026-11-11-macos-autofs-home-slows-bun-child.md`)。`XDG_CACHE_HOME` 等で遅さだけ消さない。
-- テストが「生きている別のプロセス」の pid を要る時は、テストが起こした子の pid を `perTestLivePid()` (`packages/testkit/src/live-pid.ts`) で得る。`process.ppid`・`1`・固定の数値は起動のされ方や OS で生死が変わるので使わない (bun の親が先に終わると `process.ppid` は 1 になり、daemon は生きていないと見る。`docs/findings/2026-11-11-tests-fail-when-bun-parent-exits.md`)。
-- テストが起こした daemon は、そのテストが止める (`stopTestDaemon` / `ccmsg daemon stop` / SIGTERM を `finally` で)。止め忘れても run より長くは生きない: preload が `CCMSG_TEST_LIFELINE` に UNIX socket を置き、daemon はそこに繋いで、切れたら (run の終了・失敗・Ctrl-C・SIGKILL のどれでも) 去る (`packages/testkit/src/lifeline.ts`)。CLI が detach して起こした daemon のように bun が知らない孫プロセスも同じ。最後のテストの後にまだ繋がっているものは、止めなかったテストのものとして run を落とす (state dir を並べる)。spawn する時の env は `...process.env` か `testProcessEnv()` を含め、`CCMSG_TEST_LIFELINE` を落とさない。bun test は `exit` / `beforeExit` を発火しないので、`process.on("exit")` での後始末は動かない。
-- グローバル (`WebSocket` 等) の差し替えは `packages/webui/test/helpers.ts` の `stubGlobal` で行い、`afterEach` で戻す。bun test は全ファイルを 1 プロセスで走らせるので、戻し忘れは別ファイルのテストを壊す。
-- bun の runtime に無い `localStorage` / `sessionStorage` は helpers.ts の `MemStorage` を `stubGlobal` で生やし、`afterEach` で戻す。代入で生やしたままにすると、テストが書いた値 (`ccmsg.sidebarOpen` 等) が後に走るファイルの初期状態に入る。
-- DOM の prototype (`HTMLElement.prototype` の `clientHeight` 等) の差し替えは同じ helpers.ts の `stubProperty` で行い、元の記述子に戻す。happy-dom の class は `withDom` の登録をまたいで同じなので、`delete` で消すと happy-dom 自身の定義まで消え、後に走るファイルで値が `undefined` になる。ファイルの実行順は OS で違う (ubuntu と macOS で前後が入れ替わる) ので、戻し方の誤りは片方の OS でだけ落ちる。
+| 層 | 使う場面 | 共通ヘルパー |
+| --- | --- | --- |
+| 単一 op の応答検証 | `handleRequest` を直接叩くテスト（本番と同じ `createDaemon` を使用） | `packages/daemon/test/drive-request.ts` の `stubDaemon` |
+| wire / 接続状態が絡む op | `hello` 済み接続の状態が必要なテスト（同一プロセス内 daemon へ UDS 接続） | `packages/daemon/test/helpers.ts` の `startInProcessDaemon` |
+| プロセス境界の検証 | 環境変数切替、lock / pid / 再起動、HTTP、agents poll など | `packages/daemon/test/helpers.ts` の `startTestDaemon` |
+| webui DOM / hook 配線 | コンポーネントや custom hook のマウント・effect・store 反映 | `withDom()`、`renderHook`、`timeline-harness.ts` |
+| 実ブラウザ固有の挙動 | 入力イベント順、ブラウザ既定動作、CSS の実効結果（`just e2e`） | `packages/webui/e2e/harness.ts` |
 
-## webui
+## 構造と共通ヘルパー
 
-- component / hook は DOM 基盤 (happy-dom) でマウントし、effect の配線まで含めて検証する。pure 関数に切り出してテストするのは補助で、マウントでの検証の代わりにはしない。
-- DOM を使う test file は冒頭で `withDom()` (`packages/webui/test/dom.ts`) を 1 度呼ぶ。そのファイルの間だけ happy-dom の window / document が globalThis に載り、終わると元に戻る。マウントは preact の `render` を `act` (`preact/test-utils`) で包み、effect まで流してから DOM と render 回数を見る (例: `use-store-state.dom.test.ts`)。
-- 配線の正しさは happy-dom でマウントして確かめ、実ブラウザでしか起きない振る舞いは `just e2e` の試験 (下の「実ブラウザの試験」) で固定し、見た目は playwright (`/verify`) で確かめる。
-- custom hook は `packages/webui/test/render-hook.ts` の `renderHook` で 1 つだけマウントし、戻り値と DOM を見る。hook に渡す ref の DOM は `extra` で同じ component の中に描く。
-- Timeline とその hook (`components/timeline/`) は `packages/webui/test/timeline-harness.ts` を使う。`FakeTranscriptWs` が transcript 系の要求 (read / subscribe / fork_origin) を記録し、応答はテストが任意の時点で返す。store は本物を使い、応答が reducer を通って描画に届くまでを検証する。
+- **wire 通信**: daemon との通信は `packages/daemon/test/helpers.ts` の `TestClient` を使う。受信行は `readStreamItem` でスキーマ検証し、スキーマ外のフィールドがあれば失敗させる
+- **接続・fixture・CLI**: `hello` 済み接続は `sessionConn` / `userConn`、fixture ディレクトリは `fixtureDir`、CLI 実行は `packages/cli/test/run-cli.ts` の `runCli` を使う（テストごとに connect / hello を手書きしない）
+- **JSON 比較**: 文字列のまま比較せず、スキーマまたは `jsonObjectOf` でパースしてから比較する
+- **行ビルダー**: transcript / room の行は `packages/protocol/test/transcript-rows.ts` のビルダーで生成する
+- **フレーム抽出**: 送信フレームは配列の何番目かではなく `op` で引く
 
-## 実ブラウザの試験 (`just e2e`)
+## 決定性と環境隔離
 
-happy-dom では再現しない振る舞い (実際の入力のイベントの順序、ブラウザの既定の動作、CSS の効き方) を、chromium と webkit で固定する。
+### 時間と非同期
 
-- 置き場は `packages/webui/e2e/*.e2e.ts`、実行は `just e2e`。bun test の書式なので `bun:test` の describe / test / expect で書く。`just test` (引数なしの bun test) はこの名前を拾わないので、`just e2e` が file を名指しして走らせる。bunfig.toml の preload (run ごとの TMPDIR、lifeline、`CCMSG_*` の除去) は同じく効く。CI と push の gate には入っていない
-- 共通の部品は `packages/webui/e2e/harness.ts`: 隔離 daemon (`startWebui`、`packages/daemon/test/helpers.ts` の test daemon に HTTP を ephemeral port で足したもの)、ブラウザの一覧 (`BROWSERS`)、一覧に出すセッションの注入 (`fixturePeers` と `routePeers`。daemon の `peers` の行に、ページへ届く途中で足す。daemon 自身はセッションを持たないので、実セッションに何も届かない)。`startWebui` は daemon の config (`config`。例: 偽物の起動コマンドを置いた `session_launcher`) を受け取り、daemon の socket (`sock`) と HOME (`home`) を返す。transcript を持つセッションが要る試験は、`home` の下の config dir に transcript を書き、`sock` に試験自身が session として hello する (`packages/webui/e2e/btw.e2e.ts`)
-- UNIX socket のパス: daemon には run の一時 dir の下の state dir をそのまま渡し、daemon はそこに socket を bind する。パスが sun_path を超えても、Bun は bind も connect も自分で扱う ([findings](./findings/2026-10-18-unix-socket-long-path-bun.md)) ので、短くする仕組みは持たない。playwright 自身の socket (`PWTEST_SOCKETS_DIR`) は playwright が深い dir を断るので、`/tmp` 直下の短い dir (`shortTmpDir`) を向ける。起動したブラウザとは pipe で話すので、ふつうは作られない
-- ブラウザ本体は依存の playwright の版のものを使う。無ければ `just e2e-install` で取る
-- macOS の画面のロック中は、WebKit の e2e にクリックやドラッグが届かない (playwright は「`<html>` intercepts pointer events」で待ち続けて timeout する。ボタン 1 つだけのページでも同じ。2026-11-24 に、ロック中は落ち、ロックを解くと同じページのクリックが通ることを確かめた。画面が消えている時も同じ形で落ちる: [findings](./findings/2026-11-22-webkit-e2e-click-after-display-sleep.md))。`just e2e` は試験の前に 1 度だけ画面の状態を読み (`packages/webui/e2e/screen-check.ts`)、消えているかロック中なら webkit の describe を `describe.skipIf` で流さず、終了コード 0 のまま最後に理由と飛ばした組の数を 1 行出す。chromium は流す。macOS 以外や状態を読めない時は全部流す。macOS では試験全体を `caffeinate -d` の下で走らせ、流している間は画面を消さない (`-u` は使わないので、消えている画面を点けはしない)。手で掛けたロックは防げないので、流している途中でロックすると WebKit の試験は落ちうる。WebKit の分を確かめるには、画面を点けロックを解いてから流し直す
-- 要素は role・見出しや label の文字で選び、class 名に頼らない (DOM の組み立てが変わっても、振る舞いが同じなら通るように)
-- 1 つの test は `E2E_TIMEOUT_MS` まで待つ (ブラウザの起動と、daemon の serve-time build を含む最初の読み込みが、preload の既定の timeout を超えるため)
+- **「起きないこと」の証明**: `sleep` で待たず、marker の round-trip（`readEventUntil` 等）で順序づけてから溜まったイベントやファイルを検証する
+- **時刻注入**: 時間依存コードは clock を注入する（`hooks/engine.ts` の `Engine.clock` と同型）。テストは実時間を待たず、外部プロセスの観測のみ deadline 付き retry を使う
+- **ポート**: 必ず `0`（ephemeral port）を使う。固定ポートは禁止
+- **timeout**: preload（`packages/testkit/src/test-env.ts`）の `setDefaultTimeout` で全テスト共通の値を設定している（bun は `bunfig.toml` の `[test].timeout` を読まない）。個別に延ばす場合は理由をコメントに残す
 
-## 名前と記述
+### 一時ファイル・環境変数・HOME・プロセス
 
-- テスト名は「何を保証するか」を仕様の語彙で書く。
-- 出典は DR 番号か `docs/findings/` のパスで書く。チャットの room 番号や mid はリポの外で解けないので書かない。
-- 過去の実装やバグの経緯はテストに書かない (commit log と DR に残す)。テストには現在の契約だけを書く。
-- 非 ASCII の制御文字 (NUL 等) をテストファイルに生で書かない。`"\0"` のようにエスケープで書く (生で書くと VCS が binary 扱いして diff が読めない)。
+- **一時ディレクトリ**: `os.tmpdir()` 配下に `mkdtemp` で作成しテスト後に消す。`perTestTmpDir()`（`packages/testkit/src/tmp.ts`）を使えばテスト終了時に自動削除される。preload は実行ごとに `/tmp/ccmsg-run-*` を作って `TMPDIR` に向け、終了時（timeout・失敗含む）に一括削除する。未削除が残った場合はテスト run を落とす。UNIX socket 用に短いパスが必要な場合は `/tmp` を直書きせず `shortTmpDir` を使う
+- **`CCMSG_*` 環境変数の隔離**: preload がテストプロセスの環境から `CCMSG_*` をすべて除去し、テスト用の値（`CCMSG_AGENTS_POLL=off`、`CCMSG_TEST_LIFELINE`）のみ設定する。子プロセス（CLI・daemon）もこれを継承するため、必要なテストだけが明示的に渡す
+- **daemon への環境注入**: daemon は `process.env` を直接読まず、`DaemonHost.env` / `daemon.env` から読む（`process.env` を渡すのは本番の `startDaemon` のみ）。テストでは `testProcessEnv()`（`PATH`・`TMPDIR`・`CCMSG_TEST_LIFELINE` のみ）に必要な値を足して組む
+- **`HOME` と `CLAUDE_CONFIG_DIR` の隔離**:
+  - 子プロセス daemon / CLI には `testHomeEnv(dataDir)`（`<dataDir>/home` と `<dataDir>/claude-config`）を渡す。開発者の `$HOME/.claude*` を読んで速度や結果が変わるのを防ぐため。独自に `.claude*` を用意するテストは `extraEnv` で上書きする
+  - 同一プロセス daemon には環境変数ではなく `DaemonHost.home` で渡す（bun の `os.homedir()` は起動時の `HOME` をキャッシュし、後からの `process.env.HOME` 変更を反映しない）。`$HOME` を扱うテストは `ctx.daemon.home` を参照する
+  - 偽 `HOME` は必ず実在する一時ディレクトリにする（`/home/...` は macOS の autofs が反応して bun 子プロセスが秒単位で遅くなる。[findings](./findings/2026-11-11-macos-autofs-home-slows-bun-child.md)）
+- **生存 PID の取得**: 「生きている別プロセス」の PID が必要な時は `perTestLivePid()`（`packages/testkit/src/live-pid.ts`）を使う。`process.ppid` や `1` や固定値は環境で生死が変わるため使わない（[findings](./findings/2026-11-11-tests-fail-when-bun-parent-exits.md)）
+- **daemon の確実な停止 (lifeline)**: テストが起動した daemon は `finally` で明示停止する（`stopTestDaemon` / `ccmsg daemon stop` / SIGTERM）。停止漏れがあっても preload が立てる `CCMSG_TEST_LIFELINE` ソケット切断で自動終了し（`packages/testkit/src/lifeline.ts`）、全テスト終了時に残存していれば run を落とす。子プロセス起動時は `CCMSG_TEST_LIFELINE` を落とさないこと（`bun test` は `exit` / `beforeExit` を発火しないため `process.on("exit")` による後始末は効かない）
 
-## lint
+### グローバル・DOM モックの復元
 
-- テストファイルも本番と同じ規則で lint する。`.oxlintrc.json` にテスト向けの緩め (overrides / ignorePatterns) を置かない。
-- `any`・型の主張・非 null の主張は使わず、値は `defined` / `propsOf` / `jsonObjectOf` (各 package の `test/helpers.ts`) で読む。
+`bun test` は全ファイルを単一プロセスで実行するため、戻し忘れは他ファイルを壊す（しかもファイル実行順は macOS と Ubuntu で異なる）。
 
-## カバレッジ
+- `WebSocket` 等のグローバル差し替えは `packages/webui/test/helpers.ts` の `stubGlobal` を使い `afterEach` で戻す
+- `localStorage` / `sessionStorage` は同 `helpers.ts` の `MemStorage` を `stubGlobal` で差し替え、`afterEach` で戻す
+- `HTMLElement.prototype` 等のプロパティ差し替えは `stubProperty` で元の descriptor に戻す（`delete` で消すと happy-dom 本来の定義まで消えて後続テストで `undefined` になる）
 
-- `just coverage` の package 別下限 (`justfile` の `coverage-thresholds`) を下回らない。
-- 下限は上げる方向にだけ動かす。テストを足して実測が上がったら下限も上げる。
-- 計測方法・基準値・daemon の数字の読み方は [テストカバレッジの基準値](findings/2026-10-14-test-coverage-baseline.md)。
+## webui テスト
 
-## flaky
+- **マウント検証が基本**: コンポーネントと hook は happy-dom にマウントし、effect の配線まで検証する。pure 関数の単体テストは補助にとどめる
+- **DOM 基盤**: DOM を使うテストファイルの冒頭で `withDom()`（`packages/webui/test/dom.ts`）を 1 回呼ぶ。Preact の `render` は `act`（`preact/test-utils`）で包み、effect 実行後の DOM と render 回数を検証する（例: `use-store-state.dom.test.ts`）
+- **custom hook**: `packages/webui/test/render-hook.ts` の `renderHook` で単体マウントし、戻り値と DOM を確認する（ref 用 DOM は `extra` で描画）
+- **Timeline**: `packages/webui/test/timeline-harness.ts` を使う。`FakeTranscriptWs` が要求を記録し任意タイミングで応答を返すことで、本物の store / reducer を経由して描画されるまでを検証する
+- **役割分担**: 配線の正しさは happy-dom、実ブラウザ固有の挙動は `just e2e`、見た目の確認は Playwright (`/verify`) で行う
 
-- 「flaky」「たまに落ちる」で調査を打ち切らない。扱いは test-integrity と flaky-accountability に従う。
-- `just test` が 1 回目だけ 1 件 timeout した件は原因未特定で、[just test で 1 件が 5 秒 timeout した](issue/2026-10-10-just-test-one-timeout-unidentified.md) で追う。同じ現象を見たら test 名と条件をこの issue に足す。
+## 実ブラウザテスト (`just e2e`)
+
+happy-dom では再現しないイベント順序・ブラウザ既定動作・CSS 適用結果を、Chromium と WebKit で検証する。
+
+- **配置と実行**: `packages/webui/e2e/*.e2e.ts` に置き、`just e2e` で実行する（`just test` からは除外。CI・push ゲート外）。`bunfig.toml` の preload は同様に有効。ブラウザ未導入時は `just e2e-install` で入れる
+- **共通ハーネス**: `packages/webui/e2e/harness.ts` が提供する隔離 daemon（`startWebui`、ephemeral HTTP ポート付き）、ブラウザ一覧（`BROWSERS`）、セッション一覧の注入（`fixturePeers` / `routePeers`）を使う。transcript が必要なテストは `startWebui` が返す `home` 配下に transcript を書き、`sock` へ session として `hello` する（例: `btw.e2e.ts`）
+- **UNIX socket パス**: daemon 側は Bun が `sun_path` 超過パスも扱えるため run 一時ディレクトリをそのまま使う（[findings](./findings/2026-10-18-unix-socket-long-path-bun.md)）。Playwright 自身の `PWTEST_SOCKETS_DIR` のみ `shortTmpDir` を向ける
+- **macOS 画面ロックと WebKit**: macOS で画面消灯・ロック中は WebKit にポインタイベントが届かず timeout する（[findings](./findings/2026-11-22-webkit-e2e-click-after-display-sleep.md)）。`just e2e` は開始前に画面状態を確認（`screen-check.ts`）し、消灯・ロック中なら WebKit 分を `describe.skipIf` でスキップして理由を表示する（Chromium は実行）。実行中は `caffeinate -d` で自動消灯を防ぐが手動ロックは防げないため、WebKit 検証時はロック解除状態で実行する
+- **セレクタと timeout**: 要素は role・見出し・label で選び class 名に頼らない。各テストは `E2E_TIMEOUT_MS` を上限とする（ブラウザ起動と初回 bundle ビルドを含むため）
+
+## 命名・記述・lint・カバレッジ
+
+- **テスト名**: 保証する内容を仕様の語彙で書く
+- **出典**: DR 番号または `docs/findings/` のパスで書く。チャット room 番号や mid はリポジトリ外で解決できないため書かない
+- **現在契約のみを書く**: 過去の実装やバグ経緯はコミットログや DR に残し、テストには書かない
+- **制御文字**: NUL 等の非 ASCII 制御文字は生文字で書かず `"\0"` のようにエスケープする（VCS がバイナリ扱いするのを防ぐ）
+- **lint**: テストも本番と同一ルールで lint する（`.oxlintrc.json` にテスト向け緩和を置かない）。`any`・型アサーション・非 null アサーション `!` は禁止し、値は `defined` / `propsOf` / `jsonObjectOf` で読む
+- **カバレッジ**: `just coverage` の package 別下限（`justfile` の `coverage-thresholds`）を下回らない。下限は上げる方向にのみ更新する。基準値と読み方は [テストカバレッジの基準値](findings/2026-10-14-test-coverage-baseline.md)
+
+## flaky 対策
+
+「flaky」「たまに落ちる」で調査を打ち切らない。対処は test-integrity と flaky-accountability に従う（過去に 1 回目のみ 5 秒 timeout した事象の記録は [archive](issue/archive/2026-10-10-just-test-one-timeout-unidentified.md)）。

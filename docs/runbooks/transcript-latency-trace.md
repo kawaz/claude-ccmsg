@@ -4,37 +4,53 @@
 
 ## 適用ケース
 
-webui の Timeline が「セッションは動いているのに追従が遅い / 止まって見える」
-状態になったとき、**どの境界で時間が消えたか**を特定する。推測せずに`trace.jsonl` を読む。
+webui の Timeline が「セッションは動いているのに追従が遅い / 止まって見える」状態になったとき、**どの境界で時間が消費されているか**を特定する。推測せず `trace.jsonl` を読んで切り分ける。
 
 ## 何が記録されるか
 
-transcript の 1 行が file に書かれてからブラウザの DOM に載るまでの各境界を、1 本の JSONL に時刻付きで残す。相関キーは **`(sid, start, end)`** = daemon がwire に載せた byte 範囲。全境界の行がこの 3 つを共有するので jq で束ねられる。
+transcript の 1 行がファイルに書き込まれてからブラウザの DOM に反映されるまでの各境界を、1 本の JSONL に時刻付きで記録する。相関キーは **`(sid, start, end)`** (daemon が wire に載せた byte 範囲) で、全境界の行がこの 3 つを共有するため `jq` で束ねられる。
+
+```mermaid
+flowchart LR
+  subgraph CC["Claude Code"]
+    Entry["entry_ts (JSONL 行書込)"]
+  end
+  subgraph Daemon["daemon (全配信を記録)"]
+    Read["transcript_read"]
+    Wire["wire_write"]
+  end
+  subgraph WebUI["webui (1秒超は全件 / 通常 1/20)"]
+    WS["ws_receive"]
+    Store["store_dispatch"]
+    DOM["dom_commit"]
+  end
+  Entry -->|"entry_to_read"| Read
+  Read -->|"read_to_wire"| Wire
+  Wire -->|"wire_to_ws"| WS
+  WS -->|"ws_to_store"| Store
+  Store -->|"store_to_dom"| DOM
+```
 
 | kind | comp | 意味 |
 |---|---|---|
-| `transcript_read` | daemon | module の push を合図に完全な行を読み終えた (`bytes` / `lines`。`source` が `push` = push の時の読み、`retry` = まだ書かれていない行を待つ読み直し、[DR-0045](../decisions/DR-0045-say-speaks-in-tool-shown-from-transcript.md) §2) |
+| `transcript_read` | daemon | hooks module の push を合図に完全な行を読み終えた (`bytes` / `lines`。`source` は `push` = push 受信時の読み取り、`retry` = 未書込の行を待つ再読み取り、[DR-0045](../decisions/DR-0045-say-speaks-in-tool-shown-from-transcript.md) §2) |
 | `wire_write` | daemon | 購読者へ送信 (`subscriber` は購読者の連番、`entry_ts`) |
-| `ws_receive` | webui | タブが WS で受信 |
-| `store_dispatch` | webui | reducer が反映し終えた |
-| `dom_commit` | webui | 追記行が document に載った |
+| `ws_receive` | webui | タブが WebSocket で受信 |
+| `store_dispatch` | webui | reducer の反映が完了 |
+| `dom_commit` | webui | 追記行が document に反映された |
 
-`entry_ts` は読んだ行自身の `.timestamp` = Claude Code がその行を書いた時刻。
-ファイル書き込みより前のレイテンシ (セッション側の遅延) はここに出る。
+`entry_ts` は読み込んだ行自身の `.timestamp` であり、Claude Code がその行を書き込んだ時刻を指す。ファイル書き込み以前のレイテンシ (セッション側の遅延) はこことの差として現れる。
 
 補足:
 
-- **場所**: `<stateDir>/trace.jsonl` (通常 `~/.local/state/ccmsg/trace.jsonl`。
-  `CCMSG_STATE_DIR` を設定していればそのディレクトリ)。10MB で `trace.jsonl.1`
-  に 1 世代だけローテーションする
-- **daemon 側は全配信を記録**する。**ブラウザ側は間引かれる**: 受信→DOM が1 秒を超えた配信は必ず記録、それ以外は 20 件に 1 件(`packages/webui/src/client/trace.ts` の `SLOW_DELIVERY_MS` /
-  `HEALTHY_SAMPLE_EVERY`)。**遅い配信は取り逃さない**設計なので、「遅かったのに webui の行が無い」は「タブに届いていない」を意味する
-- ブラウザ側 3 点の時刻は**タブの時計**で打つ。daemon と時計がずれている環境では daemon↔webui をまたぐ差分に下駄が乗る (webui 3 点どうしの差分は無事)
-- 行が読めた時だけ記録する。まだ書かれていない行を待つ読み直しのうち、何も読めなかった回は残らない
+- **保存先**: `<stateDir>/trace.jsonl` (通常 `~/.local/state/ccmsg/trace.jsonl`。`CCMSG_STATE_DIR` を設定していればその配下)。10MB で `trace.jsonl.1` に 1 世代だけローテーションする
+- **サンプリング**: daemon 側は全配信を記録する。ブラウザ側は受信から DOM 反映までが 1 秒を超えた配信を必ず記録し、それ以外は 20 件に 1 件を間引いて記録する (`packages/webui/src/client/trace.ts` の `SLOW_DELIVERY_MS` / `HEALTHY_SAMPLE_EVERY`)。遅い配信を取り逃さない設計のため、「遅かったのに webui の行が無い」場合はタブへ届いていないことを意味する
+- **時計のずれ**: ブラウザ側 3 点の時刻はタブの時計で打刻される。daemon と時計がずれている環境では daemon↔webui をまたぐ差分にオフセットが乗る (webui 側 3 点間の差分には影響しない)
+- **記録条件**: 行が読めた回だけ記録される。未書込の行を待つ再読み取りで何も読めなかった回は残らない
 
 ## 手順
 
-### 1. 対象 sid の配信が記録されているか見る
+### 1. 対象 sid の配信が記録されているか確認する
 
 ```bash
 sid=<対象の sid>
@@ -43,7 +59,7 @@ jq -c --arg sid "$sid" 'select(.sid == $sid)' ~/.local/state/ccmsg/trace.jsonl |
 
 ### 2. 境界ごとの所要時間に分解する
 
-各配信を 1 行にして、境界の差分 (ms) を出す。**遅い境界を探す**のが目的:
+各配信を 1 行に束ね、境界ごとの差分 (ms) を算出して**遅い境界を特定する**:
 
 ```bash
 jq -s --arg sid "$sid" '
@@ -70,34 +86,33 @@ jq -s --arg sid "$sid" '
 ' ~/.local/state/ccmsg/trace.jsonl
 ```
 
-`entry_to_read` は、Claude Code が行を書いた時刻 (`entry_ts`) から daemon が読むまで。行は module の push より 20〜200 ms 後に書かれ、daemon はそれを 50 ms 間隔の読み直しで拾うので、健全時もこの程度は乗る (実測は [findings](../findings/2026-10-28-transcript-push-live-verify.md))。
+`entry_to_read` は Claude Code が行を書き込んだ時刻 (`entry_ts`) から daemon が読み取るまでの時間である。行は hooks module の push より 20〜200 ms 遅れて書かれ、daemon はそれを 50 ms 間隔の再読み取りで拾うため、正常時でもこの程度の時間は乗る (実測は [findings](../findings/2026-10-28-transcript-push-live-verify.md))。
 
 ### 3. 遅い境界から原因を絞る
 
-| 大きい境界 | 意味 | 次に見るもの |
+| 大きい境界 | 意味 | 次に確認するもの |
 |---|---|---|
-| `entry_to_read` | 行が書かれてから読むまでが遅い | push が届いているか (下記 4)。daemon.log の `gave up waiting` (待つ上限の 5 秒を過ぎた行は、次の push の読みまで届かない) |
-| `read_to_wire` | daemon 内の送信が遅い | 配信サイズ (`bytes`)、daemon の負荷 |
-| `wire_to_ws` | daemon が送ってからタブが受けるまでが遅い | ネットワーク経路、WS のバックプレッシャ、タブの背景スロットリング |
-| `ws_to_store` | reducer が遅い | 配信サイズ、`needsResync` による再取得の有無 |
-| `store_to_dom` | 再レンダーが遅い | Timeline の行数、fold/highlight のコスト |
-| **`dom_commit` の行が無い** | タブまで届いていない or 描画されていない | 下記 5 |
+| `entry_to_read` | 行が書かれてから読むまでが遅い | push が届いているか (手順 4)。`daemon.log` の `gave up waiting` (待機上限 5 秒を過ぎた行は次の push まで届かない) |
+| `read_to_wire` | daemon 内の送信処理が遅い | 配信サイズ (`bytes`)、daemon の負荷 |
+| `wire_to_ws` | daemon 送信からタブ受信までが遅い | ネットワーク経路、WS のバックプレッシャ、タブのバックグラウンドスロットリング |
+| `ws_to_store` | reducer 処理が遅い | 配信サイズ、`needsResync` による再取得の有無 |
+| `store_to_dom` | 再レンダーが遅い | Timeline の行数、fold / highlight のコスト |
+| **`dom_commit` の行が無い** | タブまで届いていない、または描画されていない | 手順 5 |
 
-### 4. module の push が届いているか
+### 4. hooks module の push が届いているか確認する
 
-daemon は module の push を合図にしか jsonl を読まない。対象 sid の `transcript_read` が 1 行も無いなら、そのセッションから push が来ていない:
+daemon は hooks module の push を合図にしてのみ JSONL を読む。対象 sid の `transcript_read` が 1 行も無ければ、そのセッションから push が届いていない:
 
 ```bash
 jq -r --arg sid "$sid" 'select(.sid == $sid and .kind == "transcript_read") | .source' \
   ~/.local/state/ccmsg/trace.jsonl | sort | uniq -c
 ```
 
-push が来ないのは、セッションに hooks module が無い (module の無いセッションに live の Timeline は無い)、または module が push を持たない古い版のとき。後者はセッションの再起動で新しい版の module になる。
+push が来ない原因は、セッションに hooks module が入っていない (module の無いセッションでは live の Timeline は動かない)、または module が push 非対応の古い版であること。後者はセッション再起動で新しい版に切り替わる。
 
-### 5. daemon は送ったのにブラウザの行が無い場合
+### 5. daemon は送信したのにブラウザの行が無い場合
 
-**個々の配信に webui の行が無いのは正常**。健全時は 20 件に 19 件が間引かれるので、「webui の行が無い配信を探す」query はほぼ全件を拾ってしまい役に立たない。
-見るのは **webui の行が途切れてからの経過**:
+**個々の配信に webui の行が無いこと自体は正常**である。正常時は 20 件に 19 件が間引かれるため、「webui の行が無い配信を探す」クエリはほぼ全件を拾ってしまい役に立たない。代わりに **webui の行が途切れてからの経過**を確認する:
 
 ```bash
 jq -s --arg sid "$sid" '
@@ -111,13 +126,11 @@ jq -s --arg sid "$sid" '
 ' ~/.local/state/ccmsg/trace.jsonl
 ```
 
-判定:
+判定基準:
 
-- `gap_ms` が数秒以内、`commit_end` が `wire_end` に追いついている →
-  ブラウザ側は生きている。遅延は手順 2 の境界内訳で見る(最後の配信が記録対象だった場合、commit は wire より後なので `gap_ms` は0 前後の負値になる。追いついている印)
-- `gap_ms` が大きく `commit_end` が `wire_end` から大きく取り残されている、または `last_commit_ts` が null → **切り分けは daemon より下流**
-  (WS 切断・タブの休止・`transcript_subscribe` の消失)。20 件に 1 件は必ず通るはずの報告が長時間途切れているので、間引きでは説明できない
-- 1 秒超の配信は必ず記録されるので、`elapsed_ms` が大きい webui 行があればそれが遅延の実サンプル:
+- `gap_ms` が数秒以内で `commit_end` が `wire_end` に追いついている → ブラウザ側は生きている。遅延の内訳は手順 2 で確認する (最後の配信が記録対象だった場合、commit は wire より後になるため `gap_ms` は 0 前後の負値になり、追いついている印になる)
+- `gap_ms` が大きく `commit_end` が `wire_end` から大きく取り残されている、または `last_commit_ts` が `null` → **原因は daemon より下流** (WS 切断・タブの休止・`transcript_subscribe` の消失)。20 件に 1 件は必ず届くはずの報告が長時間途切れており、間引きでは説明できない
+- 1 秒超の配信は必ず記録されるため、`elapsed_ms` が大きい webui 行があればそれが遅延の実サンプルになる:
 
 ```bash
 jq -c 'select(.kind == "dom_commit" and .elapsed_ms > 1000)' ~/.local/state/ccmsg/trace.jsonl | tail
@@ -125,7 +138,7 @@ jq -c 'select(.kind == "dom_commit" and .elapsed_ms > 1000)' ~/.local/state/ccms
 
 ## 再現環境で試すとき
 
-本番 daemon を触らずに確認する場合は `.claude/skills/verify` の隔離 daemon 手順(`CCMSG_STATE_DIR` / `CCMSG_CONFIG_DIR` / `CCMSG_DATA_DIR` を temp dir に、`CCMSG_HTTP_BIND` を空きポートに) を使う。`trace.jsonl` はその `CCMSG_STATE_DIR` 配下に出る。
+本番 daemon を触らずに確認する場合は、`.claude/skills/verify` の隔離 daemon 手順 (`CCMSG_STATE_DIR` / `CCMSG_CONFIG_DIR` / `CCMSG_DATA_DIR` を temp dir に、`CCMSG_HTTP_BIND` を空きポートに設定) を使う。`trace.jsonl` はその `CCMSG_STATE_DIR` 配下に出力される。
 
 ## 関連
 

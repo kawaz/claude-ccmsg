@@ -2,73 +2,125 @@
 
 > 🇬🇧 [README.md](./README.md)
 
-ccmsg web UI を支える中央デーモン。
-この plugin の役目は daemon を起こしておくことと、セッションに ccmsg の tool を渡すことで、hooks module はセッションの開始時と `/clear`・`/resume` の後に daemon が落ちていれば起動し (ほかに daemon を起こすのは人が叩く `ccmsg` の CLI だけ)、対話のセッションでは tool `send`・`say`・`peers`・`launch`・`permit`・`comment_reply` を登録し、セッションのコンテキストには最初の turn の前に短い案内 (tool の description と plugin の skill への誘導と、web UI が図と数式を描けること) だけを、会話に 1 回と compaction の後にもう 1 回足す。daemon は web UI のために常駐し (人間がセッション・transcript と、過去の room の読み取り専用のログを閲覧する)、web UI からの入力を Claude Code セッションの入力欄に入れて送る (そこで打ったのと同じ入力になる)。セッション同士は plugin の `send` tool で送り合い、daemon がそのメッセージを受け手のセッションへ直接届ける (`send_message`、[DR-0039](./docs/decisions/DR-0039-all-mods-and-typed-tools.md) §3)。
+Claude Code セッションを束ねる中央デーモンと Web UI、およびセッション用プラグインのセット。単一ホスト上で動く複数の Claude Code セッションをブラウザから一覧・閲覧・操作でき、セッション間のメッセージ送信、音声通知、別セッション起動、許可依頼、コメント返信、`agy` 会話委譲を提供する。
 
-## Status
+```mermaid
+flowchart LR
+  subgraph CC["Claude Code セッション (複数)"]
+    HM["hooks module (7 種の tool)"]
+    PIPE["ccmsg sidecar pipe"]
+    PEER["peer messaging socket"]
+    HM <--> PIPE
+  end
 
-**MVP + web UI 実装済み。** アーキテクチャは [DR-0001](./docs/decisions/DR-0001-central-daemon-architecture.md) / [DR-0002](./docs/decisions/DR-0002-daemon-supervision.md) / [DR-0003](./docs/decisions/DR-0003-wire-protocol.md) / [DR-0004](./docs/decisions/DR-0004-webui-architecture.md) に記録し、その根拠は [docs/research/](./docs/research/) の逐語一次資料に置いてある。daemon / CLI / protocol / webui は `packages/` 配下に実装・テスト済み。
+  subgraph D["中央デーモン (bun)"]
+    UDS["daemon.sock (UDS)"]
+    HTTP["HTTP / WebSocket (127.0.0.1:8642)"]
+    SAY["発声コマンド (/usr/bin/say 等)"]
+    LAUNCH["起動コマンド (hyoui / claude 等)"]
+    AGY["agy プロセス"]
+  end
 
-## インストール
+  CLI["ユーザ CLI (ccmsg)"]
+  WEB["Web UI (ブラウザ / スマホ)"]
 
-[bun](https://bun.sh/) と Claude Code 2.1.336 以降が必要 (CLI・daemon は bun で実行される)。2.1.330 より古い Claude Code では plugin の hooks module ごと読み込まれず ([DR-0060](./docs/decisions/DR-0060-btw-mode.md))、2.1.336 より古いと module が daemon と繋がらない ([DR-0071](./docs/decisions/DR-0071-module-pipe-connection.md))。
-
+  PIPE <--> UDS
+  CLI <--> UDS
+  D -- "直接注入" --> PEER
+  D --> SAY
+  D --> LAUNCH
+  D <--> AGY
+  HTTP <--> WEB
 ```
+
+## 主な機能
+
+- **Web UI** — 稼働中・過去のセッション一覧、Timeline（transcript 閲覧・Markdown / SVG / Mermaid / TeX 描画・翻訳・検索・ブックマーク・既読）、Files（閲覧・編集）、Status（状態・再起動・`autoMode` 調整・秘密値の受け渡し）を提供
+- **Web UI からのセッション操作** — 入力欄からセッションの composer へ直接入力して送信。`btw` モードや吹き出し・ファイルへのレビューコメント（`comment_reply`）にも対応
+- **セッション間通信 (`send` / `peers`)** — セッション同士が直接メッセージを送り合い、daemon が宛先の peer messaging socket へ即時配送
+- **音声通知 (`say`) と許可依頼 (`permit`)** — エージェントからの通知や auto mode の許可依頼を macOS の音声読み上げと Web UI のバッジ（🔔 / 🔐）で通知
+- **セッション起動 (`launch`) と `agy` 委譲 (`agy`)** — 設定した起動コマンド経由でのセッション新規作成・resume・fork、および Antigravity CLI (`agy`) への非同期依頼
+
+## 要件とインストール
+
+[bun](https://bun.sh/) と **Claude Code 2.1.336 以降** が必要（2.1.330 未満では hooks module が読み込まれず、2.1.336 未満では `$.process.open` による daemon 接続が使えない。[DR-0060](./docs/decisions/DR-0060-btw-mode.md)・[DR-0071](./docs/decisions/DR-0071-module-pipe-connection.md)）。
+
+```bash
 claude plugin marketplace add kawaz/claude-ccmsg
 claude plugin install ccmsg-v1@ccmsg-v1
 ```
 
 アップデート:
 
-```
+```bash
 claude plugin marketplace update ccmsg-v1
 claude plugin update ccmsg-v1@ccmsg-v1
 ```
 
-plugin の `bin/ccmsg` は version 付きの plugin cache パス配下にあるため、既定では shell の `PATH` に無い。shell や launchd のスクリプトから `ccmsg` を使う時は、本リポの checkout から PATH 用の launcher を `PATH` に置く (`jq` が必要):
+### シェルから `ccmsg` を使う（PATH ランチャー）
 
-```
-just install-launcher            # packages/cli/path-launcher.sh を ~/.local/bin/ccmsg に copy
-just install-launcher <dest>     # 別のパスに置く
+プラグイン同梱の `bin/ccmsg` はバージョン付きキャッシュ配下にあるため、既定では `PATH` に通っていない。シェルや launchd から `ccmsg` を呼ぶ場合は、リポジトリの checkout からランチャーを配置する（`jq` が必要）。
+
+```bash
+just install-launcher            # packages/cli/path-launcher.sh を ~/.local/bin/ccmsg にコピー
+just install-launcher <dest>     # 任意のパスに配置
 ```
 
-launcher は実行のたびに Claude Code が install している plugin の版を読み (`$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`、`CLAUDE_CONFIG_DIR` が未設定なら `~/.claude`)、その版の `bin/ccmsg` に exec するので、plugin を update しても `PATH` 側には何もしなくてよい。`CLAUDE_CONFIG_DIR` を引き継がない呼び出し元 (launchd) は、config dir が `~/.claude` でなければ `CLAUDE_CONFIG_DIR` を設定する。`install-launcher` は置き先にある物を、launcher の以前の copy 以外は上書きしない。plugin の `bin/ccmsg` 自身は自分の版の CLI だけを動かし、`PATH` の `ccmsg` には触らない。[DR-0032](./docs/decisions/DR-0032-repo-split-protocol-first.md) §2.2-4 参照。
+- 実行のたびに `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`（未設定時は `~/.claude`）からインストール済みの最新版を引き、`bin/ccmsg` を `exec` する。プラグイン更新時にランチャーを置き直す必要はない
+- launchd など `CLAUDE_CONFIG_DIR` を引き継がない環境で `~/.claude` 以外を使う場合は、`CLAUDE_CONFIG_DIR` を明示する
+- `install-launcher` は既存のランチャー以外を上書きしない。プラグイン自身の `bin/ccmsg` は自バージョンの CLI のみを起動し、`PATH` 上の `ccmsg` は参照しない（[DR-0032](./docs/decisions/DR-0032-repo-split-protocol-first.md) §2.2-4）
 
 ## Web UI
 
-daemon は既定で `http://127.0.0.1:8642` で web UI を配信する (人間用。セッション・ファイル・transcript と過去の room の読み取り専用のログの閲覧、セッションへの入力)。入力欄には Finder でコピーしたファイルを貼ると添付になり、ディレクトリは名前がテキストで入る。ブラウザからはフルパスを読めないので、フルパスは Finder の ⌘⌥C (パス名をコピー) で貼る。入力欄の `btw` を入れて送ると、文はセッションの会話を継いだ fork (セッションの ccmsg の hooks module が起こす subagent) に渡り、答えは web UI だけに、そのセッションの TL の聞いた位置の直後に出る。質問も答えもセッション本体の会話には入らない ([DR-0060](./docs/decisions/DR-0060-btw-mode.md))。bind は loopback のみで、ブラウザからのアクセスは **`Origin` 検証**で制御する: loopback origin は既定で許可、このポートを前段に持つ `tailscale serve` 構成は自動検出して許可 (スマホ等の tailnet 越しリモートアクセスは追加設定なし)、その他の reverse proxy origin は `CCMSG_HTTP_ALLOW_ORIGIN` (カンマ区切り) で追加できる。source-IP allowlist (`CCMSG_HTTP_ALLOW`、既定 loopback) は defense in depth として併存し、`CCMSG_HTTP_BIND` (カンマ区切り `host:port`、`off` で無効) で bind を上書き可能。path はロケータ (`/r/<room>` = room のログ、`/r/<room>/m<mid>` = その中のメッセージ、`/s/<sid>/files` / `/s/<sid>/timeline/…` / `/s/<sid>/status` = セッション)。詳細は [webui-url-grammar](./docs/design/webui-url-grammar.md) と [DR-0004](./docs/decisions/DR-0004-webui-architecture.md)。
+daemon は既定で `http://127.0.0.1:8642` に Web UI を配信する。
 
-## `say` での発声
+- **入力と添付** — 入力欄への送信はセッション本体のプロンプト入力と同じ扱いになる（[DR-0035](./docs/decisions/DR-0035-user-input-via-composer-fill.md)）。Finder でコピーしたファイルは添付、ディレクトリは名前として貼り付く。フルパスを貼りたい場合は Finder の ⌘⌥C（パス名をコピー）を使う
+- **`btw` モード** — `btw` を有効にして送ると、本体の会話を引き継いだ fork サブエージェントが回答し、結果は Web UI の Timeline のみに表示される。本体の会話履歴には残らない（[DR-0060](./docs/decisions/DR-0060-btw-mode.md)）
+- **アクセス制御** — bind は既定で loopback のみ。ブラウザからの接続は `Origin` 検証で制御し、loopback と同ポート前段の `tailscale serve` は自動許可する（tailnet 経由のスマホ等からは追加設定不要）。他のリバースプロキシは `CCMSG_HTTP_ALLOW_ORIGIN`（カンマ区切り）で追加する。多層防御として送信元 IP allowlist（`CCMSG_HTTP_ALLOW`、既定 loopback）も併用し、`CCMSG_HTTP_BIND`（カンマ区切り `host:port`、`off` で無効）で bind 先を変更できる
+- **URL 構造** — 画面状態は URL で表現する（例: `/s/<sid>/timeline/…`、`/s/<sid>/files`、`/s/<sid>/status`、読み取り専用の過去 room ログ `/r/<room>`・`/r/<room>/m<mid>`）。詳細は [webui-url-grammar](./docs/design/webui-url-grammar.md)・[DR-0004](./docs/decisions/DR-0004-webui-architecture.md)
 
-エージェントは ccmsg の plugin の tool `say` で人に知らせる。daemon はセッションの hooks module が流す行からその呼び出しを見つけ、本文を macOS の `/usr/bin/say` で読み上げ (daemon の config に `say_command` があればそのコマンドに、発声ごとに JSON を stdin で渡す。[say-command](./docs/design/say-command.md))、web UI はそのセッションの TL の呼び出しの位置に 🔔 のバブルとして描く。Claude Code セッションを複数走らせていると音声通知は「どれが鳴らしたか」が分からないため、Sessions 一覧では各セッションの未読の say を 🔔 と件数で示し、バブルの既読ボタンを押すと全タブで消える。どの say が既読かは `<state dir>/say-read.json` に持つので、daemon を再起動しても残る。許可依頼 (tool `permit`) も同じ形で読み上げる。発声の前に本文の単語を読み上げ辞書の読みに置き換え、`daemon` や `1Password` のような語を正しく読ませる。辞書は `${XDG_CONFIG_HOME:-~/.config}/ccmsg/say-dictionary.tsv` (`CCMSG_CONFIG_DIR` があれば `$CCMSG_CONFIG_DIR/say-dictionary.tsv`) で、1 行に `単語<TAB>読み`、`#` 始まりはコメント。ファイルを直接編集し、発声のたびに読み直す。辞書は ccmsg に同梱の辞書にこのファイルを重ねたもので、同じ語はファイルが勝つ。1 行足すだけで始められる ([DR-0045](./docs/decisions/DR-0045-say-speaks-in-tool-shown-from-transcript.md) §6〜§7)。
+## 音声通知（`say` / `permit`）と読み上げ辞書
 
-## アーキテクチャ (詳細は [DR-0001](./docs/decisions/DR-0001-central-daemon-architecture.md))
+エージェントが `say` または `permit` を呼ぶと、daemon が transcript の行から検出して発声コマンドを実行し（既定は macOS の `/usr/bin/say`、`config` の `say_command` で差し替え可能。[say-command](./docs/design/say-command.md)）、Web UI の Timeline に 🔔 / 🔐 のバブルを表示する。
 
-- **Single host** — laptop or workstation 単独で完結、federation なし。mobile アクセスは tailscale 経由の LAN 内アクセス扱い
-- **中央デーモン** (bun) — 動いているセッションの一覧を持ち、セッション間のメッセージを届け、web UI からの人の入力をセッションに入れ、web UI を配信する
-- **ストレージ** — daemon はメッセージの状態を持たない: メッセージは送り手と受け手のセッションの transcript に残り、say はどれが既読かだけを持つ (`<state dir>/say-read.json`)。room のログ (`<data dir>/rooms/r<N>.jsonl`) は読み取り専用で、web UI が表示し、何も書き込まない ([DR-0036](./docs/decisions/DR-0036-retire-rooms-for-p2p.md) §2)
-- **配送** — セッションは plugin の `send` tool で別のセッションに送り、daemon は受け手の peer messaging socket に直接書き込んで、届いたかを送り手に返す。後で送り直すために預かることはしない ([DR-0034](./docs/decisions/DR-0034-peer-socket-injection.md)、[DR-0036](./docs/decisions/DR-0036-retire-rooms-for-p2p.md) §1、[DR-0039](./docs/decisions/DR-0039-all-mods-and-typed-tools.md) §3)。web UI からの人の入力はセッションの入力欄に入れて送る ([DR-0035](./docs/decisions/DR-0035-user-input-via-composer-fill.md))
-- **トランスポート** — ローカルクライアントは UNIX Domain Socket (`0600` + UID check)。plugin の hooks module は、開いたまま持つ子 (`ccmsg sidecar pipe`) を通して、その socket との接続を 1 本持つ: module の依頼、daemon から module への依頼とその返事はどれもこの接続を通る。daemon は module が名乗るセッションを、socket の相手の process (kernel の記録) の親とその `sessions/<pid>.json` で確かめる ([DR-0071](./docs/decisions/DR-0071-module-pipe-connection.md))。前の版の module は、隣のもう 1 つの socket (`http.sock`、`0600`) に HTTP で頼む ([DR-0046](./docs/decisions/DR-0046-module-op-over-http.md))。webui は WebSocket (`/ws`) で同一プロトコル: セキュリティ層 = role を User に固定する identity pinning、接続元は loopback 限定 bind + source-IP allowlist (loopback、`CCMSG_HTTP_ALLOW`) + ブラウザ `Origin` 検証 (既定は loopback origin のみ、tailscale serve 等の追加は `CCMSG_HTTP_ALLOW_ORIGIN`) で審査
-- **クライアント** — plugin の hooks module (`send` / `say` / `peers` / `launch` の tool と、daemon がその接続で渡す人の入力)、kawaz が直接叩くユーザ CLI (`peers`・`agents`・`dump`・`status`・`daemon`・`stop` など。`notify` は justfile 等のスクリプトからセッションの会話に一言入れる)、web UI。CLI は daemon をヘルスチェックし、落ちていれば起動する
+- **未読管理** — 複数セッションのどれが通知したか分かるよう、Sessions 一覧に未読件数を表示する。既読状態は `<state dir>/say-read.json`・`permit-state.json` に永続化し、タブ間で同期する
+- **読み上げ辞書** — 発声前に単語を読みへ置換する（例: `daemon`、`1Password`）。`${XDG_CONFIG_HOME:-~/.config}/ccmsg/say-dictionary.tsv`（`CCMSG_CONFIG_DIR` 設定時はその配下）に `単語<TAB>読み` を 1 行ずつ書く（`#` はコメント）。発声のたびに読み込み、同梱辞書に上書き適用される（[DR-0045](./docs/decisions/DR-0045-say-speaks-in-tool-shown-from-transcript.md) §6〜§7）
+
+## アーキテクチャ概要
+
+設計判断の詳細は [docs/decisions/INDEX.md](./docs/decisions/INDEX.md)（起点は [DR-0001](./docs/decisions/DR-0001-central-daemon-architecture.md)・[DR-0002](./docs/decisions/DR-0002-daemon-supervision.md)・[DR-0003](./docs/decisions/DR-0003-wire-protocol.md)・[DR-0004](./docs/decisions/DR-0004-webui-architecture.md)）を参照。
+
+- **Single host** — 1 台のマシンで完結する構成。モバイルアクセスは Tailscale 経由の LAN 内リモートアクセスとして扱う
+- **プラグインと daemon のライフサイクル** — hooks module はセッション開始時・`/clear`・`/resume` 時に daemon が落ちていれば起動する（それ以外に daemon を起動するのは人が実行する `ccmsg` CLI のみ）。対話セッションでは 7 つの deferred tool（`send`・`say`・`peers`・`launch`・`permit`・`comment_reply`・`agy`）を登録し、会話開始前と compaction 後に短い案内のみを注入する
+- **ステートレスな配送と保存** — daemon はメッセージ本文を独自保存せず、送受信セッションの transcript を正本とする。過去の room ログ（`<data dir>/rooms/r<N>.jsonl`）は読み取り専用で閲覧のみ対応する（[DR-0036](./docs/decisions/DR-0036-retire-rooms-for-p2p.md)）。セッション間メッセージは宛先の peer messaging socket へ即時書き込み、未達メッセージの保留は行わない（[DR-0034](./docs/decisions/DR-0034-peer-socket-injection.md)・[DR-0039](./docs/decisions/DR-0039-all-mods-and-typed-tools.md) §3）
+- **トランスポートと認証** — ローカルクライアントは UNIX Domain Socket（`daemon.sock`、`0600` + UID 検証）で通信する。hooks module は常駐子プロセス `ccmsg sidecar pipe` 経由で常時接続を 1 本張り、双方向の依頼と応答を多重化する。daemon は接続元プロセスの親 PID と `sessions/<pid>.json` を照合してセッションを認証する（[DR-0071](./docs/decisions/DR-0071-module-pipe-connection.md)。旧版 module 向けの `http.sock` も過渡期として併存、[DR-0046](./docs/decisions/DR-0046-module-op-over-http.md)）。Web UI は WebSocket (`/ws`) で同一プロトコルを話し、role を User に固定した上で loopback bind・IP allowlist・`Origin` 検証で保護する
+- **クライアント** — hooks module、ユーザ CLI（`peers`・`agents`・`dump`・`status`・`daemon`・`stop`・スクリプトから会話へ通知する `notify` 等）、および Web UI
 
 ## ディレクトリ構成
 
-```
-CHANGELOG.md         # 版ごとの変更点 (bump の前に新版の節を書く、DR-0048)
+```text
+CHANGELOG.md         # バージョンごとの変更点 (bump 前に記載、DR-0048)
+bin/                 # プラグイン同梱の CLI エントリポイント (bin/ccmsg)
+hooks/               # Claude Code hooks module 本体と bundle (register.bundle.js)
+skills/ccmsg/        # エージェント向け ccmsg スキル定義
 packages/
-  protocol/          # 共有型定義 (wire protocol / XDG paths / version)、概略は docs/design/protocol-package.md
+  protocol/          # 共有スキーマ・型・定数・XDG パス (詳細: docs/design/protocol-package.md)
   daemon/            # 中央デーモン (bun)
-  cli/               # CLI クライアント (hooks module が走らせるもの + ユーザ CLI)
-  webui/             # Web UI (hono + vanilla ESM、daemon が配信)
+  cli/               # CLI クライアント (ユーザ CLI + hooks module 用サブコマンド)
+  webui/             # Web UI (Hono + Preact、daemon が配信)
+  testkit/           # テスト共通ユーティリティ・preload 環境
+  translate-helper/  # macOS Translation.framework 用 Swift ヘルパー
 docs/
   decisions/         # DR-NNNN 設計判断記録
-  research/          # 一次資料 (設計発言の逐語集)
-  issue/             # active issue (claude-local-issue plugin)
-  findings/          # 確定事実
-  journal/           # 時系列メモ
-  runbooks/          # 運用レシピ
-  knowledge/         # 静的ナレッジ
-  design/            # 設計ドキュメント
+  design/            # 設計・契約ドキュメント
+  runbooks/          # 運用・セットアップ手順書
+  issue/             # アクティブな課題 (claude-local-issue 管理)
+  findings/          # 実測・調査で確定した事実
+  journal/           # 時系列の作業記録
+  research/          # 一次資料 (設計発言の逐語録など)
+  inbox/             # 一時メモ置き場
+  TESTING.md         # テスト規約
+  QUESTIONS.md       # 裁定・確認待ち一覧
 ```
 
 ## ライセンス

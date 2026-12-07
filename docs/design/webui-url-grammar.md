@@ -1,19 +1,77 @@
 # webui の URL 文法
 
-webui の画面は 1 本の URL で完全に表せる。ブックマーク・リロード・戻る・
-リンク共有のどれでも同じ画面になり、「これ見て」で状態ごと渡せる。
+webui の画面状態は 1 本の URL で完全に表現できる。ブックマーク・リロード・ブラウザの戻る・リンク共有のいずれでも同じ画面が復元され、URL を渡すだけで画面状態ごと共有できる。
 
-URL は 3 つの独立した名前空間でできている。**互いに触らない**のが規約:
+## URL の構造 (3 つの独立した名前空間 + hash)
 
-| 名前空間 | 何を表すか | 書式 |
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 195" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+  <rect width="880" height="195" fill="#ffffff" rx="8"/>
+  <!-- URL segments -->
+  <rect x="16" y="24" width="150" height="36" rx="6" fill="#eef4ff" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="91" y="47" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#1d4ed8">/s/&lt;sid&gt;/files</text>
+
+  <text x="176" y="47" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700" fill="#64748b">?</text>
+
+  <rect x="186" y="24" width="254" height="36" rx="6" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+  <text x="313" y="47" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#047857">path=docs/q.md&amp;section=touched</text>
+
+  <text x="450" y="47" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700" fill="#64748b">&amp;</text>
+
+  <rect x="460" y="24" width="274" height="36" rx="6" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="597" y="47" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#b45309">sb.panel=search&amp;sb.search=deploy</text>
+
+  <rect x="746" y="24" width="118" height="36" rx="6" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="1.5"/>
+  <text x="805" y="47" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#6d28d9">#3344-Q3</text>
+
+  <!-- Connector lines -->
+  <line x1="91" y1="60" x2="91" y2="92" stroke="#3b82f6" stroke-width="1.5"/>
+  <line x1="313" y1="60" x2="313" y2="92" stroke="#10b981" stroke-width="1.5"/>
+  <line x1="597" y1="60" x2="597" y2="92" stroke="#f59e0b" stroke-width="1.5"/>
+  <line x1="805" y1="60" x2="805" y2="92" stroke="#8b5cf6" stroke-width="1.5"/>
+
+  <!-- Descriptions -->
+  <rect x="16" y="92" width="150" height="84" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="91" y="114" text-anchor="middle" font-size="12" font-weight="700" fill="#1d4ed8">1. path</text>
+  <text x="91" y="135" text-anchor="middle" font-size="11" fill="#334155">メインペインの中身</text>
+  <text x="91" y="153" text-anchor="middle" font-size="11" fill="#64748b">どこを見ているか</text>
+  <text x="91" y="169" text-anchor="middle" font-size="10" fill="#64748b">locator.ts</text>
+
+  <rect x="186" y="92" width="254" height="84" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="313" y="114" text-anchor="middle" font-size="12" font-weight="700" fill="#047857">2. ページ固有 query</text>
+  <text x="313" y="135" text-anchor="middle" font-size="11" fill="#334155">その path 専用の引数</text>
+  <text x="313" y="153" text-anchor="middle" font-size="11" fill="#64748b">他の path へ遷移すると消える</text>
+  <text x="313" y="169" text-anchor="middle" font-size="10" fill="#64748b">locator.ts</text>
+
+  <rect x="460" y="92" width="274" height="84" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="597" y="114" text-anchor="middle" font-size="12" font-weight="700" fill="#b45309">3. sb.* query</text>
+  <text x="597" y="135" text-anchor="middle" font-size="11" fill="#334155">サイドバー由来のフォームパネル</text>
+  <text x="597" y="153" text-anchor="middle" font-size="11" fill="#64748b">path 遷移でも引き継がれる</text>
+  <text x="597" y="169" text-anchor="middle" font-size="10" fill="#64748b">sidebar-url.ts</text>
+
+  <rect x="746" y="92" width="118" height="84" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="805" y="114" text-anchor="middle" font-size="12" font-weight="700" fill="#6d28d9">#hash</text>
+  <text x="805" y="135" text-anchor="middle" font-size="11" fill="#334155">ページ内アンカー</text>
+  <text x="805" y="153" text-anchor="middle" font-size="11" fill="#64748b">アプリ状態に使わない</text>
+  <text x="805" y="169" text-anchor="middle" font-size="10" fill="#64748b">そのまま保持</text>
+</svg>
+```
+
+URL は 3 つの独立した名前空間で構成され、**互いに干渉しない**ことを規約とする。
+
+| 名前空間 | 何を表すか | 書式例 |
 |---|---|---|
 | **path** | メインペインの中身 (どこを見ているか) | `/r/<room>`、`/s/<sid>/<tab>`、`/usage/…` |
-| **ページ固有 query** | その path が持つ引数 | `?path=` `?lines=` `?from=` `?section=` `?days=` |
+| **ページ固有 query** | その path が持つ引数 | `?path=` `?lines=` `?from=` `?section=` `?days=` `?seek=` `?filter=` |
 | **`sb.` 付き query** | サイドバー由来のフォームパネル | `?sb.panel=` `?sb.<field>=` `?sb.search=` |
 
-**hash はアプリの状態に使わない** — hash は「ページの中の場所」という本来の意味だけで使う: Timeline のレコードアンカー (`#msg-…`) と、Files の markdown プレビューの中の場所 (`/s/<sid>/files?path=docs/q.md#3344-Q3`。見出しの目次の id `md-section-…` か、文書に書いた `<a id="…"></a>` の id)。どこを見ているか (path) やフォームの中身 (`sb.*`) を hash に載せると、これと衝突する。hash は locator にも store にも入れず、`sb.*` を差し替える時も path を正規化する時もそのまま残す。markdown のリンク `[x](docs/q.md#3344-Q3)` の `#3344-Q3` はリンク先の URL の hash になり (行の範囲 `#L10-L20` だけは `?lines=` になる)、プレビューは描いた後にその id の場所へ移る (畳んだ節の中なら開く)。**JSON 値も使わない** — 値は素の文字列で、複数行の値も URL エンコード (`%0A`) で足りる。
+### hash・値・実装の規約
 
-正本の実装は `packages/webui/src/client/locator.ts` (path + ページ固有 query) と`packages/webui/src/client/sidebar-url.ts` (`sb.*`)。セッションと Timeline の path の組み立て (`sessionHref` / `timelineHref`) は `packages/protocol/src/webui-url.ts` にあり、locator と daemon (発声コマンドに渡す `url`、[say-command](./say-command.md)) が同じものを使う。両者は別のパーサで、locator は `sb.*` を見ないし、その逆も同じ。
+- **hash はアプリ状態に使わない**: hash は「ページ内の位置」という本来の用途に限定する。具体的には Timeline のレコードアンカー (`#msg-…`) と、Files の markdown プレビュー内の位置 (`/s/<sid>/files?path=docs/q.md#3344-Q3`、見出し目次の id `md-section-…` または文書内の `<a id="…"></a>`) にのみ使う
+- **hash の透過保持**: path や `sb.*` を hash に載せるとページ内アンカーと衝突する。hash は locator にも store にも入れず、`sb.*` の書き換えや path の正規化時もそのまま維持する
+- **markdown リンクの展開**: markdown 内のリンク `[x](docs/q.md#3344-Q3)` の `#3344-Q3` は遷移先 URL の hash になり (行範囲 `#L10-L20` のみ `?lines=` へ変換される)、プレビュー描画後に該当 id の位置へスクロールする (折り畳まれた節の中なら展開する)
+- **JSON 値を使わない**: query 値はすべて素の文字列とし、複数行の値も URL エンコード (`%0A`) で表現する
+- **パーサの分離**: 正本実装は `packages/webui/src/client/locator.ts` (path + ページ固有 query) と `packages/webui/src/client/sidebar-url.ts` (`sb.*`) に分かれている。両者は独立したパーサであり、locator は `sb.*` を参照せず、逆も同様である。セッションと Timeline の path 生成 (`sessionHref` / `timelineHref`) は `packages/protocol/src/webui-url.ts` にあり、locator と daemon (発声コマンドへ渡す `url`、[say-command](./say-command.md)) で共有する
 
 ## path
 
@@ -22,12 +80,12 @@ URL は 3 つの独立した名前空間でできている。**互いに触ら�
 | `/` | ルーム未選択 |
 | `/r/<room>` | ルームのログ (読み取り専用、DR-0036 §2) |
 | `/r/<room>/m<mid>` | ルームの特定メッセージへアンカー |
-| `/s/<sid>` | セッションの最後に見ていた画面へリダイレクト |
+| `/s/<sid>` | セッションで最後に見ていた画面へリダイレクト |
 | `/s/<sid>/files` | Files タブ |
-| `/s/<sid>/timeline/<position>` | Timeline (`head` かレコード uuid。境界の吹き出しの行も fold の中の行も指せ、fold の中の行なら囲む fold と行の中の fold を開いて着地する (DR-0058 §2)。許可依頼はその `permit` の呼び出しの行の uuid) |
-| `/s/<sid>/timeline/agent/tm/<name>` | teammate の TL |
-| `/s/<sid>/timeline/agent/sub/<agentId>` | サブエージェントの TL |
-| `/s/<sid>/timeline/agent/wf/<runId>/<agentId>` | workflow 内エージェントの TL |
+| `/s/<sid>/timeline/<position>` | Timeline (`head` またはレコード uuid。境界の吹き出し行も fold 内の行も指定でき、fold 内なら囲む fold と行内の fold を開いて着地する、DR-0058 §2。許可依頼は該当 `permit` 呼び出し行の uuid) |
+| `/s/<sid>/timeline/agent/tm/<name>` | teammate の Timeline |
+| `/s/<sid>/timeline/agent/sub/<agentId>` | サブエージェントの Timeline |
+| `/s/<sid>/timeline/agent/wf/<runId>/<agentId>` | workflow 内エージェントの Timeline |
 | `/s/<sid>/terminal` · `/status` | 各タブ |
 | `/usage` | LLM クオータ |
 | `/usage/stats/<period>` | 使用量 (`daily` / `weekly` / `monthly`) |
@@ -35,56 +93,55 @@ URL は 3 つの独立した名前空間でできている。**互いに触ら�
 
 ## ページ固有 query
 
-その path だけのもので、他の path へ遷移すれば消える。
+該当 path にのみ属し、他の path へ遷移すると消える。
 
-| キー | 付く path | 意味 |
+| キー | 対象 path | 意味 |
 |---|---|---|
-| `path` | `/s/<sid>/files` | 開いているファイル。セッションの containment root からの相対パスか絶対パス。`~/` 始まりは daemon ユーザの HOME 基準で、開いた時点で相対 / 絶対の形に置き換わる |
+| `path` | `/s/<sid>/files` | 開いているファイル。セッションの containment root からの相対パスまたは絶対パス。`~/` 始まりは daemon ユーザの HOME 基準で、開いた時点で相対 / 絶対パスへ置き換わる |
 | `lines` | `/s/<sid>/files` | 選択行 (`<start>-<end>`) |
 | `from` | `/s/<sid>/files` | リンク元ドキュメント (「もしかして」復帰用) |
-| `section` | `/s/<sid>/files` | ファイルを選んだ Files の節。`touched` (触ったファイル) か `favorites` (お気に入り) なら、ワークスペースのツリーを開かずその節の行を選択状態にする (DR-0024 §3.3)。他の値と空の値は「なし」で、ワークスペースのツリーで開いて示す。`/s/<sid>` の復元には含めない |
+| `section` | `/s/<sid>/files` | ファイルを選んだ Files の節。`touched` (触ったファイル) または `favorites` (お気に入り) なら、ワークスペースのツリーを開かず該当節の行を選択状態にする (DR-0024 §3.3)。その他の値と空値は「なし」としてワークスペースツリー側で開く。`/s/<sid>` の復元には含めない |
 | `days` | `/usage/stats/<period>` | 集計日数 (単位の既定値と同じなら省略) |
-| `seek` | `/s/<sid>/timeline/<position>` | `true` の時だけ、位置の行が読み込んだ範囲に無ければ、見つかるまで過去分を読む (DR-0058 §2)。無ければ (他の値も) 今のまま末尾に戻す: 打ち間違えた uuid で全部を読まないため。`head` には付けない。フィルタの項目のクリックで移る URL が付ける。先頭まで読んでも無ければ末尾に戻し、見つからなかったことを 1 行出す。位置を書き換える遷移は引き継がない |
-| `filter` | `/s/<sid>/timeline/<position>` | `prompt` ならユーザの発言の吹き出しだけ、`say` なら say (と PushNotification) のバブルだけ、`permit` なら許可依頼のバブルだけ、`bookmark` ならブックマークした項目だけ、`comment` ならコメントの一覧と送る前のプレビューだけ、`search` なら画面内検索に一致した項目だけを出す (DR-0050、DR-0058、DR-0062、DR-0022。検索語は URL に載せない)。他の値と空の値は「なし」。agent の TL では読まない。位置を書き換える遷移は引き継ぎ、`filter` だけが変わる遷移は replace。`/s/<sid>` の復元には含めない |
+| `seek` | `/s/<sid>/timeline/<position>` | `true` の場合のみ、指定行が読込済み範囲に無ければ見つかるまで過去分を読み込む (DR-0058 §2)。未指定または他の値の場合は末尾へ戻す (打ち間違えた uuid で全履歴を読まないため)。`head` には付けない。フィルタ項目のクリック遷移で付与される。先頭まで読んでも見つからなければ末尾へ戻り、見つからなかった旨を 1 行表示する。位置を変える遷移では引き継がない |
+| `filter` | `/s/<sid>/timeline/<position>` | 表示絞り込み (`prompt`: ユーザ発言の吹き出し、`say`: say と PushNotification のバブル、`permit`: 許可依頼バブル、`bookmark`: ブックマーク済み項目、`comment`: コメント一覧と送信前プレビュー、`search`: 画面内検索に一致した項目。DR-0050、DR-0058、DR-0062、DR-0022。検索語自体は URL に載せない)。その他の値と空値は「なし」。agent の Timeline では読まない。位置変更の遷移では引き継ぎ、`filter` のみの変更は replace。`/s/<sid>` の復元には含めない |
 
 ## `sb.*` (サイドバーのフォームパネル)
 
-新規セッション / Session Search の 2 つ。**メインペインの中身を置き換えない**ので path には載せない — `/s/<sid>/timeline` を開いたまま横で使うものであり、「どこを見ているか」とは別の軸になる。逆に言えば「どのセッションを見ながら、どのフォームを何の値で開いているか」が 1 本の URL に収まる。
+対象は「新規セッション」と「Session Search」の 2 つ。これらは**メインペインの中身を置き換えない**ため path には載せない。`/s/<sid>/timeline` を開いたまま横で使う別軸の UI であり、「どのセッションを見ながら、どのフォームをどの初期値で開いているか」を 1 本の URL に収められる。
 
 | キー | 値 | 意味 |
 |---|---|---|
-| `sb.panel` | `new` / `search` | どのパネルが開いているか (2 つは排他) |
-| `sb.<field>` | 任意の文字列 | 新規セッションのフォームの欄の初期値。名前は起動の入力 (DR-0018 §3.2) の field 名: `cwd` / `model` / `effort` / `continue` / `resume` / `fork_session` / `name` / `prompt` |
+| `sb.panel` | `new` / `search` | 開いているパネル (2 つは排他) |
+| `sb.<field>` | 任意の文字列 | 新規セッションフォームの初期値。キー名は起動入力 (DR-0018 §3.2) のフィールド名: `cwd` / `model` / `effort` / `continue` / `resume` / `fork_session` / `name` / `prompt` |
 | `sb.search` | 検索語 | Session Search の検索語 |
 
-規則:
+### `sb.*` の規則
 
-- **`sb.panel` が無ければ他の `sb.*` は一切見ない**。閉じたパネルの値だけがURL に残る状態を作らない。未知の `sb.panel` 値も「閉じている」扱い。
-- **`sb.<field>` は上の 8 つの名前だけを読む**。それ以外の名前は見えない入力として紛れ込まないよう捨てる。
-- **値の無いオプション (`sb.continue` / `sb.fork_session`) は `true` の時だけ on**。それ以外の値は off で開く。
-- **`sb.model` / `sb.effort` が選択肢に無い値なら、既定の値で開く** (select がその値を出せないため。新規なら `fable` とその model の表の effort (DR-0018 §3.9)、`--continue` か `--resume` があれば「指定しない」)。他の欄は値をそのまま入れ、読めるかどうかは送る時にスキーマが判定する。
-- **アプリ内の導線は知っている値を全部リンクに載せる** (Session Search の「resume」)。リンクだけで同じフォームが開く — 貼っても、元のセッションが切れた後に開き直しても。
-- **path 遷移では `sb.*` が引き継がれる**。検索結果を選んで Timeline へ移ってもパネルは開いたまま (DR-0021)。閉じる側は明示的に指定する。
-- **パネルの開閉自体が遷移** (push)。戻るで閉じられる。
+- **`sb.panel` 無しでは他を無視**: `sb.panel` が無い場合、他の `sb.*` は一切読まない (閉じたパネルの値だけ URL に残る状態を防ぐ)。未知の `sb.panel` 値も閉じている扱いとする
+- **ホワイトリストの 8 項目のみ**: `sb.<field>` は上記 8 フィールド名のみを読む。それ以外の名前は見えない入力の混入を防ぐため破棄する
+- **boolean オプション**: 値を持たないオプション (`sb.continue` / `sb.fork_session`) は `true` の場合のみ on、それ以外は off で開く
+- **`sb.model` / `sb.effort` のフォールバック**: select の選択肢に無い値が来た場合は既定値で開く (新規なら `fable` とその model の既定 effort (DR-0018 §3.9)、`--continue` または `--resume` がある場合は「指定しない」)。その他の欄は値をそのまま入れ、妥当性は送信時のスキーマ検証で判定する
+- **アプリ内導線の完全性**: Session Search の「resume」などアプリ内リンクは既知の値をすべて URL に載せる。リンクを共有しても元セッションが終了した後に開き直しても同じフォームを再現できる
+- **path 遷移時の維持**: path を遷移しても `sb.*` は引き継がれる。検索結果から Timeline へ移動しても検索パネルは開いたまま維持される (DR-0021)。閉じる操作は明示的に行う
+- **履歴への積上げ**: パネルの開閉自体は履歴遷移 (push) とし、ブラウザの「戻る」で閉じられる
 
-例:
+### URL 例
 
-```
+```text
 /s/<sid>/timeline/head?sb.panel=new&sb.cwd=<dir>&sb.resume=<sid>&sb.fork_session=true
   Timeline を見ながら、そのセッションを fork するフォームを開く
 
 /r/<room>?sb.panel=search&sb.search=deploy
-  ルームを見ながら "deploy" で過去セッションを検索
+  ルームを見ながら "deploy" で過去セッションを検索する
 
 /s/<sid>/files?path=src/a.ts&sb.panel=search
-  ファイルを見ながら過去セッションを検索する (2 つの query は互いに無関係)
+  ファイルを見ながら過去セッションを検索する (2 つの query は互いに独立)
 ```
 
-### URL に載せないもの
+## URL に載せないもの
 
-「貼って共有する意味があるか」で決まる。載せないのは、その画面を**見る人ごとに違ってよい**もの:
+判断基準は「リンクを貼って共有する意味があるか」である。見る人ごとに異なってよい状態は URL に載せない。
 
-- フォームに入力中の値 (`sb.*` は開いた時の初期値であって、以後の打鍵はフォーム自身のもの。打鍵ごとに履歴を積まない)。Session Search だけは検索を**実行した**時に `sb.search` を replace で書き戻す — 実行した検索は共有する意味があり、そこに至る途中の文字列には無い
-- SESSIONS の並び順 (`state.peerSortKey`、localStorage に永続)
-- ペイン幅、fold の開閉、サイドバーの在り / 無し (どのフォームが開いているかは `sb.panel` が持つが、それを収めるサイドバーが出ているかは持たない —画面共有のために消した状態はその窓限りのもので、貼って共有する意味がない)。
-  サイドバーと本文が横に並びきらない幅では消す操作自体が無く、代わりに「今どちらを見ているか」になるが、これも同じ理由で URL には載せない(開いた直後にどちらを見せるかは `path` が対象を名指しているかで決まるので、リンクを貼れば相手も同じ側から始まる)
+- **フォームに入力中の値**: `sb.*` はパネルを開いた時点の初期値であり、以後の打鍵はフォーム自身の状態とする (打鍵ごとに履歴を積まない)。例外として Session Search は検索を**実行した**タイミングで `sb.search` を replace で書き戻す (実行済み検索は共有する意味があるが、入力途中の文字列には無いため)
+- **SESSIONS の並び順**: `state.peerSortKey` は localStorage に永続化する
+- **レイアウト・表示設定**: ペイン幅、fold の開閉、サイドバーの表示 / 非表示 (開いているフォームは `sb.panel` が持つが、サイドバー自体の開閉は画面共有時などそのウィンドウ限りの都合であり URL に載せない)。サイドバーと本文が横に並ばない狭幅画面での「今どちらを表示しているか」も同様 (初期表示側は `path` が対象を名指しているかで決まるため、リンク共有時も同じ側から開く)

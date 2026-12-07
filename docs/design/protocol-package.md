@@ -2,138 +2,175 @@
 
 ## コンテキスト
 
-`packages/protocol` は、daemon・CLI・webui・hooks module が共有する「外から来る JSON の形」の置き場。プロセスをまたいで読み書きされる形 (wire の依頼・返事・push、サイドカーの依頼・返事、Claude Code の transcript やファイル、hook の stdin、ccmsg 自身が書いて別のプロセスが読むファイル) はここにスキーマとして置き、読む側も書く側も同じスキーマを使う。1 つのパッケージだけが読む形 (daemon の設定ファイル、webui の localStorage 等) はそのパッケージに置く ([DR-0038](../decisions/DR-0038-json-is-parsed-by-schema.md) §3)。あわせて、両端が同じ値を使う必要のある定数・パス・小さな文法 (検索クエリ等) もここに置く。
+`packages/protocol` は、daemon・CLI・webui・hooks module が共有する「外部境界の JSON スキーマ」をまとめるパッケージである。プロセスをまたいで読み書きされるデータ構造 (wire のリクエスト / レスポンス / push、サイドカーのリクエスト / レスポンス、Claude Code の transcript や各種ファイル、hook の stdin、ccmsg が書き別プロセスが読むファイル) はここに定義し、読み手と書き手で同一スキーマを共有する。単一パッケージ内でのみ読むデータ (daemon の設定ファイル、webui の localStorage など) は各パッケージ側に置く ([DR-0038](../decisions/DR-0038-json-is-parsed-by-schema.md) §3)。あわせて、両端で一致させる必要がある定数・パス解決・小規模な文法 (検索クエリ等) もここに置く。
 
-この文書は README の「ディレクトリ構成」の `protocol/` を補足する。ファイル単位の詳細は各ファイルの冒頭コメントが正本。
+この文書は [README-ja.md](../../README-ja.md) の「ディレクトリ構成」における `protocol/` を補足する。ファイル単位の詳細は各ファイルの冒頭コメントを正本とする。
 
-## 詳細
+## アーキテクチャと依存境界
 
-### ファイルの系統
+```mermaid
+flowchart TB
+  subgraph Consumers["利用パッケージ"]
+    Daemon["daemon"]
+    CLI["CLI"]
+    WebUI["webui"]
+    Hooks["hooks module (bundle)"]
+  end
 
-`src/index.ts` はすべてのファイルを re-export し、利用側は `@ccmsg/protocol` から import する。hooks module (`hooks/` の `register.ts` とそれが import するファイル) だけは bundle に入れるものを絞るため、サブパス `@ccmsg/protocol/parse`、`@ccmsg/protocol/sidecar`、`@ccmsg/protocol/address` から import する。`index.ts` 自身は系統をまたぐ定数 (`ADMIN_ID`、各種の上限値・既定値、`ErrorCode`) と `Identity` の型を持つ。
+  subgraph Protocol["packages/protocol"]
+    Index["index.ts (全 re-export / 共通定数)"]
+    subgraph BundleSafe["hooks bundle 境界 (valibot + protocol 内のみ)"]
+      Core["基盤: parse.ts / json-value.ts"]
+      Sidecar["サイドカー: sidecar / peer-tools* / request-override / event-samples / launch"]
+      SubShared["サブパス共有: ccmsg-address / protocol-version"]
+    end
+    Wire["wire: request-* / response-* / stream-event / frame / session-status / userscript / project-auto-mode"]
+    CCFiles["Claude Code 由来: transcript-* / agent-meta / session-files / workflow-run"]
+    CcmsgFiles["ccmsg ファイル・HTTP: storage-event / allowed-origins / say-dictionary / attachment-upload / paths"]
+    Utils["共通ユーティリティ: search-query / file-search-query / webui-url / tree-order / version* / config-migration / ccmsg-direct-transcript"]
+  end
 
-#### 部品
+  Daemon --> Index
+  CLI --> Index
+  WebUI --> Index
+  Hooks -->|"サブパス import"| BundleSafe
+  Index --> BundleSafe
+  Index --> Wire
+  Index --> CCFiles
+  Index --> CcmsgFiles
+  Index --> Utils
+  Wire --> Core
+  Sidecar --> Core
+  CCFiles --> Core
+  CcmsgFiles --> Core
+```
 
-| ファイル | 何の形か | 誰が使うか |
+`src/index.ts` は全ファイルを re-export し、daemon・CLI・webui は `@ccmsg/protocol` から import する。hooks module (`hooks/` の `register.ts` とその依存) だけは bundle サイズを絞るため、サブパス (`@ccmsg/protocol/parse`、`@ccmsg/protocol/sidecar`、`@ccmsg/protocol/address`) から import する。`index.ts` 自体は系統をまたぐ定数 (`ADMIN_ID`、各種上限値・既定値、`ErrorCode`) と `Identity` 型を持つ。
+
+## ファイルの系統
+
+### 基盤部品
+
+| ファイル | 役割 / スキーマ | 利用側 |
 |---|---|---|
-| `parse.ts` | 境界の読み方そのもの。`parseWith` (唯一 `unknown` を受ける関数)、`Parsed<T>` / `ParseFailure`、`Output<S>` (スキーマの出力を深く readonly にした型)、`jsonText(S)` / `JsonTextSchema` (JSON テキストを形ごと読む)、`otherThan` (未知の種類を受ける判別値)、`errorText` (`catch` の値を文字列に) | 全スキーマと全境界 |
-| `json-value.ts` | 任意の JSON 値 (`JsonValueSchema` / `JsonObjectSchema`、型 `JsonValue` / `JsonObject`)。中身がその場で決まらない値 (道具の input、未知の種類の残りの field) に使う | transcript 系のスキーマ、表示側 |
+| `parse.ts` | 境界パースの基盤。`parseWith` (唯一 `unknown` を受ける関数)、`Parsed<T>` / `ParseFailure`、`Output<S>` (スキーマ出力を深く readonly にした型)、`jsonText(S)` / `JsonTextSchema` (JSON 文字列をスキーマ込みでパース)、`otherThan` (未知の判別値を受ける)、`errorText` (`catch` 値を文字列化) | 全スキーマと全境界 |
+| `json-value.ts` | 任意の JSON 値 (`JsonValueSchema` / `JsonObjectSchema`、型 `JsonValue` / `JsonObject`)。中身が動的に決まる値 (tool の input、未知の種類の余剰 field など) に使う | transcript 系スキーマ、表示側 |
 
-#### wire (daemon と client の間、[DR-0003](../decisions/DR-0003-wire-protocol.md))
+### wire (daemon と client の間、[DR-0003](../decisions/DR-0003-wire-protocol.md))
 
-1 行 1 JSON。client が依頼を書き、daemon が返事と push を書く。依頼は `op` で判別する variant で、op ごとのスキーマは話題別のファイルに分かれ、`request.ts` / `response.ts` が 1 つにまとめる。
+1 行 1 JSON。client がリクエストを書き、daemon がレスポンスと push を書く。リクエストは `op` で判別する variant で、話題別ファイルに分割したスキーマを `request.ts` / `response.ts` が集約する。
 
-| ファイル | 何の形か | 誰が読むか |
+| ファイル | 役割 / スキーマ | 主な読み手 |
 |---|---|---|
-| `request.ts` | 依頼 1 行。`RequestBodySchema` (`op` の variant)、`RequestEnvelopeSchema` (`request_id`)、`Request` / `RequestOp` / `REQUEST_OPS`、行を読む `readRequest` (daemon と別の protocol major の hello は `other_major_hello` として読み分ける) | daemon |
-| `request-rooms.ts` | room のログを読む依頼 (room は読み取り専用、[DR-0036](../decisions/DR-0036-retire-rooms-for-p2p.md) §2): `read` `room_history` `rooms` | daemon |
-| `request-sessions.ts` | セッションの依頼: `hello` (daemon の major の形と、それ以外の major の hello の断る分だけの形) `subscribe` `peers` `notify` `say_read` `send_message` `peer_list` `dir_tree` `session_launch` `launch_tool` `session_launcher_config` `session_kill` `session_restart` `session_rename` `user_prompt` `user_message` `request_override` `turn_abort` `sidecar_reply` `sidecar_hello` `session_facts` `session_env` `session_search` `fork_origin` `session_dump_file` `agents` `session_status` `session_status_subscribe` `session_status_unsubscribe` `session_errors` | daemon |
-| `request-files.ts` | ファイルの依頼: `fs_list` `fs_read` `fs_read_external` `fs_list_workspace` `fs_read_workspace` `fs_create` `fs_delete` `fs_edit` `fs_stat_batch` `fs_find` `sandbox_grant` `sandbox_grant_svg` `sandbox_revoke` | daemon |
-| `request-transcripts.ts` | transcript の依頼: `transcript_read` `transcript_subscribe` `transcript_unsubscribe` `client_trace` | daemon |
-| `request-host.ts` | daemon とホストの依頼: `ping` `shutdown` `translate` `llm_usage` `llm_stats` `llm_status` `claude_update` | daemon |
-| `userscript.ts` | webui のユーザスクリプト ([DR-0057](../decisions/DR-0057-webui-userscript.md)): `userscript_read` `userscript_write` `userscript_load` `userscript_delete` の依頼と返事 (話題で 1 ファイルにまとめた)、ソースの長さの上限 | daemon、webui |
-| `project-auto-mode.ts` | プロジェクトごとの autoMode ([DR-0063](../decisions/DR-0063-project-auto-mode.md)): `project-auto-mode.json` の形、`project_auto_mode_read` `project_auto_mode_write` `auto_mode_defaults_read` の依頼と返事、`ev: "project_auto_mode"`、user settings と `claude auto-mode defaults` の autoMode のリストの読み方、項目と settings の大きさの上限 | daemon、webui |
-| `response.ts` | 返事。`RESPONSE_SCHEMAS` (op → その op の成功の返事のスキーマ)、`ErrorResponseSchema` (`ok: false`)、`ResponseOf<Op>` / `ReplyOf<Op>` | CLI、webui (`frame.ts` 経由) |
-| `response-rooms.ts` / `response-sessions.ts` / `response-files.ts` / `response-transcripts.ts` / `response-host.ts` | 上の依頼ファイルと同じ話題分けの、op ごとの成功の返事 | CLI、webui |
-| `session-status.ts` | daemon が transcript と周辺のファイルから畳み、hooks module の事実を重ねたセッションの状態 (`SessionStatusSnapshotSchema`、TODO・workflow・background・context 使用量・agent tree・外部ファイル・API エラー)。`session_status` 系の返事と `ev: "session_status"` の push の中身 | webui (daemon が組み立てる) |
-| `stream-event.ts` | 依頼なしに daemon が subscribe した接続へ送る push (`ev` の variant、`StreamEventSchema`) | CLI、webui |
-| `frame.ts` | daemon が書いた 1 行を読む `readDaemonFrame`。push と返事のどちらかを判別し、返事は op を知る依頼側が `reply(op)` でその op のスキーマで読む (行は op を名乗らないため) | CLI、webui |
+| `request.ts` | リクエスト 1 行。`RequestBodySchema` (`op` variant)、`RequestEnvelopeSchema` (`request_id`)、`Request` / `RequestOp` / `REQUEST_OPS`、行パーサ `readRequest` (daemon と protocol major が異なる hello は `other_major_hello` として分離) | daemon |
+| `request-rooms.ts` | room ログ参照リクエスト (room は読み取り専用、[DR-0036](../decisions/DR-0036-retire-rooms-for-p2p.md) §2): `read` `room_history` `rooms` | daemon |
+| `request-sessions.ts` | セッション関連リクエスト: `hello` (同一 major 用と、他 major を拒否するための最小形) `subscribe` `peers` `notify` `say_read` `send_message` `peer_list` `dir_tree` `session_launch` `launch_tool` `session_launcher_config` `session_kill` `session_restart` `session_rename` `user_prompt` `user_message` `request_override` `turn_abort` `sidecar_reply` `sidecar_hello` `session_facts` `session_env` `session_search` `fork_origin` `session_dump_file` `agents` `session_status` `session_status_subscribe` `session_status_unsubscribe` `session_errors` | daemon |
+| `request-files.ts` | ファイル操作リクエスト: `fs_list` `fs_read` `fs_read_external` `fs_list_workspace` `fs_read_workspace` `fs_create` `fs_delete` `fs_edit` `fs_stat_batch` `fs_find` `sandbox_grant` `sandbox_grant_svg` `sandbox_revoke` | daemon |
+| `request-transcripts.ts` | transcript リクエスト: `transcript_read` `transcript_subscribe` `transcript_unsubscribe` `client_trace` | daemon |
+| `request-host.ts` | daemon・ホスト関連リクエスト: `ping` `shutdown` `translate` `llm_usage` `llm_stats` `llm_status` `claude_update` | daemon |
+| `userscript.ts` | webui ユーザスクリプト ([DR-0057](../decisions/DR-0057-webui-userscript.md)): `userscript_read` `userscript_write` `userscript_load` `userscript_delete` のリクエスト / レスポンス、ソース長上限 | daemon、webui |
+| `project-auto-mode.ts` | プロジェクトごとの autoMode ([DR-0063](../decisions/DR-0063-project-auto-mode.md)): `project-auto-mode.json`、`project_auto_mode_read` `project_auto_mode_write` `auto_mode_defaults_read` のリクエスト / レスポンス、`ev: "project_auto_mode"`、user settings と `claude auto-mode defaults` のリスト読取、項目・settings サイズ上限 | daemon、webui |
+| `response.ts` | レスポンス定義。`RESPONSE_SCHEMAS` (op → 成功レスポンススキーマ)、`ErrorResponseSchema` (`ok: false`)、`ResponseOf<Op>` / `ReplyOf<Op>` | CLI、webui (`frame.ts` 経由) |
+| `response-rooms.ts` / `response-sessions.ts` / `response-files.ts` / `response-transcripts.ts` / `response-host.ts` | リクエストと同じ話題分割による op ごとの成功レスポンス | CLI、webui |
+| `session-status.ts` | transcript・周辺ファイル・hooks module の事実を daemon が集約したセッション状態 (`SessionStatusSnapshotSchema`: TODO・workflow・background・context 使用量・agent tree・外部ファイル・API エラー)。`session_status` 系レスポンスおよび `ev: "session_status"` の本体 | webui (daemon が生成) |
+| `stream-event.ts` | subscribe 済み接続へ daemon が送る push (`ev` variant、`StreamEventSchema`) | CLI、webui |
+| `frame.ts` | daemon 出力の 1 行を読む `readDaemonFrame`。push とレスポンスを判別し、レスポンスは op を知る呼び出し元が `reply(op)` で該当スキーマを適用する (行自体には op 名が含まれないため) | CLI、webui |
 
-依頼の op と返事の対応は `RESPONSE_SCHEMAS` が正本。同じ形を返す op は同じスキーマを指す (`fs_read_external` / `fs_read_workspace` → `fs_read` の返事、`fs_list_workspace` → `fs_list` の返事、`session_status_subscribe` → `session_status` の返事)。
+op とレスポンススキーマの対応は `RESPONSE_SCHEMAS` を正本とする。同一形式を返す op は同じスキーマを参照する (`fs_read_external` / `fs_read_workspace` → `fs_read`、`fs_list_workspace` → `fs_list`、`session_status_subscribe` → `session_status`)。
 
-#### サイドカー ([DR-0035](../decisions/DR-0035-user-input-via-composer-fill.md) §3)
+### サイドカー ([DR-0035](../decisions/DR-0035-user-input-via-composer-fill.md) §3)
 
-| ファイル | 何の形か | 誰が読むか |
+hooks module は実行時に外部 import できないため、この系統のファイルは valibot と同じ制約を満たす protocol 内ファイル (`parse.ts` 等) だけを import し、bundle して利用する。
+
+| ファイル | 役割 / スキーマ | 主な読み手 / 利用側 |
 |---|---|---|
-| `sidecar.ts` | daemon がセッションのサイドカー socket に書く依頼 (`SidecarRequestSchema`、`op` は `describe` と `prompt.send` と `session.facts` と `agent.append` と `agent.send` と `request.override` と `turn.abort` と `session.rename`) と、hooks module の返事 (`SidecarReplySchema`、op ごとの result は `sidecarReplySchema(result)`)。依頼を読む `readSidecarRequest`。run id の形 (`SidecarRunIdSchema`) と引き方 (`sidecarRunId`)。hooks module が Claude Code から読んだセッションの事実 (`SessionFactsSchema`、`session.facts` の result と `session_facts` の中身) | 依頼は hooks module、返事は hooks module (daemon の `POST /op` で渡す、DR-0046)。run id は hooks module が引き、CLI (`ccmsg sidecar`) と daemon (`sidecar_hello`) が読む。セッションの事実は hooks module が書き (daemon の `POST /op` の `session_facts`、DR-0046)、daemon が読む |
-| `peer-tools.ts` | ccmsg の tool (`send` / `say` / `peers`、[DR-0039](../decisions/DR-0039-all-mods-and-typed-tools.md) §3) の名前と入力 (`launch` は名前だけで、入力は `launch.ts`)、hooks module が daemon に頼む `send_message` / `peer_list` の欄 (`POST /op`、DR-0046)、その返事 | hooks module、CLI、daemon |
-| `peer-tools-text.ts` | tool の結果として model が読む文面と、transcript の読み手 (webui、dump) が `send` の結果を読み戻す処理。書く形と読む形を 1 か所で定義する | hooks module、daemon、webui |
-| `request-override.ts` | webui からセッションの main thread の request の model / effort を上書きする形 ([DR-0041](../decisions/DR-0041-request-model-effort-override.md)): `RequestOverrideSchema` (launch と同じ語彙)、変更 (`RequestOverridePatchSchema`、merge patch) とその対象 (`RequestOverrideTargetSchema`、`session` / `once`)、上書きが request に載せる値 (`RequestOverrideStateSchema`、facts と push が運ぶ)、`patchOverride` / `overrideInForce` / `overrideModel` | daemon、webui、hooks module |
-| `event-samples.ts` | hooks module が全 event (`*`) から集める見本 ([DR-0070](../decisions/DR-0070-mods-event-samples.md)): 1 件の形 (`EventSampleSchema`、event は `JsonValue`)、種類ごとに残す決まり (`keptSamples`、10 件・2MB・最新 2 件)、ファイルの文字列の作り方、`event_samples` の依頼と返事 | hooks module、daemon |
-| `launch.ts` | セッションの起動 ([DR-0018](../decisions/DR-0018-session-launcher.md) §3) の入力 (`LaunchInputSchema`、`type` で 4 つに分かれる variant)、起動コマンドが標準入力で読む形 (`LaunchCommandInputSchema`)、`session_launch` の返事 (`SessionLaunchResponseSchema`)、tool `launch` の `launch_tool` の待ち (`LAUNCH_TOOL_WAIT_MS`) と返事 (`LaunchToolResponseSchema` / `LaunchToolResponseTextSchema`) | daemon、webui、hooks module (tool `launch`) |
+| `sidecar.ts` | daemon がサイドカー socket へ送るリクエスト (`SidecarRequestSchema`: `describe` / `prompt.send` / `session.facts` / `agent.append` / `agent.send` / `request.override` / `turn.abort` / `session.rename`) と hooks module のレスポンス (`SidecarReplySchema`、`sidecarReplySchema(result)`)、パーサ `readSidecarRequest`、run id (`SidecarRunIdSchema` / `sidecarRunId`)、Claude Code から取得したセッション事実 (`SessionFactsSchema`) | リクエストは hooks module が読み、レスポンスとセッション事実は hooks module が `POST /op` (DR-0046) で送り daemon が読む。run id は hooks module が生成し CLI (`ccmsg sidecar`) と daemon (`sidecar_hello`) が読む |
+| `peer-tools.ts` | ccmsg の tool (`send` / `say` / `peers`、[DR-0039](../decisions/DR-0039-all-mods-and-typed-tools.md) §3) の名前と入力 (`launch` は名前のみで入力は `launch.ts`)、hooks module が daemon へ送る `send_message` / `peer_list` (`POST /op`、DR-0046) とそのレスポンス | hooks module、CLI、daemon |
+| `peer-tools-text.ts` | tool 結果としてモデルへ渡す文面の生成と、transcript 読み手 (webui、dump) が `send` 結果を読み戻す処理。生成と読戻を 1 か所に集約 | hooks module、daemon、webui |
+| `request-override.ts` | webui から main thread の model / effort を上書きするスキーマ ([DR-0041](../decisions/DR-0041-request-model-effort-override.md)): `RequestOverrideSchema` (launch と共通語彙)、merge patch (`RequestOverridePatchSchema`)、対象 (`RequestOverrideTargetSchema`: `session` / `once`)、適用状態 (`RequestOverrideStateSchema`、facts と push で運搬)、`patchOverride` / `overrideInForce` / `overrideModel` | daemon、webui、hooks module |
+| `event-samples.ts` | hooks module が全 event (`*`) から収集するサンプル ([DR-0070](../decisions/DR-0070-mods-event-samples.md)): 1 件のスキーマ (`EventSampleSchema`、event は `JsonValue`)、保持ルール (`keptSamples`: 10 件・2MB・最新 2 件)、ファイルシリアライズ、`event_samples` のリクエスト / レスポンス | hooks module、daemon |
+| `launch.ts` | セッション起動 ([DR-0018](../decisions/DR-0018-session-launcher.md) §3) の入力 (`LaunchInputSchema`、`type` による 4 variant)、起動コマンド stdin 用スキーマ (`LaunchCommandInputSchema`)、`session_launch` レスポンス (`SessionLaunchResponseSchema`)、tool `launch` の待機定数 (`LAUNCH_TOOL_WAIT_MS`) とレスポンス (`LaunchToolResponseSchema` / `LaunchToolResponseTextSchema`) | daemon、webui、hooks module (tool `launch`) |
 
-hooks module は実行時に import できないので、これらのファイルは valibot と、同じ制約を守る protocol のファイル (`parse.ts` 等) 以外を import せず、bundle して使う。
+### Claude Code 由来のファイル・コマンド出力
 
-#### Claude Code 由来のファイル・コマンド出力
+外部ツール (Claude Code) が生成するデータ構造であり、ccmsg が使用するフィールドのみを定義する。
 
-どれも Claude Code の形で、ccmsg は使う field だけを定義する。
-
-| ファイル | 何の形か | 誰が読むか |
+| ファイル | 役割 / スキーマ | 主な読み手 |
 |---|---|---|
-| `transcript-row.ts` | transcript の 1 行 (`TranscriptRowSchema`、`type` の variant + Other)。行の一部だけを見る投影 (`TranscriptRowHeadSchema`、uuid / cwd / timestamp の `*LineSchema`) | daemon、webui |
-| `transcript-content.ts` | message の content ブロック (`ContentBlockSchema`)、tool_result の中のブロック、道具ごとの tool_use の input (`ToolUseSchema`、`name` の variant + Other)、tool_use からファイルパスを取る投影 | daemon、webui |
-| `transcript-attachment.ts` | `attachment` 行の中身 (`AttachmentSchema`、`type` の variant + Other) と turn の出どころ (`OriginSchema`) | daemon、webui |
-| `transcript-tool-result.ts` | 行の `toolUseResult` を、呼んだ道具ごとに読むスキーマ (Agent / SendMessage / Task* / Monitor / Bash / Read 等) | daemon、webui |
+| `transcript-row.ts` | transcript の 1 行 (`TranscriptRowSchema`: `type` variant + Other) と部分投影 (`TranscriptRowHeadSchema`、uuid / cwd / timestamp の `*LineSchema`) | daemon、webui |
+| `transcript-content.ts` | message の content ブロック (`ContentBlockSchema`)、tool_result 内ブロック、tool ごとの `tool_use` 入力 (`ToolUseSchema`: `name` variant + Other)、`tool_use` からのファイルパス抽出 | daemon、webui |
+| `transcript-attachment.ts` | `attachment` 行の中身 (`AttachmentSchema`: `type` variant + Other) と turn の出どころ (`OriginSchema`) | daemon、webui |
+| `transcript-tool-result.ts` | 行の `toolUseResult` を tool ごとに読むスキーマ (Agent / SendMessage / Task* / Monitor / Bash / Read 等) | daemon、webui |
 | `agent-meta.ts` | spawn された agent の `subagents/agent-<agentId>.meta.json` | daemon |
-| `session-files.ts` | Claude Code の `sessions/<pid>.json` (`ClaudeSessionFileSchema`)。同じファイルに ccmsg 自身の `sessions/<sid>.json` (下の表) も置いている | CLI、daemon |
-| `workflow-run.ts` | workflow run の状態ファイル `workflows/<runId>.json` と、実行中の `journal.jsonl` の行 | daemon |
+| `session-files.ts` | Claude Code の `sessions/<pid>.json` (`ClaudeSessionFileSchema`)。同ファイルに ccmsg 側の `sessions/<sid>.json` (下表) も配置 | CLI、daemon |
+| `workflow-run.ts` | workflow run の状態ファイル `workflows/<runId>.json` と実行ログ `journal.jsonl` の行 | daemon |
 
-#### ccmsg 自身のファイルと HTTP の形
+### ccmsg 自身のファイルと HTTP レスポンス
 
-ccmsg が書いて別のプロセスが読む形。両端が ccmsg なので、Claude Code 由来の形と違い使う field だけに絞らない。
+ccmsg 自身が書き出して別プロセスが読むデータ構造。両端が ccmsg であるため、Claude Code 由来と異なり使用フィールドだけには絞らない。
 
-| ファイル | 何の形か | 誰が読むか |
+| ファイル | 役割 / スキーマ | 主な読み手 |
 |---|---|---|
-| `storage-event.ts` | room の jsonl の 1 行 (`StorageEventSchema`、`type` の variant: member / leave / msg / next / prev / title / archive / kind / say / say_read)。room のログは読み取り専用で、同じ event が `room_history` の返事に入る | daemon、webui (`room_history` の返事として) |
+| `storage-event.ts` | room の JSONL 1 行 (`StorageEventSchema`: `type` variant = member / leave / msg / next / prev / title / archive / kind / say / say_read)。room ログは読み取り専用で、同じ event が `room_history` レスポンスに入る | daemon、webui (`room_history` 経由) |
 | `session-files.ts` | `ccmsg sidecar begin` が書く `<state dir>/sessions/<sid>.json` (`SessionStateFileSchema`) | CLI |
 | `allowed-origins.ts` | `<config dir>/allowed-origins.json` | CLI (`ccmsg origins`)、daemon |
-| `say-dictionary.ts` | `<config dir>/say-dictionary.tsv` の行 (`word<TAB>読み`) と、発声の前の置換 ([DR-0045](../decisions/DR-0045-say-speaks-in-tool-shown-from-transcript.md) §6)。人が手で書くファイルなので JSON でなく TSV。行の読み・同梱の辞書との重ね合わせ・置換は純関数で、ファイルの読み込みと発声は daemon | daemon (say の tool_use と許可依頼の音声) |
-| `attachment-upload.ts` | `POST /attachment` の返事 (multipart HTTP で、wire の返事ではない) | webui |
-| `paths.ts` | state / config / data の各ディレクトリの解決 (`resolvePaths` 等) と、サイドカー socket の名前 (`<sid>.<run id>.sock`) の組み立て | CLI、daemon |
+| `say-dictionary.ts` | `<config dir>/say-dictionary.tsv` の行 (`word<TAB>読み`) と発声前のテキスト置換 ([DR-0045](../decisions/DR-0045-say-speaks-in-tool-shown-from-transcript.md) §6)。手編集しやすいよう TSV 形式。行パース・同梱辞書との重ね合わせ・置換は純関数としてここに置き、ファイル読込と発声は daemon が担う | daemon (say の `tool_use` と許可依頼の音声) |
+| `attachment-upload.ts` | `POST /attachment` のレスポンス (multipart HTTP のため wire レスポンスとは別系統) | webui |
+| `paths.ts` | state / config / data 各ディレクトリの解決 (`resolvePaths` 等) とサイドカー socket 名 (`<sid>.<run id>.sock`) の組み立て | CLI、daemon |
 
-#### その他
+### 共通ユーティリティ・定数
 
-| ファイル | 何か | 誰が使うか |
+| ファイル | 役割 | 利用側 |
 |---|---|---|
-| `version.ts` | `VERSION` (root の package.json の版)。`protocol-version.ts` を re-export する | CLI、daemon、webui |
-| `protocol-version.ts` | `PROTOCOL_VERSION` (`{ major, minor }`、上げ方は [DR-0002](../decisions/DR-0002-daemon-supervision.md) §4)、`UNANNOUNCED_PROTOCOL_MAJOR`、hello が名乗る版の読み方 (`claimedProtocol`)、表示 (`formatProtocol`)。release の版で bundle が変わらないよう `version.ts` と分けてあり、hooks module が bundle する | CLI、daemon、webui、hooks module |
-| `version-compare.ts` | `compareVersions` (daemon の版の食い違いの判定) | CLI、webui |
-| `config-migration.ts` | data dir に残った設定ファイルを config dir へ移す起動時の処理 | CLI、daemon |
+| `version.ts` | `VERSION` (ルート `package.json` の版)。`protocol-version.ts` を re-export | CLI、daemon、webui |
+| `protocol-version.ts` | `PROTOCOL_VERSION` (`{ major, minor }`、更新規約は [DR-0002](../decisions/DR-0002-daemon-supervision.md) §4)、`UNANNOUNCED_PROTOCOL_MAJOR`、hello が名乗る版の読取 (`claimedProtocol`) と整形 (`formatProtocol`)。リリース版更新で bundle が変わらないよう `version.ts` と分離されており、hooks module に bundle される | CLI、daemon、webui、hooks module |
+| `version-compare.ts` | `compareVersions` (daemon の版不一致の判定) | CLI、webui |
+| `config-migration.ts` | data dir に残存した設定ファイルを config dir へ移行する起動時処理 | CLI、daemon |
 | `search-query.ts` | transcript 検索窓のクエリ文法 | daemon、webui |
-| `file-search-query.ts` | Files ペインのパス検索 (`fs_find`) のクエリ文法。daemon の探索と client の照合が同じ解釈をするために共有する | daemon、webui |
-| `webui-url.ts` | 外から webui を開くリンクの path (`sessionHref`、`timelineHref`、`TimelineFilter`、[webui-url-grammar](./webui-url-grammar.md))。webui が移る時の URL と daemon が発声コマンドに渡す `url` ([say-command](./say-command.md)) を同じ関数で組み立てる。読み戻しは webui の `locator.ts` | daemon、webui |
-| `tree-order.ts` | `compareTreeOrder` (ファイルツリーの兄弟の並び: ディレクトリが先、次に名前の codepoint 順)。daemon の `fs_list` と webui の Files 区画が同じ関数で並べる | daemon、webui |
-| `ccmsg-address.ts` | 封筒の `from` が送り主を書く `ccmsg:` の接頭辞 (`DIRECT_ADDRESS_PREFIX`、[DR-0039](../decisions/DR-0039-all-mods-and-typed-tools.md) §3) と、session id の形 (`isSessionIdShape`) | CLI、daemon |
-| `ccmsg-direct-transcript.ts` | transcript に現れる ccmsg の直送 (配送された封筒、`send` の tool の呼び出し、agent の `ccmsg post` / `reply` / `notify` の Bash 呼び出しとその結果、PushNotification) の認識と、daemon が書く封筒の描画。書く形と読み戻す形を 1 か所で定義する | daemon、webui |
+| `file-search-query.ts` | Files ペインのパス検索 (`fs_find`) のクエリ文法。daemon の探索と client の照合で解釈を一致させるため共有 | daemon、webui |
+| `webui-url.ts` | 外部から webui を開くリンクの path 生成 (`sessionHref`、`timelineHref`、`TimelineFilter`、[webui-url-grammar](./webui-url-grammar.md))。webui 遷移時と daemon が発声コマンドへ渡す `url` ([say-command](./say-command.md)) で共有。読戻は webui の `locator.ts` | daemon、webui |
+| `tree-order.ts` | `compareTreeOrder` (ファイルツリーの兄弟順: ディレクトリ優先、次いで名前の codepoint 順)。daemon の `fs_list` と webui の Files ペインで共有 | daemon、webui |
+| `ccmsg-address.ts` | 封筒の `from` に付与する `ccmsg:` 接頭辞 (`DIRECT_ADDRESS_PREFIX`、[DR-0039](../decisions/DR-0039-all-mods-and-typed-tools.md) §3) と session id の形式判定 (`isSessionIdShape`) | CLI、daemon |
+| `ccmsg-direct-transcript.ts` | transcript 内の ccmsg 直送 (配送封筒、`send` tool 呼び出し、agent の `ccmsg post` / `reply` / `notify` Bash 呼び出しと結果、PushNotification) の認識および daemon 封筒の描画。生成と読戻を 1 か所に集約 | daemon、webui |
 
-### 読み方の規則 (全系統共通)
+## 読み方の規則 (全系統共通)
 
-- 形はスキーマで 1 度だけ書き、型はそこから導く (`Output<typeof Schema>`)。同じ形を手書きの interface でもう 1 度書かない。スキーマはモジュールの最上位で 1 度だけ組み立てる
-- 外から来た値は受け取ったその場で `parseWith(Schema, input)` に通す。テキストなら `jsonText(Schema)` で JSON と形を 1 段で読む。結果は `Parsed<T>` で、失敗は throw でなく値 (`{ ok: false, failure }`)。失敗をどう扱うか (拒否して理由を返す、その行だけ捨てる、劣化表示) は境界ごとに決める
-- object の読み方は形の持ち主で決まる
-  - Claude Code の形 (transcript、meta.json、`claude agents`、`sessions/<pid>.json`、workflow、hook の stdin): `v.looseObject` で使う field だけを定義し、残りは通す。必須にするのは、その種類が実機で必ず持つ field だけ
-  - ccmsg 自身の wire とファイル: `v.object`。宣言した field は型どおりでなければ失敗、宣言していない field は出力から落とす (拒否はしない)。両端は同じホストで一緒に変わり、別の protocol major の client は hello の `protocol` で弾くため ([DR-0002](../decisions/DR-0002-daemon-supervision.md) §4、`request.ts` の冒頭コメント)
-  - `v.strictObject` は、知らない field があること自体が送り手の誤りになる所だけ (サイドカーの `describe` の空の args 等)
-- 種類が増えていく variant (transcript の行・ブロック・attachment・道具、workflow の entry) は、最後の option の判別値を `otherThan(既知の名前)` にして未知の種類を Other として受ける。既知の種類で形が壊れた値は失敗にし、Other に吸わせない。既知か Other かは `isKnown*` (`isKnownTranscriptRow`、`isKnownContentBlock`、`isKnownToolUse`、`isKnownAttachment` 等) で分ける
-- 読んだ値は不変 (`Output<S>` は深く readonly)。書き換えず、要るものは新しく組み立てる。値を任意の名前で引かない
-- `as` (`as const` を除く)・`any`・非 null の主張 `!` は使わない ([DR-0038](../decisions/DR-0038-json-is-parsed-by-schema.md) §5)。`unknown` が出るのは `parseWith` の引数と `catch` の束縛だけ
+- **単一定義**: データ構造はスキーマで 1 度だけ定義し、型は `Output<typeof Schema>` で導出する。同じ形を手書きの `interface` で重複定義しない。スキーマはモジュール最上位で 1 回だけ生成する
+- **境界での即時パース**: 外部入力は受け取った境界で `parseWith(Schema, input)` に通す。JSON テキストなら `jsonText(Schema)` で 1 段でパースする。戻り値は `Parsed<T>` で、失敗は例外ではなく値 (`{ ok: false, failure }`) として扱う。失敗時の振る舞い (エラー返却・行スキップ・劣化表示) は境界ごとに決める
+- **object スキーマの使い分け**: 構造の所有者に従って選ぶ
+  - Claude Code 由来 (transcript、meta.json、`claude agents`、`sessions/<pid>.json`、workflow、hook の stdin): `v.looseObject` で必要なフィールドのみ定義し、余剰フィールドは透過させる。必須にするのは実機で必ず存在するフィールドのみ
+  - ccmsg 自身の wire とファイル: `v.object`。宣言済みフィールドの型不一致は失敗とし、未宣言フィールドは出力から落とす (拒否はしない)。両端が同一ホストで同時に更新され、異なる protocol major の client は hello の `protocol` で拒否するため ([DR-0002](../decisions/DR-0002-daemon-supervision.md) §4、`request.ts` 冒頭コメント)
+  - `v.strictObject`: 未知のフィールド自体が送信側の誤りとなる箇所のみ (サイドカーの `describe` の空 args 等)
+- **拡張される variant の扱い**: 将来種類が増える variant (transcript の行・ブロック・attachment・tool、workflow の entry) は、最後の option の判別値を `otherThan(既知の名前)` にして未知の種類を Other として受ける。既知の種類で構造が壊れている場合は失敗させ、Other に逃がさない。判別には `isKnown*` (`isKnownTranscriptRow`、`isKnownContentBlock`、`isKnownToolUse`、`isKnownAttachment` 等) を使う
+- **不変性**: パース結果は深く readonly (`Output<S>`) とする。直接書き換えず必要なオブジェクトを新しく組み立て、任意キーでの動的参照を避ける
+- **型安全性**: `as` (`as const` を除く)・`any`・非 null アサーション `!` は禁止 ([DR-0038](../decisions/DR-0038-json-is-parsed-by-schema.md) §5)。`unknown` を扱うのは `parseWith` の引数と `catch` の束縛のみ
 
-### 新しい形を足す時
+## 新しいスキーマを追加するとき
 
-1. 置き場: 2 つ以上のパッケージ (hooks module を含む) が読み書きするなら protocol、1 つのパッケージだけが読むならそのパッケージ
-2. ファイル: 既存の系統に入るならそのファイルへ。wire の op なら話題の `request-*.ts` と `response-*.ts` に足し、`request.ts` の op の一覧と `response.ts` の `RESPONSE_SCHEMAS` に登録する (`RESPONSE_SCHEMAS` は全 op を持つことを型で検査している)
-3. object の種類: 形の持ち主が Claude Code など他のプログラムなら `looseObject`、ccmsg なら `object`、未知の field を誤りとして弾く必要がある時だけ `strictObject`
-4. Other を受けるか: 他のプログラムが種類を増やしていく variant なら Other を受け (`otherThan` + `isKnown*`)、ccmsg が種類を決める variant なら受けない (未知の種類は失敗)
-5. hooks module が読む形なら、valibot と protocol の他のスキーマ以外を import しない (bundle できるように)
+1. **配置先の判断**: 2 つ以上のパッケージ (hooks module を含む) が読み書きするなら `packages/protocol`、単一パッケージ内のみならそのパッケージに置く
+2. **ファイルの選択**: 既存の系統に収まるなら該当ファイルに追加する。wire の op を追加する場合は対応する `request-*.ts` と `response-*.ts` に定義し、`request.ts` の op 一覧と `response.ts` の `RESPONSE_SCHEMAS` に登録する (`RESPONSE_SCHEMAS` は全 op の網羅を型検査している)
+3. **object の選択**: 外部プログラム所有なら `looseObject`、ccmsg 所有なら `object`、未知フィールドをエラーとして弾く必要がある場合のみ `strictObject`
+4. **Other の有無**: 外部プログラムが種類を増やす variant なら `otherThan` + `isKnown*` で Other を受け、ccmsg 管理の variant なら受けない (未知の種類は失敗)
+5. **bundle 制約**: hooks module が参照するスキーマは、valibot と protocol 内の他スキーマ以外を import しない
 
-### id の語彙
+## id の語彙
 
-room のログ (`StorageEvent`) の `from` / `to` / member の `id` は、人か agent かを接頭辞で分ける ([DR-0006](../decisions/DR-0006-id-scheme-v2.md))。Unix の UID ではない。room は読み取り専用で ([DR-0036](../decisions/DR-0036-retire-rooms-for-p2p.md) §2)、この語彙はログと、過去の transcript に残る room のメッセージを読むためにある。
+room のログ (`StorageEvent`) における `from` / `to` / member の `id` は、人とエージェントを接頭辞で区別する ([DR-0006](../decisions/DR-0006-id-scheme-v2.md))。Unix の UID とは無関係である。room は読み取り専用 ([DR-0036](../decisions/DR-0036-retire-rooms-for-p2p.md) §2) であり、この語彙は既存ログおよび過去 transcript に残る room メッセージを読むために維持している。
 
-- `u1` (`ADMIN_ID`): User (kawaz)。admin で、全 room に member 行なしで暗黙に居る
+- `u1` (`ADMIN_ID`): User (kawaz)。admin として全 room に member 行なしで暗黙参加する
 - `u2` 以降: guest (room ごとの member 行に `role: "guest"`)
-- `a1`, `a2`, …: room の agent member。room に入った順
+- `a1`, `a2`, …: room の agent member (参加順)
 
 ## 制約 / 前提
 
-- valibot 1.x を使う ([DR-0038](../decisions/DR-0038-json-is-parsed-by-schema.md) §2)。`Output<S>` を深い readonly にしているのは、valibot の `v.readonly()` が 1 段しか効かず variant の option に pipe を付けられないため
-- スキーマのファイルは valibot と互いのファイル以外を import しない。hooks module (`hooks/`) が bundle して使えるようにするため。例外は node の API を使う `paths.ts` / `config-migration.ts` と、package.json を読む `version.ts` で、これらは hooks module からは使わない
-- wire は同じホストの daemon と client が一緒に変わる前提 ([DR-0002](../decisions/DR-0002-daemon-supervision.md) §4)。protocol の版 (`major.minor`) の違いは hello の `protocol` で 1 度だけ判定する (major 違いは断り、minor 違いは受け入れて `PeerInfo.protocol` で見せる)
+- valibot 1.x を採用している ([DR-0038](../decisions/DR-0038-json-is-parsed-by-schema.md) §2)。`Output<S>` で深い readonly を自前定義しているのは、valibot の `v.readonly()` が 1 段しか効かず variant の option に pipe を付けられないため
+- スキーマファイルは hooks module (`hooks/`) で bundle できるよう、valibot と protocol 内ファイル以外を import しない。例外は Node API を使う `paths.ts` / `config-migration.ts` と `package.json` を読む `version.ts` で、これらは hooks module からは参照しない
+- wire は同一ホスト上の daemon と client が一緒に更新される前提 ([DR-0002](../decisions/DR-0002-daemon-supervision.md) §4)。protocol バージョン (`major.minor`) の差異は hello の `protocol` で 1 度だけ判定する (major 不一致は拒否、minor 不一致は受け入れて `PeerInfo.protocol` で公開する)
 
 ## 関連
 
 - [README-ja.md](../../README-ja.md) — ディレクトリ構成
-- [DR-0038](../decisions/DR-0038-json-is-parsed-by-schema.md) — スキーマで読む規則、置き場 (§3)、型の水準 (§5)、不変 (§6)
+- [DR-0038](../decisions/DR-0038-json-is-parsed-by-schema.md) — スキーマによるパース規則、配置先 (§3)、型水準 (§5)、不変性 (§6)
 - [DR-0003](../decisions/DR-0003-wire-protocol.md) — wire protocol と storage event
 - [DR-0035](../decisions/DR-0035-user-input-via-composer-fill.md) — サイドカーと hooks module
 - [DR-0036](../decisions/DR-0036-retire-rooms-for-p2p.md) — room の廃止

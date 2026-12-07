@@ -4,30 +4,42 @@
 
 ## 適用ケース
 
-ccmsg から Claude Code のセッションを起動できるようにする ([DR-0018](../decisions/DR-0018-session-launcher.md))。起動の口は 2 つある。
+ccmsg から Claude Code のセッションを起動できるようにする ([DR-0018](../decisions/DR-0018-session-launcher.md))。起動経路は 2 つある。
 
-- 人が webui から: サイドバーの「+ 新規」、Session Search の結果の「resume」
-- エージェントが tool `launch` から (使い方は tool の description)
+- ユーザが webui から起動: サイドバーの「+ 新規」、Session Search の結果の「resume」
+- エージェントが tool `launch` から起動 (使い方は tool の description を参照)
 
-webui の「+ 新規」を押して「daemon にセッションの起動が設定されていません」と出る時、またはエージェントの `launch` が「ccmsg の daemon が起動を断ったので、起動していない: …」(`launcher_not_configured`) で返る時に、この手順で設定する。
+webui の「+ 新規」を押して「daemon にセッションの起動が設定されていません」と表示される場合、またはエージェントの `launch` が「ccmsg の daemon が起動を断ったので、起動していない: …」(`launcher_not_configured`) で返る場合に、この手順で設定する。
 
 ## 前提
 
-- daemon の設定ファイルを編集できること。置き場は `<configDir>` (`CCMSG_CONFIG_DIR`、無ければ `$XDG_CONFIG_HOME/ccmsg`、通常 `~/.config/ccmsg/`) の `config.ts` / `config.js` / `config.json` のどれか 1 つ
-- 設定を変えた後に daemon を再起動できること (config は daemon の起動時に 1 度だけ読まれる)
-- 起動コマンド (下記) を自分の環境に合わせて書けること
+- daemon の設定ファイルを編集できること。配置先は `<configDir>` (`CCMSG_CONFIG_DIR`、未設定なら `$XDG_CONFIG_HOME/ccmsg`、通常 `~/.config/ccmsg/`) にある `config.ts` / `config.js` / `config.json` のいずれか 1 つ
+- 設定変更後に daemon を再起動できること (config は daemon 起動時に 1 回だけ読み込まれる)
+- 必要に応じて起動コマンド (下記) を自分の環境に合わせて用意できること
 
 ## 仕組み
 
-**`session_launcher` の節を書けば、起動コマンドを用意しなくても動く**。`launch_command` を省くと、plugin に同梱の組み込みの起動コマンド (zsh スクリプト) が `hyoui run --detached -- claude <オプション>` を実行する (`zsh`・`jq`・`hyoui`・`claude` が `PATH` に要る。`direnv` があれば `direnv exec .` を通す)。組み込みが持つ既定 (effort、prompt) は [launch-command](../design/launch-command.md) の「組み込みの起動コマンド」。cwd の信頼判定、trust ダイアログの吸収、permission mode、セッション名の既定、環境ごとの claude 本体の切替が要るなら、手順 1 のとおり自前の起動コマンドを書いて `launch_command` に置く。
+```mermaid
+flowchart LR
+  WebUI["webui (+ 新規 / resume)"] --> Daemon["daemon (session_launcher)"]
+  Tool["エージェント (launch tool)"] --> Daemon
+  Daemon -->|"stdin: JSON / env 整形 (shell 不使用)"| Cmd["launch_command (組み込み or 自前)"]
+  Cmd -->|"hyoui run --detached"| Hyoui["hyoui (detached 端末)"]
+  Hyoui --> Claude["claude (対話セッション)"]
+  Cmd -.->|"exit_code / stdout / stderr"| Daemon
+  Daemon -.->|"結果 + session_id (exit 0 時)"| WebUI
+  Daemon -.->|"結果 + session_id (exit 0 時)"| Tool
+```
 
-daemon は claude の引数を組み立てない。config の `launch_command` に書いた 1 つのコマンド (起動コマンド、無ければ組み込み) を、shell を介さずに起動の依頼ごとに 1 回実行し、標準入力に起動の入力の JSON を 1 つ渡して、終わりを待ってその終了コードと出力を呼び手に返す。どの claude をどの端末に載せるか、cwd を信頼してよいか、任意の field の既定は、起動コマンドが全部持つ。取り決めの正本は [launch-command](../design/launch-command.md)。
+**`session_launcher` セクションを書けば、自前の起動コマンドを用意しなくても動作する。** `launch_command` を省略すると、plugin 同梱の組み込み起動コマンド (zsh スクリプト) が `hyoui run --detached -- claude <オプション>` を実行する (`zsh`・`jq`・`hyoui`・`claude` が `PATH` に必要。`direnv` があれば `direnv exec .` を通す)。組み込みが持つ既定値 (effort、prompt) は [launch-command](../design/launch-command.md) の「組み込みの起動コマンド」を参照。cwd の信頼判定、trust ダイアログの吸収、permission mode、セッション名の既定、環境ごとの claude 本体の切替が必要な場合は、手順 1 に従って自前の起動コマンドを作成し `launch_command` に指定する。
+
+daemon は claude の引数を組み立てない。config の `launch_command` に指定した 1 つのコマンド (未指定なら組み込み) を、起動依頼ごとに shell を介さず 1 回実行する。標準入力に起動入力の JSON を 1 つ渡して終了を待ち、終了コードと出力を呼び出し元に返す。どの claude をどの端末で起動するか、cwd を信頼してよいか、任意フィールドの既定値は、すべて起動コマンド側が担う。仕様の正本は [launch-command](../design/launch-command.md)。
 
 ## 手順
 
-1. **起動コマンドを置く** (組み込みで足りるなら飛ばす)
+1. **起動コマンドを置く** (組み込みで足りるならスキップ)
 
-   [launch-command](../design/launch-command.md) の契約に従うコマンドを書き、実行ビットを付けて置く。下は bash と `jq` の例で、claude を hyoui の detached 端末で起こす。cwd の信頼判定は `~/src` の下だけを通す。trust ダイアログの吸収 (契約の「起動コマンドが持つ責務」) は入れていない。
+   [launch-command](../design/launch-command.md) の契約に従うコマンドを作成し、実行権限を付けて配置する。以下は bash と `jq` を使い、claude を hyoui の detached 端末で起動する例である。cwd の信頼判定は `~/src` 配下のみを許可し、trust ダイアログの吸収 (契約の「起動コマンドが持つ責務」) は入れていない。
 
    ```bash
    #!/usr/bin/env bash
@@ -79,12 +91,12 @@ daemon は claude の引数を組み立てない。config の `launch_command` �
    hyoui run --detached -- claude ${args[@]+"${args[@]}"} <&3
    ```
 
-   - `cwd` は daemon が realpath にした値で届き、起動コマンドの cwd もそのディレクトリになる。信頼判定のパターンも realpath で書く (`/var` と `/private/var` のような symlink の違いで外れないように)
-   - `prompt` は claude の stdin に書き、位置引数にしない (`ps` に見える、引数の長さの上限、option として読まれうる)。`hyoui run` は端末でない stdin を claude にそのまま継ぎ、claude はその中身を最初の prompt として送信する ([findings 2026-10-30-launch-prompt-on-stdin](../findings/2026-10-30-launch-prompt-on-stdin.md))
-   - 非 0 で終わるのは対話の claude を起こす前だけにする。起こした後に非 0 で終わると、呼び手に新しいセッションの `session_id` が返らない (契約の「戻り方」)
-   - 載せる端末 (ここでは hyoui) は起動コマンドの process group から外れて動くものにする。timeout で止められた時、group に残ったものは一緒に止められる
+   - `cwd` は daemon が realpath に解決した値で渡され、起動コマンドの cwd もそのディレクトリになる。信頼判定のパターンも realpath で記述する (`/var` と `/private/var` のような symlink の違いで外れないようにするため)
+   - `prompt` は位置引数にせず claude の stdin へ渡す (位置引数だと `ps` に見える・引数長上限に達する・option として解釈される恐れがある)。`hyoui run` は端末でない stdin を claude にそのまま引き継ぎ、claude はその内容を最初の prompt として送信する ([findings 2026-10-30-launch-prompt-on-stdin](../findings/2026-10-30-launch-prompt-on-stdin.md))
+   - 非 0 で終了するのは対話の claude を起動する前だけにする。起動後に非 0 で終了すると、呼び出し元に新しいセッションの `session_id` が返らない (契約の「戻り方」)
+   - 実行に使う端末 (ここでは hyoui) は、起動コマンドの process group から外れて動作するものにする。timeout で停止された際、同じ group に残ったプロセスもまとめて停止される
 
-   置く前に手元で試せる。`launch_command` と同じ argv を、cwd をそのディレクトリにして、標準入力に JSON を渡して叩く:
+   配置前に手元で動作確認できる。`launch_command` と同じ argv を、対象ディレクトリを cwd にして標準入力へ JSON を渡して実行する:
 
    ```bash
    (cd ~/src/<repo> && printf '%s' '{"cwd":"'"$(pwd -P)"'","continue":true}' | CCMSG_LAUNCH_REQUESTED_BY=user ~/bin/launch-claude); echo "exit=$?"
@@ -92,19 +104,19 @@ daemon は claude の引数を組み立てない。config の `launch_command` �
 
 2. **設定ファイルに `session_launcher` を書く**
 
-   キーは次の 7 つだけで、他のキーがあると daemon は起動しない。
+   有効なキーは以下の 7 つだけで、未知のキーがあると daemon は起動しない。
 
    | キー | 必須 | 既定 | 意味 |
    |---|---|---|---|
-   | `launch_command` | | 組み込み | 起動コマンドの argv (空でない文字列の配列)。省くと同梱の組み込みの起動コマンド (`zsh -f <同梱のスクリプト>`、`hyoui run --detached -- claude …`)。先頭は絶対パス、`~/` で始まるパス、または daemon の `PATH` で探す名前。daemon の起動時に実行できるファイルの絶対パスに固定し、見つからなければ daemon は起動しない |
-   | `root_dirs` | 必須 | | webui の cwd ツリーの根 (絶対パスか `~/…`、1 つ以上)。起動の cwd をこの配下に限るものではない |
-   | `dir_tree_depth` | | 2 | cwd ツリーを最初に読む深さ |
-   | `launch_timeout_seconds` | | 10 | 起動コマンドを待つ秒数 (1〜50 の整数)。超えると起動コマンドの process group に SIGTERM、500 ms 後に SIGKILL |
-   | `launch_max_concurrency` | | 4 | 同時に走らせる起動コマンドの数 (1〜16 の整数)。超えた依頼は `launch_busy` で断る |
-   | `clean_env` | | `["CLAUDE*", "ANTHROPIC_*", "AI_AGENT"]` | 起動コマンドに渡す環境から落とすキーのパターン (`*` が任意の文字列、大文字小文字を区別、キー名全体と一致) |
-   | `keep_env` | | `["CLAUDE_CONFIG_DIR"]` | `clean_env` に当たっても残すキーのパターン |
+   | `launch_command` | | 組み込み | 起動コマンドの argv (空でない文字列の配列)。省略時は同梱の組み込み起動コマンド (`zsh -f <同梱のスクリプト>`、`hyoui run --detached -- claude …`)。先頭は絶対パス、`~/` で始まるパス、または daemon の `PATH` で解決できる名前。daemon 起動時に実行可能ファイルの絶対パスに固定され、見つからなければ daemon は起動しない |
+   | `root_dirs` | 必須 | | webui の cwd ツリーのルート (絶対パスまたは `~/…`、1 つ以上)。起動可能な cwd をこの配下に制限する設定ではない |
+   | `dir_tree_depth` | | 2 | cwd ツリーを最初に読み込む深さ |
+   | `launch_timeout_seconds` | | 10 | 起動コマンドを待つ秒数 (1〜50 の整数)。超過すると起動コマンドの process group に SIGTERM、500 ms 後に SIGKILL を送る |
+   | `launch_max_concurrency` | | 4 | 同時に実行する起動コマンドの上限数 (1〜16 の整数)。上限を超えた依頼は `launch_busy` で拒否する |
+   | `clean_env` | | `["CLAUDE*", "ANTHROPIC_*", "AI_AGENT"]` | 起動コマンドへ渡す環境変数から除外するキーのパターン (`*` が任意の文字列、大文字小文字を区別、キー名全体と一致) |
+   | `keep_env` | | `["CLAUDE_CONFIG_DIR"]` | `clean_env` に一致しても残すキーのパターン |
 
-   daemon はあるセッションの中の shell から起動されることがあり、そのセッションの変数 (`CLAUDE_CODE_SESSION_ID` 等) を持っている。既定の `clean_env` はそれを新しいセッションへ流さず、既定の `keep_env` は面の分離に要る `CLAUDE_CONFIG_DIR` を残す。書いた値は既定と合わせずに置き換えるので、落とすものを足す時は既定のパターンも一緒に書く。
+   daemon は別セッション内の shell から起動されることがあり、そのセッションの環境変数 (`CLAUDE_CODE_SESSION_ID` 等) を引き継いでいる場合がある。既定の `clean_env` はそれらを新しいセッションへ流さないようにし、既定の `keep_env` は環境分離に必要な `CLAUDE_CONFIG_DIR` を残す。設定した配列は既定値とマージされず丸ごと置き換わるため、除外対象を追加する際は既定パターンも併記する。
 
    `config.json` の例:
 
@@ -120,7 +132,7 @@ daemon は claude の引数を組み立てない。config の `launch_command` �
    }
    ```
 
-   `config.ts` / `config.js` は、同じオブジェクトを ES module の default export にする (Promise でもよい。top-level await も使える。関数は受けない)。複数あれば `config.ts` > `config.js` > `config.json` の順で 1 つだけが読まれ、残りは起動ログに warn が 1 行出る。`config.ts` には daemon が起動のたびに `<configDir>/ccmsg-config.d.ts` を生成するので、型を当てられる:
+   `config.ts` / `config.js` では、同じオブジェクトを ES module の default export にする (Promise や top-level await も可、関数は不可)。複数存在する場合は `config.ts` > `config.js` > `config.json` の優先順で 1 つだけが読み込まれ、残りは起動ログに warn が 1 行出力される。`config.ts` 用に daemon が起動のたび `<configDir>/ccmsg-config.d.ts` を生成するため、型チェックに利用できる:
 
    ```ts
    import type { CcmsgConfig } from "./ccmsg-config.d.ts";
@@ -141,29 +153,29 @@ daemon は claude の引数を組み立てない。config の `launch_command` �
    ccmsg daemon restart
    ```
 
-   期待結果: エラーが出ない。設定が読めない (構文エラー、知らないキー、型の合わない値) と daemon は起動せず、`config: <file>: <場所>: <理由>` の行を daemon.log に書いて終わる。CLI から daemon を起動した時は同じ行が CLI のエラーとして出る。接続中の webui とサイドカーは自動で繋ぎ直す。
+   期待結果: エラーなく再起動が完了する。設定を読み込めない場合 (構文エラー、未知のキー、型不一致) は daemon が起動せず、`config: <file>: <場所>: <理由>` を `daemon.log` に出力して終了する。CLI から起動した場合は同じ行が CLI のエラーとして表示される。接続中の webui とサイドカーは自動で再接続する。
 
-4. **確かめる**
+4. **動作を確認する**
 
-   - webui のサイドバーの「+ 新規」を押し、cwd ツリーと `--model`・`--effort`・`--continue`・`--resume`・`--fork-session`・`--session-id`・`--name`・`PROMPT` の欄が出れば設定は読めている。`--model` は `fable`、`--effort` は `low` で開く
-   - `--continue` も `--resume` も入れずに起動すると新しいセッションで、結果パネルに `exit_code`・`stdout`・`stderr` と、exit 0 なら新しいセッションへのリンク (`session_id`) が出る。セッションが hello で daemon に名乗るまでは、リンク先は空のまま
-   - daemon.log に `session_launch: by=user cwd="…" session_id=… exit_code=0 …` の行が残る (エージェントの起動なら `by=<依頼したセッションの id>`。timeout で止めた起動には `timed_out=true` が付く)
+   - webui のサイドバーの「+ 新規」を押し、cwd ツリーと `--model`・`--effort`・`--continue`・`--resume`・`--fork-session`・`--session-id`・`--name`・`PROMPT` の各欄が表示されれば設定が読み込まれている。初期値は `--model` が `fable`、`--effort` が `low` で開く
+   - `--continue` も `--resume` も指定せずに起動すると新規セッションになり、結果パネルに `exit_code`・`stdout`・`stderr` が表示される。exit 0 の場合は新しいセッションへのリンク (`session_id`) も表示される (セッションが `hello` で daemon に名乗るまではリンク先は空のまま)
+   - `daemon.log` に `session_launch: by=user cwd="…" session_id=… exit_code=0 …` が出力される (エージェント起動の場合は `by=<依頼元セッションの id>`。timeout で停止した場合は `timed_out=true` が付く)
 
 ## 失敗時の切り分け
 
 | 症状 | 原因 | 対処 |
 |---|---|---|
-| 「+ 新規」で未設定の案内が出る / `launcher_not_configured` | `session_launcher` を書いたファイルが読まれていない | 起動ログの `also present and being ignored` の warn を見て、優先順 (`config.ts` > `config.js` > `config.json`) で読まれているファイルを確かめる。書いた後に daemon を再起動したか確かめる |
-| daemon が起動しない | 設定が読めない | エラーの `config: <file>: <場所>: <理由>` が壊れた場所を指す。`session_launcher` に 7 つ以外のキーがあっても読めない。`launch_command.0: … is not found in PATH` / `… is not an executable file` は起動コマンドが daemon の起動時に見つからない (daemon の `PATH`、実行ビット、相対パスでないか)。`launch_command` を省いて `zsh is not found in PATH` なら、組み込みを動かす zsh が daemon の `PATH` に無い |
-| `launch_command_unavailable` | daemon の起動の後で起動コマンドが消えた・実行できなくなった | 起動コマンドを置き直して daemon を再起動する (起動コマンドの path は daemon の起動時に固定される) |
-| `launch_busy` | `launch_max_concurrency` 個の起動が走っている、または daemon が終わりかけている | 走っている起動が終わってから依頼し直す。いつも当たるなら起動コマンドが速やかに終わっているか (`exit_code` が 143 / 137 で終わっていないか) を見る |
-| `invalid_args` | 起動の入力がスキーマに合わない、または `cwd` が存在するディレクトリでない | msg の最初の理由を読む。webui は送る前に欄ごとの理由を出す |
-| `exit_code` が 0 でない | 起動コマンドが断った (信頼できない cwd、読めない入力) | `stderr` の最初の行を読む。手順 1 の手元での叩き方で再現する |
-| `exit_code` が 143 か 137 | `launch_timeout_seconds` を超えて SIGTERM / SIGKILL で止められた (daemon.log の行に `timed_out=true`) | 起動コマンドが対話の claude を待っていないか確かめる。claude は detached な端末に載せてすぐ終わる |
-| `stdout` / `stderr` が `output is <N> bytes, file: <path>` | 出力が 4096 bytes 以上で、state dir の `launches/` に退避された | その file を読む。7 日で消える。`truncated to the first …` が付く時は 1 MiB を超えた分が捨てられている |
-| exit 0 なのにセッションが peers / サイドバーに出ない | 起動コマンドは終わったが、claude が立ち上がらなかった (端末の問題、trust ダイアログで止まっている等) | 起動コマンドが載せた端末を見る。exit 0 は到達を意味しない |
+| 「+ 新規」で未設定の案内が出る / `launcher_not_configured` | `session_launcher` を書いた設定ファイルが読み込まれていない | 起動ログの `also present and being ignored` の warn を見て、優先順 (`config.ts` > `config.js` > `config.json`) で実際に読み込まれているファイルを確認する。編集後に daemon を再起動したかも確認する |
+| daemon が起動しない | 設定が読み込めない | エラー行 `config: <file>: <場所>: <理由>` で該当箇所を確認する。`session_launcher` に 7 つ以外のキーがあってもエラーになる。`launch_command.0: … is not found in PATH` / `… is not an executable file` の場合は、daemon 起動時の `PATH`・実行権限・相対パス指定を確認する。`launch_command` を省略して `zsh is not found in PATH` が出る場合は、組み込みスクリプトを動かす `zsh` が daemon の `PATH` に無い |
+| `launch_command_unavailable` | daemon 起動後に起動コマンドが消えた、または実行できなくなった | 起動コマンドを再配置して daemon を再起動する (起動コマンドのパスは daemon 起動時に固定される) |
+| `launch_busy` | `launch_max_concurrency` 個の起動が同時実行中、または daemon が終了処理中 | 実行中の起動が終わってから再試行する。頻発する場合は起動コマンドが速やかに終了しているか (`exit_code` が 143 / 137 で終わっていないか) を確認する |
+| `invalid_args` | 起動入力がスキーマに適合しない、または `cwd` が存在するディレクトリでない | メッセージ先頭の理由を確認する。webui では送信前に各欄のエラー理由が表示される |
+| `exit_code` が 0 でない | 起動コマンドが起動を拒否した (信頼できない cwd、不正な入力など) | `stderr` の 1 行目を確認する。手順 1 の手元テストコマンドで再現して切り分ける |
+| `exit_code` が 143 または 137 | `launch_timeout_seconds` を超過して SIGTERM / SIGKILL で停止された (`daemon.log` に `timed_out=true`) | 起動コマンドが対話の claude の終了を待っていないか確認する。claude は detached な端末に載せてすぐ終了させる必要がある |
+| `stdout` / `stderr` が `output is <N> bytes, file: <path>` | 出力が 4096 bytes 以上となり、state dir の `launches/` に退避された | 示されたファイルを読む (7 日で自動削除される)。`truncated to the first …` が付いている場合は 1 MiB を超えた分が切り捨てられている |
+| exit 0 なのにセッションが peers / サイドバーに出ない | 起動コマンドは成功したが、claude 自体が立ち上がっていない (端末の問題、trust ダイアログで停止など) | 起動コマンドが claude を載せた端末を確認する。exit 0 はセッションの daemon 到達を保証しない |
 
 ## 関連
 
-- [DR-0018](../decisions/DR-0018-session-launcher.md) — 起動の入力、op、daemon の手順、tool `launch`、webui
+- [DR-0018](../decisions/DR-0018-session-launcher.md) — 起動入力、op、daemon の手順、tool `launch`、webui
 - [launch-command](../design/launch-command.md) — 起動コマンドの契約
