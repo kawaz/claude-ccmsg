@@ -1,92 +1,92 @@
-# `claude --continue` はどのセッションを選ぶか（実測）
+# `claude --continue` はどのセッションを選ぶか (実測)
 
 - Date: 2026-11-17
 - 対象: Claude Code 2.1.326
-- 動機: 起動スクリプトではセッションごとの一時ディレクトリを起動前に決定したい。新規（`--session-id`）や id 指定の `--resume` は事前決定できるが、`--continue` は継続されるセッション id が起動前に分からない。daemon も `continue` 起動では対象セッションを特定できない（[DR-0018](../decisions/DR-0018-session-launcher.md) §3.2、[launch-command](../design/launch-command.md)）。起動前に外部から `--continue` の選択 id を予測する手順が必要である
-- 方法: 一時ディレクトリに試験用 config dir と cwd を用意し、`env -i` で `PATH` / `TERM` / `HOME` / `TMPDIR` / `CLAUDE_CONFIG_DIR`、127.0.0.1 の Messages API モック（固定応答を返す簡易 HTTP サーバ）向け `ANTHROPIC_BASE_URL`、ダミー `ANTHROPIC_API_KEY` のみを渡して `claude` を起動した。まずモック相手で実セッションを生成し（`-p` 4 本、subagent 1 件起動、`-n` 命名、`--fork-session`、対話 1 本、git repo・worktree 各 1 本）、その行をコピーして sid・mtime・行内容を改変した配置をケースごとに新規 config dir へ用意した。`-p` は `-p --continue --output-format json` の `session_id` と追記先ファイルで判定した。対話は専用 tmux 内で `claude --continue <prompt>` を起動し、prompt の書き込み先（または `No conversation found to continue` 終了）で判定した。対話ターン終了は config dir の `settings.json` の Stop hook から `tmux wait-for` で通知し `/exit` で終了した
-- 表記: `<config dir>` は試験用 config dir、`<cwd>` は `claude` 起動ディレクトリ、「slug」は `projects/` 配下のディレクトリ名
+- 動機: 起動スクリプトはセッションごとの一時ディレクトリを起動前に決めたい。`--session-id` の新規と id の分かる resume は決められるが、`--continue` は続くセッションの id が起動前に分からない。daemon も `continue` の起動ではセッションを特定できない ([DR-0018](../decisions/DR-0018-session-launcher.md) §3.2、[launch-command](../design/launch-command.md))。起動前に外から `--continue` が選ぶ id を言い当てる手順が要る
+- 方法: 一時ディレクトリに試験用の config dir と cwd を置き、`env -i` で `PATH` / `TERM` / `HOME` / `TMPDIR` / `CLAUDE_CONFIG_DIR` と、127.0.0.1 の Messages API の代役 (固定の応答を返す小さい HTTP サーバ) に向けた `ANTHROPIC_BASE_URL`、作り物の `ANTHROPIC_API_KEY` だけを渡して `claude` を起動した。まず代役を相手に `-p` と対話で本物のセッションを作り (`-p` 4 本、subagent を 1 つ起こしたもの、`-n` で名前を付けたもの、`--fork-session` で作ったもの、対話 1 本、git の repo と worktree で 1 本ずつ)、その行を写して sid・mtime・行の中身を変えた配置を、配置ごとに新しい config dir に置いた。`-p` は `-p --continue --output-format json` の `session_id` と、どのファイルに行が足されたかで判定した。対話は private な tmux の中で `claude --continue <prompt>` を起動し、prompt がどのファイルに書かれたか (または `No conversation found to continue` で終わったか) で判定した。対話のターンの終わりは config dir の settings.json に置いた Stop hook が tmux の wait-for に知らせ、`/exit` で閉じた
+- 下の「`<config dir>`」は試験用の config dir、「`<cwd>`」は `claude` を起動したディレクトリ、「slug」は `projects/` の下のディレクトリ名
 
 ## 判明した事実
 
 ### 候補の集め方
 
-- **候補は `<config dir>/projects/<slug>/` 直下にある UUID 名の `.jsonl` のみ**。`notauuid.jsonl` のようなファイルは対象外。`<sid>/subagents/agent-*.jsonl` も候補にならず、その mtime が親セッションの順位を上げることもない
-- **slug は realpath 後の cwd から生成する**。英数字（`[A-Za-z0-9]`）以外を 1 文字ずつ `-` に置換する。単位は UTF-16 code unit のため `ユニ` は `--`、`😀` は `--` になる。200 文字を超えると先頭 200 文字 + `-` + cwd 文字列の Java 式 hash（`h = h*31 + code unit` の 32 bit 絶対値）の 36 進表現が付く
-- **symlink 経由で起動しても `$PWD`（論理パス）は使わない**。新規セッションは realpath の slug に作られ、`--continue` も realpath の slug を参照する。`$PWD` 末尾の `/` も無効
-- **サブディレクトリ・親ディレクトリ・git worktree のセッションは拾わない**。`<cwd>/sub` から `<cwd>`、`<cwd>` から `<cwd>/sub`、worktree と本体相互のいずれも選択されなかった
-- **行内の `cwd` は自 slug ディレクトリ内では順位・可否にほぼ影響しない**。`/tmp/elsewhere` のように slug が異なる cwd でも選ばれる。唯一の例外は、記録 cwd が「実在する別ディレクトリかつ同一 slug」（例: `<cwd>` が `x/proj/a` で行 cwd が `x/proj-a`）の場合であり、そのファイルはスキップされる
-- **自 slug ディレクトリに UUID 候補が 0 件（ディレクトリ不在、空、非 UUID 名のみ）か、全件が上記「同一 slug の別ディレクトリ」の場合、`projects/` 配下の他ディレクトリを全探索する**。各ディレクトリの最新 UUID ファイルの先頭 64 KiB で最初に出現する `"cwd":"..."` が realpath の cwd と文字列一致すれば、そのディレクトリ内の全 UUID ファイルが候補となる（cwd が異なるファイルも含む）。不一致（末尾 `/`、`/private` なし、親・子パス、最初の cwd が 64 KiB 超の位置）のディレクトリは候補を出さない。継続行は見つかった元ディレクトリ側ファイルへ追記される。なお本探索が発火した cwd はすべて `.` を含んでいた（試験配置パスに `.` が含まれるため）。cwd が英数字と `/` `\` `:` `-` のみの場合に探索しないかは未確認
+- **候補は `<config dir>/projects/<slug>/` の直下にある、名前が UUID の `.jsonl` だけ**。`notauuid.jsonl` のような名前は候補にならない。`<sid>/subagents/agent-*.jsonl` も候補にならず、その mtime は親のセッションの順位も上げない
+- **slug は realpath した cwd から作る**。英数字 (`[A-Za-z0-9]`) 以外を 1 文字ずつ `-` に置き換える。数え方は UTF-16 の code unit 単位で、`ユニ` は `--`、`😀` は `--` になる。200 文字を超えると先頭 200 文字 + `-` + cwd の文字列の Java 式 hash (`h = h*31 + code unit` の 32 bit、絶対値) の 36 進
+- **symlink 経由で起動しても `$PWD` (論理パス) は使わない**。新しいセッションは realpath の slug に作られ、`--continue` も realpath の slug を見る。`$PWD` の末尾の `/` も効かない
+- **サブディレクトリ・親ディレクトリ・git の worktree のセッションは拾わない**。`<cwd>/sub` からは `<cwd>` のセッションを、`<cwd>` からは `<cwd>/sub` のセッションを、worktree からは本体の、本体からは worktree のセッションを選ばなかった
+- **行の `cwd` は、自分の slug のディレクトリの中では順番にも可否にもほぼ効かない**。`/tmp/elsewhere` のような slug の違う cwd が書かれていても選ばれた。例外は、書かれた cwd が「実在する別のディレクトリで、slug が同じもの」(例: `<cwd>` が `x/proj/a` で行の cwd が `x/proj-a`) の時で、そのファイルは飛ばされる
+- **自分の slug のディレクトリに候補の UUID ファイルが 1 つも無い (ディレクトリが無い、空、UUID でない名前だけ) か、全部が上の「slug が同じ別のディレクトリ」のものだと、`projects/` の他の全部のディレクトリを探す**。あるディレクトリの最も新しい UUID ファイルの先頭 64 KiB で最初に出る `"cwd":"..."` が realpath の cwd と文字列で一致すれば、そのディレクトリの UUID ファイルが全部候補になる (cwd の違うファイルも含めて)。一致しない (末尾の `/`、`/private` の無い形、親・子のパス、最初の cwd が 64 KiB より後ろ) ディレクトリは候補を出さない。続けた行は、見つかった元のディレクトリのファイルに足される。この探索が起きた cwd はどれも `.` を含んでいた (試験の置き場のパスに `.` が入るため)。cwd が英数字と `/` `\` `:` `-` だけの時に探索が起きないかは未確認
 
-### 「最新」の判定基準
+### 「最も新しい」の基準
 
-- **ファイル mtime の降順**。mtime 順と行内 `timestamp` 順を逆転させた 2 本では両方向とも mtime が新しい方が選ばれた。未来（2030 年）の mtime も選ばれる。ctime・ファイル名・行内時刻は使われない
-- **mtime が同点なら birthtime の降順**。ファイル名大小を入れ替えた 2 通りとも後から作成した方が選ばれた
-- `sessions/<pid>.json` は順位に影響しない（候補配置のみの config dir では空）
+- **ファイルの mtime の降順**。mtime の順と行の `timestamp` の順を逆にした 2 本では、両方向とも mtime の新しい方が選ばれた。mtime を未来 (2030 年) にしたファイルも選ばれた。ctime・ファイル名・行の中身の時刻は効かない
+- **mtime が同じなら birthtime の新しい方**。名前の大小を入れ替えた 2 通りで、どちらも後から作った方が選ばれた
+- `sessions/<pid>.json` は順番に効かない (候補を置いただけの config dir では空)
 
-### 除外条件
+### 除外されるもの
 
-新しい順に走査し、以下に該当するものをスキップして最初に残ったものを選択する。判定は JSON パースではなくファイル生文字列に対して行われる（壊れた行もスキップされず文字列一致が効く）。
+新しい順に 1 つずつ見て、次のものを飛ばし、最初に残ったものを選ぶ。判定は行の JSON の解釈ではなく、ファイルの文字列で行われる (壊れた行も読み飛ばされず、文字列が合えば効く)。
 
-| スキップ条件 | 走査範囲 | `-p` | 対話 |
+| 飛ばされる条件 | 見る範囲 | `-p` | 対話 |
 |---|---|---|---|
-| `"isSidechain":true` を含む（行不問） | 先頭 64 KiB | スキップ | スキップ |
-| `"teamName":"<非空値>"` | 先頭 64 KiB | スキップ | スキップ |
-| `"parentUuid":` を含む最初の行の `sessionKind` が `daemon` | 先頭 64 KiB | スキップ | スキップ |
-| `"parentUuid":` が 1 つもない（メタデータ行のみ・`{}`・改行のみ・ゴミのみ） | 先頭 16 MiB（16 MiB 超ファイルはなくてもスキップしない） | スキップ | スキップ |
-| 末尾に `"type":"continued-in"` 行があり、その `continuedInSessionId` ファイルが同ディレクトリにあり会話行を持つ | 末尾 64 KiB | スキップ | スキップ |
-| 最初に出現する `"entrypoint":"..."` が `sdk-cli` / `sdk-ts` / `sdk-py`（`-p` や SDK 作成セッション） | 先頭 64 KiB | スキップしない | スキップ |
-| 最初の user 行の内容が `<command-name>/loop</command-name>` | 先頭 64 KiB | スキップしない | スキップ |
+| `"isSidechain":true` が含まれる (どの行でも) | 先頭 64 KiB | 飛ばす | 飛ばす |
+| `"teamName":"<空でない値>"` | 先頭 64 KiB | 飛ばす | 飛ばす |
+| `"parentUuid":` を含む最初の行の `sessionKind` が `daemon` | 先頭 64 KiB | 飛ばす | 飛ばす |
+| `"parentUuid":` が 1 つも無い (メタデータの行だけ・`{}`・改行だけ・ゴミだけ) | 先頭 16 MiB。16 MiB を超えるファイルは、無くても飛ばさない | 飛ばす | 飛ばす |
+| 末尾に `"type":"continued-in"` の行があり、その `continuedInSessionId` のファイルが同じディレクトリにあって会話の行を持つ | 末尾 64 KiB | 飛ばす | 飛ばす |
+| 最初に出る `"entrypoint":"..."` が `sdk-cli` / `sdk-ts` / `sdk-py` (= `-p` や SDK で作ったセッション) | 先頭 64 KiB | 飛ばさない | 飛ばす |
+| 最初の user 行の内容が `<command-name>/loop</command-name>` | 先頭 64 KiB | 飛ばさない | 飛ばす |
 
-スキップされないもの:
+飛ばされないもの:
 
-- **0 バイトファイル**（`-p`・対話とも選択され、空履歴のまま同 id で継続）。改行 1 文字だけのファイルはスキップされる
-- **稼働中のセッション**（`-p` / 対話の応答待ち中とも）。2 つ目のプロセスが同一 id で同一ファイルへ追記し、`sessions/` に同一 `sessionId` の `<pid>.json` が 2 つ並ぶ
-- user 行なし・assistant 行なし・attachment 行のみのファイル、行内 `sessionId` がファイル名と異なるファイル（継続後 id はファイル名側）、先頭や末尾に壊れた行があるファイル
-- `-n` 命名セッション、`--fork-session` 作成セッション、subagent 起動済みセッション
-- `entrypoint` が `cli` / `claude-vscode` / `mcp`、または `entrypoint` なしのセッション
-- 先頭 64 KiB より後ろにのみ `"isSidechain":true` / `"entrypoint":"sdk-cli"` があるファイル（対話でも選択）
+- **0 バイトのファイル** (`-p` でも対話でも選ばれ、空の履歴にその id のまま続ける)。改行 1 つだけのファイルは飛ばされる
+- **今動いているセッション** (`-p` で応答待ちのもの、対話で応答待ちのもの)。2 つ目のプロセスが同じ id で同じファイルに書き足し、`sessions/` に同じ `sessionId` の `<pid>.json` が 2 つ並んだ
+- user 行が無いファイル、assistant 行が無いファイル、attachment 行だけのファイル、行の `sessionId` がファイル名と違うファイル (続いた後の id はファイル名の方)、末尾や先頭に壊れた行があるファイル
+- `-n` で名前を付けたセッション、`--fork-session` で作ったセッション、subagent を起こしたセッション
+- `entrypoint` が `cli` / `claude-vscode` / `mcp` のセッション、`entrypoint` の無いセッション
+- 先頭 64 KiB より後ろにだけ `"isSidechain":true` / `"entrypoint":"sdk-cli"` があるファイル (対話でも選ばれた)
 
 ### 対話と `-p` の違い
 
-- **対話の `--continue` は `-p` 作成セッションを選ばない**。`-p` セッションの `entrypoint` は `sdk-cli`、対話セッションは `cli`。`entrypoint` を書き換えると扱いも逆転する（`sdk-cli` → `cli` で対話が選択、`cli` → `sdk-cli` でスキップ）
-- **候補が尽きた場合**、`-p` は新規 id でセッションを開始し（exit 0）、対話は `No conversation found to continue` で終了する（exit 1）
-- `--continue --fork-session` の fork 元選択は `-p`・対話ともそれぞれの `--continue` と同一規則（メタデータのみの最新をスキップ、mtime 順、他ディレクトリ探索、対話は `-p` をスキップ）。fork 先の新規ファイルは realpath の slug に作られる
+- **対話の `--continue` は `-p` で作ったセッションを選ばない**。`-p` で作ったセッションの行の `entrypoint` は `sdk-cli`、対話で作ったものは `cli`。`entrypoint` を書き換えると扱いも入れ替わった (`sdk-cli` → `cli` で対話が選ぶ、`cli` → `sdk-cli` で選ばない)
+- **候補が尽きた時**、`-p` は新しい id のセッションを始め (exit 0)、対話は `No conversation found to continue` で終わる (exit 1)
+- `--continue --fork-session` の fork 元は、`-p` でも対話でも、それぞれの `--continue` と同じ決まりで選ばれた (メタデータだけの最新ファイルを飛ばす、mtime の順、他のディレクトリの探索、対話は `-p` のセッションを飛ばす)。fork の新しいファイルは realpath の slug に作られる
 
-### 継続後の id
+### 続けた後の id
 
-- **fork なしの `--continue` の id は選択されたファイル名の id と同一**。そのファイルへ追記され新規ファイルは作られない
-- **`--continue --session-id <uuid>`（fork なし）はエラー終了**: `Error: --session-id with --continue or --resume also needs --fork-session.`（exit 1）。`--continue --fork-session --session-id <uuid>` は成功し新セッション id が `<uuid>` になる
-- **`--resume <選択 id>` は `--continue` と同一結果になった**（`-p`・対話各 1 配置）: 同一 id、同一ファイル、追記行種別・`cwd`・`parentUuid` 連鎖とも一致。ただし `--resume <id>` は cwd に関係なく `projects/` 全ディレクトリから id 探索するため、別 cwd ディレクトリ内のファイルでも開いて継続する。メタデータ行のみのファイル id は `No conversation found with session ID: <id>`（exit 1）で拒否される
+- **fork でない `--continue` の id は、選ばれたファイルの名前の id と同じ**。そのファイルに行が足され、新しいファイルは作られない
+- **`--continue --session-id <uuid>` (fork なし) は起動しない**: `Error: --session-id with --continue or --resume also needs --fork-session.` (exit 1)。`--continue --fork-session --session-id <uuid>` は通り、新しいセッションの id は `<uuid>`
+- **`--resume <選ばれる id>` は `--continue` と同じ結果になった** (`-p` と対話で各 1 配置): 同じ id、同じファイル、足された行の種類・`cwd`・`parentUuid` の繋がりも同じ。ただし `--resume <id>` は cwd に関係なく `projects/` の全部のディレクトリから id で探す (cwd の違うディレクトリにあるファイルも開いて続けた)。メタデータの行だけのファイルの id は `No conversation found with session ID: <id>` (exit 1) で断られる
 
-### `--resume` に拒否されるケース
+### `--resume` に断られる形
 
-実測 2026-11-18、Claude Code 2.1.326。古い S1 と最新の罠ファイルを置いた 53 パターンを `-p` で、うち 9 パターンを対話でも実行した（下の「検証の詳細」）。
+実測 2026-11-18、Claude Code 2.1.326。古い S1 と最も新しい罠のファイルを置いた配置 53 種を `-p` で、そのうち 9 種を対話でも起動した (下の「検証の詳細」)。
 
-- **`--continue` が選択したファイルに claude が読み込める会話がない場合、`--continue` はそのファイルを同 id のまま継続する一方、`--resume <id>` は `No conversation found with session ID: <id>`（exit 1）で拒否する**。`-p`・対話とも同じ。継続行は選択ファイルへ追記され新規ファイルは作られない（`-p` 47/47、対話 9/9）
-- 継続時の履歴は多くが空（0 バイト、壊れた行のみ、時刻なし行等）。会話行がすべて sidechain のファイル（先頭 64 KiB より後ろのみ）は、`--continue` が sidechain 行を履歴に載せて継続した
-- `--continue --fork-session --session-id <uuid>` は該当ファイルから fork できる（`<uuid>` ファイル生成）が、`--resume <id> --fork-session --session-id <uuid>` は同メッセージで拒否される（`-p`、3 種）
-- **`--resume` が継続を許可する条件**（行単位 JSON パースによる判定であり、`--continue` の文字列判定とは異なる）:
-  1. メッセージ行として受理される行が存在する。JSON object で `type` が `user` / `assistant` / `attachment` / `system` であり、`user` / `assistant` は `message` が object かつその `content` が文字列（`assistant` は空白のみ不可）・空配列・`type` が文字列の object を含む配列のいずれかであるもの
-  2. 最後に書かれた main 行（sidechain、`system` の `file_snapshot`、`attachment` の `fork_briefing` を除くメッセージ行）から `parentUuid` を遡った最初の `user` / `assistant` 行が非 sidechain で、`Date.parse` で解釈可能な文字列 `timestamp` を持つ（`type: "progress"` 行に連なる行はその progress 行の親へ連なるとみなして遡る）
-  3. 2 の行がない場合（最終行に `uuid` なし、途中で親欠損、循環）は、どの行の親でもない葉行それぞれから遡った最初の `user` / `assistant` 行（`user` / `assistant` が子にないもの）を集め、そのいずれかが 2 の条件を満たす。1 つも集まらなければ、非 sidechain で有効な `timestamp` を持つメッセージ行が 1 つでも存在する
-  4. ただし最後の `last-prompt` 行が `leafUuid: null` かつ `explicit: true`（会話を空へ巻き戻した状態）で、以降に main 行がなければ 1 のみで継続する
-- 判定対象はファイル全体。16 MiB 超ファイルの末尾や先頭にのみ会話行がある場合でも継続した
-- 上記条件により 53 種の罠ファイルすべての `--resume` 結果（継続 19、拒否 34）を的中させた。`--continue` に選ばれた 47 種では拒否 28・継続 19 を全件的中
-- 配布物コードとの対応: `--resume <id>` は `S0e` → `V_e` → `R3n` を通り、`R3n` がメッセージ 0 件または葉行不在（巻き戻し後を除く）で `null` を返すと `S0e` が "No conversation found" とする。メッセージ受理は `aen` の `processEntry`（`bM` が 4 種、`Q7t` の `admit` が `message` 条件と progress 付け替え）、葉探索は `aen` の `finish`（2 の遡りと 3 の `p8t`）、2 の時刻判定は `iq`（`Date.parse(timestamp)` 最大値）、3 の最終フォールバックは `gen`。一方 `--continue` は `zNs` が選んだファイルを `tMe` で読み直して継続し `R3n` を通らない
-- 上記条件に未反映の箇所: 最終 `last-prompt` の `leafUuid` が最終 main 行と異なる場合の開始行選択、`leafUuid` 付き `last-prompt` がなく最新 `timestamp` 行が最終行と異なる場合の付け替え（`ud`）、5 MiB（`Ple`）超ファイルでの compact 境界前のスキップ、`compactMetadata.preservedMessages` による付け替え（`ysr`）、cloud セッション限定の親付け替え（`wsr`）、および `isSidechain` / `parentUuid` / `timestamp` が非標準型の場合の真偽値判定
+- **`--continue` が選んだファイルに claude の読み込める会話が無いと、`--continue` はそのファイルをその id のまま続け、`--resume <その id>` は `No conversation found with session ID: <id>` (exit 1) で断る**。`-p` と対話で同じ。続いた行は選ばれたファイルに足され、新しい id のファイルは作られなかった (`-p` 47 / 47、対話 9 / 9)
+- 続いた時の履歴は、多くは空 (0 バイト、壊れた行だけ、時刻の無い行等)。会話の行が全部 sidechain のファイル (先頭 64 KiB より後ろにだけある) は、`--continue` が sidechain の行を履歴に載せて続けた
+- `--continue --fork-session --session-id <uuid>` はそのファイルから fork し (`<uuid>` のファイルができる)、`--resume <その id> --fork-session --session-id <uuid>` は同じ文で断る (`-p`、3 種)
+- **`--resume` が続けるのは、次の条件を満たすファイル**。判定は行ごとに JSON として読んだ中身で行われる (`--continue` の選び方の文字列での判定とは違う)
+  1. メッセージの行として残る行がある。JSON の object で `type` が `user` / `assistant` / `attachment` / `system` の行で、`user` / `assistant` は `message` が object で、その `content` が文字列 (`assistant` は空白だけでない) か、空の配列か、`type` が文字列の object を含む配列であるもの
+  2. 最後に書かれた main の行 (sidechain、`system` の `file_snapshot`、`attachment` の `fork_briefing` を除いたメッセージの行) から `parentUuid` を辿った最初の user / assistant の行が、sidechain でなく、`Date.parse` で読める文字列の `timestamp` を持つ。`type: "progress"` の行に掛かった行は、その progress の行の親に掛かっているとみなして辿る
+  3. 2. の行が無い時 (最後の行に `uuid` が無い、辿る途中で親が無い、輪になる) は、どの行の親でもない行それぞれから辿った最初の user / assistant の行 (user / assistant の行が掛かっていないもの) を集め、そのどれかが 2. の条件を満たす。1 つも集まらなければ、sidechain でなく読める `timestamp` を持つメッセージの行が 1 つでもある
+  4. ただし最後の `last-prompt` の行が `leafUuid: null` と `explicit: true` で (会話を空に巻き戻した)、その後に main の行が無ければ、1. だけで続ける
+- ファイル全体が対象。16 MiB を超えるファイルの末尾や先頭にだけ会話の行がある時も続けた
+- この条件で、53 種の罠のファイル全部の `--resume` の結果 (続けた 19、断った 34) を言い当てた。`--continue` に選ばれた 47 種では、断られた 28 種を全部、続いた 19 種を全部当てた
+- 配布物のコードとの対応: `--resume <id>` は `S0e` → `V_e` → `R3n` で読み、`R3n` はメッセージが 0 件の時と、葉の行が見つからない時 (巻き戻した後を除く) に `null` を返し、`S0e` が `null` を "No conversation found" にする。メッセージに残す行は `aen` の `processEntry` (`bM` が `type` の 4 種、`Q7t` の `admit` が `message` の条件、progress の付け替え)、葉は `aen` の `finish` (2. の辿り方と、3. を集める `p8t`)、2. の時刻は `iq` (`Date.parse(timestamp)` の最大を取る)、3. の最後の段は `gen`。`--continue` は `zNs` が選んだファイルを `tMe` で読み直して続け、`R3n` を通らない
+- 読めなかった所 (上の条件に写していない): 最後の `last-prompt` の `leafUuid` が最後の main の行と違う時に辿り始める行の選び方 (いくつもの条件で最後の行に戻す)、`leafUuid` を持つ `last-prompt` が無く最も新しい `timestamp` の行が最後の行と違う時の付け替え (`ud`)、5 MiB (`Ple`) を超えるファイルで compact の境目より前を読み飛ばす処理、`compactMetadata.preservedMessages` による付け替え (`ysr`)、cloud のセッションでだけ働く親の付け替え (`wsr`)。`isSidechain` / `parentUuid` / `timestamp` が claude の書かない型の時の扱い (claude は真偽で判定する)
 
 ## 実用的な示唆
 
-- 起動前に外部から `--continue` の選択 id を予測できる。以下の手順（bash）は検証した全配置で実際の選択と一致した（検証詳細参照）
-- 予測した id を `--continue` の代わりに `--resume <id>` へ渡して起動すれば、予測と実選択の食い違いを根絶できる（`-p`・対話とも同一セッションに同形式行が追記されることを確認、各 1 配置）。仮に予測がずれても `--resume` は別セッションを開くか拒否するのみで、別セッションへ誤った一時ディレクトリを割り当てる事故を防げる
-- ただし予測ファイルが「`--resume` に拒否される形式」の場合は `--resume` へ置換すると起動失敗する（素の `--continue` なら継続）。その場合は `--continue` のまま起動し、継続されるのは予測 id なので一時ディレクトリはその id で用意すればよい
-- 対話と `-p` で選択結果が異なる。起動スクリプトが対話で `--continue` するなら、`-p` 作成セッション（`entrypoint` が `sdk-*`）を候補から除外して予測する
-- 候補不在時は `-p` なら新規、対話ならエラーとなる。予測結果が候補なしなら `-p` は `--session-id` で新規 id を決めて起動でき、対話はそもそも起動失敗する
-- 稼働中セッションも選ばれるため、同一 id の二重プロセスを避けたい場合は予測 id を `sessions/*.json` の `sessionId` と照合して起動スクリプト側で抑止する
+- 起動前に外から `--continue` の選ぶ id を言い当てられる。決まりは上の通りで、下の手順 (bash) は試した配置の全部で実際の選択と一致した (検証の詳細)
+- 言い当てた id で `--continue` の代わりに `--resume <id>` で起動すれば、言い当てと実際の食い違いは起きない (`-p` と対話の両方で、同じセッションに同じ形の行が足されることを確かめた。各 1 配置)。外れた時に `--resume` だと別のセッションを開くか断られるだけで、`--continue` の選んだものと違うセッションに一時ディレクトリを割り当てる事故は起きない
+- ただし言い当てたファイルが「`--resume` に断られる形」なら、`--resume` に置き換えると起動が断られる (素の `--continue` なら続く)。その時は `--continue` のまま起動する。続くのは言い当てたファイルの id なので、一時ディレクトリはその id で用意できる
+- 対話と `-p` で選ばれるものが違う。起動スクリプトが対話で `--continue` するなら、`-p` で作ったセッション (`entrypoint` が `sdk-*`) を候補から外して言い当てる
+- 候補が無い時は `-p` だと新規、対話だとエラー。言い当ての結果が「無い」なら、`-p` は新規のセッション (`--session-id` で id を決めて起動できる)、対話はそもそも起動に失敗する
+- 今動いているセッションも選ばれる。同じ id のプロセスが 2 つになるので、起動スクリプトが「動いている id」を避けたいなら、言い当てた id を `sessions/*.json` の `sessionId` と突き合わせて自分で止める
 
-### 事前予測スクリプト
+### 言い当てる手順
 
-`pick.sh <config dir> <print|interactive> [cwd]`。選択される id を出力する（候補なしなら `-p` は `NEW`、対話は `NONE`）。slug 計算に bun（UTF-16 code unit 計算のため）、ファイル情報取得に macOS `/usr/bin/stat` を使用する。
+`pick.sh <config dir> <print|interactive> [cwd]`。選ばれる id を出す。候補が無ければ `-p` は `NEW`、対話は `NONE`。slug の計算に bun を使う (JS の文字列の code unit 単位で数えるため)。macOS の `/usr/bin/stat` を使う。
 
 ```bash
 #!/bin/bash
@@ -139,127 +139,127 @@ done <<< "$logs"
 [ "$mode" = interactive ] && echo NONE || echo NEW
 ```
 
-### 外部から決定しきれない要素
+### 外からは決めきれないもの
 
-- `--bg` 起動のバックグラウンドセッション（`sessions/<pid>.json` の `kind` が `interactive` 以外）が稼働中の場合、および `continued-in` 先が稼働中バックグラウンドセッションの場合の挙動（`-p` 起動プロセスの `kind` も `interactive` だった、未確認）
-- 予測から起動までの間に別セッションがファイル追記して mtime が変化する競合（`--resume <id>` 起動なら回避可能）
-- 未検証項目（ソース調査で挙げられた要素）: `sessionKind: "daemon-worker"`、`type: "relocated"` 行、`.session-aliases`、`archived.json`、`CLAUDE_CODE_PROJECT_DIR_NAME`、cwd が英数字と `/` `\` `:` `-` のみの場合の他ディレクトリ探索スキップ、大文字 UUID ファイル名
-- `--resume` 一覧（picker）の並び順は未調査
+- `--bg` で起動した裏のセッション (`sessions/<pid>.json` の `kind` が `interactive` でないもの) が今動いている時の扱い、`continued-in` の先が今動いている裏のセッションの時の扱い。`-p` で起動したプロセスの `sessions/<pid>.json` も `kind` は `interactive` だった。未確認
+- 言い当ててから起動するまでの間に、別のセッションがファイルに書き足して mtime が変わる競合。言い当てと起動の間で順番が変わりうる (`--resume <id>` で起動すれば起きない)
+- 次は試していない (コードを読んだ別の調査が挙げたもの): `sessionKind` が `daemon-worker`、`type: "relocated"` の行 (cwd の付け替え)、`.session-aliases`、`archived.json`、`CLAUDE_CODE_PROJECT_DIR_NAME`、cwd が英数字と `/` `\` `:` `-` だけの時に他のディレクトリを探さないこと、UUID のファイル名の大文字
+- `--resume` の一覧 (picker) の並びは見ていない
 
 ## 検証の詳細
 
-### 実セッションの行構造
+### 本物の行の形
 
-- `-p` 作成セッション: `queue-operation` ×2、`user`（`parentUuid: null`、`isSidechain: false`、`entrypoint: "sdk-cli"`、`cwd` は realpath）、`attachment` 数行、`atis-latch`、`api-request-shape` / `api-request-blob` / `api-request`、`assistant`、`last-prompt`、`cost-state`（1 ターン 22 行、約 136 KB）
-- 対話作成セッション: `mode` / `permission-mode` / `file-history-snapshot` 行で始まり、`entrypoint: "cli"`
-- `-n` は `custom-title` と `agent-name` 行を追加。`--fork-session` は元の `user` / `assistant` 行をコピー（`forkedFrom` のような印なし）
-- subagent 行は `<sid>/subagents/agent-<id>.jsonl` に `isSidechain: true`、`sessionId` は親 id で書かれ、隣に `agent-<id>.meta.json` が置かれる
-- 対話起動して無入力のまま `/exit` すると transcript ファイルは作られない（`sessions/<pid>.json` は起動中のみ存在）
+- `-p` で作ったセッションの行: `queue-operation` ×2、`user` (`parentUuid: null`、`isSidechain: false`、`entrypoint: "sdk-cli"`、`cwd` は realpath)、`attachment` 数行、`atis-latch`、`api-request-shape` / `api-request-blob` / `api-request`、`assistant`、`last-prompt`、`cost-state`。1 ターンで 22 行、約 136 KB
+- 対話で作ったセッションは `mode` / `permission-mode` / `file-history-snapshot` の行で始まり、`entrypoint: "cli"`
+- `-n` は `custom-title` と `agent-name` の行を足す。`--fork-session` で作ったものは元の `user` / `assistant` 行を写す (`forkedFrom` のような印は無い)
+- subagent の行は `<sid>/subagents/agent-<id>.jsonl` に `isSidechain: true`、`sessionId` は親の id で書かれ、隣に `agent-<id>.meta.json` が置かれる
+- 対話で起動して何も打たずに `/exit` すると、transcript のファイルは作られない (`sessions/<pid>.json` は起動中だけある)
 
-### 順位（`-p`）
+### 順番 (`-p`)
 
-基準は S1（mtime 00:01）。各行は新規 config dir。
+基準は S1 (mtime 00:01)。各行は新しい config dir。
 
-| 配置 | 選択結果 |
+| 配置 | 選ばれたもの |
 |---|---|
-| S1, S2, S3 を順に mtime 00:01 / 00:02 / 00:03 | S3（行追記、id は S3 のまま） |
-| S1 の mtime 00:03（中身は最古）、S3 の mtime 00:01（中身は最新） | S1 |
-| 上記の逆 | S3 |
-| S1 の mtime を 2030 年に設定 | S1 |
-| 同一 mtime（2030 年）、後作成 = 名前 `0000…` | `0000…` |
-| 同一 mtime（2030 年）、後作成 = 名前 `ffff…` | `ffff…` |
+| S1, S2, S3 を作った順に mtime 00:01 / 00:02 / 00:03 | S3 (行が足された、id は S3 のまま) |
+| S1 の mtime 00:03 (中身は最も古い)、S3 の mtime 00:01 (中身は最も新しい) | S1 |
+| 上の逆 | S3 |
+| S1 の mtime を 2030 年に | S1 |
+| 同じ mtime (2030 年)、後から作った方 = 名前 `0000…` | `0000…` |
+| 同じ mtime (2030 年)、後から作った方 = 名前 `ffff…` | `ffff…` |
 
-macOS では mtime を作成時刻より前に戻すと birthtime も同値に引き下げられて両方同点になり、その場合は `ffff…` が選ばれた（2/2）。この同点挙動は仕様とはみなさない。
+mtime を作成時刻より前にすると macOS では birthtime も同じ時刻に下がり、両方が同点になる。その時は名前 `ffff…` の方が選ばれた (2/2)。この同点の扱いは決まりとしては扱わない。
 
-### 除外（`-p`、最新に罠ファイル、S1 は mtime 00:01）
+### 除外 (`-p`、最新に罠のファイル、S1 は mtime 00:01)
 
-| 罠ファイル（mtime 00:05） | 選択結果 |
+| 罠のファイル (mtime 00:05) | 選ばれたもの |
 |---|---|
-| 0 バイト | 罠（空履歴のまま同 id で継続） |
-| 改行 1 つ / 空白 1 つ / `{}` / ゴミ行のみ | S1 |
-| `uuid` なし行のみ（`queue-operation`、`last-prompt`、`cost-state`、`custom-title`、`api-request` 系） | S1 |
-| user 行除去 / assistant 行除去 / attachment 行のみ / attachment 行 1 件 | 罠 |
-| user 行 1 件 / assistant 行 1 件 / `uuid` 除去 user 行 1 件 | 罠 |
-| `parentUuid` 除去 user 行 1 件 | S1 |
+| 0 バイト | 罠 (空の履歴でその id のまま続く) |
+| 改行 1 つ / 空白 1 つ / `{}` / ゴミの行だけ | S1 |
+| `uuid` の無い行だけ (queue-operation、last-prompt、cost-state、custom-title、api-request 系) | S1 |
+| user 行を抜いたもの / assistant 行を抜いたもの / attachment 行だけ / attachment 行 1 つ | 罠 |
+| user 行 1 つ / assistant 行 1 つ / `uuid` を消した user 行 1 つ | 罠 |
+| `parentUuid` を消した user 行 1 つ | S1 |
 | `{"parentUuid":null}` / `{"type":"user","parentUuid":null}` / 壊れた行 `xx "parentUuid":null yy` | 罠 |
-| `{"type":"last-prompt","x":"parentUuid"}` / `"parentUuid" : null`（空白入り） | S1 |
-| `{"type":"user"}` / `type`・`sessionId`・`uuid`・`message` を組み合わせた `parentUuid` なし行 | S1 |
-| user 行の `isSidechain` を `true` | S1 |
-| user 行から `isSidechain` を除去 | 罠 |
-| 非 sidechain user 行の後に sidechain 行（小ファイル） | S1 |
-| 1 MB ファイルの中ほど（先頭から 480 KB）に sidechain 行 | 罠 |
-| `"isSidechain":true` を先頭から 48 KB / 58 KB に配置 | S1 |
-| `"isSidechain":true` を先頭から 67 KB / 77 KB / 115 KB に配置 | 罠 |
-| `"isSidechain":true` を末尾から 0〜115 KB に配置（先頭からは 382 KB 以降） | 罠 |
-| `"parentUuid":` が 1 MB / 2 MB ファイルの中ほどにのみ存在（ゴミ行含む） | 罠 |
-| `"parentUuid":` なしメタデータ行のみで 1 MB / 9.5 MB / 16.67 MB | S1 |
-| `"parentUuid":` なしメタデータ行のみで 16.81 MB / 17.33 MB | 罠 |
-| `"parentUuid":` が 17.0 MB 位置にのみ存在（17.3 MB ファイル） | 罠 |
-| 非 UUID 名 `notauuid.jsonl` | S1 |
-| subagent 行をトップに `<uuid>.jsonl` として配置 | S1 |
-| 行内 `sessionId` がファイル名と異なる | 罠（継続 id はファイル名） |
-| user 行の `cwd` を `/tmp/elsewhere` / `cwd` 除去 | 罠 |
-| user 行の `cwd` を実在する別ディレクトリかつ同一 slug（`x/proj-a`） | S1 |
+| `{"type":"last-prompt","x":"parentUuid"}` / `"parentUuid" : null` (空白入り) | S1 |
+| `{"type":"user"}` / `type`・`sessionId`・`uuid`・`message` を組み合わせた `parentUuid` の無い行 | S1 |
+| user 行の `isSidechain` を true に | S1 |
+| user 行から `isSidechain` を消したもの | 罠 |
+| 非 sidechain の user 行の後に sidechain の行 (小さいファイル) | S1 |
+| 1 MB のファイルの中ほど (先頭から 480 KB) に sidechain の行 | 罠 |
+| `"isSidechain":true` を先頭から 48 KB / 58 KB に | S1 |
+| `"isSidechain":true` を先頭から 67 KB / 77 KB / 115 KB に | 罠 |
+| `"isSidechain":true` を末尾から 0〜115 KB に (先頭からは 382 KB 以降) | 罠 |
+| `"parentUuid":` が 1 MB / 2 MB のファイルの中ほどにだけ (ゴミの行でも) | 罠 |
+| `"parentUuid":` の無いメタデータの行だけで 1 MB / 9.5 MB / 16.67 MB | S1 |
+| `"parentUuid":` の無いメタデータの行だけで 16.81 MB / 17.33 MB | 罠 |
+| `"parentUuid":` が 17.0 MB の位置にだけ (17.3 MB のファイル) | 罠 |
+| UUID でない名前 `notauuid.jsonl` | S1 |
+| subagent の行をトップに `<uuid>.jsonl` として置いたもの | S1 |
+| 行の `sessionId` がファイル名と違うもの | 罠 (続いた id はファイル名) |
+| user 行の `cwd` を `/tmp/elsewhere` に / `cwd` を消したもの | 罠 |
+| user 行の `cwd` を、実在する別のディレクトリで slug が同じもの (`x/proj-a`) に | S1 |
 | user 行に `teamName` | S1 |
 | user 行に `sessionKind: "daemon"` | S1 |
-| 末尾に `continued-in` 行（先は同ディレクトリの会話ありセッション） | 罠をスキップし次点 |
-| `-n` 命名セッション / `--fork-session` 作成セッション | 罠 |
-| `timestamp`・`gitBranch`・`entrypoint`・`version`・`userType`・`message`・`sessionId`・`promptId` を user 行から除去 | 罠 |
-| `<sid>/subagents/` のみ最新（親ファイルなし、または親 mtime が S1 より古い） | S1 |
-| 親（Agent `tool_use` あり）のファイルが最新 | 親 |
+| 末尾に `continued-in` の行 (先は同じディレクトリの会話のあるセッション) | 罠を飛ばし、次に新しいもの |
+| `-n` で名前を付けたセッション / `--fork-session` で作ったセッション | 罠 |
+| `timestamp`・`gitBranch`・`entrypoint`・`version`・`userType`・`message`・`sessionId`・`promptId` を user 行から消したもの | 罠 |
+| `<sid>/subagents/` だけ最も新しい (親のファイルは無い、または親の mtime は S1 より古い) | S1 |
+| 親 (Agent の tool_use を持つ) のファイルが最も新しい | 親 |
 
-### 候補ディレクトリ（`-p`）
+### 候補のディレクトリ (`-p`)
 
-| 配置 | 起動 cwd | 選択結果 |
+| 配置 | 起動した cwd | 選ばれたもの |
 |---|---|---|
-| realpath slug に S1 | symlink（`$PWD` は論理パス） | S1 |
-| 論理パス slug のみに S1（行 cwd は realpath） | symlink（`$PWD` は論理パス） | S1（他ディレクトリ探索で発見。論理パス一致ではない） |
-| realpath slug に S1（旧）、論理パス slug に S2（新） | symlink（`$PWD` あり / なし） | S1 |
-| 無関係ディレクトリのみに S1（行 cwd は realpath） | `<cwd>` | S1（同ファイルへ追記） |
-| 同上、行 cwd が `/tmp/elsewhere` / 論理パス / 末尾 `/` / `/private` なし / 子 / 親 | `<cwd>` | 新規 |
-| 無関係 2 ディレクトリに S1・S2 | `<cwd>` | mtime が新しい方（2/2） |
-| 自 slug が空ディレクトリ、無関係ディレクトリに S1 | `<cwd>` | S1 |
-| 自 slug に非 UUID ファイルのみ / subagents のみ | `<cwd>` | 無関係ディレクトリの S1 |
-| 自 slug にメタデータのみファイル / sidechain ファイル、無関係ディレクトリに S1 | `<cwd>` | 新規（探索しない） |
-| 自 slug に「同一 slug 別ディレクトリ」ファイルのみ、無関係ディレクトリに I1 | `<cwd>` | I1 |
-| 無関係ディレクトリの S1 先頭に `"isSidechain":true` / `parentUuid` なし行のみ | `<cwd>` | 新規 |
-| 無関係ディレクトリの S1 の最初の cwd が先頭から 48 KB / 58 KB / 68 KB | `<cwd>` | S1 / S1 / 新規 |
-| 無関係ディレクトリの 1 つに最新ファイル（cwd 別）と旧ファイル（cwd 一致） | `<cwd>` | 新規 |
-| 無関係ディレクトリ U1 に最新（cwd 一致・sidechain でスキップ）と次点（cwd 別）、U2 に cwd 一致旧ファイル | `<cwd>` | U1 の cwd 別ファイル |
-| 無関係ディレクトリの深い階層（`U1/deep/`）のみに S1 | `<cwd>` | 新規 |
-| 本体ディレクトリのみに G | worktree | 新規 |
-| worktree に GW（旧）、本体に G（新） | worktree / 本体 | GW / G |
-| `<cwd>` のみに S1 | `<cwd>/sub` | 新規 |
-| `<cwd>/sub` のみに SSUB | `<cwd>` | 新規 |
+| realpath の slug に S1 | symlink (`$PWD` は論理パス) | S1 |
+| 論理パスの slug にだけ S1 (行の cwd は realpath) | symlink (`$PWD` は論理パス) | S1 (他のディレクトリの探索で見つかる。論理パスだから見つかったのではない) |
+| realpath の slug に S1 (古い)、論理パスの slug に S2 (新しい) | symlink (`$PWD` あり / なし) | S1 |
+| 無関係な名前のディレクトリにだけ S1 (行の cwd は realpath) | `<cwd>` | S1 (そのファイルに足された) |
+| 同上、行の cwd が `/tmp/elsewhere` / 論理パス / 末尾 `/` / `/private` の無い形 / 子 / 親 | `<cwd>` | 新規 |
+| 無関係な 2 つのディレクトリに S1 と S2 | `<cwd>` | mtime の新しい方 (2/2) |
+| 自分の slug は空のディレクトリ、無関係なディレクトリに S1 | `<cwd>` | S1 |
+| 自分の slug に UUID でない名前のファイルだけ / subagents だけ | `<cwd>` | 無関係なディレクトリの S1 |
+| 自分の slug にメタデータだけのファイル / sidechain のファイル、無関係なディレクトリに S1 | `<cwd>` | 新規 (探索しない) |
+| 自分の slug に「slug が同じ別のディレクトリ」のファイルだけ、無関係なディレクトリに I1 | `<cwd>` | I1 |
+| 無関係なディレクトリの S1 の先頭に `"isSidechain":true` / `parentUuid` の無い行だけ | `<cwd>` | 新規 |
+| 無関係なディレクトリの S1 の最初の cwd が先頭から 48 KB / 58 KB / 68 KB | `<cwd>` | S1 / S1 / 新規 |
+| 無関係なディレクトリの 1 つに、最も新しいファイル (cwd が別) と古いファイル (cwd が一致) | `<cwd>` | 新規 |
+| 無関係なディレクトリ U1 に、最も新しいファイル (cwd 一致、sidechain で飛ぶ) と次のファイル (cwd が別)、U2 に cwd 一致の古いファイル | `<cwd>` | U1 の cwd が別のファイル |
+| 無関係なディレクトリの深い所 (`U1/deep/`) にだけ S1 | `<cwd>` | 新規 |
+| 本体のディレクトリにだけ G | worktree | 新規 |
+| worktree に GW (古い)、本体に G (新しい) | worktree / 本体 | GW / G |
+| `<cwd>` にだけ S1 | `<cwd>/sub` | 新規 |
+| `<cwd>/sub` にだけ SSUB | `<cwd>` | 新規 |
 
-slug 変換の確認: `we.ird_name dir` → `we-ird-name-dir`、`ユニ` → `--`、`e😀x` → `e--x`、230 文字名 → 200 文字 + `-nmc03v`（cwd 文字列の Java 式 hash 36 進と一致）。
+slug の形の確認: `we.ird_name dir` → `we-ird-name-dir`、`ユニ` → `--`、`e😀x` → `e--x`、230 文字の名前 → 200 文字 + `-nmc03v` (cwd の文字列の Java 式 hash の 36 進と一致)。
 
 ### 対話
 
-| 配置 | 選択結果 |
+| 配置 | 選ばれたもの |
 |---|---|
-| 対話作成 I1 のみ | I1 |
-| I1（旧）、`-p` の S2（新） | I1（`-p` では同配置で S2） |
-| `-p` の S2 のみ / `-p` の S1, S2 とメタデータのみファイル | `No conversation found to continue`（exit 1） |
-| S2 の `entrypoint` を `cli` に変更 | S2 |
-| S2 から `entrypoint` を除去 | S2 |
-| I1 の `entrypoint` を `sdk-cli` / `sdk-ts` / `sdk-py` に変更 | No conversation |
-| I1 の `entrypoint` を `claude-vscode` / `mcp` に変更 | I1 |
-| I1 先頭に `{"type":"last-prompt","entrypoint":"sdk-cli"}` | No conversation |
-| I1 の user 行の後ろ（先頭 64 KiB 内）に同行 | I1（最初の `entrypoint` が `cli`） |
-| I1 の後ろ（先頭 64 KiB 超）に同行 | I1 |
-| 無関係ディレクトリのみに `-p` の S2 / 対話 I1 | No conversation / I1 |
-| I1（旧）と最新 0 バイトファイル | 0 バイトファイル |
-| I1（旧）と別対話プロセスが応答待ちで保持中のセッション（最新） | 応答待ちセッション |
-| `--fork-session`: I1（旧）、`-p` の S2（新） | I1 から fork した新規 id |
+| 対話で作った I1 だけ | I1 |
+| I1 (古い)、`-p` の S2 (新しい) | I1 (`-p` は同じ配置で S2) |
+| `-p` の S2 だけ / `-p` の S1, S2 とメタデータだけのファイル | `No conversation found to continue` (exit 1) |
+| S2 の `entrypoint` を `cli` に | S2 |
+| S2 から `entrypoint` を消したもの | S2 |
+| I1 の `entrypoint` を `sdk-cli` / `sdk-ts` / `sdk-py` に | No conversation |
+| I1 の `entrypoint` を `claude-vscode` / `mcp` に | I1 |
+| I1 の先頭に `{"type":"last-prompt","entrypoint":"sdk-cli"}` | No conversation |
+| I1 の user 行の後 (先頭 64 KiB の中) に同じ行 | I1 (最初の `entrypoint` が `cli`) |
+| I1 の後ろ (先頭から 64 KiB より後) に同じ行 | I1 |
+| 無関係なディレクトリにだけ `-p` の S2 / 対話の I1 | No conversation / I1 |
+| I1 (古い) と最も新しい 0 バイトのファイル | 0 バイトのファイル |
+| I1 (古い) と、別の対話のプロセスが応答待ちで掴んでいるセッション (最も新しい) | 応答待ちのセッション |
+| `--fork-session`: I1 (古い)、`-p` の S2 (新しい) | I1 から fork した新しい id |
 
 ### `-p` の `--continue --fork-session` と `--session-id`
 
 | 引数 | 結果 |
 |---|---|
-| `--continue --fork-session`（S1 とメタデータのみ最新ファイル） | S1 の履歴をコピーした新規 id |
-| `--continue --fork-session`（S1 が mtime 新、S3 が中身新） | S1 から fork |
-| `--continue --fork-session`（自 slug なし、無関係ディレクトリに S1） | S1 から fork、新規ファイルは realpath slug |
+| `--continue --fork-session` (S1 とメタデータだけの最新ファイル) | S1 の履歴を写した新しい id |
+| `--continue --fork-session` (S1 の mtime が新しく、S3 の中身が新しい) | S1 から fork |
+| `--continue --fork-session` (自分の slug は無し、無関係なディレクトリに S1) | S1 から fork、新しいファイルは realpath の slug |
 | `--continue --session-id <uuid>` | exit 1、`Error: --session-id with --continue or --resume also needs --fork-session.` |
 | `--continue --fork-session --session-id <uuid>` | exit 0、id は `<uuid>` |
 
@@ -267,90 +267,90 @@ slug 変換の確認: `we.ird_name dir` → `we-ird-name-dir`、`ユニ` → `--
 
 | 配置 | 引数 | 結果 |
 |---|---|---|
-| S1 | `--continue` / `--resume S1` | 同一 id、同一ファイル、追記 8 行の種別・`cwd`・`parentUuid` 連鎖が一致 |
-| 無関係ディレクトリに S1（行 cwd は realpath） | `--resume S1` | S1、同ファイルへ追記 |
-| 無関係ディレクトリに S1（行 cwd は `/tmp/else`） | `--resume S1` | S1（`--continue` は新規） |
-| メタデータのみファイル | `--resume <id>` | exit 1、`No conversation found with session ID: <id>` |
-| 対話作成 I1 | `-p --resume I1` | I1 |
-| 対話作成 I1（対話起動） | `--continue` / `--resume I1` | 同一 id、同一ファイル、追記行種別・`cwd`・`parentUuid` 有無が一致 |
+| S1 | `--continue` / `--resume S1` | 同じ id、同じファイル、足された 8 行の種類・`cwd`・`parentUuid` の繋がりが同じ |
+| 無関係なディレクトリに S1 (行の cwd は realpath) | `--resume S1` | S1、そのファイルに足された |
+| 無関係なディレクトリに S1 (行の cwd は `/tmp/else`) | `--resume S1` | S1 (`--continue` は新規) |
+| メタデータだけのファイル | `--resume <その id>` | exit 1、`No conversation found with session ID: <id>` |
+| 対話で作った I1 | `-p --resume I1` | I1 |
+| 対話で作った I1 (対話で起動) | `--continue` / `--resume I1` | 同じ id、同じファイル、足された行の種類・`cwd`・`parentUuid` の有無が同じ |
 
-### 予測手順の照合
+### 言い当ての突き合わせ
 
-上記規則から以下 33 配置を新規 config dir に組み、起動前に予測スクリプトを実行してから実際の `--continue` を起動した（`-p` 起動はファイル追記するため `-p` と対話で別々に構築）。
+上の決まりから、次の配置を新しい config dir に組み、起動前に手順を走らせてから実際に `--continue` を起動した。`-p` と対話で別々に組んだ (`-p` の起動はファイルに書き足すため)。
 
-配置一覧: L01 3 本を順配置 / L02 mtime と中身時刻が逆 / L03 メタデータのみ最新 / L04 0 バイト最新 / L05 先頭に sidechain / L06 1 MB 中ほどに sidechain / L07 `parentUuid` なし最新 / L08 `-p` 最新・対話旧 / L09 対話最新・`-p` 旧 / L10 自 slug なし・無関係 3 ディレクトリ（cwd 一致 2、不一致最新）/ L11 自 slug にメタデータのみ + 無関係ディレクトリ / L12 自 slug に非 UUID 名のみ + 無関係ディレクトリ / L13 subagents 最新 / L14 空 / L15 先頭 64 KiB 超に `sdk-cli` / L16 ゴミ行 `parentUuid` が中ほど / L17 無関係ディレクトリの最初 cwd が 64 KiB 超 / L18 `claude-vscode` / L19d・L19e 同一 mtime・birthtime 差 / L20 `teamName` / L21 `sessionKind: daemon` / L22 `/loop` / L23 `continued-in` / L24 同一 slug 別ディレクトリ cwd / L25 該当ファイルのみ + 無関係ディレクトリ / L26 無関係ディレクトリの最新が cwd 不一致 / L27b 無関係ディレクトリの最新が cwd 一致だがスキップ / L28b `parentUuid` が 17 MB 位置のみ / L29 メタデータのみ 17.3 MB / L30 同 9.5 MB / L31 同 16.67 MB / L32 同 16.81 MB
+配置: L01 3 本を順に / L02 mtime と中身の時刻が逆 / L03 メタデータだけが最新 / L04 0 バイトが最新 / L05 先頭に sidechain / L06 1 MB の中ほどに sidechain / L07 `parentUuid` 無しが最新 / L08 `-p` が最新、対話が古い / L09 対話が最新、`-p` が古い / L10 自分の slug 無し、無関係な 3 ディレクトリ (cwd 一致 2、不一致が最新) / L11 自分の slug にメタデータだけ + 無関係なディレクトリ / L12 自分の slug に UUID でない名前だけ + 無関係なディレクトリ / L13 subagents が最新 / L14 何も無い / L15 先頭 64 KiB より後に `sdk-cli` / L16 ゴミの行の `parentUuid` が中ほどに / L17 無関係なディレクトリの最初の cwd が 64 KiB より後 / L18 `claude-vscode` / L19d・L19e 同じ mtime で birthtime 違い / L20 `teamName` / L21 `sessionKind: daemon` / L22 `/loop` / L23 `continued-in` / L24 slug が同じ別のディレクトリの cwd / L25 そのファイルだけ + 無関係なディレクトリ / L26 無関係なディレクトリの最新が cwd 不一致 / L27b 無関係なディレクトリの最新が cwd 一致だが飛ぶ / L28b `parentUuid` が 17 MB の位置にだけ / L29 メタデータだけで 17.3 MB / L30 同 9.5 MB / L31 同 16.67 MB / L32 同 16.81 MB
 
-| 予測手法 | `-p` | 対話 |
+| 予想 | `-p` | 対話 |
 |---|---|---|
-| 本手順（bash） | 33 / 33 | 33 / 33 |
-| ソース読解調査の予測（python） | 30 / 33 | 30 / 33 |
+| この手順 | 33 / 33 | 33 / 33 |
+| コードを読んだ別の調査の予想 (python) | 30 / 33 | 30 / 33 |
 
-ソース読解側の予測が外れたのは双方とも L28b・L29・L32 の 3 件（いずれも 16 MiB 超）。ソース予測は「先頭 16 MiB に `"parentUuid":` がなければスキップ」だったが、実機では 16 MiB 超ファイルは `"parentUuid":` がなくても選択された（16.67 MB はスキップ、16.81 MB は選択）。なおこの 3 件の対話では Stop hook 時点で prompt が未書き込みだったため、終了後にファイル内容を確認して本手順の予測先へ書かれていたことを検証した。
+別の調査の予想が外れたのは両方の起動とも L28b・L29・L32 の 3 つで、どれも 16 MiB を超えるファイル。その予想は「先頭 16 MiB に `"parentUuid":` が無ければ飛ばす」だが、実際は 16 MiB を超えるファイルは `"parentUuid":` が無くても選ばれた (16.67 MB は飛ばされ、16.81 MB は選ばれた)。この 3 つの対話は、Stop hook の時点では prompt がまだファイルに無く、判定の仕掛けが選ばれたファイルを拾えなかった。後からファイルを調べ、prompt がこの手順の予想したファイルに書かれていたことで判定した。
 
-本手順は途中で 2 回改訂した。初版（候補ディレクトリ探索をファイル単位 cwd で行い、同点を名前順で決め、`teamName` 等を未検査）は L19e・L20・L21・L23〜L26・L27b で外れた。これら配置はソース調査予測との突き合わせ用に追記したものであり、不一致から規則を修正した。
+この手順は途中で 2 回直した。最初の版 (候補のディレクトリの探索をファイルごとの cwd で行い、同点を名前で決め、`teamName` 等を見ない) は L19e・L20・L21・L23〜L26・L27b で外れた。それらの配置は、別の調査の予想と実際の選択を突き合わせるために足したもので、外れ方から決まりを直した。
 
-対話配置の大半は `-p` 作成セッションから構成したため対話では `No conversation` となるものが多い（L20・L21・L24 等は対話では分岐しない）。
+対話の配置の多くは `-p` で作ったセッションから組んだので、対話では `No conversation` になるものが多い (L20・L21・L24 などは対話では決まりを分けない)。
 
-### `--resume` に拒否される配置の詳細
+### `--resume` に断られる形の配置
 
-各行は新規 config dir に実 `-p` セッションコピー S1（mtime 00:01）と罠ファイル（mtime 00:05）を配置。罠行は S1 と同セッション行から user prompt 本文のみ変更し、`-p --continue` と `-p --resume <罠 id>` は同一配置の別コピーで実行した。「履歴に罠 prompt」はモック Messages API へ届いたリクエストに罠 user 行本文が含まれたか、「判定」は上記条件（`ccmsg launch-context` の `resumable`）の予測結果。`--continue` が罠を選んだ 47 種は全件、id が罠 id のまま罠ファイルへ追記され新規ファイルは生成されなかった。
+各行は新しい config dir に、本物の `-p` のセッションを写した S1 (mtime 00:01) と罠のファイル (mtime 00:05) を置いた。罠の行は S1 と同じセッションの行から作り、user の prompt の文だけを変えた。`-p --continue` と `-p --resume <罠の id>` は同じ配置の別の写しで起動した。「続いた時の履歴に罠の prompt」は、代役の Messages API に届いた要求に罠の user 行の文が入っていたか。「判定」は上の条件 (`ccmsg launch-context` の `resumable`) が言ったこと。`--continue` が罠を選んだ 47 種は、どれも id が罠の id で、行は罠のファイルに足され、新しいファイルは無かった。
 
-| 罠ファイル（最新） | `-p --continue` | 履歴に罠 prompt | `-p --resume <罠 id>` | 判定 |
+| 罠のファイル (最も新しい) | `-p --continue` | 続いた時の履歴に罠の prompt | `-p --resume <罠の id>` | 判定 |
 |---|---|---|---|---|
-| 0 バイト | 罠 | なし | 拒否 | 拒否 |
-| 改行 1 つ | S1 | - | 拒否 | 拒否 |
-| `{}` | S1 | - | 拒否 | 拒否 |
-| 実 `-p` セッション 1 ターン | 罠 | あり | 継続 | 継続 |
-| user 行 1 件 | 罠 | あり | 継続 | 継続 |
-| assistant 行 1 件 | 罠 | なし | 継続 | 継続 |
-| attachment 行 1 件（親なし） | 罠 | なし | 継続 | 継続 |
-| `system` 行 1 件 | 罠 | なし | 継続 | 継続 |
-| 会話行すべて sidechain（小） | S1 | - | 拒否 | 拒否 |
-| メタデータ 70 KiB 後に全 sidechain 会話行 | 罠 | あり | 拒否 | 拒否 |
-| メタデータ 70 KiB 後に user 行とその子 sidechain assistant 行 | 罠 | あり | 継続 | 継続 |
-| `summary` 行のみ | S1 | - | 拒否 | 拒否 |
-| `{"parentUuid":null}` | 罠 | なし | 拒否 | 拒否 |
-| `{"type":"user","parentUuid":null}` | 罠 | なし | 拒否 | 拒否 |
-| 壊れた行 `xx "parentUuid":null yy` | 罠 | なし | 拒否 | 拒否 |
-| 会話行すべて末尾 `}` 欠損の壊れた行 | 罠 | なし | 拒否 | 拒否 |
-| `custom-title` 行内 object に `"parentUuid":null` | 罠 | なし | 拒否 | 拒否 |
-| `progress` 行のみ | 罠 | なし | 拒否 | 拒否 |
-| `uuid` なし user 行 1 件 | 罠 | あり | 継続 | 継続 |
-| `message` なし user 行 1 件 | 罠 | なし | 拒否 | 拒否 |
-| 全行から `timestamp` 除去 | 罠 | なし | 拒否 | 拒否 |
-| 全行の `timestamp` を `"garbage"` | 罠 | なし | 拒否 | 拒否 |
-| `timestamp` なし user 行 1 件 | 罠 | なし | 拒否 | 拒否 |
-| 1 ターン後に途中書き（改行なし）assistant 行 | 罠 | あり | 継続 | 継続 |
-| 途中書き（改行なし）user 行のみ | 罠 | なし | 拒否 | 拒否 |
-| 1 ターン後に `last-prompt`（`leafUuid: null`、`explicit: true`） | 罠 | なし | 継続 | 継続 |
-| メタデータ行のみ（49 KB） | S1 | - | 拒否 | 拒否 |
-| メタデータ 6 MiB 後にのみ会話行 | 罠 | あり | 継続 | 継続 |
-| メタデータ 17 MiB 後にのみ会話行 | 罠 | あり | 継続 | 継続 |
-| メタデータ行のみで 17 MiB | 罠 | なし | 拒否 | 拒否 |
-| 会話行の後にメタデータ 17 MiB | 罠 | あり | 継続 | 継続 |
-| 1 ターンの assistant 行からのみ `timestamp` 除去 | 罠 | なし | 拒否 | 拒否 |
-| user 行と assistant 行から `timestamp` 除去 | 罠 | なし | 拒否 | 拒否 |
-| `timestamp` なし attachment 行 1 件 | 罠 | なし | 拒否 | 拒否 |
-| `content: []` の user 行 | 罠 | なし | 継続 | 継続 |
-| `content: 1` の user 行 | 罠 | なし | 拒否 | 拒否 |
-| `content: " "` の assistant 行 | 罠 | なし | 拒否 | 拒否 |
-| `message: "hi"` の user 行 | 罠 | なし | 拒否 | 拒否 |
-| `timestamp` が数値の user 行 | 罠 | なし | 拒否 | 拒否 |
-| `timestamp: "2026-11-17"` の user 行 | 罠 | あり | 継続 | 継続 |
-| メタデータ 70 KiB 後に sidechain user 行とそれに連なる main attachment 行 | 罠 | あり | 拒否 | 拒否 |
-| `timestamp` 除去 1 ターン後に空巻き戻し `last-prompt` | 罠 | なし | 継続 | 継続 |
-| メタデータ 70 KiB＋全 sidechain 会話行の後に空巻き戻し `last-prompt` | 罠 | なし | 継続 | 継続 |
-| `timestamp` なし user 行 → `progress` 行 → attachment 行 | 罠 | なし | 拒否 | 拒否 |
-| `timestamp` なし user 行＋親不在 attachment 行 | 罠 | なし | 拒否 | 拒否 |
-| `timestamp` 除去 1 ターン → 空巻き戻し → `timestamp` なし user 行 | 罠 | なし | 拒否 | 拒否 |
-| 親なし user 行 2 件（片方のみ `timestamp` あり）＋親不在 attachment 行 | 罠 | あり | 継続 | 継続 |
-| 上記 2 件とも `timestamp` なし | 罠 | なし | 拒否 | 拒否 |
-| `timestamp` なし user 行＋子 sidechain assistant 行＋親不在 attachment 行 | S1 | - | 拒否 | 拒否 |
-| `content: [1]` の user 行 | 罠 | なし | 拒否 | 拒否 |
-| user 行 → `progress` 行 → attachment 行 | 罠 | あり | 継続 | 継続 |
-| user 行＋メタデータ 2 MiB＋user 行に連なる attachment 行 | 罠 | あり | 継続 | 継続 |
-| 上記 user 行に `timestamp` なし | 罠 | なし | 拒否 | 拒否 |
+| 0 バイト | 罠 | なし | 断った | 断る |
+| 改行 1 つ | S1 | - | 断った | 断る |
+| `{}` | S1 | - | 断った | 断る |
+| 本物の `-p` のセッション 1 ターン | 罠 | あり | 続けた | 続ける |
+| user 行 1 つ | 罠 | あり | 続けた | 続ける |
+| assistant 行 1 つ | 罠 | なし | 続けた | 続ける |
+| attachment 行 1 つ (親は無い) | 罠 | なし | 続けた | 続ける |
+| `system` の行 1 つ | 罠 | なし | 続けた | 続ける |
+| 会話の行を全部 sidechain に (小さい) | S1 | - | 断った | 断る |
+| メタデータ 70 KiB の後に、全部 sidechain の会話の行 | 罠 | あり | 断った | 断る |
+| メタデータ 70 KiB の後に、user 行とその子の sidechain の assistant 行 | 罠 | あり | 続けた | 続ける |
+| `summary` の行だけ | S1 | - | 断った | 断る |
+| `{"parentUuid":null}` | 罠 | なし | 断った | 断る |
+| `{"type":"user","parentUuid":null}` | 罠 | なし | 断った | 断る |
+| 壊れた行 `xx "parentUuid":null yy` | 罠 | なし | 断った | 断る |
+| 会話の行を全部、末尾の `}` を欠いた壊れた行に | 罠 | なし | 断った | 断る |
+| `custom-title` の行の中の object に `"parentUuid":null` | 罠 | なし | 断った | 断る |
+| `progress` の行だけ | 罠 | なし | 断った | 断る |
+| `uuid` の無い user 行 1 つ | 罠 | あり | 続けた | 続ける |
+| `message` の無い user 行 1 つ | 罠 | なし | 断った | 断る |
+| 全部の行から `timestamp` を消したもの | 罠 | なし | 断った | 断る |
+| 全部の行の `timestamp` を `"garbage"` に | 罠 | なし | 断った | 断る |
+| `timestamp` の無い user 行 1 つ | 罠 | なし | 断った | 断る |
+| 1 ターンの後に、書きかけ (改行なし) の assistant 行 | 罠 | あり | 続けた | 続ける |
+| 書きかけ (改行なし) の user 行だけ | 罠 | なし | 断った | 断る |
+| 1 ターンの後に `last-prompt` (`leafUuid: null`、`explicit: true`) | 罠 | なし | 続けた | 続ける |
+| メタデータの行だけ (49 KB) | S1 | - | 断った | 断る |
+| メタデータ 6 MiB の後にだけ会話の行 | 罠 | あり | 続けた | 続ける |
+| メタデータ 17 MiB の後にだけ会話の行 | 罠 | あり | 続けた | 続ける |
+| メタデータの行だけで 17 MiB | 罠 | なし | 断った | 断る |
+| 会話の行の後にメタデータ 17 MiB | 罠 | あり | 続けた | 続ける |
+| 1 ターンの assistant 行からだけ `timestamp` を消したもの | 罠 | なし | 断った | 断る |
+| user 行と assistant 行から `timestamp` を消したもの | 罠 | なし | 断った | 断る |
+| `timestamp` の無い attachment 行 1 つ | 罠 | なし | 断った | 断る |
+| `content: []` の user 行 | 罠 | なし | 続けた | 続ける |
+| `content: 1` の user 行 | 罠 | なし | 断った | 断る |
+| `content: " "` の assistant 行 | 罠 | なし | 断った | 断る |
+| `message: "hi"` の user 行 | 罠 | なし | 断った | 断る |
+| `timestamp` が数値の user 行 | 罠 | なし | 断った | 断る |
+| `timestamp: "2026-11-17"` の user 行 | 罠 | あり | 続けた | 続ける |
+| メタデータ 70 KiB の後に、sidechain の user 行と、それに掛かる main の attachment 行 | 罠 | あり | 断った | 断る |
+| `timestamp` を消した 1 ターンの後に、空への巻き戻しの `last-prompt` | 罠 | なし | 続けた | 続ける |
+| メタデータ 70 KiB と全部 sidechain の会話の行の後に、空への巻き戻しの `last-prompt` | 罠 | なし | 続けた | 続ける |
+| `timestamp` の無い user 行、それに掛かる `progress` の行、その progress に掛かる attachment 行 | 罠 | なし | 断った | 断る |
+| `timestamp` の無い user 行と、無い行に掛かる attachment 行 | 罠 | なし | 断った | 断る |
+| `timestamp` を消した 1 ターン、空への巻き戻し、その後に `timestamp` の無い user 行 | 罠 | なし | 断った | 断る |
+| 親の無い user 行 2 つ (片方だけ `timestamp` あり) と、無い行に掛かる attachment 行 | 罠 | あり | 続けた | 続ける |
+| 上の 2 つとも `timestamp` なし | 罠 | なし | 断った | 断る |
+| `timestamp` の無い user 行と、その子の sidechain の assistant 行と、無い行に掛かる attachment 行 | S1 | - | 断った | 断る |
+| `content: [1]` の user 行 | 罠 | なし | 断った | 断る |
+| user 行、それに掛かる `progress` の行、その progress に掛かる attachment 行 | 罠 | あり | 続けた | 続ける |
+| user 行、メタデータ 2 MiB、user 行に掛かる attachment 行 | 罠 | あり | 続けた | 続ける |
+| 上の user 行に `timestamp` なし | 罠 | なし | 断った | 断る |
 
-対話（`claude --continue <prompt>` / `claude --resume <罠 id> <prompt>`、S1・罠とも `entrypoint` は `cli`）: 0 バイト、壊れた行 `xx "parentUuid":null yy`、途中書き user 行のみ、`timestamp` 除去、全 sidechain 会話行（70 KiB 後）、`custom-title` 内 `"parentUuid":null`、メタデータのみ 17 MiB の 7 種は、`--continue` が罠 id のまま継続（罠ファイル追記、新規ファイルなし）、`--resume` は `No conversation found with session ID: <id>` で終了。attachment 行 1 件、user 行 1 件の 2 種は両方とも罠を継続。`-p` と完全一致。
+対話 (`claude --continue <prompt>` / `claude --resume <罠の id> <prompt>`、S1 と罠の `entrypoint` は `cli`): 0 バイト、壊れた行 `xx "parentUuid":null yy`、書きかけの user 行だけ、`timestamp` を消したもの、全部 sidechain の会話の行 (70 KiB の後)、`custom-title` の中の `"parentUuid":null`、メタデータだけの 17 MiB の 7 種は、`--continue` が罠をその id のまま続け (行は罠のファイルに足され、新しいファイルは無い)、`--resume` は `No conversation found with session ID: <id>` で終わった。attachment 行 1 つ、user 行 1 つの 2 種は両方とも罠を続けた。`-p` と違う所は無かった。
 
-fork（`-p`）: 罠が 0 バイト、全 sidechain 会話行、`timestamp` 除去の 3 種で、`--continue --fork-session --session-id <uuid>` は `<uuid>` 新規ファイルへ fork 継続（全 sidechain では罠 prompt を履歴搭載）、`--resume <罠 id> --fork-session --session-id <uuid>` は `No conversation found with session ID: <罠 id>`（exit 1）で拒否。罠が正規セッションの場合は双方とも fork した。
+fork (`-p`): 罠が 0 バイト、全部 sidechain の会話の行、`timestamp` を消したもの、の 3 種で、`--continue --fork-session --session-id <uuid>` は `<uuid>` の新しいファイルに fork して続け (全部 sidechain の時は罠の prompt を履歴に載せた)、`--resume <罠の id> --fork-session --session-id <uuid>` は `No conversation found with session ID: <罠の id>` (exit 1) で断った。罠が本物のセッションの時は両方とも fork した。

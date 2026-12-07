@@ -7,7 +7,6 @@ webui の画面状態は 1 本の URL で完全に表現できる。ブックマ
 ```svg
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 195" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
   <rect width="880" height="195" fill="#ffffff" rx="8"/>
-  <!-- URL segments -->
   <rect x="16" y="24" width="150" height="36" rx="6" fill="#eef4ff" stroke="#3b82f6" stroke-width="1.5"/>
   <text x="91" y="47" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#1d4ed8">/s/&lt;sid&gt;/files</text>
 
@@ -24,13 +23,11 @@ webui の画面状態は 1 本の URL で完全に表現できる。ブックマ
   <rect x="746" y="24" width="118" height="36" rx="6" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="1.5"/>
   <text x="805" y="47" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#6d28d9">#3344-Q3</text>
 
-  <!-- Connector lines -->
   <line x1="91" y1="60" x2="91" y2="92" stroke="#3b82f6" stroke-width="1.5"/>
   <line x1="313" y1="60" x2="313" y2="92" stroke="#10b981" stroke-width="1.5"/>
   <line x1="597" y1="60" x2="597" y2="92" stroke="#f59e0b" stroke-width="1.5"/>
   <line x1="805" y1="60" x2="805" y2="92" stroke="#8b5cf6" stroke-width="1.5"/>
 
-  <!-- Descriptions -->
   <rect x="16" y="92" width="150" height="84" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
   <text x="91" y="114" text-anchor="middle" font-size="12" font-weight="700" fill="#1d4ed8">1. path</text>
   <text x="91" y="135" text-anchor="middle" font-size="11" fill="#334155">メインペインの中身</text>

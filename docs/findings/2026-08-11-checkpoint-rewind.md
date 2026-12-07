@@ -121,7 +121,7 @@ fork で生成されたファイルは、**先祖レコードを uuid と timest
 | subagent transcript (`subagents/agent-*.jsonl`) のレコード | ❌ 同上 |
 | 存在しない uuid | ❌ 同上 |
 
-**レコード種別は一切関係ない。** 最有力の失敗候補だった「`tool_use` と `tool_result` の間で切る」ケースも正常に成功する。fork ファイルを見ると **dangling な `tool_use` をそのまま残したまま**次の user 発話が続いており（合成 `tool_result` は挿入されない）、それでも API 呼び出しは通る。
+**レコード種別は一切関係ない。** 最有力の失敗候補だった「`tool_use` と `tool_result` の間で切る」ケースも正常に成功する。fork ファイルを見ると **dangling な `tool_use` をそのまま残したまま**次の user 発話が続いており（合成 `tool_result` は挿入されていない）、それでも API 呼び出しは通っている。
 
 成否を分けるのは **`c.messages` に載っているか**の 1 点のみ。`c.messages` はファイルの全行ではなく**最終行から `parentUuid` を遡って再構成した鎖**のため、以下は失敗する。
 
@@ -130,7 +130,7 @@ fork で生成されたファイルは、**先祖レコードを uuid と timest
 
 実測手順として、使い捨てコピーに `--fork-session` なしで途中 resume して枝を作り（旧枝の末尾レコードは残存）、その旧枝の uuid を `--resume-session-at` に渡したところ失敗した。一方、その直前の共通祖先は成功した。
 
-なお**手で追記したレコードも同様に失敗する**。injection 実験で `parentUuid` の鎖に繋がない（次の行の `parentUuid` を書き換えない）と、`isMeta` の値に関係なく `No message found` になった。「`isMeta` だから落ちた」と誤読しかけたが、`isMeta:false` の対照実験でも同様に落ちたため原因は鎖の断絶と確定。実レコードの `isMeta:true` は上表のとおり成功する。
+なお**手で追記したレコードも同様に失敗する**。injection 実験で `parentUuid` の鎖に繋がない（次の行の `parentUuid` を書き換えない）と、`isMeta` の値に関係なく `No message found` になった。「`isMeta` だから落ちた」と誤読しかけたが、`isMeta:false` の対照実験でも同様に落ちたため原因は鎖の断絶。実レコードの `isMeta:true` は上表のとおり成功する。
 
 #### webui への含意
 
@@ -140,7 +140,7 @@ fork 地点として提示してよいのは**生きた鎖の上のレコード�
 
 ### 推奨実装: native の `--resume-session-at` + `--fork-session`
 
-jsonl の手動編集は不要。webui の「この msg 時点へ会話 rewind」は次の 1 コマンドで実現できる（v2.1.237 以降は `-p` での print bootstrap 経由、DR-0018 §3.3.1 参照）。
+jsonl の手動編集は不要。webui の「この msg 時点へ会話 rewind」は次の 1 コマンドで足りた (v2.1.227 時点。v2.1.237 以降は `-p` 専用になり二段起動が要る、§4 Addendum / DR-0018 §3.3.1)。
 
 ```bash
 claude --resume <元sid> --resume-session-at=<戻したい地点のuuid> --fork-session
@@ -203,7 +203,7 @@ A は原理的に閉じているうえ、仮に開いても副作用（通知で
 - **対話 TUI の `/rewind` メニュー表示そのもの**: 自動化できないため目視はしていない。事実 1 は実装述語からの確定であり画面確認ではない（述語はメニュー生成元のため乖離余地はないと判断）。
 - **`--resume-drops-turn` の実挙動**: 実装ブロックとエラー文言は読んだが、実際に渡して refuse させる検証は未実施。
 - **fork がコード履歴（`file-history-snapshot`）を実用的に引き継ぐか**: 実 fork ファイルに 23 件コピーされている事実は確認したが、fork 先で `/rewind` のコード復元が機能するかは未確認。事実 8 のとおり ccmsg 用途では期待しないため優先度は低い。
-- **非公開オプションの安定性**: v2.1.224 で確認（v2.1.237 の変化は §4 Addendum 参照）。さらに過去 / 将来バージョンでの挙動は未確認。
+- **非公開オプションの安定性**: v2.1.224 (実装の抽出) / v2.1.227 (§4 以降の実測) で確かめた。v2.1.237 の変化は §4 Addendum。それ以外の版は未確認。
 
 ### 後片付け
 

@@ -380,9 +380,11 @@ export function countRunsErrors(
 
 /** run 行の dot。
  *
- * 走行状態 (live / 完了) と異常有無は直交する軸のため、error で dot 色を塗り潰すと
- * 稼働中か停止済みかが読めなくなる。完了 run は danger 色にし、live run は
- * live 色を保ったまま danger halo を重ねて畳んだ状態でも異常と稼働の両方を読めるようにする。 */
+ * Design rationale: 走行状態 (live/完了) と異常有無は直交する軸なので、error を
+ * dot 色で塗り潰すと「走っているのか止まったのか」が読めなくなる。完了 run は
+ * 走行状態の情報量が無いので danger 色に倒し、live run は live 色を保ったまま
+ * danger の halo を重ねて両方読めるようにする (「畳んだ状態で異常が分かる」を
+ * 満たしつつ live 表示を壊さない)。 */
 export function runDotProps(
   run: AgentTreeWorkflowGroup,
   errorCount: number,

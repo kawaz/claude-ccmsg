@@ -113,8 +113,8 @@ for (const engine of BROWSERS) {
         for (const text of [`一つ目 ${engine.name()}`, `二つ目 ${engine.name()}`]) {
           await fab.click();
           await box.locator(".session-input-textarea").fill(text);
-          // btw・後で・送る の 3 分割ボタン (DR-0062 §15): 初期選択は「送る」で、
-          // 非選択セグメントのクリックは選択移動のみで送信しない。
+          // btw・後で・送る は 1 つの 3 分割のボタン (DR-0062 §15): 開くと送るが
+          // 選ばれ、選ばれていない区画を押すと選択が移るだけで何も送らない。
           const split = box.getByRole("group", { name: "送信の形" });
           const chosen = () => split.locator('[aria-current="true"]').getAttribute("aria-label");
           expect(await chosen()).toBe("送る");
@@ -127,7 +127,7 @@ for (const engine of BROWSERS) {
           expect(await split.locator('[aria-current="true"]').count()).toBe(1);
           expect(await box.isVisible()).toBe(true);
           expect(given).toEqual([]);
-          // 選択中セグメントを押すとそのアクションを実行する。
+          // 選ばれている区画を押すと、それをする。
           await split.getByRole("button", { name: "後で に切り替える" }).click();
           await split.getByRole("button", { name: "後で 溜める" }).click();
           await box.waitFor({ state: "detached" });
@@ -158,8 +158,9 @@ for (const engine of BROWSERS) {
       E2E_TIMEOUT_MS,
     );
 
-    // 通常の「送る」は、溜まっている FAB 下書きを古い順に先に送ってから今回の文を送る
-    // (いずれも 1 件ずつ別プロンプト)。開いたパネルの送信ボタンにも閉じた FAB と同じ件数が付く。
+    // 通常の送る (送るの区画が選ばれている時) は、溜まっている FAB の下書きも古い順に
+    // 先に送り、その後に今の文を送る。どれも 1 件ずつ別のプロンプト (kawaz
+    // 2026-11-23)。開いたパネルの送信のボタンには、閉じた FAB と同じ数が乗る。
     test(
       "a plain send puts the two queued drafts in first, then its text, as three prompts",
       async () => {

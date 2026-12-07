@@ -12,21 +12,22 @@ origin: hyoui
 
 返事が必要な依頼にマーカー `COMMISSION_<ランダム 8 文字 lowercase>` を付与し、受け手には完了報告で `END_COMMISSION_<id>` を返させる。`END_COMMISSION_<id>` が返らないまま受け手が一定時間 (25 分) 停止したら、仕組み側から送り手へ自動通知する。
 
-hyoui リポの統括セッションからの依頼であり、実装方法は断定しない。対象コードを読んで裏取りしたうえで採否を決める。
+部外者 (hyoui リポの統括セッション) からの依頼なので、実装方法は断定しない。対象コードを読んで裏取りしてから採否を決めてほしい。
+
+kawaz の案 (下の「背景」) の流れ。仕組みの置き場、判定の起点、END の拾い方は未決 (下の検討点 (e)・(a)・(b))。
 
 ```mermaid
 sequenceDiagram
   participant Sender as "送り手 (統括)"
-  participant Daemon as "監視機構 (daemon)"
+  participant Watch as "仕組み (置き場は未決: 検討点 e)"
   participant Worker as "受け手 (worker)"
   Sender->>Worker: "依頼 (COMMISSION_<id>)"
-  Daemon-->>Daemon: "依頼を記録・監視開始"
-  alt "正常完了"
-    Worker->>Sender: "完了報告 (末尾単独行 END_COMMISSION_<id>)"
-    Daemon-->>Daemon: "監視を閉じる"
-  else "END なしでターン終了後 25 分動きなし"
-    Worker-->>Worker: "ターン終了・待機"
-    Daemon->>Sender: "自動通知 (END 未着のまま 25 分停止)"
+  Watch-->>Watch: "依頼マーカーを見つけて記録"
+  alt "END が返る"
+    Worker->>Sender: "完了報告 (END_COMMISSION_<id>。拾い方は検討点 b)"
+    Watch-->>Watch: "記録を閉じる"
+  else "END が来ないまま受け手が 25 分動かない (判定の起点は検討点 a)"
+    Watch->>Sender: "自動通知 (依頼マーカーに END がないまま 25 分動いていない)"
   end
 ```
 

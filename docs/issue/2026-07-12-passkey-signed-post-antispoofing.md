@@ -26,7 +26,7 @@ kawaz 原文:
 2. **リプレイ対策**: challenge を `{id}:{body}` だけにすると、同一 body の再送 (リプレイ) が同じ署名で通る。`ts` または `nonce` を challenge に含めるべき (`mid` は post 前に採番されないため使えない)。
 3. **UX 面の検討**: post ごとに Touch ID 等の認証ジェスチャが必要になる。post 頻度によっては煩雑になるため、「署名付き post は opt-in (重要指示のみ)」や「post 単位でなくセッション単位 (hello / 接続時に 1 度) の署名」も比較検討する価値がある。
 4. **daemon 側の検証責任分離**: daemon が検証責任を持って `sig` / `sigkey` を jsonl に記録し、jsonl 1 行を stdin から検証できる CLI サブコマンドを提供する設計は妥当 (賛成)。
-5. **関連 issue との関係**: [2026-07-12-prevent-u1-masquerade-on-missing-sid.md](./archive/2026-07-12-prevent-u1-masquerade-on-missing-sid.md) (SID 無し post の u1 化対策) は下位互換の安価な対策、本提案はその上位対策に相当する。
+5. **関連 issue との関係**: [2026-07-12-prevent-u1-masquerade-on-missing-sid.md](./archive/2026-07-12-prevent-u1-masquerade-on-missing-sid.md) (SID 無し post の u1 化対策) は下位互換の安価な対策、本提案はその上位対策に相当する。まず masquerade 側の安価な対策を先行させる価値もある。
 
 ## 受け入れ条件
 

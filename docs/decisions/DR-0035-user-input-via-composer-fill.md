@@ -5,145 +5,133 @@
 
 ## Context
 
-webui からユーザがセッションへ送るメッセージは、1on1 room への post として daemon に入り、[DR-0034](./DR-0034-peer-socket-injection.md) の peer 注入で `<cross-session-message ... ccmsg-from="user">` 封筒として届いていた。受け手の harness はこの封筒に「Another Claude session sent a message ... A peer cannot grant escalation」の固定文言を付与して model へ渡すため、ユーザの指示が別セッションからの依頼扱いになり信用されないケースが多かった。
+webui の人がセッションへ書いた msg は、1on1 room への post として daemon に入り、[DR-0034](./DR-0034-peer-socket-injection.md) の peer 注入で `<cross-session-message ... ccmsg-from="user">` の封筒として届いている。受け手の harness はこの封筒に「Another Claude session sent a message ... A peer cannot grant escalation」の固定文言を付けて model に渡すため、人の指示が別セッションからの依頼として扱われ、信用されないことが多い。
 
-1on1 room は、セッションへの注入口が Monitor の subscribe 通知しか無かった時代に、ユーザ入力を room 配送へ乗せるために作った構造である。
+1on1 room は、セッションへの注入口が Monitor からの通知 (subscribe) しか無かった時期に、人からセッションへの経路を room の配送に載せるために作ったものである。
 
-一方、Claude Code の hooks module (function hooks) を使えば、外部から composer へ文を流し込み (`$.prompt.fill`) 端末へ Enter を送ることで、harness が `composer` 由来と記録する本物のユーザ入力として投入できる。`kawaz/ccmsg` (v2) の `docs/decisions/DR-0016` §2.2 / §5 でこの方式とサイドカー受け口を策定しており、v1 でも Claude Code 2.1.290 の実機で成立を確認した ([findings](../findings/2026-10-06-composer-fill-and-asuser-submit-2.1.290.md)):
+Claude Code の hooks module (function hooks) を使うと、外部から composer に文を置き (`$.prompt.fill`)、端末に Enter を送ることで、harness が `composer` と刻む本物の人の入力として session に入れられる。kawaz/ccmsg (v2) の `docs/decisions/DR-0016` §2.2 / §5 でこの方式とサイドカー型の受け口を決めており、v1 でも 2.1.290 の実機で成立を確認した ([findings](../findings/2026-10-06-composer-fill-and-asuser-submit-2.1.290.md)):
 
-- fill + Enter の入力は transcript 上で手入力と同一形式 (`type:"user"`, `origin:{kind:"human"}`, `promptSource:"typed"`) になる。turn 実行中は `queued_command` (`origin:{kind:"human"}`) としてキューされ、その turn 内で処理される
-- 改行を含む複数行も Enter 1 回で 1 prompt として投入される
+- fill + Enter の入力は transcript で手入力と同じ形 (`type:"user"`, `origin:{kind:"human"}`, `promptSource:"typed"`) になる。turn 実行中は `queued_command` (`origin:{kind:"human"}`) として queue され、その turn の中で処理される
+- 改行を含む複数行も Enter 1 回で 1 prompt になる
 - ダイアログ表示中の fill は `refusal:"dialog"` で拒否される
-- module が `session.start` で spawn した子プロセス (サイドカー) の stdout を読む形で、外部からの fill 依頼を受信できる
+- module が `session.start` で spawn した子 (サイドカー) の stdout を読む形で、外部からの fill 依頼が module に届く
 
 kawaz 2026-10-06: 「1on1 という概念をなくす。webui からのユーザメッセージを daemon で受けて sidecar を通じて fill Enter すれば良くなるので、1on1 ルームの存在自体が不要になる」「エージェントが asUser を自分で付けられる経路は残さない。サブコマンドなども作らない」「socket 経由等の抜け道は、コードまで書けば叩けるのは当然で、そこは classifier が防ぐという切り分け」。
 
 ## Decision
 
-```mermaid
-sequenceDiagram
-  participant UI as webui (FAB 入力欄)
-  participant D as daemon (user_prompt)
-  participant Pipe as ccmsg sidecar pipe
-  participant Mod as hooks module
-  participant Term as hyoui 端末 / Claude composer
-
-  UI->>D: user_prompt (sid, text, mode?)
-  Note over D: 先頭 / をバッククォート囲み (bash mode 除く)
-  D->>Pipe: ev:module_request (op: prompt.send)
-  Pipe->>Mod: stdin (JSONL)
-  Mod->>Term: 書きかけ退避 -> $.prompt.fill
-  Mod->>Term: hyoui input id key:Enter
-  Term-->>Mod: prompt.submit (origin: composer) 確認
-  Mod->>Term: 退避した書きかけを fill で復元
-  Mod->>Pipe: sidecar_reply (accepted / not_delivered / unconfirmed)
-  Pipe->>D: UDS (daemon.sock)
-  D-->>UI: user_prompt 応答 (成功確認後に下書き消去)
-```
-
 ### 1. 人からセッションへの入力は composer に入れる
 
-- **新 op `user_prompt` (`user` role 限定)**: webui からの入力は room post ではなく、セッション宛ての `user_prompt` で daemon へ渡す
-- **module 内での fill + Enter**: daemon は対象セッションの hooks module へ `prompt.send` (§3) を送る。module は composer の書きかけを退避して fill し、成功したら**自セッションの端末と検証済みの hyoui 端末 (§3)** へ `$.process.run(["hyoui", "input", <id>, "key:Enter"])` を送り、`prompt.submit` 直後に書きかけを fill し直す (kawaz 2026-10-08)。daemon は端末解決も Enter 送出も行わない。fill〜Enter が module 内で閉じるため往復遅延がなく、ユーザ打鍵が混ざる窓も極めて短い (2.1.291 実測で fill〜`classic.UserPromptSubmit` が 55ms、[findings](../findings/2026-10-06-composer-fill-and-asuser-submit-2.1.290.md) §9)
-- **応答と期限**: module は成否・理由を daemon へ返し (§3)、daemon が webui へ応答する。daemon の応答待ち上限は 12 秒とし、超過時は未確認 (`unconfirmed`) を返す (§5)
-- **先頭 `/` のエスケープ**: 先頭が `/` の文は slash コマンドではなく通常プロンプトとして投入する (kawaz 2026-11-22)。webui が前後空白を trim し、daemon が文頭 (空白の後) の `/` と直後の ASCII 語文字 (`^\/\w*`、0 文字可) をバッククォートで囲んで `prompt.send` へ渡す (`quoteLeadingSlash`、protocol の `landed-prompts.ts`。例: `/rename red` → `` `/rename` red ``、`/ 1文字の…` → `` `/` 1文字の… ``、`/設計の話` → `` `/`設計の話 ``、`/foo/bar.ts` → `` `/foo`/bar.ts ``)
-  - Claude Code の composer は先頭空白除去後に `/` で始まる文を slash コマンドとして解釈し、未知コマンドはエラーになって model に届かない (`$.prompt.submit` も `/` 始まりを拒否、2.1.330、[findings](../findings/2026-11-22-fab-leading-slash.md))。バッククォート囲みにより通常プロンプトとして届き、transcript にもそのまま残る
-  - エスケープは daemon の `userPrompt` (ユーザプロンプトの唯一の入口) で行い、送り手が保持する送信記録は原文のまま、照合 (§5) は双方を囲んだ形で比較する。bash mode (§3 の `mode: "bash"`) はシェル行のため囲まない
-- **返信と記録**: 本物のユーザ入力として入るため、返信は通常の応答 (TL) となり返信指示行は付けない。ユーザ入力の正本はセッションの transcript であり、daemon の room jsonl には残さない
-- **webui 入力欄 (FAB パネル) の UI 仕様**:
-  - **サイズ (kawaz 2026-11-25)**: 幅は PC で `min(40rem, 100vw - 4rem)`、スマホ幅 (`app.css` の `720px` 境界内) で画面幅いっぱい (右余白なし)。本文欄の既定高さは 7rem + PC で 3 行 / スマホ幅で 1 行とし、上端つまみと右下 resize で変更可能 (`md | source` 切替は DR-0010 §15)
-  - **縦余白の圧縮 (kawaz 2026-11-25)**: パネル上下 padding を `--space-5`、子要素間 gap を `--space-3` とし、左右 padding (`--space-9`) は幅によらず維持する。ボタン実サイズ (×・📎・📋、3 分割送信ボタン高さ 28px / タッチ端末 36px、DR-0062 §15) は変えない。添付ピルの内側 padding は語側 `--space-3 --space-9` / × 側 `--space-3 --space-8`、タッチ端末 (`pointer: coarse`) では両側 `--space-8 --space-11` (最低 44px 維持、コメントフォーム添付と共通)
-  - **タッチ端末のヒット領域拡張 (kawaz 2026-11-25)**: `pointer: coarse` では見出しの × と下段の 📎・📋 について、見た目の寸法・並びを変えず透明な疑似要素で縦横 36px (2.25rem) まで拡大する (隣接する操作要素やパネル外縁の手前で止める)
-  - **キーボード操作 (kawaz 2026-11-30)**: Esc で閉じる (IME 変換中・送信中・`OverrideSelect` 展開中はパネルを閉じない、DR-0062 §3 と同条件)。Tab / Shift+Tab は本文欄と 3 分割送信ボタンの選択中区画の間のみを巡回し、← / → で区画を切り替える (DR-0062 §15)
-  - **Terminal タブでの非表示 (kawaz 2026-11-12)**: ターミナル画面との重なりを避けるため Terminal タブでは FAB とパネルを隠す (書きかけ・添付・開閉・位置は他タブへ戻ると復元)
+- webui がセッションに書く入力は、room への post ではなく、セッション宛の新しい op (仮称 `user_prompt`、user role 限定) で daemon に渡す
+- daemon はそのセッションの hooks module に `prompt.send` の依頼 (§3) を書く。module は composer の書きかけを退避して fill し、fill が成功したら**自分のセッションの端末に Enter を送り** (自分の claude が走る端末と確かめた hyoui の端末 (§3) を宛先に `$.process.run(["hyoui", "input", <id>, "key:Enter"])`)、`prompt.submit` の直後に書きかけを fill し直す (kawaz 2026-10-08)。daemon は端末を解決せず、Enter も送らない。fill から Enter までが module の中で閉じるので、daemon との往復が要らず、人の打鍵が混ざりうる間も短い (2.1.291 実測で fill から `classic.UserPromptSubmit` まで 55ms。[findings](../findings/2026-10-06-composer-fill-and-asuser-submit-2.1.290.md) §9)
+- module は結果 (成功、または届かなかった理由) を依頼への返事として daemon に返し (§3)、daemon がそれを webui への応答にする。daemon が返事を待つのは期限 (12 秒) までで、過ぎたら未確認として返す (§5)
+- 頭が `/` の文は、slash コマンドでなくプロンプトとして入れる (kawaz 2026-11-22)。webui は送る文の前後の空白を除き (JS の `trim` の範囲、中は触らない)、daemon は prompt の文の頭 (空白の後) の `/` と直後の ASCII の語の文字 (`^\/\w*`、0 文字も可) をバッククォートで囲んで `prompt.send` に渡す (`quoteLeadingSlash`、protocol の `landed-prompts.ts`)。例: `/rename red` → "`/rename` red"、`/ 1文字の…` → "`/` 1文字の…"、`/設計の話` → "`/`設計の話"、`/foo/bar.ts` → "`/foo`/bar.ts"
+  - Claude Code の composer は、頭の空白 (半角・全角・改行) を除いた文が `/` で始まると slash コマンドとして読み、無いコマンドや形の合わない名前は `Commands are in the form /command [args]` / `Unknown command` になって model に届かない。打鍵・fill・貼り付けのどれでも同じで、plugin の `$.prompt.submit` は `/` で始まる文を拒む (2.1.330、[findings](../findings/2026-11-22-fab-leading-slash.md))。頭をバッククォートにした文はプロンプトとして届き、transcript の人の行にもバッククォートのまま残る
+  - 囲むのは daemon の `userPrompt` (人のプロンプトがセッションに入る唯一の通り道) で、webui の入力でも daemon が人の記録から送る文でも同じく効く。送り手が記録する「送った文」は人が書いたままで、照合 (§5) は両方を囲んだ形で比べる
+  - bash mode のコマンド (§3 の `mode: "bash"`) は囲まない。シェルの行で、頭の `/` はパスである
+- 入った文は人の入力そのものなので、返信はセッションの通常の応答 (TL) になる。返信方法の指示行は付けない
+- webui の入力欄のパネルの大きさ (kawaz 2026-11-25): 幅は PC で `min(40rem, 100vw - 4rem)`、スマホの幅 (app.css の 720px の境の内側) で画面の幅いっぱい (右の余白も持たない)。本文の欄の既定の高さは 7rem に PC で 3 行、スマホの幅で 1 行を足したもので、上端のつまみと右下の resize で変えられる。本文の欄の md | source の切り替えは DR-0010 §15
+- webui の入力欄のパネルの縦の余白は詰める (kawaz 2026-11-25: スマホでは入力中の高さが貴重)。パネルの上下の padding は `--space-5`、子 (見出しの行・本文の欄・添付のピル・注意の帯・下の操作の行) の間は `--space-3` で、左右の padding (`--space-9`) は変えない。幅で分けない。詰めるのは余白だけで、ボタンの大きさ (× と 📎・📋 の当たり、3 分割の送信のボタンの高さ 28px・タッチの端末で 36px、DR-0062 §15) は変えない。添付のピルの内側の余白は、語の側が `--space-3` `--space-9`、× の側が `--space-3` `--space-8`、タッチの端末 (`pointer: coarse`) では両側とも `--space-8` `--space-11` (高さ・幅の最低 44px はそのまま)。ピルの規則はコメントのフォームの添付と共通
+- タッチの端末 (`pointer: coarse`) では、入力欄のパネルの見出しの × と下の行の 📎・📋 の押せる範囲を、見た目の大きさ・並び・高さを変えずにボタンの透明な疑似要素で縦横 36px (2.25rem) に向けて広げる (kawaz 2026-11-25)。隣の押せるもの (隣のボタン・md | source・本文の欄・宛先のエージェントの select) とパネルの外の手前で止めるので、その辺は 36px に届かないことがある (× の縦はパネルの上の padding と本文の欄との間まで、📎 と 📋 は間の gap の真ん中で分け、📋 の右は md | source との gap の真ん中まで)
+- webui の入力欄のパネルのキー (kawaz 2026-11-30): Esc で閉じる (✕ と同じ)。条件はコメントのフォーム (DR-0062 §3) と同じで、IME の変換中の Esc は変換のもので閉じず、送信中は閉じない。`select` の上の Esc はその選択を閉じるもので、パネルは閉じない (effort の `OverrideSelect`)。Tab / Shift+Tab は本文の欄と送信の 3 分割のボタンの選ばれている区画の間だけを回り、3 分割のボタンの ← / → は選ぶ区画を替える (DR-0062 §15 の「キーボード」「Tab の巡回」)
+- webui の入力欄 (FAB とそのパネル) は Terminal タブでは出さない (kawaz 2026-11-12: ターミナルの画面の右下に重なり、ターミナルは自分の入力を持つ)。隠すのは表示だけで、書きかけ・添付・開閉・位置は他のタブに戻ると隠す前のまま
+- 人の入力の記録の正本はセッションの transcript であり、daemon の room jsonl には残らない
 
 ### 2. 1on1 room を廃止する
 
-- `create_room` の `kind:"1on1"`、webui の 1on1 room 自動作成、1on1 向け `reply_via` 分岐 (`Reply in your normal assistant response`)、session 発 1on1 post の `reply_via_tl` 拒否を削除する
-- 既存の 1on1 room は archive 扱いで読み取り専用として残し、新規作成しない (過去ログは webui で閲覧可能)
-- 通常 room / broadcast room も廃止してセッション間通信を p2p 化する方針だが (kawaz 2026-10-06)、範囲が大きいため別 DR ([DR-0036](./DR-0036-retire-rooms-for-p2p.md)) で扱う。本 DR はユーザ入力経路と 1on1 廃止に限定する
+- `create_room` の `kind:"1on1"`、webui の 1on1 room の自動作成、1on1 向けの `reply_via` 分岐 (`Reply in your normal assistant response`)、session 発の 1on1 post の `reply_via_tl` 拒否を削る
+- 既存の 1on1 room は archive 扱いで読み取り専用として残し、新規には作らない (過去の会話は webui で読める)
+- room そのもの (通常 room / broadcast room) も廃止し、セッション間のメッセージは p2p にする (kawaz 2026-10-06: 複数セッションで見える部屋は初期に数回使っただけで、セッション間メッセージは p2p で足りる。room を作った動機だった「人との直接会話を他セッションへ無駄にリレーする」問題は、セッション間メッセージの規約で起きなくなった)。room の廃止と p2p への移行は範囲が大きいので別の DR で扱い、本 DR は人の入力の経路と 1on1 の廃止に限る。したがって、人が room に書いた msg を fill + Enter にするかは問わない
 
 ### 3. 中継プロセスの接続と hooks module
 
-#### 接続モデルと依頼・返事の形式
-
-- plugin と Claude Code の接点は hooks module 1 本とする ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §1)
-- module は daemon への常時接続を 1 本保持し、daemon からの依頼をその接続で受ける ([DR-0071](./DR-0071-module-pipe-connection.md))。実体は module が `$.process.open` で常駐させる子プロセス (中継プロセス `ccmsg sidecar pipe`) であり、daemon の UDS (`daemon.sock`) へ繋いで stdin / stdout を中継するのみ (状態や依頼解釈を持たないため、op を追加しても中継プロセスは不変)
-- 依頼は op 名付きの JSON 1 件 (`{"v":1,"op":"<op>","id":"<id>","args":{...}}`) とし、daemon が wire push `{"ev":"module_request","sid":"<sid>","request":{...}}` で包んで送る。module は `id` を持つ依頼に対し、op `sidecar_reply` (`session` role) で同じ接続へ 1 回だけ応答を返す (`{"id","ok":true,"result":{...}}` または `{"id","ok":false,"error":{"code","message"}}`)
-  - `ok: false` は途中失敗で状態不明 (`internal`)、`ok: true` は op が正常動作したことを表し、目的未達 (入力未達等) は `result` 内で示す
-  - 未知の `op`・読めない `v`・不正な `args` は module がログ記録のみ行い応答しない (daemon は期限で未確認扱い、[DR-0038](./DR-0038-json-is-parsed-by-schema.md) §6)
-  - 依頼を op 名で抽象化するのは、mods の `$` 経由でしか取れない情報・操作を後から daemon 側へ追加しやすくするため (kawaz 2026-10-09)
-- daemon は同一接続からのみ返事を受け、同一 `id` は最初の 1 回のみ有効とする (返事前に `/clear`・`/resume` で同接続が新 `sid` を名乗り直していても受ける)。返事前に中継プロセスが終了した場合、module は返事を捨て別接続で再送しない
-- 中継プロセスは stdin 終端 (harness 終了・module unload) または接続断 (daemon 停止) で終了する。終了時は module が指数バックオフ (250ms〜5s) で再接続し名乗り直す (`daemon.sock` 不在時・module unload 時は開かない)。中継プロセスも module も daemon を自動起動しない (人が止めた daemon を復活させないため。起動契機はセッション開始の `ccmsg sidecar begin`、[DR-0002](./DR-0002-daemon-supervision.md) §2)
-- composer を持たないセッション (`-p` / SDK) では接続を開かず事実も送らない (DR-0071 §7)
-
-#### module が受ける op 一覧
-
-| op | args | 動作と結果 |
-|---|---|---|
-| `prompt.send` (通常) | `{ text }` | 書きかけ退避 → fill → 自端末へ Enter → `prompt.submit` 確認 (§5) → 書きかけ復元。結果は `accepted` / `not_delivered` (`reason` 付き) / `unconfirmed` |
-| `prompt.send` (`mode: "bash"`) | `{ text, mode: "bash" }` | ユーザの bash mode (`! <command>`) として投入 (permit バブルの「! で実行」、[DR-0040](./DR-0040-permit-request-tool.md) §11、2.1.319 実測 [findings](../findings/2026-11-06-permit-bang-run.md))。詳細手順は下記 |
-| `describe` | `{}` | 対応 `v` 一覧・実行可能 `ops` 一覧・plugin 版 (`package.json` 直読み) を返す (`{ v: [1], ops: [...], version? }`) |
-| `session.facts` | `{}` | module が保持するセッション事実 (下記) の現在スナップショット全体を返す (daemon 再起動後に run 名乗り時に問い合わせる) |
-
-- **`prompt.send` の `session_changed` と `unconfirmed` の境界**:
-  - Enter 前にセッション id が変わり (`/clear`・`/resume`) 文を入れずに止めた場合、または入れた文を書きかけへ戻せたと確認できた場合、および id 変化後に旧 id 宛て依頼が届いた場合は未達が確定しているため `not_delivered` / `session_changed` を返す
-  - Enter 後に `prompt.submit` が来ず composer からも文が消えている場合、Enter 後に id が変わった場合、fill 後に id が変わって書きかけ復元を確認できない場合は `unconfirmed` とする (未確認のまま `session_changed` を返すと daemon が別 run へ再送して二重入力になり得るため)
-- **`prompt.send` (`mode: "bash"`) の詳細**:
-  - 手順: 書きかけ退避 → `replace` fill で composer を空化 (bash mode 解除。ダイアログ中ならここで拒否されキー未送信) → 自端末へ `!` 送出 → hyoui の `wait:` で bash mode 遷移 (`─\n!\x{a0}`: NBSP 付き `!`) を待機 → コマンドを `append` fill (bash mode 維持) → Enter (`!` ごと fill すると通常 prompt 扱いになる)
-  - 受け付け判定: bash mode では `prompt.submit` が発火しないため、Enter による `prompt.change` (`origin.kind: "clear"`) で `accepted` とし書きかけを復元する (`<bash-input>` 行はコマンド終了後に入るため使わない)
-  - `!` 打鍵・切替待ち失敗時は書きかけを戻して `not_delivered` / `enter_failed`、`append` fill 拒否時は書きかけを戻してその理由を返す。単発上書き ([DR-0041](./DR-0041-request-model-effort-override.md) §4) は非対応 (`prompt.submit` 不発のため)。`!` 待ち 2 秒を加えても 12 秒期限内に収まる
-
-#### 名乗り (`module_hello`)・`run_id`・端末検証・複数 run
-
-- **名乗り (`module_hello`)**: 接続開始時および `/clear`・`/resume` による `sid` 変化時に送信する。項目は `sid`、`ccmsg_version`、wire 版、所在 (`ccmsg sidecar begin` の state file 由来の cwd / repo root / branch)、`run_id`、run 開始時刻、`$.env.get` の `CLAUDE_CONFIG_DIR`、検証済み `HYOUI_SESSION_ID` (無ければ省略)、`takes_requests`。daemon は接続元中継プロセスの親プロセスを `sessions/<pid>.json` と照合して受理し (DR-0071 §4)、接続が閉じたら run 離脱、確認済み pid が死んでいれば生存 run から除外する
-- **`run_id`**: module 読み込み時に生成する識別子 (時刻 + 乱数、英小文字・数字 16 文字以内)。接続再確立や `/clear`・`/resume` を跨いでも 1 回の読み込み中は不変とする
-- **端末検証 (hyoui 同一性確認)**: `HYOUI_SESSION_ID` は子プロセスへ継承されるため、別セッションの Bash から起動した `claude` が親の端末 id を持ち得る。module は名乗り前 (および未確定時の `prompt.send` 前) に `hyoui status <id> --format json` の `child_pid` と `/bin/sh -c 'echo $PPID'` (module の子 shell の親 = `claude` 本体、2.1.332 実測) の一致を検証し、一致した時のみ自端末として採用する ([findings](../findings/2026-11-25-prompt-send-enter-terminal-check.md)。macOS の `ps` は setuid で `sandbox-exec` 下で動かないため `ps -o pgid=` は使わない)
-  - 一致・不一致・値なし・hyoui 子終了済みの結果は run 中キャッシュする (両 pid は生存中不変)。コマンド失敗・タイムアウト (各 500ms、実測最大 74ms の約 7 倍)・出力不正など一時的障害はキャッシュせず次回再検証する (再検証で一致したら返事後に名乗り直す)
-  - 検証に通るのは `hyoui run [--detached] -- claude` または `exec` で置き換わるラッパー (`sandbox-exec` 等) に限られ、孫プロセスになるラッパー・login shell 内起動・tmux / ssh 越しは `no_terminal` となる
-- **同一 `sid` の複数 run**: daemon は開始が古い順に 1 run ずつ依頼し、未達が確定した理由 (`no_composer` / `no_terminal` / `session_changed` / 接続喪失) の場合のみ次 run へ進む (期限切れ時は未確認として次へ送らない)。全 run 不可なら `no_module` を返すが、当該 `sid` を名乗っていた同一 `run_id` が現在別 `sid` を名乗っている場合は `session_changed` とする (run の `sid` 履歴は全名乗り離脱後の poll 完了まで再名乗り無ければ破棄)。旧版 module (サイドカー名乗り、`takes_requests` なし) への配送は DR-0071 §5 に従う
-
-#### セッションの事実 (`session_facts`)
-
-- **送る事実**: transcript に残らないか遅れて残る情報 — model (`$.session.model()`、`[1m]` 維持)、context window (`$.session.usage().context.window`)、使用量 (`context.tokens`)、本体 turn の effort (`turn.step` の `index === 0` の `effort`)、応答中状態 (`turn.start`〜`turn.complete`)、走行中 subagent 一覧 ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §6)。API error は含めず transcript から読む (DR-0039 §2。調査は [findings](../findings/2026-10-14-mods-vs-transcript-information-sources.md))
-- **送信契機と方式**: `session.start`、`/clear`・`/resume` の `command.run` 後 (turn を idle 化)、`/model` の `command.run` 後、`session.measure`、本体 `turn.step` (`index === 0`) 時に、差分ではなく事実全体を `session_facts` (`session` role) で送信する (送信は直列化し途中変化は次便へ集約)。daemon は生成時刻 `at` が現在値より古ければ破棄する (再起動時は `session.facts` で補完)
-- **daemon / webui での利用**: セッション忘却まで保持し、`session_status` の `context` へ重ねる (window は module のみ、model / effort は module 優先、使用量は transcript fold と module の新しい方)。応答中状態は `turn: { state: "responding" | "idle", since }` として TL 末尾の「応答中」行および `ev:"agents"` のサイドバー分類 (Active 応答中 / Active / No module。Claude Code 自身の busy は Monitor 中ずっと busy になるためダイアログ待ち `waiting` / `waitingFor` にのみ使う) に用いる
+- plugin と Claude Code の繋がりは hooks module 1 本 ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §1)
+- module は daemon との繋ぎっぱなしの接続を 1 本持ち、daemon からの依頼はその接続で受ける ([DR-0071](./DR-0071-module-pipe-connection.md))。接続は module が `$.process.open` で開いたまま持つ子 (中継プロセス、`ccmsg sidecar pipe`) が daemon の socket (`daemon.sock`) に張り、stdin と stdout を socket に流すだけで、判断・状態・依頼の解釈を持たない。依頼の種類が増えても中継プロセスは変わらない
+- 依頼は op を名乗る (JSON 1 つ): `{"v":1,"op":"<op>","id":"<id>","args":{...}}`。daemon はこれを wire の push `{"ev":"module_request","sid":"<sid>","request":{...}}` に包んで接続に書く。`sid` は依頼の宛てのセッションで、その接続で run が名乗っていた id。module は id を持つ依頼すべてに返事を 1 つ返す: `{"id","ok":true,"result":{...}}` か `{"id","ok":false,"error":{"code","message"}}`
+  - `ok:false` は op が途中で失敗し、何が変わったか分からないこと (`internal`) を表す
+  - `ok:true` は op が動いたことを表し、op の結果は `result` に入る。op は動いたが目的を果たせなかった (例: 人の入力が届かなかった) ことは `result` の中で言う
+  - 依頼として読めないもの (知らない op、読めない `v`、op の取る形でない `args`) は、module が log に残して返事をしない。daemon は期限で未確認として扱う。型に合わない入力はエラーで弾いて終わりにし、読み直して分類しない ([DR-0038](./DR-0038-json-is-parsed-by-schema.md) §6)
+- 依頼を op 名で表すのは、mods の `$` からしか取れない情報や操作 (またはその経路で取る・触る方が簡単なもの) を、後からセッションの外から使う口として足せるようにするため (kawaz 2026-10-09)。書かれた文をそのまま fill + Enter する形を先に入れると、別の依頼を足したくなった時に依頼の形そのものを変えることになり、daemon と module の切り替えのタイミングに困る。op を足すのは daemon と module の間の取り決めで、中継プロセスは変えない
+- op:
+  - `prompt.send` (args `{ text }`): §1 の人の入力。fill し、自分の端末に Enter を送り、fill した文の `prompt.submit` (§5) で受け付けを確かめ、書きかけを戻すまでを行う。Enter まで行うので fill ではなく send を名乗る。result は `{ outcome: "accepted" }`、`{ outcome: "not_delivered", reason }`、`{ outcome: "unconfirmed" }` のどれか。`unconfirmed` は module 自身にも届いたか分からない時 (Enter の後に受け付けの `prompt.submit` が来ず composer からも文が消えていた、Enter の後にセッションの id が変わった、fill の後に id が変わり書きかけを戻せたと確かめられなかった (composer にもう文が無い、戻す fill がダイアログ等で拒否された、戻した後も composer に文が残る)) で、daemon は webui に未確認として返す。Enter の前にセッションの id が変わって (/clear、/resume)、文を入れずに止めた時と、入れた文を書きかけに戻せたと確かめた時は、届いていないことが確かなので `not_delivered` / `session_changed` とする。module が id を移った後に届いた、前の id 宛ての依頼も同じく `session_changed` とする。戻せたと確かめられないまま `session_changed` と返すと、daemon が次の run に送り、composer に残った文が後の Enter でもう一度入りうる。op が途中で失敗したこと (`ok:false`) と、op は動いたが人の入力が届かなかったこと (`not_delivered`) は分ける
+  - `prompt.send` の `mode: "bash"` は、文を人の bash mode のコマンド (composer に `! <command>` と打って Enter したもの) として入れる (kawaz 2026-11-06、permit バブルの「! で実行」([DR-0040](./DR-0040-permit-request-tool.md) §11) のため)。無ければ通常の prompt。op を増やさず入力の区別にするのは、書きかけの退避・自分の端末への Enter・受け付けの待ち・戻しの流れが prompt と同じで、違うのは composer への入れ方と受け付けの印だけだから。手順と受け付けは 2.1.319 の実測による ([findings 2026-11-06-permit-bang-run](../findings/2026-11-06-permit-bang-run.md))
+    - 入れ方: 書きかけを読み、composer を空にする fill (`replace` の fill は bash mode を抜けるので、次の `!` は文字でなく mode の切り替えになる。ダイアログ中ならここで断られ、キーは送らない) → 自分の端末に `!` を打ち、画面が bash mode を示すまで hyoui の `wait:` で待つ (`─\n!\x{a0}`: composer の上の枠の次の行が `❯` でなく `!` と NBSP で始まる。会話に入った bash mode の行は `!` と ASCII の空白で描かれるので当たらない) → コマンドを `append` の fill で足す (`append` は bash mode を保つ) → Enter。`!` ごと fill すると bash mode にならず通常の prompt として model に送られるので使わない。`!` の後に切り替わりを待たずにコマンドを入れると、`!` がコマンドの後ろに回ることがある
+    - 受け付け: bash mode の Enter では `prompt.submit` が起きない。Enter がコマンドを composer から取った時に起きる `prompt.change` (`origin.kind: "clear"`) で `accepted` とする。`<bash-input>` の行が会話に入るのはコマンドが終わった後なので、長いコマンドでは受け付けの待ちに間に合わず、使わない。turn の実行中は待ちの列に入り、turn の後に実行される
+    - 書きかけは `clear` の時に fill で戻す (通常の入力として戻る)。`!` の打鍵か切り替わりの確認に失敗した時は書きかけを戻して `not_delivered` / `enter_failed`、コマンドを足す fill が断られた時は書きかけを戻してその理由で返す。どちらもコマンドは composer に入っていないので届いていないことが確か
+    - 単発の上書き ([DR-0041](./DR-0041-request-model-effort-override.md) §4) は持たない。上書きを有効にする時点の `prompt.submit` が起きないため
+    - daemon の `user_prompt` も同じ `mode` を取り、そのまま `prompt.send` に載せる。1 回の依頼の上限は `!` の打鍵と待ち (2 秒) の分だけ延び、12 秒の期限に収まる
+  - `describe` (args `{}`): module が読む `v` の一覧、実行できる op の一覧、module と同じ plugin の版を返す (`{ v: [1], ops: [...], version? }`)。版は module が plugin の `package.json` から読み、CLI を起こさない (名乗りの `ccmsg_version` と同じ読み)。daemon が「この module で何ができるか」を問い合わせるための op。module はセッションの起動時に読まれるので、plugin を更新した後も、動いているセッションには前の版の module が残りうる
+  - `session.facts` (args `{}`): module が Claude Code から読んだセッションの事実 (下の「セッションの事実」) を、今の全体のまま返す。daemon は run の名乗りを受けた時にこれを問う。module より後に立った daemon (再起動・更新) は、module がそれまでに送った事実を持たないため
+- 返事は module が daemon の op `sidecar_reply` (session role) で、依頼が来た接続に書く。daemon は接続に書いた依頼の返事を、その接続からだけ受け、同じ id の返事は最初の 1 回だけを有効にする。module が返事を書く前にセッションの id が変わって (/clear、/resume) 同じ接続が新しい id で名乗り直していても受ける。返事を書く前に中継プロセスが終わったら、module は返事を捨て、別の接続で送り直さない。daemon は期限で未確認とする。依頼と返事の対応付けは op に依らず、`user_prompt` はその上で `prompt.send` の result を読む
+- 名乗り: module は接続を開いたら、セッションとして run を名乗る (`module_hello`)。セッションの id が変わった時 (`/clear`・`/resume` の `command.run` の後) は同じ接続で新しい id を名乗り直す。名乗りは session id、ccmsg の版と wire の版、所在 (`ccmsg sidecar begin` が書いた state file の cwd / repo root / branch)、run id、run の開始 (module の読み込み時刻)、module が `$.env.get` で読んだ `CLAUDE_CONFIG_DIR`、自分の端末と確かめた `HYOUI_SESSION_ID` (下の「端末の確かめ」。無ければ省く)、そしてこの接続で依頼を受けること (`takes_requests`)。module が依頼を実行する時に使う値と同じものを名乗るので、daemon の判定 (§5 の `input_readiness`) と module の振る舞いが食い違わない。daemon は名乗りを、接続の相手 (中継プロセス) の親の process の `sessions/<pid>.json` と照らして受け (DR-0071 §4)、受けた名乗りの返事を書いてから、その run に依頼を書く
+- run id は module が読み込まれた時に引く値 (読み込みの時刻と乱数、英小文字と数字で 16 文字まで) で、module の 1 回の読み込みの間は、接続を開き直しても、セッションの id が変わっても (/clear、/resume) 同じものを使う。同じ sid の run が複数あっても run ごとに分かれる
+- 端末の確かめ: `HYOUI_SESSION_ID` は子のプロセスに継がれるので、別のセッションの Bash から起こした claude は、起こした側の端末を指す値を持つ。module はこの値の端末を、自分の claude が走る端末と確かめた時だけ自分の端末とし、名乗りと Enter・`!` の宛先に使う。確かめは run を名乗る前と、まだ分かっていない時の `prompt.send` で行い、`hyoui status <id> --format json` の `child_pid` と、module が `$.process.run` で走らせた shell の親の pid (`/bin/sh -c 'echo $PPID'`。module の子の親は claude。2.1.332 で実測) が一致することを見る。hyoui の子はその PTY を制御端末にした session leader なので、claude がその子そのものなら、その hyoui の PTY が自分の端末である ([findings](../findings/2026-11-25-prompt-send-enter-terminal-check.md))。process group の一致 (`ps -o pgid=`) を使わないのは、macOS の `ps` は setuid で、sandbox-exec の下では起動できないため (sandbox-exec で包んだセッションが確かめられなくなる)。確かめられない時と一致しない時は、端末の無い run と同じに扱う: 名乗りに載せず、`prompt.send` はキーを送らず composer に触らずに `no_terminal` を返す
+  - 分かったことは run の間持ち、確かめ直さない: 一致した、一致しない、値が無い、hyoui の端末の子が終わっている (生きている claude はその子ではない)。2 つの pid はプロセスが生きている間変わらない
+  - 読めなかった時 (hyoui が無い、`hyoui status` や shell が失敗する・時間切れになる・読めない出力を返す、`child_pid` が無い) は一時的でありうるので、その時は端末の無い run として扱い、結果を持たない。次の `prompt.send` と次の名乗り (接続の開き直し、id の変化) で確かめ直す。`prompt.send` で確かめ直して一致したら、返事を書いた後に同じ接続で端末ありとして名乗り直す
+  - 2 つのコマンドはそれぞれ 500 ms で打ち切る (`$.process.run` 越しの実測の最大 74 ms の約 7 倍。`prompt.send` の中で確かめ直しても、bash mode のコマンドで daemon の 12 秒の期限に 1 秒残る)
+  - 届くのは hyoui の子として claude が走る起こし方 (`hyoui run [--detached] -- claude`、`sandbox-exec` のように exec で claude に置き換わる wrapper) だけで、claude を exec しない wrapper (claude が hyoui の孫になる)、login shell の中で `claude` を打ったセッション、hyoui の中の tmux・ssh 越しのセッションは `no_terminal` になる
+- daemon は名乗りを受けた接続が開いている間をその run の生存とし、接続が閉じたら run が去ったとする。run の harness の process は名乗りの時に確かめた pid で、daemon はその pid が生きていない run を生きている run から外す
+- 中継プロセスは stdin の終わり (harness の死、module の unload) と接続の終わり (daemon が止まった) で終わる。終わったら module が間を空けて開き直し (250 ms から倍にして 5 秒まで)、名乗り直す。daemon の socket が無い間は開かない。中継プロセスも module も daemon を起こさない。人が止めた daemon をセッションの寿命の中で動き続ける口が蘇らせないため。daemon はセッションの開始 (`ccmsg sidecar begin`、[DR-0002](./DR-0002-daemon-supervision.md) §2) で立つ。module の unload では開き直さない
+- セッションの事実: module は Claude Code から読める、transcript には残らない (か遅れて残る) セッションの事実を daemon に送る。今送るのは、セッションが名乗る model (`$.session.model()`、起動時の `[1m]` を保つ。transcript の `message.model` は落とす)、Claude Code が使っている context window (`$.session.usage().context.window`、環境変数の上書きを含む) とその使用量 (`context.tokens`)、本体の turn の effort (本体の request の `turn.step` の `effort`。`$` に effort を返すものは無い)、本体が turn に応答中か (`turn.start` から `turn.complete` まで。セッションの始まりと `/clear`・`/resume` では idle)、走行中の subagent の一覧 ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §6) (調査は [findings 2026-10-14-mods-vs-transcript-information-sources](../findings/2026-10-14-mods-vs-transcript-information-sources.md))
+  - 送る時: `session.start` の後と、`/clear`・`/resume` の `command.run` の後 (この 2 つでは `session.start` が起きず、新しい id は `command.run` の後に分かる) に、turn を idle にして model と window と subagent の一覧を読み直す。`/model` の `command.run` の後 (切替では `session.measure` が起きない) に model と window を読み直し、`session.measure` のたびにその `context.window` と `context.tokens` を取る。effort は本体の request の `turn.step` で、turn の最初の request (`index` 0) のものだけを取る (単発の上書き ([DR-0041](./DR-0041-request-model-effort-override.md)) が最初の request を変えた turn では、後の request はセッションの effort でなく、その turn の effort を名乗るため)。対応の根拠は DR-0039 §2 の表
+  - API error は事実に含めない。daemon が transcript の API error の行から、表示文と分類を読む (DR-0039 §2)
+  - 送り方: daemon の op `session_facts` (session role) を、名乗った run として中継プロセスの接続で送る。届かなかった事実は次に立った daemon が `session.facts` で問う
+  - 毎回、知っている事実の全体を送る (差分にしない)。daemon は受けた事実でそのセッションの事実を置き換え、module が組み立てた時刻 (`at`) が今持つものより古ければ捨てる (module からの送信と `session.facts` の返事は行き違いうる)。module は送信を 1 本ずつ流し、送信中に変わった分は次の 1 本にまとめる
+  - daemon は事実をセッションが忘れられる (agents poll に出なくなる) まで持ち、session status の `context` に重ねる: window は module のものだけ、model と effort は module のものを優先する。使用量は transcript の fold と module の新しい方を使う (同じ定義の値で、module のものは本体の turn ごと、transcript のものは assistant 行ごとに来るので、tool の続く turn の途中は transcript の方が新しい)。module の無いセッションの window は推定しない (webui は分母を出さない)
+  - 応答中かは session status の `turn` (`{ state: "responding" | "idle", since }`) に載せ、webui はそのセッションの Timeline の末尾に「応答中」の行を出す。transcript は応答の行を応答が終わってから書くので、それまで Timeline には何も出ない。idle にするのは turn の終わりと、セッションの始まり・`/clear`・`/resume` の時だけで、compaction では触らない (compaction は turn の途中でありうる)。sidebar の行の状態も同じ事実から出す: daemon は agents の行に、そのセッションの事実の turn を `turn` として重ね (事実が変わるたびに `ev:"agents"` を push する)、webui は turn が responding なら Active の応答中、idle なら Active、行に turn が無ければ (module が何も言っていない) No module の節に置く。Claude Code 自身の status は背景 shell (Monitor) が動いている間ずっと busy を返すので応答中の判定には読まず、ダイアログ待ち (`waiting` と `waitingFor`) にだけ使う
+- composer を持たないセッション (`-p` / SDK) では、module は接続を開かず、事実も送らない (DR-0071 §7)。fill できないセッションは ccmsg で管理しない
+- 同じ sid の生きている run が複数ある時、daemon は run に 1 つずつ依頼し (run の開始の古い順)、その run に文が入っていないことが確かな時だけ次の run へ進む。全部に同時に書くと、composer を持つ run が 2 つあれば同じ文が 2 回入る
+  - 次へ進むのは、人の入力を受けられない理由 (`no_composer` / `no_terminal`) か `session_changed` で返した時と、依頼を書けなかった時 (run の接続がもう無い)
+  - 依頼を書いた後に返事が期限までに来ない時は、次の run へは送らず、未確認とする
+  - どの run も実行できなければ `no_module` とする。ただし、その sid を名乗ったことのある run (同じ run id) が今は別の sid で名乗っている時は、セッションの id が変わった (/clear、/resume) ので `session_changed` とする。plugin の更新を勧める `no_module` の案内は当たらない。module は id が変わった後も同じ run id で新しい sid を名乗るので、run id で同じ run だと分かる。run が名乗った sid の記録は、その run の名乗りがすべて去った後に始まった poll の終わりまで名乗り直しが無ければ捨てる (run の終わり)
+- 前の版の module の run (サイドカーで名乗る run、`takes_requests` の無い名乗り) への届け方は DR-0071 §5 による
 
 ### 4. agent が人の入力を作る公式の経路は作らない
 
-- `$.prompt.submit({ asUser: true })` は使用しない (hook / transcript / provenance gate 上で plugin 由来のままになり、ダイアログ表示中でも turn を走らせてしまうため、findings 項目 7)
-- エージェントがユーザ入力として送信する CLI サブコマンド・オプションは作らない
-- 依頼形式や接続プロトコルは SKILL・初回案内 ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §5)・CLI help などエージェントが日常的に読む面に記載しない (`ccmsg sidecar` の help は「hooks module がセッションのために走らせるもの」に留める)。同一 UID プロセスによる UDS 接続自体は防がず (親プロセス検証は DR-0071 §4)、不審行動は auto mode classifier が防ぐ切り分けとする
+- `$.prompt.submit({ asUser: true })` は使わない。model には枠無しで届くが、hook / transcript / provenance gate では plugin 由来のままで、ダイアログ表示中でも turn を走らせる (findings 項目 7)
+- agent が「人の入力として送る」ための CLI サブコマンド・オプションは作らない
+- 依頼の形式と、module が daemon と話す接続の上の行の形は、SKILL・最初の turn の前の案内 ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §5)・CLI の help など agent が普段読む面に書かない。`ccmsg sidecar` の help は「hooks module がセッションのために走らせるもの」に留める。同じ uid のプロセスが daemon の socket に繋いで書くことは防がず (名乗りは接続の相手の親の process で確かめる、DR-0071 §4)、その段階の不審な動きは auto mode classifier が止める、という切り分けである
 
 ### 5. 届かなかった時は届けず、webui は確認が取れるまで文を消さない
 
-- **フォールバック禁止**: fill 不能時 (ダイアログ中、検証済み hyoui 端末なし、headless、module 未読込) は低信頼経路へフォールバックせず、理由を webui へ返す
-- **確認まで下書き保持**: webui は送信成功の確認が取れるまで、送信文を textarea と `localStorage` から削除しない (kawaz 2026-10-06)
-- **成功の定義**: composer 由来の `prompt.submit` (`origin.kind: "composer"`) で fill 文と一致し `next` が `drop` 以外で終わった時点を成功 (`accepted`) とする (bash mode は §3 の `prompt.change` `clear` 時点)。`prompt.submit` は tool 実行中や応答 stream 中の Enter でも即座に発火する (`next` は 9〜15ms で resolve、DR-0039 前提確認) ため、busy 中でも Enter 直後に確定応答を返せる。一致判定には `samePrompt` を用いる
-- **未確認 (`unconfirmed`) の表示と自動消去**:
-  - 期限内に成否が返らない場合、webui は「未確認」と表示して送信文を残す (二重再送の判断材料とする)
-  - 未確認送信と一致するユーザ発言行が transcript に現れた時点で、webui が自動的に未確認記録を消去する (下書きが送信文のままなら下書きも消去。「届いていたので消す」ボタンは手動逃げ道として残す、kawaz 2026-11-22)
-  - 照合ルール: 両端空白除去 + 先頭 `/` バッククォート囲みで一致 (`promptTextKey` / `sameLandedText`、protocol の `landed-prompts.ts`。添付リンク `[FILE1:x.txt](/tmp/…)` もそのまま一致。Claude Code 2.1.330 実測 [findings](../findings/2026-11-22-dr62-btw-cache-and-prompt-concat.md))。`type:"user"` 行と `type:"attachment"` / `queued_command` (`origin.kind:"human"`, `queuedPersonPrompt`) の両方を対象とし、1 行 = 1 送信で古い送信から順に対応付ける (`pairLandedPrompts`)
-  - 取得契機と時計合わせ: 入力欄は TL 外 (Files / Status) にも出るため窓の行に依存せず、`peers` の `last_user_input_at` が比較時刻以降になった時点で op `prompt_rows` (`since`) を呼んで照合する。端末時計のずれを防ぐため、daemon は `unconfirmed` 応答に受信時刻 (`received_at`) を付与し、webui はそれを比較時刻に使う (応答喪失時のみ端末送信時刻で代替)
-- **事前状態通知 (`input_readiness`)**: 送信前から到達不能が判明している理由 (module なし、hyoui 端末なし、id 変化、終了済み) は daemon が `input_readiness` として `peers` と `session_status` に載せ、run 名乗り・離脱時に push する。webui は入力欄を無効化せず近くに原因と対処を表示する (送信失敗時と同一文言)。Terminal タブも同じ判定を使い、`no_terminal` / `ended` では黒い iframe の代わりに同じ語彙で原因と対処を表示する
+- fill できない時 (ダイアログ表示中、自分の端末と確かめた hyoui の端末が無いセッション (§3)、headless、module が読まれていない環境) は別の経路に落とさず、理由 (ダイアログ中 / 端末なし / module なし) を webui に返す。人の入力が信用度の低い経路に黙って落ちるより、届かなかったことが分かる方を取る
+- webui は送信した文を、成功の確認が取れるまで入力欄 (textarea) と localStorage から消さない。送ったつもりで入力欄が消え、実は届いていなかった、という負担を人に負わせない (kawaz 2026-10-06)
+- 成功は、fill した文の `prompt.submit` が通った時点とする (kawaz 2026-10-06)。composer から入った submit (`origin.kind: "composer"`) で、文が fill した文と一致し、`next` が drop 以外で終わった時 (event の対応は [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §2)。bash mode のコマンドはこれを起こさないので、Enter が composer から取った時点 (§3 の `mode: "bash"`) とする。fill の成功や Enter の送出は、文が session に入った証拠にならない。module はこの時点で `prompt.send` の返事 (`accepted`) を返し、daemon が webui に返す
+- `prompt.submit` は turn 実行中でも Enter の時点で起きる (tool の実行中の Enter では `next` が 9〜15 ms で resolve し、応答の stream の最中の Enter でも Enter の時点で受け付けになった。DR-0039 の「前提の確認」)。したがって busy でも成功の報告は Enter 直後に返せる。transcript の `queued_command` 行や `session.append` は model に届いた時点で現れるので、成功判定には使わない
+- 人の入力かどうかは、submit の出所 (`origin.kind: "composer"`) と、fill した文との一致 (`samePrompt`、下の照合と同じ部品) で判定する
+- 一定時間内に成功も失敗も返らない時、webui は「未確認」と示し、文は残したまま送信済みかもしれないことが分かるようにする (実際には届いていて報告だけが失われた場合に、人の再送で二重になるのを避ける判断材料。届いていれば TL に人の発言として現れる)
+- 未確認の送信は、送った文がセッションの transcript に人の発言として現れたら届いたものとして webui が自分で消す (kawaz 2026-11-22: 重い処理の最中や Waiting の間に送ると、transcript に載るのが待ちの期限より後になり、載った後も人が「届いていたので消す」を押すまで注記が残っていた)。消し方は「届いていたので消す」と同じ (記録を消し、下書きが送った文のままなら下書きも消す)。ボタンは照合できない時の逃げ道として残す
+  - 照合の材料: 送った文 (記録の本文の placeholder を送信の時と同じく解決した文) と、daemon が `user_prompt` を受けた時刻 (daemon の時計)。その時刻以降の時刻を持つ人の発言の行の本文と比べる
+  - 比べ方: 両端の空白を除き、頭の `/` を §1 のとおり囲んだ形で一致 (`promptTextKey` / `sameLandedText`、protocol の `landed-prompts.ts`)。記録の `/rename red` と transcript の "`/rename` red" は同じ文になる。harness は人の入力を取る時に、待機中に送った文は末尾の空白・改行を、turn の最中に送った文は先頭の空白も落とす。中の空行・タブ・行頭の空白は残り、長い文 (約 2900 字) も畳まれず、添付のリンク (`[FILE1:x.txt](/tmp/…)`) もそのまま。続けて送った 2 件は連結されず 1 件 1 行 (Claude Code 2.1.330、`user_prompt` の経路の実測、[findings 2026-11-22](../findings/2026-11-22-dr62-btw-cache-and-prompt-concat.md))。module が受け付けを判定する照合 (`samePrompt`、hooks/prompt-send.ts) も同じ部品を使う
+  - 人の発言の行は 2 つの形で来る: 待機中や応答の文の stream 中に送ったものは `type:"user"` の行 (stream 中のものは `promptSource:"queued"` で、時刻は dequeue の時)。tool の実行中に送ったものは `type:"user"` の行が出ず、`type:"attachment"` / `attachment.type:"queued_command"` の行 (`attachment.prompt` が文、`origin.kind:"human"`、時刻は enqueue の時) になる。照合は両方を見る。どちらも TL が人の発言 (`user-prompt`) として描く行で (DR-0058 §11)、後者が人のものかは `queuedPersonPrompt` (protocol) が決める
+  - 1 つの行は 1 つの送信にだけ当てる。同じ文を 2 回送った時は、古い送信から順に、まだ当てていない最も早い行を当てる (`pairLandedPrompts`、protocol の `landed-prompts.ts`)
+  - 照合の契機と行の取り方: 入力欄は Timeline の窓の外 (Files / Status) でも出るので、窓の行は使わない。daemon が peers の行に載せる `last_user_input_at` (transcript の人の入力の時刻、TL を開いていなくても push される) が、未確認の送信のどれかの比べる時刻 (下記) 以降になった時 (開いた時に既にそうなら開いた時) に、op `prompt_rows` に最も古いその時刻を `since` に付けて聞き、返った行から人の発言を取り出して照合する。発言の判定を webui の TL の 1 か所に置き (DR-0058 §11 と同じ)、照合は記録を持つ webui (localStorage が正本) で行う
+  - 比べる時刻は daemon の時計に揃える: transcript の行の時刻はセッションの機械 (daemon と同じ) の時計で書かれ、webui の端末 (iPad 等) の時計とはずれうる。端末の時計で比べると、端末の時計が進んでいる時にすぐ載った行を送る前の行と見て消せない。そこで daemon は `user_prompt` の `unconfirmed` の返事に、依頼を受けた時刻 (`received_at`) を付け、webui は記録に `receivedAt` として持つ。返事を失った送信 (接続が切れた、webui の期限が来た、送信中にページが消えた) は daemon の時刻を持たないので、送った時刻 (端末の時計) で代える
+- 届かないことが送る前から分かる理由 (module が無い、hyoui の端末が無い、セッションの id が変わった、終了した) は、daemon が `input_readiness` として peers の行と session_status に載せ、webui は入力欄の近くに原因と対処を出す。判定は送信と同じ材料 (名乗った生きている run と、名乗りの `HYOUI_SESSION_ID`) で行い、run の名乗りと去り (§3) を契機に push する
+- 送る前の表示と、送って同じ理由で届かなかった時の表示は同じ文言にする。入力欄は無効化せず、送る瞬間にしか分からない理由 (ダイアログ等) は送信の結果で返す
+- Terminal タブも同じ判定を使い、端末が無い (`no_terminal`) か終了した (`ended`) セッションでは iframe を出さず、その場所に同じ語彙で原因と対処を出す。黒いままの iframe では再描画待ちか端末が無いのか見分けがつかないため
 
 ## Alternatives Considered
 
-- **案 A: 1on1 room を残し、room 配送内でユーザ msg のみ fill + Enter に切り替える**: 不採用。composer 投入できるなら room を経由する意味がなく、transcript と room jsonl の二重記録と突き合わせ負債が残る
-- **案 B: `$.prompt.submit({ text, asUser: true })` で投入する**: 不採用。§4 のとおり harness 上でユーザ入力にならず、ダイアログ中でも turn が走ってしまう
-- **案 C: module 依頼に daemon 専用の秘密 token を付ける**: 不採用。同一 UID のエージェントは `hyoui input` で任意端末へ打鍵できるため完全な境界にならず、公式経路を作らず抜け道は classifier に委ねる方針 (§4) とする
+- 案 A: 1on1 room を残し、room 配送の中で人の msg だけ fill + Enter に切り替える
+  - 不採用理由: 1on1 room は注入口が subscribe しか無かった時期の器で、composer に入れられるなら room を経由する意味が無い。room を残すと、人の入力の記録が transcript と room jsonl に二重になり、webui の TL で突き合わせが要る
+- 案 B: `$.prompt.submit({ text, asUser: true })` で入れる
+  - 不採用理由: §4 のとおり、harness から見て人の入力にならず、ダイアログ中でも turn が走る。hyoui が不要になる利点はあるが、人の入力と同一であることを優先する
+- 案 C: module への依頼に daemon だけが知る token を付ける
+  - 不採用理由: 同じ uid の agent は `hyoui input` で今も任意の端末に打鍵でき、token は完全な境界にならない。公式の経路を作らず、抜け道の利用は classifier に任せる (§4)
 
 ## Consequences
 
-- **webui**: `OneOnOneComposer` をセッション宛て入力欄へ改め、`user_prompt` 送信・未達/未確認表示・確認までの下書き保持 (§5) を実装する
-- **daemon**: `user_prompt` op・module 依頼送出・`sidecar_reply` 受信を持ち、1on1 room 作成・配送・`reply_via` 1on1 分岐を削除する
-- **plugin**: hooks module と中継プロセス (`ccmsg sidecar pipe`、DR-0071) を導入する。function hooks 無効環境では §1 の経路は使えない (§5 の理由を返す)
-- 封筒前提の読み取り (`ccmsg-direct-transcript.ts`、`session-user-input.ts`、`session-dump.ts`、`transcript-model.ts` の `u1` バブル化) は 1on1 封筒が来なくなる前提で見直す。既存 1on1 room ログは読み取り専用閲覧で参照する ([DR-0036](./DR-0036-retire-rooms-for-p2p.md) §2)
-- fill〜Enter 間のユーザ打鍵混入リスクは、module 内で即座に Enter 送出することで数十 ms まで短縮する (§1)
+- webui: `OneOnOneComposer` はセッション宛の入力欄になり、`user_prompt` を送る。届かなかった時・未確認の時の表示と、確認が取れるまで文を残す保持 (§5) が要る
+- daemon: `user_prompt` op、module への依頼の書き込み、返事の受け取り (`sidecar_reply`) を持つ。1on1 room の作成・配送・`reply_via` の 1on1 分岐を削る
+- plugin: hooks module と、module が daemon と繋ぐ中継プロセス (`ccmsg sidecar pipe`、DR-0071) が入る。function hooks が無効な環境では §1 の経路は使えない (§5 のとおり理由を返す)
+- 封筒を前提にしていた読み取り (`packages/protocol/src/ccmsg-direct-transcript.ts`、`packages/daemon/src/session-user-input.ts`、`packages/daemon/src/session-dump.ts`、webui の `transcript-model.ts` の u1 バブル化) は、1on1 の封筒が来なくなる前提で見直す。人の入力は transcript 上で手入力と同じ形になるので、u1 バブル化の特別扱いは不要になる
+- 既存の 1on1 room のログは、ほかの room と同じく読み取り専用の閲覧で読む ([DR-0036](./DR-0036-retire-rooms-for-p2p.md) §2)
+- fill と Enter の間に人が端末で打鍵すると文が混ざる (findings の実用的な示唆)。module が fill の成功を見てすぐ Enter を送ることで、この間を数十 ms に縮める (§1)
 
 ## 関連
 
 - [DR-0034](./DR-0034-peer-socket-injection.md) — peer 注入 (セッション発の msg は引き続きこの経路)
 - [findings 2026-10-06 composer fill と asUser submit](../findings/2026-10-06-composer-fill-and-asuser-submit-2.1.290.md) — 実機検証
-- [findings 2026-11-22 頭が / の文](../findings/2026-11-22-fab-leading-slash.md) — composer が slash コマンドとして読む条件と先頭バッククォートの挙動
-- `kawaz/ccmsg` の `docs/decisions/DR-0016` — v2 の同方式 (§2.2 人の入力、§5 サイドカー)
+- [findings 2026-11-22 頭が / の文](../findings/2026-11-22-fab-leading-slash.md) — composer が slash コマンドとして読む条件と、頭をバッククォートにした文の届き方
+- kawaz/ccmsg の `docs/decisions/DR-0016` — v2 の同方式 (§2.2 人の入力、§5 サイドカー)

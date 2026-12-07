@@ -1,9 +1,11 @@
-// DR-0069: スマホ幅で sessions が非表示の間、`.session-panes` は左ペインと本文をスナップ点とする
-// 横スクロールコンテナになり、本文側スナップ点 (右端、1px 誤差許容) でスクロール停止した時に
-// 隠すボタンと同じ状態・永続化で左ペインを閉じる。右端以外や横スクロール不能時は何もしない。
-// 非表示化時に scrollLeft を左端 (0) へ戻し、スワイプ途中の位置を残さない。
-// スナップやスワイプ実挙動は CSS/ブラウザ依存のため e2e/pane-swipe.e2e.ts で検証し、
-// ここでは `.session-panes` の寸法をスタブして scrollend を直接発火する。
+// 何を保証するか (DR-0069、kawaz 2026-11-30): スマホの幅で sessions が隠れている間、
+// セッションの画面 (.session-panes) は左ペインと本文をスナップ点にした横スクロールの
+// 箱になり、本文のスナップ点 (右端) でスクロールが止まった時に、隠すボタンと同じ
+// 状態・同じ覚え方で左ペインが隠れる。右端でない所で止まった時、箱でない (横に
+// スクロールしない) 時は何もしない。右端は 1px のずれまで右端とみなす。隠した時は
+// 箱の位置を左端 (左ペインのスナップ点) に戻し、指の動きの跡を残さない。
+// 箱になるか・指で動くか・スナップは CSS とブラウザのもので e2e (pane-swipe.e2e.ts)。
+// ここは .session-panes の寸法を差し替え、scrollend を直に送る。
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
@@ -131,8 +133,9 @@ describe("the Files panes' scroll stopping", () => {
     expect(sessionStorage.getItem(FILES_KEY)).toBe("0");
   });
 
-  // scrollLeft を右端のまま残して非表示にすると、コンテナが横スクロール対象外になっても
-  // ブラウザが位置を記憶し続け、次回 ☰ で左ペインを開いた際に左画面外から始まってしまう。
+  // 箱の位置は指の動きの途中の値で、左ペインが在るかは store だけが持つ。隠した
+  // 時に右端のまま残すと、ブラウザは箱でなくなった間もその位置を覚えていて、次に
+  // ☰ で出した左ペインが画面の左の外から始まる (kawaz 2026-12-03)。
   test("stopped at the viewer, puts the panes back at the tree's snap point as it hides the tree", async () => {
     const { panes, pane } = await open();
     await act(() => stopAt(panes, MAX_SCROLL, MAX_SCROLL));

@@ -322,6 +322,7 @@ export interface AppState {
   /** Web gateway (hyoui) の base URL。hello response の `terminal_gateway_url` を保持する。
    * SessionView の Terminal タブは、この値が非 null かつ agent の `hyoui_session_id` が
    * 解決済み (または端末が無い理由を daemon の `input_readiness` が返している) 場合にのみ表示する。
+   * (docs/issue/archive/2026-07-21-webui-terminal-tab-embed.md)。
    * daemon の `<configDir>/config.json` で未設定なら null。 */
   terminalGatewayUrl: string | null;
   /** hello response の `llm_usage_available`。daemon が LLM gateway の usage

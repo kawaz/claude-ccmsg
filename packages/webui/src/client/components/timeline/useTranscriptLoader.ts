@@ -164,8 +164,9 @@ export function useTranscriptLoader({
     void appendTranscriptIntoStore(store, ws, sid, resyncEnd(), agentOpts);
   }, [active, sid, timeline.needsResync, connStatus, store, ws, agentOpts]);
 
-  // Auto-refresh on Timeline visit: SessionTreeState's timeline cache is
-  // intentionally preserved across tab/session switches (store.ts's
+  // Auto-refresh on Timeline visit (TLR-Q1=b,
+  // docs/issue/archive/2026-07-14-session-tl-refresh-on-revisit.md):
+  // SessionTreeState's timeline cache is intentionally preserved across tab/session switches (store.ts's
   // newSessionTree — clicking Files/Rooms and returning must not discard
   // what's already loaded), but the transcript_subscribe is torn down
   // alongside the Timeline's unmount. Any live-tail updates that landed

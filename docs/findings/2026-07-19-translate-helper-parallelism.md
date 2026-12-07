@@ -19,9 +19,9 @@
 ## 実用的な示唆 / ベストプラクティス
 
 - **helper の並列化は実装しない（現状維持）。** DR-0023 の 1 op = 1 段落の設計は helper 側での並列度に依存していない。
-- **判断根拠**: `Translation.framework` がデバイス側で直列化しているため、helper 内で session / Task / process を増やしても total は変わらない。並列化コード（Actor Writer、Dispatcher、TaskGroup 管理）の複雑さと first response 悪化だけが残る（`design-priority.md`「悪くする変更を入れない」）。
+- **判断根拠**: `Translation.framework` がプロセス / デバイス側で直列化しているため、helper 内で session / Task / process を増やしても total は変わらない。並列化コード（Actor Writer、Dispatcher、TaskGroup 管理）の複雑さと first response 悪化だけが残る（`design-priority.md`「悪くする変更を入れない」）。
 - **1 op = 1 段落を維持する**: 1 request に 8 段落を詰め込むと 4–8s の処理中に daemon からキャンセルする手段がない。1 op = 1 段落なら入力長比例の watchdog を段落単位で発火でき、次段落の受信も独立に進む。
-- **webui 側の並列送信（`Promise.all(paragraphs.map(...))`）を維持する**: helper が直列でもリクエスト発火が並列なら先頭段落から順次到着し、UI へ段落単位で流し込める（実測上も先頭段落が最初に完了する）。
+- **webui 側の並列送信（`Promise.all(paragraphs.map(...))`）を維持する**: helper が直列でもリクエスト発火が並列なら先頭段落から順次到着し、UI へ段落単位で流し込める。webui が段落間で await にすると first response が入力順の 1 番目に固定される (= 現状) が、それは並列送信でも変わらない (先頭が最初に完成するのが実測値だから)。
 - **将来 `Translation.framework` が並列化されたら再実測する**: 同じベンチスクリプト（`scratchpad/bench.ts`）で回帰確認できる。
 - **kawaz 指摘への回答**: 直列 `readLine()` は「並列化サボり」ではなく **`Translation.framework` の制約に合わせた設計**であり、並列化しても総所要時間は変わらない（むしろ first response が遅くなる）。現行の Apple 翻訳エンジン API では helper 内の並列度向上は不可能。
 

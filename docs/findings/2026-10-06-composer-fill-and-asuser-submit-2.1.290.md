@@ -70,7 +70,7 @@ DR-0035 段 1 の実装 (claude-ccmsg plugin の hooks module) を、隔離 conf
 - 受付 (ユーザ入力を harness が受け取ったこと) の確認は `classic.UserPromptSubmit` で Enter 直後に取れる。busy でも遅れない。model への到達は `session.append` の配送側 (`door=delivery`) まで待つ必要がある
 - サイドカーの socket は `srw-------` (0600) で作る
 - Enter は mod 自身が `hyoui input --namespace=<ns> <id> key:Enter` を `$.process.run` で実行すればよい。`<id>` と `<ns>` は `$.env.get` で `HYOUI_SESSION_ID` / `HYOUI_NAMESPACE` から取得する。fill 成功後、宛先が自セッションであることを照合してから送る
-- ダイアログ中は fill が拒否される (`refusal:"dialog"`) ため、メッセージを保留して再試行する設計にする。再試行の契機は専用 event が見当たらないため、`tool.call` の `next` resolve → `turn.complete` → `ui.render` (`AbovePrompt`) の並びを候補にする
+- ダイアログ中は fill が拒否される (`refusal:"dialog"`) ため、メッセージを保留して再試行する設計にする。再試行の契機は専用 event が見当たらない。候補: `tool.call` の `next` resolve、`turn.complete`、`ui.render` (`AbovePrompt`)。そこで fill を再試行する
 - 隔離 claude の認証は、起動コマンドの `--settings` に `apiKeyHelper` と `env.ANTHROPIC_BASE_URL` をセットで渡す形が通った (ヘルパの鍵は llm-gateway 用なので BASE_URL も同じ gateway を指す必要がある)。隔離 config の settings.json には何も書かない。env を名前で引き継ぐ形や lab-setup の手順 (認証値を隔離 settings に写す) よりこの形を推奨する
 
 ## 一次資料との差分

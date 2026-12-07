@@ -55,7 +55,8 @@ import {
   type WorkflowDrilldownAgentView,
 } from "../session-status-view.ts";
 
-/** agentId → workflow drilldown view の逆引き。同一 agentId が複数 run に
+/** docs/issue/archive/2026-07-21-session-tree-workflow-tui-parity.md:
+ * agentId → workflow drilldown view の逆引き。同一 agentId が複数 run に
  * 出現する事はない (workflows/<runId>/ の一意 subagent id) が、pause→resume で
  * 同じ run が複数 Workflow toolUseResult を持つ場合に備えて dedup 後の workflows
  * から作る。呼び出し側 (TimelinePanes) が snapshot.workflows を渡さない場合は空 Map。 */
@@ -407,8 +408,10 @@ function WorkflowPhaseRow({
 }) {
   // workflow 配下は内部含めてデフォルト全閉にする。
   const [open, setOpen] = useState(false);
-  // 宣言済みだが member 0 & total 0 の phase は未開始として淡色表示する。
-  // members が居るが未 done は進行中 (done < total) のため淡色にしない。
+  // docs/issue/archive/2026-07-21-session-tree-workflow-tui-parity.md の #3:
+  // 宣言済みだが member 0 & total 0 の phase は「未開始」として淡色表示
+  // (index + title、TUI の「3 Finalize」形式)。members が居るが未 done は
+  // 進行中 (done < total) のため淡色にしない。
   const isEmpty = phase.members.length === 0 && phase.total === 0;
   const errorCount = countPhaseErrors(phase, makeStateResolver(drillLookup));
   const cls =

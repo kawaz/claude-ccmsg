@@ -978,10 +978,10 @@ describe("attachmentUrlFromPath (DR-0015 §2.6)", () => {
     const got = attachmentUrlFromPath("/tmp/claude-ccmsg-501/attachment/uuid.PNG");
     expect(got?.isImage).toBe(true);
   });
-  // daemon が FAB 下書きやコメント用に state dir 配下へ移した添付 (DR-0062 P29):
-  // 末尾の `/sessions/<sid>.att-<uuid v4><ext>` で判別して `/attachment/<ファイル名>` に
-  // 変換する (state dir の場所自体は環境依存のため prefix は見ない)。
-  // これにより下書き・コメント本文の [FILE<n>:<name>](<path>) が画像として表示される。
+  // daemon が FAB の下書きとコメントのために state dir の下へ移した添付 (DR-0062 P29):
+  // `<sid>.att-<uuid v4><ext>` の名前を、パスの末尾の `/sessions/<名前>` で見分けて
+  // 同じ route (`/attachment/<名前>`) に写す。state dir の場所は環境で違うので頭は
+  // 見ない。届いた下書き・送ったコメントの本文の [FILE<n>:<name>](<path>) が画像で出る。
   const SID = "aaaaaaaa-0000-4000-8000-000000000001";
   const KEPT = `${SID}.att-11111111-1111-4111-8111-000000000001`;
   test("a file kept under the state dir's sessions/ is rewritten by its name", () => {
@@ -996,7 +996,8 @@ describe("attachmentUrlFromPath (DR-0015 §2.6)", () => {
     expect(attachmentUrlFromPath(`/tmp/x/s/sessions/${KEPT}`)?.url).toBe(`/attachment/${KEPT}`);
   });
 
-  // sessions/ 配下の別ファイル (.json・コメント・キュー等) や命名規約外のパスは変換しない。
+  // sessions/ の他のファイル (セッションの .json・コメント・キュー) と、形に合わない名前は
+  // 写さない。daemon も同じ形のものしか配らない。
   test("no other file of sessions/, nor a name not of the kept shape, is rewritten", () => {
     for (const other of [
       `/s/sessions/${SID}.json`,
@@ -1518,7 +1519,7 @@ describe("parseMarkdownDocument / <details> folding", () => {
   });
 });
 
-// GFM task lists (QUESTIONS.md arbitration UX). The parser
+// GFM task lists (kawaz r55: QUESTIONS.md arbitration UX). The parser
 // consumes the `[ ]` characters, so a task item that rendered as a bare <li>
 // would lose them from the display entirely — the checkbox is the rendering
 // of those characters, and is merely disabled where it can't be clicked.

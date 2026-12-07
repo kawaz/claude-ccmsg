@@ -3,16 +3,16 @@
 // `sessionStatuses` — the Status tab, the sidebar badge and the composer all
 // read the store, so a field dropped here is missing from all of them.
 //
-// DR-0020 Addendum 2026-11-09 (終了済みセッション):
-//   - 購読が拒否されても終了済みで transcript 手掛かりがなくても、Status タブはエラー画面に
-//     差し替えず通常レイアウト (計器・セッション情報・セッション操作・危険ゾーン) を維持し、
-//     未取得値は「—」とする
-//   - 生存セッション (peers または agents に存在) の購読失敗時は、通常レイアウト上部に
-//     「Status を読み込めません: <理由>」を併記する (終了済みセッションでは出さない)
-//   - 「読み込み中…」は購読して応答を待っている間のみ表示する
-//   - peers・agents・ブックマーク・検索ヒットのいずれにもない終了済みセッションは sid で
-//     session_search を 1 回実行し、見つかった searchHit から Status 購読・CWD・起動や
-//     Timeline 読み込みを復旧する (閲覧中に終了した場合も同様。見つからなければ空レイアウトのまま)
+// 何を保証するか (DR-0020 Addendum 2026-11-09 の終了済みのセッション、kawaz 2026-11-24):
+//   - 状態の購読が断られても、終了済みで transcript の手掛かりが何も無くても、Status タブは
+//     エラーや状況の説明の文に置き換わらず、普段の枠 (計器・セッション情報・セッション操作・
+//     危険ゾーン) で描かれ、取れない値は「—」になる
+//   - 生きているセッション (peers か agents の行に居る) の購読の失敗は、枠の頭に「Status を
+//     読み込めません: <理由>」を枠と一緒に出す。終了済みのセッションの失敗は何も言わない
+//   - 「読み込み中…」は購読して状態を待っている間だけで、購読しないセッションでは出ない
+//   - peers にも agents の行にも栞・検索のヒットにも無いセッション (終わったもの) は、sid で
+//     session_search を 1 回引き、見つかればそのヒット (searchHit) で Status の購読・CWD・
+//     起動、Timeline の読み込みが戻る。開いたまま終わった時も同じ。見つからなければ枠のまま
 import { afterEach, describe, expect, test } from "bun:test";
 import { h } from "preact";
 import type { AgentInfo, PeerInfo, ReplyOf, SessionSearchHit } from "@ccmsg/protocol";

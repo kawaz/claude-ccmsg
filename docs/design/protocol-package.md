@@ -21,13 +21,13 @@ flowchart TB
     Index["index.ts (全 re-export / 共通定数)"]
     subgraph BundleSafe["hooks bundle 境界 (valibot + protocol 内のみ)"]
       Core["基盤: parse.ts / json-value.ts"]
-      Sidecar["サイドカー: sidecar / peer-tools* / request-override / event-samples / launch"]
-      SubShared["サブパス共有: ccmsg-address / protocol-version"]
+      Sidecar["サイドカー・tool: sidecar / peer-tools* / request-override / event-samples / launch"]
+      SubShared["その他のサブパス: agy / comment-reply / nothing-to-reply / permit-request / landed-prompts / module-op / protocol-version / session-files"]
     end
     Wire["wire: request-* / response-* / stream-event / frame / session-status / userscript / project-auto-mode"]
-    CCFiles["Claude Code 由来: transcript-* / agent-meta / session-files / workflow-run"]
+    CCFiles["Claude Code 由来: transcript-* / agent-meta / workflow-run"]
     CcmsgFiles["ccmsg ファイル・HTTP: storage-event / allowed-origins / say-dictionary / attachment-upload / paths"]
-    Utils["共通ユーティリティ: search-query / file-search-query / webui-url / tree-order / version* / config-migration / ccmsg-direct-transcript"]
+    Utils["共通ユーティリティ: search-query / file-search-query / webui-url / tree-order / version* / config-migration / ccmsg-address / ccmsg-direct-transcript"]
   end
 
   Daemon --> Index
@@ -45,7 +45,7 @@ flowchart TB
   CcmsgFiles --> Core
 ```
 
-`src/index.ts` は全ファイルを re-export し、daemon・CLI・webui は `@ccmsg/protocol` から import する。hooks module (`hooks/` の `register.ts` とその依存) だけは bundle サイズを絞るため、サブパス (`@ccmsg/protocol/parse`、`@ccmsg/protocol/sidecar`、`@ccmsg/protocol/address`) から import する。`index.ts` 自体は系統をまたぐ定数 (`ADMIN_ID`、各種上限値・既定値、`ErrorCode`) と `Identity` 型を持つ。
+`src/index.ts` は全ファイルを re-export し、daemon・CLI・webui は `@ccmsg/protocol` から import する。hooks module (`hooks/` の `register.ts` とその依存) だけは bundle サイズを絞るため、`packages/protocol/package.json` の `exports` にあるサブパスから import する。hooks が import しているのは `parse`・`sidecar`・`peer-tools`・`peer-tools-text`・`request-override`・`event-samples`・`launch`・`agy`・`comment-reply`・`nothing-to-reply`・`permit-request`・`landed-prompts`・`module-op`・`protocol-version`・`session-files`・`json-value` の 16 個 (`hooks/*.ts` のテスト以外)。ルートの `@ccmsg/protocol` からは型だけを `import type` で読み (`module-pipe.ts`・`transcript-push.ts`)、bundle には入らない。`index.ts` 自体は系統をまたぐ定数 (`ADMIN_ID`、各種上限値・既定値、`ErrorCode`) と `Identity` 型を持つ。
 
 ## ファイルの系統
 

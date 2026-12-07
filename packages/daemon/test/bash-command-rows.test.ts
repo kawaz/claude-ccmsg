@@ -9,7 +9,7 @@
 //     付いた行、assistant 行はコマンドとみなさない
 //   - subagent / teammate 行は対象外 (bash mode はメインスレッドのみ)
 //   - push で受けた新規行のコマンドを user role の購読者に送る。キャッチアップで
-//     既読の行が compaction で再 push されても送らない
+//     読み込み済みの行が compaction で再 push されても送らない
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -120,7 +120,7 @@ async function writeAndPush(session: TestClient, file: string, command: string):
 describe("ev:bash_command_ended", () => {
   // 何を保証するか: push で受けた新規 `<bash-input>` 行のコマンドを、対象セッションの
   // sid とともに user role の購読者へ送る。キャッチアップ (live 移行時のファイル先頭からの
-  // 読み込み) で既読の行が compaction で再 push されても送らず、subagent 行も送らない。
+  // 読み込み) で読み込み済みの行が compaction で再 push されても送らず、subagent 行も送らない。
   // 最初に届く ev が新規行のものであることで、先行 push が何も送らなかったことを検証する。
   test("tells the tabs of a pushed new row, and not of one read before", async () => {
     const ctx = await startInProcessDaemon();

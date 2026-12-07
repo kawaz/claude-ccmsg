@@ -1,4 +1,5 @@
-// 開きっぱなしのタブが古い bundle のまま新しい daemon と通信し続けるのを防ぐ。
+// 開きっぱなしのタブが古い bundle のまま新しい daemon と通信し続けるのを防ぐ
+// (docs/issue/archive/2026-09-03-webui-auto-reload-on-version-mismatch.md)。
 // webui の bundle は daemon プロセスが serve 時に 1 度だけ build して保持するため、
 // daemon が新バージョンで再起動すると既存タブの JS だけが古いまま残る。
 // wire protocol が変わった場合、古いタブは全リクエストが `bad_request` になって沈黙する。

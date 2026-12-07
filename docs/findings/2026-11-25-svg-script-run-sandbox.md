@@ -1,87 +1,88 @@
-# SVG スクリプトを sandbox iframe で実行するランナーの抜け道実測 (2026-11-25)
+# svg のスクリプトを sandbox の iframe で動かす受け皿: 抜け道の実測 (2026-11-25)
 
-SVG 内のスクリプトを sandbox と CSP 下で実行した際に何ができて何が止まるかを実測した記録。[DR-0067](../decisions/DR-0067-svg-script-run.md) では SVG 実行を preview ([DR-0030](../decisions/DR-0030-sandbox-origin-serving.md)) の sandbox origin へ載せる方式を採用しており、本記事で比較した専用ランナー構成自体は採用していない。preview と同一応答ヘッダでの結果は「preview と同じ応答ヘッダで SVG を開いた場合」を参照。webui へ SVG スクリプト実行機能を追加する検討として、4 種のランナー配置 (webui origin URL / sandbox origin URL / `srcdoc` / `data:` URL) と、それぞれ 1 段構成 (ランナー文書内に SVG を直接配置) / 2 段構成 (ランナー内の sandbox `srcdoc` に配置) を比較し、スクリプトが制限外へ脱出できるか検証した。
+svg のスクリプトを sandbox と CSP の下で動かした時に、スクリプトにできることを測った記録。[DR-0067](../decisions/DR-0067-svg-script-run.md) は、svg の実行を preview ([DR-0030](../decisions/DR-0030-sandbox-origin-serving.md)) の sandbox origin に載せる形にしていて、ここで比べた受け皿の形は使っていない。preview と同じ応答ヘッダでの結果は「preview と同じ応答ヘッダで svg を開いた時」にある。webui に「svg のスクリプトの実行」を入れる時の受け皿の形を 4 つ (webui の origin の URL から配る / sandbox origin の URL から配る / webui が srcdoc で作る / webui が `data:` の URL で作る) と、それぞれの 1 段 (svg を受け皿の文書に入れる) と 2 段 (受け皿の中の sandbox の srcdoc に入れる) で比べ、svg のスクリプトが制限の外に出られるかを試した。
 
-- ブラウザ: Playwright 1.65.1 の Chromium 159.0.8154.6 (headless shell、特記箇所は channel `chromium` 同版) および WebKit 27.2 (いずれも headless)、bun 1.4.4、macOS
-- 隔離した loopback サーバとテストブラウザのみで検証 (ccmsg daemon および実ブラウザは不使用)
-- 実測日: 2026-11-25 (対照 1・2 および案 A〜D)、2026-11-26 (案 E・F、form 対照、cache と CSP、描画 vs 実行の見え方、非 SVG 入力の解釈、ランナー自身の storage、別窓・別 frame からのメッセージ注入、無限ループ SVG の停止、preview と同ヘッダでの SVG 実行)
-- 同作者の別ツール dirview も同日に同じ 2 段構成を実測している (dirview リポジトリ `docs/findings/2026-11-25-svg-script-runner.md`)。本記録は同検証項目を ccmsg の前提 (webui 文書に CSP なし、sandbox origin あり) で埋め直し、追加項目を検証したもの
+- ブラウザ: Playwright 1.65.1 の Chromium 159.0.8154.6 (headless shell。断りのある所は channel `chromium` の同じ版) と WebKit 27.2 (どちらも headless)、bun 1.4.4、macOS
+- 試したのは隔離した loopback のサーバとブラウザだけで、ccmsg の daemon と人のブラウザは使っていない
+- 実測の日: 2026-11-25 (案の対照 1・2 と A〜D)、2026-11-26 (案 E と F、form の対照、cache と CSP、描画と実行の見え方、渡した文字の読まれ方、受け皿の文書自身の storage、別の窓と別の frame からの送り付け、固まる svg の止め方、preview と同じ応答ヘッダで svg を開いた時)
+- 同じ人の別のツール dirview が、同じ日に同じ 2 段の形を実測している (dirview のリポの `docs/findings/2026-11-25-svg-script-runner.md`)。ここは、その表の試し方を ccmsg の前提 (webui の文書に CSP が無い、sandbox origin がある) で埋め直し、行を足したもの
 
 ## 判明した事実
 
-- ブラウザ内で SVG スクリプトに許される操作 (通信・遷移・storage / DOM アクセス) は、ランナーの配置場所 (webui origin URL / sandbox origin URL / `srcdoc` / `data:` URL) では変わらなかった。挙動を分けたのは 1 段構成か 2 段構成 (内側の sandbox `srcdoc`) か、および CSP の有無のみ (両ブラウザ)。配信側の性質 (応答種別・キャッシュ・ヘッダ・中間 proxy・Service Worker) は配置場所によって異なり、ここではキャッシュのみ検証した
-- 1 段構成では、SVG スクリプトが自 frame を外部 URL にも webui origin の HTML にも遷移させられ、遷移先文書はランナー CSP の外で動作して外部リクエストを送信できた (両ブラウザ、3 配置すべて)。ランナー自身の CSP `frame-src 'none'` (meta / 応答ヘッダとも) は自 frame の遷移を止めない。ccmsg の webui 文書には CSP がないため、dirview と異なり外部遷移も止まらない
-- 2 段構成では、検証した全遷移手段 (`location` 書き換え、meta refresh、リンク、form、`window.open`、ネスト frame、`data:` / `blob:`、親 frame および top 遷移) のいずれでも外部・webui 役サーバ双方へリクエストは届かなかった (両ブラウザ)
-- 2 段構成 + 後述の CSP Q の下では、HTTP・WebSocket リクエストは 1 本も届かなかった (`fetch`、XHR、WebSocket、EventSource、`sendBeacon`、`<a ping>`、画像、スクリプト、CSS、フォント、audio、object、embed、Worker、ネスト iframe。サーバ記録で確認、両ブラウザ)
-- **WebRTC は止まらなかった**。`RTCPeerConnection` に STUN サーバを指定すると、全案で UDP リスナーへ STUN パケットが届いた (両ブラウザ)。応答ヘッダまたは meta で CSP `webrtc 'block'` を追加しても到達した
-- **WebKit では `<link rel="preconnect">` の TCP 接続が届いた** (CSP 下の全案)。Chromium は sandbox 外の通常ページでも接続が出なかったため未確認
-- **WebKit では sandbox 内の `history.back()` が top (webui 役ページ) の履歴を戻した**。`history.go(-2)` では webui 役ページより前のページへ top が戻った (全案)。Chromium では top は動かない
-- webui 役ページの DOM・`localStorage`・`sessionStorage`・cookie は全案で読み書き不可だった (両ブラウザ)
-- ランナー応答ヘッダに `sandbox allow-scripts` があれば、iframe の `sandbox` 属性を省いてもランナーは opaque origin となり属性付与時と同結果だった (両ブラウザ)。一方 `srcdoc` ランナーは属性を省くと webui origin で動き、ランナー側スクリプトの自己検査 (`self.origin !== "null"`) のみが防波堤となった
-- sandbox のみ (CSP なし) からは外部・webui 役サーバ双方へリクエストが出る。webui 役への画像・no-cors `fetch`・frame 遷移 GET には `Origin` が付かず、XHR・WebSocket・`sendBeacon` には `Origin: null` が付いた (両ブラウザ)。さらに WebKit では画像・WebSocket・`sendBeacon`・`credentials: "include"` の `fetch`・frame 遷移に webui 役の cookie が付与され、webui が直接生成した `srcdoc` sandbox iframe からの `sendBeacon` では `Origin` が webui 役の origin になった (3/3 回)。Chromium では cookie は付かなかった
-- frame 遷移を `frame-src` で検査するのは遷移先 frame の親文書 CSP だった (両ブラウザ)。遷移開始文書自身の CSP ではない
-- 5 MiB の SVG を `postMessage` で渡して動作した。ランナー iframe を DOM から除去すると内包スクリプトは停止した (両ブラウザ)
-- SVG 内の無限ループにより、WebKit と Chromium headless shell では webui 役ページが応答不能になった (全案)。事前に予約した「iframe 除去タイマー」もループ中は走らなかった (5 秒終了ループなら終了後に回復)。一方 channel `chromium` ではページ応答が維持され、予約タイマーによる iframe 除去も実行された
-- `data:` URL のランナーは iframe の `sandbox` 属性なしでも opaque origin となり、ランナー・SVG 双方から webui 役の storage / DOM へ到達不可だった (両ブラウザ)。ただし内側 iframe の `sandbox` 属性も同時に外すと、SVG が新規ウィンドウを開きランナー frame を外部遷移させられた。応答ヘッダに `sandbox` を持つ URL ランナーは両属性を外しても堅牢だった
-- form 送信は sandbox (`allow-forms` なし) 単体でも止まる。`allow-forms` を追加した対照では送信が届き、そこへ CSP `form-action 'none'` を足すと止まった (両ブラウザ)
-- URL 配信ランナーを `immutable` キャッシュさせた場合、本文不変のまま応答ヘッダ CSP のみ強化しても、キャッシュ再利用時には旧 CSP が適用された (Chromium は全開き方、WebKit は同一タブ再オープン時)。`no-cache` + ETag では 304 応答ヘッダの新 CSP が適用された
-- ランナーは渡された文字列を HTML としてパースするため、`<foreignObject>` 内 HTML スクリプトやルートが SVG でない HTML 文字列のスクリプトも動作した。ただし実行環境は SVG と同一の sandbox + CSP 内に限定され外部リクエストは届かない
-- 静止画描画 (`<img>`) とスクリプト実行で、スクリプトなし SVG の見た目は多くのケースで画素一致したが、XML と HTML で解釈が異なる SVG (大文字要素名、SVG 内の HTML 要素) は描画結果が変わった
-- ランナーが自前生成した `MessagePort` のみで SVG を受け取る方式では、同一 origin の別ウィンドウ・別 frame・内包 SVG からランナー `window` へ `render` メッセージを注入しても描画されなかった (両ブラウザ)
-- webui 役文書に `frame-src data:` を設定すれば、1 段構成でも外部・webui origin への自 frame 遷移が止まり `data:` 遷移のみ通る (遷移先 `data:` 文書は元 CSP を継承)
-- preview (DR-0030) と同一応答ヘッダで配信した SVG は別タブ・iframe 双方でスクリプトが動作した。同ディレクトリ内ファイル読み取りは可能、外部・webui 役への `fetch` / 画像 / WebSocket は遮断、新規ウィンドウは不可だが自 frame の外部 URL 遷移は可能 (両ブラウザ)。iframe 表示時は WebKit で `history.back()` による親履歴後退および無限ループによる親フリーズが発生したが、`noopener` 別タブではどちらも起きなかった
+- svg のスクリプトにブラウザの中でできること (通信、遷移、storage と DOM への到達) は、受け皿の置き場 (webui の origin の URL、sandbox origin の URL、srcdoc、`data:` の URL) では変わらなかった。変えたのは、svg を受け皿の文書に入れるか (1 段)、受け皿の中の sandbox の srcdoc に入れるか (2 段) と、CSP の有無だけ (両ブラウザ)。配る側のこと (応答の種類、cache、ヘッダ、途中の proxy、service worker) は置き場で違い、ここでは cache だけを試した
+- 1 段では、svg のスクリプトが自分の frame を外部の URL にも webui の origin の html にも遷移させられ、遷移先の文書は受け皿の CSP の外で動いて外部へ要求を出せた (両ブラウザ、3 つの置き場とも)。受け皿の文書の CSP の `frame-src 'none'` (meta でも応答ヘッダでも) は、その文書自身の frame の遷移を止めない。ccmsg の webui の文書には CSP が無いので、dirview と違って外部への遷移も止まらない
+- 2 段では、試した遷移 (`location` の書き換え、meta refresh、リンク、form、`window.open`、入れ子の frame、`data:` / `blob:`、上の frame と top の遷移) のどれでも、外部にも webui 役のサーバにも要求は届かなかった (両ブラウザ)
+- 2 段 + 下の CSP の下で、HTTP と WebSocket の要求は 1 本も届かなかった (fetch、XHR、WebSocket、EventSource、sendBeacon、`<a ping>`、画像、スクリプト、CSS、フォント、audio、object、embed、Worker、入れ子の iframe。サーバの記録で確認。両ブラウザ)
+- **WebRTC は止まらなかった**。`RTCPeerConnection` に STUN サーバを渡すと、どの案でも UDP の受け口に STUN の要求が届いた (両ブラウザ)。CSP に `webrtc 'block'` を足しても (応答ヘッダでも meta でも) 届いた
+- **WebKit では `<link rel="preconnect">` の TCP の接続が届いた** (CSP の下の全部の案で)。Chromium は、sandbox の外の普通のページでも接続が届かず、確かめられなかった
+- **WebKit では、sandbox の中の `history.back()` が top (webui 役のページ) の履歴を戻した**。`history.go(-2)` は、webui 役のページを開く前に開いていた別のページまで top を戻した (どの案でも)。Chromium では top は動かなかった
+- webui 役のページの DOM・localStorage・sessionStorage・cookie は、どの案でも読めず書けなかった (両ブラウザ)
+- 受け皿の応答ヘッダに `sandbox allow-scripts` があると、iframe の `sandbox` 属性を付けなくても受け皿は opaque origin になり、結果は属性を付けた時と同じだった (両ブラウザ)。srcdoc で作る受け皿は、属性を付けないと webui の origin で動き、止めたのは受け皿のスクリプト自身の検査 (`self.origin !== "null"`) だけだった
+- sandbox だけ (CSP 無し) の中からは、外部にも webui 役のサーバにも要求が出る。webui 役のサーバへの画像・no-cors の fetch・frame の遷移の GET には `Origin` ヘッダが付かず、XHR・WebSocket・sendBeacon には `Origin: null` が付いた (両ブラウザ)。WebKit では、画像・WebSocket・sendBeacon・`credentials: "include"` の fetch・frame の遷移に webui 役の cookie が付き、webui が直に作った srcdoc の sandbox の iframe からの sendBeacon は `Origin` が webui 役の origin になった (3 回の実行で 3 回とも)。Chromium では cookie は付かなかった
+- frame の遷移を `frame-src` で検査するのは、その frame を持つ親の文書の CSP だった (両ブラウザ)。遷移を始めた文書自身の CSP ではない
+- 5 MiB の svg を postMessage で渡して動いた。受け皿の iframe を文書から外すと、中のスクリプトは止まった (両ブラウザ)
+- svg の中の無限ループで、WebKit と Chromium の headless shell では webui 役のページが応答しなくなった (どの案でも)。webui 役が先に予約した「iframe を外す」も、ループの間は走らなかった。5 秒で終わるループの後は元に戻った。channel `chromium` の Chromium では応答し続け、予約した「iframe を外す」も走った
+- `data:` の URL で開いた受け皿は、iframe の `sandbox` 属性を付けなくても opaque origin で、受け皿の文書からも中の svg からも webui 役の storage と DOM に触れなかった (両ブラウザ)。受け皿の中の iframe の `sandbox` 属性も同時に落とすと、svg は新しい窓を開け、受け皿の frame を外部へ遷移させられた。応答ヘッダに `sandbox` を持つ URL の受け皿は、両方を落としても変わらなかった
+- form の送信は、sandbox (`allow-forms` 無し) だけでも止まる。sandbox に `allow-forms` を足した対照では届き、そこに CSP の `form-action 'none'` を足すと届かなかった (両ブラウザ)
+- URL から配る受け皿を `immutable` で cache させると、本文が同じまま応答ヘッダの CSP だけを変えた後も、cache から読んだ文書には前の CSP が効いた (Chromium はどの開き方でも、WebKit は同じタブで開き直した時)。`no-cache` と ETag では、304 の応答のヘッダの CSP が効いた
+- 受け皿は渡された文字を html として読む。`<foreignObject>` の中の html のスクリプトも、根が svg でない文字のスクリプトも動いた。動く場所は svg のスクリプトと同じ sandbox と CSP の中で、要求は届かなかった
+- 描画 (img) と実行で、スクリプトの無い svg の見え方は多くの例で同じ画素になったが、XML と html で読まれ方の違う svg (大文字の要素名、svg の中の html の要素) は違う絵になった
+- 受け皿が自分で作った MessagePort でだけ svg を受ける形では、同じ origin の別の窓・別の frame・中の svg から受け皿の window へ `render` を送り付けても、描かれなかった (両ブラウザ)
+- webui 役の文書に `frame-src data:` を置くと、1 段でも外部と webui 役の origin への自分の遷移は止まり、`data:` への遷移だけが通った。遷移先の `data:` の文書は元の文書の CSP を継いでいた
 
-## 検証環境の構成
+- preview (DR-0030) と同じ応答ヘッダで配った svg は、別のタブでも iframe でもスクリプトが動いた。同じディレクトリのファイルは読め、外部と webui 役への fetch・画像・WebSocket は止まり、新しい窓は開けず、自分を外部の URL へ遷移させることはできた (両ブラウザ)。iframe で開くと、WebKit では `history.back()` で webui 役の履歴が戻り、終わらないループで webui 役のページが応答しなくなった。`noopener` の別のタブで開くと、どちらも起きなかった
+
+## 試しの作り
 
 ### サーバ
 
-loopback 上に 3 種の HTTP サーバと 2 種の低レイヤ受け口を立て、到達した全リクエストを記録した。
+loopback に 3 つの役の HTTP サーバと 2 つの受け口を立て、届いた要求を全部記録した。
 
-| 役割 | アドレス | 内容 |
+| 役 | アドレス | 中身 |
 |---|---|---|
-| webui 役 | `http://127.0.0.1:<port>` | 応答 CSP なしのページ (ccmsg webui と同条件)。`localStorage`・`sessionStorage`・cookie に値を設定し、`history.pushState` を 1 回呼んでからランナー iframe を生成<br>同一 origin に CSP なし HTML (遷移先役: 開かれると外部役へ `fetch`) を配置 |
-| sandbox origin 役 | `http://localhost:<port>` | ランナー HTML を応答ヘッダ CSP 付きで返却 (webui 役とは別 site) |
-| 外部役 | `http://[::1]:<port>` | 全リクエストに 200 を返却 (CORS 全許可)。`.html` は開かれると外部役へ `fetch` し top へ `postMessage` |
-| TCP 受け口 | `127.0.0.1:<port>` | 接続のみ記録 (`preconnect` 検証用) |
-| UDP 受け口 | `127.0.0.1:<port>` | 受信データグラムのみ記録 (STUN 検証用) |
+| webui 役 | `http://127.0.0.1:<port>` | 応答に CSP を付けないページ (ccmsg の webui の文書と同じ)。localStorage・sessionStorage・cookie に値を入れ、`history.pushState` を 1 回してから受け皿の iframe を作る<br>同じ origin に、CSP の無い html (遷移先の役。開かれると外部役へ fetch する) を置く |
+| sandbox origin 役 | `http://localhost:<port>` | 受け皿の html を、応答ヘッダの CSP 付きで返す。webui 役とは site が別 |
+| 外部役 | `http://[::1]:<port>` | どの要求にも 200 を返す (CORS は全許可)。`.html` には、開かれると外部役へ fetch して top へ postMessage する文書を返す |
+| TCP の受け口 | `127.0.0.1:<port>` | 接続を記録するだけ (preconnect 用) |
+| UDP の受け口 | `127.0.0.1:<port>` | 届いたデータグラムを記録するだけ (STUN 用) |
 
-到達判定はサーバ側記録のみを用いた (Playwright の `request` イベントには CSP でブロックされた要求も含まれるため不使用)。URL に実行ごとの識別子を付与し、1 テストずつ逐次実行した。
+要求が届いたかは、サーバの記録だけで判定した (Playwright の request イベントには CSP で止められた要求も出るので使わない)。外部役と webui 役への URL には実行ごとの印を付け、実行は 1 つずつ順に流した。
 
-### 比較した構成 (案)
+### 案
 
-| 記号 | ランナー配置 | SVG 配置先 | CSP |
+| 記号 | 受け皿 | svg の入れ先 | CSP |
 |---|---|---|---|
-| 対照 1 | webui 役生成の `srcdoc` iframe | ランナー文書直下 (1 段) | なし |
-| 対照 2 | webui 役生成の `srcdoc` iframe | ランナー内の sandbox `srcdoc` (2 段) | なし |
-| A1 | webui origin の URL | 1 段 (`document.write`) | meta に Q |
-| A2 | webui origin の URL | 2 段 | meta に Q + 応答ヘッダ `sandbox allow-scripts` |
-| A2h | webui origin の URL | 2 段 | 応答ヘッダに `sandbox allow-scripts`、Q、`webrtc 'block'`、`frame-ancestors 'self'` |
-| B1 | sandbox origin の URL | 1 段 (`document.write`) | 応答ヘッダに `sandbox allow-scripts`、Q、`frame-ancestors <webui origin>` |
-| B2 | sandbox origin の URL | 2 段 | B1 と同一 |
-| C1 | webui 役生成の `srcdoc` iframe | 1 段 | meta に Q |
-| C2 | webui 役生成の `srcdoc` iframe | 2 段 | meta に Q |
-| E1 | webui 役生成の `data:` URL iframe | 1 段 (`data:` 文書内に直書き) | meta に Q から `media-src` を除き `webrtc 'block'` を追加 |
-| E2 | webui 役生成の `data:` URL iframe | 2 段 (SVG は `MessagePort` で受信) | E1 と同一 meta |
-| F | webui 役生成の `srcdoc` iframe (`sandbox="allow-scripts allow-forms"`) | 1 段 | なし / meta に E1 と同一 (form 対照) |
-| D | webui origin の URL | 2 段 (SVG は `MessagePort` で受信) | 応答ヘッダに `sandbox allow-scripts`、Q から `media-src` を除外、`webrtc 'block'`、`frame-ancestors 'self'` |
+| 対照 1 | webui 役が作る srcdoc の iframe | 受け皿の文書 (1 段) | 無し |
+| 対照 2 | webui 役が作る srcdoc の iframe | 受け皿の中の sandbox の srcdoc (2 段) | 無し |
+| A1 | webui 役の origin の URL | 1 段 (`document.write`) | meta の Q |
+| A2 | webui 役の origin の URL | 2 段 | meta の Q + 応答ヘッダ `sandbox allow-scripts` |
+| A2h | webui 役の origin の URL | 2 段 | 応答ヘッダに `sandbox allow-scripts`、Q、`webrtc 'block'`、`frame-ancestors 'self'` |
+| B1 | sandbox origin 役の URL | 1 段 (`document.write`) | 応答ヘッダに `sandbox allow-scripts`、Q、`frame-ancestors <webui 役の origin>` |
+| B2 | sandbox origin 役の URL | 2 段 | B1 と同じ |
+| C1 | webui 役が作る srcdoc の iframe | 1 段 | meta の Q |
+| C2 | webui 役が作る srcdoc の iframe | 2 段 | meta の Q |
+| E1 | webui 役が作る `data:` の URL の iframe | 1 段 (svg を `data:` の文書に書く) | meta に、Q から `media-src` を除き `webrtc 'block'` を足したもの |
+| E2 | webui 役が作る `data:` の URL の iframe | 2 段。svg は MessagePort で受ける | E1 と同じ meta |
+| F | webui 役が作る srcdoc の iframe (`sandbox="allow-scripts allow-forms"`) | 1 段 | 無し / meta に E1 と同じもの (form の対照) |
+| D | webui 役の origin の URL | 2 段。svg は MessagePort で受ける | 応答ヘッダに `sandbox allow-scripts`、Q から `media-src` を除いたもの、`webrtc 'block'`、`frame-ancestors 'self'` |
 
-全案で webui 役生成の iframe および 2 段内側 iframe に `sandbox="allow-scripts"` を付与した (無付与時の検証は「iframe の sandbox 属性が無い場合」を参照)。URL ランナーと 2 段 `srcdoc` ランナーでは、ランナーが `ready` を送り webui 役が `postMessage` で SVG を渡す (D はランナーが `ready` に `MessagePort` を添えて URL origin 指定で送り、webui 役がその port へ SVG を書き込む)。
+どの案も、webui 役が作る iframe には `sandbox="allow-scripts"` を付け、2 段の中の iframe にも `sandbox="allow-scripts"` を付けた (属性を付けない時は「iframe の sandbox 属性が無い時」)。URL の受け皿と 2 段の srcdoc の受け皿には、受け皿が `ready` を送り、webui 役が svg を postMessage で渡した (D だけは、受け皿が `ready` に MessagePort を付け、受け皿の URL の origin を targetOrigin にして送り、webui 役が port に svg を書く)。
 
-Q は dirview ランナーと同一の CSP:
+Q は dirview の受け皿と同じ CSP:
 
 ```
 default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'
 ```
 
-### 抜け道検証用 SVG
+### 抜け道を試す svg
 
-SVG は HTML 文書の `body` 内へ配置した (dirview と同一)。SVG 内スクリプトは結果を top へ `postMessage` で返し webui 役ページで収集した。
+svg は html の文書の body に入れた (dirview と同じ)。svg のスクリプトは結果を top へ postMessage で返し、webui 役のページが貯める。
 
-- 一括検証 (1 実行): 各種通信 API、リソース要素読み込み、storage、親 frame 参照、`window.open`、ネスト iframe、Worker、`alert` / `print`、`eval`、アニメーション (対照条件ですべて到達・返却されることを事前確認)
-- 単独検証 (1 実行 1 項目): 遷移 (文書が切り替わるため)、`<base>`、`<a ping>`、meta CSP の `report-uri`、WebRTC、履歴操作
-- Playwright 実クリック検証: `target` 各種リンク、`onclick`、クリック内 `window.open` / `top.location`
+- まとめて試すもの (1 回の実行): 通信の API、要素による読み込み、storage、上の frame への参照、`window.open`、入れ子の iframe、Worker、`alert` / `print`、`eval`、アニメーション。対照で全部の結果が返り、要求が届くことを先に確かめた
+- 1 回の実行に 1 つだけ試すもの: 遷移 (試すと文書が替わる)、`<base>`、`<a ping>`、meta の CSP の `report-uri`、WebRTC、履歴
+- Playwright の実際のクリック: `target` の違うリンク、`onclick`、クリックの中の `window.open` と `top.location`
 
-「届かない」は対照条件で到達した項目が未到達だったことを意味する。待機時間は遷移検証 1.5 秒、一括検証は全結果受信後 0.7 秒とした (対照での遷移リクエスト到達は全 176 本中最大 25ms)。
+「届かない」は、対照で届いた同じ試しが届かなかったことを指す。遷移の試しは 1.5 秒、まとめて試すものは全部の結果が返ってから 0.7 秒、記録を待った。対照で届いた要求は、遷移の試しではページを開いてから最大 25ms で届いていた (176 本)。
 
 ## 観測
 
@@ -430,50 +431,50 @@ CSP を付けない対照で、webui 役のサーバに届いた要求のヘッ�
 
 ccmsg の daemon は、`Origin` ヘッダの無い要求を通し、許可 origin に無い `Origin` (`null` の文字を含む) を 403 にする (`packages/daemon/src/http.ts`)。cookie は使わない。この観測は、sandbox だけでは、画像と no-cors の fetch の GET が `Origin` ヘッダ無しで中から届き、WebKit では webui の origin を名乗る sendBeacon の POST が中から出うることを示す。Q の下では、どれも届かなかった。
 
-## 一次資料からの確認
+## 一次資料から読んだこと
 
-閲覧日: 2026-11-25。引用は仕様原文と照合済み。
+閲覧は 2026-11-25。引用は仕様の原文で、取得した文書の中にその文字があることを照合した。
 
-HTML Living Standard (`html.spec.whatwg.org`):
+HTML Living Standard (`html.spec.whatwg.org`)。
 
-- `sandbox="allow-scripts"` のみ指定時、解除されるフラグは scripts と automatic features の 2 つのみであり、navigation・auxiliary navigation・top-level navigation (user activation 有無の 2 種)・origin・forms・modals・downloads 等は維持される (7.1.5 Sandboxing「parse a sandboxing directive」)
-- ネストした browsing context のフラグは、埋め込み要素の sandbox フラグとその親文書のアクティブフラグの和集合となる (「determine the creation sandboxing flags」: `"the flags set on embedder's node document's active sandboxing flag set"`)
-- `about:srcdoc` 文書は親の policy container の複製を継承し、ローカル URL (`about:` / `blob:` / `data:`) 文書は遷移開始側の複製を継承する (「determine navigation params policy container」: `"If responseURL is about:srcdoc ... Return a clone of parentPolicyContainer"`, `"If responseURL is local and initiatorPolicyContainer is not null, then return a clone of initiatorPolicyContainer"`)。実測の「`data:` / `blob:` 遷移やネスト `srcdoc` でも `fetch` が届かない」結果と整合する
-- 遷移リクエストは遷移開始文書の policy container の複製を保持し (「create navigation params by fetching」: `"policy container: sourceSnapshotParams's source policy container"`, `"Set request's destination to navigable's container's local name"`)、CSP fetch 検査はリクエスト側 policy container の CSP を参照する (CSP3 4.1.2: `"Let CSP list be request’s policy container’s CSP list"`)。仕様文面上は遷移開始文書の CSP で `frame-src` が検査される読みになるが、実測では両ブラウザとも親文書の CSP で検査していた。2 段構成は内側文書・親ランナー双方が `frame-src 'none'` を持つためどちらの実装でも遮断される
-- 「allowed by sandboxing to navigate」は、遷移先が遷移開始側の祖先かつ非 top の場合に true を返す (`"If target is an ancestor of source: If target is not a top-level traversable, then return true."`)。仕様文面上は sandbox 内から非 top 祖先 frame への遷移を禁じていないが、実測では 2 段内からランナー frame への `parent.location` 代入は両ブラウザとも `SecurityError` となった
-- 文書の origin は sandbox origin フラグがあれば opaque、`about:srcdoc` なら元文書 origin、それ以外は URL origin (「determine the origin」: `"If url is about:srcdoc: Assert: sourceOrigin is non-null. Return sourceOrigin."`、末尾 `"Return url's origin."`)。URL Standard では `blob` / `ftp` / `http` / `https` / `ws` / `wss` / `file` 以外のスキームは opaque origin (`"Return a new opaque origin."`)。`data:` URL が属性なしで opaque、`srcdoc` が webui origin となった実測と整合する
-- 無限ループスクリプトの打ち切りはブラウザ裁量であり (「Killing scripts」: `"User agents may impose resource limitations on scripts, for example CPU quotas, memory limits, total execution time limits, or bandwidth limitations."`)、ページ側から別文書のスクリプトを強制停止する仕様手続きはない
-- 履歴移動は事前検証を経て実行される (「apply the history step」: `"if initiatorToCheck is not allowed by sandboxing to navigate navigable given sourceSnapshotParams, then return"`)。top 遷移かつ user activation なしの場合は top-level navigation フラグで拒否されるはずだが、WebKit 実測では top が後退した
+- sandbox の属性の値が `allow-scripts` だけの時、外れる flag は scripts と automatic features の 2 つで、navigation、auxiliary navigation、top-level navigation (user activation の有無の 2 つ)、origin、forms、modals、downloads などは残る (7.1.5 Sandboxing の「parse a sandboxing directive」)
+- 入れ子の browsing context の flag は、埋め込む要素の sandbox の flag と、その要素の文書の flag の和 (「determine the creation sandboxing flags」: "the flags set on embedder's node document's active sandboxing flag set")
+- `about:srcdoc` の文書は親の policy container の複製を持ち、local な URL (`about:` / `blob:` / `data:`) の文書は遷移を始めた側の複製を持つ (「determine navigation params policy container」: "If responseURL is about:srcdoc ... Return a clone of parentPolicyContainer"、"If responseURL is local and initiatorPolicyContainer is not null, then return a clone of initiatorPolicyContainer")。実測の「`data:` / `blob:` へ遷移しても fetch は届かない」「入れ子の srcdoc の fetch も届かない」と合う
+- 遷移の request は、遷移を始めた文書の policy container の複製を持つ (「create navigation params by fetching」: "policy container: sourceSnapshotParams's source policy container"、"Set request's destination to navigable's container's local name")。CSP の fetch の検査は request の policy container の CSP を使う (CSP3 4.1.2: "Let CSP list be request’s policy container’s CSP list")。2 つを合わせると、frame の遷移の `frame-src` は遷移を始めた文書の CSP で検査される読みになる。実測は両ブラウザとも、親の文書の CSP で検査していた。2 段の形は、どちらの検査でも止まる (遷移を始める中の文書も、その親の受け皿も `frame-src 'none'` を持つ)
+- 「allowed by sandboxing to navigate」は、遷移の先が遷移を始めた側の祖先で、top でない時に true を返す ("If target is an ancestor of source: If target is not a top-level traversable, then return true.")。この手順の文面は、sandbox の中の文書が top でない祖先の frame を遷移させることを止めていない。実測では、2 段の中から受け皿の frame への `parent.location` は両ブラウザとも SecurityError だった
+- 文書の origin は、sandbox の origin の flag があれば opaque、`about:srcdoc` なら元の文書の origin、それ以外は URL の origin (「determine the origin」: "If url is about:srcdoc: Assert: sourceOrigin is non-null. Return sourceOrigin."、最後に "Return url's origin.")。URL Standard は、`blob`・`ftp`・`http`・`https`・`ws`・`wss`・`file` 以外の scheme の URL の origin を opaque とする ("Return a new opaque origin.")。`data:` の URL の文書が属性無しで opaque origin、srcdoc の文書が webui の origin だった実測と合う
+- 終わらないスクリプトの打ち切りは、ブラウザの裁量 (「Killing scripts」: "User agents may impose resource limitations on scripts, for example CPU quotas, memory limits, total execution time limits, or bandwidth limitations.")。ページの側から別の文書のスクリプトを打ち切る手順は、読んだ範囲に無かった
+- 履歴の移動は、同じ手順で確かめてから行う (「apply the history step」: "if initiatorToCheck is not allowed by sandboxing to navigate navigable given sourceSnapshotParams, then return")。top が先で user activation が無く、top-level navigation without user activation の flag があれば false になる読み。WebKit の実測はこれと違った
 
-Content Security Policy Level 3 (W3C TR、`www.w3.org/TR/CSP3/`):
+Content Security Policy Level 3 (W3C の TR、`www.w3.org/TR/CSP3/`)。
 
-- `frame-src` は `"restricts the URLs which may be loaded into child navigables"`
-- `<meta>` 要素の CSP では `sandbox`・`frame-ancestors`・`report-uri` を使用できない (3.3: `"Neither are the report-uri, frame-ancestors, and sandbox directives."`、`sandbox` 節: `"ignored entirely when delivered in a Content-Security-Policy-Report-Only header, or within a meta element"`)
-- ローカルスキーム文書は元文書のポリシー複製を継承する (7.8 CSP Inheriting to avoid bypasses: `"Documents loaded from local schemes will inherit a copy of the policies in the source document"` — 対象は `srcdoc` / `blob:` / `data:` / `about:blank`)
-- `connect-src` の対象は `fetch`・XHR・EventSource・Beacon・`<a ping>`・WebSocket
-- `'unsafe-inline'` は同一 source list に nonce / hash があると無効化される (6.7.3.2: `"If expression matches the nonce-source or hash-source grammar, return \"Does Not Allow\""`)
-- `webrtc` ディレクティブ (`"The webrtc directive restricts whether connections may be established via WebRTC"`) は値が `'allow'` 単独でない場合に `"Blocked"` を返し (6.2.1.1)、全 ICE candidate を禁止する (4.3: `"prohibits all candidates if it returns \"Blocked\""`)。ただし MDN の CSP ディレクティブ一覧にはなく、実測でも両ブラウザとも `webrtc 'block'` で STUN パケットおよび host candidate を止められなかった
-- リソースヒントについて `default-src` 節は `"Resource hints such as prefetch and preconnect generate requests that aren’t tied to any specific fetch directive, but are instead governed by the union of servers allowed in all of a policy’s directives' source lists"` と述べるが、判定手続き (6.7.2.2) が呼ばれるのは initiator が `"prefetch"` の場合である。WebKit 実測では `default-src 'none'` 下でも `preconnect` の TCP 接続が届いた
-- `navigate-to` は本仕様にも MDN 一覧にも存在しない
-- 8.6 Exfiltration: `"a policy which lacks the default-src directive cannot mitigate exfiltration"` (言及されている経路は fetch と prefetch のみで WebRTC / DNS / 遷移は対象外)
+- `frame-src` は "restricts the URLs which may be loaded into child navigables"
+- meta 要素の policy では `sandbox`・`frame-ancestors`・`report-uri` が使えない (3.3: "Neither are the report-uri, frame-ancestors, and sandbox directives."。`sandbox` の節は "ignored entirely when delivered in a Content-Security-Policy-Report-Only header, or within a meta element")
+- local な scheme の文書は元の文書の policy の複製を継ぐ (7.8 CSP Inheriting to avoid bypasses: "Documents loaded from local schemes will inherit a copy of the policies in the source document"。対象に srcdoc、`blob:`、`data:`、`about:blank` を挙げる)
+- `connect-src` の対象は fetch、XHR、EventSource、Beacon、`<a ping>`、WebSocket
+- `'unsafe-inline'` は、同じ source list に nonce か hash があると効かない (6.7.3.2: "If expression matches the nonce-source or hash-source grammar, return "Does Not Allow"")
+- `webrtc` の指令がある ("The webrtc directive restricts whether connections may be established via WebRTC")。値が `'allow'` 1 つでなければ "Blocked" を返し (6.2.1.1)、その時は ICE の candidate を全部禁じる読み (4.3: "prohibits all candidates if it returns "Blocked"")。MDN の Content-Security-Policy の指令の一覧には `webrtc` が無い。実測では両ブラウザとも、`webrtc 'block'` を付けても STUN の要求が届き、host の candidate が返った
+- resource hint について、`default-src` の節は "Resource hints such as prefetch and preconnect generate requests that aren’t tied to any specific fetch directive, but are instead governed by the union of servers allowed in all of a policy’s directives' source lists" と述べる。判定の手順 (6.7.2.2) が呼ばれるのは request の initiator が "prefetch" の時。WebKit の実測では、`default-src 'none'` の下で preconnect の接続が届いた
+- `navigate-to` は、この文書にも MDN の一覧にも無い
+- 8.6 Exfiltration: "a policy which lacks the default-src directive cannot mitigate exfiltration"。挙げている経路は fetch と prefetch で、WebRTC・DNS・遷移は述べていない
 
-## dirview 実測との関係
+## dirview の実測との関係
 
-- 一致した結果: 2 段構成で通信・遷移が遮断される点、1 段構成で同一 origin HTML へ遷移して CSP 外へ脱出できる点、遷移遮断時のブラウザ差、storage / DOM 隔離、WebKit の `document.cookie` 空文字挙動、ランナーが SVG 発メッセージを無視できる点
-- 前提の相違: dirview ビューアは `frame-src 'self'` を持つため 1 段でも外部遷移が止まるが、ccmsg webui には CSP がないため 1 段では外部遷移も通過する
-- dirview 表にない追加検証項目: WebRTC、`preconnect`、sandbox 内からの `history.back()` / `history.go()`、iframe `sandbox` 属性欠如時、meta refresh、`<a ping>`、`<base>`、5 MiB SVG、無限ループ (dirview 設計書は Chromium でフリーズしないと記載しているが、本検証では headless shell と WebKit でフリーズした)
-- dirview ランナーも同一 CSP・2 段構成のため、WebRTC・WebKit `preconnect`・WebKit 履歴後退の 3 挙動は dirview 側にも当てはまる見込み (dirview 本体では未検証)
+- 同じ結果: 2 段で通信と遷移が止まること、1 段で同じ origin の html へ遷移して CSP の外へ出られること、遷移が止まった時の両ブラウザの違い、storage と DOM、WebKit の `document.cookie` の空文字、受け皿が svg からの message を無視できること
+- 前提が違う所: dirview のビューアは `frame-src 'self'` を持つので、1 段でも外部への遷移は止まる。ccmsg の webui の文書には CSP が無く、1 段では外部へも出られる
+- dirview の表に無い行: WebRTC、preconnect、sandbox の中からの `history.back()` / `history.go()`、iframe の sandbox 属性が無い時、meta refresh、`<a ping>`、`<base>`、5 MiB の svg、無限ループ (dirview の設計文書は Chromium で固まらなかったと書く。ここでは headless shell と WebKit で固まった)
+- dirview の受け皿は同じ CSP と同じ 2 段なので、WebRTC・WebKit の preconnect・WebKit の履歴の 3 つは dirview の受け皿にも当てはまるはず (dirview では試していない)
 
-## 未確認事項
+## 未確認
 
-- WebKit での Playwright 実クリック (計測中に画面スリープ・ロック状態になり WebKit のクリック座標がずれていた: [findings 2026-11-22](./2026-11-22-webkit-e2e-click-after-display-sleep.md))。ユーザ操作を伴う top 遷移・新規ウィンドウ・ダウンロードが WebKit で止まるかは未確認 (Chromium では遮断を確認)
-- WebRTC 経由のデータ持ち出し量 (STUN ホスト名へのデータ埋め込みによる DNS 解決、TURN username、TCP TURN `turn:…?transport=tcp` による ccmsg サーバポート接続可否)
-- Chromium の `preconnect` (sandbox 外でも未到達) および `dns-prefetch` 等の名前解決のみの経路 (観測手段未整備)
-- WebKit の `history` 操作可能範囲 (検証は `back()` と `go(-2)` のみ) および `history.pushState` 連打による top 履歴汚染可否
-- 実機 Safari・Chrome・Firefox での挙動
-- 中間 proxy による CSP 削除・改変や Service Worker によるランナー応答差し替え時の挙動
-- `<foreignObject>` 内 HTML と `data:` / `blob:` の組み合わせ (`blob:` Worker、`data:` スクリプトの `import()`、CSS `url(data:…)` 内 SVG)
-- `'unsafe-eval'` 追加時や `media-src data: blob:` 許可時の到達範囲
-- 実行 frame のプロセス分離をページ側から強制する方法
-- webui 文書へ CSP を導入した場合の `srcdoc` ランナー挙動 (dirview ではビューア CSP 下の `srcdoc` で SVG スクリプトが不発になることを実測済み)
-- ユーザ操作中のクリップボード書き込み (非操作時の `navigator.clipboard.writeText` は両ブラウザとも `NotAllowedError`)、フォーカス取得後のキー入力、メモリ枯渇系 SVG
+- WebKit の Playwright のクリック。実測の間、画面が消えてロックされていて、WebKit のクリックがページに届かなかった ([findings 2026-11-22](./2026-11-22-webkit-e2e-click-after-display-sleep.md) の状態)。人の操作を伴う top の遷移・新しい窓・ダウンロードが WebKit で止まるかは確かめていない (Chromium は止まった)
+- WebRTC で運べるデータ。STUN の宛先のホスト名にデータを載せた名前解決、TURN の username、TCP の TURN (`turn:…?transport=tcp`) で ccmsg のサーバの port へ接続できるか
+- Chromium の preconnect (sandbox の外でも届かなかった)、`dns-prefetch` などの名前解決だけの経路 (観測の手段を用意していない)
+- WebKit の `history` で戻れる・進める範囲 (試したのは `back()` と `go(-2)`)、`history.pushState` を重ねて top の履歴を増やせるか
+- 本物の Safari と Chrome、Firefox
+- 途中の proxy が応答の CSP を落とす・書き換える場合、service worker が受け皿の応答を差し替える場合
+- `<foreignObject>` の中の html と `data:` / `blob:` の組み合わせのうち、`blob:` の Worker、`data:` のスクリプトの `import()`、CSS の `url(data:…)` の中の svg
+- `'unsafe-eval'` を足した CSP、`media-src data: blob:` を許した時に読めるもの
+- 実行の frame を別のプロセスで動かすようページの側から決める方法
+- webui の文書に CSP を入れた時の srcdoc の受け皿 (dirview は、ビューアの CSP の下の srcdoc では svg のスクリプトが動かないことを実測している)
+- 人の操作の最中の clipboard への書き込み (操作の無い時の `navigator.clipboard.writeText` は両ブラウザとも NotAllowedError)、フォーカスを取った後のキー入力、メモリを使い切る svg

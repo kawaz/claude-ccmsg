@@ -5,8 +5,8 @@
 //     タブにも何も送らない (依頼の正本は transcript の permit 行)
 //   - push で受けた main の permit tool_use を、tool_use id ごとに 1 度だけ voice で
 //     読み上げ、発声コマンドにその行を開く webui URL を渡す。subagent 呼び出し、
-//     入力形式不正の呼び出し、キャッチアップで既読の行は読み上げない。キャッチアップ中の
-//     push は、キャッチアップ完了後に既読かどうかで振り分ける
+//     入力形式不正の呼び出し、キャッチアップで読み込み済みの行は読み上げない。キャッチアップ中の
+//     push は、キャッチアップ完了後に、キャッチアップが読み込み済みの行かどうかで振り分ける
 //   - 依頼とみなすのは transcript の permit tool_use のうち tool_result が
 //     PERMIT_REQUESTED_TEXT のもののみ。拒否された (subagent の) 呼び出し、結果未着の
 //     呼び出し、main transcript の sidechain 行は依頼としない
@@ -15,7 +15,7 @@
 //   - notification_list は main と agent transcript の依頼を時刻順に返す
 //   - permit_read は tool_use id で既読にし、ファイルへ書き込んでから応答する。
 //     未知 id が含まれれば全体拒否する
-//   - permit_attachment_read はその依頼が指定したパスだけを読む。daemon が未読の
+//   - permit_attachment_read はその依頼が指定したパスだけを読む。daemon がまだ transcript を読んでいない
 //     セッションの依頼はその場で transcript を読んで探す
 //   - permit-state.json は既読・since・適用を永続化して再読込できる。読めなければ
 //     現在時刻からやり直す

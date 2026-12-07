@@ -6,51 +6,39 @@ Sponsor: kawaz
 
 ## 1. 背景
 
-別の Claude セッションを起動したい場面は 2 つある:
+別の Claude セッションを起動したい場面は 2 つある。
 
-- **ユーザが webui から**: model / effort / cwd / プロンプトを毎回端末で入力せず、サイドバーの「+ 新規」や過去セッション検索結果の「resume」から起動したい
-- **エージェントが**: worker を立てる、または作業を別セッションへ引き継ぐ。Bash 経由で起動スクリプトを叩く現行運用では、(a) 引数の渡し方がぶれて prompt が捨てられる事故が起き、(b) Bash での別セッション起動自体が auto mode の classifier にブロックされる
+- **人が webui から**: model / effort / cwd / プロンプトを毎回端末でタイプせずに、サイドバーの「新規」や、過去セッションの検索結果の「resume」から起動したい
+- **エージェントが**: worker を立てる、作業を別セッションへ引き継ぐ。今はエージェントが起動用のスクリプトを Bash で叩いており、(a) 引数の渡し方がぶれて prompt が捨てられる事故が起き、(b) Bash で別セッションを起動すること自体が auto mode の classifier に止められる
 
-どの claude を、どの端末 (detached の端末 proxy 等) で、どの trust 判定の下で起動するかは kawaz の環境固有の都合であり、ccmsg 本体が知るべきではない。
+どの claude を、どの端末 (detached の端末 proxy 等) で、どの trust 判定の下で起動するかは kawaz の環境の都合で、ccmsg が知るべきことではない。
 
 ## 2. スコープ
 
 ### 2.1 目的
 
-claude のオプションをそのままフィールド化した型付き入力をユーザとエージェントの双方から受け付け、config で固定した単一の起動コマンドへ渡し、その結果をそのまま返す。
+起動の依頼を、型の決まった入力 (claude のオプションをそのまま field にしたもの) で人とエージェントの両方から受け、config で固定した 1 つの起動コマンドに渡し、そのコマンドの結果をそのまま返す。
 
-**daemon / webui に持たせない知識**: claude 引数の組み立て、端末への載せ方、cwd の信頼判定、model ごとの effort 既定、セッション名装飾、trust ダイアログの通過はすべて起動コマンド側へ閉じる。daemon の責務は「入力検証 → 新 `session_id` 生成 → 起動コマンドへの JSON 受け渡し → 完了待機と結果返却」のみとする。入力フィールド名も claude オプション名に揃え、ccmsg 独自の起動種別語彙を挟まない。
+**増やしたくないもの**: daemon と webui が持つ「起動の仕方の知識」。claude の引数の組み立て、端末への載せ方、cwd の信頼判定、model ごとの effort の既定、セッション名の装飾、trust ダイアログの通し方は起動コマンドが持つ。daemon が持つのは「入力を検査し、新しいセッションの id を決め、コマンドに JSON で渡し、終わりを待って結果を返す」だけ。入力の field 名も claude のオプション名に揃え、ccmsg 独自の語彙 (起動の種類の名前等) を間に挟まない。
 
 ### 2.2 やること
 
-- claude オプションをフィールド化した起動入力 (§3.2) と、それを受ける op `session_launch` (§3.4)
-- エージェント向け MCP tool `launch` (§3.7、[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の typed tool の 1 つ)
-- webui の新規セッションフォーム (§3.9) と cwd 選択ディレクトリツリー (`dir_tree`、§3.4)
+- claude のオプションを field にした起動の入力 (§3.2) と、それを受ける op `session_launch` (§3.4)
+- エージェント向けの MCP tool `launch` (§3.7、[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の typed tool の 1 つ)
+- webui の新規セッションフォーム (§3.9) と、cwd を選ぶディレクトリツリー (`dir_tree`、§3.4)
 
 ### 2.3 やらないこと
 
-- **プロセス管理** (kawaz: 「プロセス管理したがりがちなのを抑制するため『深追いしない』と言った」): 起動後の pid 追跡・stdin 送信・終了監視・進捗表示・自動再起動は行わない。起動コマンドの実行結果を返したら完了とする
-- **起動先セッションへの到達確認**: 起動先が hello で名乗れば既存経路で `peers` に載る ([DR-0009](./DR-0009-session-transcript-access.md))。確認は呼び出し元 (エージェントなら `peers`) の責務とする
-- **終了コードの解釈**: 成否判断は呼び出し元へ委ねる
-- config の UI 編集 (手編集で十分)
+- **プロセス管理をしない** (kawaz: 「プロセス管理したがりがちなのを抑制するため『深追いしない』と言った」)。起動後の pid の追跡、stdin への送信、終了の監視、進捗、自動再起動はしない。起動コマンドを実行して結果を返したら終わり
+- **セッションへの到達を確かめない**。起動したセッションが hello で daemon に名乗れば peers に載る (既存の経路、[DR-0009](./DR-0009-session-transcript-access.md))。確かめるのは呼び手で、エージェントは `peers` を使う
+- **起動コマンドの終了コードを解釈しない**。成否の判断は呼び手に返す
+- config の UI 編集 (手編集で足りる)
 
 ## 3. 設計
 
-```mermaid
-flowchart LR
-  UI["webui (session_launch)"] --> VALID["1. LaunchInputSchema 検証 + 同時実行上限"]
-  TOOL["Agent tool launch (launch_tool / 8s 同期待ち)"] --> VALID
-  VALID --> PREP["2. cwd realpath / resume runs-as 補完 / 新 session_id 生成"]
-  PREP --> ENV["3. clean_env・keep_env・TMPDIR 置換 + CCMSG_LAUNCH_REQUESTED_BY"]
-  ENV --> CMD["4. launch_command (stdin JSON / setsid / timeout SIGTERM→SIGKILL)"]
-  CMD --> OUT["5. stdout/stderr 収集 (1MiB 上限 / 4KiB 以上は stateDir 退避)"]
-  OUT -->|"8s 以内 or webui"| RESP["同期応答 {session_id?, exit_code, stdout, stderr}"]
-  OUT -->|"tool 8s 超過後"| NOTIFY["running 先返し → 完了時に notify 封筒で会話へ配送"]
-```
-
 ### 3.1 config
 
-既存の daemon config (`<configDir>/config.{ts,js,json}`) に `session_launcher` キーを追加する (LN-Q1)。
+既存の daemon config (`<configDir>/config.{ts,js,json}`) の `session_launcher` キー (LN-Q1)。
 
 ```ts
 session_launcher: {
@@ -64,25 +52,21 @@ session_launcher: {
 }
 ```
 
-起動そのものの設定は `launch_` 接頭辞で統一する (`launch_command` / `launch_timeout_seconds` / `launch_max_concurrency`)。`root_dirs` / `dir_tree_depth` は webui の cwd ツリー、`clean_env` / `keep_env` は起動コマンドの環境設定である。
+起動そのものの設定は `launch_` で始まる名前に揃える (`launch_command` / `launch_timeout_seconds` / `launch_max_concurrency`)。`root_dirs` / `dir_tree_depth` は webui の cwd ツリーの、`clean_env` / `keep_env` は起動コマンドの環境の設定。
 
-- **`launch_command`** (省略可、空でない文字列配列):
-  - 省略時は同梱の**組み込み起動コマンド** (`packages/daemon/src/default-launch-command.sh`) を `["zsh", "-f", <組み込みスクリプト>]` として実行する。stdin の JSON フィールドを claude オプションへ写し (`continue` は `ccmsg launch-context` で対象を先に選んで `--resume` 化し、未指定の model / effort もそのセッションから補完)、`hyoui run --detached -- claude <オプション>` (必要に応じ `direnv exec .` 経由) を実行する (`prompt` は claude の stdin へ書く)。model ごとの effort 既定・既定 prompt・環境掃除も内蔵する (詳細: [launch-command](../design/launch-command.md))
-  - cwd 信頼判定・trust ダイアログ吸収・permission mode・セッション名既定・環境別 claude 切替が必要な場合は自前コマンドを指定する。自前コマンドで hyoui に載せる場合、webui 入力の Enter 送出条件 ([DR-0035](./DR-0035-user-input-via-composer-fill.md) §3) のため hyoui の直下の子プロセスが `claude` 本体になるよう `exec` する
-  - shell を介さず実行する。先頭要素 (絶対パス、`~/` パス、または `PATH` 上の名前) は config 読み込み時に実行可能な絶対パスへ解決・固定し、未発見・実行不可・`~` 単体の場合は daemon 起動を停止する (起動後に `PATH` が変わっても別コマンドへすり替わらない)
-- **`root_dirs`** (必須、非空): webui の cwd ツリーの根 (絶対パスまたは `~/…`)。起動可能な cwd をこの配下に制限しない (信頼判定は起動コマンドの責務、§3.8)
-- **`dir_tree_depth`** (既定 2、1 以上の整数): cwd ツリーの初期ロード深さ (LN-Q3)
-- **`launch_timeout_seconds`** (既定 10、1〜50 の整数): 起動コマンドの待機上限。超過時は SIGTERM、500ms 後に SIGKILL を送る (§3.5)。tool の 8 秒待ち (§3.7) を超えた場合は `running` を先に返し、完了時に会話へ通知する
-- **`launch_max_concurrency`** (既定 4、1〜16 の整数): 同時実行数の上限。超過時は起動せず `launch_busy` を返す (依頼者別レート制限は置かない)
-- **`clean_env` / `keep_env`** (既定 `clean_env: ["CLAUDE*", "ANTHROPIC_*", "AI_AGENT"]`、`keep_env: ["CLAUDE_CONFIG_DIR"]`):
-  - 手動起動 (`ccmsg daemon run`) 等でセッション内の環境変数 (`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_CHILD_SESSION` 等) が daemon に残っていた場合、それが新セッションへ継承されて動作不良を起こす ([findings 2026-11-25-daemon-inherited-env](../findings/2026-11-25-daemon-inherited-env.md)) のを防ぐ (CLI spawn 時は [DR-0002](./DR-0002-daemon-supervision.md) §2 で同パターンを既に除外済み)
-  - 明示指定は既定値とのマージではなく置換 (`[]` で除外なし)。`*` は任意文字列 (改行含む) に一致する大文字小文字区別パターンとし、両方一致時は `keep_env` が優先する (`CLAUDE*` で落としつつ `CLAUDE_CONFIG_DIR` のみ残す用途)。daemon が追加する `CCMSG_LAUNCH_REQUESTED_BY` (§3.5) はフィルタ後に上乗せするため常に届く
-- **`TMPDIR`**: `clean_env` / `keep_env` の外で、daemon が OS の利用者ごとの一時ディレクトリへ必ず置換する (無い OS では unset、[DR-0002](./DR-0002-daemon-supervision.md) §2 と同値)。`keep_env` に書いても daemon の値は残らない (セッション専用 `TMPDIR` は起動コマンド側で export する)
-- **スキーマ検証と反映**: config は単一スキーマで検証し ([DR-0038](./DR-0038-json-is-parsed-by-schema.md) §6)、不正や未知キーがあれば `config: <file>: <場所>: <理由>` を `daemon.log` へ出力して起動を止める (部分無視や既定値フォールバックはしない)。`session_launcher` 節が無い場合は未設定扱い (`launcher_not_configured`)。変更反映は daemon 再起動で行う (LN-Q4)
+- **`launch_command`** (省略可): 起動コマンドの argv (空でない文字列の配列)。省略すると plugin に同梱の**組み込みの起動コマンド** (zsh スクリプト `packages/daemon/src/default-launch-command.sh`) を `["zsh", "-f", <組み込みスクリプト>]` として実行する (`zsh` は下のとおり daemon の `PATH` で探して固定する)。組み込みは stdin の JSON の field を同じ名前の claude のオプションに写し (`continue` は続けるセッションを plugin の `ccmsg launch-context` で先に選び、その `--resume` にする。`continue` / `resume` で無い model / effort はそのセッションのもので埋める)、`hyoui run --detached -- claude <オプション>` を (`direnv` があれば `direnv exec .` を通して) 実行し、hyoui の終了コードで終わる。`prompt` は claude の stdin に書く。model ごとの effort の既定、既定の prompt、環境の掃除も持つ (中身は [launch-command](../design/launch-command.md) の「組み込みの起動コマンド」)。cwd の信頼判定・trust ダイアログの吸収・permission mode・セッション名の既定・環境ごとの claude 本体の切替が要る環境は自前のコマンドを書く。自前のコマンドで hyoui の端末に載せる時は、webui からの入力の Enter が hyoui の子が claude の時だけ押されるので ([DR-0035](./DR-0035-user-input-via-composer-fill.md) §3)、hyoui の子が claude そのものになるように起こす (間に wrapper を挟むなら claude を exec する)。shell を介さずに実行する。先頭の要素は絶対パス、`~/` で始まるパス、または daemon の `PATH` で探す名前で、config を読む時に実行できるファイルの絶対パスに固定する (`~/` を展開し、名前は `PATH` で探す)。見つからない・実行できない時、`~` 単体の時は読めない config として daemon を起動時に止める。起動のたびに探し直さないので、起動の後で `PATH` やファイルが変わっても、起動したものと違うものを実行しない。起動コマンドが受ける入力と返すものの契約は [launch-command](../design/launch-command.md)
+- **`root_dirs`** (必須、空でない): webui の cwd ツリーの根。絶対パスか `~/…`。起動の cwd をこの配下に限ることはしない (cwd の信頼判定は起動コマンドの責務、§3.8)
+- **`dir_tree_depth`** (既定 2、1 以上の整数): cwd ツリーの初期ロードの深さ (LN-Q3)
+- **`launch_timeout_seconds`** (既定 10、1〜50 の整数): 起動コマンドを待つ時間。超えたら SIGTERM、その 500 ms 後に SIGKILL (§3.5)。tool の待ち (§3.7 の 8 秒) を超えた起動は `running` で答え、結果は終わった時に呼んだ会話に届く
+- **`launch_max_concurrency`** (既定 4、1〜16 の整数): 同時に走らせる起動コマンドの数の上限。超えた依頼は起動コマンドを走らせずに `launch_busy` で断る。依頼者ごとの頻度の制限はしない (上限は daemon が抱えるプロセスの数に置く)
+- **`clean_env` / `keep_env`** (既定 `clean_env: ["CLAUDE*", "ANTHROPIC_*", "AI_AGENT"]`、`keep_env: ["CLAUDE_CONFIG_DIR"]`): 起動コマンドに渡す環境から落とすキーと、落とさずに残すキーのパターン。daemon はあるセッションの中の shell から起動されることがあり (手で起こした `ccmsg daemon run`。CLI が spawn する daemon は同じ形で既に落としてある、[DR-0002](./DR-0002-daemon-supervision.md) §2)、そのセッション由来の変数 (`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_CHILD_SESSION` 等) を持っている。それが新しいセッションへ流れて動作を変える (起動コマンドの中の `ccmsg` が起こしたセッションを名乗る、起動された対話の claude が transcript とセッションの記録を書かない、[findings 2026-11-25-daemon-inherited-env](../findings/2026-11-25-daemon-inherited-env.md)) のを防ぐ。既定は名前の列挙でなく形で、Claude Code の版で名前が増えても `CLAUDE` で始まれば落ちる。書いた値は既定と合わせずに置き換える (`clean_env` だけ書けば `keep_env` は既定のまま、`[]` を書けば何も落とさない)。手で起こした daemon の環境の `ANTHROPIC_*` 等を当てにする自前の起動コマンドは、その名前を `keep_env` に書く (CLI が spawn した daemon にはそもそも無く、`keep_env` では戻らない)。パターンは `*` がキー名の中の任意の文字列 (改行を含む) で、それ以外はリテラル (大文字小文字を区別、キー名全体との一致)。両方に当たるキーは残す (`keep_env` が勝つ)。広い `CLAUDE*` で落としつつ、面の分離に要る `CLAUDE_CONFIG_DIR` を残すのがこの優先の用途。daemon が足す変数 (`CCMSG_LAUNCH_REQUESTED_BY`、§3.5) は clean / keep の判定の後に重ねるので、`CCMSG_*` を落とすパターンでも必ず届く
+- **`TMPDIR`**: clean / keep の判定の外で、daemon が OS の利用者ごとの一時ディレクトリに置き換えて渡す ([DR-0002](./DR-0002-daemon-supervision.md) §2 と同じ値。無い OS では外す)。daemon の `TMPDIR` は daemon を起こした人の一時置き場 (セッションの shell から起こされればそのセッションの `tmp.local/<sid>/`、DR-0002 §2 の CLI 経由ならその置き換えた値) で、起動されるセッションのものではない。`keep_env` に書いても daemon の値は残らない。起動するセッションに自分の一時置き場を持たせるのは起動コマンドの仕事で、起動コマンドが自分で `TMPDIR` を export する
+- config は 1 つのスキーマで読み ([DR-0038](./DR-0038-json-is-parsed-by-schema.md) §6)、読めなければ daemon は起動時に止まる。エラーは読めない所ごとに `config: <file>: <場所>: <理由>` の 1 行で daemon.log に書かれ、CLI が spawn した daemon ならその行が CLI のエラーとして出る。壊れた所だけ捨てて起動したり、不正な値を既定値に読み替えたりはしない。既定値は値が無い時だけスキーマが与える。`session_launcher` に上の 7 つ以外のキーがあっても読めない。`session_launcher` の節が無ければ起動は設定されていない (`launcher_not_configured`、§3.4)。節があれば `launch_command` が無くても起動できる
+- config の変更は daemon の再起動で反映する (LN-Q4)
 
 ### 3.2 起動の入力 (op と webui で共通、tool はその部分)
 
-`packages/protocol` (`launch.ts`) に定義し、tool handler・daemon op・webui フォームで同一スキーマを共有する。フィールド名は claude オプション名の `snake_case`、引数なしオプションは `boolean` とする。
+`packages/protocol` (`launch.ts`) に置き、tool の handler、daemon の op、webui のフォームが同じスキーマで読む。field は claude のオプション名の snake_case で、引数の無いオプションは boolean。
 
 ```ts
 export const LaunchFieldsSchema = v.strictObject({
@@ -102,198 +86,224 @@ export const LaunchInputSchema = v.pipe(
 );
 ```
 
-| field | claude オプション | 意味 |
+| field | claude のオプション | 意味 |
 |---|---|---|
-| `cwd` | (起動の cwd) | セッションを起動するディレクトリ (絶対パス、必須)。`continue` はここで最新セッションを探す |
-| `model` / `effort` | `--model` / `--effort` | 新規 (`continue` も `resume` も無し) では必須。`model` は簡易名 (`mythos` / `fable` / `opus` / `sonnet` / `haiku`) またはフルモデル名 (`claude-opus-5-5`、`opus[1m]` 等) の非空文字列をそのまま起動コマンドへ渡す (検査・正規化・別名解決なし、kawaz 2026-12-01)。`resume` の未指定欄は daemon が現在値で補完し (下記)、`continue` と未補完の `resume` は起動コマンドが transcript から補完する |
-| `continue` | `--continue` | cwd で最新のセッションを継続。起動コマンドが対象を先に選んで `--resume` 起動し、会話不在等で拒否される場合は `--continue` のまま起動する ([launch-command](../design/launch-command.md)) |
-| `resume` | `--resume` | 指定セッションの継続 (id 不変) |
-| `fork_session` | `--fork-session` | `continue` / `resume` の履歴を先端まで複製した新セッションを作成 |
-| `name` | `--name` | セッション名 (省略時は起動コマンドが決定) |
-| `prompt` | (stdin) | 初回 prompt。起動コマンドが claude の stdin へ書く (`ps` 露出・引数長上限・shell 解釈を回避。省略時は起動コマンドが決定) |
+| `cwd` | (起動の cwd) | セッションを起動するディレクトリ (絶対パス、必須)。`continue` はここで「最も新しい」を探す |
+| `model` / `effort` | `--model` / `--effort` | 新規 (`continue` も `resume` も無い) では必須。`model` は簡易名 (`mythos` / `fable` / `opus` / `sonnet` / `haiku`) か、フルのモデル名 (`claude-opus-5-5`、`opus[1m]` 等)。空でない文字列なら受け、書いたとおりに起動コマンドへ渡す。値の検査・正規化・別名の解決はしない (知らない名前をどうするかは起動コマンドと claude のもの、kawaz 2026-12-01)。`resume` で無い欄は daemon がそのセッションの今の値で埋める (下の「resume の model / effort」)。`continue` と、daemon が埋めなかった `resume` で無い欄は、起動コマンドが続けるセッションの transcript から埋める |
+| `continue` | `--continue` | cwd で最も新しいセッションの続き。起動コマンドは claude が選ぶはずのセッションを先に選び、その `--resume` で起動する。`--resume` に断られるセッション (claude が読める会話の無いもの) の時は `--continue` のまま起動する ([launch-command](../design/launch-command.md) の「continue」) |
+| `resume` | `--resume` | 指定したセッションの続き (id は変わらない) |
+| `fork_session` | `--fork-session` | `continue` / `resume` の元の履歴を先端まで写した新しいセッションにする |
+| `name` | `--name` | セッション名。無ければ起動コマンドが決める |
+| `prompt` | (stdin) | 最初の prompt。起動コマンドが claude の stdin に書く (位置引数にしない: `ps` に見える、長さの上限、shell の解釈を避ける)。無ければ起動コマンドが決める |
 
-claude 自身が拒否または無視する組み合わせ ([findings 2026-10-25-fork-with-session-id](../findings/2026-10-25-fork-with-session-id.md)) はスキーマで弾き、エラー理由を修正対象フィールドへ紐づける:
+組み合わせの検査は、claude 自身が拒む・黙って無視する組み合わせ ([findings 2026-10-25-fork-with-session-id](../findings/2026-10-25-fork-with-session-id.md)) をスキーマで弾く。理由は直す側の field に付ける。
 
-| 不正な組み合わせ | 理由を付ける field |
+| 組み合わせ | 理由を付ける field |
 |---|---|
 | `continue` と `resume` の同時指定 | `resume` |
 | `fork_session` に `continue` も `resume` も無い | `fork_session` |
-| 新規 (`continue` / `resume` とも無し) で `model` が無い | `model` |
+| 新規 (`continue` も `resume` も無い) で `model` が無い | `model` |
 | 新規で `effort` が無い | `effort` |
 
-- `partialCheck` により他フィールドが不正でも組み合わせ理由を同時に返せる (新規 `model` / `effort` の案内文 `LAUNCH_CHOOSE_MESSAGE` もスキーマが保持)。`continue` / `fork_session` の `false` は未指定と同等、`name` / `prompt` の空文字は不可、`strictObject` により未知フィールドはエラーとする。tool handler (§3.7) も `LaunchInputSchema` で同じ検証を行う
+- 検査は読む field が読めた時点で走る (`partialCheck`)。他の field が読めなくても組み合わせの理由も出るので、webui のフォームは理由を一度に全部出せる。新規の `model` / `effort` の理由の文 (`LAUNCH_CHOOSE_MESSAGE`、「選んでください …」) はスキーマが持ち、webui は別の文を持たない
+- `continue` / `fork_session` の `false` は付けないのと同じ。`name` と `prompt` に空文字は受けない (「指定しない」の言い方を field の不在 1 つにする)
+- `strictObject` で、知らない field は読めない入力になる。黙って捨てると、呼び手は渡した値が効いたと思い込む
+- **tool の入力** (§3.7) も同じ `LaunchFieldsSchema` の field で、組み合わせの検査は tool の handler も `LaunchInputSchema` で行う
 
-#### `resume` 時の `model` / `effort` 補完
+**resume の model / effort**: claude は `--model` の無い `--resume` (`--fork-session` も) を、元のセッションの model ではなく settings の model で続け、thinking が落ちて cache を書き直す ([findings 2026-11-15-resume-model-without-flag](../findings/2026-11-15-resume-model-without-flag.md))。そこで daemon は `resume` のある起動 (fork の有無によらず、`session_launch` と tool `launch` の両方、再起動は [DR-0028](./DR-0028-session-kill.md) の手順 3 で同じ規則) の `model` / `effort` を、起動コマンドに渡す前に次のとおり埋める (§3.5 の 4)。
 
-claude は `--model` 無しの `--resume` (`--fork-session` 含む) を元セッションではなく settings の model で継続してしまい、thinking 消失とキャッシュ再構築が起きる ([findings 2026-11-15-resume-model-without-flag](../findings/2026-11-15-resume-model-without-flag.md))。そのため daemon は `resume` を含む起動 (fork 有無・`session_launch`・tool `launch`・[DR-0028](./DR-0028-session-kill.md) 再起動のすべて) の未指定 `model` / `effort` を起動コマンド実行前に補完する (§3.5 の 4):
-
-- **現在値の導出 (`launchRunsAs`)**: protocol の 1 か所で `spelledRunsAs` (綴りのまま) と `namedRunsAs` (起動選択肢への写像) の 2 段で算出する (`session_runs_as` は 1 段目を webui Status タブへ返す)。欄ごとの優先順は **(1) 通しの上書き値** (`facts.request_override.session`、[DR-0041](./DR-0041-request-model-effort-override.md) §5) > **(2) セッション自身の値** (`facts.model` / `effort`) > **(3) transcript 末尾の main context assistant 行** (接続中セッション、無ければ HOME 配下 `.claude*` から sid 検索)。最初に値がある層を採用し、選択肢へ写せない綴りなら下位層へ降りず未補完とする (単発上書きは対象外)
-- **依頼値とのマージ**: 依頼に明示された欄はそのまま使い、無い欄のみ補完する。ただし依頼の `model` がセッションの現在値 (簡易名へ写したもの。フルモデル名は同系列簡易名とも別扱い) と異なる場合は、未指定の `effort` を引き継がず起動コマンドへ任せる
-- **取得不能時**: どの層からも読めない欄は補完せず、`daemon.log` に `resume-runs-as: <sid> runs as no <欄> that a launch can name; left to the launch command` を 1 行記録する
-- **`continue` を daemon が補完しない理由**: 継続対象セッションは起動先 config dir (`.envrc` 含む) に依存し daemon が確実に特定できないため、claude と同環境で動く起動コマンド側で対象特定と transcript 補完を行う ([launch-command](../design/launch-command.md))
+- 「セッションが今動いている値」は、protocol の `launchRunsAs` の 1 か所で求める。どの所が欄を決めるかを決める `spelledRunsAs` (綴りのまま) と、それを起動の入力の選択肢に写す `namedRunsAs` の 2 段で、daemon がその 1 段目を `session_runs_as` (§3.4) で webui の Status タブの「新セッションを起動」「再起動」に渡し、フォームはそれで開く (§3.9)。欄ごとに、通しの上書きの値 (hooks module の facts の `request_override.session`。通しの field をセッション自身の値に重ねたもの、[DR-0041](./DR-0041-request-model-effort-override.md) §5) > セッション自身の値 (facts の `model` / `effort`) > transcript の末尾の main context の assistant 行の model / effort。最初に値のある所がその欄を決め、起動の入力の選択肢に写せない綴りなら欄を入れない (古い所へは下りない)。単発の上書きは使わない (1 turn だけのもの)。順は「次の request が何で走るか」に近い順: facts の実効値は module が次の request に載せる値そのもので (daemon が通しを忘れていても module は持ち続けて名乗る、[DR-0041](./DR-0041-request-model-effort-override.md) §3)、facts の自身の値は module が上書きを持たない時の同じもの、transcript の末尾は最後に走った request の値 (端末の `/model` の直後や単発の上書きの turn の後は次の request と違い、module が上がり直して上書きを失った後は古い)。facts の無い間 (daemon が起動した直後で module がまだ名乗っていない、止まっているセッション) は transcript の末尾が一番近い。facts は daemon がそのセッションの module から受けて持っているもの、transcript は接続中のセッションのもの、無ければ daemon の HOME の `.claude*` の下で sid から探したもの
+- 依頼にある欄はそのまま。無い欄は上の値。ただし依頼の `model` がセッションの今の model と違う時は、依頼に無い `effort` を引き継がず起動コマンドに任せる (model を選び直した時の effort はその model の値、§3.9。daemon は model ごとの表を持たない)。比べるのは依頼に書かれたとおりの `model` と、セッションの今の値を簡易名に写したもので、フルのモデル名 (`claude-opus-5-5`) は同じ系列の簡易名 (`opus`) とも違う model として扱う
+- どこからも値が読めない欄は入れない (起動コマンドの既定になる)。daemon.log に `resume-runs-as: <sid> runs as no <欄> that a launch can name; left to the launch command` の 1 行を書く
+- `continue` は daemon が埋めない。どのセッションを続けるかは claude が起動する config dir の中で決まり (cwd の `.envrc` が決めることもある)、daemon は自分が受け持つ config dir (`CCMSG_CLAUDE_CONFIG_DIRS`、無ければ HOME の `.claude*`) のどれが起動の config dir かを知らない ([launch-command](../design/launch-command.md) の「端末と環境」) ので、同じセッションを確実に特定できない。そこは起動コマンドが持つ: claude と同じ環境で続けるセッションを選んでその `--resume` で起動し (`--resume` に断られるセッションなら `--continue` のまま)、依頼に無い欄をそのセッションの transcript の末尾の main context の assistant 行 (上の 3 段の最後と同じ読み方) で、上の 2 つ目の項と同じ規則で埋める ([launch-command](../design/launch-command.md) の「continue」と「model / effort の補い」)
+- 起動コマンドは入力にある欄を変えないので、daemon が埋めた欄が勝つ。起動コマンドの補いは daemon が埋めなかった時 (`continue`、daemon がどこからも読めなかった `resume`、daemon を通らずに起動コマンドを直に使う時) の受け皿
 
 ### 3.3 起動コマンドの入力 (stdin の JSON)
 
-起動入力 (§3.2) とは別型 (`LaunchCommandInputSchema`) とし、`cwd` を realpath 解決して新規作成時のみ `session_id` を追加する。全フィールドを claude の起動引数と 1 対 1 に保ち (依頼者は環境変数 `CCMSG_LAUNCH_REQUESTED_BY` で渡す、§3.5 の 6)、起動引数以外のフィールドは混ぜない。
+起動の入力 (§3.2) とは別の型 (`LaunchCommandInputSchema`) で、`cwd` を daemon が realpath に解決し、新しいセッションを作る時は `session_id` を足したもの。field は全部 claude の起動と 1 対 1 (`session_id` は `--session-id`、`prompt` は claude の stdin) で、claude の起動に無い名前の field は入れない。依頼者は環境変数で渡す (§3.5 の 6)。
 
 | field | 意味 |
 |---|---|
-| (§3.2 の全 field) | 起動入力のまま (`cwd` は realpath 解決済み) |
-| `session_id` | daemon が生成した新セッション id (UUID v4、`crypto.randomUUID()`)。新規または `fork_session` 時のみ付与 |
+| (§3.2 の field) | 起動の入力のまま。`cwd` は realpath |
+| `session_id` | daemon が生成した新しいセッションの id (UUID v4、`crypto.randomUUID()`)。新規 (`continue` も `resume` も無い) と `fork_session` の時だけ |
 
-- fork 時の `--resume <元> --fork-session --session-id <新>` の動作は [findings 2026-10-25-fork-with-session-id](../findings/2026-10-25-fork-with-session-id.md) で実測確認済み
-- fork でない `continue` / `resume` には `session_id` を付けない (claude が起動を拒否するため)。引数マッピングと終了コード契約の正本は [launch-command](../design/launch-command.md)
+- 起動コマンドは `session_id` を `claude --session-id` に渡す。fork で `--resume <元> --fork-session --session-id <新>` が効くこと (`-p` と対話の両方) は [findings 2026-10-25-fork-with-session-id](../findings/2026-10-25-fork-with-session-id.md) で確かめた
+- fork でない `continue` / `resume` には足さない。claude は fork でない `--continue` / `--resume` に `--session-id` を付けると起動しない (同 findings)。`resume` の id は `resume` のまま、`continue` の id は起動コマンドが起動の前に選ぶもので、daemon は知らない
+- claude の引数への写し方、終了コードの意味は [launch-command](../design/launch-command.md) が正本
 
 ### 3.4 protocol
 
-- **`session_launch`** (role: `user` / `session` 両方、§3.8):
+- **`session_launch`** — 起動
   - request: `{ op: "session_launch", launch: LaunchInput }`
+  - role: user と session の両方 (§3.8)
   - response: `{ ok: true, session_id?: string, exit_code: number, stdout: string, stderr: string }`
-    - `session_id`: 新セッション作成起動 (§3.3) かつ `exit_code === 0` の場合のみ返却 (起動コマンドは起動前失敗を非 0、起動後を 0 で返す契約のため、非 0 ならセッションは存在しない)
-    - `exit_code`: 終了コード (signal 終了は `128 + signal番号`、timeout SIGTERM は 143、SIGKILL は 137)
-    - `stdout` / `stderr`: UTF-8 出力 (無ければ `""`、4096 bytes 以上は `output is <N> bytes, file: <path>` に差し替え、§3.6)
-  - error: `launcher_not_configured`、`invalid_args` (スキーマ違反または `cwd` 非ディレクトリ)、`launch_busy` (同時実行上限または daemon 終了処理中)、`launch_command_unavailable` (spawn 不能、path・cwd・OS 理由を msg に含む)
-  - 応答は起動コマンド完了まで遅れるが、同一接続上の他リクエストはブロックしない
-- **`session_launcher_config`** (role: `user`): `{ ok: true, root_dirs: string[] }` を返す (model / effort 選択肢は protocol picklist、effort 既定表は webui が保持、§3.9)
-- **`session_runs_as`** (role: `user`): `{ op: "session_runs_as", session_id }` → `{ ok: true, model?: string, effort?: string }`。§3.2 と同じ `spelledRunsAs` で綴りのまま返し、webui が `namedRunsAs` で選択肢へ写す (写せない値と値不在を区別可能)。Status タブの「新セッションを起動」「再起動」「fork」フォームを開く際に 1 回呼ぶ (§3.9)
-- **`dir_tree`** (role: `user`、read-only): `{ op: "dir_tree", roots: string[], depth?: number, filter?: string }` → `{ entries: { path, is_dir, children? }[] }`。`roots` は config の `root_dirs` 配下であることを検査し、ドット始まりとファイルは除外する。初期ロードは `dir_tree_depth` 段一括、それ以深は展開時 1 段ずつ取得する (LN-Q3)
-- **capability `launch_available`**: `user` role の `hello` 応答で `session_launcher` 設定済みなら `true` を返し、webui の「+ 新規」・resume 導線の表示判定に使う
+    - `session_id`: 新しいセッションを作る起動 (§3.3) で `exit_code` が 0 の時だけ、起動コマンドに渡した id を返す。非 0 の時と、fork でない `continue` / `resume` では含めない。起動コマンドは失敗を全部セッションを起動する前に非 0 で返し、起動した後は 0 で終わる契約なので ([launch-command](../design/launch-command.md) の「戻り方」)、非 0 ならその id のセッションは無い
+    - `exit_code`: 起動コマンドの終了コード。signal で終わった時は `128 + <signal の番号>` (shell の慣習。timeout の SIGTERM なら 143、SIGKILL なら 137)
+    - `stdout` / `stderr`: 起動コマンドの出力 (UTF-8)。無ければ `""`。4096 bytes 以上なら本文の代わりに `output is <N> bytes, file: <path>` (§3.6)
+  - error: `launcher_not_configured` (config に `session_launcher` が無い)、`invalid_args` (入力がスキーマに合わない、`cwd` が存在するディレクトリでない。msg に最初の理由)、`launch_busy` (`launch_max_concurrency` 個の起動が走っている、または daemon が終わりかけている。起動コマンドは走らせていない)、`launch_command_unavailable` (起動コマンドを起こせなかった。exit code が無いので response の形にできない。msg に起動コマンドの path、cwd、OS の理由)
+  - 返事は起動コマンドの終わり (最長 `launch_timeout_seconds` + kill の猶予 + 出力の待ち) まで遅れる。同じ接続の他の依頼は待たせない
+- **`session_launcher_config`** — フォームの材料 (user role)。response `{ ok: true, root_dirs: string[] }`
+  - model / effort の選択肢は protocol の picklist から webui が直接取る。model ごとの effort の既定は webui の表 (§3.9) で、daemon は持たない
+- **`session_runs_as`** — セッションが今動いている model / effort (user role)。request `{ op: "session_runs_as", session_id }`、response `{ ok: true, model?: string, effort?: string }`
+  - 値は §3.2 の「resume の model / effort」で daemon が依頼に無い欄を埋めるのと同じ読み (facts と transcript の末尾、`spelledRunsAs`) で、欄を決めた所の綴りのまま返す (`claude-mythos-5-2`、`mythos[1m]`、`fable[1m]`)。webui は `namedRunsAs` で選択肢に写す。選択肢に写せない綴りも返すので、webui は「写せない値がある」と「値が無い」を見分けられる
+  - どこからも読めない欄は無い (facts を持たず、transcript に assistant の行がまだ無い)。止まっているセッションは facts が無いので、daemon の HOME の `.claude*` の下で sid から探した transcript の末尾
+  - webui の Status タブの「新セッションを起動」と「再起動」がフォームを開いた時に 1 回読む (§3.9)
+- **`dir_tree`** — cwd ツリー (user role、read-only)。request `{ op: "dir_tree", roots: string[], depth?: number, filter?: string }`、response `{ entries: { path, is_dir, children? }[] }` (再帰)。`roots` は config の `root_dirs` の配下であることを検査する (ノードを展開する時の追加 fetch にも使うため、完全一致でなく包含)。ドットで始まるものとファイルは返さない。初期ロードは `dir_tree_depth` の深さを一括で返し、それより深いノードは展開した時に 1 段ずつ取る (LN-Q3)
+- hello の capability `launch_available`: user role で `session_launcher` が設定されている時に true。webui はこれで「新規」ボタンと Timeline の fork、Session Search の resume の導線を出す
 
 ### 3.5 daemon の起動手順
 
-1. `session_launcher` 未設定なら `launcher_not_configured`
-2. `launch` を `LaunchInputSchema` で検証 (失敗時は `invalid_args`)
-3. daemon 終了処理中または同時実行数が `launch_max_concurrency` に達していれば `launch_busy`
-4. `cwd` を realpath 解決して既存ディレクトリを確認 (失敗時は `invalid_args`)。`resume` 時は未指定 `model` / `effort` を §3.2 の規則で補完
-5. 新規または `fork_session` なら `session_id` (UUID v4) を生成
-6. 固定済み絶対パスの `launch_command` を shell なしで独立 process group (`setsid`) として spawn (cwd は 4 の realpath、環境は `clean_env` / `keep_env` 適用 + `TMPDIR` 置換 + `CCMSG_LAUNCH_REQUESTED_BY` (`user` または依頼元 sid) 上乗せ、stdin に §3.3 の JSON を改行なしで書いて close)。spawn 失敗時 (`ENOENT` / `EACCES` 等) は `launch_command_unavailable` を返し手順 10 のログにも記録する
-7. `launch_timeout_seconds` 超過時は process group へ SIGTERM、500ms 後に SIGKILL を送る (さらに 500ms 待っても終了未確認なら `exit_code: 137` として続行)。timeout 終了後は残存 group メンバーにも SIGKILL を送る (コマンドが `setsid` で切り離した子には届かない。正常終了時は何も止めない)
-8. `stdout` / `stderr` を spawn 直後から非同期読み取りする (pipe 詰まり防止)。取り込み上限は各 1 MiB (超過分はバイト数のみカウント)。プロセス終了後の pipe EOF 待ちは最長 500ms で打ち切る (残存子が書き端を握り続けるケースへの対策)
-9. 4096 bytes 以上の出力は退避ファイルへ書き込み本文を差し替える (§3.6)
-10. `daemon.log` に 1 行記録する: `session_launch: by=<user か sid> cwd=<JSON の文字列> [continue=true] [resume=<id>] [fork_session=true] [session_id=<id>] [prompt_bytes=<N>] exit_code=<N> [timed_out=true] stdout_bytes=<N> stderr_bytes=<N>` (`cwd` は JSON 文字列化してログ改ざんを防止、`prompt` はバイト数のみ記録、`timed_out=true` で自己終了 143 と区別)
+1. `session_launcher` が無ければ `launcher_not_configured`
+2. `launch` を `LaunchInputSchema` で読む。読めなければ `invalid_args`
+3. daemon が終わりかけている (§3.5 の終わり方)、または走っている起動が `launch_max_concurrency` 個なら `launch_busy`
+4. `cwd` を realpath に解決し、存在するディレクトリでなければ `invalid_args`。`resume` があれば、依頼に無い `model` / `effort` を §3.2 の「resume の model / effort」で埋める
+5. 新しいセッションを作る起動 (新規か `fork_session`) なら `session_id` を生成する
+6. `launch_command` (config を読んだ時に固定した絶対パス) を shell を介さずに spawn する。cwd は 4 の realpath、環境は daemon の環境から `clean_env` に当たるキー (`keep_env` にも当たるものを除く) を落とし、`TMPDIR` を OS の利用者ごとの一時ディレクトリに置き換え (§3.1)、その上に `CCMSG_LAUNCH_REQUESTED_BY` (依頼者: `user` か依頼したセッションの sid) を重ねたもの、stdin は §3.3 の JSON 1 つを末尾に改行を付けずに書いて閉じる。起動コマンドは自分の process group を持つ (setsid) ように起こす
+7. `launch_timeout_seconds` で起動コマンドの process group に SIGTERM、その 500 ms 後に SIGKILL。SIGKILL からさらに 500 ms 待っても終わりを見届けられなければ、`exit_code` 137 として返事に進む。timeout で止めた起動コマンドが終わった後に group に残っているものにも SIGKILL を送る。起動コマンドが group から外した子 (setsid した端末 proxy 等) には届かない。timeout でない終わり方では何も止めない
+8. stdout / stderr は spawn の直後から読み続ける (pipe の詰まりで子が止まらないように)。取り込むのは出力ごとに先頭の 1 MiB までで、それより後は読んで数えるだけにする。子が終わった後、pipe の EOF を最長 500 ms 待ち、来なければそこまでの出力で打ち切る。起動コマンドが残した子が pipe の書き端を持ち続けると EOF が来ないため
+9. 出力ごとに 4096 bytes 以上なら退避ファイルに書き、本文を差し替える (§3.6)
+10. daemon.log に 1 行を書く: `session_launch: by=<user か sid> cwd=<JSON の文字列> [continue=true] [resume=<id>] [fork_session=true] [session_id=<id>] [prompt_bytes=<N>] exit_code=<N> [timed_out=true] stdout_bytes=<N> stderr_bytes=<N>`。依頼者が書く文字列 (`cwd`) は JSON の文字列にして、行の中に別の field を装えないようにする。`prompt` の本文は書かない (長さだけ)。`timed_out=true` は 7 の timeout で止めた時で、起動コマンドが自分で 143 で終わった時と区別する
 11. response を返す
 
-**daemon 終了時の挙動**: 終了開始後は新規 `session_launch` を `launch_busy` で拒否し、実行中の起動が完了 (最長でも timeout + kill 猶予 + 出力待ち) して応答するまで待機してから停止する。
+起動コマンドの spawn が失敗した時 (config を読んだ後にファイルが消えた等の ENOENT、EACCES) は `launch_command_unavailable` を返し、10 の行にも残す (msg は JSON の文字列にする)。
+
+**daemon が終わる時**: 終わり始めたら新しい `session_launch` を `launch_busy` で断り、走っている起動の返事を待ってから他のものを止める。走っている起動は自分の `launch_timeout_seconds` で止まる (7) ので、待ちは最長でも timeout と kill の猶予と出力の待ちの分。待たずに止めると、依頼者はセッションが起動したかを知る手段を失う。
 
 ### 3.6 出力の退避ファイル
 
-- **配置**: `<state dir>/launches/<launch id>/stdout`・`stderr` (`<launch id>` = `<UTC yyyymmddThhmmssZ>-<8桁16進乱数>`。`session_id` を使わないのは `continue` / `resume` に新 id が無く再実行もあるため)
-- **条件と切り詰め**: 4096 bytes 以上の出力のみ作成 (両方未満ならディレクトリも作らない)。1 MiB 超過時は末尾に `[ccmsg: truncated: the first <取り込み bytes> of <N> bytes]` を追記し、応答本文を `output is <N> bytes, truncated to the first <取り込み bytes>, file: <path>` とする
-- **権限・寿命・書込失敗**: ディレクトリ `0700`、ファイル `0600` (出力に prompt が含まれうるため)。寿命は 7 日とし、daemon 起動時および退避書込直前に期限切れディレクトリを削除する (state dir のため早期消失しても実害は小さい、[DR-0002](./DR-0002-daemon-supervision.md) §1)。書込失敗時は `output is <N> bytes, not saved: <理由>` を返す
+- 置き場: `<state dir>/launches/<launch id>/stdout` と `stderr`。`<launch id>` は起動ごとに新しく作る `<UTC の yyyymmddThhmmssZ>-<8 桁の 16 進乱数>`。`session_id` を使わないのは、fork でない `continue` / `resume` には無く、同じセッションを何度も resume できるため
+- 4096 bytes 以上になった出力だけを書く (両方とも小さければディレクトリも作らない)。ファイルはその出力の取り込んだ分の全部で、`<N>` は出力の bytes 数
+- 1 MiB を超えて打ち切った出力 (§3.5 の 8) は、ファイルの末尾に `[ccmsg: truncated: the first <取り込んだ bytes 数> of <N> bytes]` の行を足し、返事の文を `output is <N> bytes, truncated to the first <取り込んだ bytes 数>, file: <path>` にする
+- ディレクトリは 0700、ファイルは 0600 で作る (起動コマンドが prompt を出力に含めることがある)
+- 寿命: 作ってから 7 日。daemon の起動時と、退避ファイルを書く直前に、7 日より古い `<launch id>` のディレクトリを消す。state dir は消えてよい実行時の状態の置き場 ([DR-0002](./DR-0002-daemon-supervision.md) §1) なので、それより前に消えても呼び手が困るのは「後から読み返せない」ことだけ
+- 書けなかった時は、本文の代わりに `output is <N> bytes, not saved: <理由>` を返す (本文を丸ごと返して tool の結果を膨らませない)
 
 ### 3.7 tool `launch`
 
-[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の `send` / `say` / `peers` と同様に、module が `session.start` で登録し (`isDeferred: true`、対話セッションのみ)、`tool.call` handler が `next` を呼ばず `{ result }` を返す。
+[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の `send` / `say` / `peers` と同じ形で、module が `session.start` で登録し (`isDeferred: true`、対話のセッションだけ)、`tool.call` の handler が `next` を呼ばずに `{ result }` で答える。
 
-- **description と input schema**: `LaunchFieldsSchema` を変換した単一 object (`required: ["cwd"]`、`effort` enum、`model` はフィールド内 `anyOf` で簡易名 5 つ + 任意文字列、kawaz 2026-12-01。`additionalProperties` 等のメタキーは出さず、フィールド説明は `resume` の「続けるセッションの id」のみ)。uuid 形式・空文字禁止・組み合わせ検査は handler の `LaunchInputSchema` が担い、使い方 (組み合わせ・`peers` 確認・非 0 時は未起動・稼働中への `resume` / `continue` 禁止・permission 非通過と `prompt` がユーザ入力扱いになる注意) は description に書く (skill には 1 行一覧のみ)。top-level に `oneOf` / `anyOf` を置かないのは Claude Code がその tool を除外するためである ([findings 2026-10-25-launch-tool-input-schema](../findings/2026-10-25-launch-tool-input-schema.md))
-- **handler の入力抽出**: engine が同階層へ追加するフィールド (`tool` / `tool_use_id` / `agentId` や将来の追加欄) を名前除外せず、`LaunchFieldsSchema` のフィールドのみを非 strict に取り出してから `LaunchInputSchema` で検証する (違反時は「launch の入力が形に合わないので何もしていない: `<理由>`」)
-- **transport と 8 秒待機**: module の中継プロセス ([DR-0071](./DR-0071-module-pipe-connection.md)) 経由で op `launch_tool` (`{ launch, agent_id? }`、session role のみ) を 1 往復する。daemon は `session_launch` と同一手順で起動し、`TOOL_REPLY_WAIT_MS` (8 秒 — hook の 10 秒予算から前処理・往復・worker 移動の 2 秒を残した値。同梱コマンド実測 40〜411ms なので通常は同期完了、[findings](../findings/2026-10-28-dr-0045-stage3-verify.md)) まで待つ:
-  - 8 秒以内に完了: `session_launch` の応答欄に `outcome: "done"` を付けて同期返却
-  - 8 秒を超過: `{ outcome: "running" }` を先に返し、起動完了時に呼び出し元会話へ notify 封筒 (from: daemon、[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §9) で結果を配送する (subagent 呼び出し時は `$.session.send` で該当 subagent 宛て、失敗時は `daemon.log` 記録。turn 終了済み subagent は resume されて親へ task-notification が行くが受容する、2026-11-11。daemon 終了時はこの通知完了まで待機)
-- **結果メッセージ**:
-  - `done`: `{ session_id?, exit_code, stdout, stderr }` の JSON 文字列
-  - `running`: 「起動コマンドがまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く」
-  - 非同期通知: 「ccmsg の launch (cwd: `<cwd>`) が終わった: 」+ 同期時と同じ JSON またはエラー文
-  - エラー文は protocol の `launchErrorText` で webui と統一する (`internal` 以外の拒否は「ccmsg の daemon が起動を断ったので、起動していない (`<code>`): `<msg>`」、`internal` は「起動したか確かめられなかった: `<msg>`」+ `peers` 確認案内。daemon 不在・旧版・無応答 / 中断もそれぞれ明確に案内)
+- **description と input schema**: [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の「mods の tool の作り方」に従う。description は使い方 (下の「使い方」の中身) を持つ。input schema は `LaunchFieldsSchema` を変換した 1 つの object で、各 field の型と enum (`effort`)、`model` の候補 (field の中の `anyOf`: 簡易名 5 つの enum と、任意の文字列。候補に書くのは簡易名だけ、kawaz 2026-12-01) と `required: ["cwd"]` だけを持ち (`additionalProperties` 等のメタのキーは出さない。知らない field は handler が読み取りで落とす)、field の説明は `resume` の `続けるセッションの id` だけ。uuid の形、空文字の禁止、組み合わせの検査 (§3.2) は schema に書かず、handler が読む `LaunchInputSchema` が持つ。使い方 (組み合わせの選び方、`exit_code` 0 はセッションの到達ではなく `peers` で確かめること) は tool の description に置く。Claude Code は top-level に `oneOf` か `anyOf` を持つ input schema の tool を session の tools から外す ([findings 2026-10-25-launch-tool-input-schema](../findings/2026-10-25-launch-tool-input-schema.md)) ので、input schema は top-level に分岐の無い 1 つの object に保つ。field の中の `anyOf` は外されない (Claude Code 自身も top-level の分岐を合併する時に field の中の `anyOf` を作る)
+- **handler の読み方**: engine は `tool.call` の入力と同じ階層に自分の field (`tool`・`tool_use_id`・subagent なら `agentId`、後で足されるもの) を並べる。handler は `LaunchFieldsSchema` の field だけを取り出し (strict でない object で読み、他の field は落とす)、それを `LaunchInputSchema` で読む。engine の field を名前で外す作りにしない (engine が field を足すたびに全部の呼び出しが読めなくなる)。読めなければ「launch の入力が形に合わないので何もしていない: <理由>」で返す
+- **transport**: module の中継プロセスの接続 ([DR-0071](./DR-0071-module-pipe-connection.md)) で op `launch_tool` (`{ launch, agent_id? }`、session role だけ) を 1 往復。`agent_id` は subagent からの呼び出しの時の、その subagent の id。daemon は `session_launch` と同じ手順 (依頼者はそのセッション、`launch_max_concurrency` と終了時の待ちも同じ) で起動し、起動コマンドの終わりを `TOOL_REPLY_WAIT_MS` (8 秒) まで待つ
+  - 待ちの内に終わったら、`session_launch` の返事の欄に `outcome: "done"` を付けて返す
+  - 終わらなければ `{ outcome: "running" }` を返し、起動は続ける。終わった時に、結果を呼んだ会話へ notify の封筒 (from は daemon、[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §9) で入れる。subagent からの起動はその subagent 宛て (send の `agent_id` と同じ経路、`$.session.send`、DR-0039 §3)、届かなければ daemon.log に書く。その subagent が turn を終えていれば resume されて知らせを読み、その turn の終わりに親のセッションへ task-notification が行く (この代償は受け入れる、2026-11-11)。daemon の終了は、起動の待ちの後にこの知らせの待ちもする
+  - 8 秒の根拠: tool の hook が返事を待つ時間は hook の 10 秒の予算に数えられる ([DR-0071](./DR-0071-module-pipe-connection.md) Q12)。8 秒は、hook が頼む前の自分の処理、中継プロセスの往復 (数 ms)、host の worker の行き来に 2 秒を残した値で、`send_message`・`agy_run` の待ちと同じ。同梱の起動コマンド (`hyoui run --detached`) の所要時間は実測で 40〜411 ms (5 回、最初の 1 回は hyoui の server の起動を含む、[findings](../findings/2026-10-28-dr-0045-stage3-verify.md)) なので、普通の起動の結果は同期で返る。既定の `launch_timeout_seconds` (10 秒) 近くまで掛かる起動は `running` になり、結果は上のとおり後で届く
+- **結果の文**: `done` は `{ session_id?, exit_code, stdout, stderr }` を JSON の文字列で返す。`running` は「起動コマンドがまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く」。後で届く知らせの文は「ccmsg の launch (cwd: <cwd>) が終わった: 」に、同期の時と同じ JSON か断りの文を続けたもの。daemon が断った時と確かめられなかった時の文は protocol の `launchErrorText` が決め、webui と同じ文になる: daemon が断った (`internal` 以外) なら「ccmsg の daemon が起動を断ったので、起動していない (<code>): <msg>」、`internal` (op が途中で throw した、起動コマンドを走らせた後かもしれない) なら「起動したか確かめられなかった: <msg>」に「`peers` で確かめる」を足す。daemon が居ない時は「ccmsg の daemon が居ないので、起動していない」、古い時は「ccmsg の daemon がこの plugin より古いので、起動していない」、返事が無い時と途中で止まった時は「起動したか確かめられなかった。`peers` で確かめる」
+- **使い方**: tool の description に `launch` の使い方を書く (いつ使うか、field の組み合わせ、`exit_code` 0 の後に `peers` で到達を確かめること、非 0 なら `session_id` は無く起動していないこと、`resume` と `continue` は走っているセッションに使わないこと、launch は permission を通らず `prompt` は起動されたセッションで人の入力として読まれること)。ccmsg の skill は tool の一覧に 1 行で載せる ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の「mods の tool の作り方」)
 
 ### 3.8 権限: session role からも起動できる
 
-session role (エージェント) からの `session_launch` を受理する。
+session role (エージェント) からの `session_launch` を受ける。
 
-- 実行対象は config で固定された単一コマンドのみで、呼び出し元が制御できるのは §3.2 の入力に限られる。cwd の信頼判定やユーザ / エージェント別の扱いは `CCMSG_LAUNCH_REQUESTED_BY` (§3.5 の 6) を受ける起動コマンドへ一元化する
-- tool handler は permission 判定 (`tool.check`・PreToolUse・ダイアログ・classifier) を通らない (DR-0039 §3) ため、エージェント起動を止められるのは起動コマンドのみになる
-- **プロンプト権限の強さ**: `resume` + `prompt` (および新規・`continue` の `prompt`) は起動先セッションのユーザプロンプトそのものとして投入され、peer 注入 ([DR-0034](./DR-0034-peer-socket-injection.md)) のような「A peer cannot grant escalation」枠が付かない。`fork_session` は元セッション履歴を新セッションへ複製する力も持つ
-- 誰が起動したかはすべて `daemon.log` (§3.5 の 10) に記録する
+- 起動できるのは config で固定された 1 つのコマンドだけで、呼び手が選べるのは §3.2 の入力だけ (コマンド、その argv、claude の引数の組み立ては選べない)。cwd を信頼してよいか、どの claude をどう起動するかはそのコマンドが判断する。daemon が `root_dirs` 等で cwd を絞ると、その判断が 2 か所に分かれる。daemon は依頼者を環境変数 `CCMSG_LAUNCH_REQUESTED_BY` (§3.5 の 6) で起動コマンドに渡し、人とエージェントで判定を変えるかも起動コマンドが決める
+- tool の handler は permission の判定 (`tool.check`・PreToolUse・ダイアログ・classifier) を通らない (DR-0039 §3)。エージェントによる起動を止められるのは起動コマンドだけになる
+- **`resume` + `prompt` は、他のセッションへ prompt を入れる力を持ち、その強さは peer 注入と同等以上**。peer 注入 ([DR-0034](./DR-0034-peer-socket-injection.md)) の本文は受け手の harness が peer の封筒に入れ「A peer cannot grant escalation」の枠を付けて渡すが、起動の `prompt` は起動されたセッションの user prompt そのものとして入り、そのセッションの model と classifier は人の言葉として読む。新規と `continue` の `prompt` も同じで、`fork_session` はさらに元のセッションの履歴を新しいセッションに写す (元の transcript を読む力)
+- 誰が起動したかは daemon.log の行 (§3.5 の 10) に残る
 
 ### 3.9 webui
 
-- **サイドバー「+ 新規」フォーム (`SessionCreator`)**: `launch_available` が `true` の時のみ SESSIONS 見出し右の「+ 新規」と Session Search の「resume」を表示する。フォームは全欄を常時表示し、見出しは claude オプション名そのまま (等幅・小文字) とする:
-  - `cwd` (`CwdTree` / `dir_tree`、パス部分一致フィルタ) / `--model` / `--effort` / `--continue` (checkbox) / `--resume` (text) / `--fork-session` (checkbox) / `--session-id` (読取専用、「自動生成」表示) / `--name` (text) / `PROMPT` (multiline、⌘/Ctrl+Enter で起動、素の Enter は改行、IME 変換中は起動しない、`shouldSendOnKeyDown`)
-  - 送信前に `LaunchInputSchema` で検証し、不正なら欄ごとのエラーを表示して送信しない。URL 同期 (`sb.*`) は各フィールド名に揃える (`sb.continue=true` / `sb.fork_session=true`)
-  - **prefill**: Session Search の「resume」は `resume` = sid、`cwd`、transcript 末尾の model / effort、`name` = 既存 title を初期入力する
-  - **結果パネル (`LaunchResultPanel`)**: 新セッション作成かつ exit 0 時の `session_id` (セッション view へのリンク)、`exit_code`、`stdout`、`stderr` (退避文含む)、エラー時は `launchErrorText` を表示する
-- **model / effort 既定規則**:
-  - model ごとの effort 既定は ccmsg の表 (`session-creator.ts` の `DEFAULT_LAUNCH_EFFORT`: `mythos` → `low`、`fable` → `low`、`opus` → `medium`、`sonnet` → `medium`、`haiku` → `low`) を全フォームで共有する (`settings.json` の `modelSettings` は読まない)
-  - サイドバー新規起動の初期値は `fable` / `low`。どのフォームでも model を選び直すと effort は表の値へ上書きされる (effort 単体の変更は自由)。`--continue` / `--resume` 指定時は select に「指定しない」が加わり既定になる。URL の `sb.model` / `sb.effort` 指定時はその値 (`sb.model` のみなら effort は表の値)
-- **Status タブの「新セッションを起動」「再起動」「fork」** ([DR-0028](./DR-0028-session-kill.md) の webui):
-  - 「新セッションを起動」は対象セッションと同じ cwd で開く短い modal dialog とし、FAB ([DR-0035](./DR-0035-user-input-via-composer-fill.md)) と同じ配置 (cwd 1 行・textarea・下に `[デフォルトに保存]` / `--model` / `--effort` / `[起動]`) で配色のみ変えて誤認を防ぐ。`--model` / `--effort` は `OverrideSelect` ([DR-0041](./DR-0041-request-model-effort-override.md) §6)、prompt 既定は「準備して待て」(localStorage 保存の prompt があれば優先、`[デフォルトに保存]` が保存するのは prompt のみ)。exit 0 で dialog を閉じ、結果はセッション操作一覧の下にも残す (cwd 不明時はボタン無効)
-  - **初期値の取得** (kawaz 2026-11-17 / 2026-11-18): Status タブの起動・再起動・fork の `--model` / `--effort` は、フォームを開いた時に daemon の `session_runs_as` (§3.4) から取得した現在値 (通しの上書き含む、非稼働時は transcript 末尾) で初期化する (タブ手元のキャッシュ・localStorage・`sb.*` は見ず保存もしない)
-  - **取得不能・写像不能時の扱い**: どこからも値が得られない場合、起動は新規既定 (`fable` + 表の値)、再起動・fork は「元の model」「元の effort」で始める。daemon が返した綴りが選択肢へ写せない場合、起動は未選択 (「model を選ぶ」「effort を選ぶ」) にして選択まで送信不可とし、再起動・fork は「元の model」「元の effort」にして該当欄を依頼から省く。再起動・fork はフォームに表示中の値をそのまま `session_restart` / `session_launch` へ送る (開いてから送る間にセッション値が変わっても人が見た値で実行する)
+- サイドバーの SESSIONS 見出しの右に「+ 新規」ボタン。押すと view `session-creator` に切り替わる。「+ 新規」と Session Search の「resume」は `launch_available` の時だけ出す
+- フォーム (`SessionCreator`) は全部の欄を常に出す。見出しは claude のオプション名そのまま (大文字にせず等幅で出す)。並び:
+  - cwd: `CwdTree` (`dir_tree`) で選ぶ。検索フィルタ欄はパス名の部分一致
+  - `--model` / `--effort`: picklist の値の select
+  - `--continue`: checkbox
+  - `--resume`: text
+  - `--fork-session`: checkbox
+  - `--session-id`: 入力できない欄。daemon が生成することを placeholder の「自動生成」で示す (新しいセッションを作らない組み合わせでは、いつ生成するかを添える)。op の入力に `session_id` は無い
+  - `--name`: text
+  - `PROMPT`: multiline。⌘/Ctrl+Enter で起動ボタンと同じ経路に送る (再起動フォームと同じ `shouldSendOnKeyDown`。素の Enter は改行、IME 変換中の Enter は起動しない。placeholder に「(⌘+Enter で起動)」)
+- model / effort の既定:
+  - model ごとの effort の既定は ccmsg の表 (`session-creator.ts` の `DEFAULT_LAUNCH_EFFORT`) で決める: `mythos` → `low`、`fable` → `low`、`opus` → `medium`、`sonnet` → `medium`、`haiku` → `low`。Claude Code の settings.json (`modelSettings`) は読まない。webui のどのフォーム (サイドバー、Status タブの起動・再起動・fork) でも、model を選び直した時の effort はこの表の値
+  - サイドバーのフォームの新規 (`--continue` が off で `--resume` が空) では、`--model` は `fable`、`--effort` は選ばれている model の表の値。どのセッションにも属さない起動なので、元にするセッションの値が無い
+  - model を選び直すと、effort はその model の表の値になる (前に effort を選んでいても上書きする)。effort だけを選び直すのは自由
+  - `--continue` か `--resume` を入れると、両方の select に「指定しない」が加わり、それが既定になる。そこで model を選ぶと、effort はその model の表の値になる
+  - URL の `sb.model` / `sb.effort` で渡された値はそのまま選ばれた値になる。`sb.model` だけなら effort はその model の表の値
+- 送る前に `LaunchInputSchema` で読み、読めなければ欄ごとの理由を出して送らない。理由の文はスキーマのもの
+- prefill: Session Search の結果の「resume」は、`resume` = その id、cwd、model / effort は transcript の末尾から、name は既存の title
+- 結果パネル: `session_id` (新しいセッションを作る起動で exit 0 の時だけある。セッションの view へのリンクで、hello が来るまでは開いても空)、`exit_code`、`stdout`、`stderr` (退避の文はそのまま出す)。daemon が断った時と確かめられなかった時は `launchErrorText` の文
+- フォームの値の URL 同期 (`sb.*`) は上の欄の field 名に揃える (`sb.continue=true` / `sb.fork_session=true` で on)
+- Status タブの「新セッションを起動」(危険ゾーンの上の「セッション操作」の 1 行、ボタンで modal dialog を開く、[DR-0028](./DR-0028-session-kill.md) の restart の webui): そのセッションと同じ cwd で起動する短いフォーム。形は FAB (composer、[DR-0035](./DR-0035-user-input-via-composer-fill.md)) の入力欄と同じで、上に起動する場所 (cwd) を 1 行、textarea、そのすぐ下の 1 行に [デフォルトに保存] (左端、composer の添付ボタンと同じ控えめなボタン)、`--model`、`--effort`、[起動] (右端、composer の送信の位置)。`--model` / `--effort` は FAB の effort と同じ、押すと select に変わる文字 (`OverrideSelect`、[DR-0041](./DR-0041-request-model-effort-override.md) §6) で、選択肢は picklist の値。欄はこの 3 つだけで、name / resume / continue / fork は送らない。select の初期値は下の「Status タブの起動・再起動の model / effort」。prompt は「準備して待て」で、localStorage へ全体で 1 つ保存した prompt があればそれが先 ([デフォルトに保存] が保存するのは prompt だけ、[DR-0028](./DR-0028-session-kill.md) の webui)。model を選び直すと effort はその model の表の値になる。送る前の検査と結果パネルはサイドバーのフォームと同じ (`checkSessionCreatorForm`、`LaunchResultPanel`) で、検査の理由は composer の注記と同じ枠で操作の行の上に出す。⌘/Ctrl+Enter で [起動] と同じ経路に送ることは placeholder と [起動] の title が言う。色は FAB と変え ([DR-0028](./DR-0028-session-kill.md) の webui)、いま見ているセッションへの入力欄と取り違えないようにする。起動コマンドが 0 で終わったら dialog を閉じ、それ以外は開いたまま中にも結果を出す。結果はセッション操作の一覧の下にも出て、dialog を閉じても残る。cwd が分からない (切断中) 時は行の説明が理由を言い、ボタンは押せない
+- **Status タブの起動・再起動の model / effort** (「新セッションを起動」と「再起動」、kawaz 2026-11-17: 「statusの起動と再起動のフォームのモデルとエフォートは保存しないし設定も見ないし、今のセッションの値にする」「または非稼働中プロセスの場合はjsonlから取る」): `--model` / `--effort` は、フォームを開いた時に daemon に `session_runs_as` (§3.4) で聞いた、そのセッションが今動いている値で始まる。daemon が再起動の依頼に無い欄を埋めるのと同じ読み (§3.2 の「resume の model / effort」) なので、通しの上書き ([DR-0041](./DR-0041-request-model-effort-override.md)) で動いていればその値、プロセスが無ければ transcript の末尾の値になる。タブが自分で持つ status や上書きの値は見ない (push の遅れや、止まったプロセスの値が残ったままのことがある)
+  - 保存した値 (localStorage、URL の `sb.*`) も設定の既定も見ず、保存もしない。欄ごとに、daemon がどこからも値を読めない時 (facts が無く、transcript に assistant の行がまだ無い新しいセッション) だけ、起動は上の新規の既定 (`fable` と表の値) で始まり、再起動は「元の model」「元の effort」で始まる
+  - daemon が返した綴りが選択肢に写せない時 (別系統の model、予算の数で書いた effort): 起動は既定に落とさず、その欄を未選択 (「model を選ぶ」「effort を選ぶ」) で始め、選ぶまで起動しない (新規の起動は model / effort が必須、`LAUNCH_CHOOSE_MESSAGE`)。既定を黙って出すと、セッションの値と取り違える。再起動は「元の model」「元の effort」で始め、その欄を依頼から省く (daemon も写せないので起動コマンドに任せる)
+  - 開いている間に人が選び直した値はそのフォームを閉じるまで保つ。開き直すと、また daemon に聞いた値から始まる
+  - 再起動は、フォームが出している model / effort (人が選んだ欄と、選んでいない欄の開いた時の値) をそのまま `session_restart` に入れる。開いてから送るまでにセッションの値が変わっても、人が見た値で resume する。「元の model」「元の effort」の欄だけ省く
+- Status タブの「fork」([DR-0028](./DR-0028-session-kill.md) の webui): `--model` / `--effort` の初期値と送り方は、上の「Status タブの起動・再起動の model / effort」の再起動と同じで、フォームが出している値を `session_launch` (`resume` + `fork_session`) に入れる (kawaz 2026-11-18)
 
 ## 4. 実装の段
 
 | 段 | 内容 |
 |---|---|
-| 1 | protocol: `LaunchFieldsSchema` / `LaunchInputSchema` / `LaunchCommandInputSchema`、`session_launch` / `session_launcher_config`、エラーコード `launch_command_unavailable` / `launch_busy`、capability `launch_available`、`launchErrorText` |
-| 2 | daemon: config スキーマ (§3.1、絶対パス固定、組み込みコマンド)、§3.5 手順 (`launch_max_concurrency`、process group、出力上限、終了時待機)、§3.6 退避と掃除、session role 受付 |
-| 3 | module: tool `launch` 登録と handler (`launch_tool`)、input schema・description、skill 記載 |
-| 4 | webui: フォーム、model / effort 既定、prefill、結果パネル、`launch_available` |
-| 5 | runbook (`session-launcher-setup`) を新 config と起動コマンド契約へ更新 |
+| 1 | protocol: `LaunchFieldsSchema` / `LaunchInputSchema` (組み合わせの検査) / `LaunchCommandInputSchema`、`session_launch` の request / response、`session_launcher_config` の response、error code `launch_command_unavailable` / `launch_busy`、capability `launch_available`、結果の文 `launchErrorText` |
+| 2 | daemon: config のスキーマ (§3.1、起動コマンドの絶対パスへの固定、組み込みの起動コマンド)、§3.5 の手順 (`launch_max_concurrency`、process group、出力の上限、終わる時の待ち)、§3.6 の退避と掃除、session role の受け付け |
+| 3 | module: tool `launch` の登録と handler (op `launch_tool`)、input schema と description、skill の節 |
+| 4 | webui: 全部の欄のフォーム、model / effort の既定、prefill、結果パネル、`launch_available` |
+| 5 | runbook (`session-launcher-setup`) を新しい config と起動コマンドの契約に書き直す |
 
-段 1 → 2 → 3 / 4 (3 と 4 は並行可) の順に進める。段 2 で起動コマンド不在の config は起動停止 (§3.1) になるため、kawaz の config と起動コマンドを段 2 と同時に差し替える。
+段 1 → 2 → 3 / 4 の順 (3 と 4 は並行できる)。段 2 の時点で、`session_launcher` の起動コマンドが見つからない config は §3.1 のとおり daemon を起動時に止めるので、kawaz の config と起動コマンドを段 2 と同時に差し替える。
 
 ## 5. 裁定記録
 
 - **LN-Q1 = (a)** (kawaz 2026-07-16): 既存 daemon config に統合 — §3.1
-- **LN-Q3 = (a)+(b)** (kawaz 2026-07-16): cwd ツリーは初期一括 (`dir_tree_depth`、既定 2) + 以深は展開時 lazy fetch — §3.4
-- **LN-Q4 = (a)** (kawaz 2026-07-16): config 変更は daemon 再起動で反映 — §3.1
-- **2026-10-25 (kawaz)**: エージェント向け tool `launch` を追加。daemon が新 `session_id` を生成して起動コマンドへ渡し (入力型とコマンド入力型を分離)、config の `launch_command` 1 本へ stdin JSON を渡す。応答は `{ session_id?, exit_code, stdout, stderr }` (4096 bytes 以上はファイル退避)、daemon は終了コードを解釈せず、session role 起動を許可する — §3.3〜§3.8
-- **2026-10-25 (kawaz、追加)**: フィールド名を claude オプション名の `snake_case` に揃え `type` を持たない。組み合わせ検証をスキーマに置き、依頼者は `CCMSG_LAUNCH_REQUESTED_BY` で渡す。`launch_` 接頭辞で config を揃え、`launch_command` 省略時の組み込みコマンドを設ける。レビュー指摘に基づき `launch_max_concurrency` / `launch_busy`、終了時待機、絶対パス固定、process group signal、出力 1 MiB 上限、ログの JSON 文字列化と `timed_out` を導入 — §3.1〜§3.9
-- **2026-10-25 (kawaz、追加 2)**: `resume_session_at` は `fork_session` 併用時のみ受理 (後の 2026-11-02 裁定で削除) — §3.2
-- **2026-10-29 (kawaz)**: tool `launch` を daemon の `POST /op` (`launch_tool`) へ移し `ccmsg sidecar launch` を廃止。上限付き同期待ち + 超過時 notify 配送を採用し、transcript 行監視起動 (DR-0045 §6 当初案) は不採用 — §3.7
-- **2026-10-30 (kawaz)**: `prompt` を位置引数ではなく claude の stdin へ渡す — §3.2、§3.3、[launch-command](../design/launch-command.md)
-- **2026-10-30 (kawaz、追加)**: 組み込み起動コマンドを kawaz スクリプトから環境固有部を除いた zsh スクリプトとし、effort 既定・既定 prompt (`.`)・環境掃除・`direnv exec .` を内蔵 — §3.1、[launch-command](../design/launch-command.md)
-- **2026-11-02 (kawaz)**: `resume_session_at` (`--resume-session-at` は `-p` 専用のため) と Timeline の「ここから fork」を削り、fork は先端複製の `fork_session` のみにする — §3.2、§3.3、§3.9
-- **2026-11-15 (kawaz)**: 新規起動フォームの既定は `fable` / `low`、`[デフォルトに保存]` は prompt のみ。effort 既定は `settings.json` ではなく ccmsg の表 (`fable` → `low`、`opus` → `medium`、`sonnet` → `medium`、`haiku` → `low`) とし、`session_launcher_config` の `default_effort` を削除 — §3.4、§3.9
-- **2026-11-15 (kawaz、追加)**: 再起動は現在と同じ model で開始し (thinking 消失・キャッシュ再構築防止)、Status タブに「fork」フォームを追加 — §3.9、[DR-0028](./DR-0028-session-kill.md)
-- **2026-11-15 (kawaz、追加 2)**: `--model` 無し resume の実測を受け、daemon が `resume` 起動の未指定 `model` / `effort` を現在値 (通し上書き含む) で補完する — §3.2、[DR-0028](./DR-0028-session-kill.md)
-- **2026-11-17 (kawaz)**: 「statusの起動と再起動のフォームのモデルとエフォートは保存しないし設定も見ないし、今のセッションの値にする」「または非稼働中プロセスの場合はjsonlから取る」。Status タブの起動・再起動を `session_runs_as` 基準へ変更 (サイドバー「+ 新規」は `fable` / `low` のまま) — §3.4、§3.9、[DR-0028](./DR-0028-session-kill.md)
-- **2026-11-18 (kawaz)**: 「forkてresumeにパラメータ一個足すだけだよね」。fork フォームも再起動と同じ値の取得・送信方式へ統一 — §3.9、[DR-0028](./DR-0028-session-kill.md)
-- **DENV-Q1 = (a)** (kawaz 2026-11-27): daemon 起動箇所で `CLAUDE*`・`ANTHROPIC_*`・`AI_AGENT` をパターン除外し `CLAUDE_CONFIG_DIR` のみ残す。`clean_env` / `keep_env` 既定も同じ形に統一 — §3.1、[DR-0002](./DR-0002-daemon-supervision.md) §2
-- **2026-12-01 (kawaz)**: 「フルモデル名を与えてもエラーとせずそのまま launch スクリプトに渡す」「値候補を schema に書くところは簡易名のみで良い」。起動入力の `model` は簡易名に加えてフルモデル名も受理しそのまま起動コマンドへ渡す (tool schema 候補・webui select・DR-0041 上書きは簡易名のまま) — §3.2、§3.7
+- **LN-Q3 = (a)+(b)** (kawaz 2026-07-16): cwd ツリーは初期一括 (`dir_tree_depth`、既定 2) + 境界より深いノードは展開時に lazy fetch — §3.4
+- **LN-Q4 = (a)** (kawaz 2026-07-16): config の変更は daemon の再起動で反映 — §3.1
+- **2026-10-25 (kawaz)**: エージェント向けの tool `launch` を足す。daemon が新しいセッションの `session_id` を生成して起動コマンドの入力に足す (tool の入力の型と起動コマンドの入力の型は別)。起動コマンドは config の `launch_command` 1 本で、daemon は JSON を stdin で渡すだけ。response は `{ session_id?, exit_code, stdout, stderr }` (`session_id` は新しいセッションを作る起動で exit 0 の時だけ。起動コマンドは失敗を全部セッションの起動より前に返す前提) で、4096 bytes 以上の出力はファイルに退避して置き場を返す。daemon は exit code を解釈しない。session role からの起動を許可する — §3.3〜§3.8
+- **2026-10-25 (kawaz、追加)**: 起動の入力の field 名を claude のオプション名の snake_case に揃え、起動の種類を表す `type` を持たない。引数の無いオプションは boolean。claude が拒む・無視する組み合わせはスキーマの組み合わせの検査で弾く。tool の入力は op の入力から `resume_session_at` を外したもの、起動コマンドの入力は op の入力に `session_id` を足したもの (field は claude のオプションと 1 対 1、依頼者は環境変数 `CCMSG_LAUNCH_REQUESTED_BY` で渡し、`clean_env` の判定の後に重ねる)。起動に関わる config のキーは `launch_` で揃える (`launch_timeout_seconds` / `launch_max_concurrency`)。`launch_command` は省略でき、無ければ同梱の組み込みの起動コマンド (`hyoui run --detached -- claude …` を加工せずに実行する) を使う。webui のフォームは全部の欄を常に出し、新規の model の既定は `fable`、effort の既定は daemon の settings.json の `modelSettings.<model>.effortLevel` (`session_launcher_config` の `default_effort`)。あわせてレビューの指摘から、`launch_max_concurrency` と `launch_busy`、daemon が終わる時の待ち、起動コマンドの絶対パスへの固定、process group への signal、出力の 1 MiB の上限、log の行の自由文の JSON の文字列化と `timed_out`、tool の待ちの 65 秒を入れる — §3.1〜§3.9
+- **2026-10-25 (kawaz、追加 2)**: `resume_session_at` は `fork_session` と一緒にだけ受ける (fork しない resume に付けた時の claude の挙動は未観測で、意味も無い) — §3.2
+- **2026-10-29 (kawaz)**: tool `launch` を daemon の `POST /op` に移し (`launch_tool`)、`ccmsg sidecar launch` を削る。daemon は起動コマンドを上限付きで待ち、間に合えば結果を同期で返し、間に合わなければ「起動中」を返して結果を notify で会話に戻す (subagent からの起動はその subagent 宛て)。transcript の行から daemon が起動する形 (DR-0045 §6 の当初の形) は採らない — §3.7
+- **2026-10-30 (kawaz)**: 起動コマンドは `prompt` を claude の位置引数にせず、claude の stdin に書く (`ps` に見える、引数の長さの上限、shell の解釈を避ける) — §3.2、§3.3、[launch-command](../design/launch-command.md)
+- **2026-10-30 (kawaz、追加)**: 組み込みの起動コマンドを、kawaz の起動スクリプトから環境固有のもの (cwd の信頼判定、trust ダイアログの吸収、リポの持ち主ごとの claude 本体の切替、permission mode、セッション名の既定と装飾) を除いた zsh スクリプトにする。model ごとの effort の既定、既定の prompt (`.`)、環境の掃除、`direnv exec .` 経由の起動は組み込みに持つ — §3.1、[launch-command](../design/launch-command.md)
+- **2026-11-15 (kawaz)**: 新規の起動のフォーム (サイドバー、Status タブの「新セッションを起動」) を開いた時の model / effort は `fable` / `low` にし、セッションが今動いている値でも保存した値でも始めない (fable high で動くセッションから開くと、気付かずに重い起動をしてしまう)。[デフォルトに保存] が保存するのは prompt だけ。model ごとの effort の既定は Claude Code の settings.json ではなく ccmsg の表で決め (`fable` → `low`、`opus` → `medium`、`sonnet` / `haiku` は統括の仮置きで `medium` / `low`)、model を選び直したら effort は必ずその model の表の値になる。`session_launcher_config` の `default_effort` を削る — §3.4、§3.9
+- **2026-11-15 (kawaz、追加)**: 再起動は必ず今動いているのと同じ model で始める (model が変わると thinking が全て落ち、cache も全て書き直しになる)。人がその後で選び直すのは止めない。Status タブに「fork」を足す: 再起動と同じ形のフォームで、model / effort は今動いている値で始まり、今のセッションはそのままに `session_launch` を `resume` + `fork_session` で呼ぶ — §3.9、[DR-0028](./DR-0028-session-kill.md) の webui
+- **2026-11-15 (kawaz、追加 2)**: `--model` の無い resume が settings の model で続く実測を受けて、ccmsg から resume するときは今動いている model / effort をきちんと引き継ぐ。daemon が `resume` のある起動の省かれた欄を、通しの上書きを含めたセッションの今の値で埋める — §3.2 の「resume の model / effort」、[DR-0028](./DR-0028-session-kill.md) の手順 3
+- **2026-11-02 (kawaz)**: fork 地点 (`resume_session_at`、`--resume-session-at`) を起動の入力から削る。`--resume-session-at` は `-p` でしか効かず、対話の fork に効かせるには `-p` での二段の起動が要る。fork は `fork_session` (元の履歴を先端まで写す) だけにし、webui の Timeline の「ここから fork」も削る — §3.2、§3.3、§3.9
+- **2026-11-17 (kawaz)**: 「statusの起動と再起動のフォームのモデルとエフォートは保存しないし設定も見ないし、今のセッションの値にする」「または非稼働中プロセスの場合はjsonlから取る」。Status タブの「新セッションを起動」も「再起動」も、model / effort はそのセッションが今動いている値 (通しの上書きを含む)、プロセスが無ければ transcript の最終時点の値で始める。保存した値も設定の既定も見ず、どちらからも取れない時だけ既定。サイドバーの「+ 新規」は fable / low のまま — §3.4、§3.9、[DR-0028](./DR-0028-session-kill.md) の webui
+- **2026-11-18 (kawaz)**: 「forkてresumeにパラメータ一個足すだけだよね」。fork のフォームも再起動と同じ値の取り方・送り方にする — §3.9、[DR-0028](./DR-0028-session-kill.md) の webui
+- **DENV-Q1 = (a)** (kawaz 2026-11-27): daemon を起こす所で `CLAUDE*`・`ANTHROPIC_*`・`AI_AGENT` を形で落とし、`CLAUDE_CONFIG_DIR` だけ残す。`clean_env` / `keep_env` の既定も同じ形にする。shell から渡した `ANTHROPIC_*` を当てにする自前の起動コマンドには届かなくなる — §3.1、[DR-0002](./DR-0002-daemon-supervision.md) §2
+- **2026-12-01 (kawaz)**: 「フルモデル名を与えてもエラーとせずそのまま launch スクリプトに渡す」「値候補を schema に書くところは簡易名のみで良い」。起動の入力 (tool `launch`、`session_launch`、`session_restart`) の `model` は、簡易名に加えてフルのモデル名も受け、書いたとおりに起動コマンドへ渡す。tool の input schema の候補は簡易名の 5 つのまま。webui の select の選択肢と通しの上書き (DR-0041) の `model`、transcript の model を簡易名に読む所は簡易名のまま — §3.2、§3.7
 
 ## 6. 不採用
 
 | 案 | 理由 |
 |---|---|
-| config にテンプレート (名前 + コマンド + 変数宣言) を複数持ち shell 変数で渡す | 起動入力のフィールドで十分。daemon / webui が変数体系を知る必要が生じ、shell quote 責務も設定者へ漏れる (§2.1) |
-| 起動種別 `type` (新規 / continue / resume / fork) の variant 化 | claude オプションと別語彙になり二重記憶を強いる。fork は組合せで表現でき、top-level `oneOf` は Claude Code に tool を除外される (§3.7) |
-| user role にリクエスト単位のコマンド上書きを許可 | 起動対象を config の 1 コマンドに固定する §3.8 の前提が崩れる |
-| エージェントに起動スクリプトを Bash で叩かせる | 引数ぶれによる prompt 欠落と classifier ブロックが起きる (§1) |
-| fork の新 id を起動先セッションの hello 待ちで取得 | `--fork-session` + `--session-id` で事前決定できる。hello 待ちは到達確認であり §2.3 の非対象 |
-| daemon が起動 cwd を `root_dirs` 配下に制限 | cwd 信頼判定が起動コマンドと 2 か所に分裂する (§3.8) |
-| tool handler が engine フィールドを名前除外してから読む | engine のフィールド追加のたびに壊れる。tool フィールドのみ抽出して検証する (§3.7) |
-| 依頼者別の起動頻度制限 | daemon 保護はプロセス数上限 (`launch_max_concurrency`) で足り、許可判定は起動コマンドが `CCMSG_LAUNCH_REQUESTED_BY` で行う (§3.8) |
-| Status タブの「新セッションを起動」を新規既定 (`fable` / `low`) で開始 | mythos セッションから開いた際に現在値と誤認する (kawaz 2026-11-17) |
-| Status フォームの model / effort をタブ手元の status / override push から算出 | push 遅延や停止済み値の残留で daemon 補完値と食い違う。`session_runs_as` で同一ロジックを照会する (§3.4) |
-| 再起動フォームで未変更欄を省き送信時の daemon 値で補完 | フォームを開いてから送る間の変更で表示と異なる model で resume される。表示中の値をそのまま送る (§3.9) |
-| 選択肢へ写せない値で稼働中のセッションの起動フォームを既定で開始 | 既定値がセッション現在値に見えてしまう。未選択で開始し選択まで起動させない (§3.9) |
-| `[デフォルトに保存]` で model / effort も保存 | 保存対象は prompt のみ (kawaz 2026-11-15) |
-| 再起動・fork を新規既定 (`fable` / `low`) で開始 | model 変更により thinking 消失とキャッシュ再構築が起きる (kawaz 2026-11-15) |
-| effort 既定を `settings.json` の `modelSettings.<model>.effortLevel` から取得 | 対話設定と起動既定を分離できず、model 変更時の effort も決められない (kawaz 2026-11-15) |
-| 依頼者を起動コマンド入力 JSON の `requested_by` フィールドにする | 入力フィールドを claude オプションと 1 対 1 に保つ原則に反する |
-| 起動コマンド環境から `TMPDIR` を単に unset する | macOS で全員共有の `/tmp` に落ちる。利用者ごとの一時ディレクトリへ置換する ([findings 2026-11-20-launch-inherits-daemon-tmpdir](../findings/2026-11-20-launch-inherits-daemon-tmpdir.md)) |
-| `clean_env` 既定に `TMPDIR` を含める | unset しかできず `keep_env` で起動元セッションの置き場を残せてしまう |
-| `launch_command` を必須にして既定を持たない | 未設定で使えず、hyoui 起動の定型スクリプトを各自書く手間が増える |
-| transcript の `tool_use` 行から daemon が起動し結果も notify のみ | 同一ターン内で `session_id` を受け取って続けて送信できない (kawaz 2026-10-29) |
-| tool `launch` を `ccmsg sidecar launch` (CLI) 経由のまま残す | 呼び出しごとの CLI プロセス起動と 65 秒の別待機が必要になる (kawaz 2026-10-29) |
+| config にテンプレート (名前 + コマンド + 変数の宣言) を複数持ち、変数を shell 変数で渡す | 起動の入力の field で足りる。テンプレートの変数を daemon と webui が知る必要が生じ、shell の quote が config を書く人の責務になる。起動の仕方の知識は起動コマンドに閉じる (§2.1) |
+| 起動の種類を `type` (新規 / continue / resume / fork の 4 つ) で分け、type ごとの variant にする | field 名が claude のオプション名と別の語彙になり、起動コマンドを書く人もエージェントも ccmsg の語彙と claude の引数の対応を覚える必要が生じる。fork は `--resume` / `--continue` に `--fork-session` を足したもので種類ではなく、type と並べると同じことを 2 通りに書ける。variant は model に見せる input schema が top-level の `oneOf` になり、Claude Code がその tool を外す (§3.7) ので、結局 1 つの object に合併して type ごとの違いを description に書くことになる |
+| user role に request ごとのコマンドの上書きを許す | 起動できるものが config の 1 コマンドである、という §3.8 の前提が崩れる |
+| エージェントに起動スクリプトを Bash で叩かせる | 引数の渡し方がぶれて prompt が捨てられ、Bash での起動は classifier に止められる (§1) |
+| fork の新しい id を、起動したセッションの hello を待って知る | `--fork-session` と `--session-id` の併用で先に決められる (findings 2026-10-25-fork-with-session-id)。hello 待ちは到達の確認であり、§2.3 で daemon がしないと決めたこと |
+| daemon が起動の cwd を `root_dirs` の配下に限る | cwd の信頼判定は起動コマンドが持つ (§3.8)。2 か所で判定すると食い違った時にどちらが正か決まらない |
+| tool の handler が engine の field (`tool` / `tool_use_id` / `agentId`) を名前で外してから読む | engine が field を足すと全部の呼び出しが読めない入力になる。tool の field だけを取り出す (§3.7) |
+| 依頼者ごとに起動の頻度を制限する | daemon が守るべきは抱えるプロセスの数で、`launch_max_concurrency` で足りる。誰の起動を許すかは起動コマンドの判断 (§3.8、`CCMSG_LAUNCH_REQUESTED_BY`) |
+| Status タブの「新セッションを起動」の model / effort を新規の既定 (`fable` / `low`) で始める | mythos で動いているセッションの Status で `fable` が出て、そのセッションの値と取り違える。Status の起動はそのセッションの値で始める (kawaz 2026-11-17) |
+| Status タブの起動・再起動・fork の model / effort を、タブが持つ status (`context`) と上書きの値 (`request_override` の push) から求める | タブの値は push の遅れや、止まったプロセスの値が残ったままのことがあり、daemon が再起動を埋める値と食い違うと、フォームは mythos と出しているのに fable で起動する (またはその逆) ことが起きる。daemon が埋めるのと同じ読みを `session_runs_as` で聞く (§3.4) |
+| 再起動のフォームで、開いた時のままの欄を依頼から省き、daemon が送った時点の値で埋める | 開いてから送るまでにセッションの値が変わると (端末の `/model`、別のタブの上書き)、フォームが出している値と違う model で resume する。フォームが出している値をそのまま送る (§3.9) |
+| 選択肢に写せない値で動いているセッションの起動のフォームを、既定 (`fable` と表の値) で始める | 既定がそのセッションの値に見える。未選択で始めて、選ぶまで起動しない (§3.9) |
+| 起動のフォームの [デフォルトに保存] で model / effort も保存する | 保存は prompt のためのもので、model / effort に効くのは想定外 (kawaz 2026-11-15) |
+| 再起動・fork の model / effort を新規の既定 (`fable` / `low`) で始める | 初期値のまま送ると resume したセッションの model が変わり、thinking が落ちて cache が書き直しになる (kawaz 2026-11-15) |
+| effort の既定を Claude Code の settings.json の `modelSettings.<model>.effortLevel` から取る | 対話で使う effort の設定がそのまま起動の既定になり、起動の既定を別に決められない。model を選び直した時の effort を ccmsg が決められない (kawaz 2026-11-15) |
+| 依頼者を起動コマンドの入力の field (`requested_by`) にする | 入力の field は claude のオプションと 1 対 1 に保つ。オプションに無い名前を混ぜると、field をそのままオプションに写す起動コマンド (組み込みを含む) が名前ごとに例外を持つことになる |
+| 起動コマンドの環境から `TMPDIR` を外すだけにする | macOS で `TMPDIR` の無いプロセスは `/tmp` (全員の共有) を使い、ログインの端末から起こしたセッションと違う環境になる。`TMPDIR` を自分で付けない起動コマンドのセッションは、利用者ごとの一時ディレクトリで動くのが元の姿 (findings 2026-11-20-launch-inherits-daemon-tmpdir) |
+| `clean_env` の既定に `TMPDIR` を入れる | 外すことしかできず、置き換える値を持てない (上の行)。`keep_env` で daemon の値を残せてしまい、残した値はたまたま daemon を起こした人の置き場 |
+| `launch_command` を必須にし、既定を持たない | 設定を書くまで起動が使えず、hyoui に claude を載せるだけの環境でも同じ起動コマンドを各自が書くことになる。環境の都合 (cwd の信頼判定等) が要る人は自前に差し替えればよく、既定があることで失うものが無い |
+| tool `launch` を daemon が transcript の tool_use の行から起動し、結果は notify だけで返す | tool の結果に `session_id` が入らず、同じ turn の中で起動先へ続けて送れない。起動は大抵すぐ終わる (§3.7 の実測) ので、待ちの内に終われば同期で返す方が使える (kawaz 2026-10-29) |
+| tool `launch` を `ccmsg sidecar launch` (CLI) 経由のまま残す | 呼び出しのたびに CLI の process が起き、待ちを host の fetch の打ち切りの外に置くために 65 秒の別の待ちを持つことになる (kawaz 2026-10-29) |
 
 ## 7. 未確定
 
-- **response の `timed_out`**: timeout の SIGTERM (`exit_code: 143`) と起動コマンド自身の終了 143 を応答上で区別できない (`daemon.log` には `timed_out=true` を記録)。対話 claude 起動後の timeout で `session_id` が返らない点も含め、実害が出たら追加を検討する
-- **稼働中セッションへの `resume` / `continue`**: 同一 transcript へ 2 プロセスが書き込むことになる。現状は daemon で止めず (§2.3) tool description で注意喚起するに留めているが、起動コマンドまたは daemon で止めるべきかは未決
-- **エージェント起動 `prompt` への発信者印**: 起動先でユーザ発言扱いになる (§3.8) ため、本文先頭に `ccmsg:<sid> から:` 相当の印 (DR-0039 §6 同型) を付けるかは未決 (起動コマンドが `CCMSG_LAUNCH_REQUESTED_BY` を見て付与可能)
-- **model が description の組み合わせ規則を守るか**: input schema に組み合わせ制約がない (§3.7) ため実モデルでの順守率は未観測 (違反時は handler 入口で短いエラーを返す)
+- **response の `timed_out`**: timeout の SIGTERM で終わった時の `exit_code` 143 は、起動コマンドが自分で 143 で終わった時と response では見分けられない (daemon.log の行には `timed_out=true` が残る)。対話の claude を起動した後に timeout で止められると、セッションはあるのに非 0 なので `session_id` が返らない。response に `timed_out` を足すかは実際に困ったら決める
+- **走っているセッションへの `resume` / `continue`**: 同じ transcript に 2 つのプロセスが書くことになる。`continue` は今動いている対話のセッションも選ぶ (claude の `--continue` と同じ。組み込みの起動コマンドもそのまま選ぶ)。daemon は止めない (§2.3、起動コマンドの判断) が、tool の description で使わないよう案内する。起動コマンドか daemon が止めるべきかは未決
+- **起動の `prompt` に起動者の印を付けるか**: §3.8 のとおり、起動されたセッションは `prompt` を人の言葉として読む。エージェントが起動した時に本文の頭へ `ccmsg:<起動したセッションの id> から:` のような印 (DR-0039 §6 の印と同型) を付けるかは未決 (起動コマンドは `CCMSG_LAUNCH_REQUESTED_BY` を見て印を付けられる)
+- **model が tool の description に従い、組み合わせを守るか**: input schema は組み合わせを言わない (§3.7)。本物の model の振る舞いは未観測で、守らなくても handler の入口で読めない入力として短い理由とともに返る
 
 ## 8. 関連
 
-- [launch-command](../design/launch-command.md) — 起動コマンドの契約 (stdin JSON、claude 引数への写し方、終了コード)
-- [runbook session-launcher-setup](../runbooks/session-launcher-setup.md) — 設定手順
-- [findings 2026-10-25-fork-with-session-id](../findings/2026-10-25-fork-with-session-id.md) — `--fork-session` + `--session-id` 併用の実測、claude が拒む組み合わせ
-- [findings 2026-10-25-launch-tool-input-schema](../findings/2026-10-25-launch-tool-input-schema.md) — top-level `oneOf` / `anyOf` の tool 除外
-- [DR-0039](./DR-0039-all-mods-and-typed-tools.md) — typed tool (`send` / `say` / `peers` / `launch`) の登録形式
-- [DR-0038](./DR-0038-json-is-parsed-by-schema.md) — 入力と config のスキーマ検証
-- [DR-0034](./DR-0034-peer-socket-injection.md) — peer 注入 (§3.8 の比較対象)
-- [DR-0028](./DR-0028-session-kill.md) — セッション停止・再起動・fork
+- [launch-command](../design/launch-command.md) — 起動コマンドの契約 (stdin の JSON、claude の引数への写し方、終了コード)
+- [runbook session-launcher-setup](../runbooks/session-launcher-setup.md) — 設定の手順
+- [findings 2026-10-25-fork-with-session-id](../findings/2026-10-25-fork-with-session-id.md) — `--fork-session` と `--session-id` の併用の実測、claude が拒む組み合わせ
+- [findings 2026-10-25-launch-tool-input-schema](../findings/2026-10-25-launch-tool-input-schema.md) — top-level の `oneOf` / `anyOf` の tool が外されること
+- [DR-0039](./DR-0039-all-mods-and-typed-tools.md) — typed tool (`send` / `say` / `peers` と `launch`) の登録の形
+- [DR-0038](./DR-0038-json-is-parsed-by-schema.md) — 入力と config をスキーマで読む
+- [DR-0034](./DR-0034-peer-socket-injection.md) — peer 注入 (§3.8 の比較の相手)
+- [DR-0028](./DR-0028-session-kill.md) — セッションの停止 (起動と対になる webui の操作) と、止めて同じ id で resume する restart (起動はこの DR の手順)
 - [DR-0008](./DR-0008-workspace-file-access.md) — `fs_list` (`dir_tree` はその subset)
-- [DR-0009](./DR-0009-session-transcript-access.md) — 起動したセッションが hello で `peers` に載る既存経路
+- [DR-0009](./DR-0009-session-transcript-access.md) — 起動したセッションが hello で peers に載る既存の経路

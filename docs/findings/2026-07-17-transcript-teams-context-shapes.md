@@ -1,6 +1,6 @@
 # transcript 上の agent-teams / context usage の実形観測
 
-Status タブ拡張（teams セクション + context 使用率、issue `2026-07-17-status-teams-section` / `2026-07-17-status-context-usage`）の実装前提として、`~/.claude-personal/projects/` 配下の実 transcript jsonl で各イベントの実形を観測した記録。main transcript から context 使用量を算出するルールと、agent-teams の活動推定に使える JSONL イベント構造を確定した。
+Status タブ拡張（teams セクション + context 使用率、issue `2026-07-17-status-teams-section` / `2026-07-17-status-context-usage`）の実装前提として、`~/.claude-personal/projects/` 配下の実 transcript jsonl で各イベントの実形を観測した記録。main transcript から context 使用量を算出するルールと、agent-teams の活動推定に使える JSONL イベント構造を観測した。
 
 ## 判明した事実
 

@@ -26,7 +26,8 @@ export function shortModel(model: string): string {
 /** workflow の `workflowProgress` や `meta.json` では、呼び出し側が渡した値がそのまま記録されるため
  * `model` が短縮エイリアス ("haiku") と full ID ("claude-haiku-4-5-20251001") で混在することがある。
  * 表示名 ("Haiku 4.5") への変換は情報を落とすため行わず、既知エイリアスだけを full ID へ寄せる。
- * 未知の値はそのまま通す (新しいモデル alias を黙って切り落とさない)。 */
+ * 未知の値はそのまま通す (新しいモデル alias を黙って切り落とさない)。
+ * (docs/issue/archive/2026-07-21-session-tree-workflow-tui-parity.md の 6: モデル名の表記ゆれ) */
 const MODEL_ALIAS_TO_CANONICAL: Record<string, string> = {
   haiku: "claude-haiku-4-5-20251001",
   sonnet: "claude-sonnet-5",
@@ -43,7 +44,8 @@ export function canonicalModelId(raw: string): string {
  *   - running が 1 件でもあれば running のうち最新 (`started_at` 降順) を採用
  *   - すべて terminal なら `started_at` が最新のものを採用
  * `run_id` 未設定の旧形式 entry は落とさずそのまま通す。
- * 出現順は `run_id` グループの初回登場位置を保つ。 */
+ * 出現順は `run_id` グループの初回登場位置を保つ。
+ * (docs/issue/archive/2026-07-21-session-tree-workflow-tui-parity.md の 5) */
 export function dedupeWorkflowRunsByRunId(
   workflows: readonly SessionWorkflowStatus[],
 ): SessionWorkflowStatus[] {

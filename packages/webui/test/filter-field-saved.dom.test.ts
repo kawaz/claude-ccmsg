@@ -1,16 +1,19 @@
-// The words kept for a filter box (DR-0043 §9), mounted in the SESSIONS list
-// and the Files pane.
-// 保証内容:
-//   - ⌘Enter / Ctrl+Enter または入力欄内の save ピルで、前後空白を除いた入力語を末尾に追加保存する
-//     (save ピルは未保存の非空入力時のみ表示)
-//   - 重複語・空白のみ・IME 変換中 Enter では保存しない
-//   - 保存済みピル押下で入力欄へ反映して即時絞り込み、現在の入力と一致するピルを選択状態にする
-//   - ピルの × で一覧から削除する (入力欄の現在値は変えない)
-//   - localStorage に永続化し再マウント後も順序を保持する (破損値は空一覧にフォールバック)
-//   - SESSIONS と Files で一覧を分離し、Files 側は全セッション共通とする
-//   - 入力欄フォーカス中の mousedown でフォーカスを奪わず、キーボード操作で消えるボタン (save・×)
-//     実行後は入力欄へフォーカスを戻す
-//   - アクセシビリティ: 語ボタンと × ボタンを分離し、それぞれ意図が伝わる名前を持つ
+// The words kept for a filter box (DR-0043 §9, kawaz 2026-11-24), mounted in
+// the SESSIONS list and the Files pane.
+// 何を保証するか:
+//   - ⌘Enter / Ctrl+Enter と、入力欄の中の save のピルで、入力の語 (両端の空白を除く) が保存した
+//     順の最後に足される。save のピルは入力があり、まだ保存していない語の時だけ出る
+//   - 既に保存してある語・空 (空白だけ) の入力は足さない。IME の変換中の Enter では保存しない
+//   - 保存した語のピルを押すと入力欄にその語が入り、その場で絞り込みが効く (SESSIONS は行が
+//     減り、Files はツリーが検索の結果に替わる)。いまの入力と同じ語のピルは選ばれている
+//   - ピルの × は一覧から消し、入力欄の中身は変えない
+//   - 保存は localStorage に残り、作り直し (再読み込み) の後も同じ順で出る
+//   - 壊れた値・形の違う値は空の一覧として読み、落ちない
+//   - SESSIONS と Files の一覧は別。Files の一覧はセッションに依らず 1 つ
+//   - 入力欄にフォーカスがある時、save・×・保存した語の押し始めはフォーカスを動かさない。
+//     キーボードで押して消えるボタン (save・×) の後はフォーカスが入力欄に戻る
+//   - 支援技術: 語と × は別のボタンで、それぞれの名前 (「<語> で絞り込む」「<語> を保存から
+//     消す」) が読める
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";

@@ -39,13 +39,12 @@ flowchart LR
 
     subgraph InstB["Instance B (daemon)"]
         MeshB["mesh 受信・relay"]
-        LocalB["担当処理 (instance-local op / 宛先 sid 配送)"]
+        LocalB["担当処理 (instance-local op)"]
     end
 
     Agent -->|"UDS / WS (messaging)"| MsgA
     User -->|"WS (messaging)"| MsgA
     User -->|"WS / HTTP (control)"| CtrlA
-    MsgA -->|"他 instance 宛 sid"| MeshA
     CtrlA -->|"locality: instance-local"| MeshA
     MeshA <-->|"WSS (mesh 面・相互認証)"| MeshB
     MeshB --> LocalB
@@ -69,7 +68,7 @@ v1 の room 系 11 op (`create_room` / `next_room` / `invite` / `leave` / `kick`
 ### 2.2 control・mesh と 3 面の共通基盤
 
 - **control**: daemon の内部状態を読む・操作する API である。webui が唯一の利用者ではなく、CLI の `ccmsg session kill` 等も同じ面を使う。
-- **mesh**: control や messaging の op を封筒に包んで転送する面である。既存 op 定義を再利用し、封筒フィールド (`to_instance` / `from_instance` / `hops`) だけを追加する。mesh 固有の op は持たず、転送も relay も封筒で表す。
+- **mesh**: control の op を封筒に包んで転送する面である。control と同じ op 定義を再利用し、封筒フィールド (`to_instance` / `from_instance` / `hops`) だけを追加する。mesh 固有の op は持たず、転送も relay も封筒で表す。
 - **共通基盤**: 3 面は**同じ型システム・同じ封筒・同じエラー体系**を共有する (別プロトコルにしない)。面は「op 属性表の 1 列」であって、別々のスキーマではない。
 
 ## 3. op 属性表 (契約が持つメタデータ)
@@ -127,7 +126,7 @@ topic は `peers` / `agents` / `session_status:<sid>` / `transcript:<sid>` / `ro
 - **mesh 認証の統合**: instance 間の認証には [mesh-peer-auth.md](./mesh-peer-auth.md) (Web PKI + 接続ごとの使い捨て鍵による JWS、`iss` / `aud` は endpoint URL の完全一致) を用いる。`role: instance` の `hello` に mesh-peer-auth §5.3 のフィールド (`ver` / `iss` / `aud` / `kid`) を載せ、認証を別チャネルにしない。自 instance の URL (`self`) は [mesh-self-identification.md](./mesh-self-identification.md) により起動時に確定する。
 - **instance 属性の付与**: session 系オブジェクト (`PeerInfo` / `AgentInfo` / `SessionSearchHit`) は `instance` を持つ。
 - **op 転送**: `locality: instance-local` の op は、接続先が担当でなければ mesh 経由で担当 instance へ転送する。到達不能なら `instance_unreachable` を返す。
-- **room 持ち主への転送 (旧互換メモ)**: room を持つ場合、持ち主 instance が `mid` / `seq` を発行し、他 instance メンバの post は持ち主へ転送する。
+- room の持ち主 instance が `mid` / `seq` を発行。他 instance のメンバの post は持ち主へ転送
 - **event の relay**: 発生元 instance を event に付与し (`instance` フィールド)、全量置換の意味論を持つ topic (`peers` / `agents`) は **instance ごとの全量置換**とする (複数 instance の全量が衝突しない)。
 
 ## 7. 契約を実行可能にする

@@ -6,7 +6,7 @@
 
 | 観点 | ネイティブ (`ListAgents` / `SendMessage`) | ccmsg |
 |---|---|---|
-| 配送トポロジ | 1:1 のみ（同一マシン・同一 `CLAUDE_CONFIG_DIR` 内） | room / broadcast / 1:1、面越え可 |
+| 配送トポロジ | 1:1 のみ（基本は同一マシン・同一 `CLAUDE_CONFIG_DIR` 内） | room / broadcast / 1:1、面越え可 |
 | 受信の仕組み | ネイティブに相手を起動（subscribe 常駐・`/clear` 後再接続不要） | Monitor 経由の subscribe 常駐が必要 |
 | inline 本文長 | 実質無制限（約 4500 字送信・数千字返信とも全文 inline） | `CCMSG_WIRE_MSG_SAFE_BYTES`（既定 400B）超で `msg_via` read 指示に置換 |
 | idle 通知 | `notify_when_idle: true` で 1 回限り購読可 | 相当機能なし |

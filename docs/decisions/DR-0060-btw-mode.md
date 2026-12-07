@@ -1,11 +1,11 @@
-# DR-0060: webui からセッションの会話に残さない横道の質問 (btw) を fork subagent に聞く
+# DR-0060: webui から、セッションの会話に残さない横道の質問 (btw) を、セッションの会話を継いだ fork に聞く
 
 - Status: Accepted (2026-11-22・2026-11-23、kawaz 裁定。裁定は末尾の「裁定」) — ✅ 実装済み (module の `hooks/fork-ask.ts` と sidecar の op `fork.ask` / `fork.stop`、`hooks/tools.ts` の `comment_reply` の断り、`hooks/subagents.ts`、daemon の `btw-fork.ts`・`btw.ts`・`session-status.ts` の agent の木、protocol の `btw.ts` (前置き)・`entrypoint.ts`、webui の SESSIONS の `Non-interactive`。btw の記録・保存・配り方・画面は [DR-0062](./DR-0062-comments.md) §14)
 - Date: 2026-11-22
 
 ## Context
 
-稼働中のセッションの文脈を踏まえた横道の質問をしたいが、そのやりとりを本体の会話 (model に送るコンテキスト) には残したくない場面がある。Claude Code の TUI には組み込みの `/btw` があるが、webui からは利用できない。kawaz の指示 (2026-11-22) の要点:
+走っているセッションの文脈を踏まえた横道の質問をしたいが、その質問と答えを本体の会話 (model に送る文脈) には残したくない時がある。Claude Code の TUI には組み込みの `/btw` があるが、webui からは使えない。kawaz の指示 (2026-11-22) の要点:
 
 > /btw モードを作りたい。FAB の入力フォームに [ ] btw なチェックボックスを置く。
 
@@ -13,73 +13,53 @@
 
 > 質問したデバイスのみに表示されるのはもったいないので、セッション毎の保存をする ccmsg 内の場所に、そのセッション内のどことセットかを {ts, 直前の uuid, btw プロンプト, レスポンス} な感じで保存しておけば、それがセッションにあれば別デバイスにも配れて、webui 側でマージすれば良さそう。
 
-kawaz の案 (2026-11-23): mod が本体の会話を引き継いだ fork subagent (tool あり) を起動し、完了通知が本体の会話に入る前に mod が握りつぶして、回答本文を daemon に返す。
+kawaz の案 (2026-11-23): mod が本体の会話を引き継いだ fork の subagent (tool あり) を起こし、終わりの知らせが本体の会話に入る前に mod が握りつぶし、答えの文を daemon に送る。
 
-### 調査で判明した前提 (Claude Code 2.1.330 実測、[findings 2026-11-23-btw-via-agent-fork](../findings/2026-11-23-btw-via-agent-fork.md))
+### 読んで分かった前提 (Claude Code 2.1.330 の実測、[findings 2026-11-23-btw-via-agent-fork](../findings/2026-11-23-btw-via-agent-fork.md))
 
-- hooks module の `$.agent.spawn({ subagentType: "fork", prompt, description })` は、本体の会話を引き継いだバックグラウンド subagent を起動する。fork は本体の tool・permission mode (auto mode の classifier を含む)・model・effort を継承し、ファイルの読み書きも可能。`model` を渡しても無視され、effort の欄は存在しない
-- fork の最初の request は、本体が最後に送った request の末尾に合成の `Agent` tool_use と指示を追加した構成になり、本体の prompt cache をすべて読む (新規作成は 600〜1,250 token)。fork を実行しても本体の次の request の cache は外れない
-- plugin が起動した fork の完了通知は本体の会話に入らない。さらに `agent.report` hook で `{ consumed }` を返せば、将来のバージョンで挙動が変わっても会話に入らず、`/compact` 後に `task_status` も残らない
-- 回答は fork の `turn.complete` の `answer` と `agent.report` の `text` に全文で届く。`turn.complete` の `usage` は fork の全 request の合計値。token 単位のストリーミングは無い
-- `$.agent.call({ tool: "TaskStop", input: { task_id } })` で停止できる
-- 本体の turn の途中でも即座に実行でき、本体の turn は止まらない。fork は本体の書きかけの応答を参照しない
-- `/compact` と `/clear` の直後 (本体が次の request を送る前) に fork を起動すると、指示の後ろに instructions 等の attachment が付いて cache を作り直し、3 件中 1 件で指示を見失った
-- fork が tool を使うと、本体の transcript に `type: "tools-used"` の行 (tool 名の一覧) が残る。TUI の下部には agent の一覧が表示される
+- hooks module の `$.agent.spawn({ subagentType: "fork", prompt, description })` は、本体の会話を継いだ background の subagent を起こす。fork は本体の tool・permission mode (auto mode の classifier を含む)・model・effort を継ぎ、ファイルを読み書きできる。`model` を渡しても無視され、effort の欄は無い
+- fork の最初の request は本体が最後に送った request の後ろに、合成の `Agent` の tool_use と指示を足したもので、本体の prompt cache を全部読む (作るのは 600〜1,250 token)。fork が走っても本体の次の request の cache は外れない
+- plugin が起こした fork の終わりの知らせは本体の会話に入らない。`agent.report` の hook で `{ consumed }` を返せば、版で扱いが変わっても入らず、`/compact` の後に `task_status` も残らない
+- 答えは fork の `turn.complete` の `answer` と `agent.report` の `text` に全文で来る。`turn.complete` の `usage` は fork の全 request の合計。token 単位の逐次は無い
+- `$.agent.call({ tool: "TaskStop", input: { task_id } })` で止まる
+- 本体の turn の途中でもすぐ走り、本体の turn は止まらない。fork は本体の書きかけの応答を見ない
+- `/compact` と `/clear` の直後 (本体が次の request を送る前) の fork は、指示の後ろに instructions 等の attachment が付き、cache を作り直し、3 件中 1 件は指示を見失った
+- fork が tool を使うと、本体の transcript に `type: "tools-used"` の行 (tool の名前の一覧) が残る。TUI の下の行には agent の一覧が出る
 - `$.agent.limits()` は `{ concurrent: 20, … }`
-- 別プロセスの `claude -p --resume <sid> --fork-session` は transcript から会話を再構築するため、長いセッションでは本体の送信内容と途中から差異が出て prompt cache が外れた ([findings 2026-11-22-btw-fork-cache-miss-opus-session](../findings/2026-11-22-btw-fork-cache-miss-opus-session.md))。一方、`$.model.fork` は cache をすべて読むが tool を使えない ([findings 2026-11-22-native-btw-from-module](../findings/2026-11-22-native-btw-from-module.md) §4)
+- 別プロセスの `claude -p --resume <sid> --fork-session` は transcript から会話を組み直すので、長いセッションでは本体の送った会話と途中から違い、prompt cache が外れた ([findings 2026-11-22-btw-fork-cache-miss-opus-session](../findings/2026-11-22-btw-fork-cache-miss-opus-session.md))。`$.model.fork` は cache を全部読むが tool を使えない ([findings 2026-11-22-native-btw-from-module](../findings/2026-11-22-native-btw-from-module.md) §4)
 
 ## 目的
 
-稼働中のセッションの文脈を踏まえた質問・依頼を webui から投げ、その回答を同じセッションを見ているすべての webui (別デバイスを含む) で、会話のどの時点で聞いたかが分かる位置に表示する。質問と回答は本体の会話に入らず、本体の次の応答にも影響しない。
+走っているセッションの文脈を踏まえた質問・依頼を webui から投げ、その答えを、そのセッションを見ているどの webui (別のデバイスも) でも、会話のどの時点で聞いたかが分かる位置で読める。質問と答えは本体の会話に入らず、本体の次の応答にも影響しない。
 
 増やしたくないもの:
 
-- **本体の会話への副作用**: btw は本体の会話・セッション単位の model/effort 上書き・prompt のキューのいずれにも影響しない
-- **claude プロセス**: btw のために別プロセスを起動せず、稼働中セッション内で fork する
-- **SESSIONS 判定用の独自フラグ**: 非対話セッションの判定は Claude Code の `entrypoint` 1 つで行い、btw 専用の印を別途持たない
+- 本体の会話への作用 (btw は本体の会話・通しの上書き・prompt の列のどれも変えない)
+- claude のプロセス (btw のために claude を起こさない。走っているセッションの中で fork する)
+- SESSIONS の判定の材料 (対話でないかは Claude Code の `entrypoint` 1 つで決め、btw だけの印を別に持たない)
 
 ## Decision
 
 ### 1. 経路
 
-```mermaid
-sequenceDiagram
-    participant W as "webui (user role)"
-    participant D as "daemon"
-    participant M as "hooks module"
-    participant F as "fork subagent"
+webui (user role) が btw のコメントを足す (`comment_add` の `btw: true`、[DR-0062](./DR-0062-comments.md) §14) → daemon がそのセッションの hooks module に sidecar の op `fork.ask { key, prompt }` を頼む → module が fork を起こし (§2)、答えを受け取って (§4) `fork.ask` の結果で返す → daemon が答えの記録にする。
 
-    W->>D: "comment_add (btw: true)"
-    D->>M: "sidecar op: fork.ask { key, prompt }"
-    M->>F: "$.agent.spawn (subagentType: fork)"
-    F-->>M: "agent.report (text) -> { consumed }"
-    F-->>M: "turn.complete (usage)"
-    M-->>D: "fork.ask result { answered / empty / not_answered }"
-    D->>D: "回答レコード保存・daemon.log 記録"
-    D-->>W: "ev: comment (全購読 webui へ配信)"
-```
+- daemon が頼むのは、そのセッションの走っている run の module のうち、`describe` で `fork.ask` を持つと答えた最初の 1 つ。他の経路は無い。走っている run が無ければ `no_module` (セッションが別の id に移っていれば `session_changed`)、`fork.ask` を知らない module だけなら `old_module` (再起動を促す)、`describe` に 5 秒の内に答えなければ `no_answer` で、どれも答えの記録が `failed` になり、理由と次にすることを文で持つ
+- btw の記録・保存・配り方・TL と FAB の見せ方・取り消しと聞き直しの op・アンカー (聞いた時点の transcript の最後の行) は [DR-0062](./DR-0062-comments.md) §14 が正本
 
-webui (user role) が btw コメントを追加 (`comment_add` の `btw: true`、[DR-0062](./DR-0062-comments.md) §14) → daemon が対象セッションの hooks module に sidecar op `fork.ask { key, prompt }` を依頼 → module が fork を起動 (§2) し、回答を受け取って (§4) `fork.ask` の結果として返す → daemon が回答レコードとして保存する。
+### 2. fork の起こし方 (module)
 
-- **依頼先の run**: 対象セッションで稼働中の run のうち、`describe` で `fork.ask` 対応を返した最初の 1 つ。フォールバック経路は持たない。失敗時はすべて回答レコードを `failed` とし、原因と次のアクションをエラー文に含める
-  - 稼働中の run が無い: `no_module` (セッションが別 id に移っていれば `session_changed`)
-  - `fork.ask` 非対応の module のみ: `old_module` (再起動を促す)
-  - `describe` が 5 秒以内に応答しない: `no_answer`
-- btw の記録・保存・配信・TL と FAB の UI・キャンセルと再実行 op・アンカー (質問時点の transcript 末尾行) は [DR-0062](./DR-0062-comments.md) §14 を正本とする
+- `$.agent.spawn({ subagentType: "fork", prompt: <前置き + 質問>, description: "ccmsg btw" })`。fork は本体の会話・tool・権限 (auto mode なら classifier が fork の tool を判定する) を継ぎ、ファイルの書き込みも止めない
+- `$.session.version()` が 2.1.330 より前なら起こさず `old_engine` (版を添える)。spawn が断られたら `denied`
+- **`/compact` と `/clear` の直後**: `session.compact` (本体のもの。precompute・skip・agentId 付きは除く) と `command.run` の `clear` の後、本体の `turn.step` (agentId の無いもの) が来るまで `fork.ask` は `not_ready` で、答えの記録は「本体が次に応答した後にもう一度」の文で `failed` になる。その間の fork は指示を見失いうるため (Context)
+- **module の読み込み直し**: 前の読み込みが起こした fork は、`$.agent.list()` に `type: "fork"`・`description: "ccmsg btw"`・`spawnedBy` ありで載るものとして見分け、その `agent.report` を取り (§4)、`comment_reply` を断る (§4)。`/compact` と `/clear` の直後の状態は読み込み直しで消える
+- **subagent の一覧と agent の木に出さない**: module が facts で送る subagent の一覧 (`hooks/subagents.ts`) と、daemon が transcript の `subagents/*.meta.json` から作る agent の木 (`agentType: "fork"`・`description: "ccmsg btw"`・`pluginSteered: true`) から btw の fork を外す。本体の transcript の `tools-used` の行は webui の TL が描かない。TUI の agent の一覧は Claude Code のもので、消さない
 
-### 2. fork の起動方法 (module)
-
-- `$.agent.spawn({ subagentType: "fork", prompt: <前置き + 質問>, description: "ccmsg btw" })` で起動する。fork は本体の会話・tool・権限 (auto mode なら classifier が fork の tool を判定) を継承し、ファイルの書き込みも制限しない
-- `$.session.version()` が 2.1.330 未満なら起動せず `old_engine` (バージョン付き) を返す。spawn が拒否されたら `denied` を返す
-- **`/compact` と `/clear` の直後**: 本体の `session.compact` (precompute・skip・agentId 付きを除く) および `command.run` の `clear` の直後から、本体の `turn.step` (agentId 無し) が来るまで、`fork.ask` は `not_ready` を返す。回答レコードは「本体が次に応答した後にもう一度」の文で `failed` になる (この間の fork は指示を見失いうるため、Context)
-- **module の再読み込み (hot reload)**: 再読み込み前に起動された fork は、`$.agent.list()` 上で `type: "fork"`・`description: "ccmsg btw"`・`spawnedBy` ありのものとして判別し、その `agent.report` を吸収 (§4) して `comment_reply` を拒否する (§4)。`/compact`・`/clear` 直後の状態は再読み込みで消去される
-- **subagent 一覧と agent ツリーからの除外**: module が facts で送る subagent 一覧 (`hooks/subagents.ts`) と、daemon が transcript の `subagents/*.meta.json` から構築する agent ツリー (`agentType: "fork"`・`description: "ccmsg btw"`・`pluginSteered: true`) から btw の fork を除外する。本体の transcript に残る `tools-used` 行は webui の TL で描画しない。TUI の agent 一覧は Claude Code 側の表示なので消さない
-
-Design rationale: 別プロセス (`claude -p --resume --fork-session`) で fork すると長いセッションで prompt cache が外れる (Context)。`$.model.fork` は cache を読むが tool を使えず、btw で細かい修正を頼む用途 (kawaz) を満たせない。稼働中セッション内の fork subagent なら、本体の request をそのまま継ぐため cache が効き、tool も利用できる。
+Design rationale: fork を別プロセス (`claude -p --resume --fork-session`) で起こすと、長いセッションで prompt cache が外れる (Context)。`$.model.fork` は cache を全部読むが tool を使えず、btw で細かい修正を頼む使い方 (kawaz) ができない。走っているセッションの中の fork の subagent は、本体の request をそのまま継ぐので cache を読み、tool も使える。
 
 ### 3. プロンプトの前置き
 
-質問の先頭に次の前置きを付与する (protocol の定数 `BTW_PROMPT_PREFIX`)。fork の指示は Claude Code 組み込みの fork 指示文 (報告形式で返す、冒頭に課題の言い直し 1 行を書く等) の後ろに置かれるため、この前置きで上書きできる。
+質問の前に次の前置きを付ける (protocol の定数 `BTW_PROMPT_PREFIX`)。fork の指示は Claude Code の fork の決まり文句 (報告の体裁で返す、最初に課題を言い直す 1 行を書く、等) の後に置かれ、指示で上書きできる。
 
 ```
 <btw>
@@ -93,45 +73,45 @@ Design rationale: 別プロセス (`claude -p --resume --fork-session`) で fork
 <質問・依頼>
 ```
 
-- `<質問・依頼>` は btw コメントのブロック ([DR-0062](./DR-0062-comments.md) §4。添付は `[FILE<N>:<name>](<path>)` に展開済み)
-- 「親のエージェントへの報告でなく … 課題の言い直しの行や報告の見出しを付けない」: これが無いと英語の報告体裁や課題の言い直し行が出力された (findings 2026-11-23 §5)
-- 「本体は止まっていない」: 組み込み `/btw` の前置きと同趣旨。本体が応答中のユーザ発言の直後に質問が並ぶため、この文が無いと本体の作業を続けかけたり、「本体はいま何をしているか」に待機中と誤答したりした (findings 2026-11-22-native-btw-from-module §4)
-- ファイル書き込みを禁止する文は入れない (裁定 3)
+- `<質問・依頼>` は btw のコメントのブロック ([DR-0062](./DR-0062-comments.md) §4。添付は `[FILE<N>:<name>](<path>)` に置き換えた後)
+- 「親のエージェントへの報告でなく … 課題の言い直しの行や報告の見出しを付けない」: 無いと fork は英語の報告の体裁や言い直しの行で答えた (findings 2026-11-23 §5)
+- 「本体は止まっていない」: 組み込みの `/btw` の前置きと同じ趣旨。fork は本体がいま答えている人の発言の後ろに質問が並び、この文が無いと本体の作業を続けかけ、「本体はいま何をしているか」に待機中と答えた (findings 2026-11-22-native-btw-from-module §4)
+- ファイルの書き込みを止める行は付けない (裁定 3)
 
-### 4. 回答の受け取り方
+### 4. 答えの受け取り方
 
-- module は起動した fork の `agentId` ごとに待ち合わせる。`agent.report` hook は自身が起動した fork (および §2 の再読み込みで判別した fork) の通知だけを `{ consumed }` で吸収し、他の通知は `next(e)` に流す。usage は同 `agentId` の `turn.complete` hook で取得する
-- イベントの到着順は問わない。`agent.report` が先なら `turn.complete` を最大 2 秒待ち、来なければ usage なしで返す。spawn の戻りより先に届いたイベントは、spawn 実行中であれば戻りを待ってから判定する
-- 回答本文は `agent.report` の `text`。`completed` かつ本文ありなら `answered { text, usage?, effort? }`、本文無しなら `empty`、`failed` / `stopped` はその種別で `not_answered` を返す
-- `usage` は fork の全 request の合計 (tool を使うと request 数ぶん cache 読み込み量が加算される)。`effort` は fork の初回 request の level
-- daemon は完了時に daemon.log へ `comment_btw_end` (`elapsed_ms`、`ran_effort`、usage の 4 token 数、失敗時は `reason`) を記録する。usage で cache 書き込み量が読み込み量を上回った場合 (本体の cache を読めず書き直した場合) は warn ログ `comment_btw_cache_miss` (session_id、回答 cid、4 token 数) を追加する。質問・回答の本文はログに出力しない
-- **`comment_reply` の拒否 (module)**: fork は本体の tool を継承するため `comment_reply` を呼び出せる。module の tool handler は btw の fork (`agentId`) からの呼び出しを daemon に送らず、「この横道からは使えないので、回答は応答本文に直接書く (本文がそのまま btw の答えになる)」旨の文を返して拒否する。他の subagent / teammate からの呼び出しは [DR-0062](./DR-0062-comments.md) P6 に従い拒否する
+- module は起こした fork の agentId ごとに待ち合わせる。`agent.report` の hook は自分の起こした fork (と、§2 の読み込み直しで見分けたもの) の知らせだけを `{ consumed }` で取り、他の知らせは `next(e)` に流す。`turn.complete` の hook (agentId がその fork のもの) で usage を取る
+- 順はどちらが先でもよい。`agent.report` が先なら `turn.complete` を 2 秒だけ待ち、来なければ usage なしで返す。spawn の戻りより先に来た event は、spawn が飛んでいる間なら戻りを待ってから判断する
+- 答えの文は `agent.report` の `text`。`completed` で文があれば `answered { text, usage?, effort? }`、文が無ければ `empty`、`failed` / `stopped` はその語の `not_answered`
+- `usage` は fork の全 request の合計 (tool を使えば request の数だけ cache を読んだ分が足される)。`effort` は fork の最初の request の level
+- daemon は終わりを daemon.log の `comment_btw_end` の行 (`elapsed_ms`、`ran_effort`、usage の 4 つの token 数、失敗の `reason`) に書く。usage で cache を書いた量が読んだ量より多い時 (本体の cache を読まずに会話の分を書き直した時) は warn の行 `comment_btw_cache_miss` (session_id、答えの cid、4 つの token 数) を足す。質問と答えの文は書かない
+- **`comment_reply` を module で断る**: fork は本体の tool を継ぐので `comment_reply` を呼べるが、module の tool の handler は btw の fork の agentId からの呼び出しを daemon に送らず、この横道からは使えないので答えは応答の本文に書く (本文がそのまま btw の答えになる) 旨の文を返す。他の subagent / teammate からの呼び出しは [DR-0062](./DR-0062-comments.md) P6 のとおり断る
 
-### 5. キャンセルとタイムアウト
+### 5. 取り消しと期限
 
-- ユーザがキャンセル (`comment_btw_cancel`) すると、daemon は回答レコードを `canceled` にし、同一 run の module へ `fork.stop { key }` を送る。module は `$.agent.call({ tool: "TaskStop", input: { task_id } })` で fork を停止する。spawn 途中に届いた stop は起動直後に停止する。`fork.stop` の結果は `stopped` / `not_running` / `refused`
-- daemon は fork の回答を最大 30 分待ち、タイムアウト時は `fork.stop` を送って回答を `failed` にする (tool を複数回使う依頼は長時間になりうるための見積もり)。module の `describe` と `fork.stop` の応答待ちは 5 秒
-- daemon 終了時は、稼働中の btw の回答を `canceled` (「daemon が止まった」) にし、`fork.stop` を送る (到達は待たない)
-- daemon.log に `btw_fork_stop` (session_id、key、`why=canceled|timeout`、結果) を記録する
+- 人が取り消す (`comment_btw_cancel`) と、daemon はその btw の答えを `canceled` にし、同じ run の module に `fork.stop { key }` を送る。module は `$.agent.call({ tool: "TaskStop", input: { task_id } })` で fork を止める。spawn の途中に来た stop は、起きた直後に止める。`fork.stop` の結果は `stopped` / `not_running` / `refused`
+- daemon は fork の答えを 30 分待ち、過ぎたら `fork.stop` を送って答えを `failed` にする (tool を何度も使う依頼は長くかかりうる。値は見積もり)。module の `describe` と `fork.stop` の答えは 5 秒待つ
+- daemon が止まる時は走っている btw の答えを `canceled` (「daemon が止まった」) にし、`fork.stop` を送る (届くのを待たない)
+- daemon.log に `btw_fork_stop` の行 (session_id、key、`why=canceled|timeout`、結果)
 
 ### 6. model と effort
 
-- fork は本体の model と effort で動作し、btw 側で変更できない (spawn は model を無視し、effort 引数も持たない)。FAB で btw を選択中は effort を選べない ([DR-0062](./DR-0062-comments.md) §14)
-- 回答レコードの `model`: セッションの main 会話で最後に回答した正式 model id (transcript で sidechain でも `<synthetic>` でもない最後の assistant 行の `message.model`)。セッションが 1M コンテキストで動作している場合 (セッション自身の表記が `[1m]` 末尾、または module 計測の context window が 1,000,000 以上) は `[1m]` を付与する。transcript に該当 family の回答が無い場合はセッション自身の表記を使う
-- 回答レコードの `effort`: module が返した fork 初回 request の level。返らない場合はセッションの現在値 (セッション通しの上書き effort → 無ければ module が報告するセッション自身の effort → 無ければ transcript 最後の回答の effort。単発の上書きは対象外)
+- fork は本体の model と effort で走り、btw で選べない (spawn は model を無視し、effort の欄を持たない)。FAB で btw を入れている間は effort を選べない ([DR-0062](./DR-0062-comments.md) §14)
+- 答えの記録の `model` は、セッションの main の会話が最後に答えた model の正式な id (transcript の、sidechain でも `<synthetic>` でもない最後の assistant の行の `message.model`) に、セッションが 1M の context で走っている時は `[1m]` を付けた綴り (セッション自身の綴りが `[1m]` で終わるか、module が測った context window が 1,000,000 以上)。transcript にそのセッションの family の答えが無い時はセッション自身の綴り
+- 答えの記録の `effort` は、module が返した fork の最初の request の level。返らなければセッションが今走っている値 (通しの上書きの effort、無ければ module が言うセッション自身の effort、無ければ transcript の最後の答えの effort。単発の上書きは入れない)
 
-### 7. 並行実行と本体状態との関係
+### 7. 同時・本体の状態との関係
 
-- **同時実行**: 許可する。btw は送信と同時に fork を起動し、待ち行列を持たない。同時実行数の上限は Claude Code 側 (`$.agent.limits().concurrent`) に委ね、ccmsg 側では数えない
-- **本体が応答中**: 許可する。fork は本体が最後に送った request までを文脈とし、書きかけの応答は見ない。本体の応答は止めず、完了も待たない
-- **本体の `/compact`・`/clear` 直後**: §2 の `not_ready`
-- **本体終了済みのセッション**: 稼働中の run の module が無いため実行不可 (§1 の `no_module`)
-- **resume 直後** (本体がまだ request を送っていない状態): 実行可能。fork は終了前の本体の最終 request を引き継ぐ
+- **同時に複数**: 許す。btw は送ったらすぐ fork を起こし、空きを待つ列を持たない。同時に走る数の上限は Claude Code の側 (`$.agent.limits().concurrent`) で、ccmsg は数えない
+- **本体が応答中**: 許す。fork は本体が最後に送った request までを文脈にし、本体の書きかけの応答は見ない。本体の応答は止めない・待たない
+- **本体の `/compact` と `/clear` の直後**: §2 の `not_ready`
+- **本体が終わったセッション**: 走っている run の module が無いので聞けない (§1 の `no_module`)
+- **resume の直後** (本体がまだ request を送っていない): 答える。fork は終了前の本体の最後の request を読む
 
-### 8. SESSIONS の非対話セッション
+### 8. SESSIONS の対話でないセッション
 
-- 非対話セッション (`entrypoint` が `sdk-cli` / `sdk-ts` / `sdk-py`、protocol の `SDK_ENTRYPOINTS`) は、owner ツリー ([DR-0043](./DR-0043-sidebar-folds-and-globals.md) §10) や Errors / Waiting (§12) に入れず、`others` の下にある最下部の fold `Non-interactive (n)` にまとめる。既定は閉じ、開閉状態は他の fold と同様に `ccmsg.sessionList.folds` の `non-interactive` キーで保存する (裁定 1)
-- `entrypoint` は agents 行 (`AgentInfo.entrypoint`) から取得する。agents 行が無いセッション (peers 行のみ、`entrypoint` を書かない古い Claude Code) は対話セッションとして扱う
+- 対話でないセッション (`entrypoint` が `sdk-cli` / `sdk-ts` / `sdk-py`、protocol の `SDK_ENTRYPOINTS`) は、owner の木 ([DR-0043](./DR-0043-sidebar-folds-and-globals.md) §10) と Errors / Waiting (§12) に入れず、`others` の下の一番下の fold `Non-interactive (n)` にまとめる。既定で閉じ、開閉は他の fold と同じく `ccmsg.sessionList.folds` の `non-interactive` のキーで覚える (裁定 1)
+- `entrypoint` は agents の行 (`AgentInfo.entrypoint`) から読む。agents の行の無い行 (peers だけの行、`entrypoint` を書かない古い Claude Code) は対話として扱う
 
 ## 裁定
 
@@ -149,39 +129,39 @@ kawaz 2026-11-23:
 
 | 案 | 採らない理由 |
 |---|---|
-| 本体の組み込み `/btw` を module の `$.command.run` で実行して答えを拾う | TUI 画面にしか出ない回答を webui へ運ぶ口が無い (findings 2026-11-22-native-btw-from-module) |
-| 別プロセス `claude -p --resume <sid> --fork-session --no-session-persistence` で fork する | transcript から再構築した会話が本体の送信内容と途中から異なり、長いセッションで prompt cache が外れる (Context)。別プロセスと起動コマンドも必要になる |
-| `$.model.fork` で回答を得る | tool を使えず、btw で細かい修正を頼む用途を満たせない |
-| 本体のセッションに質問を送り、回答後に transcript から消す | transcript は Claude Code の所有物であり ccmsg が書き換えない。本体の次 request の文脈も変わる |
-| 完了通知を `prompt.submit` hook で `{ drop }` する | transcript と画面に「Prompt dropped by a hook」の行が残り、task も未完了扱いで残る (findings 2026-11-23 §3) |
-| `/compact`・`/clear` 直後も fork を起動する | 指示の後ろに attachment が付いて指示を見失う場合があり、cache も作り直す (Context) |
-| fork 内の `comment_reply` を settings の `permissions.deny` で止める | fork は本体の権限を継承するため、本体側からも `comment_reply` が使えなくなる |
-| 回答を質問したタブのみに保持する (ブラウザ storage / メモリ) | kawaz の指示に反し、別デバイスで同じセッションを開いた時に表示できない |
+| 本体のセッションの組み込みの `/btw` を module の `$.command.run` で走らせ、答えを拾う | TUI の画面にしか出ない答えを webui に運ぶ口が無い (findings 2026-11-22-native-btw-from-module) |
+| 別プロセスの `claude -p --resume <sid> --fork-session --no-session-persistence` で fork する | transcript から組み直した会話が本体の送った会話と途中から違い、長いセッションで prompt cache が外れる (Context)。claude のプロセスと、それを起こす command も要る |
+| `$.model.fork` で答えを得る | tool を使えず、btw で細かい修正を頼む使い方ができない |
+| 本体のセッションに質問を送り、答えの後に transcript から消す | transcript は Claude Code のもので、ccmsg が書き換えない。本体の次の request の文脈も変わる |
+| 終わりの知らせを `prompt.submit` の hook で `{ drop }` する | transcript と画面に「Prompt dropped by a hook」の行が残り、task も終わっていない扱いで残る (findings 2026-11-23 §3) |
+| `/compact` と `/clear` の直後も fork を起こす | 指示の後ろに attachment が付いて指示を見失うことがあり、cache も作り直す (Context) |
+| fork の中の `comment_reply` を settings の `permissions.deny` で止める | fork は本体の権限を継ぎ、本体からは使える tool なので、本体の側でも止まる |
+| 答えを聞いたタブだけに持つ (ブラウザの storage / メモリ) | kawaz の指示。別のデバイスで同じセッションを見た時に出ない |
 
 ## Consequences
 
-- **protocol**: sidecar op `fork.ask` / `fork.stop` とその結果型、`FORK_DESCRIPTION`、`BTW_PROMPT_PREFIX` / `btwPrompt`、`SDK_ENTRYPOINTS` / `isInteractiveEntrypoint`。btw の記録と op は [DR-0062](./DR-0062-comments.md) の Consequences を参照
-- **module**: `fork-ask.ts` の待ち合わせと `agent.report` / `turn.complete` / `turn.step` / `session.compact` / `command.run` hook、`comment_reply` の拒否、subagent 一覧からの除外
-- **daemon**: `btw-fork.ts` (run 選択・`fork.stop`・タイムアウト・失敗文)、`btw.ts` (回答レコードの model / effort・アンカー・終了記録とログ出力)、agent ツリーからの除外
-- **webui**: SESSIONS の `Non-interactive` fold。TL の `tools-used` 行を描画しない
-- btw 1 回ごとに model request が 1 回以上走りコストが発生する (ただし prompt cache は本体のものを読む)
-- fork は本体の権限のままファイルを書き換えうる。書き換え内容は本体の会話に載らないため、本体は次にファイルを読むまで変更を知らない
-- btw の fork には Claude Code 2.1.330 以降が必要 (`$.agent.spawn` の fork と `agent.report`)。それ以前のバージョンでは `agent.report` を hook する ccmsg module ごと読み込まれない (2.1.321・2.1.325〜2.1.328 の `claude plugin test` で `hooks module did not load: "agent.report" is not an event`、2026-11-23)。plugin の `engines` は追加しない (git URL からの install 経路でしか効かないため)
-- 自前の起動コマンドが `print` 等の claude print オプション field を受ける形になっていても、daemon はそれらを起動入力に含めないため害は無い
-- 「持たない」制約を守る試験の観点:
-  - `fork.ask` が起動する fork は `subagentType: "fork"` で、前置き付き全文を prompt にし、effort を渡さない
-  - 自身が起動した fork の `agent.report` のみを consume し、他の subagent 通知は本体へ流す
-  - btw の fork からの `comment_reply` は daemon に送らず拒否する
-  - `/compact` と `/clear` の後、本体の次の `turn.step` まで fork を起動しない
-  - btw の fork は facts の subagent 一覧にも daemon の agent ツリーにも出ない
-  - キャンセルとタイムアウトで `fork.stop` が同じ run へ送られる
-  - `fork.ask` 非対応の module や module の無いセッションの btw は、原因と次のアクションを文に含む `failed` になる
-  - `entrypoint` が `sdk-cli` の行は owner ツリーにも Errors / Waiting にも出ない
+- protocol: sidecar の op `fork.ask` / `fork.stop` とその結果、`FORK_DESCRIPTION`、`BTW_PROMPT_PREFIX` / `btwPrompt`、`SDK_ENTRYPOINTS` / `isInteractiveEntrypoint`。btw の記録と op は [DR-0062](./DR-0062-comments.md) の Consequences
+- module: `fork-ask.ts` の待ち合わせと `agent.report` / `turn.complete` / `turn.step` / `session.compact` / `command.run` の hook、`comment_reply` の断り、subagent の一覧から外すこと
+- daemon: `btw-fork.ts` (頼む run の選び方、`fork.stop`、期限、失敗の文)、`btw.ts` (答えの記録の model / effort、アンカー、終わりの記録と log の行)、agent の木から外すこと
+- webui: SESSIONS の `Non-interactive` の fold。TL の `tools-used` の行を描かない
+- btw 1 回ごとに model の request が 1 回以上走り、費用がかかる (cache は本体のものを読む)
+- fork はファイルを書き換えうる (本体の権限のまま)。書き換えは本体の会話に載らないので、本体は次に読むまで知らない
+- btw の fork には Claude Code 2.1.330 以降が要る (`$.agent.spawn` の fork と `agent.report`)。それより古い版では、`agent.report` を hook する ccmsg の module ごと読み込まれない (2.1.321・2.1.325〜2.1.328 の `claude plugin test` で `hooks module did not load: "agent.report" is not an event`、2026-11-23)。plugin の `engines` は足さない (効くのは git の url からの install だけ)
+- 自前の起動コマンドが `print` 等の claude の print のオプションの field を受ける形になっていても、daemon はそれらを起動の入力に入れないので害は無い
+- 「持たない」ことを壊す変更を止める試験の観点:
+  - `fork.ask` で起こす fork は `subagentType: "fork"` で、前置きを付けた全文を prompt にし、effort を渡さない
+  - 自分の起こした fork の `agent.report` だけを consume し、他の subagent の知らせは本体に流す
+  - btw の fork からの `comment_reply` は daemon に送らずに断る
+  - `/compact` と `/clear` の後、本体の次の `turn.step` までは fork を起こさない
+  - btw の fork は facts の subagent の一覧にも daemon の agent の木にも出ない
+  - 取り消しと期限切れで `fork.stop` が同じ run に送られる
+  - `fork.ask` を知らない module・module の無いセッションの btw は、理由と次にすることの文で `failed` になる
+  - `entrypoint` が `sdk-cli` の行は owner の木にも Errors / Waiting にも出ない
 
 ## 関連
 
-- [DR-0062](./DR-0062-comments.md) §14 — btw の記録・保存・配信・UI
+- [DR-0062](./DR-0062-comments.md) §14 — btw の記録・保存・配り方・画面
 - [DR-0039](./DR-0039-all-mods-and-typed-tools.md) — hooks module と sidecar
-- [DR-0041](./DR-0041-request-model-effort-override.md) — セッション通しの上書き (effort の読み方)
-- [DR-0043](./DR-0043-sidebar-folds-and-globals.md) §10、§12 — SESSIONS ツリーと Errors / Waiting
-- [findings 2026-11-23-btw-via-agent-fork](../findings/2026-11-23-btw-via-agent-fork.md) — mod から起動する fork の実測
+- [DR-0041](./DR-0041-request-model-effort-override.md) — セッションの通しの上書き (effort の読み方)
+- [DR-0043](./DR-0043-sidebar-folds-and-globals.md) §10、§12 — SESSIONS の木と Errors / Waiting
+- [findings 2026-11-23-btw-via-agent-fork](../findings/2026-11-23-btw-via-agent-fork.md) — mod から起こす fork の実測

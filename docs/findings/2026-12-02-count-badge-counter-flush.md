@@ -1,22 +1,22 @@
-# カウントバッジのカウンター右端・下端を絵文字の実描画端へ揃える計測と実装
+# 数のカウンターの右端と下端を、絵文字の描かれた絵の右端と下端に合わせる
 
 - Date: 2026-12-02
-- 対象: ccmsg v0.462.0 の次期作業コピーの webui (`CountBadge`、`.count-badge-counter`、`count-badge-place.ts`)、Playwright 1.65.1 の Chromium (headless shell) および WebKit、macOS の Apple Color Emoji
-- 動機: kawaz「何で位置が変なの？もう何度目か分からんか右下内側とずっと言ってるよね。何で謎の margin とんの？」(TL ツールバーの 🔔🔐 および Sessions 行)。従来は Chromium で絵文字右端を越えない固定値 `right: 4px; bottom: 1px` を全ブラウザへ適用していたため、WebKit では枠の右端が絵文字右端から約 2px、下端が約 2.7px 内側へ浮いていた (下表「前」)。ブラウザ間の描画差は CSS のみで吸収できないため、実描画の絵文字範囲をページ側で取得する手法を検証した
+- 対象: ccmsg v0.462.0 の次の作業コピーの webui (`CountBadge`、`.count-badge-counter`、`count-badge-place.ts`)、playwright 1.65.1 の Chromium (headless shell) と WebKit、macOS の Apple Color Emoji
+- 動機: kawaz「何で位置が変なの？もう何度目か分からんか右下内側とずっと言ってるよね。何で謎の margin とんの？」(TL のツールバーの 🔔🔐 と Sessions の行)。カウンターは `right: 4px; bottom: 1px` で、Chromium で絵の右端を越えない量を全ブラウザに当てていたため、WebKit では枠の右端が絵の右端から約 2px、下端が絵の下端から約 2.7px 内に浮いていた (下の表の「前」)。ブラウザごとの描き方の差を CSS だけでは吸収できないので、描かれた絵の範囲をページで知る手段を探した
 - 方法:
-  - 候補比較は作業コピー外のスクリプトで `setContent` の素ページ (body フォントは webui 同一の `system-ui, -apple-system, "Segoe UI", sans-serif`、箱は `display: inline-block; line-height: 1`) を開いて計測した。ページ上の絵文字範囲は白地スクリーンショット (device scale) から白との RGB 差和 60 超の画素外接矩形を取得し、baseline は箱内に置いた 0×0 `inline-block` の下端で取得した
-  - 修正後の実測表は `packages/webui/e2e/count-badge-measure.ts` の `measureFlush` (`e2e/count-badge-flush.e2e.ts` と同一) で採取した。隔離 daemon (`startWebui`) で 2 セッション (`alice/one`: say 1 / 許可依頼 12 / ブックマーク 1、`alice/two`: say 12 / 許可依頼 1 / ブックマーク 12) を表示し、headless・viewport 1280×800・dark テーマで `/s/<sid>/timeline/head` を開いて計測した
-  - 絵文字の実描画範囲: 対象バッジ箱のみ `visibility: visible`、他要素 (カウンター含む) を `visibility: hidden` にして周囲 6px を device scale で撮影し、角画素 (背景色) との RGB 差和 60 超の外接矩形を取得 (findings 2026-11-12 と同手法)。切り取り原点は整数 CSS px へ丸めて配置した (後述「計測上の注意」)
-  - 枠位置はカウンターの `getBoundingClientRect`。「前」は同一ページへ `.count-badge-counter { right: 4px !important; bottom: 1px !important; }` を当てて計測した
-  - 「枠を消して同じ」: カウンターを `display: none` にした際、箱・バッジの link・link の次要素・バッジ組の次要素の `getBoundingClientRect` がすべて不変であること
+  - 候補の比較は、作業コピーの外に置いたスクリプトで、`setContent` した素のページ (body の font は webui と同じ `system-ui, -apple-system, "Segoe UI", sans-serif`、箱は `display: inline-block; line-height: 1`) を開いて測った。ページの絵の範囲は、白地のページのスクリーンショット (device scale) の、白との RGB の差の和が 60 を超える画素の外接矩形。baseline は箱の中に置いた幅 0・高さ 0 の inline-block の下端
+  - 直した後の表は `packages/webui/e2e/count-badge-measure.ts` の `measureFlush` で測った (`e2e/count-badge-flush.e2e.ts` と同じ道具)。隔離 daemon (e2e の harness の `startWebui`) に、一覧の 2 つのセッション (alice/one、alice/two) と、その未読の say・許可依頼・ブックマークの数を daemon の行に書き足してページへ渡した (Claude Code のセッションには何も届かない)。数は alice/one が say 1・許可依頼 12・ブックマーク 1、alice/two が say 12・許可依頼 1・ブックマーク 12。headless・viewport 1280×800・dark で `/s/<sid>/timeline/head` を開いた
+  - 絵の範囲: そのバッジの箱だけを `visibility: visible` にし、他の全部 (カウンターも) を `visibility: hidden` にして、箱の周り 6px をスクリーンショット (device scale) で撮り、切り取りの角の画素 (地の色) との RGB の差の和が 60 を超える画素の外接矩形を絵の範囲とした (findings 2026-11-12 と同じ測り方)。切り取りの原点は整数の CSS px に置いた (下の「測り方の注意」)
+  - 枠の位置はカウンターの `getBoundingClientRect`。「前」は同じページに `.count-badge-counter { right: 4px !important; bottom: 1px !important; }` を足して、前の決まりを当てて測った
+  - 「枠を消して同じ」: カウンターを `display: none` にした時と、箱・バッジの link・link の次の要素・バッジの組の次の要素の `getBoundingClientRect` が全て同じか
 
-## 絵文字の実描画範囲を取得する候補の比較
+## 描かれた絵の範囲を得る候補
 
-### canvas `measureText` の `actualBoundingBox*` (不採用)
+### canvas の measureText の actualBoundingBox* (不採用)
 
-同一フォントで `measureText` を呼び出し、`actualBoundingBoxLeft/Right/Ascent/Descent` をページ実描画範囲と比較した (DPR 2、単位 px。左右は起点 (箱左端) 基準、上下は baseline 基準で下向き正):
+同じ font で `measureText` を呼び、`actualBoundingBoxLeft/Right/Ascent/Descent` をページの絵の範囲と比べた。DPR 2。単位は px。左〜右は筆の起点 (箱の左端) から、上〜下は baseline から (下が正)。
 
-| ブラウザ | フォントサイズ | 絵文字 | ページ実描画 (左〜右 / 上〜下) | `actualBoundingBox` (左〜右 / 上〜下) | advance |
+| ブラウザ | 字の大きさ | 絵文字 | ページの絵 (左〜右 / 上〜下) | actualBoundingBox (左〜右 / 上〜下) | 字の送り |
 |---|---|---|---|---|---|
 | Chromium | 16 | 🔔 | 0.5〜16 / −13.5〜1.5 | −1〜21 / −17〜5 | 20 |
 | Chromium | 16 | 🔐 | 0.5〜16 / −13.5〜1.5 | −1〜21 / −17〜5 | 20 |
@@ -27,13 +27,13 @@
 | WebKit | 16 | 💬 | 1〜21 / −16.05〜3.95 | 0〜23 / −16〜4 | 23 |
 | WebKit | 24 | 🔔 | 2〜25.5 / −20.56〜2.44 | 0〜27 / −21〜3 | 27 |
 
-- 両ブラウザとも全絵文字で同一のフォントボックス値が返り実描画より 1〜5px 広い (14 / 18 / 20px や ⭐ も同傾向)。位置合わせには使えない
+- 両ブラウザで、どの絵文字にも同じ値 (font の箱) が返り、絵より 1〜5px 広い。14 / 18 / 20px と ⭐ も同じ傾向。絵の範囲には使えない
 
-### 同一フォントで canvas 描画した画素スキャン (採用)
+### 同じ font で canvas に描いた画素 (採用)
 
-同一フォント・同一 DPR で canvas (`ctx.scale(dpr, dpr)`、`textBaseline = "alphabetic"`) へ `fillText` し、alpha 閾値超の画素外接矩形を起点・baseline 基準で算出した:
+同じ font・同じ device pixel ratio で canvas (`ctx.scale(dpr, dpr)`、`textBaseline = "alphabetic"`) に `fillText` し、alpha が閾値を超える画素の外接矩形を、筆の起点と baseline からの位置にした。上と同じ比較。
 
-| ブラウザ | DPR | フォントサイズ | 絵文字 | ページ実描画 | canvas 実描画 |
+| ブラウザ | DPR | 字の大きさ | 絵文字 | ページの絵 | canvas の絵 |
 |---|---|---|---|---|---|
 | Chromium | 2 | 16 | 🔔 | 0.5〜16 / −13.5〜1.5 | 0.5〜16 / −13.5〜1.5 |
 | Chromium | 2 | 16 | 🔐 | 0.5〜16 / −13.5〜1.5 | 0〜16 / −13.5〜2 |
@@ -44,38 +44,39 @@
 | WebKit | 2 | 16 | ⭐ | 1〜21 / −15.55〜3.45 | 1〜21 / −15.5〜3.5 |
 | WebKit | 2 | 16 | 💬 | 1〜21 / −16.05〜3.95 | 1〜21 / −16〜4 |
 
-- 14 / 16 / 18 / 20 / 24px × DPR 1 / 2 / 3 × 🔔 🔐 ⭐ 💬 の計 120 パターンにおける、ページと canvas の右端・下端最大誤差 (px):
+- 14 / 16 / 18 / 20 / 24px、DPR 1 / 2 / 3、🔔 🔐 ⭐ 💬 の 120 通りで、ページと canvas の絵の右端・下端の差の最大 (px):
 
   | ブラウザ | DPR 1 (右 / 下) | DPR 2 (右 / 下) | DPR 3 (右 / 下) |
   |---|---|---|---|
   | Chromium | 0 / 1 | 0.5 / 0.5 | 0.33 / 0.34 |
   | WebKit | 0 / 0.45 | 0.5 / 0.55 | 0 / 0.4 |
 
-- 誤差はほぼ 1 device pixel 以内に収まった (縁の半透明画素の閾値差と、WebKit 16px で箱上端から 14.05px となる baseline 端数に起因)
-- 実装では alpha 32 以上を絵文字画素とする (`INK_MIN_ALPHA`)。カウンターの右端オフセットは「箱幅 − canvas 右端」、下端オフセットは「(箱下端 − baseline) − canvas 下端」で算出する。baseline は箱内へ 0×0 の `inline-block` を 1 回だけ挿入して読み取る (`fontBoundingBoxAscent/Descent` からの計算は Chromium 14px で 0.5px ずれた)
+- 差はほぼ 1 device pixel 以内で、縁のかすかな画素の扱い (canvas は alpha、ページは地との色の差) と、ページの baseline の端数 (WebKit は 16px で箱の上端から 14.05px) から来る
+- 実装では alpha が 32 以上の画素を絵とする (`INK_MIN_ALPHA`)。カウンターの右端は箱の幅 − canvas の絵の右端、下端は (箱の下端 − baseline) − canvas の絵の下端。baseline は箱の中に幅 0・高さ 0 の inline-block を一度だけ置いて読む (canvas の `fontBoundingBoxAscent/Descent` から計算すると、Chromium の 14px で 0.5px ずれた。ページの行の高さは丸めた ascent / descent で決まるため)
 
-### ブラウザ別ハードコード分岐 (不採用)
+### ブラウザごとの値の振り分け (使わない)
 
-canvas 計測のみで両ブラウザの精度要件を満たしたため、UA や `@supports` による値分岐は採用しない。
+上の canvas で両ブラウザとも足りたので、UA や `@supports` で値を振り分ける手は使わない。
 
-## 箱位置のサブピクセル端数と絵文字位置の揺れ
+## 箱の位置の端数と絵の位置
 
-ブラウザは絵文字を device pixel 境界へスナップして描画するため、箱位置の端数 (0〜0.9px) によって箱基準の絵文字位置が最大 1 device pixel 変動する (16px 🔔 の箱左上基準の右端・下端、px):
+ページは絵を device pixel に寄せて描くので、箱の位置の端数で、箱から見た絵の位置が最大 1 device pixel 動く。16px の 🔔、箱の左端と上端の端数を 0〜0.9 で変えた時の、箱の左端・上端から見た絵の右端・下端 (px)。
 
-| ブラウザ | DPR | 絵文字右端 | 絵文字下端 |
+| ブラウザ | DPR | 絵の右端 | 絵の下端 |
 |---|---|---|---|
 | Chromium | 2 | 15.91〜16.31 | 15.11〜16 |
 | Chromium | 3 | 15.92〜16.2 | 15.28〜16.17 |
 | WebKit | 2 | 21〜21.41 | 17.31〜17.75 |
 | WebKit | 3 | 20.98〜21.28 | 17.57〜17.87 |
 
-canvas 計測は配置端数を考慮しないため、カウンターと絵文字の間にはこの分 (DPR 2 で最大 0.5px) の残差が残る。
+canvas の値は端数を見ないので、カウンターと絵の差には、この分 (DPR 2 で最大 0.5px) が残る。
 
-## 修正前後の比較
+## 直す前と直した後
 
-列の意味: 箱 (advance × 行高)、絵 (箱左上からの左〜右 / 上〜下)、枠 (カウンター幅 × 高)、「右」= 枠右端 − 絵右端、「下」= 枠下端 − 絵下端 (正ははみ出し、負は絵文字内側への浮き)。「前」は `right: 4px; bottom: 1px`、「後」は実ページ計測値 (単位 px)。
+列: 箱 (字の送り × 行の高さ)、絵 (箱の左上からの左〜右 / 上〜下)、枠 (カウンターの幅 × 高さ)、「右」= 枠の右端 − 絵の右端、「下」= 枠の下端 − 絵の下端 (正ならはみ出し、負なら絵の内側に浮く)。「前」は `right: 4px; bottom: 1px`、「後」はページで測った値。単位は px。
 
-### Chromium DPR 2
+
+### chromium DPR 2
 
 | 場所 | 絵文字 | 数 | 箱 (幅×高さ) | 絵 (左〜右 / 上〜下) | 枠 (幅×高さ) | 右 (前) | 下 (前) | 右 (後) | 下 (後) | 枠を消して同じ |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -90,7 +91,7 @@ canvas 計測は配置端数を考慮しないため、カウンターと絵文�
 | 行 | 🔔 | 12 | 20×16 | 0.7〜16.2 / 0.83〜15.83 | 22.02×16.56 | -0.2 | -0.83 | -0.2 | -0.33 | ○ |
 | 行 | 🔐 | 1 | 20×16 | 0.2〜16.2 / 0.83〜16.33 | 16.55×16.56 | -0.2 | -1.33 | -0.2 | -0.33 | ○ |
 
-### Chromium DPR 3
+### chromium DPR 3
 
 | 場所 | 絵文字 | 数 | 箱 (幅×高さ) | 絵 (左〜右 / 上〜下) | 枠 (幅×高さ) | 右 (前) | 下 (前) | 右 (後) | 下 (後) | 枠を消して同じ |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -105,7 +106,7 @@ canvas 計測は配置端数を考慮しないため、カウンターと絵文�
 | 行 | 🔔 | 12 | 20×16 | 0.54〜16.2 / 0.66〜15.99 | 22.02×16.56 | -0.2 | -0.99 | -0.2 | -0.32 | ○ |
 | 行 | 🔐 | 1 | 20×16 | 0.54〜16.2 / 0.99〜15.99 | 16.55×16.56 | -0.2 | -0.99 | -0.2 | -0.32 | ○ |
 
-### WebKit DPR 2
+### webkit DPR 2
 
 | 場所 | 絵文字 | 数 | 箱 (幅×高さ) | 絵 (左〜右 / 上〜下) | 枠 (幅×高さ) | 右 (前) | 下 (前) | 右 (後) | 下 (後) | 枠を消して同じ |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -120,7 +121,7 @@ canvas 計測は配置端数を考慮しないため、カウンターと絵文�
 | 行 | 🔔 | 12 | 23×16 | 1.7〜21.2 / -1.67〜17.33 | 22.03×16.55 | -2.2 | -2.33 | -0.2 | 0.22 | ○ |
 | 行 | 🔐 | 1 | 23×16 | 1.2〜20.7 / -1.67〜17.33 | 16.55×16.55 | -1.7 | -2.33 | 0.3 | 0.22 | ○ |
 
-### WebKit DPR 3
+### webkit DPR 3
 
 | 場所 | 絵文字 | 数 | 箱 (幅×高さ) | 絵 (左〜右 / 上〜下) | 枠 (幅×高さ) | 右 (前) | 下 (前) | 右 (後) | 下 (後) | 枠を消して同じ |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -135,20 +136,20 @@ canvas 計測は配置端数を考慮しないため、カウンターと絵文�
 | 行 | 🔔 | 12 | 23×16 | 1.2〜20.87 / -1.67〜17.66 | 22.03×16.55 | -1.87 | -2.66 | 0.13 | 0.04 | ○ |
 | 行 | 🔐 | 1 | 23×16 | 1.2〜20.87 / -1.34〜17.66 | 16.55×16.55 | -1.87 | -2.66 | -0.2 | 0.04 | ○ |
 
-- 修正後、両ブラウザ × DPR 2/3 × ツールバー/行 × 🔔🔐⭐ × 1 桁/2 桁の全 40 パターンで右・下とも ±0.33px 以内 (DPR 2 で 1 device pixel 未満) に収まった。修正前は WebKit で右 −1.6〜−2.2px・下 −2.3〜−2.8px (内側へ浮き)、Chromium で下 −0.23〜−1.33px だった
-- Chromium の右端は修正前後で同一 (16px の算出値が従来の `right: 4px` と一致するため)
-- 全 40 パターンでカウンター非表示時の周囲レイアウト変化なし (`position: absolute` を維持)
-- `e2e/count-badge-flush.e2e.ts` にて DPR 2 両ブラウザ・ツールバー (🔔🔐⭐)・行 (🔔🔐)・1 桁/2 桁を対象に、右・下 ±0.5px 以内およびレイアウト不変を回帰テスト化済み
+- 直した後、両ブラウザ・DPR 2 と 3・ツールバーと行・🔔 🔐 ⭐・1 桁と 2 桁の 40 通りで、右と下はどちらも ±0.33px 以内 (DPR 2 で 1 device pixel 未満)。前は WebKit で右が −1.6〜−2.2、下が −2.3〜−2.8 (絵の内側に浮いていた)、Chromium で下が −0.23〜−1.33
+- Chromium の右は前も後も同じ値 (Chromium の 16px では、測った値が前の `right: 4px` と同じ 4px になる)
+- 40 通りの全てで、カウンターを消しても箱・link・次の要素の位置は同じ (absolute のまま)
+- `e2e/count-badge-flush.e2e.ts` は同じ道具で、DPR 2 の両ブラウザ・ツールバーの 🔔 🔐 ⭐ と行の 🔔 🔐・1 桁と 2 桁について、右と下が ±0.5px 以内であることと、カウンターを消しても位置が同じことを確かめる
 
-## 計測上の注意
+## 測り方の注意
 
-スクリーンショットの切り取り原点を端数のまま (`箱左端 − 6px`) 渡すと、WebKit で絵文字が右へ 1px・下へ 0.5px ずれて読み取られた (原点を整数 CSS px にすると解消)。切り取り原点の丸め挙動のエンジン差によるものとみられる (WebKit 内部未確認)。`measureFlush` は整数 CSS px 原点で撮影して箱オフセットを加算する方式とした (findings 2026-11-12 の WebKit 値への影響有無は未確認)。
+スクリーンショットの切り取りの原点を端数のまま (箱の左端 − 6px) 渡すと、WebKit で絵が 1px 右と 0.5px 下に読めた (同じページ・同じ箱で、原点を整数の CSS px にすると消える)。切り取りの原点の丸め方がエンジンで違うためと見られる (WebKit の内部は未確認)。`measureFlush` は原点を整数の CSS px に置き、そこから箱までの差を足して絵の位置を出す。findings 2026-11-12 の WebKit の値がこの影響を受けているかは確かめていない。
 
-## 未確認事項
+## 確かめていないこと
 
-- 実機 Safari (macOS / iOS) および Chrome (Playwright 同梱 WebKit / Chromium のみ計測)
-- Safari の Advanced Fingerprinting Protection が `getImageData` へ混入するノイズの影響 (alpha 32 閾値で落ちる見込みだがノイズ振幅は未計測)
-- DPR 1 ディスプレイ (canvas とページ間で最大 1px の差がありうる)
-- ブラウザズームやディスプレイ移動による DPR 変化時の再計測 (`matchMedia` の `resolution` change リスナ実装済みだが実変更検証は未実施)
-- 💬 (未送信コメント数) の実ページ計測 (素ページで canvas 一致のみ確認) および閉じた SESSIONS fold 見出しの 🔔🔐 (いずれも同一 `CountBadge` を使用)
-- Apple Color Emoji 以外の絵文字フォント
+- 実機の Safari (macOS / iOS) と Chrome。WebKit と Chromium は playwright のもので測った
+- Safari の高度なトラッキング防止 (Advanced Fingerprinting Protection) が canvas の読み返し (`getImageData`) に混ぜる雑音の影響。閾値 (alpha 32) で縁の雑音は落ちる見込みだが、雑音の大きさは測っていない
+- DPR 1 の画面 (canvas とページの差は 1px まであり得る)
+- ブラウザのズームや別の画面への移動で device pixel ratio が変わった時に測り直すこと (`matchMedia` の `resolution` の change で測り直す作り。実際に変えて確かめてはいない)
+- 💬 (未送信のコメントの数) の実ページでのカウンター。素のページで canvas とページの絵が一致することだけを見た。閉じた SESSIONS の fold の見出しの 🔔🔐 も実ページでは測っていない (どちらも同じ `CountBadge`)
+- Apple Color Emoji 以外の絵文字の font

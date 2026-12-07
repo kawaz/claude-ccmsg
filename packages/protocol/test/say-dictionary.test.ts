@@ -35,7 +35,7 @@ describe("applySayDictionary", () => {
     expect(say([DAEMON], "daemon2 2daemon")).toBe("daemon2 2daemon");
   });
 
-  // 何を保証するか: 大文字・小文字を区別せずマッチし、辞書の読みでそのまま置換する。
+  // 何を保証するか: 大文字・小文字を区別せずマッチし、辞書の読みで置換する (当たった語の綴りは残さない)。
   test("matches without regard to case", () => {
     expect(say([DAEMON], "DAEMON Daemon dAeMoN")).toBe("デーモン デーモン デーモン");
     expect(say([{ word: "1Password", reading: "ワンパスワード" }], "1PASSWORD の")).toBe(
@@ -105,7 +105,7 @@ describe("readSayDictionaryLines", () => {
 
 describe("userSayDictionary", () => {
   // 何を保証するか: ユーザー辞書が無い間は同梱の初期辞書 (11 語) が効く。
-  // ユーザー辞書の行は同梱辞書に上書きされ、同じ語はファイル側が優先される (大小文字不問)。
+  // ユーザー辞書の行は同梱辞書の上に重なり (同梱辞書を上書きし)、同じ語はファイル側が勝つ (大小文字不問)。
   // 不正な行は行番号付きで報告され、残りの正常な行はそのまま有効になる。
   test("lays the file over the shipped words, the file winning", () => {
     const shipped = userSayDictionary(undefined);

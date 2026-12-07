@@ -1282,7 +1282,7 @@ export function ccmsgUnitKey(offset: number, messageIndex: number): string {
  * context and mutated while rendering only holds "first wins" as long as every
  * pass starts from an empty Set. `FoldGroup` の開閉 (子局所 `setOpen`) は
  * Timeline 本体を再実行しないので、その前提が破れて前 pass の残留 key で
- * バブルが消えてしまう。
+ * バブルが消えてしまう (docs/issue/archive/2026-07-29-fold-toggle-drops-peer-ccmsg-bubble.md)。
  *
  * Document order also settles which copy of a cross-path duplicate survives:
  * the first one in the transcript, regardless of the fact that Preact renders
@@ -1401,7 +1401,7 @@ export function classifyBoundaryLine(line: ParsedLine): BoundaryKind | null {
   if (ccmsgMessages.length === 0) return null;
   // peer 発 ccmsg のみの line は boundary にせず fold group へ流す。
   // u1 発を 1 件でも含む line は boundary として standalone にする。
-  // "u1" は protocol の ADMIN_ID。この module は pure で外部 import を持たないためリテラルで揃える。
+  // "u1" は protocol の ADMIN_ID。この module は pure で外部 import を持たない (unit-test 容易性のため) のでリテラルで揃える。
   const hasU1 = ccmsgMessages.some((m) => m.from === "u1");
   return hasU1 ? { kind: "ccmsg", messages: ccmsgMessages } : null;
 }

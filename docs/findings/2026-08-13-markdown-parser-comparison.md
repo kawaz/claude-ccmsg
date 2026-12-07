@@ -31,7 +31,7 @@
    | commonmark.js | 153.3KB | 48.7KB |
 
    注: 単体エントリの gzip 単独計測。実バンドルでは共有コードとの gzip 辞書共有で差が縮む。DR-0010 が記録する「+40.7KB gz」は全体バンドル差分であり計測方法が異なるため直接比較しない。
-7. **パース速度はいずれも実用上十分**（spec.txt 先頭 200KB、10 回平均）: commonmark.js 4.0ms / markdown-it 5.5ms / `@mizchi/markdown` 49.5ms / `mdast-util-from-markdown`+gfm 122.3ms / marked `Lexer.lex` 2828ms（marked のみ桁違いに遅い。200KB の spec 文書が病的入力になっている可能性があり参考値）。ccmsg のメッセージは通常数 KB のため、mdast 系の 122ms/200KB でも 1 メッセージあたり数 ms 未満に収まる。
+7. **パース速度はいずれも実用上十分**（spec.txt 先頭 200KB、10 回平均）: commonmark.js 4.0ms / markdown-it 5.5ms / `@mizchi/markdown` 49.5ms / `mdast-util-from-markdown`+gfm 122.3ms / marked `Lexer.lex` 2828ms（marked のみ桁違いに遅い。200KB の spec 文書は marked にとって病的入力の可能性があり参考値）。ccmsg のメッセージは通常数 KB のため、mdast 系の 122ms/200KB でも 1 メッセージあたり数 ms 未満に収まる。
 8. **`ccmsgDetails` とタスクリストは乗り換え後も動作する**（実測）。`<details>` ブロックは両者とも `html | paragraph | html` に分解される（mdast 側は `value` に末尾改行を含まない差のみ）。`- [ ]` / `- [x]` の `listItem.checked` は **`mdast-util-gfm` を入れれば同一**（素の `mdast-util-from-markdown` だけでは `checked` が付かないため gfm 拡張は必須）。
 
 ## 実用的な示唆 / 推し案
@@ -52,7 +52,7 @@
 - **remark（unified 経由）**: 中身は同じ micromark / mdast だが unified の runner 分だけ +9.4KB gz 増える。plugin エコシステムを使わない本アプリには不要で、将来必要になれば後から unified を被せられる。
 - **markdown-it / marked / commonmark.js**: mdast を返さないため renderer 1475 行の全面書き直しが必須（事実 5）。marked は advisory 18 件かつ本計測で唯一の性能異常あり。markdown-it はフラット token を木に戻す層を自作することになり、DR-0010 の設計（AST を走査）と噛み合わない。
 
-**移行時の確認項目**:
+**移行時の確認項目** (乗り換えるなら):
 
 - `micromark-extension-gfm` + `mdast-util-gfm` を必ずセットで入れる（無しだと table / strikethrough / task list / footnote が出ない）。
 - `packages/webui/test/markdown-task-list.test.ts` / `markdown-view.test.ts` には「`@mizchi/markdown` が受け付けない形」を仕様として固定したケースがある（例: 52 行目付近、1556 行目付近の `protectEmptyTableHeaderCells`）。パーサが正しくなると**これらが green のまま意味を失うか red になる**ため、テスト期待値を CommonMark 準拠に更新する必要がある。ここが移行作業の主コストであり、パーサ差し替え自体は import 3 行。

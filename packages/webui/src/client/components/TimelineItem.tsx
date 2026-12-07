@@ -74,7 +74,6 @@ export function issueRepoForRoom(room: RoomState): string | undefined {
  * when we can't attribute the message to a session with a known cwd —
  * MarkdownView then renders inline code plainly. Kept as a pure function on
  * top of `MemberInfo` + `PeerInfo[]` so it's trivially testable in isolation. */
-
 export function filePathCtxForSender(
   room: RoomState,
   peers: readonly PeerInfo[],

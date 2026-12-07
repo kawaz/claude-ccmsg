@@ -5,13 +5,15 @@
 - 目的: ccmsg daemon からセッションへの配送経路を、`ccmsg subscribe` の Monitor 経由注入から、Claude Code 本体が cross-session メッセージ（`ListAgents` / `SendMessage`）に使うセッションごとの UDS 直接配送へ置き換えられるかの判定材料を得る
 - 方法: codex（gpt-5.6-sol）による bundle の文字列 / 制御フロー解析。**実機送信は未実施**（隔離用の使い捨て `claude` 起動が permission で止まった）。本番 socket には接続していない
 
-結論として、同一 UID で `<config home>/sessions/<pid>.json` と 0600 key file の `peerToken` を読み取れるため、技術的には daemon から直接 UDS 配送できる見込みが高い。ただし非公式プロトコル依存であり、`peerProtocol === 1` による gate と Monitor 経由へのフォールバック、および実機での permission parity gate 検証が前提となる。
+結論として、同一 UID で `<config home>/sessions/<pid>.json` と 0600 key file の `peerToken` を読み取れるため、技術的には daemon から直接 UDS 配送できる見込み。ただし非公式プロトコル依存であり、`peerProtocol === 1` による gate と Monitor 経由へのフォールバック、および実機での permission parity gate 検証が前提となる。
 
 ```mermaid
 sequenceDiagram
     participant D as "ccmsg daemon (同一 UID)"
     participant FS as "config home (sessions/)"
     participant S as "Claude Code UDS (cc-socks/<pid>.sock)"
+
+    Note over D,S: "bundle の静的解析による想定経路。実機送信は未実施"
 
     D->>FS: "sessions/<pid>.json を読取 (messagingSocketPath)"
     D->>FS: "<pid>.<sha256(path)>.key を読取 (peerToken, mode 0600)"

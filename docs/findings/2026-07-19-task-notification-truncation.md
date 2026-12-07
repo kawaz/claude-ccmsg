@@ -1,6 +1,6 @@
 # task-notification truncation 実測 (Monitor 経由 subscribe wire の切断閾値)
 
-daemon の subscribe wire が Claude Code の Monitor tool 経由で `<task-notification>` にラップされて受信 AI に届く際、harness が末尾を truncate する事象の閾値をサンプリングした記録。実測の結果、truncation 閾値は **500 chars** と **3019 chars** の 2 クラスタに分かれることが判明した。安全側の 500 chars を基準に、80% の `WIRE_MSG_SAFE_BYTES=400` を `orderedMsgFrame` の予測遮断閾値とする根拠になる。
+daemon の subscribe wire が Claude Code の Monitor tool 経由で `<task-notification>` にラップされて受信 AI に届く際、harness が末尾を truncate する事象の閾値をサンプリングした記録。実測の結果、切断長の最頻値は **500 chars** と **3019 chars** の 2 つだった (140 件中 93 件)。安全側の 500 chars を基準に、80% の `WIRE_MSG_SAFE_BYTES=400` を `orderedMsgFrame` の予測遮断閾値とする根拠になる。
 
 ## 判明した事実
 
@@ -98,4 +98,4 @@ for p in files:
 
 - 3019-cluster が発火する具体的 trigger（どの Monitor API / どの source で cap が 3019 になるのか）。
 - harness 側の実装で cap がどこに定義されているか（Claude Code 内部）。
-- **未検証と明記した対極**（empirical-verification rule）: 3019 が「Monitor 以外の subagent completion status」由来なら、subscribe wire 経路は常に 500-cluster に落ちる。これが確認できれば 500 前提で safe budget を 400 からもう少し詰められる。逆に subscribe でも 3019-cluster で切られるモードが実在するなら 400 のままが妥当。
+- **未検証と明記した対極** (empirical-verification rule): 3019 が「Monitor以外の subagent completion status」由来なら、subscribe wire 経路は常に500-cluster に落ちる可能性がある。それが確認できれば cap を 500 前提でさらに詰められる (safe budget を 400 → もう少し大きく)。逆に subscribeも 3019-cluster で切られるモードが実在するなら 400 のままが妥当

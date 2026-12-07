@@ -1,7 +1,7 @@
 # daemon モジュール棚卸し (作り直し議論の一次資料)
 
 - 日付: 2026-09-07
-- 対象: `packages/daemon/src/` 全 52 ファイル（境界確認のため `packages/cli/src/` 3 ファイル、`packages/protocol/src/paths.ts` を含む）
+- 対象: `packages/daemon/src/` 全 52 ファイル (+ 境界確認のため `packages/cli/src/` 3 ファイル、`packages/protocol/src/paths.ts`)
 - 目的: 「daemon / protocol（契約）/ webui」の 3 リポ分離と規約ファーストでの作り直しを議論するための現状把握。**設計案は書かない**。事実の棚卸しと、疑わしい箇所の根拠付き列挙に留める。
 - 姉妹資料: `docs/findings/2026-09-07-webui-component-inventory.md`（webui 側）、`docs/findings/2026-09-07-protocol-inventory.md`（protocol package、別 worker が並行執筆）。protocol の型定義そのものの評価はそちらが正とし、本書は **daemon がそれをどう使うか**に留める。
 - 数値は 2026-09-07 時点の `wc -l` / `grep -ac` 実測（`-a` はソース中の NUL 対策）。
@@ -555,7 +555,7 @@ daemon 全体で role を比較する箇所は **95 箇所** (`role === "…"` /
 
 - **`config` は起動時 1 回しか読まない**（DR-0018 LN-Q4）。`allowed-origins.json` だけが mtime gate で無再起動反映される。同じ config ディレクトリ内で 2 つの流儀が併存する。
 - **`ccmsg-config.d.ts` を daemon が毎起動時に上書きする**（`config.ts:547`）。ユーザの config ディレクトリに daemon が書き込む唯一の生成物。
-- **`writeConfigTypesFile` が `loadConfig` より前に走る**ため、型定義の更新は次回起動時の config 読み込みから反映される。
+- **`writeConfigTypesFile` が `loadConfig` より前に走る**ので、型定義の更新は次回起動時の config 読み込みからしか効かない。
 - `session-dump.ts` が `session-status.ts` の内部関数（`createSessionStatusState` / `foldLine` / `snapshot`）を直接 import している。dump は「購読なしで 1 回だけ fold する」ため store を経由せず、**fold のライフサイクル管理を持つ経路と持たない経路が並存**している。
 - `virtual-sessions.ts` の cwd 検出は transcript 先頭 **4MB** を 64KB chunk で走査する。この上限の根拠は書かれていない。
 - `storage.ts` は破損した末尾行を検出すると**ファイルを切り詰めて書き戻す**（`fs.writeFileSync(tornPath, raw.subarray(keepLen))`、`storage.ts:311`）。append-only を謳う唯一の破壊的書き込み。

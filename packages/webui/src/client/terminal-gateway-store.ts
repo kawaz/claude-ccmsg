@@ -1,4 +1,5 @@
-// Terminal タブ (SessionView の hyoui gateway iframe) の embed URL 組み立て純関数。
+// Terminal タブ (SessionView の hyoui gateway iframe) の embed URL 組み立て純関数
+// (docs/issue/archive/2026-07-21-webui-terminal-tab-embed.md)。
 //
 // gateway URL は daemon の `<configDir>/config.json` (`terminal_gateway_url`) が正本で、
 // hello response 経由で `AppState.terminalGatewayUrl` に入る。webui 側には設定 UI や
@@ -55,7 +56,9 @@ export function buildTerminalEmbedUrl(
   // - fab=...: hyoui embed の入力フォーム呼び出しボタンの配置・見た目ヒント
   //   (優先順: ユーザ D&D 位置 > query > 既定)。
   //   right:16,bottom:64 で ccmsg 側の＋ボタン (right/bottom 1.2rem, 3.2rem 円) と
-  //   重ならない位置に寄せ、size:51,bg:#3b82f6 で同径・同系色にして馴染ませる。
+  //   重ならない位置に寄せる (80 は実機で離れすぎたため 64 に詰めた)。
+  //   size:51,bg:#3b82f6 で＋ボタンと同径・同系青にし、色差による大きさの錯視を
+  //   抑えて embed 外側と馴染ませる。
   //   未知 key は hyoui 側で無視されるため旧 gateway でも安全。
   embedded.search = "?embed=1&resize=1&fab=right:16,bottom:64,size:51,bg:%233b82f6";
   embedded.hash = "";

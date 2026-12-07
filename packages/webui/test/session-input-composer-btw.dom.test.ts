@@ -311,8 +311,8 @@ describe("the input box's btw", () => {
     expect(calls).toEqual([asked("q")]);
   });
 
-  // btw は即時質問用: 3 分割ボタンで選択できるのは常に 1 つだけで、
-  // 「後で」選択中に btw を押すと選択が btw へ移り即座に質問できる (どちらも押下可能)。
+  // btw はすぐ聞くもの (裁定 10): 3 分割のボタンで選ばれるのは 1 つだけで、
+  // 「後で」を選んでから btw を押すと選択が btw に移り、今すぐ聞く。どちらも押せる。
   test("pressing btw after 後で moves the choice to btw (both stay pressable), and the btw is asked now", async () => {
     const { root, calls } = await openWith();
     const later = instanceOf(

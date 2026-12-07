@@ -897,8 +897,9 @@ export function createWsClient(
         });
       }
       if (hello.ok) {
-        // Terminal タブの gateway URL。daemon の config.json 未設定時は省略されるため
-        // null に落とす。SessionView は `hyoui_session_id` 解決済みかつこの URL が
+        // Terminal タブの gateway URL
+        // (docs/issue/archive/2026-07-21-webui-terminal-tab-embed.md)。
+        // daemon の config.json 未設定時は省略されるため null に落とす。SessionView は `hyoui_session_id` 解決済みかつこの URL が
         // ある場合のみ Terminal タブを表示する。
         dispatch({
           type: "terminal-gateway/loaded",

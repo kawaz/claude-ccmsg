@@ -1370,7 +1370,7 @@ export function FileViewer({
 
   if (file.status === "error") {
     // Three ways a file can fail to open, told apart by glyph and words rather
-    // than by three different layouts. Following a markdown link to a file that
+    // than by three different layouts. Following a markdown
     // link to a file that isn't there is a normal outcome — links no longer
     // verify their target first — so it reads as a 404 rather than as a raw
     // daemon string; a path outside what this session may read is a 403, which

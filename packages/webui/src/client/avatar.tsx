@@ -3,6 +3,9 @@
 import type { ComponentChildren } from "preact";
 // 外部ライブラリ (minidenticons / jdenticon / boring-avatars) は入れず自前実装にした。
 // 文字列 → 疑似乱数 → 図形/色 の数十行で自己完結し、依存ゼロのまま JSX で SVG を組める。
+// 外部 npm 依存を増やすメリット (見た目の作り込み) が、このアプリのニーズ
+// (セッション/メンバーを一目で区別できれば十分) に対して割に合わない。
+// identicon ライブラリ選定判断基準日: 2026-07-11
 //
 // FNV-1a (32bit) → mulberry32 PRNG で色相 (hue) と左右対称な 5x5 グリッドを決定する。
 // 同じ seed からは常に同じ見た目になる。

@@ -49,6 +49,7 @@ auto-open (`Timeline.tsx` の自動オープン設定 fieldset) は「メッセ�
 
 ## 関連
 
+- r135 room (ccmsg) に一連の議論ログあり
 - 翻訳の日本語判定ロジック: `packages/webui/src/client/translate.ts`
 - 参考実装 (hover ツールバーの前例): `packages/webui/src/client/json-string-token.ts`、`useJsonStringCopy.tsx` (v0.106.0 で実装済み)
 - fork / dump の float パネル現状: `packages/webui/src/client/components/Timeline.tsx` の `ForkAction` / `DumpFileAction` 実装 (4400 行台)

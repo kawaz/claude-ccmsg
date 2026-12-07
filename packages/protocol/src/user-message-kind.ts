@@ -67,7 +67,8 @@ function isTextOrImageBlock(block: ContentBlock): boolean {
  *
  * 引数本文にコード片や XML (`<`) を含むことがあるため非貪欲マッチを使う。
  * TL 表示と prompt 件数がずれないよう、daemon 側の `hasNonEmptyCommandArgs`
- * (`packages/daemon/src/session-user-input.ts`) と同じ規則を保つ。 */
+ * (`packages/daemon/src/session-user-input.ts`) と同じ規則を保つ (パッケージ境界を
+ * 跨ぐ共有ではなく、相互参照で同期を保つ)。 */
 const COMMAND_NAME_TAG_RE = /<command-name>([\s\S]*?)<\/command-name>/;
 const COMMAND_ARGS_TAG_RE = /<command-args>([\s\S]*?)<\/command-args>/;
 
@@ -148,7 +149,8 @@ export function classifyUserMessage(row: UserRow): UserMessageKind {
   const isMeta = row.isMeta === true;
 
   // subagent transcript の先頭 user 行 = Agent tool の spawn prompt。
-  // 通常セッションの最初の user 行も `parentUuid: null` になり得るため、
+  // `isSidechain` は subagent 転写の全行で true、通常セッションの全行で false
+  // (agentId を持つのも subagent 転写の行だけ)。通常セッションの最初の user 行も `parentUuid: null` になり得るため、
   // `isSidechain: true` との組で判定する。文字列 prefix ではなく wire フィールド
   // で判定することで、plain text spawn と `<teammate-message>` 付き spawn の
   // 両方を同一 kind にまとめ、`peer-message` は会話途中の relay 用に残す。

@@ -52,7 +52,8 @@ export type LaunchState =
   | { status: "error"; message: string }
   | { status: "done"; result: SessionLaunchResponse };
 
-/** The cwd field's two display modes. "confirmed" shows the picked path as
+/** docs/issue/archive/2026-07-17-session-creator-cwd-picker-unify.md: the cwd
+ * field's two display modes. "confirmed" shows the picked path as
  * text plus an edit (✎) button; "editing" shows a single input that both
  * filters CwdTree (debounced substring match) and accepts a full path typed
  * by hand (Enter commits it directly, for paths deeper than the tree

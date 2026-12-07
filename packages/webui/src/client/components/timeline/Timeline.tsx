@@ -257,8 +257,8 @@ export function Timeline({
   active: boolean;
   /** Timeline タブが実際に画面に出ているか (`active` はセッション単位なので、
    * Files タブを見ている間も true のまま)。タブ往復では Timeline は unmount
-   * されず scroller の scrollTop が残るため、head 表示では可視化された瞬間に
-   * 末尾へ寄せ直す。 */
+   * されず scroller の scrollTop が残る。head 表示への遷移は「最新を見たい」
+   * 意図なので、可視化された瞬間に末尾へ寄せ直す。 */
   visible: boolean;
   /** 横に居るエージェントのリストの要素の id。末尾の active agents の行
    * (DR-0054 §4) が開閉する先として `aria-controls` に書く。 */

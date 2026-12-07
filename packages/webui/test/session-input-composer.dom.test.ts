@@ -1,13 +1,18 @@
-// SessionInputComposer をマウントして下書きと入力欄の配線を DOM レベルで検証する (DR-0035 §5)。
-// ストア判定そのもの (otherTabDraft / storedDraftChange) は session-input-store.test.ts 側。
-// - 入力を下書き保存し、再オープン時に復元する
-// - 別タブからの storage event は、このタブで未編集 (空または更新前の下書きのまま) の場合のみ反映する
-// - このタブで編集中の入力欄は別タブの書き込みで上書きしない
-// - 未確認送信の注記は、送信文が transcript にユーザ発話として現れた時点で消去する
-//   (peers.last_user_input_at 到着後に prompt_rows で照合。別文・送信前時刻では消さず、同文 2 件は 1 件ずつ)
-// - キー操作: Tab / Shift+Tab は textarea と 3 分割ボタンの選択中セグメントのみを循環し
-//   (他コントロールは tabIndex -1)、Esc で閉じる (IME 変換中の Esc では閉じない)
-// 別タブ書き込みは同一 localStorage へ saveDraft 後、対応する storage event を window へ発火して再現する。
+// SessionInputComposer をマウントして、下書きと入力欄の配線を DOM で固定する
+// (DR-0035 §5)。判定そのもの (otherTabDraft / storedDraftChange) は
+// session-input-store.test.ts。ここでは:
+// - 入力が下書きとして保存され、開き直すと入力欄に戻る
+// - 別タブが下書きを書き換えた storage event は、このタブで編集していない
+//   (空か、書き換え前の下書きのまま) 入力欄にだけ映す
+// - このタブで書き換えた入力欄は、別タブの書き込みで巻き戻さない
+// - 未確認の送信の注記は、送った文が後から transcript に人の発言として載ると
+//   (peers の last_user_input_at が届き、prompt_rows で照合して) 消える。違う文
+//   の発言、送る前の時刻の発言では消えない。同じ文を 2 回送ると 1 つずつ消える
+// - キー (kawaz 2026-11-30): Tab / Shift+Tab が止まるのは textarea と 3 分割のボタンの選ばれて
+//   いる区画だけで、その 2 つの間を回る (他の部品は tabIndex -1、部品にフォーカスが居る時の Tab は
+//   textarea へ)。Esc で閉じる。IME の変換中の Esc は閉じない
+// 別タブの書き込みは、同じ localStorage に saveDraft で書いてから、その書き込み
+// が他のタブに出す storage event (key / oldValue / newValue) を window に送る。
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { h } from "preact";
 import { useState } from "preact/hooks";
@@ -739,7 +744,7 @@ describe("SessionInputComposer paste of Finder items", () => {
       LINK_HTML,
     );
     expect(event.defaultPrevented).toBe(true);
-    // 空の欄 (行頭) への挿入なので [FILE1] + 改行になる
+    // 空の欄 (行頭) に入れるので [FILE1] と改行 (kawaz 2026-12-03)
     expect(textarea(root).value).toBe("[FILE1]\n");
     expect(uploads).toEqual(["shot.png"]);
   });

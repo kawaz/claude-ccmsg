@@ -1,62 +1,62 @@
-# launch で起動したセッションが daemon 起動元セッションの `TMPDIR` を引き継いでいた問題
+# launch で起動したセッションが、daemon を起こした別のセッションの TMPDIR を継いでいた
 
 - Date: 2026-11-20
 - 対象: ccmsg v0.293.0 の daemon と CLI、Claude Code 2.1.328、macOS (Darwin 25.5.0)
-- 動機: 2026-11-20 11:01 に launch で起動した業務面 (サンドボックス保護対象) のリポジトリセッションで、`TMPDIR` が起動先ではなく統括セッションのディレクトリ (`~/.local/share/repos/github.com/kawaz/claude-ccmsg/main/tmp.local/b74279ed-…/`) を指していた。そのためサンドボックスから書き込めず `mktemp` と `git commit` が `Operation not permitted` で失敗した (報告のみ、再現手順なし)。一方、前日夕方に個人面リポジトリへ launch したセッションの `TMPDIR` は `<cwd>/tmp.local/<自セッション ID>/` で正常だった
+- 動機: 2026-11-20 11:01 に launch で起動した、業務面 (サンドボックスで包む面) のリポのセッションの `TMPDIR` が、起動先でなく統括のセッションの置き場 `~/.local/share/repos/github.com/kawaz/claude-ccmsg/main/tmp.local/b74279ed-…/` を指し、その面のサンドボックスから書けずに `mktemp` と `git commit` が `Operation not permitted` で落ちた (報告。再現手順は無い)。前日夕方に個人面のリポへ launch したセッションの `TMPDIR` は `<cwd>/tmp.local/<自分の session id>/` で正しかった
 
 ## 判明した事実
 
-### (a) daemon は起動トリガとなったセッションの環境を引き継ぐ
+### (a) daemon はたまたま起こしたセッションの環境で起動する
 
-- CLI が daemon を起動する経路は `packages/cli/src/client.ts` の `spawnDaemon` 1 箇所のみで、`Bun.spawn(..., { env: process.env })` を呼んでいた。`ensureDaemon` が未接続時や daemon が CLI より古い場合 (newer-wins による入れ替え) にここを通る
-- `just push` の末尾 `_local-daemon-upgrade` は、plugin cache 最新版の `bin/ccmsg peers` を実行する。`peers` は `ensureDaemon` を通るため、バージョンが上がっていれば旧 daemon を停止し、`push` を実行したセッションのシェル環境で新 daemon を spawn する
-- 稼働中の daemon (pid 13322、2026-11-19 15:33:47 JST 起動、v0.293.0、`daemon.log` の `listening ... (v0.293.0)` と同時刻) の環境変数を `ps -E` で確認すると、統括セッションの環境がそのまま残っていた
+- CLI が daemon を起こす経路は `packages/cli/src/client.ts` の `spawnDaemon` 1 つだけで、`Bun.spawn(..., { env: process.env })` だった。`ensureDaemon` が「繋がらない時」と「daemon が CLI より古い時 (newer-wins の入れ替え)」にここを通る
+- `just push` の最後の `_local-daemon-upgrade` は、plugin cache の最新版の `bin/ccmsg peers` を呼ぶ。`peers` は `ensureDaemon` を通るので、push で版が上がっていれば旧 daemon を止めて、push を回したセッションの shell の環境で新しい daemon を spawn する
+- 今動いている daemon (pid 13322、2026-11-19 15:33:47 JST 起動、v0.293.0、daemon.log の `listening ... (v0.293.0)` と同時刻) の環境を `ps -E` で見ると、統括のセッションのものだった:
   - `TMPDIR=~/.local/share/repos/github.com/kawaz/claude-ccmsg/main/tmp.local/b74279ed-…/`
   - `CLAUDE_CODE_SESSION_ID=b74279ed-…`、`PWD=…/claude-ccmsg/main`、`CLAUDE_CONFIG_DIR=~/.claude-personal`
-  - Claude Code がセッション子プロセスへ付与する変数 (`CLAUDECODE`、`CLAUDE_PID`、`CLAUDE_CODE_MESSAGING_TOKEN` 等) もすべて含まれていた (これは issue `2026-11-20-daemon-env-carries-spawning-session-identity` として分離)
-- 2026-11-19 13:16〜15:33 JST に daemon は 8 回入れ替わっており (`daemon.log` の `graceful shutdown (upgrade)`)、統括セッションはその間 `just push` を実行していた。現 daemon が統括セッションの環境を持つことは上記観測で確認済み。それ以前の入れ替え時の環境はプロセスが残っていないため未確認
+  - Claude Code がセッションの子に付ける変数 (`CLAUDECODE`、`CLAUDE_PID`、`CLAUDE_CODE_MESSAGING_TOKEN` 等) も全部持っていた (これは issue `2026-11-20-daemon-env-carries-spawning-session-identity` に分けた)
+- 2026-11-19 の 13:16〜15:33 JST に daemon は 8 回入れ替わっていて (daemon.log の `graceful shutdown (upgrade)`)、統括のセッションはその間 `just push` を回していた。今の daemon が統括の環境を持つことは上の観測で確かめた。それより前の入れ替えの環境は、プロセスが残っていないので確かめていない
 
-### (b) セッションの `TMPDIR` は起動ラッパーが付与しており、面によって付与しない
+### (b) セッションの TMPDIR を付けているのは起動ラッパーで、面によって付けない
 
-- Claude Code 本体、`~/.claude-personal/settings.json`、`~/.claude-emrd/settings.json` (`env` に `TMPDIR` なし)、`~/.local/bin`、`~/bin` を調査した結果、`TMPDIR` を設定しているのは launch の起動コマンドである `~/bin/itumono-run-claude.sh` のみだった
-- 同ラッパーは、個人面などのリポジトリ (`BIN_CLAUDE == claude`) かつ diskdrift が有効な場合にのみ、`<cwd>/tmp.local/<session id>` を diskdrift のディレクトリへの symlink にし、`export TMPDIR=<cwd>/tmp.local/<session id>/` を設定する。この際、既存の `TMPDIR` は参照せず上書きする
-- 業務面 (業務用アカウントおよび業務先 owner のリポジトリ) では `claude` を Seatbelt (`sandbox-exec`) ラッパースクリプトへ差し替え、`TMPDIR` を設定しない (「その面のスクリプトが独自に用意する」旨のコメントがあるが、実スクリプトは `TMPDIR` を操作していない)。結果として引き継いだ `TMPDIR` がそのまま `claude` に渡る
-- 業務面サンドボックスのプロファイルは個人面 owner のリポジトリ (`repos/github.com/kawaz/` 配下) の読み書きを deny し、`/private/var/folders` と `/private/tmp` を許可している。統括セッションのディレクトリは個人面リポジトリ配下にあるため書き込み不可となる (具体的にどのルールに該当したかは未確認)
+- Claude Code 本体、`~/.claude-personal/settings.json` と `~/.claude-emrd/settings.json` (`env` に `TMPDIR` は無い)、`~/.local/bin`、`~/bin` を探し、`TMPDIR` を付けているのは launch の起動コマンドに設定された `~/bin/itumono-run-claude.sh` だけだった
+- このラッパーは、個人面等のリポ (`BIN_CLAUDE == claude`) で diskdrift がある時だけ、`<cwd>/tmp.local/<session id>` を diskdrift の置き場への symlink にして `export TMPDIR=<cwd>/tmp.local/<session id>/` する。既存の `TMPDIR` を見ずに上書きする
+- 業務面 (業務用アカウントと業務先の owner のリポ) では claude を Seatbelt (`sandbox-exec`) で包むスクリプトに差し替え、`TMPDIR` を付けない (「その面のスクリプトが自分の形で用意する」とコメントにあるが、スクリプトは `TMPDIR` に触れていない)。継いだ `TMPDIR` がそのまま claude に届く
+- その面のサンドボックスの profile は個人面の owner のリポ (`repos/github.com/kawaz/` の下) の読み書きを deny し、`/private/var/folders` と `/private/tmp` を許している。統括の置き場は個人面のリポの下なので書けない (どの rule に当たったかは確かめていない)
 
-### (c) launch で起動したセッションに daemon の `TMPDIR` が渡っていた
+### (c) launch で起動したセッションに daemon の TMPDIR が届いていた
 
-- daemon は起動コマンドへ自身の環境を `buildLaunchEnv` (`clean_env` / `keep_env`) でフィルタして渡す。kawaz の設定では `clean_env` に `CLAUDE*` 等が指定されているが `TMPDIR` は含まれない (既定の `clean_env` は空)
-- 2026-11-20 11:01 に起動したセッション (`session_launch` ログ: `by=725686d9-… cwd=<業務面リポジトリ>/main session_id=d9c3534d-…`) の端末プロセス (`hyoui run --detached`、pid 56947) の環境を確認したところ、`TMPDIR=~/.local/share/repos/github.com/kawaz/claude-ccmsg/main/tmp.local/b74279ed-…/`、`CLAUDE_CONFIG_DIR=~/.claude-emrd` であり、daemon の `TMPDIR` と一致した
-- 業務面の端末プロセスで残存していた 9 件 (2026-11-12〜19 12:41 JST 起動) の `TMPDIR` は、いずれも `/var/folders/dh/…/T/` (`getconf DARWIN_USER_TEMP_DIR` と同一) だった。うち 2026-11-19 12:24 と 12:41 JST の 2 件は `daemon.log` の `session_launch` と時刻・cwd が一致しており daemon 経由の起動である。業務面ラッパーは `TMPDIR` を設定しないため、当時の daemon の `TMPDIR` が OS 既定値だったことになる (残り 7 件の起動経路は未確認)
-- `daemon.log` 上、業務面への launch は 2026-11-19 12:54 JST 以降、当日 11:01 まで発生していない。daemon の入れ替わりは 11-19 13:16 JST から始まっており、その間に daemon の `TMPDIR` が統括セッションのディレクトリへ切り替わった
+- daemon は起動コマンドに自分の環境を `buildLaunchEnv` (`clean_env` / `keep_env`) で掃除して渡す。kawaz の config の `clean_env` は `CLAUDE*` 等で、`TMPDIR` は含まない (既定の `clean_env` は空)
+- 2026-11-20 11:01 に起動したセッション (session_launch の行 `by=725686d9-… cwd=<業務面のリポ>/main session_id=d9c3534d-…`) の端末プロセス (`hyoui run --detached`、pid 56947) の環境: `TMPDIR=~/.local/share/repos/github.com/kawaz/claude-ccmsg/main/tmp.local/b74279ed-…/`、`CLAUDE_CONFIG_DIR=~/.claude-emrd`。daemon の `TMPDIR` と同じ値
+- 同じ面の端末プロセスで今も残っている 9 つ (2026-11-12〜19 12:41 JST に起動) の `TMPDIR` は、どれも `/var/folders/dh/…/T/` (`getconf DARWIN_USER_TEMP_DIR` と同じ)。そのうち 2026-11-19 12:24 と 12:41 JST の 2 つは daemon.log の session_launch の行と時刻・cwd が一致し、daemon から起動したもの。この面のラッパーは `TMPDIR` を付けないので、その時の daemon の `TMPDIR` が OS の既定だったことになる。残りの 7 つが daemon からの起動か手での起動かは確かめていない
+- daemon.log の業務面への launch は 2026-11-19 12:54 JST の後、今日の 11:01 まで無い。daemon の入れ替わりが始まったのは 11-19 13:16 JST で、その間に daemon の `TMPDIR` が統括の置き場に変わった
 
-### 個人面の対照セッションが正常だった理由
+### 個人面の対照が正しかった理由
 
-- 2026-11-19 17:54 JST に個人面リポジトリへ launch したセッション (`7120604b-…`) も、同じ daemon (統括の `TMPDIR` を保持) から起動されていた。それでも端末プロセスの `TMPDIR` は `…/workboard-personal/main/tmp.local/7120604b-…/` で正しかった
-- 個人面ではラッパーが引き継いだ `TMPDIR` を無条件に上書きするため daemon 側の値が消える一方、業務面では上書きしないため daemon の値が残る。違いは起動ラッパー側の面分岐にあり、daemon 側はどちらにも同じ値を渡していた
+- 2026-11-19 17:54 JST の個人面のリポへの launch (session `7120604b-…`) は、今と同じ daemon (統括の `TMPDIR` を持つ) から起動していた。端末プロセスの `TMPDIR` は `…/workboard-personal/main/tmp.local/7120604b-…/` で正しい
+- 個人面ではラッパーが継いだ `TMPDIR` を見ずに上書きするので、daemon の値は消える。業務面では上書きしないので daemon の値が残る。差は起動ラッパーの面ごとの分岐で、daemon の側はどちらにも同じ値を渡していた
 
-### 添付ファイルの格納先も統括ディレクトリに向いていた
+### 添付の置き場も同じ所に向いていた
 
-- 添付ファイルの格納先は daemon の `TMPDIR/claude-ccmsg-<uid>/attachment/` (DR-0015 §2.1)。統括セッションのディレクトリ配下 (`claude-ccmsg-501/attachment/`) に 2026-11-19 17:33 の添付が 11 件存在し、OS 既定の一時ディレクトリ (`/var/folders/…/T/claude-ccmsg-501/attachment/`) にはそれ以前の 23 件があった。統括ディレクトリが diskdrift の期限で消えると添付も失われ、さらに業務面サンドボックスのセッションからは参照できない状態になっていた
+- 添付の置き場は daemon の `TMPDIR/claude-ccmsg-<uid>/attachment/` (DR-0015 §2.1)。統括の置き場の下の `claude-ccmsg-501/attachment/` に 2026-11-19 17:33 の添付が 11 件あり、OS の既定の置き場 (`/var/folders/…/T/claude-ccmsg-501/attachment/`) にはそれより前の 23 件があった。統括のセッションの置き場が diskdrift の期限で消えると添付も消え、業務面のサンドボックスのセッションからは添付を読めない
 
-## 修正内容
+## 直したこと
 
-- `packages/daemon/src/user-temp-dir.ts`: OS のユーザ別一時ディレクトリを返す `userTempDir()` (macOS では空環境で `/usr/bin/getconf DARWIN_USER_TEMP_DIR` を実行、他 OS では `undefined`) と、環境変数の `TMPDIR` を置換する `withTmpdir()` を追加
-- daemon 起動 (`spawnDaemon`): 環境を `withTmpdir(process.env, userTempDir())` に変更した。これにより呼び出し元セッションによらず daemon の `TMPDIR` は `/var/folders/…/T/` となり、添付格納先もそこへ戻る (DR-0002 §2)
-- launch (`launchSession`): `buildLaunchEnv` の結果に対して `TMPDIR` を `userTempDir()` へ置換し、その上に `CCMSG_LAUNCH_REQUESTED_BY` を設定するよう変更した (`clean_env` / `keep_env` の対象外。DR-0018 §3.1・§3.5、launch-command の「環境変数」)。daemon を手動 (`ccmsg daemon run`) で起動した場合でも、daemon の `TMPDIR` が起動コマンドへ渡ることはない
-- 単なる削除ではなく OS 既定値への置換とした理由: `TMPDIR` を設定しない起動コマンド (業務面ラッパーや組み込み起動コマンド) のセッションが、事故前と同じ `/var/folders/…/T/` で動作するようにするため。削除すると macOS では共有の `/tmp` にフォールバックし、通常のログイン端末で起動したプロセスと環境が異なってしまう
-- テストで回帰を固定
-  - `packages/cli/test/daemon-spawn-env.test.ts`: `TMPDIR` をセッション固有ディレクトリ風の値にして `ensureDaemon` で daemon を spawn し、OS から稼働プロセスの環境 (`ps eww` / `/proc`) を読んで `TMPDIR` が呼び出し元ではなく `userTempDir()` であることを検証。修正前のコードで失敗することを確認済み
-  - `packages/daemon/test/session-launcher-integration.test.ts`: daemon の `TMPDIR` がセッション固有値の状態で、起動コマンドが受け取る `TMPDIR` が `userTempDir()` (非対応 OS では未設定) であることを検証。`keep_env: ["TMPDIR"]` / `clean_env: ["TMPDIR"]` いずれでも同様。修正前のコードで失敗することを確認済み
-  - `packages/daemon/test/user-temp-dir.test.ts`: macOS で `userTempDir()` が `getconf` の値と一致し、所有者限定ディレクトリかつテスト用 `TMPDIR` と異なることを検証。あわせて `withTmpdir` の置換・削除・追加動作を検証
+- `packages/daemon/src/user-temp-dir.ts`: OS の利用者ごとの一時ディレクトリ (`userTempDir()`、macOS は空の環境で `/usr/bin/getconf DARWIN_USER_TEMP_DIR`、他の OS は無し) と、環境の `TMPDIR` を置き換える `withTmpdir()`
+- daemon の spawn (`spawnDaemon`): 環境を `withTmpdir(process.env, userTempDir())` にした。daemon の `TMPDIR` は呼んだセッションに依らず `/var/folders/…/T/` になり、添付もそこに戻る (DR-0002 §2)
+- launch (`launchSession`): `buildLaunchEnv` の結果の `TMPDIR` を `userTempDir()` に置き換え、その上に `CCMSG_LAUNCH_REQUESTED_BY` を重ねる。`clean_env` / `keep_env` の判定の外 (DR-0018 §3.1、§3.5、launch-command の「環境変数」)。daemon がどう起動されていても (手で `ccmsg daemon run` した時も)、起動コマンドに daemon の `TMPDIR` は届かない
+- 外すだけでなく OS の既定に置き換えるのは、`TMPDIR` を付けない起動コマンド (業務面のラッパー、組み込みの起動コマンド) のセッションが、事故の前と同じ `/var/folders/…/T/` で動くようにするため。外すと macOS では `/tmp` (全員の共有) に落ち、ログインの端末で起こしたプロセスと違う環境になる
+- テストで固定した
+  - `packages/cli/test/daemon-spawn-env.test.ts`: `TMPDIR` をセッションの置き場の形にして `ensureDaemon` で daemon を spawn し、走っている daemon の環境を OS から読んで (`ps eww` / `/proc`)、`TMPDIR` が呼んだ側の値でなく `userTempDir()` であること。直す前のコードでは落ちる (確かめた)
+  - `packages/daemon/test/session-launcher-integration.test.ts`: daemon の `TMPDIR` がセッションの置き場の時、起動コマンドが受ける `TMPDIR` が `userTempDir()` (無い OS では無し) であること。`keep_env: ["TMPDIR"]` でも `clean_env: ["TMPDIR"]` でも同じ。直す前のコードでは落ちる (確かめた)
+  - `packages/daemon/test/user-temp-dir.test.ts`: macOS で `userTempDir()` が getconf の値で、持ち主だけのディレクトリであり、テストの `TMPDIR` と違うこと。`withTmpdir` の置き換え・外し・足し
 
-## 未確認事項
+## 未確認
 
-- 修正後に実際に業務面セッションを launch し、`mktemp` と `git commit` が成功すること (実セッションは起動していない。修正版 daemon の本番適用は次リリース後)
-- 本番 daemon 入れ替え後に新 daemon の `TMPDIR` が `/var/folders/…/T/` になること (本番 daemon には未操作。上記 CLI テストで同一 spawn 経路を実プロセス検証済み)
-- Linux で `TMPDIR` を外した daemon の添付先が `/tmp/claude-ccmsg-<uid>/` となる場合の挙動 (共有 `/tmp` で他ユーザが先に同名ディレクトリを作成済みになりうる点)。kawaz 環境は macOS のみのため未確認
+- 起動コマンドへの `TMPDIR` を OS の既定にした後で、実際に業務面のセッションを launch して `mktemp` と `git commit` が通ること (実セッションを起動していない。直した daemon が本番で動くのは次の release の後)
+- 本番の daemon の入れ替え後に、新しい daemon の `TMPDIR` が `/var/folders/…/T/` になること (本番の daemon には触れていない。上の CLI のテストは同じ経路の spawn を実プロセスで確かめている)
+- Linux で `TMPDIR` を外した daemon の添付の置き場が `/tmp/claude-ccmsg-<uid>/` になる時の扱い (共有の `/tmp` で、他の利用者が先に作ったディレクトリを使う形になりうる)。kawaz の環境は macOS だけなので確かめていない
 
 ## 実用的な示唆
 
-- 長寿命プロセスをたまたま呼び出したプロセスの環境で起動すると、呼び出し元セッション固有の環境変数がその寿命全体にわたって残留し、すべての子プロセスへ伝播する。`TMPDIR` は常に設定されているため「未設定なら補う」方式では防げず、起動側で適切な値へ明示的に置換する必要がある
-- 起動ラッパーが面ごとに環境構築を分岐している場合、特定の面だけ daemon の環境変数が素通りするリスクがある。面ごとの分岐で片方にだけ `TMPDIR` 設定が抜けていないか、ラッパー側でも点検する価値がある
+- 長く生きるプロセスを、たまたま呼んだプロセスの環境で起こすと、呼んだ側のセッション固有の値がそのプロセスの寿命の間ずっと残り、その子の全部に配られる。`TMPDIR` は値が常にあるので「無ければ付ける」側では直らず、起こす側で意味のある値に置き換えるしかない
+- 起動ラッパーが面ごとに環境の作り方を分けていると、ある面だけ daemon の値が素通りする。面ごとの分岐の片方にだけ `TMPDIR` を付けていないかは、ラッパー側でも点検する価値がある

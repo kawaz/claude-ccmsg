@@ -23,7 +23,10 @@ import { SegmentView } from "./segments.tsx";
 
 // システム由来 user メッセージの rich 表示。パースは transcript-model.ts の
 // parseSystemMessageFields に委譲し、ここは結果を描画するだけに留める。
-// "event" フィールドは構造化ログ本文のため等幅フォントを当てる。
+// "event" フィールドだけ等幅フォントを当てる (仕様: 「event 本文は monospace
+// で」) — task-notification 以外の kind がたまたま同名フィールドを持つことは
+// 想定していないが、フィールド名一致だけで判定するのでどの kind から来ても
+// 等幅になる (副作用として無害)。
 type PeerMessageRich = PeerRelay;
 
 // idle 通知は運用ノイズになりやすいため、decorated fold / AgentCard にせず

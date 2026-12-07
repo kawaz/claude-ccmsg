@@ -5,186 +5,139 @@
 
 ## Context
 
-セッションが起動した workflow / subagent / teammate は、セッション自身の transcript には tool call (`Workflow` / `Agent`) として 1 行ずつしか現れない。実際の進捗と会話は、Claude Code がセッション transcript の隣に別ファイルとして書き出す。
+セッションが起こした workflow / subagent / teammate は、セッション自身の transcript には tool call (Workflow / Agent) として 1 行ずつしか現れない。進み具合と会話は Claude Code がセッションの transcript の隣に別のファイルとして書く。
 
 ```
 <projDir>/<sid>.jsonl                                         # セッション自身
 <projDir>/<sid>/subagents/agent-<agentId>.jsonl               # subagent / teammate の会話
-<projDir>/<sid>/subagents/agent-<agentId>.meta.json           # 起動記録 (agentType / name / taskKind / toolUseId / spawnDepth / model …)
+<projDir>/<sid>/subagents/agent-<agentId>.meta.json           # その起動の記録 (agentType / name / taskKind / toolUseId / spawnDepth / model …)
 <projDir>/<sid>/subagents/workflows/<runId>/agent-<agentId>.jsonl
 <projDir>/<sid>/subagents/workflows/<runId>/agent-<agentId>.meta.json
-<projDir>/<sid>/subagents/workflows/<runId>/journal.jsonl     # run 実行中に書かれる (agent の開始と戻り)
-<projDir>/<sid>/workflows/<runId>.json                        # run 完了時に書かれる state (宣言した phase と各 agent の進捗)
+<projDir>/<sid>/subagents/workflows/<runId>/journal.jsonl     # run の間に書かれる (agent の開始と戻り)
+<projDir>/<sid>/workflows/<runId>.json                        # run が終わった時に書かれる state (宣言した phase と各 agent の進捗)
 ```
 
-TUI はこれらを基に workflow の phase 進捗 (`Implement 1/1 → Verify 0/1`) や phase ごとの agent 一覧 (完了 / 作業中、model・token 数) を表示している (kawaz、TUI のスクショ付き要望)。webui でも同等の情報を閲覧でき、さらに各 agent の会話を TL として読めるようにする。
+TUI はこれを元に workflow の phase の進み (`Implement 1/1 → Verify 0/1`)、phase ごとの agent の一覧 (完了 / 作業中、model・token 数) を出している (kawaz、TUI のスクショ付きの要望)。webui でも同じものを見られ、さらに各 agent の会話を TL として読めるようにする。
 
-agent の TL は、セッション本体の TL と同様に開いている間 live に追記される。webui の入力欄から agent へ送った文 (DR-0039 §6) は送信直後にその agent の TL に表示する (kawaz 2026-11-17: 「送った直後に入れるに決まってるだろ。」)。親セッションの TL には出さない。
+agent の TL は、セッション本体の TL と同じく開いている間 live に伸びる。webui の入力欄から agent に送った文 (DR-0039 §6) は送った直後にその agent の TL に出す (kawaz 2026-11-17「送った直後に入れるに決まってるだろ。」)。親のセッションの TL には出さない。
 
 増やしたくないもの:
 
-- **クライアントからのパス指定**: agent transcript の読み口にパスを渡させると path traversal の攻撃面が生まれる。DR-0009 の `transcript_read` と同様、daemon が解決したファイルのみを読む
-- **掘り下げ専用の購読・push 経路**: 掘り下げ情報はセッションの `session_status` (DR-0020) の snapshot に載せ、既存の push に相乗りする
-- **transcript 行を webui に届ける経路の種類**: agent TL の live 更新は、セッション本体と同じ仕組み (module の `transcript_push` を合図に daemon が jsonl を読み、`ev:"transcript"` で購読者へ配信、DR-0045) に載せる。agent 専用の別イベント・別読み込み方式・webui 側の定期ポーリングは作らない
+- **クライアントが渡すパス**。agent の transcript を読む口にパスを渡させると traversal の面が生まれる。DR-0009 の transcript_read と同じく、daemon が自分で解決したファイルしか読まない
+- **掘り下げ専用の購読・push の経路**。掘り下げの情報はセッションの status (DR-0020) の snapshot に載せ、その push に相乗りする
+- **transcript の行を webui に届ける経路の種類**。agent の TL の live は、セッション本体の TL の live (module の `transcript_push` を合図に daemon が jsonl を読み、`ev:"transcript"` で購読者に届ける、DR-0045) と同じ仕組みに agent の行を載せる。agent 用の別の event・別の読み方・webui の定期の読み直しを作らない
 
 ## Decision
 
-```mermaid
-flowchart LR
-  subgraph CC["Claude Code のファイル群"]
-    Main["sid.jsonl"]
-    Sub["subagents/agent-*.jsonl と .meta.json"]
-    Wf["workflows/runId.json と journal.jsonl"]
-  end
-  subgraph Daemon["daemon"]
-    Status["session_status (workflows[] / agent_tree)"]
-    ReadSub["transcript_read / transcript_subscribe"]
-  end
-  subgraph UI["webui (Timeline)"]
-    Tree["AgentTreePanel (左ペイン)"]
-    TL["agent TL (/timeline/agent/...)"]
-  end
-  Main --> Status
-  Sub --> Status
-  Wf --> Status
-  Sub --> ReadSub
-  Status -->|"snapshot push"| Tree
-  ReadSub -->|"paging / ev:transcript"| TL
-  Tree -->|"選択"| TL
-```
+### 1. workflow の phases / agents (session_status の `workflows[]`)
 
-### 1. workflow の phases / agents (`session_status` の `workflows[]`)
+- fold は Workflow tool の結果の `runId` を `RUN_ID_RE` (`^wf_[0-9a-f]{8}-[0-9a-f]{3}$`) で確かめ、合う時だけ workflow の項目の `run_id` に入れる。transcript の行はエージェントが書ける入力で、`run_id` は後でファイルのパスに入るため。合わなければ `run_id` は無く、その workflow の掘り下げも無い
+- snapshot を作るたびに、`run_id` のある各 workflow について次の順で読む (`readWorkflowDrilldown`)
+  1. `<sid>/workflows/<runId>.json` (run の state) があれば、それだけから畳む
+     - `phases`: 宣言された `phases` の title を 1 始まりの順で並べ、`workflowProgress` の `workflow_phase` で宣言に無い index を補う。title が空の phase は出さない
+     - `agents`: `workflowProgress` の `workflow_agent` のうち `agentId` のあるもの (始まらなかった agent は id を持たないので出さない)
+     - 各 phase の `done` / `total` は、その phase の index を `phase_index` に持つ agent の数 (`done` は state が `done` のもの)。`phase_index` の無い agent はどの phase にも数えない
+  2. state が無ければ (run の途中) `<sid>/subagents/workflows/<runId>/journal.jsonl` を畳む
+     - agent ごとに、`result` の行があれば `done` (複数あれば後の `result` が勝つ)、`started` の行だけなら `running`。`result` が文字列ならその先頭 200 文字を `result_preview` にする
+     - `agent_type` は同じディレクトリの `agent-<agentId>.meta.json` の `agentType`
+     - journal は phase を書かないので `phases` は出さない
+- 読めないファイル、スキーマに合わないファイルは無いものとして扱う (journal は行ごと)。その workflow の `phases` / `agents` が欠けるだけで、workflow の項目は残る
+- 読んだ結果はパスごとに memo し、そのパスの mtime・size・ino の 3 つが変わらない間は読み直さない。終わった run の state は二度と変わらず、journal は agent が始まる・戻る時にしか伸びない
+- live でないセッションも、session_status の 1 回の走査 (DR-0020 §3.1) で同じものを載せる
+- push の契機は増やさない。workflow や agent のファイルが変わっただけでは push せず、セッションの status の push (DR-0020 §3.1) のたびに読み直す
 
-- fold は `Workflow` tool の結果の `runId` を `RUN_ID_RE` (`^wf_[0-9a-f]{8}-[0-9a-f]{3}$`) で検証し、一致する時だけ workflow 項目の `run_id` に設定する (transcript の行はエージェントが書きうる入力であり、`run_id` は後にファイルパスへ入るため)。不一致なら `run_id` を持たず掘り下げも行わない
-- snapshot 生成のたびに、`run_id` を持つ各 workflow を次の優先順で読み込む (`readWorkflowDrilldown`)
-  1. `<sid>/workflows/<runId>.json` (run の state) がある場合は、これだけから畳む
-     - `phases`: 宣言された `phases` の title を 1 始まりの順で並べ、`workflowProgress` の `workflow_phase` で宣言に無い index を補う。title が空の phase は除外する
-     - `agents`: `workflowProgress` の `workflow_agent` のうち `agentId` を持つもの (未起動 agent は id を持たないため除外)
-     - 各 phase の `done` / `total` は、その phase の index を `phase_index` に持つ agent の数 (`done` は state が `done` のもの)。`phase_index` の無い agent はどの phase にも計上しない
-  2. state が無い場合 (run 実行中) は `<sid>/subagents/workflows/<runId>/journal.jsonl` を畳む
-     - agent ごとに `result` 行があれば `done` (複数あれば後の `result` が勝つ)、`started` 行のみなら `running`。`result` が文字列なら先頭 200 文字を `result_preview` にする
-     - `agent_type` は同ディレクトリの `agent-<agentId>.meta.json` の `agentType` から取得する
-     - journal は phase 情報を持たないため `phases` は出力しない
-- 読めないファイルやスキーマ不一致のファイルは存在しないものとして扱う (journal は行単位)。その workflow の `phases` / `agents` が欠けるだけで workflow 項目自体は残る
-- 読み取り結果はパスごとにメモ化し、`mtime`・`size`・`ino` の 3 つが変わらない限り読み直さない (完了済み run の state は不変であり、journal は agent の開始・完了時しか伸びない)
-- 非 live セッションも、`session_status` の一回走査 (DR-0020 §3.1) で同じ情報を載せる
-- push 契機は増やさない。workflow や agent のファイル変化単独では push せず、`session_status` の push (DR-0020 §3.1) のたびに読み直す
+### 2. agent tree (session_status の `agent_tree`)
 
-### 2. agent tree (`session_status` の `agent_tree`)
-
-- `<sid>/subagents/agent-*.meta.json` および `<sid>/subagents/workflows/<runId>/agent-*.meta.json` (`<runId>` が `RUN_ID_RE` に一致するディレクトリのみ) の 1 件を 1 ノードとする。`agent_id` はファイル名の `agent-` と `.meta.json` の間
-- ノードは `agents` と `workflows` の 2 群に分ける。teammate と subagent は群を分けない (kawaz 2026-11-26: teammate 機能は legacy 扱いであり、できることも subagent と変わらなくなる)
-  - **`agents`** (`subagents/` 直下のノード):
-    - `meta.json` の `taskKind` が `in_process_teammate` のものは `kind: "teammate"` とし、`teammate_name` に `meta.json` の `name` を入れて最上段に置く
-    - それ以外は `kind: "subagent"` とする。`meta.json` の `toolUseId` を、セッション自身および `subagents/` 直下の全ノード (teammate 含む) の transcript 内の `Agent` tool_use id と突き合わせて親を決定し、親の `children` に入れる (workflow member の transcript は親探索の対象外)。親が見つからないノードは消さずに最上段に置く
-    - 深さは最上段を 0 として最大 5 まで (それより深い子は落とす)。各段は種別を問わず `last_activity_ms` の新しい順に並べる
-  - **`workflows`** (run ごとの群): `workflow_id`、run 全体の `done` / `total`、`phases` (`index` / `title` / `done` / `total` / `members`)、`unassigned`、`last_activity_ms` を持つ
-    - phase の `index` は §1 の元の index (宣言順または `workflow_phase` の index) を維持し、並び順で振り直さない。`title` と `done` / `total` も §1 と同じ
-    - member は自分の `phase_index` と一致する phase に入る。`phase_index` が無いか一致する phase が無い場合は `unassigned` に入る
-    - run の `done` / `total` は、`phases` がある場合は各 phase の `done` / `total` の合計とする (`phase_index` が無い、または title 付き phase に属さない agent は計上されないため、run の総 agent 数と一致しない場合がある)
-    - `phases` が無い run (state 未生成) では全 member が `unassigned` に入り、`total` は member 数、`done` は state が `done` の member 数とする
-- **ノードの `state` (推定、open set)**:
-  - 最上段の teammate (`meta.json` に `name` あり): fold の teammates の当該名の state (fold に無ければ `unknown`)。`name` なしの teammate は次の subagent 規則に従う
-  - 最上段の subagent: fold の background (`Agent`) の state (`running` は `active`)。fold に無ければ transcript の mtime が 2 分以内なら `active`、それより古ければ `unknown`
-  - 深い段 (深さ 1 以上): transcript の mtime が 2 分以内なら `active`、それより古ければ `stopped`
-  - workflow の member: §1 の掘り下げの state (無ければ深い段と同じ mtime 推定)
-- `last_activity_ms` は `agent-<agentId>.jsonl` の mtime (無ければ `meta.json` の mtime)。ノードの `name` / `running_model` / `effort` は DR-0020 Addendum 2026-11-06 に従う
-- `subagents/` が存在しないか、2 群がどちらも空なら `agent_tree` 自体を省略する
+- `<sid>/subagents/agent-*.meta.json` と `<sid>/subagents/workflows/<runId>/agent-*.meta.json` (`<runId>` が `RUN_ID_RE` に合うディレクトリだけ) の 1 件が 1 ノード。`agent_id` はファイル名の `agent-` と `.meta.json` の間
+- ノードを 2 つの群に分ける。teammate と subagent は群を分けない (kawaz 2026-11-26: teammate の機能は legacy 扱いで、できることも subagent と変わらなくなる)
+  - `agents`: `subagents/` 直下のノード。meta.json の `taskKind` が `in_process_teammate` のものは `kind` が `teammate` で、`teammate_name` に meta.json の `name` を持ち、最上段に置く。それ以外は `kind` が `subagent` で、meta.json の `toolUseId` を、セッション自身と `subagents/` 直下の全ノード (teammate を含む) の transcript の `Agent` の tool_use の id と突き合わせて親を決め、子は親の `children` に入れる。workflow の member の transcript は親の探し先にしない。親の transcript が見つからないノードは最上段に置く (消さずに辿れるようにする)。深さは最上段を 0 として 5 まで、それより深い子は落とす。各段は種類によらず `last_activity_ms` の新しい順
+  - `workflows`: run ごとの群。`workflow_id`、run 全体の `done` / `total`、`phases` (`index` / `title` / `done` / `total` / `members`)、`unassigned`、`last_activity_ms` を持つ
+    - phase の `index` は §1 で phase を並べる時の元の index (宣言の順、または `workflow_phase` の index) で、並び順で振り直さない。title と `done` / `total` も §1 のもの
+    - member は自分の `phase_index` と同じ index の phase に入る。`phase_index` が無いか、同じ index の phase が無ければ `unassigned` に入る
+    - run の `done` / `total` は、`phases` がある時は各 phase の `done` / `total` の合計。どの phase にも数えられない agent (`phase_index` が無い、title のある phase に当たらない) は入らないので、run の agent の数と合わないことがある
+    - `phases` が無い run (state がまだ無い) は全 member が `unassigned` で、`total` は member の数、`done` は state が `done` の member の数
+- ノードの `state` (推定、open set)
+  - 最上段の teammate (meta.json に `name` のあるもの) は fold の teammates のその名前の state で、fold に無ければ `unknown`。`name` の無い teammate は次の subagent の規則で決まる
+  - 最上段の subagent は fold の background (Agent) の state (`running` は `active`)。fold に無い最上段の subagent は、transcript の mtime が 2 分以内なら `active`、それより古ければ `unknown`
+  - 深い段は transcript の mtime が 2 分以内なら `active`、それより古ければ `stopped`
+  - workflow の member は §1 の掘り下げの state、無ければ深い段と同じ mtime の推定
+- `last_activity_ms` は `agent-<agentId>.jsonl` の mtime (無ければ meta.json の mtime)。ノードの `name` / `running_model` / `effort` は DR-0020 Addendum 2026-11-06
+- `subagents/` が無いか、2 つの群がどちらも空なら `agent_tree` を載せない
 
 ### 3. wire の形
 
-| 場所 | field / 引数 | 内容 |
+| どこ | field / 引数 | 中身 |
 |---|---|---|
-| `session_status` `workflows[]` | `run_id` | §1 で検証済みの `wf_XXXXXXXX-XXX` |
-| 同 | `phases[]` | `{ title, done, total }`。run の state がある時のみ |
-| 同 | `agents[]` | `{ agent_id, state, label?, model?, agent_type?, tokens?, tool_calls?, phase_index?, phase_title?, last_tool?, result_preview?, error?, started_at?, duration_ms? }`。`state` は state 由来の `done` / `error` / `progress` と journal 由来の `running` (open set)。`last_tool` は `<lastToolName>: <lastToolSummary>` (片方のみならそれ) |
-| `session_status` | `agent_tree` | `{ agents[], workflows[] }` (§2)。ノードは `AgentTreeNode` (`agent_id` / `kind` (`teammate` / `subagent` / `workflow_member`) / `state` / `spawn_depth` / `children` / `teammate_name?` / `workflow_id?` / `last_activity_ms?`、`meta.json` 由来の `name?` / `agent_type?` / `description?` / `color?` / `model?` / `team_name?`、agent transcript 末尾から読む `running_model?` / `effort?` (DR-0020 Addendum 2026-11-06)) |
-| `transcript_read` | `agent_id` / `run_id` / `teammate` | §4。`before` / `after` / `max_bytes` と併用 |
-| `transcript_subscribe` / `transcript_unsubscribe` | `agent_id` / `run_id` / `teammate` | §4。`transcript_read` と同じ形式で agent を指定 |
-| `ev:"transcript"` | `agent_id` / `run_id` / `teammate` | §4。agent の行イベントのみ、購読時と同じ指定を付与 |
+| session_status `workflows[]` | `run_id` | §1 で確かめた `wf_XXXXXXXX-XXX` |
+| 同 | `phases[]` | `{ title, done, total }`。run の state がある時だけ |
+| 同 | `agents[]` | `{ agent_id, state, label?, model?, agent_type?, tokens?, tool_calls?, phase_index?, phase_title?, last_tool?, result_preview?, error?, started_at?, duration_ms? }`。`state` は state 由来の `done` / `error` / `progress` と journal 由来の `running` (open set)。`last_tool` は `<lastToolName>: <lastToolSummary>` (片方だけならそれ) |
+| session_status | `agent_tree` | `{ agents[], workflows[] }` (§2)。ノードは `AgentTreeNode` (`agent_id` / `kind` (`teammate` / `subagent` / `workflow_member`) / `state` / `spawn_depth` / `children` / `teammate_name?` / `workflow_id?` / `last_activity_ms?`、meta.json 由来の `name?` / `agent_type?` / `description?` / `color?` / `model?` / `team_name?`、agent の transcript の末尾から読む `running_model?` / `effort?` (DR-0020 Addendum 2026-11-06)) |
+| transcript_read | `agent_id` / `run_id` / `teammate` | §4。`before` / `after` / `max_bytes` と併せて使う |
+| transcript_subscribe / transcript_unsubscribe | `agent_id` / `run_id` / `teammate` | §4。transcript_read と同じ形で agent を名指す |
+| `ev:"transcript"` | `agent_id` / `run_id` / `teammate` | §4。agent の行の event だけが、購読で名指したのと同じ形で持つ |
 
-### 4. agent の transcript を読む (`transcript_read` / `transcript_subscribe`)
+### 4. agent の transcript を読む (transcript_read)
 
-#### 読み取り (`transcript_read`)
+- transcript_read (DR-0009 §3) に `agent_id` / `run_id` / `teammate` を渡すと、`sid` のセッション自身の transcript の代わりに、その隣の agent の transcript を同じ byte offset の paging で読む
+  - `agent_id` だけ: `<sid>/subagents/agent-<agent_id>.jsonl` (subagent、teammate)
+  - `agent_id` と `run_id`: `<sid>/subagents/workflows/<run_id>/agent-<agent_id>.jsonl` (workflow の agent)
+  - `teammate`: `<sid>/subagents/agent-*.meta.json` のうち `taskKind` が `in_process_teammate` で `name` が一致するものの隣の `.jsonl`。複数あれば mtime の新しいもの。transcript 側の teammate の id は `name@team` でファイル名にならないので、名前で meta.json を引く
+- user role だけ。他の role がこの 3 つのどれかを付けると `bad_request`。セッション (AI) が自分の agent の transcript を読む用途は無く、webui の閲覧の機能であるため (`agents` / `transcript_subscribe` の role の制限と同じ)
+- `sid` はまずセッションの transcript として解決する。user role なので過去のセッション (DR-0021 §3 の仮想 session) の agent も読める
+- error
+  - `invalid_args`: `agent_id` と `teammate` の両方、どちらも無い、`agent_id` の無い `run_id`、§5 の形に合わない値
+  - `not_found`: `<sid>` のディレクトリが無い、ファイルが無い・通常のファイルでない、名前の合う teammate が無い
+  - `path_forbidden`: §5 の範囲の検査に外れた
+- `transcript_subscribe` / `transcript_unsubscribe` にも同じ 3 つを渡せる。渡すと、その agent の transcript を、セッション本体の TL の live (DR-0045 §2 / §4) と同じ仕組みで追う
+  - 購読の時に、transcript_read と同じ解決と §5 の検査で agent のファイルを決める。user role だけで、他の role が 3 つのどれかを付けると `bad_request`。セッションは接続していて transcript を名乗っている必要がある (セッション本体の購読と同じ。過去のセッションの agent は購読できない)。error は transcript_read と同じものと `session_not_found`
+  - 購読はそのファイルの今の末尾から始まる (返事の `size`)。それより前の行は transcript_read で読む
+  - daemon は、module の `transcript_push` の行のうち `agent_id` の付いたもの (`queue` の行を除く) を合図に、その id をファイル名に持つ agent (`agent-<agent_id>.jsonl`。teammate のファイルも同じ形) の購読のファイルを続きから読む。push の時に jsonl にまだ無い行は、セッション本体と同じく短い間隔で読み直して、書かれた時に届ける (Claude Code は行を append の後に書く)
+  - 届け先は、その agent を購読した接続だけ。agent の行の `ev:"transcript"` は購読で名指したのと同じ `agent_id` / `run_id` / `teammate` を持ち、セッション本体の行の event はどれも持たない。購読は `sid` と 3 つの組ごとで、セッション本体と各 agent は別の購読になる
+  - 購読の解除、接続の切断、最後の購読者が抜けた時に読むのをやめることはセッション本体の購読と同じ。daemon が再起動したら、webui が再接続の後に購読し直す
+  - module の無いセッションと、agent の行を push しない module のセッションでは、agent の TL は live に伸びない (§6 の追いつきと「更新」だけ)。それを埋める仕組みは作らない
+  - Design rationale: agent 用の op や event を別に立てず、既存の `transcript_subscribe` と `ev:"transcript"` に agent の指定を足した。届ける経路を増やさないため (Context の「増やしたくないもの」) と、webui の cache・続きの判定・追いつきがセッション本体の TL と同じ部品で済むため
 
-- `transcript_read` (DR-0009 §3) に `agent_id` / `run_id` / `teammate` を渡すと、`sid` のセッション本体ではなく、その隣の agent transcript を同じ byte offset ページングで読む
-  - `agent_id` のみ: `<sid>/subagents/agent-<agent_id>.jsonl` (subagent / teammate)
-  - `agent_id` + `run_id`: `<sid>/subagents/workflows/<run_id>/agent-<agent_id>.jsonl` (workflow の agent)
-  - `teammate`: `<sid>/subagents/agent-*.meta.json` のうち `taskKind === "in_process_teammate"` かつ `name` が一致するファイルの隣の `.jsonl` (複数あれば mtime が最新のもの)。transcript 側の teammate id は `name@team` でありファイル名と対応しないため、`name` で `meta.json` を引く
-- **権限**: `user` role のみ許可。他 role がこれら 3 引数のいずれかを指定すると `bad_request` を返す (AI セッションが自 agent の transcript を読む用途はなく、webui 閲覧専用機能のため。`agents` / `transcript_subscribe` の制限と同じ)
-- `sid` はまずセッション transcript として解決する。`user` role のため、過去セッション (DR-0021 §3 の仮想 session) の agent も読める
-- **エラーコード**:
-  - `invalid_args`: `agent_id` と `teammate` の併用、どちらも未指定、`agent_id` なしの `run_id`、§5 の正規表現に不一致の値
-  - `not_found`: `<sid>` ディレクトリ不在、ファイル不在・通常ファイルでない、該当名の teammate 不在
-  - `path_forbidden`: §5 の範囲検査に違反
+### 5. 読んでよい範囲 (traversal を防ぐ検査)
 
-#### 購読 (`transcript_subscribe` / `transcript_unsubscribe`)
-
-- 同じ 3 引数を渡すことで、セッション本体の TL live (DR-0045 §2 / §4) と同じ仕組みで agent transcript を追従できる
-- 購読時に `transcript_read` と同じ解決および §5 の検査で対象ファイルを確定する。`user` role 限定 (他 role は `bad_request`) であり、対象セッションが接続中で transcript を申告している必要がある (過去セッションの agent は購読不可)。エラーは `transcript_read` と同じものに加え `session_not_found`
-- 購読は対象ファイルの現在末尾 (応答の `size`) から開始する。それ以前の行は `transcript_read` で取得する
-- daemon は、module の `transcript_push` のうち `agent_id` が付いた行 (`queue` 行を除く) を合図に、該当 `agent-<agent_id>.jsonl` (teammate も同形式) の購読ファイルを続きから読む。push 時点で jsonl に未反映の行は、セッション本体と同様に短い間隔で再読して書き込み後に配信する (Claude Code は append 後に jsonl へ書き込むため)
-- 配信先は該当 agent を購読中の接続のみとする。agent 行の `ev:"transcript"` には購読時と同じ `agent_id` / `run_id` / `teammate` を付与し、セッション本体の行イベントには付与しない。購読キーは `sid` と 3 引数の組であり、セッション本体と各 agent は別々の購読となる
-- 購読解除・切断・最終購読者離脱時の停止はセッション本体と同一。daemon 再起動時は webui が再接続後に再購読する
-- module なしのセッションや agent 行を push しない module のセッションでは live 追記されない (§6 のキャッチアップと「更新」ボタンのみ)。これを補う別機構は設けない
-- Design rationale: agent 用の専用 op / event を新設せず既存の `transcript_subscribe` と `ev:"transcript"` を拡張することで、配信経路を増やさず (Context の方針)、webui のキャッシュ・連続性判定・キャッチアップ部品をセッション本体 TL と共有できる
-
-### 5. 読んでよい範囲 (path traversal を防ぐ検査)
-
-- クライアントが渡すのは id のみとし、パスは受け取らない。id は `path.join` の前に正規表現で検証し、不一致なら `invalid_args` を返す。3 種とも `/` `\` `.` NUL 空白を禁止するため、組み立てたパスがディレクトリ外へ出ることはない
+- クライアントが渡すのは id だけで、パスは渡さない。id は `path.join` に入る前に正規表現で確かめ、合わなければ `invalid_args`。3 つとも `/` `\` `.` NUL 空白を含められないので、組み立てたパスはディレクトリの外に出られない
   - `agent_id`: `AGENT_ID_RE` = `^a[A-Za-z0-9_-]{5,120}$`
-  - `run_id`: `RUN_ID_RE` = `^wf_[0-9a-f]{8}-[0-9a-f]{3}$` (大文字 hex は不可)
+  - `run_id`: `RUN_ID_RE` = `^wf_[0-9a-f]{8}-[0-9a-f]{3}$` (大文字の hex は通さない)
   - `teammate`: `TEAMMATE_NAME_RE` = `^[A-Za-z0-9_-]{1,64}$`
-- 起点は daemon が解決したセッション transcript (DR-0009 §2 の hello 検証済み、または DR-0021 仮想 session の resolver 結果) から `.jsonl` を除いた `<sid>` ディレクトリとする。これを realpath し、2 つ上のディレクトリ名が `projects` でなければ `path_forbidden` とする
-- 読み取りは realpath 済み `<sid>` ディレクトリ配下に限定する
-  - 途中のディレクトリ (`subagents/`、`subagents/workflows/`、`subagents/workflows/<runId>/`、`workflows/`) は symlink を解決し、実体が `<sid>` 配下であることを検証する (ファイルブラウズと同じ realpath 検査)。`<sid>` 内を指すディレクトリ symlink は辿る
-  - 読み取り対象ファイルは、そのディレクトリ内の symlink でない通常ファイルに限る (`lstat`)。ファイルの symlink は `<sid>` 内を指していても読まない (agent 数分のファイルが status push のたびに読まれるため、ディレクトリ一覧のエントリ種別のみで判定し追加 realpath を省く)
-  - `transcript_read` は、途中ディレクトリの実体が `<sid>` 外 (または解決不能) なら `path_forbidden`、ディレクトリやファイル不在・通常ファイル以外なら `not_found` を返す。teammate 解決 (`meta.json` 走査と隣接 `.jsonl`) も同じ範囲に収める
-  - `session_status` (§1 / §2)、過去セッションの通知一覧、dump の agent 一覧は、範囲外のファイルを存在しないものとして扱う
-- `session_status` 側でも、`run_id` は §1 の fold で、agent tree の run ディレクトリ名は §2 で同じ `RUN_ID_RE` を通してからパスに使う。journal 行の `agentId` も `AGENT_ID_RE` に一致する場合のみ `meta.json` のパスに使う
+- 起点は daemon が解決したセッションの transcript (DR-0009 §2 の hello で確かめたもの、または DR-0021 の仮想 session の resolver が返したもの) から `.jsonl` を除いたディレクトリ。これを realpath し、その 2 つ上のディレクトリの名前が `projects` でなければ `path_forbidden`
+- 読むのは `<sid>` のディレクトリ (realpath したもの) の下にあるものだけ
+  - 途中のディレクトリ (`subagents/`、`subagents/workflows/`、`subagents/workflows/<runId>/`、`workflows/`) は symlink も解決して、実体が `<sid>` のディレクトリの下にあることを確かめる (ファイルのブラウズと同じ realpath の検査)。`<sid>` の中を指すディレクトリの symlink は辿る
+  - 読むファイルは、そのディレクトリの中の symlink でない通常のファイルに限る (`lstat`)。ファイルの symlink は `<sid>` の中を指していても読まない。ファイルは agent の数だけあり、status の push のたびに読むので、ディレクトリの一覧が返す種類だけで判定して realpath を足さない
+  - transcript_read は、途中のディレクトリの実体が `<sid>` の外 (解決できない時も) なら `path_forbidden`、ディレクトリやファイルが無い・ファイルが通常のファイルでないなら `not_found`。teammate の解決 (meta.json の走査とその隣の `.jsonl`) も同じ範囲に収める
+  - session_status (§1 / §2)、過去のセッションの通知の一覧、dump の agent の一覧は、範囲の外のものを無いものとして扱う
+- session_status 側も、`run_id` は §1 の fold で、agent tree が入る run のディレクトリ名は §2 で、同じ `RUN_ID_RE` を通してからパスに使う。journal の行の `agentId` は `AGENT_ID_RE` に合う時だけ meta.json のパスに使う
 
 ### 6. webui の入口: Timeline の agent tree
 
-#### 配置と左ペインの開閉・レイアウト
-
-- 入口は Timeline タブの左ペインの agent tree (`AgentTreePanel`) と、Timeline 内の 🤖 カードの名前とする。Status タブには掘り下げの入口を置かない (DR-0020 Addendum 2026-11-09)
-- **常時表示**: agent tree は `agent_tree` の有無にかかわらず常に出す (kawaz 2026-11-22: agent を 1 回でも使うと現れるという挙動差をなくす)。先頭はセッション本体の TL へ戻る `main` 行で、その下に Agents (teammate と subagent を統合した群) / Workflows の群を並べる (`agent_tree` が無い間は `main` 行のみ)
-- **セッションヘッダ左端の ☰ トグル**: agent tree の開閉はセッションヘッダ (タブ列) 左端の ☰ で行う (kawaz 2026-11-26: 「TL ヘッダや Files ヘッダの左端に置いてたけど、位置が動いて触りにくいので、セッションヘッダの左端に置いて」)
-  - ☰ は全タブ共通でヘッダ行の先頭位置に 1 つだけ配置し、現在表示中のタブの左ペインを開閉する。左ペインを持たないタブ (Status、Terminal) では同じ位置に押せない ☰ (`disabled`、disabled タブと同色) を表示する。TL ツールバーや Files プレビューヘッダには置かない
-  - アイコン・`aria-pressed`・title (「エージェントのリストを隠す」/「…を出す」) の持ち方はグローバルヘッダのハンバーガー (サイドバー開閉) と同じ。開閉状態はそのウィンドウ内のみ記憶する (`sessionStorage` `ccmsg.timelineTreeOpen`、全セッション共通)
-  - 既定は開いた状態とし、スマホ幅 (サイドバーと本文を並べられない幅、`app.css` の `720px` `@media` 境界) で開いたウィンドウのみ既定を閉じた状態とする (kawaz 2026-11-24)。既定値が効くのは記憶値がない時だけで、判定はウィンドウ起動時の 1 度のみ (後から幅が変わっても自動切替しない)
-  - 非表示中は左ペインを `hidden` にしてスプリッターを外すが、DOM 要素は残す (再表示時にスクロール位置や展開状態を維持するため)。Files タブのツリーも同じ仕様で、Files タブ表示中の ☰ で開閉する (`sessionStorage` `ccmsg.filesTreeOpen`)
-- **左ペイン下部の隠すボタン**: agent tree・Files ツリーの中身の下に隠すボタン (`<< 隠す <<`、読み上げ名は ☰ の title と同じ「エージェントのリストを隠す」/「ツリーを隠す」) を配置する (kawaz 2026-11-26: 「下の方は基本空いているので、空いている場所に押しやすいサイズの隠すボタンを置いて欲しい」)。押すと ☰ と同じ状態・記憶方式で閉じる (開く操作は持たない)。スマホ幅で sessions が隠れている間は左スワイプでも同様に閉じられる ([DR-0069](./DR-0069-pane-tree-swipe-hide.md))
-  - 中身の下に空きがある時は、空き領域の中央に枠付きの押しやすいボタンを配置する。中身がペイン下端まで伸びて空きが無い時は、ペイン最下部に幅いっぱいの 1 行ボタンを固定し、中身はその上でスクロールする
-  - 切替は CSS レイアウトのみで制御する (中身は自身の高さまで伸び、ボタン区画 `.pane-hide` が残り高さ・下限 1 行を取る。区画をサイズコンテナにし、高さ 6rem 以上なら中央配置にする。JS で高さを計測しない)。ペイン右の境界線は中身とボタン区画を貫いて高さいっぱいに引く
-- **左右スプリッターと幅制約**: agent tree と TL は画面幅によらず左右に並べ、間を左右スプリッターで区切る (kawaz 2026-11-23: 狭い幅でも SESSIONS と同じく横並び。上下積みは狭く邪魔であり、不要時は ☰ で隠せるため横で十分)。Files ツリーとプレビューも同様とする
-  - PC 幅では左ペイン表示中に本体が残り幅へ縮む。スマホ幅 (`app.css` の `720px` `@media`) では、左ペイン表示中でも本体は画面幅いっぱいを保ち、左ペインが左側に足されて本体の右側が画面外へ出る (kawaz 2026-12-03: 「スマホでは保つ」)。開閉・左スワイプ中 ([DR-0069](./DR-0069-pane-tree-swipe-hide.md))・sessions 開閉のいずれでも本体幅は変わらない
-  - 分割比率は Timeline と Files で個別に記憶する (`localStorage` `ccmsg.timelinePaneRatio` / `ccmsg.sessionPaneRatio`)
-  - 左ペインの下限幅は 5rem (約 5 文字が読める幅、kawaz 2026-11-22)。SESSIONS 一覧の下限と同じく `app.css` の `--pane-list-min` 1 箇所で管理し、Files ツリーにも適用する
-  - 本体 (TL、Files プレビュー) の下限幅は 17rem とし、左ペインを広げても本体 (スマホ幅では画面内の可視部分) はこれより狭くならない (スプリッター上限、kawaz 2026-11-23)。Timeline ツールバーの ☰ とバッジ列が 1 段、日付帯が 2 段に収まる幅 (幅 390 実測) で、`app.css` の `--pane-body-min` 1 箇所で管理する。比率が残り幅に食い込む時は左ペイン側が縮む (比率は JS が記憶し、下限・上限は `app.css` のみが持つ)
-  - Files プレビューヘッダは 1 行に収まらない場合、部品単位で次行へ折り返す (kawaz 2026-11-23: 重なりや欠けを作らない)。ボタン類は縮めず、パス表示は配置行の残り幅を名前の長さまで使い、不足分は省略記号で切る
-
-#### Agents / Workflows の表示
-
-- Agents の行と state ごとの区画は DR-0020 Addendum 2026-11-06 に従う
-- **Workflows**:
-  - run は `total === 0` または `done < total` なら実行中として並べ、それ以外は「完了 (N)」に畳む (既定で閉)
-  - run 行には `workflow_id`、`done/total` (全完了なら先頭に ✓)、配下のエラー数を表示する。展開すると phase 行 (`index`、title、`done/total`) が並び、`total === 0` の phase は淡色で展開不可。`unassigned` は「(phase 未確定)」の下に並ぶ。run と phase は既定で閉
-  - member 行にはノード見出し (下記)、model (agent tree ノードの model / effort、無ければ §1 の `agents` の `model`)、`tokens` (`12k tok`)、§1 の state を表示する
-  - pause / resume により同一 run が複数の Workflow 結果を持つ場合は、`run_id` ごとに 1 つへ集約して読む
-- **ノード見出しとリンク**: 見出しは `teammate_name` → `description` → `agent_type` → `agent_id` の優先順で選ぶ。見出しはその agent の TL へのリンクとし、teammate は名前、workflow member は `agent_id` + `workflow_id`、それ以外は `agent_id` で指定する (§7)。現在表示中の agent 行は強調表示する
-- **Timeline の 🤖 カードからのリンク**: 展開時ヘッダの名前を、teammate は名前で、workflow agent は §1 の `agents` の `label` で引いて TL へのリンクにする。teammate 名と重複する label や、複数 agent に同一 label がある場合はリンクにしない。pause / resume で重複した項目は `run_id` で 1 つにまとめてから数える
-
-#### agent の TL 画面
-
-- セッション本体の TL と同じ部品で描画し、すべての `transcript_read` に §4 の引数を付与する
-- 上部に「agent: `<識別子>`」と「親セッションへ戻る」リンクを表示する。識別子は teammate が `teammate <name>`、workflow agent が `<runId>/<agentId>`、それ以外が `<agentId>`
-- 開いている間はその agent transcript を購読し (§4)、届いた行を本体 TL と同じ連続性判定で末尾へ追加する (不連続なら `after` でキャッチアップ)。末尾追従中なら追従を維持し、閉じるか別 agent・本体 TL へ切り替えると購読を解除する
-- TL キャッシュは現在開いている agent の transcript のみ保持し、セッション本体や切替前の別 agent の残留イベントは混ぜない
-- 本体 TL と同様に、開いた時・別セッションから戻った時・再接続時に読み込み済み末尾から `after` でキャッチアップする (購読開始前や切断中に書かれた行を補う)。「更新」ボタンは末尾を再読込する
-- 開く agent が切り替わったら、そのセッションの TL 読み込み済み内容を破棄して読み直す
-- ツールバーの 🔔 / 🔐 と `filter` は表示しない (集計対象は main thread の未読であり、agent TL には該当バブルが無いため、DR-0050 §3)
-- TL 内の位置選択と、位置を使う吹き出しの dump メニューは表示しない (§7 のとおり agent TL の URL は位置を持てないため)
+- 入口は Timeline タブの左ペインの agent tree (`AgentTreePanel`) と、Timeline の 🤖 カードの名前。Status タブには掘り下げの入口を置かない (DR-0020 Addendum 2026-11-09)
+- agent tree は `agent_tree` の有無に関わらず常に出る (kawaz 2026-11-22: agent を 1 回でも使うと現れる、という出方の違いをやめる)。先頭はセッション自身の TL へ戻る `main` の行で、その下に Agents (teammate と subagent をまとめた群) / Workflows の群 (`agent_tree` が無い間は `main` の行だけ)。
+- agent tree はセッションのヘッダ (タブの並ぶ行) の左端の ☰ で消す / 出す (kawaz 2026-11-26「TL ヘッダや Files ヘッダの左端に置いてたけど、位置が動いて触りにくいので、セッションヘッダの左端に置いて」)。☰ はどのタブでもその行の先頭の同じ位置に 1 つで、今見ているタブの左ペインを出し入れする。左ペインを持たないタブ (Status、Terminal) では同じ位置に押せない ☰ (disabled、タブの disabled と同じ色) を出す。TL のツールバーと Files のプレビューのヘッダには置かない。印・「押された状態」(`aria-pressed`)・title (「エージェントのリストを隠す」/「…を出す」) の持ち方はグローバルヘッダのハンバーガー (サイドバーを消す / 出す) と同じで、覚えるのはその窓の中だけ (sessionStorage `ccmsg.timelineTreeOpen`、どのセッションでも同じ値)。既定は出した状態で、スマホの幅 (サイドバーと本文を並べて収められない幅。境は app.css の 720px の @media) で開いた窓だけ既定を消した状態にする (kawaz 2026-11-24)。既定が効くのは覚えた値が無い時だけで、決めるのは窓を開いた時の 1 度 (後で幅が変わっても切り替えない)。消す間は左ペインを `hidden` にしてスプリッターを外し、要素は残す (出し直した時にスクロール位置や開いた群がそのまま)。Files タブのツリーも同じ形で、Files タブを見ている間の ☰ が出し入れする (sessionStorage `ccmsg.filesTreeOpen`)
+- 左ペイン (agent tree、Files のツリー) の中身の下に隠すボタン (`<< 隠す <<`、読み上げの名前は ☰ の title と同じ「エージェントのリストを隠す」/「ツリーを隠す」) を置く (kawaz 2026-11-26「下の方は基本空いているので、空いている場所に押しやすいサイズの隠すボタンを置いて欲しい」)。押すと ☰ で隠すのと同じ状態・同じ覚え方で隠れる。出す操作は持たない。スマホの幅では、sessions が隠れている時に、sessions を隠すのと同じ左スワイプでも同じに隠れる ([DR-0069](./DR-0069-pane-tree-swipe-hide.md))
+  - 中身の下に空きがある時は、その空きの左右と上下の真ん中に、枠のある押しやすい大きさのボタンで置く。中身がペインの下端まで伸びて空きが無い時は、ペインの一番下に幅いっぱいの 1 行で置き、中身はその上で縮んで自分でスクロールする (スクロールしても 1 行は下端に出たまま)
+  - どちらになるかは CSS のレイアウトで決める: 中身は中身の高さまでだけ伸び、ボタンの区画 (`.pane-hide`) が残りの高さ (下限 1 行) を取る。区画をサイズコンテナにして、高さが 6rem 以上なら真ん中の形にする。JS で高さを測らない
+  - ペインの右の境の線は、中身とボタンの区画を通してペインの高さいっぱいに引く
+- agent tree と TL は、幅に依らず左右に並べ、間を左右のスプリッターで分ける (kawaz 2026-11-23: 狭い幅でも SESSIONS と同じ左右の並び。上下に積むと狭く感じるうえ邪魔で、要らない時は ☰ で消せるので横で足りる)。Files のツリーとプレビューも同じ。PC の幅では、左ペインを出している間は本体が残りの幅に縮む。スマホの幅 (app.css の 720px の @media) では、本体は左ペインを出していても sessions の時と同じく画面の幅のままで、左ペインはその左に足され、本体の右の左ペインの幅の分が画面の外に出る (kawaz 2026-12-03「スマホでは保つ」)。出し入れ・左スワイプの途中 ([DR-0069](./DR-0069-pane-tree-swipe-hide.md))・sessions の出し入れで本体の幅は変わらない。比率は Timeline と Files で別に覚える (localStorage `ccmsg.timelinePaneRatio` / `ccmsg.sessionPaneRatio`)
+- スプリッターで縮められる下限は幅 5rem (5 文字ほどが読める幅、kawaz 2026-11-22)。SESSIONS の一覧の下限と同じ値で、app.css の `--pane-list-min` 1 か所が持つ。Files のツリーも同じ下限。本体 (TL、Files のプレビュー) にも幅の下限 17rem を持たせ、左ペインを広げても本体 (スマホの幅では本体の画面に見えている部分) はこれより狭くならない (スプリッターの上限、kawaz 2026-11-23)。値は Timeline のツールバーの ☰ とバッジの並びが 1 段に収まり、日付の帯が 2 段で収まる幅 (幅 390 で実測)。app.css の `--pane-body-min` 1 か所が持ち、比率が残りに食い込む時は左ペインの側が縮む。比率は JS が覚え、下限と上限は app.css だけが持つ。
+- Files のプレビューのヘッダは、1 行に収まらない時は部品の単位で次の行に折り返す (kawaz 2026-11-23: 重ねる・切る状態を作らない)。ボタンの類は縮まず、パスの表示は置かれた行の残りの幅を名前の長さまで使い、足りなければ省略記号で切れる。Agents の行と state ごとの区画は DR-0020 Addendum 2026-11-06
+- Workflows
+  - run は `total` が 0 か `done < total` なら走行中として並べ、それ以外は「完了 (N)」に畳む (既定で閉)
+  - run の行は `workflow_id`、`done/total` (全部終わっていれば頭に ✓)、配下の error の数。開くと phase の行 (`index`、title、`done/total`) が並び、member の無い `total` 0 の phase は淡色で開けない。`unassigned` は「(phase 未確定)」の下に並ぶ。run と phase は既定で閉
+  - member の行はノードの見出し (下記)、model (agent tree のノードの model / effort、無ければ §1 の `agents` の `model`)、`tokens` (`12k tok`)、§1 の state
+  - pause と resume で同じ run が複数の Workflow の結果を持つ時は、`run_id` ごとに 1 つにまとめて読む
+- 各ノードの行に出る見出しは `teammate_name`、無ければ `description`、無ければ `agent_type`、無ければ `agent_id`。見出しはその agent の TL へのリンクで、teammate は名前、workflow の member は `agent_id` と `workflow_id`、それ以外は `agent_id` で指す (§7)。開いている agent の行は強調される
+- Timeline の 🤖 カード (開いた時のヘッダ) の名前は、teammate なら名前で、workflow の agent なら §1 の `agents` の `label` で引いて、その TL へのリンクにする。teammate の名前と重なる label、複数の agent に同じ label があるものはリンクにしない。同じ run の重複した項目 (pause と resume) は `run_id` で 1 つにまとめてから数える
+- agent の TL はセッションの TL と同じ部品で描き、全ての transcript_read に §4 の引数を付ける
+  - 上に「agent: <識別子>」と「親セッションへ戻る」のリンクを出す。識別子は teammate なら `teammate <name>`、workflow の agent なら `<runId>/<agentId>`、それ以外は `<agentId>`
+  - 開いている間はその agent の transcript を購読し (§4)、届いた行をセッションの TL と同じ続きの判定で末尾に足す (続きでなければ `after` で追いつく)。末尾に付いていれば末尾に追従する。閉じる・別の agent やセッション本体の TL に切り替えると購読を外す
+  - TL の cache が持つのは開いている agent の transcript だけで、セッション本体や別の agent の行の event (切り替える前の購読の残りなど) は足さない
+  - セッションの TL と同じく、TL を開いた時、別のセッションの表示からそのセッションへ戻った時、再接続した時に、読み込み済みの末尾から `after` で追いつく。購読の前に書かれた行と、切断の間に書かれた行は購読では届かないので、これで埋める。「更新」は末尾を読み直す
+  - 開く agent が変わると、そのセッションの TL の読み込み済みの内容を捨てて読み直す
+  - Timeline のツールバーの 🔔 / 🔐 と `filter` は出さない。数えているのは main thread の未読で、agent の TL にはその種類のバブルが無い (DR-0050 §3)
+  - TL の位置の選択と、位置を使う吹き出しの dump のメニューは出さない。§7 のとおり agent の TL の URL は位置を持てない
 
 ### 7. URL
 
@@ -194,39 +147,43 @@ flowchart LR
 | `/s/<sid>/timeline/agent/sub/<agentId>` | subagent の TL |
 | `/s/<sid>/timeline/agent/wf/<runId>/<agentId>` | workflow の agent の TL |
 
-- 各 segment は URL エンコードする。agent TL の位置は常に `head` であり、URL に位置は載せない。`?filter=` も読まない
-- URL 文法の正本は [webui-url-grammar](../design/webui-url-grammar.md)
+- 各 segment は URL エンコードする。agent の TL の位置は常に `head` で、URL に位置は載らない。`?filter=` は読まない
+- URL の文法の正本は [webui-url-grammar](../design/webui-url-grammar.md)
 
 ### 8. 扱わないこと
 
-- **agent への入力**: 走行中の subagent に文脈を追加する機能は DR-0039 §6 の責務 (セッション入力欄の宛先 select。`agent_id` で指定する subagent / workflow agent の TL 表示中はその agent を初期選択し、`agent_id` を持たない teammate TL (`tm/<name>`) では `main` のまま)。本 DR の TL は閲覧専用とする
-- **agent の say と許可依頼の集計**: agent transcript から say を拾って親セッションの未読に計上し、通知一覧を作る処理は DR-0050 の責務とする
+- **agent への入力**: 走行中の subagent に文脈を足すのは DR-0039 §6 の責務 (セッションの入力欄の宛先の select。`agent_id` で指す TL (subagent / workflow の agent) を開いている間は、その agent を選んだ状態で開く。teammate の TL (`tm/<name>`) は `agent_id` を持たないので、宛先は main のまま)。本 DR の TL は読むだけ
+- **agent の say と許可依頼の集計**: agent の transcript から say を拾って親のセッションの未読に数える、通知の一覧を作るのは DR-0050 の責務
 
 ## Alternatives Considered
 
-- **深い段の agent の生存を、agent transcript 末尾の完了行で判定する**: 不採用。subagent は決まった完了行を書かない (親の `Agent` `tool_result` が畳まれた時点で終了する) ため取りこぼす
-- **深い段の agent の生存を、`queue-operation` の `task-notification` で判定する**: 不採用。セッション自身の transcript に載るのは直下の子のみであり、深い段を覆えない。§2 では transcript の mtime で推定する
-- **掘り下げを transcript の行ごとに畳む**: 不採用。run の state・journal・`meta.json` は transcript 行と非同期に書かれるため、行の fold では遅れて出現したファイルを取りこぼす。§1 / §2 では snapshot 生成のたびに読む
-- **agent TL の live を webui の定期再読込や `session_status` push (`last_activity_ms` 変化) 契機で実現する**: 不採用。行の書き込みから TL 反映までポーリング間隔や status push 粒度ぶん遅延し、送信文が即座に出ない。さらにセッション本体 TL と別実装が並立する
+- 深い段の agent の生存を、agent の transcript の末尾の完了の行で判定する
+  - 不採用理由: subagent は決まった「終わった」の行を書かない (親の Agent の tool_result が畳まれた時に終わる) ので、取りこぼす
+- 深い段の agent の生存を、queue-operation の task-notification で判定する
+  - 不採用理由: セッション自身の transcript が持つのは直下の子の分だけで、深い段を覆えない。§2 は transcript の mtime で推定する
+- 掘り下げを transcript の行ごとに畳む
+  - 不採用理由: run の state と journal、meta.json は transcript の行と無関係に書かれるので、行の fold では遅れて現れたファイルを取りこぼす。§1 / §2 は snapshot を作るたびに読む
+- agent の TL の live を、webui の定期の読み直し、または session_status の push (agent tree の `last_activity_ms` の変化) を合図にした読み直しで作る
+  - 不採用理由: 行が書かれてから TL に出るまでが読み直しの間隔か status の push の粒度だけ遅れ、送った文が送った直後に出ない。セッション本体の TL と別の読み方が並ぶ
 
 ## Consequences
 
-- 実行中の workflow は phase 情報が分からない (journal が phase を記録しないため)。agent tree では全 member が「(phase 未確定)」に並び、run 完了後に state が書かれると phase ごとに分類される
-- 深い段の agent の state は推定であり、出力のない長い tool call 中は 2 分で `stopped` と表示される
-- agent TL が live に伸びるのは、module が agent 行を push するセッションに限る。daemon は購読された agent ごとに該当ファイルを読む
-- teammate の購読は購読開始時に名前で解決したファイルを追う。同名の新しい teammate ファイルが後から作られても、TL を開き直すまで追従しない
-- agent 指定と TL 位置を同時に URL で表せないため、agent TL では位置選択と位置依存の dump メニューを非表示にする
-- `agents[]` は webui が表示しない field (`tool_calls` / `last_tool` / `result_preview` / `error` / `started_at` / `duration_ms` / `phase_title`) も運ぶ
-- snapshot ごとに以下を読み取る (ファイルごとの `mtime`・`size`・`ino` メモ化により、未変更内容は読み直さない)
-  - `readWorkflowDrilldown`: `workflows[]` の `run_id` 付き項目ごと、および agent tree の run 群ごとに各 1 回 (両方に現れる run は 2 回以上参照される)。都度 state または journal と `meta.json` を読む
-  - agent 数分の `meta.json` と transcript 末尾 (DR-0020 Addendum 2026-11-06)
-  - 親決定のため、セッション自身と `subagents/` 直下各ノードの transcript 内の `Agent` tool_use id。ファイルごとに読了 offset を記憶し、前回からの追記分だけを読む
+- 走行中の workflow は phase が分からない (journal が phase を書かない)。agent tree では member が全員「(phase 未確定)」に並び、run が終わって state が書かれると phase ごとに並ぶ
+- 深い段の agent の state は推定で、出力の無い長い tool call の間は 2 分で `stopped` に見える
+- agent の TL が live に伸びるのは、module が agent の行を push するセッションだけ。daemon は購読された agent ごとにそのファイルを読む
+- teammate の購読は、購読した時に名前で解決したファイルを追う。同じ名前の新しい teammate のファイルは、TL を開き直すまで追わない
+- agent と TL の位置を同時に URL で表せない。agent の TL では位置の選択と、位置を使う吹き出しの dump のメニューを出さない
+- `agents[]` は webui が出さない field (`tool_calls` / `last_tool` / `result_preview` / `error` / `started_at` / `duration_ms` / `phase_title`) も運ぶ
+- snapshot ごとに次を読む。ファイルごとの memo (mtime・size・ino) で、変わっていない内容は読み直さない
+  - `readWorkflowDrilldown` を、`workflows[]` の `run_id` のある項目ごとに 1 回と、agent tree の run の群ごとに 1 回 (両方に現れる run は 2 回以上読まれる)。そのたびに state か journal と meta.json
+  - agent の数だけ meta.json と transcript の末尾 (DR-0020 Addendum 2026-11-06)
+  - 親を決めるために、セッション自身と `subagents/` 直下の各ノードの transcript の `Agent` の tool_use の id。ファイルごとに読み終えた offset を覚え、前回から伸びた分だけを読む
 
 ## 関連
 
-- [DR-0009](./DR-0009-session-transcript-access.md) — `transcript_read`。本 DR §4 は読み出し対象を agent transcript へ拡張
-- [DR-0020](./DR-0020-session-status-tab.md) — `session_status` の fold と push (§3.1)、agent tree ノードと行 (Addendum 2026-11-06)、Status タブの中身 (Addendum 2026-11-09)
-- [DR-0021](./DR-0021-session-search.md) — 過去セッションの仮想 session 読み出し (§3)
-- [DR-0039](./DR-0039-all-mods-and-typed-tools.md) — 走行中 subagent への直送 (§6)
-- [DR-0050](./DR-0050-timeline-notification-badges.md) — agent の say 集計、agent TL でツールバーの 🔔 / 🔐 を出さない規定
-- [webui-url-grammar](../design/webui-url-grammar.md) — agent TL の URL
+- [DR-0009](./DR-0009-session-transcript-access.md) — transcript_read。本 DR §4 はその読み出しの先を agent の transcript に広げる
+- [DR-0020](./DR-0020-session-status-tab.md) — session_status の fold と push (§3.1)、agent tree のノードと行 (Addendum 2026-11-06)、Status タブの中身 (Addendum 2026-11-09)
+- [DR-0021](./DR-0021-session-search.md) — 過去のセッションの仮想 session の読み出し (§3)
+- [DR-0039](./DR-0039-all-mods-and-typed-tools.md) — 走行中の subagent への直送 (§6)
+- [DR-0050](./DR-0050-timeline-notification-badges.md) — agent の say の集計、agent の TL でツールバーの 🔔 / 🔐 を出さないこと
+- [webui-url-grammar](../design/webui-url-grammar.md) — agent の TL の URL

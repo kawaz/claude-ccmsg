@@ -1,19 +1,28 @@
-// 貼り付けられた HTML を markdown へ変換する純関数 (DR-0065) の仕様テスト。
-// DOMParser が必要なため happy-dom 上で実行する (fixture の出力が Chromium・WebKit の
-// DOMParser と完全一致することは実測済み、DR-0065 §7)。
+// 貼られた HTML を markdown に直す純関数 (DR-0065) の仕様。HTML を文書の外の木に
+// するのは DOMParser なので、happy-dom の DOM の上で走らせる (fixture の出力は
+// Chromium・WebKit の DOMParser の上と 1 文字も違わないことを実測で確かめた、
+// DR-0065 §7)。
 //
-// fixtures/paste-html/ の由来:
-// - github-dr.*.html / github-code.chromium.html: GitHub 上の本リポの DR を Playwright の
-//   Chromium / WebKit で選択コピーした text/html
-// - webui-bubble.*.html: 本 webui の応答バブルを同様にコピーした text/html
-//   (元の markdown とほぼ一致し、テーブル区切り行の表記のみ異なる)
-// - monaco.*.html / monaco.txt: VS Code (Monaco) で全選択コピーした text/html と text/plain
-// - terminal-cocoa.html / .txt: ターミナル風の書式付きテキストを RTF 経由で Cocoa HTML 変換したもの
-//   (macOS Chromium が RTF のみのクリップボードを HTML 化する経路と同じ形)
-// - probe-sample.chrome.html / probe-sample.ios.html: サンプルページ (段落・入れ子リスト・
-//   表・コード) のコピー HTML に macOS Chrome / iPhone Safari 実測のヘッダと空白構造を合わせたもの
-// - docs-like.html / spreadsheet-like.html: ドキュメント編集ソフトおよび表計算ソフトの
-//   コピー形式を再現した手組み fixture
+// fixtures/paste-html/ の出どころ:
+// - github-dr.*.html / github-code.chromium.html: GitHub が描いたこのリポの DR を、
+//   Playwright の Chromium・WebKit で範囲選択して ⌘C した時の text/html
+//   (各ブラウザのクリップボードは OS のものと別)
+// - webui-bubble.*.html: この webui の吹き出し (アシスタントの発言の markdown の
+//   描画) を同じく ⌘C した text/html。元の markdown は webui-bubble の期待の
+//   出力とほぼ同じ (表の区切りの行の書き方だけ違う)
+// - monaco.*.html / monaco.txt: VS Code の editor (Monaco) で全体を選んで ⌘C
+//   した text/html と text/plain (色付けの span と div だけ)
+// - terminal-cocoa.html / .txt: ターミナル風の色・太字の文字を RTF にし、
+//   Chromium が mac で RTF だけのクリップボードを HTML にする時と同じ Cocoa の
+//   変換にかけたもの (1 行が 1 つの `<p>`、太字は `<b>`)
+// - probe-sample.chrome.html / probe-sample.ios.html: 貼り付けの試験用のページの見本
+//   (段落・入れ子のリスト・番号のリスト・表・コード) を Playwright の Chromium・
+//   WebKit で ⌘C した text/html に、本物の Chrome (macOS) と iPhone の Safari の
+//   実測の頭 (`<meta charset='utf-8'>` / `<!DOCTYPE html>`) を付けたもの。中身の形
+//   (最上位の要素とセルの算出済みの style、WebKit の inline の要素の前後の空白の
+//   `<span class="Apple-converted-space">`) は実測と同じ
+// - docs-like.html / spreadsheet-like.html: ドキュメントの編集ソフトと表計算の
+//   コピーの形を手で組んだもの (実物は OS のクリップボードを通さないと採れない)
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";

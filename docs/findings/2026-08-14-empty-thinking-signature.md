@@ -1,6 +1,6 @@
 # 空 thinking と signature の調査
 
-2026-08-11 以降の空 thinking（`thinking: ""`）急増は `display: "omitted"` の正規仕様による挙動であり、`signature` は thinking 本文の暗号化コピー（opaque）である。タイムライン UI では非表示にせず「思考あり・内容非公開」のプレースホルダとして fold 表示すべきであり、opaque な `signature` 自体は UI や生ログに出さない。
+空 thinking (`thinking: ""`) は `display: "omitted"` の正規仕様による形で、2026-08-11 以降の急増の原因 (Claude Code の display 指定かサーバ側の変更か) は未特定。`signature` は thinking 本文の暗号化コピー（opaque）である。タイムライン UI では非表示にせず「思考あり・内容非公開」のプレースホルダとして fold 表示すべきであり、opaque な `signature` 自体は UI や生ログに出さない。
 
 ## 判明した事実
 

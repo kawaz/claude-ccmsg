@@ -1,6 +1,6 @@
 # macOS の Gatekeeper 評価は inode 単位で、高負荷時に初回 exec を数分ブロックする
 
-macOS でテスト用 mock 実行ファイルをケースごとに新規生成すると、Gatekeeper（syspolicyd / XProtect）の inode 単位評価により高負荷時に初回 exec が 100〜173 秒ブロックされる。リポジトリにコミットした単一の実行ファイルへ hardlink し、挙動の差分を sidecar ファイルへ逃がす方式（`writeMockBin`）にすることで、高負荷下でも 12〜23 ms で動作することを実測確認した。
+macOS でテスト用 mock 実行ファイルをケースごとに新規生成すると、Gatekeeper（syspolicyd / XProtect）の inode 単位評価により高負荷時に初回 exec が 100〜173 秒ブロックされる。リポジトリにコミットした単一の実行ファイルへ hardlink し、挙動の差分を sidecar ファイルへ逃がす方式（`writeMockBin`）にした。既評価 inode への hardlink 経由の exec は高負荷下でも 12〜23 ms だった (初回 1 回の評価は `warm.ts` でテストの外に出す)。
 
 ## 判明した事実
 

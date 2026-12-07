@@ -6,12 +6,12 @@
 
 ### Critical 1 件、Major 4 件、Minor 3 件すべて実物成立
 
-指摘された全 8 件について対象ファイルの該当行を確認し、すべて指摘どおりの実装であることを確認した。codex の推測ミスや誤読はゼロ。ただし重大度と対応優先度は整理し直す。
+7 件すべて指摘されたファイルの当該行を確認、指摘通りの実装であることを確認した。codex の推測ミスや誤読はゼロ。ただし重大度と対応判断は分ける。
 
 | 重大度 | 項目 | 対象箇所 | 対応方針 |
 |---|---|---|---|
 | Critical | HTTP/WS が悪意 Web ページから操作可能 | `protocol/src/index.ts:29,35` / `http.ts:41-83` / `server.ts:284` | 最優先（Major 2, 3 と一括修正） |
-| Major 1 | u1 真正性が同 UID 内で成立していない | `cli/src/index.ts` / `server.ts:312-329` | 個人環境前提で受容し DR に明記 |
+| Major 1 | u1 真正性が同 UID 内で成立していない | `cli/src/index.ts` / `server.ts:312-329` | 個人環境前提で受容し DR に明記（議論余地あり） |
 | Major 2 | plain HTTP 既定のまま（webui-https close 残タスク） | `CCMSG_HTTP_BIND` / allowlist | Critical と同時解決 |
 | Major 3 | source-IP allowlist が tailnet 認証境界の代替 | `DEFAULT_HTTP_ALLOW` | Critical と同時解決 |
 | Major 4 | storage 永続化前の in-memory 更新 | `storage.ts:207` | 中対応（順序反転） |

@@ -1,6 +1,6 @@
 // Session-launcher cwd picker (DR-0018 §2.2/§3.2): directory-only tree over
 // the configured root_dirs, using an initial bounded fetch with lazy expansion
-// past the depth boundary and a substring search filter. Modeled
+// past the depth boundary (DR-0018 LN-Q3) and a substring search filter. Modeled
 // after FileTree.tsx's DirNode/Nodes split (same expand/collapse row shape),
 // but simpler — no favorites, no file leaves, and selection is a distinct
 // action from expand/collapse (a directory the user is only browsing through
@@ -8,8 +8,8 @@
 //
 // `filterInput` is owned by SessionCreator's unified cwd input and passed down
 // as a prop so the same value drives both tree filtering and direct-entry
-// commit. Debouncing stays here since it guards this component's dir_tree
-// requests.
+// commit (docs/issue/archive/2026-07-17-session-creator-cwd-picker-unify.md).
+// Debouncing stays here since it guards this component's dir_tree requests.
 import { useEffect, useReducer, useState } from "preact/hooks";
 import type { DirTreeEntry } from "@ccmsg/protocol";
 import { useApp } from "../context.ts";

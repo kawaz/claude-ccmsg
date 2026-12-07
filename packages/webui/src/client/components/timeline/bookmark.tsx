@@ -16,9 +16,9 @@ import { useItemFold } from "./ItemFolded.tsx";
 /** What an item carries of its place in the 💬 filter (DR-0062 §13): its
  * place in the list as `--thread-order` (the filter's CSS `order`), the line
  * above it between two threads, whether it is of the agent's side
- * (`data-comment-agent`) and whether its thread is open (`data-thread-open`):
+ * (`data-comment-agent`) and whether its thread is open (`data-thread-open`:
  * the filter's CSS shows the agent's side and a btw's answer only in an open
- * thread, and whether it folds away and back as its thread is resolved or
+ * thread), and whether it folds away and back as its thread is resolved or
  * not (`data-thread-motion`). The filter's own: its CSS reads them only under
  * the 💬 filter. */
 export function threadPlaceAttributes(place: ThreadPlace | undefined): {

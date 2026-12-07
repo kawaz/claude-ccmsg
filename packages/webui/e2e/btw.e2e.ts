@@ -275,10 +275,10 @@ for (const engine of BROWSERS) {
       E2E_TIMEOUT_MS,
     );
 
-    // コメントフォームからの btw (DR-0062 §12, §14): 応答への返信を btw で送ると本体には
-    // 入れず fork が回答し、質問と回答が 1 項目として表示される。外枠は持たず、質問は
-    // コメントの破線バブル、回答はエージェント返信バブルで、双方のヘッダに btw バッジが付く。
-    // 回答には返信ボタンが付く。
+    // コメントのフォームの btw (DR-0062 §12, §14): 答えへの返信を btw で送ると、本体に
+    // 入れずに fork が答え、質問と答えが 1 項目で出る。全体を囲む枠は無く、質問は
+    // コメントの点線の吹き出し、答えはエージェントの返信の吹き出しで、どちらの頭にも
+    // btw のバッジが付く。答えには返信が付く。
     test(
       "a comment asked as a btw from the form is answered by a fork, its question a comment's bubble and its answer a reply's, both badged btw",
       async () => {

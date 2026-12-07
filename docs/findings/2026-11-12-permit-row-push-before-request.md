@@ -1,34 +1,34 @@
-# `permit` 呼び出し行の push は op `permit_request` より先に daemon へ届く
+# `permit` の呼び出しの行の push は、op `permit_request` より先に daemon に届く
 
 - Date: 2026-11-12
-- 対象: Claude Code 2.1.322、ccmsg v0.258.0 作業コピー
-- 動機: 許可依頼読み上げの起点を op `permit_request` 受信時から、module が push する `permit` 呼び出し（`tool_use`）行へ移す（DR-0040 §6）。発声コマンドに依頼バブルを開く URL（行 uuid 位置）を渡すためである。行 push が tool 実行（handler が起動する `ccmsg sidecar permit` → op `permit_request`）より遅れるなら読み上げが遅延するため、到達順と時間差を計測した
+- 対象: Claude Code 2.1.322、ccmsg v0.258.0 の作業コピー
+- 動機: 許可依頼の読み上げの起点を、op `permit_request` を受けた時から、module が push する `permit` の呼び出し (tool_use) の行に移す (DR-0040 §6)。発声コマンドに依頼のバブルを開く URL (行の uuid の位置) を渡すため。行の push が tool の実行 (handler が起こす `ccmsg sidecar permit` → op `permit_request`) より後にしか届かないなら、読み上げが遅れる。どちらが先に、どれだけの差で届くかを見る
 - 方法:
-  - 隔離 daemon（作業コピーの `packages/daemon/src/index.ts --foreground`、`CCMSG_STATE_DIR` / `CCMSG_CONFIG_DIR` / `CCMSG_DATA_DIR` / `HOME` / `TMPDIR` を一時ディレクトリ、`CCMSG_CLAUDE_CONFIG_DIRS` に試験用 config home のみ指定）。config の `say_command` は stdin の JSON を時刻（ms）付きでファイル追記するだけのスクリプト（音声出力なし）
-  - daemon の `transcript_push` に、受信行ごとの uuid と `tool_use` 名・id を `daemon.log` へ出力する一時計装を追加（計測後に削除）。`daemon.log` の時刻は書き込み時点
-  - 試験セッション `🤖ccmsg-verify-permit-push-order`: 一時 config home（`.claude.json` に onboarding 済み・ダミー鍵承認・作業ディレクトリ trust）、`env -i`、専用ソケット tmux 内の対話セッション、`--plugin-dir <作業コピー> --permission-mode default --model haiku --debug-file <一時ファイル>`。ccmsg tool は対話セッションでのみ登録される（`-p` では `No such tool available`）
-  - モデルは Messages API モック（`ANTHROPIC_BASE_URL`）。prompt に `PERMITPROBE` があり結果未返却のリクエストには text block（`asking`）と `mcp__ccmsg-v1__permit` の `tool_use`（`{ blocked, voice, intents }`）を返し、それ以外は `done` で `end_turn`
-  - 1 回ごとに `/clear` で新規セッションにし、計 4 回計測した
+  - 隔離 daemon (作業コピーの `packages/daemon/src/index.ts --foreground`、`CCMSG_STATE_DIR` / `CCMSG_CONFIG_DIR` / `CCMSG_DATA_DIR` / `HOME` / `TMPDIR` を一時ディレクトリに、`CCMSG_CLAUDE_CONFIG_DIRS` に試験用の config home だけ)。config の `say_command` は stdin の JSON を時刻 (ms) 付きでファイルに足すだけのスクリプト (音は出さない)
+  - daemon の `transcript_push` に、受けた行ごとの uuid と tool_use の名前・id を daemon.log に書く一時の行を足した (観測の後に消した)。daemon.log の各行の時刻は書いた時点
+  - 試験用セッション `🤖ccmsg-verify-permit-push-order`: 一時の config home (`.claude.json` に onboarding 済み・ダミー鍵の承認・作業ディレクトリの trust)、`env -i`、専用 socket の tmux の中の対話のセッション、`--plugin-dir <作業コピー> --permission-mode default --model haiku --debug-file <一時ファイル>`。ccmsg の tool は対話のセッションでだけ登録される (`-p` では `No such tool available` になった)
+  - model は Messages API の代役 (`ANTHROPIC_BASE_URL`)。prompt に `PERMITPROBE` があり結果がまだ無い request には、text の block (`asking`) と `mcp__ccmsg-v1__permit` の tool_use (`{ blocked, voice, intents }`) を返し、他は `done` で end_turn
+  - 1 回ごとに `/clear` で新しいセッションにして、4 回走らせた
 
 ## 結果
 
-時刻は `daemon.log` と Claude Code の debug log（同一ホスト時計）。値は push を 0 とした相対 ms。
+時刻は daemon.log と Claude Code の debug log (同じ機械の時計)。差は push を基準にした ms。
 
-| 回 | push（permit 行） | `$.process.run`（`ccmsg sidecar permit`）起動 | `permit_request` | 発声コマンド起動（op 後、旧起点） |
+| 回 | push (permit の行) | `$.process.run` (`ccmsg sidecar permit`) の起動 | `permit_request` | 発声コマンドの起動 (op の後、旧の起点) |
 |---|---|---|---|---|
 | 1 | 0 | +25 | +93 | +474 |
 | 2 | 0 | −2 | +69 | +83 |
 | 3 | 0 | −2 | +66 | +79 |
 | 4 | 0 | −2 | +69 | +83 |
 
-- 4 回すべてで、`permit` 呼び出し行の push が op `permit_request` より 66〜93 ms 先に daemon へ到達した。push は handler が `ccmsg sidecar permit` を起動するのとほぼ同時（±25 ms）であり、op は CLI 起動と接続の分だけ遅れる
-- push された行はいずれも `fresh`（relay がファイル未読の行）であり読み上げ対象になった（4/4）
-- push 行の uuid は transcript jsonl 内の該当行 uuid と一致した（2 回照合）。webui は依頼バブルをこの uuid 位置で選択する（`toolUseRowUuid`）
-- assistant の text と `tool_use` は別行（別 uuid）で push され、`tool_use` 行は text 行の後に届く
-- 1 回目の発声コマンド起動が遅いのは、セッション初回発声で辞書読み込みや bun 起動が重なったためと見られる（未検証）
+- 4 回とも、permit の呼び出しの行の push が op `permit_request` より 66〜93 ms 先に daemon に届いた。push は handler が `ccmsg sidecar permit` を起こすのとほぼ同時 (±25 ms) で、op はその後の CLI の起動と接続の分だけ遅れる
+- push の行は `fresh` (relay がまだファイルから読んでいない行) だった (4/4)。読み上げの対象になる
+- push の行の uuid は、transcript の jsonl のその行の uuid と同じ (2 回で照合)。webui は依頼のバブルをこの uuid の位置で選ぶ (`toolUseRowUuid`)
+- assistant の text と tool_use は別の行 (別の uuid) で push される。tool_use の行は text の行の後
+- 1 回目の発声コマンドの起動が遅いのは、そのセッションの最初の発声で辞書のファイルの読みや bun の起動が重なったためと考えている (未検証)
 
-## 未検証
+## 確かめていないこと
 
-- subagent / teammate による `permit` 呼び出し行（module が拒否する）の push 順（読み上げ対象外のため順序は影響しない）
-- 先行 push の応答待ちで後続行が滞留している場合（同一 turn に行が多い時）の時間差（module は push を直列化し待機中の行を次回へまとめる、DR-0045 §2）
-- 実モデル（stream 速度がモックと異なる）での時間差
+- subagent / teammate の permit の呼び出しの行 (module が断る) の push の順。読み上げはしないので、順は効かない
+- push が前の push の返事を待って溜まっている時 (同じ turn に行が多い時) の差。module は push を直列にし、待つ間の行を次の 1 回にまとめる (DR-0045 §2)
+- 実の model (stream の速さが代役と違う) での差

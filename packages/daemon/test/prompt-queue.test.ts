@@ -494,7 +494,7 @@ describe("sending drafts", () => {
 
 describe("a sent draft until it is seen", () => {
   // 送信済み下書きは transcript のユーザー行で同文 (前後空白を trim して比較) が確認されるまで
-  // sent で残り、確認後に記録ごと消える。添付ファイルは消さない (エージェントが後から読むため)。
+  // sent で残り、確認後に記録ごと消える (DR-0062 §15 裁定 3)。添付ファイルは消さない (エージェントが後から読むため)。
   // 購読開始時の drafts に sent は含めない (§10)。
   test("a sent draft stays until its row is seen, then its record goes and its files stay", async () => {
     const f = fixture(tmp("queue-"));

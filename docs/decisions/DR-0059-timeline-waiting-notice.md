@@ -1,48 +1,49 @@
-# DR-0059: セッションが Waiting の間、TL 末尾に `Waiting...` を表示する
+# DR-0059: セッションが Waiting の間、TL の末尾に `Waiting...` を出す
 
 - Status: Accepted (2026-11-21、kawaz 指示) — ✅ 実装済み (`timeline/bubbles.tsx` の `WaitingNotice`、`Timeline` の末尾の並び、app.css の `.tl-waiting-notice` / `.tl-waiting-notice-label`)
 - Date: 2026-11-21
 
 ## Context
 
-セッションが承認待ちダイアログ等で Waiting 状態にあるかは Claude Code の `sessions/<pid>.json` の `status` (webui には `agents` 行として配信) にのみ存在し、transcript には現れない。そのためサイドバーを閉じて TL のみを見ていると待機状態に気付けなかった。kawaz の指示 (2026-11-21):
+セッションが Waiting (承認待ち等の dialog が人を待っている) かは Claude Code の `sessions/<pid>.json` の `status` (webui には agents の行で届く) にしか無く、transcript に現れない。サイドバーを隠して TL だけを見ていると気づく手段が無い。kawaz の指示 (2026-11-21) の要点:
 
 > TL の一番下に普通に `Waiting...` っていう大きめフォントの黄色文字が出るだけで良い。何か反応ないな?って気づくのは応答を待っている時で、TL の一番下を見ている。エラーの場合はそこに赤字で API エラーが出て気づくし、Waiting も同じ場所に何か表示が出ればそれで良い。
 
 ## 目的
 
-応答を待ちながら TL 最下部を見ているユーザが、サイドバーを開かずにセッションの操作待ち状態へ気付けるようにする。
+応答を待って TL の一番下を見ている人が、そのセッションが人の操作を待っていることに、サイドバー無しで気づける。
 
 増やしたくないもの:
 
-- Waiting 判定の二重化 (サイドバーの Waiting と同一判定を使う)
-- 会話行として扱われる要素 (既読・検索・選択・位置・ブックマークのいずれも持たない)
+- Waiting の判定 (サイドバーの Waiting と TL で別の判定を持たない)
+- TL の行の種類 (会話の行として数えるもの。この行は既読・検索・選択・位置・ブックマークを持たない)
 
 ## Decision
 
-### 1. 表示条件
+### 1. 出す条件
 
-- セッション本体の TL で、サイドバーの Waiting と同一判定 (`toSessionRow` で算出する `sessionStatus === "waiting"`) が成り立つ間のみ表示し、解除とともに消す
-- Error (`"error"`、API エラー停止) 時は表示しない (サイドバーと同じく Error が Waiting に優先し、エラー自体が TL に出る)
-- subagent / teammate の TL (locator に `agent` あり) および Files / Status / Terminal タブには表示しない
-- 表示有無は Timeline が store (`peers`・`agents`・セッションエラー) から描画時に導出する
+- セッション本体の TL に、そのセッションの状態がサイドバーの Waiting と同じ (`toSessionRow` で作った行の `sessionStatus` が `"waiting"`) 間だけ出す。Waiting でなくなれば消える
+- Error (`"error"`、harness の API エラーで止まった) の時は出さない。エラーは TL に出る。サイドバーと同じく Error が Waiting に優先する
+- subagent / teammate の TL (locator に agent がある) には出さない。Waiting はセッション本体の状態
+- Files / Status / Terminal のタブには出さない (TL の末尾の行なので)
+- 出すかは Timeline が store (peers・agents・セッションのエラー) から描画で導く
 
-### 2. 配置と見た目
+### 2. 置き場と見た目
 
-- TL 末尾の並び ([DR-0054](./DR-0054-timeline-day-bands.md) §1: `最後の項目 → 末尾の経過時間 → 今日の帯 → 応答中の行`) の後ろに配置する。API エラー行 (`turn interrupted`) と同じ最下部位置であり、その下に来るのはフロー外の「↑最新のプロンプトへ移動↑」(DR-0054 §10) のみ
-- レイアウトは API エラー行 (`.tl-line.tl-api-error`) と揃え、色と文言のみ変える: 左 3px 罫線と薄い背景を `--warn`、テキストは `Waiting...` を `--warn`・太字・`--font-size-4xl` (本文より大きい)
-- 文言は `Waiting...` のみとし、点滅・アニメーション・アイコンは付けない。`role="status"` を付与する
+- TL の末尾の並び ([DR-0054](./DR-0054-timeline-day-bands.md) §1 の「最後の項目 → 末尾の経過時間 → 今日の帯 → 応答中の行」) の後ろに置く。API エラーの行 (`turn interrupted`) が TL の最後の項目として出るのと同じ、TL の項目の並びの一番下。その下に来るのは、会話の行ではない「↑最新のプロンプトへ移動↑」のボタン (DR-0054 §10) だけ
+- 形は API エラーの行 (`.tl-line.tl-api-error`) と同じで、色と文言だけを変える: 左の 3px の罫と薄い地を `--warn` で、文字は `Waiting...` を `--warn` の色・太字・`--font-size-4xl` (TL の本文より大きい)
+- 文言は `Waiting...` だけ。点滅・動き・アイコンは足さない。`role="status"`
 
 ## Alternatives Considered
 
 | 案 | 採らない理由 |
 |---|---|
-| TL 全体の背景色を warn 系に寄せる | kawaz 指示で差し替え。応答待ちの視線は TL 最下部にあり、エラー表示と場所を揃える方が自然 |
-| `waitingFor` (待機理由) を併記する | kawaz 指示は `Waiting...` のみ。Claude Code 内部語でありユーザ向け文言ではない |
+| TL の背景の色を warn に寄せる | kawaz の指示で差し替えた。応答を待つ人が見ているのは TL の一番下で、エラーも同じ場所に出る |
+| `waitingFor` (何を待っているか) を添える | kawaz の指示は `Waiting...` だけ。Claude Code の語のままで、人に向けた文言ではない |
 
 ## Consequences
 
-- `agents` 行更新 (daemon poll) に連動して出入りするため、Waiting 遷移から表示まで poll 間隔分の遅延がある
+- agents の行の更新 (daemon の poll) に合わせて出入りするので、Waiting になってから出るまで poll の間隔だけ遅れる
 
 ## 関連
 

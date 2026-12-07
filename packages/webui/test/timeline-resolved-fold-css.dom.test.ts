@@ -1,19 +1,22 @@
-// How app.css draws an item folded to one line (DR-0062 §12, P37; DR-0068 §5).
-// 保証内容:
-//   - 畳まれた項目は元のバブルを維持したまま (display: none にしない) 枠 (.tl-bubble-body) の
-//     高さを 1 行分 (--tl-item-fold-height) に縮める。本文コンテナは 1 行で切り詰めて省略記号を
-//     付け (-webkit-line-clamp: 1)、ヘッダ行 (.tl-comment-on) と内部ボタン行 (.tl-comment-reply-row)
-//     は非表示、フッタ行 (.tl-bubble-footer) は高さ 0 で隠す。右上の jsonl ☆ は残す
-//   - 枠ラベルは CSS 変数 (--tl-item-fold-label) で描画し、代替テキストを空にして選択・コピー・
-//     読み上げ対象から外す。枠の上辺に重ねて配置し、折り畳み中はラベルが切れないよう枠をクリップ
-//     しない (縮小アニメーション中のクリップ間はラベルを出さない)
-//   - 展開ボタン (.tl-item-fold) は視覚的に隠す (visually-hidden)
-//   - 展開中の項目はクリップも減光もしない
-//   - 開閉アニメーション (transition) は interpolate-size 対応かつ prefers-reduced-motion: no-preference
-//     の環境でのみ有効とし、それ以外では即時切り替える。高さ補間は auto との間
-//     (interpolate-size: allow-keywords) で行い、opacity 変化は付けない
-// ※ 1 行折り畳みの実寸・ラベル配置・アニメーション途中状態は happy-dom で計測できないため
-// e2e/read-fold.e2e.ts と e2e/resolved-fold.e2e.ts で検証する。
+// How app.css draws an item folded to one line (DR-0062 §12, P37; DR-0068 §5;
+// kawaz 2026-11-28).
+// 何を保証するか:
+//   - 畳んだ項目は元の吹き出しをそのまま見せ (display: none にしない)、枠 (.tl-bubble-body) の
+//     高さを 1 行の高さ (--tl-item-fold-height) にする。本文の箱は自分で 1 行に切って行末を
+//     省略の印にする (-webkit-line-clamp: 1)。本文の前の頭の行 (.tl-comment-on) と中のボタンの
+//     行 (.tl-comment-reply-row) は出さず、枠の下の行 (.tl-bubble-footer) は高さを 0 にして
+//     隠す。右上の組 (jsonl ☆) は残る
+//   - 枠のラベルは CSS の字 (--tl-item-fold-label) で、代替の文字を空にして選択・コピー・
+//     読み上げに入れない。枠を基準に置いて枠の上辺に重ね、枠は畳んでいる間は切らない (ラベルを
+//     切らない)。縮む動きの間 (枠が切る間) は出さない
+//   - 開くボタン (.tl-item-fold) は見た目を持たない (visually-hidden)
+//   - 開いた (畳んでいない) 項目は何も切らず、薄くしない
+//   - 伸び縮みの動き (transition) は、interpolate-size の使えるブラウザの、動きを減らす設定で
+//     ない時 (prefers-reduced-motion: no-preference) だけに書いてあり、それ以外では一瞬で
+//     切り替わる。高さを補間するのは auto との間 (interpolate-size: allow-keywords) で、薄くする
+//     (opacity) 動きを持たない
+// 該当なし: 1 行に縮んだ見え方・ラベルの位置・伸び縮みの途中の高さは happy-dom に描画が無いので
+// 測れない (e2e の read-fold と resolved-fold)。
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { withDom } from "./dom.ts";
 import { instanceOf } from "./helpers.ts";

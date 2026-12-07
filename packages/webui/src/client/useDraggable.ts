@@ -397,8 +397,10 @@ export function nearViewport(input: {
  * (`within` 指定時はさらにその内側に絞る、`nearViewport`)。狭幅で要素が範囲より広い場合は
  * 横を右端揃えにし縦だけ合わせる。
  *
- * CSS anchor positioning を使わない理由: スクロール追従の仕様が「表示後は固定・ドラッグ可能」と
- * 合わず、範囲選択 (Range) を anchor にもできないため。 */
+ * Design rationale: CSS の anchor positioning で置かない。開いた元に付いて
+ * スクロールする置き方で、出た後は画面の同じ位置に留まる・ドラッグで
+ * 動かせるという決まりと合わない。範囲選択から開く時の開いた元は要素でなく
+ * Range で、anchor にできない。 */
 export function usePlacedNear(args: {
   drag: UseDraggableResult;
   near: Edges;

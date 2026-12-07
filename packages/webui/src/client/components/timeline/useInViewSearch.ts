@@ -258,8 +258,9 @@ export function useInViewSearch({
   }, [searchClosedFolds, searchIsLive]);
 
   // Flat, document-order list of every search "unit" currently loaded — a
-  // human/assistant Segment gated through `isSearchableSegment` (DR-0022 §3:
-  // tool-use/tool-result/unknown-segment are never units regardless of toggles), plus one unit per deduped ccmsg
+  // human/assistant Segment gated through `isSearchableSegment` (DR-0022 §3;
+  // tool-use/tool-result/unknown-segment are never units regardless of toggles,
+  // since none of DR-0022 §2.1's target toggles covers them), plus one unit per deduped ccmsg
   // message when the 💬 toggle is on. System-origin non-ccmsg user messages
   // (LineView's `sysKind` — tool-result echo, task-notification, ...) stay
   // excluded entirely: they render through SystemMessageBody's rich|raw tabs

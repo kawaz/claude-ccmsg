@@ -1,207 +1,207 @@
-# daemon が引き継ぐ環境変数: 起動元セッション変数の実測と除去方針案 (2026-11-25)
+# daemon が継ぐ環境: 起こしたセッションの変数の実測と、落とし方の案 (2026-11-25)
 
 - Date: 2026-11-25
-- 対象: ccmsg v0.422.0 (`main`)、Claude Code 2.1.332 (一部 2.1.331・2.1.322 の子プロセスも確認)、macOS (Darwin 25.5.0)
-- 動機: issue [2026-11-20-daemon-env-carries-spawning-session-identity](../issue/archive/2026-11-20-daemon-env-carries-spawning-session-identity.md) の「決めること」3 点 (除去対象の範囲、`settings.env` 由来値の扱い、起動コマンド `clean_env` の既定値) について、実測に基づく影響評価と設計案を提示する (本調査時点では案の提示までで未実装)
+- 対象: ccmsg v0.422.0 (main)、Claude Code 2.1.332 (一部 2.1.331・2.1.322 の子も見た)、macOS (Darwin 25.5.0)
+- 動機: issue [2026-11-20-daemon-env-carries-spawning-session-identity](../issue/archive/2026-11-20-daemon-env-carries-spawning-session-identity.md) の「決めること」3 つ (落とす変数の範囲、settings の `env` 由来の値の扱い、起動コマンドの `clean_env` の既定) に、影響の実測を付けて案を出す。直し方の案までで、実装はしていない
 - 方法:
-  - daemon およびその子プロセスを起動する全箇所をコードから洗い出した
-  - 本番 daemon、稼働中 sidecar、および本セッション Bash の環境変数について、`ps -E` と `env` で **変数名のみ** を抽出して比較した (値は一致確認のみに用い記録していない)
-  - 隔離 config dir で `claude` を起動し、引き継いだ変数の扱いを hook と TUI 画面で確認した (API は閉じたポートへ向けたダミーであり実 API へは未送信)
-  - 隔離 daemon (`.claude/skills/verify` 構成、state / config / data dir と HTTP ポートを分離) を偽セッション環境から CLI 経由で spawn し、自前起動コマンドで launch した (本番 daemon とユーザセッションには未接触)
+  - daemon とその子を起こす所をコードで洗い出した
+  - 本番の daemon・動いているサイドカー・このセッションの Bash の環境を、`ps -E` と `env` で**名前だけ**取り出して比べた (値は読んだ側の比較 (一致するか) にだけ使い、記録していない)
+  - 隔離した config dir で claude を起こし、継いだ変数をどう扱うかを hook と画面で見た。API は閉じたポートを向けたダミーで、どの claude も API に届いていない
+  - 隔離した daemon (`.claude/skills/verify` の形、state / config / data dir と HTTP のポートを分けたもの) を、偽のセッションの環境から CLI に spawn させ、自前の起動コマンドで launch した。本番の daemon と人のセッションには触れていない
 
 ## 判明した事実 (観測)
 
-### 本番 daemon の環境変数
+### 本番の daemon の環境
 
-稼働中 daemon (2026-11-25 18:21 JST 起動) は 92 個の環境変数を保持しており、`CLAUDE_CODE_SESSION_ID`・`HYOUI_SESSION_ID`・`CLAUDE_CONFIG_DIR`・`GH_CONFIG_DIR`・`SSH_AUTH_SOCK`・`DIRENV_FILE`・`PWD` の値が統括セッションの Bash と一致した。統括セッションの Bash から spawn された daemon であり、変数名の集合は `_` を除きその Bash 環境と完全一致だった。
+今動いている daemon (2026-11-25 18:21 JST 起動) の環境は 92 個の変数を持ち、`CLAUDE_CODE_SESSION_ID`・`HYOUI_SESSION_ID`・`CLAUDE_CONFIG_DIR`・`GH_CONFIG_DIR`・`SSH_AUTH_SOCK`・`DIRENV_FILE`・`PWD` の値が統括のセッションの Bash の値と一致した。統括のセッションの Bash から spawn された daemon で、名前の集合はその Bash の環境と `_` を除いて同じだった。
 
-出所別に分類すると以下のとおり:
+名前を出どころで分けると次のとおり。
 
-| 出所 | 変数名 |
+| 出どころ | 名前 |
 |---|---|
-| Claude Code がセッション子プロセスへ付与 (次節) | `AI_AGENT`、`CLAUDECODE`、`CLAUDE_PID`、`CLAUDE_EFFORT`、`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_MESSAGING_SOCKET`、`CLAUDE_CODE_MESSAGING_TOKEN`、`CLAUDE_CODE_CHILD_SESSION`、`CLAUDE_CODE_CHILD_NOTES_DIR`、`CLAUDE_CODE_SESSION_ATTENDED`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_EXECPATH` |
-| 起動元セッションの config dir の `settings.json` `env` | `ANTHROPIC_BASE_URL`、`ANTHROPIC_DEFAULT_*_MODEL` (3 個)、`CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`、`CLAUDE_CODE_AUTO_MODE_SERVER`、`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY`、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`、`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`、`CLAUDE_CODE_MAX_CONTEXT_TOKENS`、`CLAUDE_STREAM_IDLE_TIMEOUT_MS`、`CLAUDE_STREAM_IDLE_TIMEOUT_MS_default`、`JJ_EDITOR` |
-| 面 (起動元セッションの cwd `.envrc`・起動方法) | `CLAUDE_CONFIG_DIR`、`GH_CONFIG_DIR`、`SSH_AUTH_SOCK`、`DIRENV_DIFF`、`DIRENV_DIR`、`DIRENV_FILE`、`DIRENV_IN_ENVRC`、`DIRENV_WATCHES`、`PWD`、`OLDPWD` |
-| 起動元セッションの端末 | `HYOUI_SESSION_ID`、`GHOSTTY_SURFACE_ID`、`GHOSTTY_*` (他 3 個)、`STARSHIP_SESSION_KEY`、`TERM`、`TERM_PROGRAM`、`TERM_PROGRAM_VERSION`、`COLORTERM`、`TERMINFO`、`TERMINFO_DIRS` |
-| ログイン・シェルプロファイル | `PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`LANG`、`XDG_*` (7 個)、`NIX_*` (4 個)、`SECURITYSESSIONID`、`__CF_USER_TEXT_ENCODING`、`XPC_*`、`EDITOR`、`GIT_EDITOR`、`PAGER` 等 |
-| ccmsg による置換 | `TMPDIR` (DR-0002 §2) |
+| Claude Code がセッションの子に付けるもの (下の節) | `AI_AGENT`、`CLAUDECODE`、`CLAUDE_PID`、`CLAUDE_EFFORT`、`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_MESSAGING_SOCKET`、`CLAUDE_CODE_MESSAGING_TOKEN`、`CLAUDE_CODE_CHILD_SESSION`、`CLAUDE_CODE_CHILD_NOTES_DIR`、`CLAUDE_CODE_SESSION_ATTENDED`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_EXECPATH` |
+| 起こしたセッションの config dir の settings の `env` | `ANTHROPIC_BASE_URL`、`ANTHROPIC_DEFAULT_*_MODEL` (3 つ)、`CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`、`CLAUDE_CODE_AUTO_MODE_SERVER`、`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY`、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`、`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`、`CLAUDE_CODE_MAX_CONTEXT_TOKENS`、`CLAUDE_STREAM_IDLE_TIMEOUT_MS`、`CLAUDE_STREAM_IDLE_TIMEOUT_MS_default`、`JJ_EDITOR` |
+| 面 (起こしたセッションの cwd の `.envrc` と起動の仕方) | `CLAUDE_CONFIG_DIR`、`GH_CONFIG_DIR`、`SSH_AUTH_SOCK`、`DIRENV_DIFF`、`DIRENV_DIR`、`DIRENV_FILE`、`DIRENV_IN_ENVRC`、`DIRENV_WATCHES`、`PWD`、`OLDPWD` |
+| 起こしたセッションの端末 | `HYOUI_SESSION_ID`、`GHOSTTY_SURFACE_ID`、`GHOSTTY_*` (他 3 つ)、`STARSHIP_SESSION_KEY`、`TERM`、`TERM_PROGRAM`、`TERM_PROGRAM_VERSION`、`COLORTERM`、`TERMINFO`、`TERMINFO_DIRS` |
+| ログインと shell の profile | `PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`LANG`、`XDG_*` (7 つ)、`NIX_*` (4 つ)、`SECURITYSESSIONID`、`__CF_USER_TEXT_ENCODING`、`XPC_*`、`EDITOR`、`GIT_EDITOR`、`PAGER` 等の残り |
+| ccmsg が置き換えたもの | `TMPDIR` (DR-0002 §2) |
 
-`JJ_EDITOR` は `settings.json` の `env` 由来でありながら `CLAUDE` / `ANTHROPIC` で始まらない。kawaz の config dir のうち `env` を持つ 3 箇所には 11〜13 個の変数があり、2 箇所は同一集合、1 箇所は 3 個欠けて別 1 個を持っていた。
+`JJ_EDITOR` は settings の `env` にある名前で、`CLAUDE` / `ANTHROPIC` で始まらない。settings の `env` の名前は、kawaz の config dir のうち `env` を持つ 3 つで 11〜13 個あり、2 つは同じ集合、1 つは 3 つ欠けて別の 1 つを持っていた。
 
-### Claude Code が子プロセスへ付与する変数は起動経路とバージョンで異なる
+### Claude Code がセッションの子に付ける変数は、起こし方と版で違う
 
-| 子プロセス種別 (Claude Code バージョン) | Claude Code 付与の変数名 (`settings.env`・シェル由来を除く) |
+| 子の種類 (Claude Code の版) | Claude Code が付けていた名前 (settings の `env` にも shell にも無いもの) |
 |---|---|
-| Bash ツールの子 (2.1.332) | `AI_AGENT`、`CLAUDECODE`、`CLAUDE_PID`、`CLAUDE_EFFORT`、`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_MESSAGING_SOCKET`、`CLAUDE_CODE_MESSAGING_TOKEN`、`CLAUDE_CODE_CHILD_SESSION`、`CLAUDE_CODE_CHILD_NOTES_DIR`、`CLAUDE_CODE_SESSION_ATTENDED`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_EXECPATH` |
-| hook の子 (2.1.332、隔離 config dir) | 上記 Bash の子から `CLAUDE_EFFORT`・`CLAUDE_CODE_EXECPATH` を除き、`CLAUDE_ENV_FILE`・`CLAUDE_PROJECT_DIR` を追加 |
-| module の `$.process.spawn` の子 = sidecar (2.1.331、2.1.332) | `AI_AGENT`、`CLAUDE_CODE_MESSAGING_SOCKET`、`CLAUDE_CODE_MESSAGING_TOKEN`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_CHILD_NOTES_DIR`、`CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS`。`CLAUDECODE`・`CLAUDE_PID`・`CLAUDE_CODE_SESSION_ID`・`CLAUDE_CODE_CHILD_SESSION` はなし |
-| 同 sidecar (2.1.322) | 上記から `CLAUDE_CODE_CHILD_NOTES_DIR`・`CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS` を除いた集合 |
+| Bash tool の子 (2.1.332) | `AI_AGENT`、`CLAUDECODE`、`CLAUDE_PID`、`CLAUDE_EFFORT`、`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_MESSAGING_SOCKET`、`CLAUDE_CODE_MESSAGING_TOKEN`、`CLAUDE_CODE_CHILD_SESSION`、`CLAUDE_CODE_CHILD_NOTES_DIR`、`CLAUDE_CODE_SESSION_ATTENDED`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_EXECPATH` |
+| hook の子 (2.1.332、隔離した config dir) | 上の Bash の子のうち `CLAUDE_EFFORT`・`CLAUDE_CODE_EXECPATH` を除いたものに、`CLAUDE_ENV_FILE`・`CLAUDE_PROJECT_DIR` |
+| module の `$.process.spawn` の子 = サイドカー (2.1.331、2.1.332) | `AI_AGENT`、`CLAUDE_CODE_MESSAGING_SOCKET`、`CLAUDE_CODE_MESSAGING_TOKEN`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_CHILD_NOTES_DIR`、`CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS`。`CLAUDECODE`・`CLAUDE_PID`・`CLAUDE_CODE_SESSION_ID`・`CLAUDE_CODE_CHILD_SESSION` は無い |
+| 同じくサイドカー (2.1.322) | 上から `CLAUDE_CODE_CHILD_NOTES_DIR`・`CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS` を除いたもの |
 
-- issue 一覧 (2.1.328 の Bash 子) になかった `AI_AGENT` が 2.1.332 の Bash 子に存在した (2.1.328 での有無は未確認)。シェル設定にはなく `claude` バイナリ内に変数名が存在する
-- `CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS` は親 `claude` 環境にはなく sidecar 環境のみに存在した (2.1.331・2.1.332 の 3/3 本、2.1.322 の 1 本にはなし)。これも `claude` バイナリ内に変数名がある
-- daemon の起動経路は Bash (`just push` による upgrade 接触やエージェント Bash) と module の `$.process.spawn` (`sidecar begin`、DR-0002 §2) の 2 系統があり、持ち込まれる変数集合が異なる。module 経路で起動した daemon の実環境は未確認だが sidecar と同一集合と推定される
+- issue の一覧 (2.1.328 の Bash の子) に無い `AI_AGENT` が、2.1.332 の Bash の子にあった (2.1.328 で付いていたかは確かめていない)。`AI_AGENT` はシェルの設定には無く、claude の実行ファイルに名前がある
+- `CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS` は、親の claude の環境には無く、サイドカーの環境にだけあった (2.1.331・2.1.332 の 3 本のうち 3 本、2.1.322 の 1 本には無い)。claude の実行ファイルに名前がある
+- daemon を起こす経路は、Bash (`just push` の upgrade の接触、エージェントの Bash) と module の `$.process.spawn` (`sidecar begin`、DR-0002 §2) の 2 つあり、それぞれ持ち込む名前の集合が違う。module の経路で起こされた daemon の環境は見ていない (今の本番は Bash の経路)。サイドカーと同じ集合を持つと見ている (未検証)
 
-### 引き継ぎ変数を持つ `claude` が子プロセスへ再設定する範囲
+### 継いだ変数を持つ claude は、自分の子にどれを付け直すか
 
-隔離 config dir の `SessionStart` hook で子環境を観測した。B は Claude Code の子プロセス向け変数に偽値 (新規 UUID の session ID、存在しない socket パス、ダミートークン、非生存 PID) を与えて起動したケース。
+隔離した config dir の `SessionStart` hook で、hook の子の環境を見た。B は、Claude Code のセッションの子が持つ変数を、偽の値 (新しく作った uuid の session id、無いパスの socket、ダミーの token、生きていない pid) で持たせて起こしたもの。
 
-| 確認項目 | A: 引き継ぎ変数なし | B: 引き継ぎ変数あり (`claude -p`) |
+| 確かめたこと | A: 継いだ変数なし | B: 継いだ変数あり (`claude -p`) |
 |---|---|---|
-| hook の子の `CLAUDE_CODE_SESSION_ID` | hook 入力の `session_id` と一致 | hook 入力の `session_id` と一致 (引き継ぎ値ではない) |
-| `CLAUDE_CODE_MESSAGING_SOCKET` / `TOKEN` | 自身の値 | 自身の値 (引き継ぎ値ではない) |
+| hook の子の `CLAUDE_CODE_SESSION_ID` | hook の入力の session_id と一致 | hook の入力の session_id と一致 (継いだ値ではない) |
+| `CLAUDE_CODE_MESSAGING_SOCKET` / `TOKEN` | claude 自身の値 | claude 自身の値 (継いだ値ではない) |
 | `CLAUDE_CODE_CHILD_SESSION` | あり | あり |
-| `CLAUDE_EFFORT`、`CLAUDE_CODE_EXECPATH` | なし | あり (引き継ぎ値が素通り) |
-| transcript (`claude -p`) | 書き込みあり | 書き込みあり (`CLAUDE_PID` が非生存 PID / 別生存プロセス / 祖先 `claude` の 3 パターンすべて) |
+| `CLAUDE_EFFORT`、`CLAUDE_CODE_EXECPATH` | 無い | ある (継いだものが素通り) |
+| transcript (`claude -p`) | 書いた | 書いた (`CLAUDE_PID` を生きていない pid・生きている別のプロセス・祖先の claude にした 3 通りとも) |
 
-起動された `claude` 自体は身元変数 (`CLAUDE_CODE_SESSION_ID`・messaging 系) を自身の値で上書きする。したがって引き継ぎ session ID が実害を生むのは `claude` より手前の層 (起動コマンド内) および `claude` 以外の子プロセス (`say` コマンドや `claude update` 等) である。
+起こされた claude は、身元の変数 (session id・messaging) を自分の値で付け直す。継いだ session id がそのまま届くのは、claude より前の層 (起動コマンドの中) と、claude でない子 (say のコマンド、`claude update` 等の daemon の子) になる。
 
-### 引き継ぎ `CLAUDE_CODE_CHILD_SESSION` による対話 `claude` の transcript・登録ファイル停止
+### 継いだ `CLAUDE_CODE_CHILD_SESSION` で、対話の claude が transcript を保存せず、セッションの記録も書かない
 
-対話 `claude` (2.1.332) を専用ソケット tmux で 2 本起動し、起動画面と `<config dir>/sessions/` を確認した。`CLAUDE_PID` には生存中の非祖先プロセス PID を設定した (daemon 経由の起動コマンドから立ち上がる `claude` と同じ構造)。
+対話の claude (2.1.332) を専用の socket の tmux で 2 つ起こし、起動の画面と `<config dir>/sessions/` を見た。`CLAUDE_PID` は生きている別のプロセス (起こす claude の祖先ではないもの) の pid にした。daemon に起こされた起動コマンドの claude はこの形になる (daemon を起こしたセッションの claude は生きているが、祖先ではない)。
 
-| 項目 | 引き継ぎ変数なし | 引き継ぎ変数あり |
+| | 継いだ変数なし | 継いだ変数あり |
 |---|---|---|
-| TUI 画面 | (警告なし) | `⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker · restart with CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1 …` |
-| `sessions/<pid>.json` | 作成された | 作成されなかった |
+| 画面 | (警告なし) | `⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker · restart with CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1 …` |
+| `sessions/<pid>.json` | 書いた | 書かなかった |
 
-`.claude/skills/verify` に記載された観測 (Bash 起動の試験セッション) と同一事象が 2.1.332 対話 `claude` でも再現した。`sessions/<pid>.json` は daemon のセッション検出根拠 (`agents.ts`) のため、`clean_env` 未設定の自前起動コマンドで launch したセッションは daemon 一覧に載らず transcript も残らない (`claude -p` では発生しなかった)。
+`.claude/skills/verify` に書かれた観測 (Bash から起こした試験用のセッション) と同じことが、2.1.332 の対話の claude で起きた。`sessions/<pid>.json` は daemon がセッションを見つける記録 (`agents.ts`) なので、`clean_env` を書いていない自前の起動コマンドで launch したセッションは、daemon の一覧に出ず、transcript も残らない。`claude -p` では起きなかった (上の表)。
 
-### 隔離 daemon での launch: 起動コマンド内の CLI が起動元セッションを名乗る
+### 隔離した daemon での launch: 起動コマンドの中の CLI が、起こしたセッションを名乗る
 
-偽セッション A (新規 UUID の `CLAUDE_CODE_SESSION_ID`、隔離空ディレクトリの `CLAUDE_CONFIG_DIR`、加えて `CLAUDECODE`・`CLAUDE_CODE_MESSAGING_*`・`ANTHROPIC_BASE_URL`) の環境から `ccmsg peers` を実行し、CLI 経由で隔離 daemon を spawn させた。
+偽のセッション A (新しく作った uuid を `CLAUDE_CODE_SESSION_ID` に、隔離した空のディレクトリを `CLAUDE_CONFIG_DIR` に、他に `CLAUDECODE`・`CLAUDE_CODE_MESSAGING_*`・`ANTHROPIC_BASE_URL`) の環境から `ccmsg peers` を呼び、CLI に隔離した daemon を spawn させた。
 
-- spawn された daemon は A の変数をすべて引き継いでおり (`CLAUDE_CODE_SESSION_ID` が A)、`PATH`・`HOME`・`USER`・`CCMSG_*` と A の変数のみの環境で `peers` と launch に応答した
-- 接続終了後、user として `peers` を呼ぶと A が一覧に残っていた (`hello` で登録済み)
-- 起動コマンドには、受け取った環境変数名、`CLAUDE_CODE_SESSION_ID` の A 一致有無、および `ccmsg notify --self --text …` の結果を記録するスクリプトを設定した
+- spawn された daemon の環境は、A の変数を全部持っていた (`CLAUDE_CODE_SESSION_ID` は A の値)。PATH・HOME・USER・`CCMSG_*` と A の変数だけの環境で、daemon は `peers` と launch に答えた
+- 接続を閉じた後、user として `peers` を呼ぶと A が一覧にあった (hello で登録されたまま)
+- 起動コマンドは、自分の環境の名前、`CLAUDE_CODE_SESSION_ID` が A と一致するか、`ccmsg notify --self --text …` の結果を記録するスクリプトにした
 
-| `session_launcher` 設定 | 起動コマンドの `CLAUDE_CODE_SESSION_ID` | 起動コマンドが受けた `CLAUDE` / `ANTHROPIC` 変数名 | `ccmsg notify --self` の結果 |
+| `session_launcher` の config | 起動コマンドの `CLAUDE_CODE_SESSION_ID` | 起動コマンドが受けた `CLAUDE` / `ANTHROPIC` の名前 | `ccmsg notify --self` |
 |---|---|---|---|
-| `clean_env` / `keep_env` 未指定 (既定 `[]`) | A と一致 | `CLAUDECODE`、`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_MESSAGING_SOCKET`、`CLAUDE_CODE_MESSAGING_TOKEN`、`CLAUDE_CONFIG_DIR`、`ANTHROPIC_BASE_URL` | daemon が A からの `notify` として受理 (`{"sid": <A>, "outcome": "not_delivered", "reason": "ended"}`) |
-| `clean_env: ["CLAUDE*", "ANTHROPIC_*"]`、`keep_env: ["CLAUDE_CONFIG_DIR"]` | なし | `CLAUDE_CONFIG_DIR` | CLI が拒否 (`'notify' requires a session identity; refusing to post as u1`) |
+| `clean_env` / `keep_env` を書かない (既定の `[]`) | A と一致 | `CLAUDECODE`、`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_MESSAGING_SOCKET`、`CLAUDE_CODE_MESSAGING_TOKEN`、`CLAUDE_CONFIG_DIR`、`ANTHROPIC_BASE_URL` | daemon が A の notify として受けた (`{"sid": <A>, "outcome": "not_delivered", "reason": "ended"}`。A の実体が無いので届け先が無い) |
+| `clean_env: ["CLAUDE*", "ANTHROPIC_*"]`、`keep_env: ["CLAUDE_CONFIG_DIR"]` | 無い | `CLAUDE_CONFIG_DIR` | CLI が断った (`'notify' requires a session identity; refusing to post as u1`) |
 
-issue の「影響 (未検証)」1 件目は起動コマンド層で実際に再現した (一方 `claude` の子 hook 層では `claude` が session ID を上書きするため発生しない)。なお `clean_env` を設定した場合でも `CLAUDE_CONFIG_DIR` は A の値が起動コマンドへ渡った。
+issue の「影響 (未検証)」の 1 つ目は、起動コマンドの層では起きる (実測)。起こされた claude の子 (hook) では、claude が session id を付け直すので起きない (上の節)。`clean_env` で落とした時も、`CLAUDE_CONFIG_DIR` は A のもの (起こしたセッションの面) が起動コマンドに届いた。
 
-### 最小環境での動作確認
+### 最小の環境で動くもの
 
-- 隔離 daemon は `PATH`・`HOME`・`USER`・`CCMSG_*`・`TMPDIR` + 偽セッション変数のみの環境で起動し、`peers`・launch・`daemon stop` すべて正常動作した
-- `claude --version` および `claude auto-mode defaults` (daemon が launch 設定のため呼び出すコマンド) は `PATH`・`HOME`・`USER` のみで終了コード 0 となった。`auto-mode defaults` の出力サイズも `CLAUDE_CONFIG_DIR` 未指定時と空 config dir 指定時で一致 (82,359 byte)
-- `CLAUDE_CONFIG_DIR` 未指定時、`claude` は `$HOME/.claude.json` を作成した (隔離 HOME で確認。`$HOME/.claude` を通常ファイルにしておいても両コマンドとも失敗せず)
+- 隔離した daemon は、PATH・HOME・USER・`CCMSG_*`・`TMPDIR` と偽のセッションの変数だけの環境で起動し、`peers`・launch・`daemon stop` に答えた
+- `claude --version` と `claude auto-mode defaults` (daemon が launch の設定のために呼ぶもの) は、PATH・HOME・USER だけの環境で終了コード 0 だった。`auto-mode defaults` の出力は、`CLAUDE_CONFIG_DIR` が無い時と隔離した空の config dir を指す時とで同じ大きさ (82,359 byte) だった
+- `CLAUDE_CONFIG_DIR` が無い時、claude は `$HOME/.claude.json` を書いた (隔離した HOME で見た。`$HOME/.claude` は普通のファイルにしておいたが、どちらのコマンドも失敗しなかった)
 
-## コード調査 (実測なし)
+## コードを読んだこと (実測していない)
 
-### daemon および子プロセス起動箇所一覧
+### daemon とその子を起こす所
 
-`Bun.spawn` に `env` を渡さない場合、daemon の `process.env` がそのまま引き継がれる。
+`Bun.spawn` に `env` を渡さない時は、daemon の `process.env` をそのまま継ぐ。
 
-| 子プロセス | 箇所 | 渡される環境 |
+| 子 | 場所 | 環境 |
 |---|---|---|
-| daemon 本体 | `packages/cli/src/client.ts` の `spawnDaemon` | CLI 環境 (`TMPDIR` のみ `userTempDir()` へ置換) |
-| 起動コマンド (launch / restart) | `packages/daemon/src/session-launch.ts` の `launchSession` | daemon 環境から `clean_env` 除去 (`keep_env` 優先)、`TMPDIR` 置換、`CCMSG_LAUNCH_REQUESTED_BY` 追加 |
-| `claude auto-mode defaults` / `claude --version` | `packages/daemon/src/server.ts` の `AutoModeDefaultsCache.run` | `buildLaunchEnv` (`clean_env` / `keep_env`)。`TMPDIR` 置換なし |
-| `claude update` / `claude --version` (`claude_update`) | `packages/daemon/src/claude-update.ts` の `productionClaudeUpdateDeps(host.env)` | daemon 環境そのまま (`claude` 子プロセスで唯一 `clean_env` 非経由) |
-| `say` コマンド | `packages/daemon/src/say-speech.ts` の `speakOnce` | そのまま |
-| 組み込み `say` コマンドの `/usr/bin/say` | `packages/daemon/src/default-say-command.ts` | `say` コマンド環境そのまま |
-| 翻訳 helper のビルド (`swiftc`)・実行 | `packages/daemon/src/translate-helper.ts` | そのまま |
+| daemon 本体 | `packages/cli/src/client.ts` の `spawnDaemon` | CLI の環境。`TMPDIR` だけ `userTempDir()` に置き換える |
+| 起動コマンド (launch、restart) | `packages/daemon/src/session-launch.ts` の `launchSession` | daemon の環境から `clean_env` に当たるものを落とし (`keep_env` が勝つ)、`TMPDIR` を置き換え、`CCMSG_LAUNCH_REQUESTED_BY` を重ねる |
+| `claude auto-mode defaults` と `claude --version` | `packages/daemon/src/server.ts` の `AutoModeDefaultsCache` の `run` | `buildLaunchEnv` (`clean_env` / `keep_env`)。`TMPDIR` は置き換えない |
+| `claude update` と `claude --version` (claude_update) | `packages/daemon/src/claude-update.ts` の `productionClaudeUpdateDeps(host.env)` | daemon の環境そのまま。claude の子で `clean_env` を通らないのはここだけ |
+| say のコマンド | `packages/daemon/src/say-speech.ts` の `speakOnce` | そのまま |
+| 組み込みの say のコマンドが起こす `/usr/bin/say` | `packages/daemon/src/default-say-command.ts` | say のコマンドの環境そのまま |
+| 翻訳の helper の build (`swiftc`) と helper 本体 | `packages/daemon/src/translate-helper.ts` | そのまま |
 | `tailscale serve status` | `packages/daemon/src/tailscale-origin.ts` | そのまま |
 | `scutil`、`route -n monitor` | `packages/daemon/src/network-watch.ts` | そのまま |
-| `ps` (`argv[0]`・セッション環境取得) | `packages/daemon/src/session-kill.ts`、`packages/daemon/src/session-env.ts` | `process.env` |
-| `getconf DARWIN_USER_TEMP_DIR` | `packages/daemon/src/user-temp-dir.ts` | 空環境 |
+| `ps` (argv[0]、セッションの環境) | `packages/daemon/src/session-kill.ts`、`packages/daemon/src/session-env.ts` | `process.env` |
+| `getconf DARWIN_USER_TEMP_DIR` | `packages/daemon/src/user-temp-dir.ts` | 空 |
 
-daemon 自身は `git`・`jj`・`bump-semver` を起動しない (リポジトリルート判定は `repo-derive.ts` がファイル走査で行う。`bump-semver` 呼び出しはセッション側プロセスの CLI `sidecar begin` (`packages/cli/src/session-begin.ts`))。
+daemon は git・jj・bump-semver を起こさない (リポの根は `repo-derive.ts` がファイルを見て決める)。bump-semver を呼ぶのは CLI の `sidecar begin` (`packages/cli/src/session-begin.ts`) で、セッションの側のプロセスで走る。
 
-組み込み起動コマンド (`default-launch-command.sh`) は自身で `CLAUDECODE` と `(CLAUDE|ANTHROPIC|HYOUI|CCMSG)_*` (`CLAUDE_CONFIG_DIR` 除く) を unset してから `direnv exec .` で `claude` を起動する。kawaz 設定の `clean_env` は `CLAUDE*`・`ANTHROPIC_*`・`CCMSG_*`・`AI_AGENT`・`HYOUI_*` 等、`keep_env` は `CLAUDE_CONFIG_DIR`。DR-0066 (未実装) でも agy の既定 `clean_env` を `CLAUDE*`・`ANTHROPIC_*` としている。
+組み込みの起動コマンド (`default-launch-command.sh`) は、`CLAUDECODE` と `(CLAUDE|ANTHROPIC|HYOUI|CCMSG)_*` (`CLAUDE_CONFIG_DIR` を除く) を自分で unset してから `direnv exec .` で claude を起こす。kawaz の config の `clean_env` は `CLAUDE*`・`ANTHROPIC_*`・`CCMSG_*`・`AI_AGENT`・`HYOUI_*` 等、`keep_env` は `CLAUDE_CONFIG_DIR`。DR-0066 (未実装) は agy の既定の `clean_env` を `CLAUDE*`・`ANTHROPIC_*` にしている。
 
-### daemon および子プロセスの環境変数依存
+### daemon とその子が依る変数
 
-| 変数 | daemon 本体の参照 | 子プロセスの依存 (コード外含む) |
+| 変数 | daemon のコードが読む | 子が使う (コードからは読めない依存) |
 |---|---|---|
-| `PATH` | 参照 (`Bun.which` で `claude` 探索、設定読み込み時に `launch_command` / `say_command` / `zsh` を絶対パス化) | 全子プロセス |
-| `HOME` | 参照 (`os.homedir()`、既定ディレクトリ、対象 config dir を `~/.claude*` から探索) | `claude`、`say` コマンド |
-| `XDG_CONFIG_HOME` / `XDG_DATA_HOME` / `XDG_STATE_HOME` | 参照 (`protocol/src/paths.ts`) | — |
-| `CCMSG_*` | 参照 (パス、HTTP、対象 config dir `CCMSG_CLAUDE_CONFIG_DIRS`、テスト口) | 起動コマンド内の `ccmsg` (daemon 接続先解決) |
-| `TMPDIR` | 参照 (添付ファイル格納先、置換済み) | 全子プロセス |
-| `CLAUDE_CONFIG_DIR` | 非参照 (対象 config dir は `HOME` の `.claude*` または `CCMSG_CLAUDE_CONFIG_DIRS`) | 起動コマンド (組み込み・kawaz 設定とも daemon 値を保持し、cwd に `.envrc` があれば上書き)。`claude update` (書き込み先 config dir は未検証) |
-| `ANTHROPIC_*` | 非参照 (翻訳は macOS Translation helper と HTTP `translate_plamo_url` で Claude 不使用) | `claude auto-mode defaults` は非依存 (実測済み)。`claude update` は未検証 |
-| Claude Code セッション変数 | 非参照 | 起動された `claude` (`CLAUDE_CODE_CHILD_SESSION` で transcript 停止)、起動コマンド内 `ccmsg` (`CLAUDE_CODE_SESSION_ID` 詐称) — いずれも実測済み |
-| `SSH_AUTH_SOCK`、`GH_CONFIG_DIR`、`DIRENV_*` | 非参照 | 起動先セッションの `git` / `gh` (cwd に `.envrc` があれば `direnv exec .` が上書き) |
-| `HYOUI_SESSION_ID` | 非参照 | 起動先セッションの hooks module (`prompt.send` の Enter、DR-0035 §3)。組み込み・kawaz 起動コマンドとも unset 済み |
-| `LANG`、`__CF_USER_TEXT_ENCODING`、`SECURITYSESSIONID`、`NIX_SSL_CERT_FILE` 等 | 非参照 | `say`、`swiftc`、`claude` (Keychain)、`say` コマンド内 `curl` 等 (未検証) |
+| `PATH` | 読む: `claude` を探す (`Bun.which`)、config を読む時に `launch_command`・`say_command`・`zsh` を絶対パスに固定する | 全部の子 |
+| `HOME` | 読む: `os.homedir()` (既定の置き場、受け持つ config dir を `~/.claude*` から探す) | claude、say のコマンド |
+| `XDG_CONFIG_HOME`、`XDG_DATA_HOME`、`XDG_STATE_HOME` | 読む: 置き場 (`protocol/src/paths.ts`) | — |
+| `CCMSG_*` | 読む: 置き場、HTTP、受け持つ config dir (`CCMSG_CLAUDE_CONFIG_DIRS`)、試験用の口 | 起動コマンドの中の `ccmsg` (daemon の置き場を見つける) |
+| `TMPDIR` | 読む: 添付の置き場 (置き換え済み) | 全部の子 |
+| `CLAUDE_CONFIG_DIR` | 読まない (受け持つ config dir は `HOME` の `.claude*` か `CCMSG_CLAUDE_CONFIG_DIRS`) | 起動コマンド (組み込みも kawaz のものも daemon の値を残して使い、cwd の `.envrc` があればそれで上書きされる)。`claude update` (どの config dir に書くか、未検証) |
+| `ANTHROPIC_*` | 読まない (翻訳は macOS の Translation の helper と HTTP の `translate_plamo_url` で、Claude を呼ばない) | `claude auto-mode defaults` は依らない (上の実測)。`claude update` は未検証 |
+| Claude Code のセッションの変数 | 読まない | 起動された claude (`CLAUDE_CODE_CHILD_SESSION` で transcript が止まる)、起動コマンドの中の `ccmsg` (`CLAUDE_CODE_SESSION_ID` で名乗る)。どちらも上の実測 |
+| `SSH_AUTH_SOCK`、`GH_CONFIG_DIR`、`DIRENV_*` | 読まない | 起動されたセッションの git・gh (cwd の `.envrc` があれば `direnv exec .` が上書きする) |
+| `HYOUI_SESSION_ID` | 読まない | 起動されたセッションの hooks module (prompt.send の Enter、DR-0035 §3)。組み込みの起動コマンドと kawaz の起動コマンドは unset する |
+| `LANG`、`__CF_USER_TEXT_ENCODING`、`SECURITYSESSIONID`、`NIX_SSL_CERT_FILE` 等 | 読まない | say、`swiftc`、claude (keychain)、say のコマンドの中の curl 等 (未検証) |
 
-## 未検証事項
+## 未検証
 
-- module の `$.process.spawn` 経路 (`sidecar begin`) で起動した daemon の実環境 (sidecar 環境からの推定)
-- `claude update` が `CLAUDECODE` 等を保持したまま動作した際の挙動変化および `CLAUDE_CONFIG_DIR` への書き込み内容 (実インストール書き換えを伴うため未実行)
-- `say` コマンド・翻訳 helper・`swiftc` から `LANG` や macOS ログイン変数を落とした際の動作
-- Linux 環境での同様の観測 (kawaz 環境は macOS のみ)
+- module の `$.process.spawn` の経路 (`sidecar begin`) で起こされた daemon の環境 (サイドカーの環境から推している)
+- `claude update` が `CLAUDECODE` 等を持って走った時に挙動が変わるか、`CLAUDE_CONFIG_DIR` に何を書くか (実物の install を書き換えるので走らせていない)
+- say のコマンド・翻訳の helper・`swiftc` が、`LANG` や macOS のログインの変数を落とした時に動くか
+- Linux での同じ観測 (kawaz の環境は macOS だけ)
 
-## 設計案の比較
+## 案
 
-daemon spawn 箇所 (`spawnDaemon`、`TMPDIR` 置換と同位置) での環境構築について 3 案を比較する (DR-0002 §2 のとおり手動 `ccmsg daemon run` は実行者の環境を維持するため、いずれの案も対象外)。
+daemon を spawn する所 (`spawnDaemon`、`TMPDIR` を置き換えているのと同じ所) で環境を作る案を 3 つ比べる。DR-0002 §2 のとおり、手で `ccmsg daemon run` した daemon は起こした人の環境のまま (どの案もそこは変えない)。
 
-- **案 A: 変数名列挙による除去**: Claude Code が子プロセスへ付与する変数名を列挙して削除する (`settings.env` 由来は残す)
-- **案 B: パターンによる除去**: `CLAUDE*`・`ANTHROPIC_*`・`AI_AGENT` を削除し、`CLAUDE_CONFIG_DIR` のみ残す (組み込み起動コマンドおよび kawaz `clean_env` と同一パターン)
-- **案 C: 許可リストによる再構築**: `PATH`・`HOME`・`USER`・`LOGNAME`・`SHELL`・`LANG`・`XDG_*`・`CCMSG_*`・`TMPDIR` 等のみを残して環境を再構築する
+- **案 A: 名前の列挙で落とす**。Claude Code がセッションの子に付ける名前を ccmsg に列挙して落とす。settings の `env` 由来は残す
+- **案 B: 形で落とす**。`CLAUDE*`・`ANTHROPIC_*` と `AI_AGENT` を落とし、`CLAUDE_CONFIG_DIR` だけ残す (組み込みの起動コマンドと kawaz の `clean_env` と同じ形)
+- **案 C: 残す名前を列挙して作り直す**。`PATH`・`HOME`・`USER`・`LOGNAME`・`SHELL`・`LANG`・`XDG_*`・`CCMSG_*`・`TMPDIR` 等の残す名前だけで daemon の環境を作る
 
-| 観点 | A: 変数名列挙で除去 | B: パターンで除去 | C: 許可リストで再構築 |
+| 観点 | A: 名前の列挙で落とす | B: 形で落とす | C: 残す名前で作り直す |
 |---|---|---|---|
-| 現観測の Claude Code 変数 | 列挙分のみ除去 (issue の一覧は 2.1.332 の Bash / hook / sidecar に対し 4 個不足: `AI_AGENT`、`CLAUDE_ENV_FILE`、`CLAUDE_PROJECT_DIR`、`CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS`) | 全除去 | 全除去 |
-| 将来バージョンでの変数追加 | 列挙更新まで漏れる (Bash / hook / module ごとに集合が異なり追従コスト高) | `CLAUDE` 接頭辞なら自動除去 (`AI_AGENT` のような別接頭辞は漏れる) | 自動除去 |
-| `settings.env` 由来 | 残る | `CLAUDE*`・`ANTHROPIC_*` は除去、それ以外 (`JJ_EDITOR`) は残る | 除去 |
-| 面・端末変数 (`CLAUDE_CONFIG_DIR`、`GH_CONFIG_DIR`、`HYOUI_SESSION_ID` 等) | 残る | `CLAUDE_CONFIG_DIR` を含め残る | 除去 |
-| 除去過剰による破損リスク | ほぼなし | シェル export の `ANTHROPIC_API_KEY`・`CLAUDE_CODE_USE_*` 等に依存する自前起動コマンドや `claude update` (daemon にない値は `keep_env` でも戻せない。組み込み起動コマンドは現行も自前 unset のため影響なし) | ユーザプロファイル変数へ暗黙依存する全子プロセス (`SSH_AUTH_SOCK` 欠如で git 署名失敗、`NIX_SSL_CERT_FILE` 欠如で curl 失敗等)。必要変数は環境依存で列挙不能 |
-| 複数 config dir 対応 | 起動元面の settings を持ち続ける | 起動元面の `CLAUDE_CONFIG_DIR` のみ残る (daemon 本体は非参照、`.envrc` なし cwd への launch 時の既定面になる) | 面情報なし (起動コマンドの既定面が消失) |
+| 今観測した Claude Code の変数 | 列挙に入れたものだけ落ちる (issue の列挙は、2.1.332 の Bash の子・hook の子・サイドカーと比べて 4 つ足りない: `AI_AGENT`、`CLAUDE_ENV_FILE`、`CLAUDE_PROJECT_DIR`、`CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS`) | 全部落ちる | 全部落ちる |
+| Claude Code の版で名前が増えた時 | 列挙を直すまで漏れる。起こし方 (Bash・hook・module) ごとに集合が違うので、全部を追う必要がある | `CLAUDE` で始まる名前なら落ちる。`AI_AGENT` のように別の形で増えると漏れる | 落ちる |
+| settings の `env` 由来 | 残る | `CLAUDE*`・`ANTHROPIC_*` の名前は落ち、それ以外 (`JJ_EDITOR`) は残る | 落ちる |
+| 面と端末の変数 (`CLAUDE_CONFIG_DIR`、`GH_CONFIG_DIR`、`HYOUI_SESSION_ID` 等) | 残る | `CLAUDE_CONFIG_DIR` も含め残る | 落ちる |
+| 落とし過ぎで壊れるもの | ほぼ無い | shell で export した `ANTHROPIC_API_KEY`・`CLAUDE_CODE_USE_*` 等を当てにする自前の起動コマンドと `claude update`。daemon に無い値は `keep_env` で戻せない (組み込みの起動コマンドは今も自分で落としているので変わらない) | 利用者の profile が付ける変数を暗に使う子の全部 (`SSH_AUTH_SOCK` が無いと起動されたセッションの git の署名、`NIX_SSL_CERT_FILE` が無いと curl 等)。何が要るかは環境ごとに違い、ccmsg からは列挙できない |
+| 複数の config dir を受け持つこと | 起こしたセッションの面の settings を持ち続ける | 起こしたセッションの面の `CLAUDE_CONFIG_DIR` だけが残る。daemon のコードは読まず、起動コマンドで cwd に `.envrc` が無い時の既定の面になる | 面を持たない。代わりに起動コマンドの既定の面が無くなる |
 
-### 推奨: 案 B
+### 推し: 案 B
 
-kawaz 裁定 (`DENV-Q1 = a`、2026-11-27) により案 B および「決めること 3」の既定値変更を採用し、DR-0002 §2 と DR-0018 §3.1 へ反映・実装した (`packages/daemon/src/env-patterns.ts`)。
+kawaz の裁定 (DENV-Q1 = a、2026-11-27) で案 B と「決めること」3 の既定の変更を採り、DR-0002 §2 と DR-0018 §3.1 に反映して実装した (`packages/daemon/src/env-patterns.ts`)。
 
-1. Claude Code の付与変数は起動経路 (Bash / hook / module) とバージョンで集合が異なり (`CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS` は 2.1.322 になく 2.1.331 以降で追加)、すでに issue 列挙から 4 個漏れていた。列挙方式 (A) は継続追従が必要かつ漏れに気付きにくい
-2. 観測した Claude Code 変数はすべて `CLAUDE` 始まりか `AI_AGENT` であり、`CLAUDE*`・`ANTHROPIC_*` パターンなら `settings.env` 由来の大半も一括除去できる。daemon 本体はこれらを参照せず、最小環境での `peers`・launch・`claude --version`・`auto-mode defaults` 動作も実測済み
-3. 組み込み起動コマンド・kawaz `clean_env`・DR-0066 agy 既定と同一パターンになり、daemon 境界の環境ルールが一貫する
-4. 案 C は面・端末変数まで落とせる一方、除去過剰で壊れる依存を ccmsg 側から列挙できず `keep_env` のような救済手段もない
+1. Claude Code が付ける変数は、起こし方 (Bash・hook・module) と版で集合が違い (`CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS` は 2.1.322 の子に無く 2.1.331 以降の子にある)、issue の列挙 (Bash の子だけを見たもの) に無い名前が既に 4 つある。名前の列挙 (A) は追い続ける必要があり、漏れは目に見えない
+2. 観測した Claude Code の変数は全部 `CLAUDE` で始まるか `AI_AGENT` で、`CLAUDE*`・`ANTHROPIC_*` の形は settings の `env` 由来の大半も一緒に落とす。daemon のコードはこれらを読まず、最小の環境で daemon の `peers`・launch と、claude の `--version`・`auto-mode defaults` が動いた (実測)
+3. 同じ形を組み込みの起動コマンド・kawaz の `clean_env`・DR-0066 の agy の既定が既に使っていて、daemon の外へ出る環境の規則が 1 つになる
+4. C は面と端末まで落とせるが、落とし過ぎた時に壊れるものを ccmsg から列挙できず、`keep_env` のような戻し方も無い
 
-案 B の弱点:
+B の悪い面:
 
-- `AI_AGENT` はパターン外のため個別指定となり、同様の別接頭辞変数が追加されると漏れる
-- 起動元面の `CLAUDE_CONFIG_DIR` が残る (daemon 本体は非参照だが、`.envrc` のない cwd への launch で既定面になる)
-- `JJ_EDITOR` のようなパターン外の `settings.env` 変数および端末変数 (`HYOUI_SESSION_ID` 等) は残る
-- シェルから `ANTHROPIC_*` や `CLAUDE_CODE_*` を渡しているユーザの `claude update` や自前起動コマンドにはそれらの値が届かなくなる
+- `AI_AGENT` は形に当たらない名前として個別に書く。同じ形の外の名前が増えれば漏れる (A と同じ弱さが一部に残る)
+- `CLAUDE_CONFIG_DIR` (起こしたセッションの面) が残る。daemon のコードは読まないが、`.envrc` の無い cwd への launch の既定の面になる
+- `JJ_EDITOR` のような settings の `env` の形の外の名前と、端末の変数 (`HYOUI_SESSION_ID` 等) は残る
+- shell から `ANTHROPIC_*` や `CLAUDE_CODE_*` を渡して使っている人の `claude update` と自前の起動コマンドには、それが届かなくなる
 
-### 「決めること」3 点に対する推奨
+### 「決めること」への推し
 
-**1. 除去範囲 (変数名列挙 vs パターン)**
+**1. 落とす変数の範囲 (名前の列挙か形か)**
 
-| 選択肢 | 内容 |
+| 選択肢 | 意味 |
 |---|---|
-| 変数名列挙 | Claude Code のセッション付与変数のみ削除。`settings.env`・シェル由来 `CLAUDE*` は残る。バージョンや起動経路追加で漏れる |
-| パターン (`CLAUDE*`・`ANTHROPIC_*`・`AI_AGENT` を除去し `CLAUDE_CONFIG_DIR` を保持) | Claude Code 付与・`settings.env`・シェル由来を区別せず一括除去 |
+| 名前の列挙 | Claude Code がセッションごとに付けるものだけを落とす。settings の `env` と shell から来た `CLAUDE*` は残る。版と起こし方で増えた名前は漏れる |
+| 形 (`CLAUDE*`・`ANTHROPIC_*`、`AI_AGENT`、`CLAUDE_CONFIG_DIR` を残す) | Claude Code の付けるものと、settings の `env` の `CLAUDE*`・`ANTHROPIC_*` と、shell から来たそれらを区別せずに落とす |
 
-推奨: パターン (理由は推奨案 B の 1〜3)。
+推し: 形。理由は上の推しの 1〜3。
 
-**2. `settings.env` 由来値の扱い**
+**2. settings の `env` 由来の値の扱い**
 
-| 選択肢 | 内容 |
+| 選択肢 | 意味 |
 |---|---|
-| 保持したままにする | 起動元面の設定を daemon が保持し子プロセスへ伝播する。起動先 `claude` は同名変数を自前 `settings.env` で上書きするが、相手側にない変数は残留する |
-| パターンで除去 (案 B に内包) | `CLAUDE*`・`ANTHROPIC_*` が落ち、パターン外 (`JJ_EDITOR`) のみ残る |
-| `settings.json` を読んで同名変数を除去 | CLI が `CLAUDE_CONFIG_DIR` 配下の `settings.json` から `env` キーを読んで除去。パターン外も落とせるが、settings 階層 (user / project / local / managed / `--settings`) を Claude Code と一致させる必要があり、同名シェル変数とも区別不能 |
+| 持ったままにする | daemon が起こしたセッションの面の設定を持ち、その子 (起動コマンド等) に配る。起動された claude は自分の settings の `env` で同じ名前を上書きするが、相手の settings に無い名前はそのまま届く |
+| 形で落とす (案 B に含まれる) | `CLAUDE*`・`ANTHROPIC_*` の名前が落ちる。形の外の名前 (`JJ_EDITOR`) は残る |
+| settings を読んで同じ名前を落とす | CLI が `CLAUDE_CONFIG_DIR` の `settings.json` の `env` の名前を読んで落とす。形の外の名前も落ちるが、settings の層 (user・project・local・managed・`--settings`) を Claude Code と同じに合わせる必要があり、同じ名前の shell の値と区別できない |
 
-推奨: パターンで除去し `CLAUDE_CONFIG_DIR` のみ保持する。`CLAUDE_CONFIG_DIR` まで落とすと `keep_env` で復元できず、`.envrc` なし cwd への launch が既定 `~/.claude` にフォールバックする (kawaz 環境では `~/.claude` を利用不可にしている)。どの面で起動するかは起動コマンドの責務 (DR-0018 §3.1・§3.5) とし、daemon が残すのは既定面用の値に留める。
+推し: 形で落とす。`CLAUDE_CONFIG_DIR` は残す。落とすと daemon に無い値を `keep_env` で戻せず、`.envrc` の無い cwd への launch が claude の既定の config dir に落ちる (kawaz の環境では既定の `~/.claude` は使えないようにしてある)。どの面で起動するかは起動コマンドの責務 (DR-0018 §3.1、§3.5) で、daemon が残すのは起動コマンドの既定の値までにとどめる。
 
-**3. 起動コマンド `clean_env` の既定値**
+**3. 起動コマンドの `clean_env` の既定**
 
-| 選択肢 | 内容 |
+| 選択肢 | 意味 |
 |---|---|
-| 空 (`[]`) のまま | CLI spawn の daemon は案 B で掃除済みだが、手動 `ccmsg daemon run` (セッション Bash からの検証用 daemon 等) の起動コマンドには起動元セッション変数がそのまま渡る |
-| 既定値を `clean_env: ["CLAUDE*", "ANTHROPIC_*", "AI_AGENT"]`、`keep_env: ["CLAUDE_CONFIG_DIR"]` に変更 | daemon の起動方法によらず Claude Code 変数が起動コマンドへ渡らない。組み込み起動コマンドおよび DR-0066 agy 既定とも一致 |
+| 空のまま | CLI が spawn した daemon は案 B で掃除済みなので届かない。手で `ccmsg daemon run` した daemon (セッションの Bash から起こした検証用の daemon を含む) の起動コマンドには、そのセッションの変数がそのまま届く |
+| 既定を `clean_env: ["CLAUDE*", "ANTHROPIC_*", "AI_AGENT"]`、`keep_env: ["CLAUDE_CONFIG_DIR"]` にする | daemon の起こされ方によらず、起動コマンドに Claude Code の変数が届かない。組み込みの起動コマンド・DR-0066 の agy の既定と同じ形になる |
 
-推奨: 既定値を変更する。手動起動 daemon で起動コマンドへ変数が渡ると、起動セッションが一覧に出ず transcript も残らない・起動コマンド内 `ccmsg` が起動元セッションを詐称する (いずれも実測済み) というサイレントな不具合が生じる。トレードオフとして、`clean_env` を明示設定済みの config では上書きされず、またシェルから `ANTHROPIC_*` を渡したい自前起動コマンドは `keep_env` に明記する必要がある。
+推し: 既定を変える。手で起こした daemon の起動コマンドに届いた時の害は、起動したセッションが一覧に出ず transcript も残らない、起動コマンドの中の `ccmsg` が起こしたセッションを名乗る (どちらも実測) で、どちらも黙って起きる。悪い面: `clean_env` を明示した config では既定は置き換わるので効かない。shell から `ANTHROPIC_*` を渡したい自前の起動コマンドは、その名前を `keep_env` に書く必要がある。
 
 ## 検証の詳細
 
-### 条件・手順
+### 条件
 
-- 変数名抽出コマンド: `ps -E -ww -o command= -p <pid> | tr ' ' '\n' | grep -oE '^[A-Za-z_][A-Za-z0-9_]*='` (値に空白を含み後続が `NAME=` 形式の場合は誤検出の可能性あり、`session-env.ts` の `parsePsEnv` と同制約)。値は一切出力せず
-- `claude` 実測: 隔離 config dir (`SessionStart` hook のみ設定)、ダミー `ANTHROPIC_API_KEY`、閉ポート向け `ANTHROPIC_BASE_URL`、`env -i` ベース環境を使用。`claude -p` は 40〜60 秒タイムアウトで終了 (API 未到達のため無応答)。対話 `claude` は専用ソケット tmux で起動し、ダミーキー受諾後の画面を確認して終了
-- hook 出力は `CLAUDE_CODE_SESSION_ID` と hook 入力 `session_id` / 偽 ID の一致有無、messaging ソケット・トークンの偽値一致有無、`CLAUDE_CODE_CHILD_SESSION` 有無、および `CLAUDE` / `ANTHROPIC` / `AI_AGENT` / `CCMSG` 接頭辞変数名のみ記録
-- 隔離 daemon は作業用 jj workspace の `packages/cli/src/index.ts` を CLI として spawn。state / config / data dir は一時ディレクトリ、HTTP は `127.0.0.1` 別ポート。launch は user として `session_launch` op (model / effort 付き) を送信し、終了時に `daemon stop` で停止・残存プロセスなしを確認
+- 名前の取り出しは `ps -E -ww -o command= -p <pid> | tr ' ' '\n' | grep -oE '^[A-Za-z_][A-Za-z0-9_]*='`。値に空白があり、その続きが `NAME=` の形の時は余計な名前を拾いうる (`session-env.ts` の `parsePsEnv` と同じ限界)。値は出力していない
+- claude の実測は、隔離した config dir (settings には `SessionStart` hook だけ)、ダミーの `ANTHROPIC_API_KEY`、閉じたポートの `ANTHROPIC_BASE_URL`、`env -i` で作った環境。`claude -p` は 40〜60 秒の timeout で止めた (API に届かないので応答は無い)。対話の claude は専用の socket の tmux で起動し、ダミーの key を受け入れた後の画面を見て止めた
+- hook は、`CLAUDE_CODE_SESSION_ID` と hook の入力の session_id・偽の session id との一致、messaging の socket と token の偽の値との一致、`CLAUDE_CODE_CHILD_SESSION` の有無、`CLAUDE` / `ANTHROPIC` / `AI_AGENT` / `CCMSG` で始まる名前だけを書いた
+- 隔離した daemon は、作業用の jj workspace の `packages/cli/src/index.ts` を CLI として呼んで spawn させた。state / config / data dir は一時ディレクトリ、HTTP は `127.0.0.1` の別のポート。launch は user として `session_launch` の op を送った (model と effort を付けた)。終わりに `daemon stop` で止め、プロセスが残っていないことを見た

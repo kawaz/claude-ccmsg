@@ -1,4 +1,4 @@
-// Terminal タブの iframe パネル。
+// Terminal タブの iframe パネル (docs/issue/archive/2026-07-21-webui-terminal-tab-embed.md)。
 // 外部 hyoui web gateway の embed ページ (`/sessions/<HYOUI_SESSION_ID>?embed=1`
 // = ヘッダ無しのターミナル + resume バナー + input 欄) を iframe で埋め込む。
 // ccmsg 側はターミナル描画/入力ロジックを一切持たず iframe を出すだけ。

@@ -256,8 +256,10 @@ describe("a btw comment in the Timeline", () => {
     expect(calls.retries).toEqual(["c0001"]);
   });
 
-  // DR-0062 §12: btw 回答のフッタには応答・comment_reply と同じく md / source タブがある
-  // (source は範囲選択コメント対象外、本文未到着の回答には出さない)。質問側もコメントバブルのフッタに独自タブを持つ。
+  // 何を保証するか (DR-0062 §12、kawaz 2026-11-24): btw の答えの足元に、応答・comment_reply
+  // の返信と同じ md / source のタブがある。md は markdown の描画、source は答えの原文そのもの
+  // (範囲選択でコメントする文字にはしない)。本文がまだ無い答えにはタブを出さない。質問の側は
+  // 人のコメントの吹き出しの足元に自分のタブを持つ (DR-0062 §12、kawaz 2026-11-25)。
   test("the answer's text is drawn as markdown under md and as written under source", async () => {
     const text = "**太字** と `code`";
     const { root } = await open([question(), answer({ body: text })]);
@@ -364,8 +366,10 @@ describe("the btw's look (app.css)", () => {
     sheet = null;
   });
 
-  // DR-0062 §12: btw 項目は外枠を持たず、質問は通常のコメント破線バブル、回答は comment_reply と
-  // 同じ返信バブル (応答背景 + 左アクセント線) で描画し、双方のヘッダに btw バッジを付ける。
+  // 何を保証するか (DR-0062 §12、kawaz 2026-11-24): btw の項目は全体を囲む枠を持たない。
+  // 質問の側は普通のコメントと同じ点線の吹き出し、答えの側は comment_reply の返信と同じ
+  // 吹き出し (応答の地と左の縁) で、どちらの頭にも btw のバッジが付く。btw でないコメント
+  // にバッジは付かない。
   test("no frame around it; the question a comment's bubble, the answer a reply's, both badged", async () => {
     const plain = question({
       cid: "c0009",
@@ -496,9 +500,11 @@ describe("the 解決済み button of a btw (DR-0062 §6, P14)", () => {
       ) ?? []),
     ].map((button) => button.className);
 
-  // btw の質問・回答バブル双方の内側下端行右端に「✔️解決済み」ボタンを常時表示し
-  // (完了した回答では「返信」の左隣、質問では単独)、押下でスレッドを解決済みにする
-  // (解決済みは「✅解決済み」表示、バブル外フッタやモデル/時刻行には出さない)。
+  // 何を保証するか (kawaz 2026-11-24): btw の質問と答えの吹き出しのどちらにも「✔️解決済み」の
+  // 文字付きのボタンが hover を待たずに見えていて、押すとそのスレッドを解決にする (印は daemon が最初のコメントに付ける)。
+  // 置き場は吹き出しの内側の下端の行の右端: 終わった答えは「返信」のすぐ左、「返信」を持たない質問は
+  // ボタンだけ。吹き出しの外 (足元・答えの下の model と時間の行) には無い。
+  // 解決済みのスレッドでは「✅解決済み」になる。
   test("the question and the answer both have ✔️解決済み; pressed, it resolves the thread", async () => {
     const { root, calls } = await open([question(), answer()]);
     const btw = btwOf(root);

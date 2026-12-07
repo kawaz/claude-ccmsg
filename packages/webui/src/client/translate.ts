@@ -3,10 +3,12 @@ import { withoutAttachmentLinks } from "./attachment-path.ts";
 import { setBounded } from "./bounded-map.ts";
 
 // TL 本文 (thinking / assistant 応答) の原文 → 日本語訳を提供する薄いレイヤ。
-// Chrome built-in Translator API (`Translator.create(...)`) を使うため、
-// 非対応ブラウザ / OS では `hasTranslatorApi()` が false を返し、訳タブ自体を出さない。
+// Chrome built-in Translator API (https://developer.chrome.com/docs/ai/translator-api)
+// をグローバル `Translator.create(...)` 経由で使う。バンドルした翻訳ライブラリではなく
+// ブラウザ内蔵モデルを使うため、非対応ブラウザ / OS では `hasTranslatorApi()` が false を
+// 返し、訳タブ (components/timeline/translation.ts の translationTabItems) 自体を出さない。
 //
-// 段落 (`\n\n`) 単位で分割し、既に日本語主体の段落は翻訳をスキップする
+// Design rationale: 段落 (`\n\n`) 単位で分割し、既に日本語主体の段落は翻訳をスキップする
 // (Translator API に日本語を渡すと崩れることがあるため)。失敗した段落は原文へ
 // fallback し、一部失敗で全体が壊れないようにする。
 
@@ -32,8 +34,9 @@ const LATIN_ALNUM_RE = /[A-Za-z0-9]/g;
  *
  * 「日本語を 1 文字でも含めばスキップ」だと、英文 thinking に日本語の短い引用が
  * 混ざっただけで段落全体が翻訳対象から外れてしまう。日本語文字と英数文字の比率で
- * 判定し、0.1 以下なら日本語引用を含む英文として翻訳に回す
- * (英文中心＋日本語一言の引用は実例で ~0.06、日本語技術文は英単語混じりでも ~0.19 以上)。
+ * 判定し、0.1 以下なら日本語引用を含む英文として翻訳に回す。
+ * 英文中心＋日本語一言の引用は実例で 0.06。逆側の日本語技術文は、英単語の方が
+ * 1 語あたりの文字数が多くても、骨格の かな が効いて 0.1 を上回る (識別子 4 連の実例で 0.19)。
  * 識別子が極端に多い日本語 1 文は翻訳に回り得るが、その場合も原文タブは無傷で残る。 */
 const JAPANESE_RATIO_THRESHOLD = 0.1;
 
@@ -181,9 +184,12 @@ export type PartialTextListener = (partialText: string) => void;
 
 /** 段落ごとの Promise を resolve した順に `results` へ反映しながら待つ。
  *
- * 全段落の完了を待つと長い thinking で表示が原文のまま固まるため、
- * 届いた段落から順次 `onPartial` へ流して段階的に訳文へ差し替える。
- * 翻訳不要・失敗の段落は初期値の原文がそのまま残る。 */
+ * Design rationale: `Promise.all` の結果だけを返すと、1 テキスト内の全段落が
+ * 揃うまで表示が原文のまま固まる (15 段落 thinking で数分)。段落は互いに
+ * 独立に訳せるので、届いたものから順に onPartial へ流して部分的に訳文へ
+ * 差し替えられるようにする。翻訳不要な段落と失敗段落は原文が入った初期値の
+ * ままなので、初期状態から「確定した原文」として扱われる。最終戻り値は
+ * 全段落結合後の完成訳文。 */
 export async function joinProgressively(
   paragraphs: string[],
   translateOne: (paragraph: string) => Promise<string>,
@@ -315,7 +321,7 @@ export function hasCachedHostText(text: string): boolean {
 /** host で 1 段落を翻訳する。日本語主体の段落・空段落は daemon へ送らず、
  * request / daemon / helper のどの失敗もその段落の原文へ fallback する。
  *
- * daemon の translate op は `texts: string[]` を受け取れるが、常に 1 段落 1 op で送る。
+ * Design rationale: daemon の translate op は `texts: string[]` を受け取れるが、常に 1 段落 1 op で送る。
  * helper は直列処理のため複数段落を束ねると末尾の長文が終わるまで 1 段落も表示できない。
  * 段落ごとに独立 op を投げることで、総時間が多少増えても訳を段階的に表示できる。 */
 function translateParagraphOnHost(

@@ -213,7 +213,8 @@ export function prefillSidebarState(prefill: ResumePrefill): SidebarUrlState {
   };
 }
 
-/** The cwd picker has two display modes — "editing" shows the unified
+/** docs/issue/archive/2026-07-17-session-creator-cwd-picker-unify.md: the cwd
+ * picker has two display modes — "editing" shows the unified
  * search/direct-entry input plus CwdTree, "confirmed" shows the picked path as
  * text with an edit (✎) button. Kept beside the form rather than in it — mode
  * is presentation state, not part of the launch. */

@@ -1,4 +1,4 @@
-# DR-0045: hooks module は会話行を daemon へ流すだけに徹し、daemon が行を正本として webui 中継・say 副作用・既読管理を担う
+# DR-0045: hooks module はセッションの会話の行を daemon に流すだけにし、daemon が行を正本として webui への中継・say の副作用・既読を持つ
 
 - Status: Accepted (2026-10-28、kawaz 裁定。launch は 2026-10-29 の裁定で §6 を改める) — ✅ 実装済み (§9 の段階 1〜3)
   - 段階 1: module の push (`hooks/transcript-push.ts`)、op `transcript_push`、daemon の relay (`transcript-relay.ts`)、`transcript_subscribe` の付け替え。実機の観測は [findings](../findings/2026-10-28-transcript-push-live-verify.md)
@@ -8,207 +8,205 @@
 
 ## Context
 
-従来の daemon はセッションの transcript jsonl を独自に tail していた (`transcript.ts` の Watch: `fs.watch` と poll で追記を検知してリスナーへ配信)。この tail の利用者は次の 4 つである:
+daemon は、セッションの transcript の jsonl を自分で読んで追っている (`transcript.ts` の Watch。fs.watch と poll で追記を検知し、行を listener に配る)。その tail の利用者は次の 4 つ:
 
-- webui の Timeline live 更新 (`transcript_subscribe` → `ev:"transcript"`、継ぎ目は byte offset)
+- webui の Timeline の live 更新 (`transcript_subscribe` → `ev:"transcript"`、継ぎ目は byte offset)
 - Status タブの fold (`session_status_subscribe`、[DR-0020](./DR-0020-session-status-tab.md) §3.1)
-- サイドバーの API error 監視 (`session-errors.ts`)
-- 最後のユーザ入力時刻の監視 (`session-user-input.ts`)
+- サイドバーの API error の監視 (`session-errors.ts`)
+- 最後のユーザ入力の時刻の監視 (`session-user-input.ts`)
 
-一方、エージェント tool の副作用は module のハンドラが CLI を起動して実行していた:
+エージェントの tool の副作用は、module の handler が CLI を起こして行っている。
+- `say`: `ccmsg say` が daemon に記録を送って `/usr/bin/say` を起こす。daemon は記録をメモリに持って webui に配り、webui は時刻で TL に差し込む
+- `launch`: `ccmsg sidecar launch` が daemon に起動させ、その返事を tool の結果にする
 
-- `say`: `ccmsg say` が daemon へ記録を送り `/usr/bin/say` を実行。daemon は記録をメモリに保持して webui へ配信し、webui が時刻で TL に差し込む
-- `launch`: `ccmsg sidecar launch` が daemon に起動を依頼し、応答を tool 結果にする
-
-hooks module は会話行の追加を `session.append` (`{ message, door, origin, uuid, agentId? }`) で受け取れる。また module → daemon の通信は、軽量な常設経路 ([DR-0046](./DR-0046-module-op-over-http.md)、現行は [DR-0071](./DR-0071-module-pipe-connection.md)) で行えるようになった。
+module は会話の行の追加を `session.append` (`{ message, door, origin, uuid, agentId? }`) で見られる。module → daemon の口は、daemon の Unix socket 上の HTTP の 1 endpoint (`POST /op`、DR-0046) になる。
 
 kawaz 2026-10-28 の裁定:
-
-- module は会話行を解釈せずそのまま daemon へ流す
-- daemon がその行を正本として webui 中継・副作用 (`say` 発声など)・既読管理を一元的に担う
-- transcript の常時 tail は廃止する。ライブ更新は push 起点とし、終了済みセッションの履歴のみファイルから読む
-- module の責務は engine イベント処理に限定する
+- module はセッションの会話の行を、何も考えずに daemon へ流す
+- daemon はその行を正本として持ち、webui へ中継し、行をパターンマッチして副作用 (say の発声、launch の起動) を自分で実行し、既読も持つ
+- transcript の tail は廃止する。ライブは push で受け、閉じたセッションの履歴だけをファイルから読む
+- module の役目は engine のイベント処理に限る
 
 ## Decision
 
-```mermaid
-flowchart LR
-  M["hooks module (session.append)"] -->|"op: transcript_push"| D["daemon (transcript-relay)"]
-  D -->|"経路(b): e.message を直接検査"| E["row-effects (say / permit 発声)"]
-  E -->|"stdin JSON"| SC["say_command / 組み込み say"]
-  D -->|"経路(c): uuid 出現を局所再読込"| J["transcript jsonl"]
-  J -->|"完全な jsonl 行"| F["fold (Status / API error / ユーザ入力 / say未読)"]
-  J -->|"byte offset 付き行"| W["webui (ev:transcript / ev:say_unread)"]
-```
+### 1. 境界
 
-### 1. 責務境界
-
-| 担当 | 責務 |
+| 持ち手 | 持つもの |
 |---|---|
-| hooks module | engine イベント処理のみ。tool 応答 (`tool.call`)、`turn.step` (request 上書き、[DR-0041](./DR-0041-request-model-effort-override.md))、`turn.abort` ([DR-0044](./DR-0044-turn-abort.md))、`permit` ダイアログ ([DR-0040](./DR-0040-permit-request-tool.md))、prompt 差し込み ([DR-0035](./DR-0035-user-input-via-composer-fill.md))、セッション事実 (`session_facts`)。会話行は解釈せず daemon へ転送する (§2) |
-| daemon | ライブセッションの会話行の正本 (§3)。webui 中継 (§4)。行からの状態導出 (Status fold、API error、最終ユーザ入力、say・許可依頼の未読) (§5、§7、[DR-0040](./DR-0040-permit-request-tool.md) §4)。行起点の副作用 (`say` 発声、`permit` 音声) (§6) |
-| webui | daemon 配信行と `transcript_read` 履歴の描画。🔔 は `say` の `tool_use` 行、許可依頼バブルは `permit` の `tool_use` 行から描く (§7、DR-0040 §7) |
+| hooks module | engine のイベント処理だけ。tool への応答 (`tool.call`)、`turn.step` (request の上書き、[DR-0041](./DR-0041-request-model-effort-override.md))、`turn.abort` ([DR-0044](./DR-0044-turn-abort.md))、`permit` のダイアログ ([DR-0040](./DR-0040-permit-request-tool.md))、prompt の差し込み ([DR-0035](./DR-0035-user-input-via-composer-fill.md))、セッションの事実 (`session_facts`)。会話の行は解釈せずに daemon へ流す (§2) |
+| daemon | ライブのセッションの会話の行の正本 (§3)。webui への中継 (§4)。行から導く状態 (Status の fold、API error、最後のユーザ入力、say と許可依頼の未読) (§5、§7、[DR-0040](./DR-0040-permit-request-tool.md) §4)。行をきっかけにした副作用 (say の発声) と、`permit_request` を受けた時の音声 (§6) |
+| webui | daemon から届く行と、`transcript_read` で読む履歴の描画。🔔 は say の tool_use の行から、許可依頼のバブルは `permit` の tool_use の行から描く (§7、DR-0040 §7) |
 
-- module の無いセッションはライブ更新も副作用も持たず、daemon が tail で拾い直すフォールバック経路は作らない ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §7 の `no_module`)。履歴のみ `transcript_read` でファイルから参照できる
+- module の無いセッションは、ライブの更新も副作用も持たない。daemon が tail で拾い直す経路は作らない ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §7 の no_module)。履歴は `transcript_read` でファイルから読める
 
-### 2. 行の push 経路
+### 2. 口: 行の push
 
-- module は `session.append` hook で受け取った `e` から `message` / `uuid` / `agentId` / `door` / `origin` をそのまま daemon へ送る。`say` や `launch` の `tool_use` かどうかは module で解釈しない
-- content が空の行は送らない。jsonl に書かれない行を送ると daemon が存在しない行を待ってしまうためである。content が空でも書かれる行 (`hook_non_blocking_error`) は後続行の jsonl 読込で拾われる
-- 経路は module と daemon を繋ぐ中継プロセス接続 ([DR-0071](./DR-0071-module-pipe-connection.md)) 上の op `transcript_push { rows: [...] }` (session role)。その接続で run が名乗っているセッションの会話として受け取る
-- 送信順序は発生順とし、直列 1 本で前リクエストの応答を待ってから次を送る (daemon 側で並び替えない)。応答待ちの間に溜まった行は 1 リクエストにまとめる
-- 送信失敗 (`no_daemon` / `outdated` / `unanswered`) 時は行を破棄して debug log に 1 行残し、再送しない。欠落行は次回登録時の追いつき読込 (§3) で補完する
-- subagent / teammate の行 (`agentId` 付き) も送信し、daemon が `agentId` で main 行と分離して扱う
+- module は `session.append` の hook で、受けた `e` から `message` / `uuid` / `agentId` / `door` / `origin` をそのまま daemon に送る。中身は読まない (say や launch の tool_use かを module は判断しない)
+- content が空の行は送らない。jsonl に行が書かれないため (送ると daemon が書かれない行を待つ)。content が空でも書かれる行 (`hook_non_blocking_error`) は、後に続く行の読みで jsonl から来る
+- 経路は module が daemon と繋いでいる中継プロセスの接続 ([DR-0071](./DR-0071-module-pipe-connection.md)) の op `transcript_push { rows: [...] }`。session role で、行はその接続で run が名乗っている session の会話として受ける
+- 送る順は発生の順。module は送りを 1 本の直列に並べ、前の送りの返事を待ってから次を送る (行の順を daemon 側で並べ直さない)。返事を待つ間に溜まった行は 1 回の要求にまとめる
+- 送りが届かない (`no_daemon` / `outdated` / `unanswered`) 時は、その行を捨てて debug log に 1 行書く。module は再送しない。抜けた行は、daemon が次の初期登録の追いつき (§3) で拾う
+- subagent / teammate の行 (`agentId` 付き) も送る。daemon は `agentId` で main の行と分けて扱う
 
-**観測結果 (段階 0、[findings](../findings/2026-10-28-session-append-vs-jsonl.md)、Claude Code 2.1.312、`claude -p`)**:
-
-- uuid を持つ jsonl 行は全種 (user、assistant、各種 attachment、`system` の `compact_boundary`、subagent 行) が `session.append` で届く
-- uuid を持たない行 (`queue-operation`、`api-request*`、`atis-latch`、`tools-used`、`last-prompt`、`cost-state`、`mode`) は来ない
-- jsonl に書かれない append が存在する:
+**観測 (段階 0、[findings](../findings/2026-10-28-session-append-vs-jsonl.md)、Claude Code 2.1.312、`claude -p`)**:
+- uuid を持つ jsonl の行は、全種が append で来る。user、assistant、attachment の各種、`system` の compact_boundary、subagent の行 (`agentId` 付き) のすべて
+- uuid を持たない行は来ない。`queue-operation`、`api-request*`、`atis-latch`、`tools-used`、`last-prompt`、`cost-state`、`mode`
+- jsonl に行の無い append がある:
   - `door: "queue"` の user
-  - content が空の `hook_success` attachment (`door: "hook-context"`、出力なしで終わった hook ごとに 1 件、findings §6)
-  - compaction 後に残存行が同一 uuid で再送されるケース
-- `e.message` は jsonl 行そのものではなく API message 形式 (`{ type, role?, name?, content }`) であり、timestamp、`parentUuid` / `isMeta` / `promptSource` / `origin`、assistant の `usage` / `model`、tool_result の `toolUseResult`、attachment の構造データを含まない
-- assistant と tool_result の `content` は jsonl と一致し、append 順も main・各 subagent それぞれで jsonl 行順と一致する
-- append 時点 (`next(e)` 実行後を含む) では jsonl にまだ行が書かれておらず、実際の書き込みは 20〜200 ms 遅れる
+  - content が空の `hook_success` の attachment (`door: "hook-context"`)。何も言わずに終わった hook が走るたびに 1 件 ([findings](../findings/2026-10-28-session-append-vs-jsonl.md) の §6)
+  - compaction の後には、残した行が同じ uuid でもう一度来る
+- `e.message` は jsonl の行ではない。API の message の形 (`{ type, role?, name?, content }`) で、次が含まれない:
+  - timestamp
+  - `parentUuid` / `isMeta` / `promptSource` / `origin`
+  - assistant の `usage` / `model`
+  - tool_result の `toolUseResult`
+  - attachment の構造 (`e` は描画された文だけ)
+- assistant と tool_result の `content` は jsonl と同じ
+- append の順は、jsonl の行の順と同じ (main と各 subagent のそれぞれで)
+- append の時点 (`next(e)` の後も) では jsonl にまだ行が無い。書き込みは 20〜200 ms 後
 
-**用途別の正本方針** (kawaz 2026-10-28): 会話行の正本は transcript jsonl とし、用途ごとに (b) と (c) を使い分ける:
+**決め方** (kawaz 2026-10-28): 用途ごとに源を分ける。会話の行の正本は、セッションの transcript の jsonl。(a)〜(c) は次のとおり:
+- (a) daemon が `e.message` を行の形に直す: attachment の構造・usage・timestamp が `e` に無いので、直せない
+- (b) push の `e.message` を正本にする: 副作用 (§6) はこれで足りる。必要なのは tool_use の `id` / `name` / `input` で、jsonl と同じものが来る
+- (c) push を合図に jsonl の続きを読む: 中継 (§4) と fold (§5) は jsonl の行が要るので、これを採る
 
-- (a) `e.message` から jsonl 行を再構築する案: attachment 構造・usage・timestamp が欠けるため不可
-- (b) push の `e.message` を直接使う: **副作用 (§6)** に採用。必要な `tool_use` の `id` / `name` / `input` は jsonl と同一の値が届く
-- (c) push を合図に jsonl の続きを読む: **中継 (§4)・fold (§5)・say 未読 (§7)** に採用。未読は追いつき読込でも構築するため、push と追いつきを 1 経路に揃えられ、say 時刻も行の timestamp から取れる
+副作用を (b)、中継と fold と say の未読 (§7) を (c) にする。用途ごとに要るものが違い、互いに独立している。未読は追いつきの読みでも作るので、push と追いつきを 1 つの経路で扱える (c) の fold にし、say の時刻は行の timestamp から取る。(c) の読み方:
+- daemon はセッションごとに jsonl の読み終わりの位置を持つ。push が来たら、そこから続きを読む
+- 行は append より後に書かれる (実測で 20〜200 ms 後)。そこで、push で受けた uuid の行が jsonl に現れるまで、そのファイルだけを短い間隔で読み直す。上限 (例 5 秒) を過ぎたら 1 回最終読みをして諦める。待ちは push ごとの局所的な再試行で、待つ uuid が無ければ何も読まない。常時の Watch も FSEvents も使わない
+- 読んだ行を uuid で重ねて §4・§5 に流す。`door: "queue"` の append と、uuid の重なる二度目の append は読みの対象にしない
+- 上限で諦めた行は、次の push の読みで拾われる (読み終わりの位置から続きを読むので)
 
-(c) の読込動作:
-
-- daemon はセッションごとに jsonl の読込済み位置を保持し、push 受信時にそこから続きを読む
-- 書き込み遅延 (20〜200 ms) に対応するため、push で受けた uuid が jsonl に現れるまでそのファイルのみ短い間隔で再読込する。上限 (例: 5 秒) を超えたら最終読込を 1 回行って打ち切る。常時の `fs.watch` も FSEvents も使わず、待つ uuid が無ければ一切読まない
-- 読んだ行を uuid 重複除去のうえ §4・§5 へ流す。`door: "queue"` の append と既読 uuid の再 append は待機対象にしない
-- 上限超過で取り逃した行も、次の push の読込で読込済み位置から続けて拾われる
-
-対話セッション (composer プロンプト、stream 中のプロンプト、peer メッセージ) でも同一挙動を確認済み (findings §5)。tool 実行中の入力が `queued_command` attachment になるケースのみ未観測。
+対話のセッションでも、同じ結果だった (findings の §5)。composer の prompt、stream の最中に打った prompt、peer のメッセージ (stream の最中と idle の時) を見た。tool の実行中に打った prompt が `queued_command` の attachment になる場面は未観測
 
 ### 3. 正本と追いつき
 
-- module の初期登録 (中継接続の `module_hello` で run が名乗った時、DR-0071 §3) に、daemon は対象セッションの jsonl を先頭から 1 回読んで追いつく。以後は push を合図に追従する
-- 重複除去は行の `uuid` で行う。追いつき読込と push の重なりや compaction 後の同一 uuid 再送を除外する。uuid を持たない行は push されないが、必要な分は §2 (c) の jsonl 読込で得られる
-- daemon は会話全文をメモリに保持しない。保持するのは各 fold の状態と重複除去用の uuid 集合 (ライブセッション分) のみとする
-- 終了したセッション (module run が離脱) の uuid 集合と fold は破棄する。履歴閲覧は `transcript_read` がファイルから直接行う
-- 実装仕様 (`transcript-relay.ts`):
-  - **live 定義**: module run が `module_hello` (旧版 module はサイドカーの `sidecar_hello`、DR-0071 §5) で名乗ってから接続終了または harness 離脱まで。live 化時に 1 度だけ追いつき、同一 run の再名乗りではやり直さない
-  - **追いつき読込**: ファイル先頭から現在末尾まで、チャンクごとに event loop を明け渡して読み込み ([DR-0029](./DR-0029-async-io-principle.md))、fold にのみ流す。追いつき中に届いた push は待機 uuid へ積み、続き読込は追いつき完了後に行う
-  - **重複除去とオフセット**: relay がファイルから読んだ uuid 集合を保持し、既読 uuid の push は待たない。ファイル側は byte offset で続きを読むため同一行を二度読まない
-  - **fold 差し替え**: 追いつき中は別インスタンスへ畳み込み、完了時に差し替えることで途中状態を見せない
-  - **ファイル未生成時の live 化**: 初回プロンプト前に live になった場合はファイルなしで fold を開始し、最初の push 時に先頭から追いつき直す
-  - **リターゲット**: ファイル縮小・別ファイル化・`hello` の transcript 変更時は、タブへ空イベントで新サイズを通知し先頭から追いつき直す。`cwd` / `repo_root` 変更時も DR-0024 の外部ファイル判定基点が変わるため追いつき直す
+- daemon は、module の初期登録 (中継プロセスの接続の `module_hello` で run が名乗った時、DR-0071 §3) に、そのセッションの jsonl を頭から 1 回読んで追いつく。以後はそのセッションの行の正本を push とする
+- 重複は行の `uuid` で除く。追いつきの読みと push は重なりうる (読み始めた後に書かれた行が両方から来る)。compaction の後には同じ uuid の append がもう一度来る (§2)。uuid を持たない行は push で来ない。中継と fold が要る分 (今の fold は `queue-operation` 等を読まない) は、§2 の (c) の読みで jsonl から得る
+- daemon は会話の全文をメモリに持たない。push の `e.message` は §6・§7 に通し、§2 の (c) で読んだ jsonl の行は §5 の fold に通して §4 の中継に流す。持つのは各 fold の状態と、重複を除くための uuid の集合 (ライブのセッションの分) だけ
+- 閉じたセッション (module の run が去った) の uuid の集合と fold は捨てる。履歴は `transcript_read` がファイルから読む
+- 実装 (`transcript-relay.ts`):
+  - live: module の run が名乗っているセッション (中継プロセスの接続の `module_hello` で名乗り、その接続が閉じるか harness が去るまで。前の版の module はサイドカーの `sidecar_hello` でも名乗る、DR-0071 §5)。live になった時に一度だけ追いつく。同じ run の名乗り直しでは追いつき直さない (読み終わりの位置から続きを読むので、行は抜けない)
+  - 追いつき: ファイルの頭からその時の末尾まで、chunk ごとに event loop を明け渡して読み ([DR-0029](./DR-0029-async-io-principle.md))、fold だけに流す。追いつきの間に来た push は待つ uuid に積むだけで、続きの読みは追いつきの後
+  - 重複除去: relay はファイルから読んだ行の uuid の集合を持つ。push の uuid のうち読み済みのものは待たない。ファイルの側は byte offset で続きを読むので、同じ行を二度読まない
+  - fold は追いつきの間、別に作った状態に畳み、追いつきが終わった時に差し替える (読みかけの途中を見せない)
+  - transcript を名乗る前 (最初の prompt の前) に live になったセッションは、ファイル無しで fold を始め、最初の push でそのファイルの頭から追いつき直す
+  - ファイルが縮んだ・別のファイルになった時と、hello が別の transcript を名乗った時は、タブには空の event で新しい size を伝え、fold はそのファイルの頭から追いつき直す。hello の cwd / repo_root が変わった時も、fold を追いつき直す (DR-0024 の外部ファイルの判定の根が変わるため)
 
 ### 4. webui への中継
 
-- `transcript_subscribe` の入力源を旧 Watch から §2 (c) の push 起点読込へ置き換え、購読中タブへ jsonl 行を配信する。push の `e.message` 自体は中継しない
-- `ev:"transcript"` のフォーマット (`{ ev, sid, lines, start, end, size }`、行は jsonl 文字列) と webui の継ぎ目判定 (byte offset) は変更しない (統括 2026-10-28):
-  - ファイルから読むため正確な byte 範囲が分かる
-  - `transcript_read` (DR-0009 §3) の `after` / `before` も byte offset のため、欠落時の `after` 補完がそのまま使える
-  - uuid ベースにすると uuid を持たない行 (`queue-operation` 等) で継ぎ目を誤判定する恐れがある
+- `transcript_subscribe` の源を、tail の Watch から §2 の (c) の読み (push を合図にした jsonl の続きの読み) に置き換える。daemon はその読みの行を、そのセッションの Timeline を購読しているタブへ送る。push の `e.message` は中継しない
+- `ev:"transcript"` の形 (`{ ev, sid, lines, start, end, size }`、行は jsonl の 1 行の文字列) と webui は変えない。継ぎ目は byte offset のまま (統括 2026-10-28)
+  - 読みの源がファイルなので、送る行の byte 範囲は正確に分かる
+  - `transcript_read` (DR-0009 §3) の `after` / `before` も byte offset なので、webui の継ぎ目の判定 (`end` が続かなければ `after` で読み足す) がそのまま使える
+  - uuid の継ぎ目にすると、uuid の無い行 (`queue-operation` 等) が挟まった時に継ぎ目を誤判定しうる
 
 ### 5. tail の廃止と利用者の付け替え
 
-- `transcript.ts` の Watch (`fs.watch` と poll、`subscribeTranscriptLines`) を削除する。行の供給源は §3 の「初回追いつき + push 起点読込 (§2 (c))」へ一本化する
-- tail・`fs.watch`・ポーリングの経路は一切残さない (kawaz 2026-10-28)。残すと module 非搭載セッションへの暗黙フォールバックを生むためである
-- 各利用者の移行:
-  - **Status fold (`session-status.ts`)**: live セッションの fold は §3 の追いつきで生成し、以降は push 起点行を `foldLine` へ通す。購読有無に関わらず常時維持し、購読は配信先制御のみ行う。非 live セッションおよび初回追いつき前の `session_status` 要求にはファイル 1 回走査で応答する (非 live の購読へは push せず、live 化して追いついた時点で push する)
-  - **API error (`session-errors.ts`) / 最終ユーザ入力 (`session-user-input.ts`)**: 全 live セッションの行をタブ有無に関わらず検査・畳み込みする。非 live セッションは値を持たない
-  - **say 未読 (§7)**: 同じく push 起点行から構築する
+- `transcript.ts` の Watch (fs.watch と poll、`subscribeTranscriptLines`) を削る。行の源は §3 の「追いつきの 1 回の読み + push を合図にした読み (§2 の (c))」になる
+- tail・fs.watch・ポーリングの口は残さない (kawaz 2026-10-28)。残すと、module の無いセッションへの暗黙のフォールバックになる。module の無いセッションの行は `transcript_read` で読めるだけ
+- 付け替え:
+  - Status の fold (`session-status.ts`): live のセッションの fold は §3 の追いつきで作り、以後は push の行を `foldLine` に通す。購読の有無にかかわらず保ち、購読は push の宛先を決めるだけ。live でないセッションの `session_status` と、最初の追いつきが終わる前の `session_status` は、ファイルの 1 回の走査で答える。live でないセッションの購読には push が無い (live になって追いつくと push する)
+  - API error (`session-errors.ts`) と最後のユーザ入力 (`session-user-input.ts`): live の全セッションの行を、それぞれの候補の検査と fold に通す。webui のタブの有無では gate しない。live でないセッションは値を持たない (サイドバーのエラーの節に出ず、並びの時刻も無い)
+  - say の未読 (§7) も同じ push の行から作る
 
 ### 6. 副作用
 
-daemon は push で受け取った `e.message` のみで副作用を実行する (§2 (b))。追いつき読込の過去行では実行しない。relay がファイルから既読の uuid (compaction 後の再送を含む) は除外し、さらに live セッションごとに実行済み `tool_use` id 集合をメモリに保持して書込前の二重 push も防ぐ。
+daemon は push で受けた `e.message` だけで副作用を起こす (§2 の (b))。追いつきの読みの行では起こさない (古い行で発声をやり直さない): relay がファイルから読み済みの uuid の行は副作用の対象にしない (compaction で同じ uuid のまま来る二度目の append も、これで除く)。同じ tool_use の id の副作用は 1 度だけ (live のセッションごとに id の集合をメモリに持ち、行が書かれる前の二重の push を除く)。
 
-- **追いつき中の push の保留**: 追いつき読込の途中では既読 uuid 集合が不完全なため即判定しない。push 順に保留しておき、追いつき完了後かつ続き読込 (§2 (c)) の前に、追いつきで既読か否かで振り分ける。未読 (新規) 行のみ push 順に副作用を実行する
-- **追いつき失敗・live 離脱時**: 保留行の副作用は実行せず破棄し、`daemon.log` に 1 行記録する (新旧の切り分けが不可能なため。daemon 停止中の行と同じ扱い)
-- **追いつき差し替え時**: `hello` による `cwd` / `repo_root` / `transcript` 変更で追いつきが置き換わった場合、保留行は新しい追いつきの完了時に判定する
-- 保留・振り分けの対象は全行副作用 (`say`・許可依頼の発声、bash mode コマンド完了通知、DR-0040 §11)。保留制御は `relayAfterCatchUp` (`transcript-relay.ts`)、個別実行は `row-effects.ts` が担う
+- 追いつき (§3) の最中に来た push の行は、その場では読み済みかを判定しない。追いつきの読みは途中で、読み済みの集合はまだファイルの一部だから (compaction が送り直した古い行が新しく見える)。daemon は push の順に溜め、追いつきが live になった時のファイルの末尾まで読み終わった時に、続きの読み (§2 の (c)) より前に、追いつきが読んだ行かどうかで分ける。追いつきが読んでいない行 (ファイルにまだ無い新しい行) は、その時に push の順で副作用を起こす
+- 追いつきがファイルを読めずに終わった時と、追いつきの最中にセッションが live でなくなった時は、溜めた行で副作用を起こさずに捨て、daemon.log に 1 行書く。読み済みの集合が全部でなく、古い行と新しい行を分けられないため。捨てた行は後の追いつきでも副作用を起こさない (daemon が止まっている間の行と同じ扱い)
+- 追いつきが別の追いつきに置き換わった時 (hello で cwd / repo root / transcript が変わった) は、溜めた行を置き換えた方の追いつきの着地で分ける
+- 溜めて分けるのは、行の副作用の全部 (say と許可依頼の発声、bash mode のコマンドの終わりの知らせ、DR-0040 §11)。`relayAfterCatchUp` (`transcript-relay.ts`) が溜める場所で、何を起こすかは `row-effects.ts` と push の受け口が持つ
 
-**`say`** (`mcp__ccmsg-v1__say` の `tool_use`、input `{ text }`):
+**say** (`mcp__ccmsg-v1__say` の tool_use、input `{ text }`):
 
-- daemon が読み上げ辞書を適用し、発声ごとに config の `say_command` を起動して stdin へ単一 JSON を書いて閉じる。JSON フィールドは `kind` (`say` / `permit`)、`session_id`、`text` (原文)、`spoken` (辞書適用後)、`session` (`ccmsg peers` 行、未保持なら省略)、`url` (webui で該当バブルを開く URL。main は行 uuid 位置、subagent / teammate は 🔔 フィルタ、webui URL 無しなら省略)。コマンドは必要な欄のみ読み未知欄を無視する。仕様正本は [say-command](../design/say-command.md)
-  - `say_command` 未設定時は組み込みコマンド (`packages/daemon/src/default-say-command.ts` を daemon と同じ bun で起動) を使い、`[/usr/bin/say, "--", <spoken>]` を実行する。`/usr/bin/say` が無ければ stderr に理由を出して非 0 終了する
-  - `--` は `-` 始まりの本文を `say` オプションと誤認させないため必須 (実測: `say -o <file> "-v テスト"` は発声せず exit 0、`--` 付きで正常発声)
-- 発声は daemon 内で直列実行し音声重複を防ぐ。1 回の発声上限は 120 秒とし、超過時はプロセスグループごと打ち切って次へ進む。非 0 終了は `daemon.log` に 1 行記録する
-- **読み上げ辞書の規則** (archive の DR-0042 から継承):
-  - 一致条件: 大文字小文字無視、境界は `(?<![A-Za-z0-9])word(?![A-Za-z0-9])` (下線・空白・記号・日本語・文字列端が区切り)、同位置の複数一致は最長一致、語内の正規表現記号はリテラル扱い、未登録語はそのまま
-  - ファイル形式: `<config dir>/say-dictionary.tsv`。`word<TAB>読み` 形式で `#` 始まりコメント・空行は無視、不正行はその行だけスキップ、重複語は後出優先。行パースはスキーマで行う ([DR-0038](./DR-0038-json-is-parsed-by-schema.md))
-  - 重ね合わせ: 同梱辞書 (`BUILTIN_SAY_DICTIONARY`: 初期値 `1Password` / `daemon` / `sidecar` / `plugin` / `OTP` / `URL` / `API` / `CI` / `PR` / `jj` / `Kyell`) の後にファイル行を重ねる (ファイル優先)
-  - 配置と反映: 同梱辞書・読込・合成・置換は protocol の純関数 (`packages/protocol/src/say-dictionary.ts`)。daemon は発声のたびにファイルを読み直すため編集が即反映される。スキップ行や読込不可ファイルは `daemon.log` に 1 行ずつ記録する
-  - TL の 🔔 バブルには辞書適用前の原文を表示する
-- module は `say` tool 呼び出しに対し「読み上げを依頼した (daemon が読み上げる)」を即座に返す。発声成否は返さない
-- subagent / teammate の `say` も発声対象とする
+- daemon が読み上げ辞書を当て、発声 1 回ごとに config の `say_command` (発声コマンド) を起こして、stdin に JSON を 1 つ書いて閉じる。JSON は `kind` (`say` / `permit`)・`session_id`・`text` (書かれた文)・`spoken` (辞書を当てた文)・`session` (そのセッションの `ccmsg peers` の行。daemon が持っていない時は無い)・`url` (その say / 許可依頼のバブルを webui で開く URL。main の呼び出しはその行の uuid の位置、subagent / teammate の say は 🔔 のフィルタ。daemon に webui の URL が無い時は無い)。発声コマンドは使う欄だけを読み、知らない欄は無視する。取り決めの正本は [say-command](../design/say-command.md)
+  - `say_command` が無い時は組み込みの発声コマンド (`packages/daemon/src/default-say-command.ts` を daemon と同じ bun で起こす) を使う。組み込みは JSON を読んで `[/usr/bin/say, "--", <spoken>]` を起こし、`/usr/bin/say` が無ければ理由を stderr に書いて 0 以外で終わる
+  - `--` は、`-` で始まる本文を say のオプションとして読ませないため (実測: `say -o <file> "-v テスト"` は本文を読まずに exit 0、`--` を付けると発声する)
+- 発声は daemon の中で直列にする。同時に複数の say が来ても声が重ならない。1 回の発声は 120 秒で発声コマンドの process group ごと打ち切って次へ進む (終わらない発声コマンドが後の発声を止めない)。0 以外の終了は daemon.log に 1 行書く
+- 辞書の規則 (archive の DR-0042 から引き取る):
+  - 一致:
+    - 大文字小文字を無視する
+    - 語の両側を `(?<![A-Za-z0-9])word(?![A-Za-z0-9])` で区切る。下線・空白・記号・日本語・文字列の端は区切りになる
+    - 同じ位置に複数の語が当たる時は長い方
+    - 語の中の正規表現の記号は文字どおりに扱う
+    - 辞書に無い語はそのまま
+  - ファイル: `<config dir>/say-dictionary.tsv`。1 行に `word<TAB>読み`、`#` で始まる行はコメント、空白だけの行は無視。規則に合わない行はその行だけ飛ばす。同じ語は後の行が勝つ。行の形はスキーマで読む ([DR-0038](./DR-0038-json-is-parsed-by-schema.md))
+  - 同梱の辞書の後にファイルの行を重ねる (同じ語はファイルが勝つ)。初期値は `1Password` / `daemon` / `sidecar` / `plugin` / `OTP` / `URL` / `API` / `CI` / `PR` / `jj` / `Kyell` の読み
+  - 置き場: 同梱の辞書 (TS の定数 `BUILTIN_SAY_DICTIONARY`。daemon は bundle されるので、隣のファイルを読む形にしない)・行の読み・重ね合わせ・置き換えは protocol の純関数 (`packages/protocol/src/say-dictionary.ts`)。daemon は発声のたびにファイルを読む (編集は次の発声から効く)。飛ばした行と読めないファイルは daemon.log に 1 行ずつ書く
+  - TL の 🔔 は、書かれた原文のまま描く
+- tool の結果は module が即座に返す: 「読み上げを依頼した (daemon が読み上げる)」。発声の成否は module には返らない
+- subagent / teammate の say も発声する
 
-**`launch`** (`mcp__ccmsg-v1__launch`): 行からは起動しない。module が中継接続で daemon の `launch_tool` を 1 往復呼び出し、daemon は上限時間内で起動完了すれば同期返却、超過時は「起動中」を返して結果を `notify` で会話へ戻す (kawaz 2026-10-29、[DR-0018](./DR-0018-session-launcher.md) §3.7)。行起点だと tool 結果に `session_id` を含められず、同一 turn 内で起動先へ即送信できないためである。
+**launch** (`mcp__ccmsg-v1__launch`): 行からは起こさない。module が中継プロセスの接続で daemon の `launch_tool` を 1 往復で呼び、daemon は起動コマンドを上限付きで待って、間に合えば結果を同期で返し、間に合わなければ「起動中」を返して結果を notify で会話に戻す (kawaz 2026-10-29、[DR-0018](./DR-0018-session-launcher.md) §3.7)。行から起こす形は、tool の結果に `session_id` が入らず、同じ turn の中で起動先へ続けて送れないので採らない
 
-**`permit` の音声**:
-
-- push で受けた main の `mcp__ccmsg-v1__permit` の `tool_use` を、`say` と同じ発声関数で鳴らす (追いつき行は鳴らさない、同一 id は 1 回限り)。読み上げ文は入力の `voice`。スキーマ適合の入力のみ対象とし、subagent / teammate の呼び出しは module が拒否するため鳴らさない (DR-0040 §6・§9)
-- op `permit_request` は行 uuid を持たないため発声しない (DR-0040 §6)
-- **テスト daemon の消音**: テスト用 lifeline (`CCMSG_TEST_LIFELINE`、テスト preload が設定) 下の daemon は、config に `say_command` が無ければ発声コマンドを実行せず `daemon.log` に 1 行記録するのみとする。発声テストでは記録用コマンドを `say_command` に明示指定する。preload 1 か所で全テストの発声を防ぎつつ、本番経路に別環境変数を増やさないための設計である
+**permit の音声**:
+- push で受けた main の `mcp__ccmsg-v1__permit` の tool_use を、上の say と同じ発声の関数で鳴らす (追いつきの行では鳴らさない・同じ id は 1 度だけ、も say と同じ)。文は入力の `voice`。鳴らすのは入力が tool の入力の形で読めるものだけで、subagent / teammate の呼び出しは module が断るので鳴らさない (DR-0040 §6・§9)
+- op `permit_request` は発声しない (op は呼び出しの行の uuid を持たない。DR-0040 §6)
+- テストの daemon は鳴らさない: テストの run の lifeline (`CCMSG_TEST_LIFELINE`、テストの preload が立てる) の下の daemon は、config に `say_command` が無ければ何も起こさず、発声ごとに daemon.log に 1 行書く。`say_command` を書いた daemon は lifeline の下でもそのコマンドを起こすので、発声を確かめるテストは記録するだけの発声コマンドを config の `say_command` に書く
+  - 理由: 組み込みはテストを走らせている手元で声を出す。lifeline はテストの run が起こした daemon の印で preload が全部のテストに立てるので、黙らせる網が 1 か所に集まり、書き忘れたテストも鳴らない。本番の daemon が発声コマンドを受け取る道は config 1 本のままで、並ぶ環境変数を持たない
 
 ### 7. say の表示と既読
 
-- TL は main thread の assistant 行の `tool_use` (`{name:"mcp__ccmsg-v1__say", input:{text}}`) を、PushNotification と同じ境界行の 🔔 バブルとしてその行の位置・時刻で描く。照合ロジックは `packages/protocol/src/ccmsg-direct-transcript.ts` に置く
-- バブルの見た目と既読操作規則は [DR-0027](./DR-0027-tl-ccmsg-canonical-lookup.md) §6.3 を踏襲する (バブルの「既読」はその say のみ、一括既読は 🔔 フィルタ末尾の「全て既読」。いずれも押下時点で TL に表示中の未読のみ対象)
-- 既読キーは `tool_use` id。未読集合は daemon が把握する `say` `tool_use` (main は §3 追いつきと push、worker は push、非 live セッションは初回ステータス一回読み、`notification_list` 問い合わせ済みセッションはその走査結果) から既読集合を引いたもの (同一 id は 1 件)
-- 非 live セッション (module 無し・旧版拒否・終了済み) の main `say` は、TL 閲覧時の `session_status_subscribe` に伴う一回読み (`getSessionStatus`) で数える。メモリ保持し、後に live 化して fold が追いついた時点で fold へ引き継ぎ一回読み分を破棄する (二重計上防止)。一回読みでは本体 transcript のみ読むため worker `say` は `notification_list` で拾う
-- daemon は user role 購読者へ未読を `ev:"say_unread"` (`{ says: [{ session_id, tool_use_id, ts }] }`) で配信する。購読開始時 (空でも) と変化時に全件送信し、session role には送らない
-- op `say_read { ids }` (user role 限定) は `tool_use` id 単位で既読にする。未読でない id が混在すれば全件反映せず `invalid_args` を返す。すべて既読済みなら成功を返して何もしない
-- Sessions 一覧の 🔔 と件数はセッションごとの未読数とする
-- daemon 終了処理中は `ev:"say_unread"` を送らない (fold 破棄による空通知でタブが一時的に全件 🔕 になるのを防ぐ)
-- **永続化**: `<state dir>/say-read.json` にセッションごとの既読 id 集合 (`read`) と生成時刻 `since` を保存する。sid の無い旧形式の `read` を読んだ場合はその id を捨てて `daemon.log` に 1 行記録し、sid ごとの形式で書き直す (`since` は維持、kawaz 2026-11-08)
-  - `since` より前の `say` は既読とみなす (初回・破損時に過去 `say` で未読が溢れないようにするため)
-  - 書き込みは `say_read` ごとに一時ファイルへ書いて rename し、完了後に応答を返す
-- 本永続化は [DR-0036](./DR-0036-retire-rooms-for-p2p.md) §3 (v1 永続状態を増やさない方針) の例外とする。transcript 行から描く以上、既読をメモリのみに持つと再起動のたびに過去全件が未読に戻るためである
-- worker (subagent / teammate) の `say` も親セッションの未読 (`say_unread` の `agent_id`) に含め、本文を `ev:"agent_says"` で配信して親 TL に時刻合流させる ([DR-0050](./DR-0050-timeline-notification-badges.md) §10)。worker 自身の TL では transcript 行から 🔕 で描く
-- op `notification_list { sid }` (user role 限定、[DR-0050](./DR-0050-timeline-notification-badges.md) §5) は該当セッションの全 `say` (既読含む) と全許可依頼 (DR-0040 §5) を本文付き時刻順で返す。初回問い合わせ時に本体 transcript と配下 agent transcript (`<sid>/subagents/agent-*.jsonl`、`<sid>/subagents/workflows/<runId>/agent-*.jsonl`) を 1 回の走査 (`session-sweep.ts`) で先頭から読み込む (live 状態不問、agent id はファイル名から取得)
-  - 読込結果は daemon 停止まで保持し (再走査しない)、以降は fold が読む main 行と push の worker 行から増分追加する。走査中に到着した行も重複除去して合流させる
-  - 既に push で拾っていた worker `say` は push 時刻 (`ev:"agent_says"` と同値) を維持する
-  - 発見した `say` は未読集合と `ev:"agent_says"` へ合流し、変化があれば再配信する
-  - 本体 transcript が読めない場合は `not_found` を返し何も保持しない (次回再試行)。読めない agent transcript はスキップする
+- TL は main thread の assistant 行の tool_use `{name:"mcp__ccmsg-v1__say", input:{text}}` を、PushNotification と同じ境界行の 🔔 バブルとして描く。時刻と位置はその行のもの。照合は `packages/protocol/src/ccmsg-direct-transcript.ts` に置く
+- バブルの見た目と既読ボタンの規則は [DR-0027](./DR-0027-tl-ccmsg-canonical-lookup.md) §6.3 のまま (バブルの「既読」はその say だけを既読にし、まとめて既読にするのは 🔔 のフィルタの「全て既読」。どちらも押した時に TL に出ている未読だけを既読にする)
+- 既読のキーは tool_use の id。未読は、daemon が持つ say の tool_use (main thread は §3 の追いつきと push、subagent / teammate は push で見たもの、live でないセッションは下の一回読みで見たもの、`notification_list` を聞かれたセッションはその読みで見たもの) から既読の集合を引いたもの。同じ id は 1 件に数える
+- live でないセッション (module が無い、旧版の module で断られた、終了した) の main thread の say は、そのセッションの status を一回読み (DR-0020、`getSessionStatus` の transcript の走査) で答える時に、同じ読みで数える。TL を開くと webui が `session_status_subscribe` を送るので、その時に未読と数が出る。読みの後に live になって fold が追いつくと、fold が引き継いで一回読みの分を捨てる (二重に数えない)。読みが終わった時に既に live なら、一回読みの分は使わない。一回読みの分は daemon のメモリに持ち、セッションが live になるか daemon が止まるまで残る。この読みは本体の transcript だけを読むので、live でないセッションの subagent / teammate の say は数えない (次の `notification_list` で数える)
+- daemon は user role の購読者に未読を `ev:"say_unread"` `{ says: [{ session_id, tool_use_id, ts }] }` で送る。購読の時に全件 (空でも)、変わるたびに全件送る。session には送らない
+- op `say_read { ids }` (user role だけ) は tool_use の id で既読にする。未読でない id が混ざれば、どれも既読にせずに `invalid_args` で断る。全部が既読済みなら成功を返して何も変えない
+- Sessions 一覧の 🔔 と件数は、未読をセッションごとに数えたもの
+- daemon の終了の途中では `ev:"say_unread"` を送らない。終了で fold を閉じると未読が空になり、タブは次の daemon が未読を送るまで全部の say を 🔕 として見せてしまう
+- 永続化: 既読の id の集合 (`read`: id を持つセッションの sid ごと) と、集合を作った時刻 `since` を `<state dir>/say-read.json` に持つ。`read` が sid の無い一覧のファイルは、読み戻しの時にその id を捨てて daemon.log に 1 行書き、sid ごとの形で書き直す (`since` は残す。kawaz 2026-11-08)
+  - `since` より前の say は既読とみなす (初回やファイルが壊れた時に、古い say で 🔔 が溢れないように)
+  - 書き込みは `say_read` のたびに一時ファイルへ書いて rename し、応答はその後に返す
+- 永続化は [DR-0036](./DR-0036-retire-rooms-for-p2p.md) §3 の「v1 だけの永続状態を増やさない」の例外。say を transcript の行から描く以上、既読をメモリだけに持つと、再起動のたびに過去の say が全部未読に戻る
+- subagent / teammate の say も親セッションの未読に入り (`say_unread` の `agent_id`)、本文は `ev:"agent_says"` で webui に渡って親セッションの TL に時刻で合流する ([DR-0050](./DR-0050-timeline-notification-badges.md) §10)。その agent の TL では transcript の行から 🔕 で出る
+- op `notification_list { sid }` (user role だけ、[DR-0050](./DR-0050-timeline-notification-badges.md) §5) は、そのセッションの全 say (既読も含む) を本文付きで時刻順に返す (同じ答えに全許可依頼も入る。DR-0040 §5)。daemon は初めて聞かれた時に、本体の transcript と、その subagent / teammate / workflow agent の transcript (`<sid>/subagents/agent-*.jsonl`、`<sid>/subagents/workflows/<runId>/agent-*.jsonl`) を頭から読む。say と許可依頼は同じ 1 回の読みで拾う (`session-sweep.ts`)。live / live でないを問わない。agent の transcript は全ての行がその agent のもの (sidechain の行) なので、assistant 行の say の tool_use を全部拾い、agent の id は file 名から取る
+  - 読んだ結果は daemon が止まるまで持ち (セッションが live でなくなっても消さない)、以後は §3 の fold が読む main の行と、push の worker の行から足す。読み直さない。読んでいる間に来た行も、読みと重ねて足す (同じ id は 1 件)
+  - 先に push で拾っていた worker の say は、push の時刻のまま持つ (`ev:"agent_says"` と同じ時刻)
+  - 見つけた say は未読の集合 (上) と `ev:"agent_says"` に合流し、読みが終わった時に変わっていれば `ev:"say_unread"` / `ev:"agent_says"` を送り直す
+  - 本体の transcript が読めなければ `not_found` で断り、何も持たない (次に聞かれた時に読み直す)。agent の transcript で読めないものは飛ばす
 
-### 8. 削除するもの
+### 8. 削るもの
 
-- CLI の `ccmsg say` (dispatch、help、README / README-ja / skill 記述)
-- protocol の op `say`、`SayRecord`、`ev:"says"`、daemon の `say-log.ts`
-- webui の `say` 時刻差し込み (`useSayBubbles` および `say-merge` の `say` 分。許可依頼の差し込みは残す)
-- CLI の `sidecar permit` の発声処理と CLI 側読み上げ辞書 (`packages/cli/src/say-dictionary*`)
-- module の `say` / `launch` の CLI 経由 transport、`ccmsg sidecar launch` (webui は `session_launch` を直接使う)
+- CLI の `ccmsg say` (dispatch、help、README / README-ja / skill の記述)
+- protocol の op `say`、`SayRecord`、`ev:"says"`。daemon の `say-log.ts`
+- webui の say の時刻の差し込み (`useSayBubbles` と say-merge の say の分。許可依頼の時刻の差し込みは残す)
+- CLI の `sidecar permit` の発声と、CLI の読み上げ辞書 (`packages/cli/src/say-dictionary*`)
+- module の say / launch の CLI 経由の transport。`ccmsg sidecar launch` も削る (呼び手は module だけ。webui は op `session_launch` を直に使う)
 - `transcript.ts` の Watch (§5)
-- 旧版 plugin の互換: 旧版 module は自 plugin root の `bin/ccmsg say` を起動するため旧版 CLI 経由で発声し続ける (新 daemon が op `say` を拒否しても旧 CLI は記録失敗を無視して発声する、実測済み)。旧版セッションは push しないため TL ライブ更新は無いが、🔔 未読は TL 閲覧時の一回読み (§7) で表示される
-- PATH 上の `say` shim (`exec ccmsg say "$@"`) は新 `ccmsg` 切替時点で機能しなくなるため削除する
+- 旧版の plugin の module は自分の root の `bin/ccmsg say` を起こすので、旧版の CLI のまま発声する。旧版の CLI が送る op `say` は新しい daemon に断られるが、旧版の CLI は記録の失敗を握って発声に進む (実測)。旧版のセッションは行を push しないので、TL のライブ更新は無い。🔔 の未読は TL を開いた時の一回読み (§7) で付く (再起動で新しい版になれば live の fold で付く)
+- PATH に置いた `say` の shim (`exec ccmsg say "$@"`) は、PATH の `ccmsg` が `say` を持たない版を指した時点で発声できなくなる。shim の copy は消す
 
-### 9. 段階的実装
+### 9. 段階
 
-| 段階 | 内容 | 前提 |
+| 段階 | 入れるもの | 前提 |
 |---|---|---|
-| 0 | §2 の観測 (済み: `claude -p`・対話セッション) | — |
-| 1 (済み) | `transcript_push` と module 転送、daemon 受け口、§4 中継 (`transcript_subscribe` の付け替え。`ev:"transcript"` 形式と webui は不変) | DR-0046 の `POST /op` |
-| 2 (済み) | §3 の追いつきと uuid 重複除去、§5 の利用者付け替えと `transcript.ts` Watch 削除 | 段階 1 |
-| 3 (済み) | §6 の副作用 (`say` / `permit` 音声)、`launch_tool`、§7 の既読管理、§8 の削除 | 段階 1 (未読は段階 2 の後でも可) |
+| 0 | §2 の観測 (済み: `claude -p` と対話のセッション) | — |
+| 1 (済み) | push の op と module の転送、daemon の受け口、§4 の中継 (`transcript_subscribe` の源を push 起点の読みに置き換える。`ev:"transcript"` の形と webui は不変) | DR-0046 の `POST /op` |
+| 2 (済み) | §3 の追いつきと uuid の重複除去、§5 の利用者の付け替えと `transcript.ts` の Watch の削除 | 段階 1 |
+| 3 (済み) | §6 の副作用 (say の発声、permit の音声)、launch の `POST /op`、§7 の既読、§8 の削除 | 段階 1 (未読は段階 2 の後でもよい) |
 
 ## Alternatives Considered
 
-| 案 | 不採用理由 |
-|---|---|
-| 案 A: daemon の transcript tail にリスナーを追加して `say` `tool_use` を数え、発声は module に残す | kawaz 2026-10-28 裁定。tail が残り副作用も module と daemon に分散する |
-| 案 B: module が発声し、hook から `say` の呼び出し id を daemon へ通知 (`say_mark`) する | kawaz 2026-10-28 裁定。副作用起点が tool ごとに module へ散り、daemon が行を正本とする構成にならない (試作検証: [findings](../findings/2026-10-28-say-redesign-verify.md)) |
-| module が行をパターンマッチして副作用のみ daemon に依頼する | 副作用の判定ロジックが module に漏れ出し、新規副作用のたびに双方の改修が必要になる |
-| tail を残して push と併用する | 行の供給源が 2 本になり、どちらが効いているか判別不能になる (フォールバックを持たない方針、DR-0039 §7) |
+- 案 A: daemon が transcript の tail に listener を足して say の tool_use を数える (module は発声する)
+  - 不採用理由: kawaz 2026-10-28 の裁定。tail を残すことになり、副作用が module と daemon に分かれる
+- 案 B: module が発声し、hook が say の呼び出しの id を daemon に知らせる (`say_mark`)
+  - 不採用理由: kawaz 2026-10-28 の裁定。副作用の起点が tool ごとに module に散り、daemon が行を正本として持つ形にならない。この案の実装で観測した事実は [findings](../findings/2026-10-28-say-redesign-verify.md)
+- module が行をパターンマッチして、副作用だけを daemon に頼む
+  - 不採用理由: 何を副作用とみなすかが module に入り、新しい副作用のたびに module と daemon の両方を変える。行を流すだけなら、module は行の中身を知らずに済む
+- tail を残し、push と並べる
+  - 不採用理由: 行の源が 2 本になり、どちらの行が効いているか分からない状態を作る (フォールバックを持たない、DR-0039 §7)
 
 ## Consequences
 
-- module → daemon のリクエストは会話行数に応じて増える (1 turn あたり数〜数十行) が、直列送信が待機中の行をバッチ化し、通信往復も約 1 ms (DR-0046 実測) のため負荷は小さい
-- 副作用は daemon の実行環境 (`say_command`、`<config dir>`) で動作する
-- Timeline ライブ反映は旧 `fs.watch` + 2 秒ポーリングから、push 後の jsonl 書き込み待ち (実測約 200 ms) に変わり、常時ポーリングが消える
-- daemon 停止中の行は再起動後の追いつきで fold・未読には反映されるが、発声などの副作用は再実行しない
-- 発声成否は `say` tool の結果に含まれない
-- 変更範囲: hooks (`session.append` 転送、`say`/`launch` ハンドラ)、protocol (`transcript_push`、`launch_tool`、`ev:"say_unread"`、`say_read`、辞書)、daemon (push 受け口、追いつき、fold 付け替え、Watch 削除、副作用、`launch_tool`、既読ファイル)、webui (`say` バブル、Sessions 件数)、CLI (`ccmsg say`・`sidecar launch`・permit 発声の削除)
-- `say-read.json` の既読集合は `tool_use` id 数に比例して増える (1 件数十 byte)。daemon 起動時に非 live セッション (served な config dir の `claude agents --json` にプロセスが存在しない sid) の分を掃除する (一覧取得が空なら掃除しない。transcript は保存日数設定で残るため判定基準にしない、kawaz 2026-11-08)。掃除後に TL を開く (一回読み) か resume すると、`since` 以降の `say` は未読に戻る
+- module → daemon の要求は、行の数だけ増える (1 turn に数行〜数十行)。DR-0046 の口の往復は 1 ms 前後 (実測) で、直列の送りは返事を待つ間の行をまとめる
+- daemon の副作用は daemon の環境で起きる (`say_command`、`<config dir>` は daemon の側の値)
+- Timeline の live の反応: 今の tail は fs.watch (FSEvents) で即時に拾い、2 秒の backup の poll で取りこぼしを拾う (最悪 2 秒)。新しい形は push の後に jsonl に行が現れるのを待って読むので、書き込みの遅れ (実測 ≈ 200 ms) の分だけ遅れ、常時のポーリングは無い
+- daemon が止まっている間の行は、副作用を起こさない (発声されない)。再起動後の追いつきは fold と未読を作るが、副作用はやり直さない
+- 発声の成否は tool の結果に入らない
+- 触る範囲: hooks (`session.append` の転送、say / launch の handler)、protocol (push の op、`launch_tool`、`ev:"say_unread"`、`say_read`、辞書)、daemon (push の受け口、追いつき、fold の付け替え、Watch の削除、副作用、`launch_tool`、既読のファイル)、webui (say のバブル、Sessions 一覧の数)、CLI (`ccmsg say`・`sidecar launch`・permit の発声の削除)
+- 既読の集合 (`say-read.json` の `read`) は tool_use の id の数だけ増える (1 つ数十 byte)。daemon の起動の時に、live でないセッション (served な config dir の `claude agents --json` の一覧にプロセスが居ない sid) の分を落とす。一覧が 1 件も返さない (一覧できない) 時は何も落とさない。transcript は Claude Code の保存日数の設定で残り続けるので、その有無では決めない (kawaz 2026-11-08)。落とした後にそのセッションの TL を開く (一回読み) か resume すると、そのセッションの `since` 以後の say は未読に戻る
 
 ## 関連
 
@@ -218,5 +216,5 @@ daemon は push で受け取った `e.message` のみで副作用を実行する
 - [DR-0018](./DR-0018-session-launcher.md) §3.7 — tool `launch`
 - [DR-0027](./DR-0027-tl-ccmsg-canonical-lookup.md) §6.3 — 🔔 バブルの見た目と既読ボタンの規則
 - [DR-0036](./DR-0036-retire-rooms-for-p2p.md) §3 — 人への経路、v1 だけの永続状態
-- [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 / §7 / §9 — typed tool、`no_module`、notify の封筒
+- [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 / §7 / §9 — typed tool、no_module、notify の封筒
 - [DR-0040](./DR-0040-permit-request-tool.md) §6 — 許可依頼の音声

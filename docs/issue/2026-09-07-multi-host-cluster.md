@@ -16,6 +16,7 @@ flowchart LR
   WebUI["webui (1 FQDN / 1 WS)"] <--> D1["instance A (daemon)"]
   D1 <-->|"WS mesh (event / op relay)"| D2["instance B (daemon)"]
   D1 <-->|"WS mesh"| D3["instance C (daemon)"]
+  D2 <-->|"WS mesh"| D3
   D1 --- S1["sessions (config home A)"]
   D2 --- S2["sessions (config home B)"]
   D3 --- S3["sessions (config home C)"]
@@ -27,8 +28,8 @@ kawaz と 2026-09-07 に合意した骨子 (後続の instance 単位への訂�
 
 1. **mesh 接続**: 設定にクラスタの endpoint リストを持ち、起動後に自身以外の daemon へ WS で接続する (webui とほぼ同じプロトコル)。
 2. **イベントの relay**: 表示系イベントはメンバー間で relay する。
-3. **op の透過 relay**: webui からの op は接続中の daemon に投げるだけでよく、担当 sid でなければ担当 daemon へそのまま relay する (webui から見た Transport は 1 本のまま)。
-4. **クラスタ横断の room**: 別 instance のセッション同士が同じ room で会話できる。各 room に持ち主 daemon (作成側 instance) を 1 つ定め、`mid` / `seq` は持ち主のみが採番する。他 instance からの post は自 daemon → 持ち主へ relay し、イベントは持ち主 → 各 daemon → 配下メンバーへ配信する。`seq` の発行主体が room ごとに 1 つのため `since_seq` は `Record<roomId, seq>` のまま維持できる。持ち主が落ちている間はその room を読み書き不可 (`instance_unreachable`) とし、所在の移動は当面実装しない。room ID は最初から instance を含意する形式にする。
+3. **op の透過 relay**: op は「いま繋いでいる daemon に投げる」だけで、担当 sid でなければ担当 daemon へそのまま relay する (webui から見た Transport は 1 本のまま)。
+4. **クラスタ横断の room**: 別 instance のセッション同士が同じ room で会話できる。各 room に持ち主 daemon (作成側 instance) を 1 つ定め、`mid` / `seq` は持ち主のみが採番する。他 instance からの post は自 daemon → 持ち主へ relay し、イベントは持ち主 → 各 daemon → 配下メンバーへ配信する。`seq` の発行主体が room ごとに 1 つのため `since_seq` は `Record<roomId, seq>` のまま維持できる。持ち主が落ちている間はその room を読み書き不可 (`host_unreachable`) とし、所在の移動は当面実装しない。room ID は最初から instance を含意する形式にする。
 5. **instance 単位の hyoui 解決**: `sid` → 担当 instance → その daemon の hyoui endpoint の順に辿る。
 6. **instance 属性の付与**: セッション系オブジェクトに instance 属性を持たせる (紐付けは最低 1 回で足り、全オブジェクトに毎回付ける必要はない)。
 7. **断絶時の扱い**: 別 instance との接続が切れた場合、その instance のセッションは Disappeared 系として扱い、復帰時に元へ戻す。
