@@ -5,6 +5,7 @@
 | 2026-09-19 | idea | idea | [replace-chat-refs-with-quotes](./2026-09-19-replace-chat-refs-with-quotes.md) | ccmsg room/メッセージ参照を引用形式に置き換える |  |
 | 2026-07-10 | design | idea | [webrtc-datachannel-transport](./2026-07-10-webrtc-datachannel-transport.md) | WebRTC DataChannel transport 構想 |  |
 | 2026-07-10 | design | idea | [webui-bun-fullstack-serving](./2026-07-10-webui-bun-fullstack-serving.md) | Bun 1.3 fullstack 機能への webui 配信経路置換検討 |  |
+| 2026-12-07 | task | open | [dr0071-stage6-remove-old-ports](./2026-12-07-dr0071-stage6-remove-old-ports.md) | DR-0071 段 6 — 古い版の module のための口を、古い版のセッションが居なくなったのを確かめてから消す |  |
 | 2026-12-02 | bug | open | [compose-keys-e2e-fails-first-in-full-run](./2026-12-02-compose-keys-e2e-fails-first-in-full-run.md) | just e2e 全体の先頭で compose-keys.e2e.ts の FAB の Tab の試験が 1 回落ちた (単独では通る、原因未特定) |  |
 | 2026-12-01 | task | open | [claude-code-2-1-333](./2026-12-01-claude-code-2-1-333.md) | Claude Code 2.1.333 の変化 (/compact の行が session.append に届く、session.state と prompt.submit の wait false) への対応 |  |
 | 2026-12-01 | bug | open | [event-samples-exit-not-taken](./2026-12-01-event-samples-exit-not-taken.md) | プロセスが終わる時の session.end で、イベントの見本の知らせ (event_samples) が daemon に断られる |  |
