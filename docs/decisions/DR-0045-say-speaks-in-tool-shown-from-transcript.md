@@ -43,7 +43,7 @@ kawaz 2026-10-28 の裁定:
 
 - module は `session.append` の hook で、受けた `e` から `message` / `uuid` / `agentId` / `door` / `origin` をそのまま daemon に送る。中身は読まない (say や launch の tool_use かを module は判断しない)
 - content が空の行は送らない。jsonl に行が書かれないため (送ると daemon が書かれない行を待つ)。content が空でも書かれる行 (`hook_non_blocking_error`) は、後に続く行の読みで jsonl から来る
-- 経路は DR-0046 の `POST /op` に op を 1 つ足す (名前と body は mod-http-op と合わせて決める。仮に `transcript_push { rows: [...] }`)。session role で、行は名乗った session の会話として受ける
+- 経路は module が daemon と繋いでいる中継プロセスの接続 ([DR-0071](./DR-0071-module-pipe-connection.md)) の op `transcript_push { rows: [...] }`。session role で、行はその接続で run が名乗っている session の会話として受ける
 - 送る順は発生の順。module は送りを 1 本の直列に並べ、前の送りの返事を待ってから次を送る (行の順を daemon 側で並べ直さない)。返事を待つ間に溜まった行は 1 回の要求にまとめる
 - 送りが届かない (`no_daemon` / `outdated` / `unanswered`) 時は、その行を捨てて debug log に 1 行書く。module は再送しない。抜けた行は、daemon が次の初期登録の追いつき (§3) で拾う
 - subagent / teammate の行 (`agentId` 付き) も送る。daemon は `agentId` で main の行と分けて扱う
@@ -80,12 +80,12 @@ kawaz 2026-10-28 の裁定:
 
 ### 3. 正本と追いつき
 
-- daemon は、module の初期登録 (サイドカーの `sidecar_hello` で run が名乗った時) に、そのセッションの jsonl を頭から 1 回読んで追いつく。以後はそのセッションの行の正本を push とする
+- daemon は、module の初期登録 (中継プロセスの接続の `module_hello` で run が名乗った時、DR-0071 §3) に、そのセッションの jsonl を頭から 1 回読んで追いつく。以後はそのセッションの行の正本を push とする
 - 重複は行の `uuid` で除く。追いつきの読みと push は重なりうる (読み始めた後に書かれた行が両方から来る)。compaction の後には同じ uuid の append がもう一度来る (§2)。uuid を持たない行は push で来ない。中継と fold が要る分 (今の fold は `queue-operation` 等を読まない) は、§2 の (c) の読みで jsonl から得る
 - daemon は会話の全文をメモリに持たない。push の `e.message` は §6・§7 に通し、§2 の (c) で読んだ jsonl の行は §5 の fold に通して §4 の中継に流す。持つのは各 fold の状態と、重複を除くための uuid の集合 (ライブのセッションの分) だけ
 - 閉じたセッション (module の run が去った) の uuid の集合と fold は捨てる。履歴は `transcript_read` がファイルから読む
 - 実装 (`transcript-relay.ts`):
-  - live: module の run が名乗っているセッション (`sidecar_hello` で名乗り、その接続が閉じるか harness が去るまで)。live になった時に一度だけ追いつく。同じ run の名乗り直しでは追いつき直さない (読み終わりの位置から続きを読むので、行は抜けない)
+  - live: module の run が名乗っているセッション (中継プロセスの接続の `module_hello` で名乗り、その接続が閉じるか harness が去るまで。前の版の module はサイドカーの `sidecar_hello` でも名乗る、DR-0071 §5)。live になった時に一度だけ追いつく。同じ run の名乗り直しでは追いつき直さない (読み終わりの位置から続きを読むので、行は抜けない)
   - 追いつき: ファイルの頭からその時の末尾まで、chunk ごとに event loop を明け渡して読み ([DR-0029](./DR-0029-async-io-principle.md))、fold だけに流す。追いつきの間に来た push は待つ uuid に積むだけで、続きの読みは追いつきの後
   - 重複除去: relay はファイルから読んだ行の uuid の集合を持つ。push の uuid のうち読み済みのものは待たない。ファイルの側は byte offset で続きを読むので、同じ行を二度読まない
   - fold は追いつきの間、別に作った状態に畳み、追いつきが終わった時に差し替える (読みかけの途中を見せない)
@@ -138,11 +138,11 @@ daemon は push で受けた `e.message` だけで副作用を起こす (§2 の
 - tool の結果は module が即座に返す: 「読み上げを依頼した (daemon が読み上げる)」。発声の成否は module には返らない
 - subagent / teammate の say も発声する
 
-**launch** (`mcp__ccmsg-v1__launch`): 行からは起こさない。module が daemon の `POST /op` の `launch_tool` を 1 往復で呼び、daemon は起動コマンドを上限付きで待って、間に合えば結果を同期で返し、間に合わなければ「起動中」を返して結果を notify で会話に戻す (kawaz 2026-10-29、[DR-0018](./DR-0018-session-launcher.md) §3.7)。行から起こす形は、tool の結果に `session_id` が入らず、同じ turn の中で起動先へ続けて送れないので採らない
+**launch** (`mcp__ccmsg-v1__launch`): 行からは起こさない。module が中継プロセスの接続で daemon の `launch_tool` を 1 往復で呼び、daemon は起動コマンドを上限付きで待って、間に合えば結果を同期で返し、間に合わなければ「起動中」を返して結果を notify で会話に戻す (kawaz 2026-10-29、[DR-0018](./DR-0018-session-launcher.md) §3.7)。行から起こす形は、tool の結果に `session_id` が入らず、同じ turn の中で起動先へ続けて送れないので採らない
 
 **permit の音声**:
 - push で受けた main の `mcp__ccmsg-v1__permit` の tool_use を、上の say と同じ発声の関数で鳴らす (追いつきの行では鳴らさない・同じ id は 1 度だけ、も say と同じ)。文は入力の `voice`。鳴らすのは入力が tool の入力の形で読めるものだけで、subagent / teammate の呼び出しは module が断るので鳴らさない (DR-0040 §6・§9)
-- op `permit_request` と CLI (`ccmsg sidecar permit`) は発声しない (op は呼び出しの行の uuid を持たず、行の push の方が先に届く。DR-0040 §6)
+- op `permit_request` は発声しない (op は呼び出しの行の uuid を持たない。DR-0040 §6)
 - テストの daemon は鳴らさない: テストの run の lifeline (`CCMSG_TEST_LIFELINE`、テストの preload が立てる) の下の daemon は、config に `say_command` が無ければ何も起こさず、発声ごとに daemon.log に 1 行書く。`say_command` を書いた daemon は lifeline の下でもそのコマンドを起こすので、発声を確かめるテストは記録するだけの発声コマンドを config の `say_command` に書く
   - 理由: 組み込みはテストを走らせている手元で声を出す。lifeline はテストの run が起こした daemon の印で preload が全部のテストに立てるので、黙らせる網が 1 か所に集まり、書き忘れたテストも鳴らない。本番の daemon が発声コマンドを受け取る道は config 1 本のままで、並ぶ環境変数を持たない
 

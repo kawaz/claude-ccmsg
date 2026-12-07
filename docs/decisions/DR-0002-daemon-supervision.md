@@ -20,8 +20,8 @@ daemon は「ユーザが存在を意識せず使える」lazy 常駐が要件 [
 ### 2. 起動経路: daemon を起こすのは CLI の ensure-daemon だけ [kawaz]
 
 - daemon に話す CLI のコマンドは、接続前に ensure-daemon を通る: connect 成功 → そのまま使う / 失敗 → spawn 手順へ。正常時のコストは connect 試行 1 回 [kawaz「軽量静寂にチェック+自動起動」]。動いている daemon にだけ用があるコマンド (`status`、`daemon stop`、`secret`) は起こさない。実装は `packages/cli/src/client.ts` の `ensureDaemon`
-- CLI を起こすのは、人 (端末、justfile の `ccmsg notify` 等) と hooks module。module が CLI を起こすのは、セッションの開始と `/clear`・`/resume` の `ccmsg sidecar begin` (state file を書き、daemon を起こし、古ければ置き換える、[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §2) と、tool `permit` の handler の `ccmsg sidecar permit` ([DR-0040](./DR-0040-permit-request-tool.md)) の 2 つ
-- それ以外のセッションの側の口は daemon を起こさない: module の依頼 (tool の `send` / `peers` / `launch` / `comment_reply`、セッションの事実、案内、サイドカーの依頼への返事) は daemon の `POST /op` で話し、daemon が居なければ何も送らずにそう返す ([DR-0046](./DR-0046-module-op-over-http.md) §6)。サイドカー (`ccmsg sidecar`) は daemon を起こさずに繋ぎ直しを続ける ([DR-0035](./DR-0035-user-input-via-composer-fill.md) §3)。人が止めた daemon を、セッションの寿命の中で動き続ける口が蘇らせないため
+- CLI を起こすのは、人 (端末、justfile の `ccmsg notify` 等) と hooks module。module が daemon を起こしうる CLI を起こすのは、セッションの開始と `/clear`・`/resume` の `ccmsg sidecar begin` (state file を書き、daemon を起こし、古ければ置き換える、[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §2) だけ
+- それ以外のセッションの側の口は daemon を起こさない: module と daemon のやりとり (tool の `send` / `peers` / `launch` / `permit` / `comment_reply`、セッションの事実、会話の行、案内、daemon からの依頼とその返事) は、module が開いたまま持つ中継プロセス (`ccmsg sidecar pipe`) の接続を通る ([DR-0071](./DR-0071-module-pipe-connection.md))。中継プロセスは daemon が居なければ繋げずに終わり、module は daemon を起こさずに開き直しを続ける。daemon が居ない間の tool は何もせずにそう返す ([DR-0046](./DR-0046-module-op-over-http.md) §6 の文)。人が止めた daemon を、セッションの寿命の中で動き続ける口が蘇らせないため
 - launchd/systemd への登録は行わない。[保留] 将来必要が観測されたら opt-in で追加
 - **spawn する daemon の環境**: CLI は自分の環境から `CLAUDE*`・`ANTHROPIC_*`・`AI_AGENT` に当たるキーを `CLAUDE_CONFIG_DIR` を除いて落とし、`TMPDIR` を OS の利用者ごとの一時ディレクトリに置き換えて daemon に継がせる (macOS は `getconf DARWIN_USER_TEMP_DIR` が返す所で、launchd がログインのプロセスに `TMPDIR` として渡すのと同じ。持ち主だけが読み書きでき、OS が掃除する。利用者ごとの一時ディレクトリが無い OS では `TMPDIR` を外し、`/tmp` に落ちる)。落とす形は起動コマンドの `clean_env` / `keep_env` の既定 ([DR-0018](./DR-0018-session-launcher.md) §3.1) と同じもので、実装は `packages/daemon/src/env-patterns.ts` と `packages/daemon/src/user-temp-dir.ts`
   - 落とす理由: 呼んだのがセッションの中だと、CLI の環境にはそのセッションの Claude Code が子に付ける変数 (session id、messaging の socket と token、`CLAUDE_CODE_CHILD_SESSION` 等) と、そのセッションの config dir の settings の `env` の値がある。daemon はそれを生きている間ずっと持ち、起動コマンド・say のコマンド・`claude update` に継がせる。起動コマンドの中の `ccmsg` が起こしたセッションを名乗り、起動された対話の claude が transcript とセッションの記録を書かない ([findings 2026-11-25-daemon-inherited-env](../findings/2026-11-25-daemon-inherited-env.md))。daemon のコードはどれも読まない
@@ -44,8 +44,8 @@ daemon は「ユーザが存在を意識せず使える」lazy 常駐が要件 [
 - クライアントは自分の version と daemon の version を比較し、**client の方が厳密に新しい場合のみ** `{op:"shutdown", reason:"upgrade"}` を送って graceful stop させ、ensure 手順で新 version を spawn する (クライアント主導、newer-wins)。daemon が同じか新しければ何もしない。比較は `@ccmsg/protocol` の `compareVersions`
 - daemon の version は hello の応答から読み、hello が断られた時 (下の protocol の major が違う daemon) は hello の要らない `ping` の応答から読む。protocol の major を上げた plugin に update した直後、走っている旧 daemon は新しい client の hello を全部断るので、ping で読まないと入れ替えられない
   - newer-wins なのは、gradual rollout で新旧 client が同時に daemon へ接触する状況で、互いに相手を降格させ合うフラッピングを起こさないため
-- graceful stop: 新規受付停止 → 接続中 client に `{ev:"restarting"}` → 後継 daemon と競合する全資源 (listen port、pid file、lock 等) の解放 → UDS listener 停止 → exit。UDS 接続不能が旧 daemon の停止完了を示す唯一の境界なので、UDS close は競合資源の後片付けの最後に行う。socket pathname は lock を得た後継の起動時 cleanup に委ねる。sidecar は自動再接続する
-- plugin を更新した後の「新 CLI vs 旧常駐 daemon」は、新しい版の CLI が次に daemon に接触した時に解消する: 次のセッションの開始 (`sidecar begin`)、新しい版の module の tool `permit`、新しい版の人の CLI。module の `POST /op` とサイドカーは daemon を置き換えない (§2) ので、それまでは古い daemon が動き続ける。すぐに揃えたい時は人が `ccmsg daemon restart` を叩く
+- graceful stop: 新規受付停止 → 接続中 client に `{ev:"restarting"}` → 後継 daemon と競合する全資源 (listen port、pid file、lock 等) の解放 → UDS listener 停止 → exit。UDS 接続不能が旧 daemon の停止完了を示す唯一の境界なので、UDS close は競合資源の後片付けの最後に行う。socket pathname は lock を得た後継の起動時 cleanup に委ねる。module は中継プロセスを開き直して、後継の daemon に名乗り直す ([DR-0071](./DR-0071-module-pipe-connection.md) §3)
+- plugin を更新した後の「新 CLI vs 旧常駐 daemon」は、新しい版の CLI が次に daemon に接触した時に解消する: 次のセッションの開始 (`sidecar begin`)、新しい版の人の CLI。module の中継プロセスは daemon を置き換えない (§2) ので、それまでは古い daemon が動き続ける。すぐに揃えたい時は人が `ccmsg daemon restart` を叩く
 
 #### protocol の版 (major.minor) [kawaz 2026-11-08]
 
@@ -65,15 +65,15 @@ daemon と client の間の契約 (`packages/protocol` のスキーマ) の版�
 
 #### 最新であるべきは daemon プロセスだけ
 
-- **セッションの側の client は、daemon の更新をまたいで、起動した時の版のまま生き続ける**。hooks module はセッションの起動時に読まれた版のまま動き、サイドカーは daemon が止まると繋ぎ直しを続けて、次に立った daemon に名乗り直す ([DR-0035](./DR-0035-user-input-via-composer-fill.md) §3)。daemon はセッションを起こし直さず、更新されたことをセッションの会話に知らせもしない (会話に入る文はセッションのコンテキストを使う)。版の違いは webui が上の表のとおりに見せ、直すのは人によるセッションの起動し直し
-- したがって **module とサイドカーが使う経路 (hello、`POST /op`、サイドカーの依頼) を変えるときは、古い版の client が通らなくなることを意識的に決める**。壊れるかどうかを先に確認し、壊すなら DR に理由を書く。壊さないために互換分岐を足すのではない
+- **セッションの側の client は、daemon の更新をまたいで、起動した時の版のまま生き続ける**。hooks module はセッションの起動時に読まれた版のまま動き、daemon が止まると中継プロセスの開き直しを続けて、次に立った daemon に名乗り直す ([DR-0071](./DR-0071-module-pipe-connection.md) §3)。daemon はセッションを起こし直さず、更新されたことをセッションの会話に知らせもしない (会話に入る文はセッションのコンテキストを使う)。版の違いは webui が上の表のとおりに見せ、直すのは人によるセッションの起動し直し
+- したがって **module が使う経路 (名乗り、module の依頼、daemon からの依頼。前の版の module では `POST /op` とサイドカー、DR-0071 §5) を変えるときは、古い版の client が通らなくなることを意識的に決める**。壊れるかどうかを先に確認し、壊すなら DR に理由を書く。壊さないために互換分岐を足すのではない
 - **後方互換は原則実装しない** (host 単位で丸ごと進化するイメージ。ccmsg は kawaz の 1 ホストに閉じた系で、新旧が併存する配布先を持たない)。互換のために形を残す・分岐を足すのは禁止で、必要に見えた時は**実装せず kawaz に相談する** [kawaz]
-- **互換を切る場合は意図的な判断として DR に理由を書く**。切った時点で、古い版の module とサイドカーのセッションはその経路が通らなくなるので、**セッションの起動し直しが必要になる**ことも併せて記録する (例: session role の `subscribe` を断る決まり、[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §9)
+- **互換を切る場合は意図的な判断として DR に理由を書く**。切った時点で、古い版の module のセッションはその経路が通らなくなるので、**セッションの起動し直しが必要になる**ことも併せて記録する (例: session role の `subscribe` を断る決まり、[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §9)
 
 ### 5. Crash 回復 [提案]
 
-- 監視プロセスは置かない。crash した daemon は、次に CLI が ensure-daemon で接触した時 (§2: セッションの開始・`/clear`・`/resume` の `sidecar begin`、tool `permit`、人の CLI) に再 spawn される。module の `POST /op` とサイドカーは起こさないので、それまでの間、tool の `send` 等は daemon が居ないことを返し ([DR-0046](./DR-0046-module-op-over-http.md) §6)、サイドカーは繋ぎ直しを続けて、次に立った daemon に名乗り直す
-- crash loop 対策はクライアント側: spawn 後の接続確立を backoff 付きでリトライし (`SPAWN_RETRY_DELAYS_MS`、25ms から 3s まで 12 回、累計約 10 秒。daemon は通常数百 ms で応答するので前半を細かく刻み、後半は起動が遅い環境の保険)、全て失敗したら `throw` してエラーを呼び出し元に伝播させる。spawn した daemon が応答する前に失敗の終了コードで終わった時は、その間に daemon.log に書かれた行を添える。呼び出し元に warn-once + 沈黙のような専用状態管理は置かない。`sidecar begin` は失敗を exit 1 と標準エラーで返し、module はそれを debug の log に 1 行残す (`hooks/session-lifecycle.ts`)。tool `permit` の CLI は exit 3 で返し、handler は daemon に繋がらず許可依頼を出していないと model に返す (`hooks/tools.ts`)。追加の通知ロジックを持つ複雑さに見合う価値がない (起動の失敗がセッションの開始で人の目に出ないだけで、実害は小さい)
+- 監視プロセスは置かない。crash した daemon は、次に CLI が ensure-daemon で接触した時 (§2: セッションの開始・`/clear`・`/resume` の `sidecar begin`、人の CLI) に再 spawn される。module の中継プロセスは起こさないので、それまでの間、tool は daemon が居ないことを返し ([DR-0046](./DR-0046-module-op-over-http.md) §6 の文)、module は中継プロセスの開き直しを続けて、次に立った daemon に名乗り直す
+- crash loop 対策はクライアント側: spawn 後の接続確立を backoff 付きでリトライし (`SPAWN_RETRY_DELAYS_MS`、25ms から 3s まで 12 回、累計約 10 秒。daemon は通常数百 ms で応答するので前半を細かく刻み、後半は起動が遅い環境の保険)、全て失敗したら `throw` してエラーを呼び出し元に伝播させる。spawn した daemon が応答する前に失敗の終了コードで終わった時は、その間に daemon.log に書かれた行を添える。呼び出し元に warn-once + 沈黙のような専用状態管理は置かない。`sidecar begin` は失敗を exit 1 と標準エラーで返し、module はそれを debug の log に 1 行残す (`hooks/session-lifecycle.ts`)。追加の通知ロジックを持つ複雑さに見合う価値がない (起動の失敗がセッションの開始で人の目に出ないだけで、実害は小さい)
 
 ### 6. JSONL 耐久性と torn tail 回復 [提案]
 

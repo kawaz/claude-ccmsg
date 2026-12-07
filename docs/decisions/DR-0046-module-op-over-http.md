@@ -1,6 +1,6 @@
 # DR-0046: hooks module から daemon への依頼を、daemon の Unix socket 上の HTTP の 1 endpoint で行い、頼み手を socket の相手の process で決める
 
-- Status: Accepted (2026-10-28、kawaz 裁定) — ✅ 実装済み (daemon の `http.sock` の `POST /op` (`op-http.ts`、`http1.ts`、`peer-pid.ts`)、protocol の `module-op.ts` (socket の名前・`stateDirOf`・body の型)・`protocol-version.ts`・ErrorCode `unknown_peer`、module の `daemon-op.ts` と `send` / `peers` / 事実 / 案内 / サイドカーの依頼への返事の差し替え、CLI の `sidecar send-message` / `peer-list` / `facts` / `reply` の削除)。実機の確認は [findings 2026-10-28-mod-http-op](../findings/2026-10-28-mod-http-op.md)
+- Status: Accepted (2026-10-28、kawaz 裁定) — ✅ 実装済み (daemon の `http.sock` の `POST /op` (`op-http.ts`、`http1.ts`、`peer-pid.ts`)、protocol の `module-op.ts` (socket の名前・`stateDirOf`・body の型)・`protocol-version.ts`・ErrorCode `unknown_peer`、module の `daemon-op.ts` と `send` / `peers` / 事実 / 案内 / サイドカーの依頼への返事の差し替え、CLI の `sidecar send-message` / `peer-list` / `facts` / `reply` の削除)。実機の確認は [findings 2026-10-28-mod-http-op](../findings/2026-10-28-mod-http-op.md)。今の版の module はこの口を使わない: module と daemon のやりとりは [DR-0071](./DR-0071-module-pipe-connection.md) の中継プロセスの接続を通る。この口を使うのは前の版の module で、daemon がこの口を開けておく期間と消す基準は DR-0071 §5 が定める
 - Date: 2026-10-28
 
 ## Context
@@ -24,6 +24,8 @@ kawaz 2026-10-28 の裁定:
 - Bun の `Bun.serve` の handler には接続の socket に届く口が無い。`Bun.listen` の socket は `fd` を持ち (型には無い)、`bun:ffi` の `getsockopt` で相手の pid が読めた (macOS の `LOCAL_PEERPID`、Linux (oven/bun:1.4.2 の image) の `SO_PEERCRED`)
 
 ## Decision
+
+以下は、この口を使う版の module と daemon の取り決め。今の版の module の経路は [DR-0071](./DR-0071-module-pipe-connection.md) が定める。
 
 ### 1. 口: state dir の `http.sock` の `POST /op`
 

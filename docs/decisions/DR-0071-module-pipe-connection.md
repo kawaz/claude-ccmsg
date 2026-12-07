@@ -1,6 +1,6 @@
 # DR-0071: hooks module と daemon のやりとりを、module が開いたまま持つ子 (中継プロセス) を通した、daemon との繋ぎっぱなしの接続 1 本にまとめる
 
-- Status: Accepted (2026-12-07、kawaz 裁定) — 🚧 進行中 (段 1〜4 済み)
+- Status: Accepted (2026-12-07、kawaz 裁定) — 🚧 進行中 (段 1〜5 済み)
 - Date: 2026-12-07
 
 ## Context
@@ -72,7 +72,7 @@ kawaz 2026-12-05〜07 の裁定:
 - **名乗り**: module が名乗りの行を書く。運ぶのは、`POST /op` の hello が運ぶもの (session id、`ccmsg_version`、`protocol`) と、サイドカーの `sidecar_hello` が運ぶもの (run id、run の開始、`CLAUDE_CONFIG_DIR`、自分の端末と確かめた `HYOUI_SESSION_ID`)。所在 (cwd / repo root / branch) を誰が名乗るかは Q4
 - **依頼と返事の対応付け**: module が依頼ごとに id を振り、返事をその id で、待っている呼び出しに返す (request_id による多重化)。daemon の wire は同じ接続の要求を並行に処理し、返事に `request_id` を付けて返す (`server.ts` の `handleRequest`)
 - **起こし直し**: 中継プロセスが終わったら module が起こし直し、名乗り直す。連続して終わる間は間隔を空ける (サイドカーの起こし直しの backoff と同じ考え)。module の unload では起こし直さない
-- **daemon を起こさない**: 中継プロセスも module も daemon を起こさない。daemon が居なければ中継プロセスは繋げずに終わり、module は起こし直しを続けて、次に立った daemon に名乗る。人が止めた daemon を、セッションの寿命の中で動き続ける口が蘇らせないという [DR-0002](./DR-0002-daemon-supervision.md) §2 の約束は変えない。daemon が立つ契機は `ccmsg sidecar begin` (セッションの開始と `/clear`・`/resume`)、tool `permit` の CLI (段 5 で移すまで)、人の CLI のまま
+- **daemon を起こさない**: 中継プロセスも module も daemon を起こさない。daemon が居なければ中継プロセスは繋げずに終わり、module は起こし直しを続けて、次に立った daemon に名乗る。人が止めた daemon を、セッションの寿命の中で動き続ける口が蘇らせないという [DR-0002](./DR-0002-daemon-supervision.md) §2 の約束は変えない。daemon が立つ契機は `ccmsg sidecar begin` (セッションの開始と `/clear`・`/resume`) と人の CLI。tool `permit` も中継プロセスの接続で頼み、daemon を起こさない (段 5)
 
 ### 4. 頼み手: 中継プロセスの process の親
 
@@ -90,7 +90,7 @@ kawaz 2026-12-05〜07 の裁定:
   - daemon からの依頼の届け先 (段 4): 中継プロセスの名乗り (`module_hello`) が `takes_requests` を持つ run には、その接続に書く。持たない名乗り (段 1〜3 の module。サイドカーでも名乗る) の run と、サイドカーだけが名乗る run には、サイドカーの socket に書く。段 1〜3 の module は中継プロセスを daemon の再起動の後にサイドカーより先に名乗り直すことがあり、名乗った口の数や順で分けると、その間の依頼が読まれない口に書かれるため、名乗りが言う
 - [DR-0002](./DR-0002-daemon-supervision.md) §4 は「後方互換は原則実装しない。必要に見えた時は kawaz に相談する」と定める。古い口を残すのは kawaz の裁定で、互換のための分岐を足すのではなく、既にある受け口を消す時期を次の基準まで遅らせる
 - 古い口は daemon が持つ 2 つ: `http.sock` の `POST /op` と、サイドカーの受け口 (`sidecar_hello` の名乗りと、`sidecars/` の socket への connect)
-- CLI の `ccmsg sidecar` と `ccmsg sidecar permit` は daemon の口ではない。古い版の module は自分の版の CLI を呼ぶ (DR-0046 §8) ので、新しい版の module が使わなくなった段 (4 と 5) で新しい版の CLI から削れる。常駐の `ccmsg sidecar` は段 4 で削った
+- CLI の `ccmsg sidecar` と `ccmsg sidecar permit` は daemon の口ではない。古い版の module は自分の版の CLI を呼ぶ (DR-0046 §8) ので、新しい版の module が使わなくなった段 (4 と 5) で新しい版の CLI から削った (常駐の `ccmsg sidecar` は段 4、`ccmsg sidecar permit` は段 5)
 - 古い口を消す基準:
   - 段 5 まで終わり、新しい版の module が古い口を使っていない
   - 古い口を使う版の module のセッションが生きていないことを、daemon が確かめられる。daemon は hello で各セッションの `ccmsg_version` を知る。確かめ方と見せ方は Q10
@@ -259,13 +259,13 @@ A を推す理由: socket を分ける DR-0046 §1 の理由が当たらず、�
 - `launch_tool`: 起動コマンドの終わりを 8 秒まで待ち、超えたら `running` (DR-0018 §3.7。15 秒から下げた)
 - `agy_run`: 受け付けたか断ったかを 8 秒まで待ち、超えたら `running`。決まった時に、受け付けた結果か断りの文を `launch` と同じ経路で呼んだ会話に入れる (DR-0066 §6)。agy の `init` の待ち (15 秒) はそのまま
 - `send_message`: 配送の終わりを 8 秒まで待ち、超えたら宛先を `unconfirmed` で答える (tool は今の「届いたか確かめられなかった」の文を返す)。配送は続け、終わった結果は daemon.log に書く。会話には知らせない (送った側は「まず相手の返事を待つ」と言われていて、届いた知らせで起こすと turn が増えるだけ)
-- 他の tool の op (`peer_list`・`comment_reply`・`agy_status`・`agy_abort`) は、daemon が自分の待ちを持たないか、8 秒より短い (`agy_abort` は 5 秒)
+- 他の tool の op (`peer_list`・`permit_request`・`comment_reply`・`agy_status`・`agy_abort`) は、daemon が自分の待ちを持たないか、8 秒より短い (`agy_abort` は 5 秒)
 
 #### module の待ちの上限 (`hooks/module-pipe.ts` の `PIPE_REPLY_WAIT_MS`)
 
 | op | 上限 | 理由 |
 |---|---|---|
-| `send_message`・`peer_list`・`launch_tool`・`comment_reply`・`agy_run`・`agy_status`・`agy_abort` | 9 秒 | daemon が 8 秒までに答える。その 1 秒上で、hook の 10 秒の内に module の「返事が無い」の文を返せる |
+| `send_message`・`peer_list`・`launch_tool`・`permit_request`・`comment_reply`・`agy_run`・`agy_status`・`agy_abort` | 9 秒 | daemon が 8 秒までに答える。その 1 秒上で、hook の 10 秒の内に module の「返事が無い」の文を返せる |
 | `agy_models` | 20 秒 | 一覧が `agy models` の読み (15 秒) を待つことがある。その 5 秒上。hook は待たない (名乗りの後に登録し、turn の始まりでは待たずに登録し直す) |
 | `ping` | 3 秒 | prompt を止めて待つので、daemon の都合によらず 3 秒 (DR-0046 §6) |
 | `transcript_push`・`sidecar_reply`・`session_facts`・`event_samples` | 10 秒 | hook は待たない。daemon は読んだその場で答え、自分の待ちを持たない |
@@ -289,8 +289,8 @@ A を推す理由: socket を分ける DR-0046 §1 の理由が当たらず、�
 
 ## Consequences
 
-- 古い口を消した後に無くなるもの: `http.sock` と HTTP の自前の読み、要求ごとの hello と pid の照合、`sidecars/` の置き場とサイドカーの socket、daemon からサイドカーへの connect、run と process の対応付けの推定 (run の process は §4 で確かめた pid になる)。CLI の `ccmsg sidecar` (常駐) は段 4 で削り、`ccmsg sidecar permit` は段 5 で削れる。`PeerSessions` が無くなるかは Q3 による
-- セッションごとの子の process は 1 つのまま (サイドカーが中継プロセスに替わる)。tool `permit` の呼び出しごとの CLI の process は段 5 で無くなる
+- 古い口を消した後に無くなるもの: `http.sock` と HTTP の自前の読み、要求ごとの hello と pid の照合、`sidecars/` の置き場とサイドカーの socket、daemon からサイドカーへの connect、run と process の対応付けの推定 (run の process は §4 で確かめた pid になる)。CLI の `ccmsg sidecar` (常駐) は段 4 で、`ccmsg sidecar permit` は段 5 で削った。`PeerSessions` が無くなるかは Q3 による
+- セッションごとの子の process は 1 つのまま (サイドカーが中継プロセスに替わる)。tool `permit` の呼び出しごとの CLI の process は段 5 で無くなった
 - 段 5 の後、tool `permit` は daemon を起こさない。daemon が居なければ、許可依頼を出していないと返す (`send` / `peers` と同じ、DR-0046 §6)。daemon が立つ契機は `ccmsg sidecar begin` と人の CLI になる
 - hello と頼み手の照合は、要求ごとから接続ごとになる (名乗り直しの時に照らし直すかは Q3)
 - process の終わり際の `POST /op` は、照合が通らずに断られる (issue `2026-12-01-event-samples-exit-not-taken`。`sessions/<pid>.json` が先に消えていると読める)。接続の時に確かめる形では要求ごとに照合し直さないが、終わり際の知らせが届くようになるかは、中継プロセスが先に閉じられないかを含めて未確認

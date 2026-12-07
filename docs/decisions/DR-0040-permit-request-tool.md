@@ -1,6 +1,6 @@
 # DR-0040: auto mode の classifier に止められたエージェントが人に許可を求める tool `permit`
 
-- Status: Accepted (2026-10-25) — ✅ 実装済み (tool `permit`、`ccmsg sidecar permit`、op `permit_request` / `permit_read` / `permit_attachment_read`、TL の許可依頼バブル、Sessions 一覧の 🔐、tool の description の使い方、各コマンド (複数行も) の「! で実行」と、その実行中・実行済みの表示 (§11、`ev:"bash_command_ended"`)、プロジェクトの `.claude/settings.local.json` の `permissions.allow` を項目ごとに足し引きする `project_permissions` (§12、op `permit_settings_read` / `permit_permission_apply`)、表示の正本を transcript の `permit` の行にし daemon は人の状態だけを `permit-state.json` に持つ形 (§4、kawaz 2026-11-08)、項目ごとの状態 (nothing / run / dismiss) と行の ✔️✖️ (op `permit_dismiss`)、✅ の項目だけを写す「まとめて許可」(op `permit_grant`)、項目が全部済んだ依頼の自動の既読、daemon が直して固める settings の rule の組 (§4 / §7 / §8 / §12、kawaz 2026-11-21))。§6 の音声を鳴らす場所 (module が push した `permit` の呼び出しの行) は [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §6 が定める
+- Status: Accepted (2026-10-25) — ✅ 実装済み (tool `permit`、op `permit_request` / `permit_read` / `permit_attachment_read`、TL の許可依頼バブル、Sessions 一覧の 🔐、tool の description の使い方、各コマンド (複数行も) の「! で実行」と、その実行中・実行済みの表示 (§11、`ev:"bash_command_ended"`)、プロジェクトの `.claude/settings.local.json` の `permissions.allow` を項目ごとに足し引きする `project_permissions` (§12、op `permit_settings_read` / `permit_permission_apply`)、表示の正本を transcript の `permit` の行にし daemon は人の状態だけを `permit-state.json` に持つ形 (§4、kawaz 2026-11-08)、項目ごとの状態 (nothing / run / dismiss) と行の ✔️✖️ (op `permit_dismiss`)、✅ の項目だけを写す「まとめて許可」(op `permit_grant`)、項目が全部済んだ依頼の自動の既読、daemon が直して固める settings の rule の組 (§4 / §7 / §8 / §12、kawaz 2026-11-21))。§6 の音声を鳴らす場所 (module が push した `permit` の呼び出しの行) は [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §6 が定める
 - Date: 2026-10-25
 
 ## Context
@@ -36,12 +36,22 @@ voice:       string                                   # 読み上げる 1 文 (�
 
 ### 2. 経路
 
-module の handler → CLI の transport → daemon の op → handler の結果 → transcript の `permit` の行と結果の行 → daemon と webui がその行を読む → TL のバブル。音声は、module が push した呼び出しの行から daemon が鳴らす (§6)。
+module の handler → module の中継プロセスの接続 ([DR-0071](./DR-0071-module-pipe-connection.md)) → daemon の op → handler の結果 → transcript の `permit` の行と結果の行 → daemon と webui がその行を読む → TL のバブル。音声は、module が push した呼び出しの行から daemon が鳴らす (§6)。
 
-- handler は入力を `PermitToolInputSchema` で読み、`ccmsg sidecar permit --sid <sid>` を `$.process.run` で起こして入力を標準入力に JSON で渡す (コマンドが長く、引数は `ps` で全員に見えるため、`send-message` と同じ)。待ちは 30 秒 (daemon を起こす時の接続の再試行の分)
-- `ccmsg sidecar permit` は標準入力を `PermitInputSchema` (知らない field を断る。各コマンドの object も) で読み、session として daemon に op `permit_request` (`{ op, permit }`) を送る。daemon が受けたら daemon の応答を標準出力に出して exit 0。daemon が無ければ exit 3、断られたら断りを標準エラーに出して exit 1 (`send-message` / `launch` と同じ)
-- op `permit_request` は session role だけが送れる。daemon は受けたことを daemon.log に 1 行書いて答えるだけで、依頼の中身は持たず、読み上げない。応答は `{ ok: true }`
+- handler は入力を `PermitToolInputSchema` で読み、module が daemon と繋いでいる中継プロセスの接続で、その接続で run が名乗っているセッションとして op `permit_request` (`{ op, permit }`) を頼む。`permit` は読んだ入力そのままで、daemon は `PermitInputSchema` (知らない field を断る。各コマンドの object も) で読む。CLI の process は起こさない
+- op `permit_request` は session role だけが送れる。daemon は受けたことを daemon.log に 1 行書いてその場で答えるだけで、依頼の中身は持たず、読み上げない。応答は `{ ok: true }`
+- handler は daemon の返事を op の上限 (9 秒、tool の hook の 10 秒の予算の内、DR-0071 Q12) まで待つ。tool は daemon を起こさない。daemon が居ない時は何も頼まず、許可依頼を出していないと返す ([DR-0046](./DR-0046-module-op-over-http.md) §6 の文と同じ形)
 - handler は daemon が受けた時だけ、結果を `PERMIT_REQUESTED_TEXT` (「許可依頼を出した」、protocol の定数) にする。この結果の行が、その呼び出しが依頼であることの印になる (§4)。添付の中身を人が読めるかは人が開いた時に分かることで、model に返すものは無い
+- それ以外の結果は model に次の文で返す (どれも依頼の印にならない):
+
+| 中継プロセスの結果 | model に返す文 |
+|---|---|
+| daemon が居ない (`no_daemon`、daemon の socket が無い) | ccmsg の daemon が居ないので、許可依頼を出していない。daemon を起こす (`ccmsg daemon start`) |
+| daemon にまだ繋がっていない (`no_daemon`、socket はあるが中継プロセスの開き直しか名乗りの途中) | ccmsg の daemon にまだ繋がっていないので、許可依頼を出していない。少し待ってから呼び直す (daemon の起動・再起動の直後は数秒かかる。続くなら daemon を起こす: `ccmsg daemon start`) |
+| daemon が中継プロセスの名乗りを知らない (`outdated`) | ccmsg の daemon がこの plugin より古いので、許可依頼を出していない。daemon を更新する (`ccmsg daemon restart`) |
+| 頼んだが返事が無い (`unanswered`) | ccmsg の daemon から返事が無く、許可依頼が出たか確かめられなかった: <理由> |
+| 断り (`ok: false`) | 許可依頼を出せなかった: <断りの msg> |
+| 返事が `permit_request` の返事の形でも断りでもない | ccmsg が許可依頼の結果を返さず、許可依頼が出たか確かめられなかった |
 - handler は `next` を呼ばずに答えるので、`permit` 自体は permission の判定 (classifier を含む) を通らない (DR-0039 §3)。止められた直後でも呼べる。`permit` がするのは表示と音声だけで、権限は何も変えない
 
 ### 3. 添付の読み取り
@@ -101,13 +111,13 @@ kawaz 2026-11-08 の裁定: 依頼の中身を daemon に貯めない (ゴミが
 
 daemon は、セッションの module が push した行 ([DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §2) に `permit` の呼び出し (tool_use) を見つけた時に、say と同じ発声の関数 (DR-0045 §6) でその入力の `voice` を読み上げる。許可待ちはエージェントが止まっている状態なので、人が気づく価値がある。
 
-- 起点は呼び出しの行の push で、say と同じ仕組みで扱う: 追いつきでファイルから読んだ行では鳴らさず、同じ tool_use の id では 1 度だけ鳴らす。追いつきの最中に来た push の行は、追いつきが読み終わってから読んだ行かどうかで分け、読んでいない行だけを鳴らす (DR-0045 §6)。呼び出しの行の push は、module の handler が `ccmsg sidecar permit` を起こすより先に daemon に届く ([findings](../findings/2026-11-12-permit-row-push-before-request.md))
+- 起点は呼び出しの行の push で、say と同じ仕組みで扱う: 追いつきでファイルから読んだ行では鳴らさず、同じ tool_use の id では 1 度だけ鳴らす。追いつきの最中に来た push の行は、追いつきが読み終わってから読んだ行かどうかで分け、読んでいない行だけを鳴らす (DR-0045 §6)。発声は op `permit_request` を待たない (呼び出しの行の push と op はどちらも module の中継プロセスの接続を通り、どちらが先に届いても鳴らし方は変わらない)
 - 発声コマンドには、その呼び出しの行の uuid の位置で TL を開く URL を渡す ([say-command](../design/say-command.md) の `url`)。行の uuid は push の行にあり、op `permit_request` には無い
 - 鳴らすのは main の呼び出しのうち、入力が tool の入力の形 (`PermitToolInputSchema`、handler が入口で読むのと同じスキーマ) で読めるものだけ。subagent / teammate の呼び出し (§9 で module が断る) と、形の合わない入力 (module が断る) は鳴らさない。断られた呼び出しは依頼の印を持たず (§4)、見に行っても何も無いため
-- `voice` は必須で、依頼ごとに内容の分かる 1 文を読ませる (何の許可かが聞いて分かるように)。無い入力は `voice (読み上げる 1 文、日本語) が要る` の形で tool が断る (kawaz 2026-11-08)。`voice` は日本語で書く (セッションの応答言語が英語でも)。input schema の `voice` に `description: "日本語"` を付けて model に伝える (kawaz 2026-11-06)。`voice` は音声だけのもので、webui のバブルには出さない。module は tool の入力をそのまま `ccmsg sidecar permit` に渡すので `voice` も daemon の op まで届くが、daemon はそこの `voice` を読まない
+- `voice` は必須で、依頼ごとに内容の分かる 1 文を読ませる (何の許可かが聞いて分かるように)。無い入力は `voice (読み上げる 1 文、日本語) が要る` の形で tool が断る (kawaz 2026-11-08)。`voice` は日本語で書く (セッションの応答言語が英語でも)。input schema の `voice` に `description: "日本語"` を付けて model に伝える (kawaz 2026-11-06)。`voice` は音声だけのもので、webui のバブルには出さない。module は tool の入力をそのまま `permit_request` の `permit` に渡すので `voice` も daemon の op まで届くが、daemon はそこの `voice` を読まない
 - 読み上げるのは依頼があることだけで、`blocked` やコマンドは読まない。中身は markdown やコマンドで、読み上げに向かず、webui で読むもの
 - 音声が鳴らせなくても (コマンドが起動できない、失敗した) 依頼は TL に出るので、daemon.log に 1 行書くだけ
-- `ccmsg sidecar permit` を直に起こした依頼 (呼び出しの行が無い) は鳴らさない。呼び出しの行が無いので依頼にならず (§4)、TL に何も出ないため
+- op `permit_request` だけを直に送った依頼 (呼び出しの行が無い) は鳴らさない。呼び出しの行が無いので依頼にならず (§4)、TL に何も出ないため
 
 ### 7. webui のバブル
 
@@ -284,7 +294,7 @@ remove の項目には「適用」(書き戻し) を置かない (エージェ�
 | daemon が依頼の記録 (中身・既読・適用) を `permit-requests.json` に永続化し、記録から描く | 依頼の中身は transcript にもあり、二重に持つ記録が貯まり続ける (上限と刈り込みの規則が要る)。上限で消えた依頼は transcript にあっても出なくなる。transcript の `permit` の行と tool_use の id で、表示と既読と適用の照合は足りる (kawaz 2026-11-08) |
 | 依頼の記録を daemon のメモリだけに持つ | daemon は版の更新のたびに再起動し、依頼のバブル・🔐・「まとめて許可」がそのたびに消える |
 | 依頼かどうかを tool_use の有無だけで決める (結果を見ない) | subagent の呼び出し (module が断る) と、形が合わない・daemon が無い呼び出しも依頼として出る。許可を受けて再実行できない、または人に何も知らされていない呼び出しがバブルになる |
-| daemon が op `permit_request` を受けた時に読み上げる | op は呼び出しの行の uuid を持たず、発声コマンドに依頼のバブルを開く URL を渡せない。say と同じく push の行から鳴らせば、行の uuid と tool_use の id の重複よけが say と揃う。行の push は op より先に届く (§6) ので遅れない |
+| daemon が op `permit_request` を受けた時に読み上げる | op は呼び出しの行の uuid を持たず、発声コマンドに依頼のバブルを開く URL を渡せない。say と同じく push の行から鳴らせば、行の uuid と tool_use の id の重複よけが say と揃い、op を待たずに鳴る |
 | `permit_request` に tool_use の id を載せ、daemon がその id を依頼として記録する | 依頼かどうかを daemon の記録が決めることになり、記録を持たない経路 (live でないセッション、再起動の後、webui の窓の中の行) と規則が分かれる。結果の行を印にすれば、daemon と webui が transcript だけから同じ規則で決められる |
 | 設定ファイルを依頼の時のセッションの登録の cwd から決めて daemon が持つ | 依頼ごとの状態を daemon に持つことになり、live でないセッション・再起動の後に分からなくなる。行の `cwd` は transcript にあって変わらない |
 | webui から任意のパスを読む口 (既存の fs 系 op を広げる) で添付を読む | 読める範囲が依頼の名指しから外れる。DR-0024 の allowlist は transcript から集めた集合で、依頼の添付を足すには集め方を変える必要がある。依頼を照合する専用の op の方が範囲が狭く明確 |
