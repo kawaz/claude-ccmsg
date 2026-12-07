@@ -8,25 +8,27 @@ origin: "kawaz の案 (2026-11-26)"
 
 # teammate の待機通知の result を、報告が別に届いている時は落とす
 
-teammate の待機通知 (`idle_notification`) は、その turn の最後に teammate が本文として書いた文を `result` に載せて統括に届く。teammate が SendMessage で報告を送ってから止まると、統括は同じ話を 2 回読む (SendMessage の報告と、待機通知の `result`)。`result` は長く、context を食う。
+## 概要
 
-通知そのものは届かせ、中身をほぼ空にする (kawaz 2026-11-26)。
+teammate の待機通知 (`idle_notification`) は、ターン末尾に teammate が書いた本文を `result` に載せて統括へ届く。teammate が `SendMessage` で報告を送ってから停止した場合、統括は `SendMessage` の報告と待機通知の `result` で同じ内容を 2 度読むことになり、長い `result` がコンテキストを消費する。
 
-## 分かっていること
+通知自体は届かせつつ、重複する `result` 部分を落とす方針 (kawaz、2026-11-26)。
 
-- SendMessage の報告と `result` は同じ話だが、文は別物 (`result` は SendMessage の後の締めの文で、言い回しを変えた要約になっている)。文字の一致では判定できない
-- 待機通知が届く event (`session.receive`) で `text` を書き換えると、書き換えた文が teammate の封筒の中身として会話に入る ([findings](../findings/2026-11-26-idle-notification-events.md))
+## 判明している事実
 
-## 案
+- `SendMessage` の報告と `result` は意味的に重複するが、文面は一致しない (`result` は `SendMessage` 後の締めの要約になるため、文字列一致では判定できない)。
+- 待機通知の受信イベント (`session.receive`) で `text` を書き換えると、書き換え後の文面が teammate の封筒の中身として会話へ入る ([2026-11-26-idle-notification-events.md](../findings/2026-11-26-idle-notification-events.md))。
 
-中身の比較でなく出来事で決める。その teammate が、前の待機通知より後に統括へ SendMessage を 1 通でも送っていたら、待機通知の `result` を落とす (`from`・`idleReason` 等は残す)。送っていなければ `result` はそのまま (唯一の報告なので)。
+## 設計案
 
-## 悪い面
+文面の比較ではなくイベント履歴で判定する。前回の待機通知以降にその teammate が統括へ `SendMessage` を 1 通でも送っていれば、今回の待機通知から `result` を除去する (`from`・`idleReason` 等は残す)。送っていなければ唯一の報告となるため `result` をそのまま残す。
 
-- SendMessage で途中経過だけ送り、結論を本文にだけ書いて止まった teammate の結論が落ちる (本文は teammate の transcript に残る)
+## 懸念点 (トレードオフ)
 
-## 着手の前に確かめること
+- `SendMessage` で途中経過のみ送り、最終結論を本文にだけ書いて停止した teammate の結論が落ちる (本文自体は teammate の transcript に残る)。
 
-- `session.receive` で `result` を落とした時に、通知の turn が今までどおり起きるか
-- TUI と webui の描き方 (「Teammate finished」の表示) が変わらないか
-- teammate ごとに「前の待機通知より後に SendMessage が届いたか」を module が判定できるか
+## 着手前の確認事項
+
+- [ ] `session.receive` で `result` を除去した際、通知によるターン起動が従来どおり動くか
+- [ ] TUI および webui の表示 (「Teammate finished」等) が崩れないか
+- [ ] teammate ごとに「前回の待機通知以降に `SendMessage` が届いたか」を hooks module が正確に判定できるか

@@ -10,21 +10,21 @@ origin: 自リポ (暗号・プロセス保護の文書の見直し)
 
 ## 概要
 
-DR-0046 §3 は、`http.sock` の相手の pid (`LOCAL_PEERPID` / `SO_PEERCRED`) と `sessions/<pid>.json` の対応で頼み手のセッションを決める。macOS の `LOCAL_PEERPID` は読んだ時点で相手側の端を最後に送受信に使った process の pid で、その process が終わっても同じ数値を返し、数値が再利用されると無関係の process を指す (procline の findings `2026-11-15-socketpair-peer-after-fork-exec`)。ファイルを残して死んだセッションの pid を別の process が得ると、その process は state file を書かずにそのセッションとして通る。
+[DR-0046](../decisions/DR-0046-module-op-over-http.md) §3 では、`http.sock` 接続相手の PID (`LOCAL_PEERPID` / `SO_PEERCRED`) と `sessions/<pid>.json` の突き合わせで呼び出し元セッションを特定している。しかし macOS の `LOCAL_PEERPID` は「そのソケット端で最後に送受信したプロセスの PID」を返す仕様であり、元プロセス終了後も同じ値が残り、PID が再利用されると無関係なプロセスを指す (procline の findings `2026-11-15-socketpair-peer-after-fork-exec`)。その結果、state file を残したまま終了したセッションの PID を別プロセスが再利用すると、state file を書かずにそのセッションとして認識されてしまう。
 
-DR-0046 §5 はこの口を「偶然の名乗り間違いや雑な成りすましを止める線」と位置付けている。pid の再利用は、悪意が無くても起きる取り違えなので、その線の内側の話になる。次のどれにするかを決める。
+DR-0046 §5 はこの認証を「偶然の名乗り間違いや雑ななりすましを止める線」と位置付けている。PID 再利用は悪意がなくても起こり得る取り違えのため、次のいずれの方針を採るか決める。
 
-- 今のまま (取り違えの頻度が小さいと見て、DR-0046 §5 の守れない範囲に置く)
-- macOS では `LOCAL_PEERTOKEN` で audit token を読み、pid と pidversion の組で引く。state file の書き手 (Claude Code) の pidversion は state file に無いので、照らす相手 (process の開始時刻と state file の作成時刻を比べる等) も決める
-- 生きている process かどうかに加えて、process の開始時刻が state file より前であることを確かめる
+1. **現状維持**: 取り違えの頻度が低いとみなし、DR-0046 §5 の対象外 (守れない範囲) として明記する。
+2. **macOS で `LOCAL_PEERTOKEN` を使う**: audit token から PID と `pidversion` の組を取得する。Claude Code の state file に `pidversion` は含まれないため、照合基準 (プロセス開始時刻と state file 作成時刻の比較など) も併せて決める。
+3. **プロセス開始時刻の検証を追加**: プロセス生存確認に加え、対象プロセスの開始時刻が state file 作成時刻より前であることを確認する。
 
 ## 背景
 
-- reference の `macos-process-protection` の M5 は、相手のコードの身元を pid でなく audit token で引くことを求めている。ただし M5 の対象は同じ uid の悪意ある相手で、DR-0046 はその相手を守る範囲に入れていない (state file 自体が同じ uid に書ける)。ここで決めるのは悪意の無い取り違えだけ
-- `packages/daemon/src/peer-pid.ts` の冒頭のコメントは「the kernel's own record of who connected」と書く。Linux の `SO_PEERCRED` は connect の時点の記録だが、macOS の `LOCAL_PEERPID` はそうではないので、直す時に合わせる
-- DR-0034 の登録簿にも、ファイルを残して死んだセッションの pid が再利用されると生きて見える同じ性質がある
+- reference の `macos-process-protection` M5 は PID ではなく audit token での身元確認を求めているが、M5 の想定脅威は同一 UID の悪意あるプロセスであり、DR-0046 の保護範囲外 (同一 UID なら state file 自体を書き換え可能)。本 issue で扱うのは悪意のない偶発的な取り違えのみ。
+- `packages/daemon/src/peer-pid.ts` の冒頭コメントに `"the kernel's own record of who connected"` とあるが、connect 時点の記録となるのは Linux の `SO_PEERCRED` だけであり、macOS の `LOCAL_PEERPID` の実態と食い違っている。修正時にコメントも合わせる。
+- [DR-0034](../decisions/DR-0034-peer-socket-injection.md) の登録簿にも、state file を残して終了したセッションの PID が再利用されると生存しているように見える同様の性質がある。
 
 ## 受け入れ条件
 
-- [ ] 上のどれにするかを決め、DR-0046 (または新しい DR) に残す
-- [ ] `peer-pid.ts` のコメントを macOS の実際の意味に合わせる
+- [ ] 上記 3 案のいずれを採るか決定し、DR-0046 (または新規 DR) に反映する
+- [ ] `packages/daemon/src/peer-pid.ts` のコメントを macOS の実際の仕様に合わせる

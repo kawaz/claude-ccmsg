@@ -9,65 +9,51 @@ created: 2026-09-07T16:08:43+09:00
 
 ## 概要
 
-クラスタの単位は「ホスト」ではなく **instance** (= 1 config home につき 1 ccmsg daemon)。personal / emrd のように config home ごとに instance を起動し、同じ PC の複数 instance もクラスタメンバーになる (= 1 台でクラスタの dogfooding が可能)。
-ユーザがどの instance の endpoint に繋いでいてもクラスタ全体のセッションを把握・操作できるようにする。
+クラスタの単位を「ホスト」ではなく **instance** (= 1 config home につき 1 ccmsg daemon) として定義し、複数 instance を WebSocket mesh で束ねる。personal / emrd のように config home ごとに instance を起動でき、同一 PC 上の複数 instance でもクラスタの dogfooding が可能になる。ユーザはどの instance の endpoint に接続していても、クラスタ全体のセッションを把握・操作できる。
 
-## 背景
+```mermaid
+flowchart LR
+  WebUI["webui (1 FQDN / 1 WS)"] <--> D1["instance A (daemon)"]
+  D1 <-->|"WS mesh (event / op relay)"| D2["instance B (daemon)"]
+  D1 <-->|"WS mesh"| D3["instance C (daemon)"]
+  D1 --- S1["sessions (config home A)"]
+  D2 --- S2["sessions (config home B)"]
+  D3 --- S3["sessions (config home C)"]
+```
 
-kawaz と 2026-09-07 に合意した骨子 (後続の訂正を反映済み)。
-以下「ホスト」は歴史的な表現で、kawaz の裁定 (2026-09-07) によりクラスタ単位は **instance**
-(id 例: `personal@<hostname>`、host は instance の属性の 1 つ) に読み替える:
+## 背景・合意した骨子 (2026-09-07)
 
-1. 設定にクラスタの endpoint リストを持ち、起動後に自分を除いた他 daemon へ WS で
-   接続する (webui とほぼ同じプロトコル)。
-2. 表示系イベントはメンバ間で relay する。
-3. op は「いま繋いでいる daemon に投げる」だけで、担当 sid でなければ担当 daemon へ
-   そのまま relay する (Transport は webui から見て 1 本のまま)。
-4. **room はクラスタ横断** (別ホストのセッション同士が同じ room で会話できる)。各
-   room に持ち主 daemon を 1 つ決め (作成側のホスト)、mid / seq はその daemon だけが振る。他ホストのメンバの post は自 daemon → 持ち主へ relay、イベントは持ち主 →
-   各 daemon → 配下メンバへ配る。seq の発行主体は room ごとに 1 つなので since_seq は`Record<roomId, seq>` のまま。持ち主ホストが落ちている間その room は読み書き不可(host_unreachable)、所在の移動は当面持たない。room id は最初からホストを含意する形にする。
-5. hyoui もホスト単位: sid → 担当ホスト → その daemon の hyoui endpoint と辿る。
-6. セッション系オブジェクトに instance 属性を持たせる (紐付けは最低 1 回で足りる、全オブジェクトに付ける必要は無い)。
-7. 別 instance が断絶した時、その instance のセッションは Disappeared の一種として
-   扱い、復帰時に戻す。
-8. daemon 間認証は当面なし (tailnet 前提。llm-gateway との共有キー管理と合わせて
-   後で考える)。
+kawaz と 2026-09-07 に合意した骨子 (後続の instance 単位への訂正を反映済み)。以下、歴史的に「ホスト」と呼んでいた単位は **instance** (ID 例: `personal@<hostname>`、host は instance の属性の 1 つ) として扱う。
 
-実装時に決める細部:
+1. **mesh 接続**: 設定にクラスタの endpoint リストを持ち、起動後に自身以外の daemon へ WS で接続する (webui とほぼ同じプロトコル)。
+2. **イベントの relay**: 表示系イベントはメンバー間で relay する。
+3. **op の透過 relay**: webui からの op は接続中の daemon に投げるだけでよく、担当 sid でなければ担当 daemon へそのまま relay する (webui から見た Transport は 1 本のまま)。
+4. **クラスタ横断の room**: 別 instance のセッション同士が同じ room で会話できる。各 room に持ち主 daemon (作成側 instance) を 1 つ定め、`mid` / `seq` は持ち主のみが採番する。他 instance からの post は自 daemon → 持ち主へ relay し、イベントは持ち主 → 各 daemon → 配下メンバーへ配信する。`seq` の発行主体が room ごとに 1 つのため `since_seq` は `Record<roomId, seq>` のまま維持できる。持ち主が落ちている間はその room を読み書き不可 (`instance_unreachable`) とし、所在の移動は当面実装しない。room ID は最初から instance を含意する形式にする。
+5. **instance 単位の hyoui 解決**: `sid` → 担当 instance → その daemon の hyoui endpoint の順に辿る。
+6. **instance 属性の付与**: セッション系オブジェクトに instance 属性を持たせる (紐付けは最低 1 回で足り、全オブジェクトに毎回付ける必要はない)。
+7. **断絶時の扱い**: 別 instance との接続が切れた場合、その instance のセッションは Disappeared 系として扱い、復帰時に元へ戻す。
+8. **daemon 間認証**: 当面なし (tailnet 前提。llm-gateway との共有キー管理と合わせて後日検討)。
 
-- 担当 instance が落ちている時の op の失敗 (instance_unreachable 1 種類)。
+### 実装時の細部・規約
 
-webui コンポーネント整理 (`docs/findings/2026-09-07-webui-component-inventory.md`
-起点の議論) に持ち込む規約:
+- 担当 instance が落ちているときの op 失敗コードは `instance_unreachable` の 1 種類に統一する。
+- webui コンポーネント整理 ([2026-09-07-webui-component-inventory.md](../findings/2026-09-07-webui-component-inventory.md) 起点) に持ち込む規約: instance 属性や per-instance の接続状態・能力フラグを全体の値と混ぜないこと、room ID が instance を含意する前提で設計すること。
+- llm-gateway の通知は、複数 instance の ccmsg から利用される前提で gateway 側がブロードキャスト対応する予定。
 
-- instance 属性 / per-instance の接続状態・能力フラグを全体の値と混ぜない
-- room id は instance を含意する
+### 裁定: instance 単位への読み替え (2026-09-07)
 
-llm-gateway の通知は複数 instance の ccmsg から使われる前提でブロードキャスト対応予定(gateway 側)。
-
-### 裁定 (instance 単位への読み替え、2026-09-07)
-
-含意:
-
-- (a) `~/.claude*` の自動検出は廃止。instance は自分の config home だけを見る(claude agents の poll / `sessions/<pid>.json` の読み取りも自 config home のみ)
-- (b) 「host 属性」は「instance 属性」に置き換え (id 例: `personal@<hostname>`、host は instance の属性の 1 つ)
-- (c) instance ごとに UDS socket / HTTP port / state dir を分ける。セッション内のCLI は `CLAUDE_CONFIG_DIR` から自分の instance を引く
-- (d) instance は認証境界 (gateway の token、hyoui の名前空間) と一致する
-- (e) webui は mesh の性質で 1 FQDN のまま
-- (f) 起動は必要になった時 (その config home のセッションが最初に ccmsg を呼んだ時)
-  でよい。config home の列挙は ccmsg の config で持つ (自動検出はしない)
+- **(a)** `~/.claude*` の自動検出を廃止し、各 instance は自身の config home のみを参照する (`claude agents` の poll や `sessions/<pid>.json` の読み取りも自 config home のみ)。
+- **(b)** 「host 属性」を「instance 属性」に置き換える (ID 例: `personal@<hostname>`、host は instance の属性の 1 つ)。
+- **(c)** instance ごとに UDS socket / HTTP port / state dir を分ける。セッション内の CLI は `CLAUDE_CONFIG_DIR` から自身の instance を特定する。
+- **(d)** instance は認証境界 (gateway の token、hyoui の名前空間) と一致する。
+- **(e)** webui は mesh の性質により 1 FQDN のまま維持する。
+- **(f)** instance の起動はオンデマンド (その config home のセッションが最初に ccmsg を呼んだとき) でよい。config home の列挙は ccmsg の設定ファイルに明記し、自動検出はしない。
 
 ## 受け入れ条件
 
-- [ ] クラスタ設定 (config home の列挙、endpoint リスト) を持ち、必要になった時に他 instance へ WS 接続できる (自動検出はしない)
-- [ ] room がクラスタ横断で動作し、持ち主 daemon が mid/seq を発行、他 instance からのpost が持ち主へ relay される
-- [ ] 持ち主 instance 断絶時に instance_unreachable を返し、復帰後に読み書きが再開する
+- [ ] クラスタ設定 (config home の列挙、endpoint リスト) を持ち、必要時に他 instance へ WS 接続できる (自動検出はしない)
+- [ ] room がクラスタ横断で動作し、持ち主 daemon が `mid` / `seq` を発行し、他 instance からの post が持ち主へ relay される
+- [ ] 持ち主 instance 断絶時に `instance_unreachable` を返し、復帰後に読み書きが再開する
 - [ ] hyoui が instance 単位 (認証境界と一致する名前空間) の endpoint 解決で動作する
 - [ ] セッション系オブジェクトに instance 属性が付与され、断絶時に Disappeared 系として扱われる
-- [ ] instance は自分の config home だけを見る (`~/.claude*` 自動検出・他 config home の poll / `sessions/<pid>.json` 読み取りをしない)
-
-## TODO
-
-<!-- wip 時のみ -->
-
-- [ ] {次に手を付けるサブタスク}
+- [ ] instance は自分の config home のみを見る (`~/.claude*` の自動検出や他 config home の poll / `sessions/<pid>.json` 読み取りをしない)

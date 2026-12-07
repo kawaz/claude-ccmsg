@@ -10,14 +10,14 @@ origin: 自リポ TODO (DR-0071 段 5 の後)
 
 ## 概要
 
-DR-0071 段 1〜5 (v0.476.0〜v0.480.0) で、module と daemon のやりとりは全部中継プロセスの接続に移った。daemon には古い版の module のための口 (`http.sock` の `POST /op`、サイドカーの受け口、名乗りの `takes_requests` の分け方) が残っている。古い版の module のセッションが居なくなったのを確かめてから消す。
+[DR-0071](../decisions/DR-0071-module-pipe-connection.md) 段 1〜5 (v0.476.0〜v0.480.0) で、hooks module と daemon の通信はすべて中継プロセス接続へ移行完了した。現在 daemon には旧版 module 向けの互換口 (`http.sock` の `POST /op`、sidecar 受け口、名乗り時の `takes_requests` 分岐) が残っている。旧版 module を動かすセッションがいなくなったことを確認してから、これらの口を削除する。
 
 ## 背景
 
-- kawaz 2026-12-07: 「いなくなったのを確認したら消すで良いんじゃね。別に急がんし。数日後に再確認してその時で良いだろ」
-- 2026-12-07 の時点で、0.459〜0.474 の版のサイドカー (`plugins/cache/ccmsg-v1/ccmsg-v1/<版>/... sidecar --sid`) が personal と emrd の config dir で合わせて 20 ほど動いていた
+- kawaz (2026-12-07): 「いなくなったのを確認したら消すで良いんじゃね。別に急がんし。数日後に再確認してその時で良いだろ」
+- 2026-12-07 時点で、v0.459〜v0.474 の sidecar (`plugins/cache/ccmsg-v1/ccmsg-v1/<版>/... sidecar --sid`) が personal と emrd の config dir を合わせて約 20 プロセス稼働していた。
 
 ## 受け入れ条件
 
-- [ ] 古い版の module のセッションが居ないことを確かめる (確かめ方は DR-0071 Q10。少なくとも、サイドカーの process と、サイドカーで名乗っている run が 0)
-- [ ] daemon から古い口を消し、DR-0071 を実装済みにする (消す版と、それより前の module のセッションは起動し直しが要ることを DR と CHANGELOG に書く)
+- [ ] 旧版 module のセッションが存在しないことを確認する (確認手順は DR-0071 Q10。少なくとも sidecar プロセス数および sidecar 経由で名乗っている run 数が 0)
+- [ ] daemon から旧互換口を削除し、DR-0071 を実装済みへ更新する (削除バージョンと、それ以前の module セッションは再起動が必要になる旨を DR と CHANGELOG に記載)

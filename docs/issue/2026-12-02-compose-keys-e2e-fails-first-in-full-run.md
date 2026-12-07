@@ -7,9 +7,9 @@ created: 2026-12-02
 
 # just e2e 全体の先頭で compose-keys.e2e.ts の FAB の Tab の試験が 1 回落ちた (単独では通る、原因未特定)
 
-## 観測
+## 症状
 
-2026-12-02、worker が md の既定をプレビューにする変更の確認で `just e2e` 全体を流した時、全体の最初に流れたファイル `packages/webui/e2e/compose-keys.e2e.ts` の 1 件が chromium で落ちた。
+`just e2e` を全体実行すると、先頭に走る `packages/webui/e2e/compose-keys.e2e.ts` の FAB Tab テスト 1 件が Chromium で失敗する。同一ファイルを単独実行すると再現せず (全件 pass)、原因は未特定。
 
 ```
 (fail) the input boxes' keys, in chromium > the FAB's box: Tab goes round the textarea and the chosen side, ← / → choose, Space runs, Esc closes [78.26ms]
@@ -17,18 +17,19 @@ created: 2026-12-02
  1 fail
 ```
 
-90 行目で、Tab の後のフォーカスが `send-split-side send-split-now` でなく `session-input-textarea` のままだった。同じファイルを単独で 2 回流すと 2 回とも通った (4 pass / 0 fail)。変更 (Files の markdown の既定のモード) はこの試験の画面に触れていない。
+90 行目で Tab 押下後のフォーカスが `send-split-side send-split-now` に移らず、`session-input-textarea` に留まっていた。
 
-## 未特定
+## 観測履歴
 
-- 全体の先頭で流れる時だけ落ちるのか (ブラウザの起動直後のフォーカスの状態、ページの読み込みの順) は確かめていない
-- 再現の条件が分かるまで、試験の側を変えない (待ちを足す・timeout を延ばすのは不可)
+- **2026-12-02**: Files の markdown 既定表示をプレビューに変更した確認で `just e2e` を全体実行した際、先頭の `compose-keys.e2e.ts` で上記 1 件が失敗。単独で 2 回実行すると 2 回とも通過 (4 pass / 0 fail)。変更内容はこの画面に触れていない。
+- **2026-12-03**: 左ペインスワイプ修正の確認で `just e2e` 全体を 2 回実行し、2 回とも同じ箇所 (90 行目、`session-input-textarea` のまま) で失敗。同日、変更なしの `main` workspace で全体実行しても同様に失敗し、単独実行では 2 回とも通過した (いずれもディスプレイ消灯中で WebKit は未実行)。
 
-## 次に要る観測
+## 未特定事項と方針
 
-- `just e2e` 全体を数回流し、毎回この試験が先頭で落ちるかを記録する (ログを残す)
-- 落ちる時の Tab の直前のフォーカスの位置 (`document.activeElement`) を試験の失敗時に出す
+- 全体実行の先頭で走る場合だけ起きるのか (ブラウザ起動直後のフォーカス状態やページ読み込み順の影響など) は未確認。
+- 再現条件と原因を特定するまで、テスト側を緩める対処 (待機追加や timeout 延長) は行わない。
 
-## 追加の観測
+## 次に必要な観測
 
-- 2026-12-03、左ペインのスワイプの修正の確認で `just e2e` 全体を 2 回流し、2 回とも全体の先頭の `compose-keys.e2e.ts` の同じ試験が chromium で同じ所 (90 行目、フォーカスが `session-input-textarea` のまま) で落ちた。同じ日に main (変更なし) の workspace で `just e2e` 全体を流しても同じく落ちた。単独では 2 回とも通った。どれも画面が消えていて webkit は流れていない
+- [ ] `just e2e` 全体を数回実行し、先頭での失敗再現率とログを記録する
+- [ ] 失敗時に Tab 押下直前の `document.activeElement` を出力させ、フォーカス状態を特定する

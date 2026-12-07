@@ -10,23 +10,19 @@ origin: sandbox-jev
 
 ## 概要
 
-sandbox-jev の docs lint PoC (機械検査 chat-ref、精度 289/289) で、DR / research 内の裁定の出典が ccmsg の room / メッセージ番号 (`mid=NN` 等) で書かれている箇所が 168 件見つかった (DR の Status 行・本文の裁定 attribution が中心)。room log は版管理外で、ccmsg v1 の廃止時にまとめて消える予定 (kawaz 2026-09-19) なので、これらの参照は近く dangling になる。
+sandbox-jev の docs-lint PoC (機械検査 `chat-ref`、精度 289/289) で、DR や research 内の裁定出典が ccmsg の room / メッセージ番号で記述された箇所が 168 件見つかった (DR の `Status` 行や本文の裁定 attribution が中心)。room log は版管理外であり、ccmsg v1 廃止時に一括削除される予定 (kawaz、2026-09-19) のため、これらの参照は近くリンク切れになる。
 
-kawaz の方針: 必要な引用はポインタでなく引用の形にする (memory の no-chat-refs-in-docs は「日付と要点だけ」)。
+kawaz の方針は「必要な出典はポインタではなく引用形式で残す」こと (memory の `no-chat-refs-in-docs` ルールでは「日付と要点だけ」と規定)。
 
 ## 背景
 
-提案: room log が存在するうちに、`mid=` 参照を機械的に解決して (ccmsg の read で本文を取得) 該当行の直後に 1〜2 行の引用 + 日付を入れ、room 参照を落とすスクリプトを作って一括適用する。
+room log が現存するうちに、メッセージ参照を `ccmsg read` で機械的に解決し、該当行の直後に 1〜2 行の引用と日付を補って room 参照を削除するスクリプトを作成・一括適用する提案。
 
-`docs/issue/` 内の参照は一時的なものとして対象外。採否と実施時期は当該リポの判断に委ねる (フラグ止まり)。
+`docs/issue/` 内の参照は一時的なものとして対象外とし、採否と実施時期は本リポの判断に委ねる。
 
-検出結果は sandbox-jev の `experiments/09-docs-lint-round2/out/claude-ccmsg/files/` にファイル単位で残っている。
+検出結果のファイル単位の記録は sandbox-jev の `experiments/09-docs-lint-round2/out/claude-ccmsg/files/` に残っている。
 
 ## 受け入れ条件
 
-- [ ] 採否 (実施する/しない) の判断
-- [ ] 実施する場合: `mid=` 参照を引用形式に置換するスクリプトの実装と一括適用
-
-## TODO
-
-<!-- wip 時のみ -->
+- [ ] 採否 (実施する / しない) を判断する
+- [ ] 実施する場合: 参照を引用形式へ置換するスクリプトを実装し、一括適用する

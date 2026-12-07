@@ -2,7 +2,7 @@
 
 調査日: 2026-09-08
 
-対象は Bun でバンドルする React Web UI と、その単一 `app.css` にある light / dark のデザイントークンである。現状の全数棚卸しは `docs/findings/2026-09-08-webui-color-inventory.md`、既存規約は `docs/design/design-tokens.md` を参照する。
+対象は Bun でバンドルする React Web UI と、その単一 `app.css` にある light / dark のデザイントークンである。現状の全数棚卸しは [2026-09-08-webui-color-inventory.md](../findings/2026-09-08-webui-color-inventory.md)、既存規約は [design-tokens.md](../design/design-tokens.md) を参照する。
 
 ## 結論 (要約)
 
@@ -16,6 +16,14 @@
 ## 推奨方針
 
 **ビルド時生成を正本とし、CSS の実行時導出は局所的な関係色に使う。**
+
+```mermaid
+flowchart LR
+  Seeds["入力 seed\n(neutral / brand / status / categoryHue)"] --> Gen["Bun ビルド時 generator\n(OKLCH recipe + sRGB gamut mapping + WCAG 2 検査)"]
+  Gen --> Tokens["Primitive / Semantic CSS tokens\n(+ sRGB fallback / 検査レポート)"]
+  Tokens --> CSS["CSS 実行時導出\n(hover / selected / focus / surface 相対色)"]
+  CSS --> React["React UI\n(semantic token のみ参照)"]
+```
 
 1. 人が選ぶ入力を neutral seed、brand seed、状態色 seed、カテゴリ hue として定義する。
 2. Bun の生成スクリプトで light / dark の primitive palette と semantic token を生成する。
@@ -135,7 +143,7 @@ OKLCH は sRGB より広い色を表現できる。有効な CSS 値でも表示
 | 手法 | 入力 | 出力 | dark の扱い | 示唆 |
 |---|---|---|---|---|
 | Tailwind CSS v4 | CSS theme variables。標準 palette は OKLCH | 50〜950 の段階と utility | dark variant で利用側が選択。palette の自動 dark 化ではない | OKLCH primitive scale の実例。semantic mapping は別途必要 |
-| Radix Colors | hue ごとの light / dark palette | 背景、interactive、border、solid、text に対応する 12 段階 | light / dark を別設計。alpha scale も別 | 段階を role に対応させ、単純反色反転しない設計が参考になる |
+| Radix Colors | hue ごとの light / dark palette | 背景、interactive、border、solid、text に対応する 12 段階 | light / dark を別設計。alpha scale も別 | 段階を role に対応させ、単純な明暗反転をしない設計が参考になる |
 | Material Color Utilities / HCT | source color、scheme variant、contrast level | tonal palette と dynamic color roles | light / dark scheme を別算出 | seed から一式を作る完成度は高いが、Material の role model 導入が大きい |
 | Open Props | 既成 custom properties | hue ごとの段階 palette | semantic mapping は利用側 | 小さく利用できるが、任意 seed から本 UI 固有 role を生成するエンジンではない |
 | Adobe Leonardo | key color、background、目標 contrast | adaptive palette | 背景ごとに再計算 | contrast を生成条件にする考え方が有用 |
@@ -288,7 +296,7 @@ for (const role of roles) {
 
 - 色入力の正本が一箇所にあり、生成物を手編集しない。
 - UI 色リテラルを semantic token へ移す。canvas probe や外部 protocol 値は用途を区別する。
-- light / dark の全 semantic tokenが生成される。
+- light / dark の全 semantic token が生成される。
 - 定義済み contrast matrix が WCAG 2.2 基準を満たす。
 - sRGB gamut mapping 前後の値と `ΔEOK` をレポートする。
 - 少なくとも青紫、黄橙、赤緑の三 category で視覚回帰を持つ。
