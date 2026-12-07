@@ -432,6 +432,10 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
   ],
   agy_abort: [{ ok: true, outcome: "no_turn" }],
   agy_models: [{ ok: true, models: ["carbon", "pro-orchestrator"], efforts: ["low", "medium"] }],
+  agy_wake: [
+    { ok: true, woken: true },
+    { ok: true, woken: false },
+  ],
   agy_response_read: [{ ok: true, text: "全文" }],
   agy_step_output_read: [{ ok: true, text: "道具の出力の全文" }],
   agy_transcript_subscribe: [

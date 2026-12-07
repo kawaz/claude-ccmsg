@@ -8,8 +8,9 @@
 // A response comes back later as the daemon's `notice.append`: appended into
 // the conversation that asked (K11, K14). A waiting teammate or an ended
 // subagent refuses the append; its text is kept here and appended at that
-// agent's next `turn.start`, before `next` (K15), which the daemon's wake that
-// follows starts.
+// agent's next `turn.start`, before `next` (K15), which the wake sent then
+// starts. A conversation the append went into is woken once it stopped
+// without a request that carried the response (K16, agy-wake.ts).
 //
 // The tool's `model` and `effort` are shown as the choices of the daemon's
 // list of agy's models (§3): the tool is registered once the daemon gives
@@ -30,10 +31,12 @@ import {
 import { errorText, type Output, parseWith } from "@ccmsg/protocol/parse";
 import { RefusalTextSchema } from "@ccmsg/protocol/peer-tools";
 import type { NoticeAppendArgs, NoticeAppendResult } from "@ccmsg/protocol/sidecar";
+import { type AgyWakeState, responseAppended, wakeLoop } from "./agy-wake.ts";
 import type { Engine } from "./engine.ts";
 import { type ForkState, isBtwFork } from "./fork-ask.ts";
 import { type PipeOpOutcome, type PipeState, pipeOp } from "./module-pipe.ts";
 import { AGY_DESCRIPTION } from "./tool-descriptions.ts";
+import type { TurnAbortState } from "./turn-abort.ts";
 
 /** The texts kept for agents whose append was refused, by agent id, appended
  * in order at the agent's next turn.start (K15). */
@@ -125,29 +128,44 @@ function agyChoicesOf(asked: PipeOpOutcome): AgyModelsResponse | string {
   return `ccmsg の daemon が一覧を返さなかった: ${asked.text}`;
 }
 
+/** What `$.session.append` resolves to when a plugin above refused the row:
+ * `{ deny }` with the reason, and nothing stored. */
+const AppendDenySchema = v.looseObject({ deny: v.optional(v.string()) });
+
 /** What Claude Code says when the id names no running loop (C10). */
 const NO_RUNNING_LOOP = "no running loop";
 
 /** notice.append: the response under its mark, into the main conversation
- * or the agent's. An agent whose loop does not run keeps it for its next
- * turn.start, and the answer says so (`not_running`). */
+ * or the agent's (of the session `sid`), and the wake of it when it stopped
+ * (agy-wake.ts). An agent whose loop does not run keeps it for its next
+ * turn.start and is woken, and the answer says so (`not_running`). */
 export async function appendNotice(
   $: Engine,
-  state: AgyNoticeState,
+  state: AgyNoticeState & AgyWakeState & PipeState & TurnAbortState,
+  sid: string,
   args: NoticeAppendArgs,
 ): Promise<NoticeAppendResult> {
   const text = `${args.mark}\n${args.text}`;
+  const { agentId } = args;
   try {
-    await $.session.append({
-      message: { type: "user", content: [{ type: "text", text }] },
-      ...(args.agentId !== undefined ? { agentId: args.agentId } : {}),
-    });
-    return { outcome: "appended" };
+    const appended = parseWith(
+      AppendDenySchema,
+      await $.session.append({
+        message: { type: "user", content: [{ type: "text", text }] },
+        ...(agentId !== undefined ? { agentId } : {}),
+      }),
+    );
+    // A plugin above refused it: nothing went in, so nothing is watched.
+    if (appended.ok && appended.value.deny !== undefined) {
+      $.ui.log(`ccmsg: notice.append refused: ${appended.value.deny}`, { to: "debug" });
+      return { outcome: "not_delivered", reason: "refused" };
+    }
   } catch (e) {
     const why = errorText(e);
-    if (args.agentId !== undefined && why.includes(NO_RUNNING_LOOP)) {
-      const held = state.agyHeld.get(args.agentId) ?? [];
-      state.agyHeld.set(args.agentId, [...held, text]);
+    if (agentId !== undefined && why.includes(NO_RUNNING_LOOP)) {
+      const held = state.agyHeld.get(agentId) ?? [];
+      state.agyHeld.set(agentId, [...held, text]);
+      void wakeLoop($, state, { sid, agentId });
       return { outcome: "not_delivered", reason: "not_running" };
     }
     $.ui.log(`ccmsg: notice.append refused: ${why}`, { to: "debug" });
@@ -156,6 +174,8 @@ export async function appendNotice(
       reason: why.includes(NO_RUNNING_LOOP) ? "not_running" : "refused",
     };
   }
+  responseAppended($, state, { sid, ...(agentId !== undefined ? { agentId } : {}) });
+  return { outcome: "appended" };
 }
 
 export const AgyTurnInputSchema = v.looseObject({ agentId: v.optional(v.string()) });

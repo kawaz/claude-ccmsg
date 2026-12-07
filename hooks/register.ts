@@ -13,8 +13,8 @@
 //   own-terminal.ts       the hyoui terminal checked to be this claude's,
 //                         which the run names and presses keys on
 //   session-facts.ts      the main thread's facts: model, effort, window, turn
-//   subagents.ts          the running subagents, agent.append, agent.send
-//                         and agent.wake
+//   subagents.ts          the running subagents, agent.append and
+//                         agent.send
 //   prompt-send.ts        a person's text from the web UI put in as a prompt
 //   request-override.ts   the model and effort a person overrides the
 //                         requests with from the web UI
@@ -33,6 +33,8 @@
 //                         comment_reply / agy tools
 //   agy.ts                the agy tool, and agy's responses appended
 //                         (notice.append), kept for an agent's turn.start
+//   agy-wake.ts           whether a request carried an appended response,
+//                         and the wake of a loop that stopped without one
 //   event-samples.ts      samples of every event (`*`), the latest few of
 //                         each kind, written for the daemon to keep
 //
@@ -58,6 +60,7 @@ import {
   newAgyNoticeState,
   newAgyToolState,
 } from "./agy.ts";
+import { type AgyWakeState, newAgyWakeState } from "./agy-wake.ts";
 import { registerBus, registerForkReports } from "./bus.ts";
 import type { On } from "./engine.ts";
 import {
@@ -86,6 +89,7 @@ import { newTurnAbortState, type TurnAbortState } from "./turn-abort.ts";
 export type ModuleState = LifecycleState &
   PipeState &
   AgyNoticeState &
+  AgyWakeState &
   AgyToolState &
   PromptSendState &
   FactsState &
@@ -100,6 +104,7 @@ export function newState(): ModuleState {
     ...newLifecycleState(),
     ...newPipeState(),
     ...newAgyNoticeState(),
+    ...newAgyWakeState(),
     ...newAgyToolState(),
     ...newPromptSendState(),
     ...newFactsState(),

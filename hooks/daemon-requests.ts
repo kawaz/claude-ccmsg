@@ -9,7 +9,7 @@
 // that is not one this module runs is logged and not answered: the daemon,
 // getting no reply, takes it as unconfirmed at its deadline. The ops are each
 // concern's: `prompt.send` (prompt-send.ts), `session.facts` (facts.ts),
-// `agent.append`, `agent.send` and `agent.wake` (subagents.ts),
+// `agent.append` and `agent.send` (subagents.ts),
 // `request.override` (request-override.ts), `turn.abort` (turn-abort.ts),
 // `session.rename` (session-rename.ts), `fork.ask` and `fork.stop`
 // (fork-ask.ts), `notice.append` (agy.ts); `describe` says which ops the
@@ -26,20 +26,23 @@ import {
   SidecarRequestSchema,
 } from "@ccmsg/protocol/sidecar";
 import { type AgyNoticeState, appendNotice } from "./agy.ts";
+import type { AgyWakeState } from "./agy-wake.ts";
 import type { Engine } from "./engine.ts";
 import { currentFacts, type FactsHost } from "./facts.ts";
 import { askFork, type ForkState, stopFork } from "./fork-ask.ts";
-import { pluginVersion } from "./module-pipe.ts";
+import { type PipeState, pluginVersion } from "./module-pipe.ts";
 import type { TerminalState } from "./own-terminal.ts";
 import { type PromptSendState, type QueuedSend, queuePromptSend } from "./prompt-send.ts";
 import { requestOverrideSet } from "./request-override.ts";
 import type { LifecycleState } from "./session-lifecycle.ts";
 import { renameSession } from "./session-rename.ts";
-import { appendToAgent, sendToAgent, wakeAgent } from "./subagents.ts";
+import { appendToAgent, sendToAgent } from "./subagents.ts";
 import { abortMainTurn, type TurnAbortState } from "./turn-abort.ts";
 
 /** What the ops a request runs read and write. */
 export type RequestsHost = AgyNoticeState &
+  AgyWakeState &
+  PipeState &
   LifecycleState &
   PromptSendState &
   FactsHost &
@@ -54,7 +57,6 @@ export type Reply =
   | SidecarReplyOf<"session.facts">
   | SidecarReplyOf<"agent.append">
   | SidecarReplyOf<"agent.send">
-  | SidecarReplyOf<"agent.wake">
   | SidecarReplyOf<"notice.append">
   | SidecarReplyOf<"request.override">
   | SidecarReplyOf<"turn.abort">
@@ -117,10 +119,8 @@ export async function replyTo(
         return { id, ok: true, result: await appendToAgent($, request.args) };
       case "agent.send":
         return { id, ok: true, result: await sendToAgent($, request.args) };
-      case "agent.wake":
-        return { id, ok: true, result: await wakeAgent($, request.args) };
       case "notice.append":
-        return { id, ok: true, result: await appendNotice($, state, request.args) };
+        return { id, ok: true, result: await appendNotice($, state, sid, request.args) };
       case "request.override":
         return { id, ok: true, result: requestOverrideSet($, state, request.args) };
       case "turn.abort":

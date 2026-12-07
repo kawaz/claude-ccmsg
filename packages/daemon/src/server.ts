@@ -242,7 +242,6 @@ import {
   agentSend,
   type AgentSendDeps,
   type AgentSendTry,
-  agentWake,
 } from "./agent-send.ts";
 import { EMPTY_WAKE_TEXT } from "@ccmsg/protocol/sidecar";
 import { agyRefusalText, type AgyRunResponse } from "@ccmsg/protocol/agy";
@@ -1226,13 +1225,11 @@ const AGY_APPEND_DEADLINE_MS = AGENT_SEND_DEADLINE_MS;
 
 /** One response of an agy conversation into the conversation that asked
  * (DR-0066 §7): the module of a run of the session appends it under `mark`
- * (`notice.append`), and then, whether the conversation was running or not
- * (K16), a wake of no content (EMPTY_WAKE_TEXT, no envelope and no sender's
- * mark) goes: written bare into the peer socket of the main one, by
- * agent.wake to a subagent / teammate. A waiting teammate's or an ended
- * subagent's append is refused; the module keeps the text for the turn the
- * wake starts (K15). Delivered once the append went (or the module kept the
- * text); a wake that did not go is logged. */
+ * (`notice.append`). A waiting teammate's or an ended subagent's append is
+ * refused; the module keeps the text for the turn its wake starts (K15).
+ * Whether the conversation is woken is the module's to tell (K16): it wakes
+ * a subagent / teammate itself, and asks agy_wake for the main one.
+ * Delivered once the append went (or the module kept the text). */
 async function deliverAgyResponse(
   daemon: Daemon,
   to: AgyTo,
@@ -1240,24 +1237,7 @@ async function deliverAgyResponse(
   text: string,
 ): Promise<AgyDelivery> {
   const appended = await appendAgyResponse(daemon, to, mark, text);
-  if (!appended.ok) return { delivered: false, reason: appended.reason };
-  if (to.agentId === undefined) {
-    const woken = await wakeSession({ sid: to.sid, text: EMPTY_WAKE_TEXT }, wakeDeps(daemon));
-    if (!woken) daemon.log.info(`agy: ${to.sid} not woken`);
-  } else {
-    const { tries, ...woken } = await agentWake(
-      { sid: to.sid, agentId: to.agentId },
-      agentSendDeps(daemon),
-    );
-    if (woken.outcome !== "delivered") {
-      daemon.log.info(
-        `agy: ${to.sid} agent ${to.agentId} not woken: ${woken.outcome}` +
-          (woken.outcome === "not_delivered" ? ` (${woken.reason})` : "") +
-          ` tries=[${triesText(tries)}]`,
-      );
-    }
-  }
-  return { delivered: true };
+  return appended.ok ? { delivered: true } : { delivered: false, reason: appended.reason };
 }
 
 /** Ask the runs of the session in turn to append the response, stopping at
@@ -5579,6 +5559,21 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         models: [...series.keys()],
         efforts: AGY_EFFORTS.filter((e) => efforts.has(e)),
       });
+      return;
+    }
+
+    case "agy_wake": {
+      // The asking session's main conversation stopped with an agy response
+      // not read (DR-0066 §7, K16): the module asks, and only of its own
+      // session, the wake of no content in its peer socket (K17).
+      const id = conn.identity;
+      if (id?.role !== "session") {
+        sendErr(conn, ErrorCode.bad_request, `op '${req.op}' requires session role`);
+        return;
+      }
+      const woken = await wakeSession({ sid: id.sid, text: EMPTY_WAKE_TEXT }, wakeDeps(daemon));
+      daemon.log.info(`agy_wake: ${id.sid} ${woken ? "woken" : "not woken"}`);
+      send(conn, { ok: true, woken });
       return;
     }
 

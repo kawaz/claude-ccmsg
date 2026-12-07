@@ -382,6 +382,7 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
     bad: [{ op: "agy_status" }, { op: "agy_status", status: { agyid: "c1", seq: 0 } }],
   },
   agy_models: { ok: { op: "agy_models" }, bad: [] },
+  agy_wake: { ok: { op: "agy_wake" }, bad: [] },
   agy_abort: {
     ok: { op: "agy_abort", abort: { agyid: "c1" } },
     bad: [

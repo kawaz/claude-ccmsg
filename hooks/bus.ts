@@ -1,6 +1,7 @@
 // The module's one engine registration per event it observes. Each concern
 // (session-lifecycle, module-pipe, session-facts, subagents, prompt-send,
-// request-override, turn-abort, fork-ask, guidance, idle-note, tools) states its part in an event here: the fields it reads,
+// request-override, turn-abort, fork-ask, guidance, idle-note, tools, agy,
+// agy-wake) states its part in an event here: the fields it reads,
 // which inputs concern it, and what it runs ahead of the event and once it
 // went through. The hook of the event reads the input for each concern, runs
 // their parts in the order listed around one `next`, and passes the event on
@@ -39,6 +40,16 @@ import {
   AgyTurnInputSchema,
   agyTurnStarted,
 } from "./agy.ts";
+import {
+  AgyLoopInputSchema,
+  AgyRowInputSchema,
+  AgyStepInputSchema,
+  type AgyWakeState,
+  agentTurnStarted,
+  loopStepped,
+  loopTurnEnded,
+  toolResultHeard,
+} from "./agy-wake.ts";
 import {
   AnyInputSchema,
   CommandRunInputSchema,
@@ -220,6 +231,7 @@ export async function fanOut<E, R>(
 type BusState = LifecycleState &
   PipeState &
   AgyNoticeState &
+  AgyWakeState &
   AgyToolState &
   ForkState &
   PromptSendState &
@@ -347,6 +359,11 @@ export function registerBus(on: On, state: BusState): void {
       concern("fork-ask", ForkStepInputSchema, {
         before: (input) => forkStepRequested(state, input),
       }),
+      // Whether this request, or the loop's next, carries an agy response
+      // appended into the loop (DR-0066 K16, agy-wake.ts).
+      concern("agy-wake", AgyStepInputSchema, {
+        before: (input) => loopStepped(state, input),
+      }),
     ]);
     await runAll($, "turn.step", "before", parts, (part) => part.before());
     return yield* next(overriddenStep($, state, e));
@@ -372,6 +389,12 @@ export function registerBus(on: On, state: BusState): void {
       concern("subagents", SubagentTurnInputSchema, {
         when: subagent,
         before: (input) => subagentTurnStarted($, state, input),
+      }),
+      // An agent's turn: an agy response appended into it now is watched,
+      // not woken (DR-0066 K16, agy-wake.ts).
+      concern("agy-wake", AgyLoopInputSchema, {
+        when: subagent,
+        before: (input) => agentTurnStarted(state, input),
       }),
       // Ahead of the turn, awaited: an agy response kept for this agent goes
       // into the turn's first request, ahead of the wake (DR-0066 K15).
@@ -412,6 +435,13 @@ export function registerBus(on: On, state: BusState): void {
         when: subagent,
         before: (input) => forkTurnEnded(state, input),
       }),
+      // Ahead of the event, so a `next` that fails does not keep it from
+      // running: a loop that stopped without a request carrying an agy
+      // response appended into it is woken (DR-0066 K16); the turn does not
+      // wait.
+      concern("agy-wake", AgyLoopInputSchema, {
+        before: (input) => loopTurnEnded($, state, input),
+      }),
     ]),
   ).catch(async (_$, e, next) => next(e));
   // Once the row went in: a row the engine (or a plugin beneath) refuses is
@@ -427,6 +457,12 @@ export function registerBus(on: On, state: BusState): void {
       concern("idle-note", IdleNoteInputSchema, {
         when: isMainMailboxRow,
         after: (input) => noteIdleNotifications($, input),
+      }),
+      // As it is heard: the request that sends a tool result back is built
+      // after it, and carries an agy response appended before (agy-wake.ts).
+      concern("agy-wake", AgyRowInputSchema, {
+        when: (input) => input.door === "tool-result",
+        before: (input) => toolResultHeard(state, input),
       }),
     ]),
   ).catch(async (_$, e, next) => next(e));

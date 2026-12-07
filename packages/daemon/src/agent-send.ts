@@ -8,8 +8,7 @@
 // module of a ccmsg from before agent.send drops the line unanswered, so the
 // send to it comes back unconfirmed at the deadline, as session.rename does
 // (DR-0047 §3); the session's ccmsg shows in yellow, and restarting it is the
-// way out. The wake after an agy response (DR-0066 §7) asks the same runs the
-// same way, as an `agent.wake` request.
+// way out.
 import type { AgentSendReason, SendMessageReason } from "@ccmsg/protocol";
 import { callSidecar, type SidecarCall, type SidecarDeps } from "./sidecar-call.ts";
 import type { RunInbox } from "./sidecar-runs.ts";
@@ -76,25 +75,11 @@ export async function agentSend(
   );
 }
 
-/** Ask the runs of the session in turn to wake its agent `agentId`
- * (agent.wake, DR-0066 §7), as agentSend asks them to send. */
-export async function agentWake(
-  target: { sid: string; agentId: string },
-  deps: AgentSendDeps,
-): Promise<AgentSendOutcome & { tries: AgentSendTry[] }> {
-  const { sid, agentId } = target;
-  return await askAgent(
-    sid,
-    (to, ms) => callSidecar(to, sid, "agent.wake", { agentId }, ms, deps),
-    deps,
-  );
-}
-
 /** Ask the runs of `sid` in turn with `ask` (where a run takes requests and
  * the time left), stopping at the first that delivers. */
 async function askAgent(
   sid: string,
-  ask: (to: RunInbox, ms: number) => Promise<SidecarCall<"agent.send"> | SidecarCall<"agent.wake">>,
+  ask: (to: RunInbox, ms: number) => Promise<SidecarCall<"agent.send">>,
   deps: AgentSendDeps,
 ): Promise<AgentSendOutcome & { tries: AgentSendTry[] }> {
   const tries: AgentSendTry[] = [];

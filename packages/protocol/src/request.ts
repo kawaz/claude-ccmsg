@@ -23,6 +23,7 @@ import {
   AgyModelsRequestSchema,
   AgyRunRequestSchema,
   AgyStatusRequestSchema,
+  AgyWakeRequestSchema,
 } from "./agy.ts";
 import {
   AgyResponseReadRequestSchema,
@@ -201,6 +202,7 @@ const OP_REQUEST_SCHEMAS = [
   AgyStatusRequestSchema,
   AgyAbortRequestSchema,
   AgyModelsRequestSchema,
+  AgyWakeRequestSchema,
   AgyResponseReadRequestSchema,
   AgyTranscriptSubscribeRequestSchema,
   AgyTranscriptUnsubscribeRequestSchema,

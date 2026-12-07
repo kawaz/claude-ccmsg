@@ -1257,6 +1257,9 @@ var AgyModelsResponseSchema = object({
   efforts: array(AgyEffortSchema)
 });
 var AgyModelsResponseTextSchema = jsonText(AgyModelsResponseSchema);
+var AgyWakeRequestSchema = object({ op: literal("agy_wake") });
+var AgyWakeResponseSchema = object({ ok: literal(true), woken: boolean() });
+var AgyWakeResponseTextSchema = jsonText(AgyWakeResponseSchema);
 var AgyRunResponseSchema = object({
   ok: literal(true),
   agyid: AgyIdSchema,
@@ -1608,6 +1611,7 @@ var NoticeAppendArgsSchema = object({
   text: AgentTextSchema
 });
 var NoticeAppendResultSchema = AgentAppendResultSchema;
+var EMPTY_WAKE_TEXT = ".";
 var AgentSendArgsSchema = object({
   agentId: AgentIdSchema3,
   from: pipe(string(), nonEmpty("a sender is not empty")),
@@ -1622,9 +1626,6 @@ var AgentSendResultSchema = variant("outcome", [
     message: string()
   })
 ]);
-var EMPTY_WAKE_TEXT = ".";
-var AgentWakeArgsSchema = object({ agentId: AgentIdSchema3 });
-var AgentWakeResultSchema = AgentSendResultSchema;
 var RequestOverrideArgsSchema = object({
   ...RequestOverrideSchema.entries,
   clear_once: optional(array(RequestOverrideFieldSchema))
@@ -1693,7 +1694,6 @@ var SIDECAR_OPS = {
   "session.facts": { args: SessionFactsArgsSchema, result: SessionFactsSchema },
   "agent.append": { args: AgentAppendArgsSchema, result: AgentAppendResultSchema },
   "agent.send": { args: AgentSendArgsSchema, result: AgentSendResultSchema },
-  "agent.wake": { args: AgentWakeArgsSchema, result: AgentWakeResultSchema },
   "notice.append": { args: NoticeAppendArgsSchema, result: NoticeAppendResultSchema },
   "request.override": { args: RequestOverrideArgsSchema, result: RequestOverrideResultSchema },
   "turn.abort": { args: TurnAbortArgsSchema, result: TurnAbortResultSchema },
@@ -1707,7 +1707,6 @@ var SIDECAR_OP_NAMES = [
   "session.facts",
   "agent.append",
   "agent.send",
-  "agent.wake",
   "notice.append",
   "request.override",
   "turn.abort",
@@ -1729,7 +1728,6 @@ var SidecarRequestSchema = variant("op", [
   requestSchema("session.facts", SIDECAR_OPS["session.facts"].args),
   requestSchema("agent.append", SIDECAR_OPS["agent.append"].args),
   requestSchema("agent.send", SIDECAR_OPS["agent.send"].args),
-  requestSchema("agent.wake", SIDECAR_OPS["agent.wake"].args),
   requestSchema("notice.append", SIDECAR_OPS["notice.append"].args),
   requestSchema("request.override", SIDECAR_OPS["request.override"].args),
   requestSchema("turn.abort", SIDECAR_OPS["turn.abort"].args),
@@ -1766,6 +1764,103 @@ function sidecarReplySchema(result) {
 }
 var SidecarReplySchema = sidecarReplySchema(unknown());
 var SidecarRequestLineSchema = jsonText(SidecarRequestSchema);
+
+var DAEMON_SOCKET = "daemon.sock";
+var TOOL_REPLY_WAIT_MS = 8000;
+function unknownOpText(op) {
+  return `unknown op: ${op}`;
+}
+function unknownOpRefusalMsg(op) {
+  return `op: ${unknownOpText(op)}`;
+}
+function stateDirOf(env, home) {
+  if (env.CCMSG_STATE_DIR)
+    return env.CCMSG_STATE_DIR;
+  const base = env.XDG_STATE_HOME || `${home.replace(/\/+$/u, "")}/.local/state`;
+  return `${base.replace(/\/+$/u, "")}/ccmsg`;
+}
+
+var ProtocolVersionSchema = object({
+  major: pipe(number(), integer(), minValue(1)),
+  minor: pipe(number(), integer(), minValue(0))
+});
+var PROTOCOL_VERSION = { major: 2, minor: 36 };
+var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
+var ClaimedProtocolSchema = object({
+  major: number(),
+  minor: optional(number())
+});
+
+var ClaudeSessionFileSchema = looseObject({
+  pid: number(),
+  sessionId: string(),
+  kind: optional(string()),
+  startedAt: optional(number()),
+  version: optional(string()),
+  entrypoint: optional(string()),
+  status: optional(string()),
+  statusUpdatedAt: optional(number()),
+  waitingFor: optional(string()),
+  cwd: optional(string()),
+  name: optional(string()),
+  messagingSocketPath: optional(string()),
+  peerProtocol: optional(number())
+});
+var ClaudeSessionFileTextSchema = jsonText(ClaudeSessionFileSchema);
+var SessionStateFileSchema = object({
+  cwd: optional(string()),
+  repo_root: optional(string()),
+  branch: optional(string()),
+  updated_at: string()
+});
+var SessionStateFileTextSchema = jsonText(SessionStateFileSchema);
+
+function newFactsState() {
+  return {
+    facts: {},
+    overrides: { session: {} },
+    factsSend: { chain: Promise.resolve(), queued: false }
+  };
+}
+function requestOverrideState(state) {
+  const { session, once } = state.overrides;
+  return {
+    session: {
+      model: session.model ?? state.facts.model ?? null,
+      effort: session.effort ?? state.facts.effort ?? null
+    },
+    once: { model: once?.override.model ?? null, effort: once?.override.effort ?? null }
+  };
+}
+async function currentFacts($, state) {
+  return {
+    at: Math.floor(await $.clock.now()),
+    ...state.facts,
+    request_override: requestOverrideState(state)
+  };
+}
+var TakenTextSchema = jsonText(object({ ok: literal(true) }));
+function sendFacts($, state) {
+  if (state.interactive !== true)
+    return;
+  const send = state.factsSend;
+  if (send.queued)
+    return;
+  send.queued = true;
+  send.chain = send.chain.then(async () => {
+    send.queued = false;
+    const [facts, sid] = await Promise.all([currentFacts($, state), $.session.id()]);
+    const asked = await pipeOp($, state, { op: "session_facts", facts }, { asSession: sid });
+    if (asked.kind === "answered" && !parseWith(TakenTextSchema, asked.text).ok) {
+      $.ui.log(`ccmsg: facts refused: ${asked.text}`, { to: "debug" });
+    } else if (asked.kind === "outdated" || asked.kind === "unanswered") {
+      $.ui.log(`ccmsg: facts not sent: ${asked.kind === "outdated" ? "the daemon is older than this plugin" : asked.reason}`, { to: "debug" });
+    }
+  }).catch((e) => {
+    send.queued = false;
+    $.ui.log(`ccmsg: facts not sent: ${errorText(e)}`, { to: "debug" });
+  });
+}
 
 var FORK_ENGINE_SINCE = [2, 1, 330];
 var FORK_TURN_WAIT_MS = 2000;
@@ -1963,103 +2058,6 @@ async function forkReported($, state, e) {
   else
     fork.wait = $.clock.after(FORK_TURN_WAIT_MS, () => settle(fork, report));
   return { consumed: "ccmsg: a btw's answer goes to the web UI, not to the conversation" };
-}
-
-var DAEMON_SOCKET = "daemon.sock";
-var TOOL_REPLY_WAIT_MS = 8000;
-function unknownOpText(op) {
-  return `unknown op: ${op}`;
-}
-function unknownOpRefusalMsg(op) {
-  return `op: ${unknownOpText(op)}`;
-}
-function stateDirOf(env, home) {
-  if (env.CCMSG_STATE_DIR)
-    return env.CCMSG_STATE_DIR;
-  const base = env.XDG_STATE_HOME || `${home.replace(/\/+$/u, "")}/.local/state`;
-  return `${base.replace(/\/+$/u, "")}/ccmsg`;
-}
-
-var ProtocolVersionSchema = object({
-  major: pipe(number(), integer(), minValue(1)),
-  minor: pipe(number(), integer(), minValue(0))
-});
-var PROTOCOL_VERSION = { major: 2, minor: 35 };
-var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
-var ClaimedProtocolSchema = object({
-  major: number(),
-  minor: optional(number())
-});
-
-var ClaudeSessionFileSchema = looseObject({
-  pid: number(),
-  sessionId: string(),
-  kind: optional(string()),
-  startedAt: optional(number()),
-  version: optional(string()),
-  entrypoint: optional(string()),
-  status: optional(string()),
-  statusUpdatedAt: optional(number()),
-  waitingFor: optional(string()),
-  cwd: optional(string()),
-  name: optional(string()),
-  messagingSocketPath: optional(string()),
-  peerProtocol: optional(number())
-});
-var ClaudeSessionFileTextSchema = jsonText(ClaudeSessionFileSchema);
-var SessionStateFileSchema = object({
-  cwd: optional(string()),
-  repo_root: optional(string()),
-  branch: optional(string()),
-  updated_at: string()
-});
-var SessionStateFileTextSchema = jsonText(SessionStateFileSchema);
-
-function newFactsState() {
-  return {
-    facts: {},
-    overrides: { session: {} },
-    factsSend: { chain: Promise.resolve(), queued: false }
-  };
-}
-function requestOverrideState(state) {
-  const { session, once } = state.overrides;
-  return {
-    session: {
-      model: session.model ?? state.facts.model ?? null,
-      effort: session.effort ?? state.facts.effort ?? null
-    },
-    once: { model: once?.override.model ?? null, effort: once?.override.effort ?? null }
-  };
-}
-async function currentFacts($, state) {
-  return {
-    at: Math.floor(await $.clock.now()),
-    ...state.facts,
-    request_override: requestOverrideState(state)
-  };
-}
-var TakenTextSchema = jsonText(object({ ok: literal(true) }));
-function sendFacts($, state) {
-  if (state.interactive !== true)
-    return;
-  const send = state.factsSend;
-  if (send.queued)
-    return;
-  send.queued = true;
-  send.chain = send.chain.then(async () => {
-    send.queued = false;
-    const [facts, sid] = await Promise.all([currentFacts($, state), $.session.id()]);
-    const asked = await pipeOp($, state, { op: "session_facts", facts }, { asSession: sid });
-    if (asked.kind === "answered" && !parseWith(TakenTextSchema, asked.text).ok) {
-      $.ui.log(`ccmsg: facts refused: ${asked.text}`, { to: "debug" });
-    } else if (asked.kind === "outdated" || asked.kind === "unanswered") {
-      $.ui.log(`ccmsg: facts not sent: ${asked.kind === "outdated" ? "the daemon is older than this plugin" : asked.reason}`, { to: "debug" });
-    }
-  }).catch((e) => {
-    send.queued = false;
-    $.ui.log(`ccmsg: facts not sent: ${errorText(e)}`, { to: "debug" });
-  });
 }
 
 function quoteLeadingSlash(text) {
@@ -2529,14 +2527,9 @@ async function appendToAgent($, args) {
 }
 var NO_AGENT = "No transcript found";
 async function sendToAgent($, args) {
-  return await sessionSend($, "agent.send", args.agentId, agentMessage(args.text, args.from));
-}
-async function wakeAgent($, args) {
-  return await sessionSend($, "agent.wake", args.agentId, EMPTY_WAKE_TEXT);
-}
-async function sessionSend($, op, agentId, text) {
+  const { agentId } = args;
   const notDelivered = (message) => {
-    $.ui.log(`ccmsg: ${op} to ${agentId} not delivered: ${message}`, { to: "debug" });
+    $.ui.log(`ccmsg: agent.send to ${agentId} not delivered: ${message}`, { to: "debug" });
     return {
       outcome: "not_delivered",
       reason: message.includes(NO_AGENT) ? "no_agent" : "refused",
@@ -2544,7 +2537,10 @@ async function sessionSend($, op, agentId, text) {
     };
   };
   try {
-    const sent = await $.session.send({ to: { agentId }, text });
+    const sent = await $.session.send({
+      to: { agentId },
+      text: agentMessage(args.text, args.from)
+    });
     return sent.isDelivered ? { outcome: "delivered" } : notDelivered(sent.reason);
   } catch (e) {
     return notDelivered(errorText(e));
@@ -2624,10 +2620,8 @@ async function replyTo($, state, sid, generation, request) {
         return { id, ok: true, result: await appendToAgent($, request.args) };
       case "agent.send":
         return { id, ok: true, result: await sendToAgent($, request.args) };
-      case "agent.wake":
-        return { id, ok: true, result: await wakeAgent($, request.args) };
       case "notice.append":
-        return { id, ok: true, result: await appendNotice($, state, request.args) };
+        return { id, ok: true, result: await appendNotice($, state, sid, request.args) };
       case "request.override":
         return { id, ok: true, result: requestOverrideSet($, state, request.args) };
       case "turn.abort":
@@ -2719,6 +2713,7 @@ var PIPE_REPLY_WAIT_MS = {
   agy_run: TOOL_OP_WAIT_MS,
   agy_status: TOOL_OP_WAIT_MS,
   agy_abort: TOOL_OP_WAIT_MS,
+  agy_wake: 1e4,
   ping: 3000
 };
 var PIPE_SEND_MAX_UNITS = 1 << 20;
@@ -3146,6 +3141,135 @@ async function nameRun($, state, open, sid, attempt) {
   }
 }
 
+var AGY_WAKE_DEADLINE_MS = 5 * 60000;
+function newAgyWakeState() {
+  return { agyUnread: [], agyAgentTurns: new Map };
+}
+var AgyLoopInputSchema = looseObject({ agentId: optional(string()) });
+var AgyStepInputSchema = looseObject({
+  agentId: optional(string()),
+  index: optional(number())
+});
+var AgyRowInputSchema = looseObject({
+  door: string(),
+  agentId: optional(string())
+});
+function responseAppended($, state, to) {
+  const isBetweenTurns = to.agentId === undefined ? state.mainTurnId === undefined : state.agyAgentTurns.get(to.agentId) === false;
+  if (isBetweenTurns) {
+    wakeLoop($, state, to);
+    return;
+  }
+  const unread = {
+    sid: to.sid,
+    ...to.agentId !== undefined ? { agentId: to.agentId } : {},
+    deadline: $.clock.after(AGY_WAKE_DEADLINE_MS, () => {
+      deadlinePassed($, state, unread);
+    })
+  };
+  state.agyUnread.push(unread);
+}
+function loopStepped(state, input) {
+  const { index } = input;
+  state.agyUnread = state.agyUnread.filter((unread) => {
+    if (unread.agentId !== input.agentId)
+      return true;
+    const after = unread.builtAfter;
+    const carried = after === "any" || typeof after === "number" && index !== undefined && index > after;
+    if (carried) {
+      unread.deadline.cancel();
+      return false;
+    }
+    if (after === undefined && index !== undefined)
+      unread.builtAfter = index;
+    return true;
+  });
+}
+function toolResultHeard(state, input) {
+  for (const unread of state.agyUnread) {
+    if (unread.agentId === input.agentId)
+      unread.builtAfter = "any";
+  }
+}
+function agentTurnStarted(state, input) {
+  if (input.agentId !== undefined)
+    state.agyAgentTurns.set(input.agentId, true);
+}
+function loopTurnEnded($, state, input) {
+  if (input.agentId !== undefined)
+    state.agyAgentTurns.set(input.agentId, false);
+  const ended = state.agyUnread.filter((unread) => unread.agentId === input.agentId);
+  if (ended.length === 0)
+    return;
+  state.agyUnread = state.agyUnread.filter((unread) => unread.agentId !== input.agentId);
+  for (const unread of ended)
+    unread.deadline.cancel();
+  for (const sid of new Set(ended.map((unread) => unread.sid))) {
+    wakeLoop($, state, {
+      sid,
+      ...input.agentId !== undefined ? { agentId: input.agentId } : {}
+    });
+  }
+}
+async function deadlinePassed($, state, unread) {
+  if (!state.agyUnread.includes(unread))
+    return;
+  if (await isInTurn($, state, unread.agentId))
+    return;
+  if (!state.agyUnread.includes(unread))
+    return;
+  state.agyUnread = state.agyUnread.filter((u) => u !== unread);
+  await wakeLoop($, state, unread);
+}
+async function isInTurn($, state, agentId) {
+  if (agentId === undefined)
+    return state.mainTurnId !== undefined;
+  try {
+    return (await $.agent.list()).some((agent) => agent.id === agentId && (agent.status === "running" || agent.status === "waiting"));
+  } catch (e) {
+    $.ui.log(`ccmsg: agy wake: agents not read: ${errorText(e)}`, { to: "debug" });
+    return false;
+  }
+}
+async function wakeLoop($, state, to) {
+  if (to.agentId !== undefined) {
+    try {
+      const sent = await $.session.send({ to: { agentId: to.agentId }, text: EMPTY_WAKE_TEXT });
+      if (!sent.isDelivered) {
+        $.ui.log(`ccmsg: agy wake of ${to.agentId} not delivered: ${sent.reason}`, {
+          to: "debug"
+        });
+      }
+    } catch (e) {
+      $.ui.log(`ccmsg: agy wake of ${to.agentId} not delivered: ${errorText(e)}`, {
+        to: "debug"
+      });
+    }
+    return;
+  }
+  const asked = await pipeOp($, state, { op: "agy_wake" }, { asSession: to.sid });
+  const again = asked.kind === "no_daemon" || asked.kind === "unanswered" ? await whenNamed(state).then(() => pipeOp($, state, { op: "agy_wake" }, { asSession: to.sid })) : asked;
+  const why = mainWakeFailure(again);
+  if (why !== undefined)
+    $.ui.log(`ccmsg: agy wake of ${to.sid} failed: ${why}`, { to: "debug" });
+}
+function mainWakeFailure(asked) {
+  switch (asked.kind) {
+    case "no_daemon":
+    case "unanswered":
+      return asked.reason;
+    case "outdated":
+      return "the daemon is older than this plugin";
+    case "answered": {
+      const read = parseWith(AgyWakeResponseTextSchema, asked.text);
+      if (read.ok)
+        return read.value.woken ? undefined : "no run of the session took it";
+      const refusal = parseWith(RefusalTextSchema, asked.text);
+      return refusal.ok ? `${refusal.value.error.code}: ${refusal.value.error.msg}` : `the daemon answered ${asked.text}`;
+    }
+  }
+}
+
 var NOTHING_TO_REPLY_TEXT = "nothing_to_reply";
 
 var SEND_DESCRIPTION = [
@@ -3276,7 +3400,7 @@ var AGY_DESCRIPTION = [
   '- 新規会話では `prompt` と `model` を指定する。`model` は schema 選択肢の系列名を指定し、daemon が最新版を選択する。`effort` 省略時は `medium`（系列に無い強さは最も近い値へ自動調整）。`cwd`（絶対パス）と `dirs`（`[{ "path": "/abs", "write": true }]`）は新規時のみ指定可能（省略時は本セッションのプロジェクトディレクトリ）',
   "- 継続依頼では `agyid` と `prompt` のみを指定する。`model` 等は変更できない（指定すると拒否される）",
   "- `verbose: true` を付けると、使用量・所要時間・拒否されたツール・会話累計を結果（run 完了通知または status 応答）に含める",
-  '- `run` の返り値は `{ "agyid", "seq", "ahead" }`（`ahead` は先行する未完了依頼数）。新規会話では会話専用 `TMPDIR` のパス `"tmpdir"` も返り、以降の継続依頼でも共通利用される（一時ファイルの受け渡しに使用）。起動が長引いた場合は「起動がまだ終わっていない」と返り、受付結果または拒否通知が後から会話へ届く。ターン完了後は先頭に `agyid:<agyid> から:` が付いた結果 JSON（`seq`・`status`・`response`・失敗時は `error`）が会話へ追加され、併せて wakeup 用の `.` だけの文が届く。`.` には返信せず、追加された `agyid:` の結果を読む',
+  '- `run` の返り値は `{ "agyid", "seq", "ahead" }`（`ahead` は先行する未完了依頼数）。新規会話では会話専用 `TMPDIR` のパス `"tmpdir"` も返り、以降の継続依頼でも共通利用される（一時ファイルの受け渡しに使用）。起動が長引いた場合は「起動がまだ終わっていない」と返り、受付結果または拒否通知が後から会話へ届く。ターン完了後は先頭に `agyid:<agyid> から:` が付いた結果 JSON（`seq`・`status`・`response`・失敗時は `error`）が会話へ追加される。作業中に追加された結果は、そのまま作業の続きの中で読める。ターンを終えて止まっていた場合は、起こすための wakeup 用の `.` だけの文が続けて届く（入れ違いで作業中にも届くことがある）。`.` には返信せず、追加された `agyid:` の結果を読む',
   '- 待機中に同じ依頼を再送しない。届いた応答へ直接返信せず（`agy` には届かない）、続きは `op: "run"` で送る',
   "- 4096 bytes 以上の応答は `output is <N> bytes, file: <path>` になるため、該当ファイルを Read する",
   "- 「受け付けたか確かめられなかった」と返った場合は再送せず `status` で確認する。新規会話の `agyid` を取り逃した場合は `agyid` なしの `status` で自分が開始した最新 10 件を確認できる",
@@ -3345,21 +3469,27 @@ function agyChoicesOf(asked) {
     return `${refusal.value.error.code}: ${refusal.value.error.msg}`;
   return `ccmsg の daemon が一覧を返さなかった: ${asked.text}`;
 }
+var AppendDenySchema = looseObject({ deny: optional(string()) });
 var NO_RUNNING_LOOP = "no running loop";
-async function appendNotice($, state, args) {
+async function appendNotice($, state, sid, args) {
   const text = `${args.mark}
 ${args.text}`;
+  const { agentId } = args;
   try {
-    await $.session.append({
+    const appended = parseWith(AppendDenySchema, await $.session.append({
       message: { type: "user", content: [{ type: "text", text }] },
-      ...args.agentId !== undefined ? { agentId: args.agentId } : {}
-    });
-    return { outcome: "appended" };
+      ...agentId !== undefined ? { agentId } : {}
+    }));
+    if (appended.ok && appended.value.deny !== undefined) {
+      $.ui.log(`ccmsg: notice.append refused: ${appended.value.deny}`, { to: "debug" });
+      return { outcome: "not_delivered", reason: "refused" };
+    }
   } catch (e) {
     const why = errorText(e);
-    if (args.agentId !== undefined && why.includes(NO_RUNNING_LOOP)) {
-      const held = state.agyHeld.get(args.agentId) ?? [];
-      state.agyHeld.set(args.agentId, [...held, text]);
+    if (agentId !== undefined && why.includes(NO_RUNNING_LOOP)) {
+      const held = state.agyHeld.get(agentId) ?? [];
+      state.agyHeld.set(agentId, [...held, text]);
+      wakeLoop($, state, { sid, agentId });
       return { outcome: "not_delivered", reason: "not_running" };
     }
     $.ui.log(`ccmsg: notice.append refused: ${why}`, { to: "debug" });
@@ -3368,6 +3498,8 @@ ${args.text}`;
       reason: why.includes(NO_RUNNING_LOOP) ? "not_running" : "refused"
     };
   }
+  responseAppended($, state, { sid, ...agentId !== undefined ? { agentId } : {} });
+  return { outcome: "appended" };
 }
 var AgyTurnInputSchema = looseObject({ agentId: optional(string()) });
 async function agyTurnStarted($, state, input) {
@@ -4549,6 +4681,9 @@ function registerBus(on, state) {
       }),
       concern("fork-ask", ForkStepInputSchema, {
         before: (input) => forkStepRequested(state, input)
+      }),
+      concern("agy-wake", AgyStepInputSchema, {
+        before: (input) => loopStepped(state, input)
       })
     ]);
     await runAll($, "turn.step", "before", parts, (part) => part.before());
@@ -4572,6 +4707,10 @@ function registerBus(on, state) {
     concern("subagents", SubagentTurnInputSchema, {
       when: subagent,
       before: (input) => subagentTurnStarted($, state, input)
+    }),
+    concern("agy-wake", AgyLoopInputSchema, {
+      when: subagent,
+      before: (input) => agentTurnStarted(state, input)
     }),
     concern("agy", AgyTurnInputSchema, {
       when: subagent,
@@ -4604,6 +4743,9 @@ function registerBus(on, state) {
     concern("fork-ask", ForkTurnInputSchema, {
       when: subagent,
       before: (input) => forkTurnEnded(state, input)
+    }),
+    concern("agy-wake", AgyLoopInputSchema, {
+      before: (input) => loopTurnEnded($, state, input)
     })
   ])).catch(async (_$, e, next) => next(e));
   on("session.append", async ($, e, next) => fanOut($, e, next, "session.append", [
@@ -4613,6 +4755,10 @@ function registerBus(on, state) {
     concern("idle-note", IdleNoteInputSchema, {
       when: isMainMailboxRow,
       after: (input) => noteIdleNotifications($, input)
+    }),
+    concern("agy-wake", AgyRowInputSchema, {
+      when: (input) => input.door === "tool-result",
+      before: (input) => toolResultHeard(state, input)
     })
   ])).catch(async (_$, e, next) => next(e));
   on("prompt.submit", async ($, e, next) => fanOut($, e, next, "prompt.submit", [
@@ -4903,6 +5049,7 @@ function newState() {
     ...newLifecycleState(),
     ...newPipeState(),
     ...newAgyNoticeState(),
+    ...newAgyWakeState(),
     ...newAgyToolState(),
     ...newPromptSendState(),
     ...newFactsState(),

@@ -125,7 +125,7 @@ flowchart LR
 | 1 | 中継プロセス (CLI サブコマンド)、module の中継プロセス起動・再起動制御、新名乗り、daemon の受け口と依頼元検証 |
 | 2 | 呼び出し頻度の高い `transcript_push` と `sidecar_reply` |
 | 3 | セッション事実 (`session_facts`)、tool `send` (`send_message`)、tool `peers` (`peer_list`)、agy (`agy_models` / `agy_run` / `agy_status` / `agy_abort`) |
-| 4 | daemon からの依頼 (旧サイドカー socket 経由のすべて: `prompt.send`、`describe`、`session.facts`、`agent.append`、`agent.send`、`agent.wake`、`notice.append`、`request.override`、`turn.abort`、`session.rename`、`fork.ask`、`fork.stop`) |
+| 4 | daemon からの依頼 (旧サイドカー socket 経由のすべて: `prompt.send`、`describe`、`session.facts`、`agent.append`、`agent.send`、`notice.append`、`request.override`、`turn.abort`、`session.rename`、`fork.ask`、`fork.stop`) |
 | 5 | tool `permit` (`ccmsg sidecar permit` の `$.process.run`) |
 | 6 | daemon の旧口削除 (§5 の基準達成後) |
 
@@ -288,7 +288,7 @@ A を推す理由: `http.sock` を分けた DR-0046 §1 の理由が当てはま
 | `send_message`・`peer_list`・`launch_tool`・`permit_request`・`comment_reply`・`agy_run`・`agy_status`・`agy_abort` | 9 秒 | daemon の 8 秒期限 + 1 秒。hook の 10 秒予算内に module 側の「返事が無い」文を返せる |
 | `agy_models` | 20 秒 | 一覧取得が `agy models` (15 秒) を待つ場合があり、+5 秒を確保。hook は待たない (名乗り後に登録し、turn 開始時は非同期で再登録) |
 | `ping` | 3 秒 | prompt をブロックして待つため daemon 都合によらず 3 秒 (DR-0046 §6) |
-| `transcript_push`・`sidecar_reply`・`session_facts`・`event_samples` | 10 秒 | hook は待たず、daemon も即時応答する |
+| `transcript_push`・`sidecar_reply`・`session_facts`・`event_samples`・`agy_wake` | 10 秒 | hook は待たず、daemon も即時応答する (`agy_wake` は peer socket への書き込みの順番を待ってから答える) |
 
 - 上限超過リクエストは `unanswered` とし、遅延到着した応答は破棄する。事実送信や行 push は直列実行のため、上限が無いと応答の無い 1 件が後続を永久に詰まらせる
 - 案内用 `ping` は先に run の名乗り完了を待つ (`namedWithin`、最長 3 秒。daemon socket 不在時は待たない)。初回 prompt 付き起動 (`launch` の `prompt` 等) では名乗り完了前に最初の prompt が走るため、待たないと `ccmsg_url` 行が欠落する。合計待ちは `prompt.submit` hook 内で最長 6 秒となり予算内に収まる

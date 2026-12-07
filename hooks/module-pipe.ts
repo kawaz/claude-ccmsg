@@ -125,6 +125,7 @@ export const PIPE_REPLY_WAIT_MS = {
   agy_run: TOOL_OP_WAIT_MS,
   agy_status: TOOL_OP_WAIT_MS,
   agy_abort: TOOL_OP_WAIT_MS,
+  agy_wake: 10_000,
   ping: 3_000,
 } as const;
 

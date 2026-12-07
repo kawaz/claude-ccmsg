@@ -225,6 +225,18 @@ export const AgyModelsResponseSchema = v.object({
 export type AgyModelsResponse = Output<typeof AgyModelsResponseSchema>;
 export const AgyModelsResponseTextSchema = jsonText(AgyModelsResponseSchema);
 
+/** agy_wake (§7, K16): start the asking session's main conversation, which
+ * stopped with an agy response appended and not read, with a wake of no
+ * content written into its peer socket. The module asks it once it knows the
+ * conversation stopped without a request that carried the response. */
+export const AgyWakeRequestSchema = v.object({ op: v.literal("agy_wake") });
+export type AgyWakeRequest = Output<typeof AgyWakeRequestSchema>;
+
+/** Whether the wake was written into a run of the session. */
+export const AgyWakeResponseSchema = v.object({ ok: v.literal(true), woken: v.boolean() });
+export type AgyWakeResponse = Output<typeof AgyWakeResponseSchema>;
+export const AgyWakeResponseTextSchema = jsonText(AgyWakeResponseSchema);
+
 /** A run taken: the request's number in the conversation, and how many
  * requests written before it have no result yet (§6). A run that started the
  * conversation also says the directory agy was given as its TMPDIR (§2); a

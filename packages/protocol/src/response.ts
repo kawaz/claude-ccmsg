@@ -11,6 +11,7 @@ import {
   AgyModelsResponseSchema,
   AgyRunReplySchema,
   AgyStatusResponseSchema,
+  AgyWakeResponseSchema,
 } from "./agy.ts";
 import {
   AgyResponseReadResponseSchema,
@@ -172,6 +173,7 @@ export const RESPONSE_SCHEMAS = {
   agy_status: AgyStatusResponseSchema,
   agy_abort: AgyAbortResponseSchema,
   agy_models: AgyModelsResponseSchema,
+  agy_wake: AgyWakeResponseSchema,
   agy_response_read: AgyResponseReadResponseSchema,
   agy_transcript_subscribe: AgyTranscriptSubscribeResponseSchema,
   agy_transcript_unsubscribe: AgyTranscriptUnsubscribeResponseSchema,
