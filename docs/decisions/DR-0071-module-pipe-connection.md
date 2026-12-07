@@ -109,7 +109,7 @@ kawaz 2026-12-05〜07 の裁定:
 | 6 | daemon の古い口を消す (§5 の基準) |
 
 - 段 1〜3 の間、新しい版の module は管とサイドカーの両方を持つ。この間の run の数え方と、上の表に名前の無い依頼をどの段で移すかは Q9
-- 段 1 で確かめること: findings の未確認 (対話のセッションで hook が返った後も同じ token を使い続けること、数時間張った時の挙動、`send` の待ちの上限)、Q7、Q8
+- 段 1 で確かめること: findings の未確認 (対話のセッションで hook が返った後も同じ token を使い続けること、数時間張った時の挙動、`send` の待ちの上限)、Q7
 - 段 3 の前に確かめること: hook の中で返事を待つ時の予算 (Q12)
 
 ### 7. `-p` で起動したセッションでは module は何もしない
@@ -118,7 +118,7 @@ kawaz 2026-12-05〜07 の裁定:
 - 判定は module が今持つもの (`hooks/session-lifecycle.ts`、`hooks/sidecar.ts`):
   - `session.start` の入力が `isInteractive === false` か `surface === null` なら composer を持たない
   - hot reload の後に `command.run` が先に来た時は、`$.session.surfaces()` が空なら composer を持たない
-- desktop アプリの Claude のセッションがこの判定でどちらに入るかは未確認。段 1 の前に実機で確かめる (Q8)。確かめるまで、desktop のセッションを対象に入れるとも外すとも決めない
+- desktop アプリの Claude のセッションはこの判定に当たらない見込みで、確かめを待たずに進める (kawaz 2026-12-07、Q8)。当たると分かったら判定を直す
 
 ### 8. 要る Claude Code の版
 
@@ -128,7 +128,7 @@ kawaz 2026-12-05〜07 の裁定:
 
 ## Open Questions
 
-Q1〜Q6・Q9 は推しのとおりに決めた (統括、2026-12-07。kawaz の方針の中の実装の判断)。Q7・Q11・Q12 は実測と §8 で決着した。残るのは Q8 (desktop のセッション) と Q10 (段 6 の前に決める)。
+Q1〜Q6・Q9 は推しのとおりに決めた (統括、2026-12-07。kawaz の方針の中の実装の判断)。Q7・Q11・Q12 は実測と §8 で決着した。Q8 は kawaz の判断で閉じた。残るのは Q10 (段 6 の前に決める)。
 
 ### Q1. 管が繋ぐ先
 
@@ -214,7 +214,7 @@ A を推す理由: socket を分ける DR-0046 §1 の理由が当たらず、�
 - §7 の判定で、desktop アプリの Claude のセッションが composer を持つ側に入るか未確認
 - ccmsg は desktop のセッションの終了と再起動を扱っている ([DR-0028](./DR-0028-session-kill.md))
 - reference `claude-mods/dollar-api` は `$.process` を「CLI の session のみ」と書く。desktop のセッションで `$.process.open` が使えるか、今のサイドカー (`$.process.spawn`) が動いているかも未確認
-- 段 1 の前に実機で確かめ、desktop のセッションを対象に入れるかを kawaz が決める
+- kawaz 2026-12-07: desktop のセッションが巻き込まれることは無いと見て、確かめを待たずに進める。食い違いが見えたら §7 の判定を直す
 
 ### Q9. 移す順の細部
 
