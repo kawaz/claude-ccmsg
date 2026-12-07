@@ -4929,14 +4929,14 @@ describe("the ccmsg tools", () => {
 // under its mark into the conversation that asked; an agent whose loop does
 // not run keeps it for its next turn.start, ahead of the wake (K15).
 //
-// 何を保証するか (K16): 合図 (本文 `.` だけの文) は、応答を足した loop が、応答を
-// 載せた request を出さないまま止まった時にだけ送る。止まっている main には足して
-// すぐ送り、作業中の loop には、応答より後に組み立てられた request が出たと分かれば
-// 送らない。engine は request を組み立ててから turn.step を上げる (C10、findings
-// 2026-11-26) ので、足した後に聞いた turn.step の request が応答を載せたかは分からず、
-// その後の (index の進んだ) turn.step か、足した後に聞いた tool の結果の後の
-// turn.step で初めて載ったと言える。どちらも無いまま turn が終わったら送る
-// (入れ違いで取りこぼさない側に倒す)。
+// 保証内容 (K16): 起床メッセージ (本文 `.` のみの文) は、応答を追加した loop が、
+// 応答を含む request を送信しないまま停止した場合にのみ送信する。停止中の main には
+// 追加直後に送信し、作業中の loop には、応答より後に組み立てられた request が送信
+// されたと確認できれば送信しない。engine は request を組み立ててから turn.step を
+// 発火する (C10、findings 2026-11-26) ため、追加後に受け取った turn.step の request が
+// 応答を含むかは確認できず、その後の (index が進んだ) turn.step か、追加後に受け取った
+// tool 結果の後の turn.step で初めて含まれたと確認できる。いずれも無いまま turn が
+// 終了したら送信する (入れ違いで取りこぼさない側に倒す)。
 describe("notice.append", () => {
   const RUNNING = "r1r2r3r4r5r6r7r8r";
   const WAITING = "w1w2w3w4w5w6w7w8w";
@@ -5028,7 +5028,7 @@ describe("notice.append", () => {
     expect(fake.agentAppends).toEqual([{ agentId: RUNNING, text: "agyid:c1 から:\n{}" }]);
   });
 
-  // 止まっている main: 足した応答は次に始まる turn まで読まれないので、すぐ起こす。
+  // 停止中の main: 追加した応答は次に開始する turn まで読まれないため、即座に送信する。
   test("the main loop between turns is woken at once, as the session it was appended in", async () => {
     const fake = await started();
     await append(fake, { mark: MARK, text: "{}" });
@@ -5036,7 +5036,7 @@ describe("notice.append", () => {
     expect(fake.agentSends).toEqual([]);
   });
 
-  // 作業中の main: tool の結果が入った後の request は応答を載せるので、起こさない。
+  // 作業中の main: tool 結果の追加後の request は応答を含むため、送信しない。
   test("the main loop at work is not woken when a request after a tool result carries it", async () => {
     const fake = await started();
     await turnStart(fake);
@@ -5049,8 +5049,8 @@ describe("notice.append", () => {
     expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS && !t.cancelled)).toEqual([]);
   });
 
-  // turn.step の request は足す前に組み立て済みかもしれないが、その次の request
-  // (前の答えの後に組み立てる) は必ず載せる。
+  // turn.step の request は追加前に組み立て済みの可能性があるが、その次の request
+  // (前の応答の後に組み立てる) は必ず含む。
   test("the main loop at work is not woken when a second turn.step follows the append", async () => {
     const fake = await started();
     await turnStart(fake);
@@ -5061,7 +5061,7 @@ describe("notice.append", () => {
     expect(mainWakes(fake)).toEqual([]);
   });
 
-  // 最後の応答の最中に足した: その turn の request は 1 つも載せないまま止まる。
+  // 最終応答ストリーム中に追加した: その turn の request は 1 つも含まないまま停止する。
   test("the main loop that ends its turn with no request after the append is woken then", async () => {
     const fake = await started();
     await turnStart(fake);
@@ -5072,9 +5072,9 @@ describe("notice.append", () => {
     expect(mainWakes(fake)).toEqual([{ sid: fake.sid.value, body: { op: "agy_wake" } }]);
   });
 
-  // 入れ違い: 足した直後に turn.step を 1 つだけ聞いて turn が終わった。その request は
-  // 足す前に組み立て済みだったかもしれない (main の turn.start で足した文が直後の
-  // request に載らなかった実測) ので、起こす側に倒す。
+  // 入れ違い: 追加直後に turn.step を 1 つのみ受け取って turn が終了した。その request は
+  // 追加前に組み立て済みだった可能性がある (main の turn.start で追加した文が直後の
+  // request に含まれなかった実測) ため、送信する側に倒す。
   test("one turn.step after the append and then the turn's end wakes the loop", async () => {
     const fake = await started();
     await turnStart(fake);
@@ -5084,7 +5084,7 @@ describe("notice.append", () => {
     expect(mainWakes(fake)).toHaveLength(1);
   });
 
-  // 同じ request の送り直しは index が変わらない (pinned): 次の request ではない。
+  // 同一 request の再送は index が変化しない (pinned): 次の request ではない。
   test("the same request sent again does not count as the next", async () => {
     const fake = await started();
     await turnStart(fake);
@@ -5132,8 +5132,8 @@ describe("notice.append", () => {
     expect(mainWakes(fake)).toEqual([]);
   });
 
-  // 入れ違い: agent の最後の応答の最中に足した append が通り、module がその結果を
-  // 受け取る前に turn.complete を聞いた。その agent は turn の外なので、すぐ起こす。
+  // 入れ違い: agent の最終応答ストリーム中に追加した append が成功し、module がその結果を
+  // 受け取る前に turn.complete を受け取った。その agent は turn 外のため、即座に送信する。
   test("an agent whose turn ended before its append was answered is woken at once", async () => {
     const fake = await started();
     await turnStart(fake, RUNNING);
@@ -5173,7 +5173,7 @@ describe("notice.append", () => {
     return deadline;
   }
 
-  // 期限 (応答ごとに 1 回): turn の終わりを聞けなかった loop を、止まっていれば起こす。
+  // 期限 (応答ごとに 1 回): turn の終了を受け取れなかった loop が停止していれば送信する。
   test("the deadline wakes an agent no longer in a turn whose turn's end was not heard", async () => {
     const fake = await started();
     await append(fake, { agentId: RUNNING, mark: MARK, text: "a" });
@@ -5186,7 +5186,7 @@ describe("notice.append", () => {
     expect(fake.agentSends).toHaveLength(1);
   });
 
-  // まだ turn の中 (running、または background 待ちの waiting) なら起こさず、その
+  // まだ turn 内 (running、または background 待機の waiting) なら送信せず、その
   // turn.complete に任せる。
   for (const status of ["running", "waiting"]) {
     test(`the deadline leaves an agent ${status} to its turn's end`, async () => {
@@ -5204,8 +5204,8 @@ describe("notice.append", () => {
     });
   }
 
-  // 足す前に聞いた tool の結果は数えない: その結果を返す request は足す前に
-  // 組み立てられたかもしれない。
+  // 追加前に受け取った tool 結果は数えない: その結果を返す request は追加前に
+  // 組み立てられた可能性がある。
   test("a tool result heard before the append does not count", async () => {
     const fake = await started();
     await turnStart(fake);
@@ -5216,7 +5216,7 @@ describe("notice.append", () => {
     expect(mainWakes(fake)).toHaveLength(1);
   });
 
-  // 人の Esc などで終わった turn も、載ったと分からなければ起こす (取りこぼさない側)。
+  // ユーザの Esc などで終了した turn も、含まれたと確認できなければ送信する (取りこぼさない側)。
   test("a turn ended by an abort wakes the loop as any end does", async () => {
     const fake = await started();
     await turnStart(fake);
@@ -5228,7 +5228,7 @@ describe("notice.append", () => {
     expect(mainWakes(fake)).toHaveLength(1);
   });
 
-  // turn.complete の next が失敗しても、判定は event の前に済んでいる。
+  // turn.complete の next が失敗しても、判定は event の前に完了している。
   test("the turn's end wakes the loop even when the event beneath fails", async () => {
     const fake = await started();
     await turnStart(fake);
@@ -5240,7 +5240,7 @@ describe("notice.append", () => {
     expect(mainWakes(fake)).toHaveLength(1);
   });
 
-  // 上の plugin に拒まれた append は何も入っていない: 見張らず、起こさない。
+  // 上位の plugin に拒否された append は何も追加されていない: 監視せず、送信しない。
   test("an append a plugin above refused is not delivered and wakes nothing", async () => {
     const fake = await started();
     fake.$.session = { ...fake.$.session, append: async () => ({ deny: "no" }) };
@@ -5253,7 +5253,7 @@ describe("notice.append", () => {
     expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS)).toEqual([]);
   });
 
-  // daemon との pipe が開き直している間に turn が終わった: 名乗り直した時にもう一度頼む。
+  // daemon との pipe の再接続中に turn が終了した: 名乗り直し時に再度リクエストする。
   test("a main wake with no daemon to take it is asked again once the run is named again", async () => {
     const fake = await started();
     await turnStart(fake);
@@ -5292,7 +5292,7 @@ describe("notice.append", () => {
     );
   });
 
-  // agy_wake を知らない daemon (古い版) は拒否する: 起こせなかったことを残す。
+  // `agy_wake` を知らない daemon (旧バージョン) は拒否する: 送信できなかったことを記録する。
   test("a wake the daemon refuses is logged with its refusal", async () => {
     const refusal = { ok: false, error: { code: "invalid_args", msg: "unknown op" } };
     const fake = fakeEngine({ daemon: async () => refusal });

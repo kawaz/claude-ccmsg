@@ -2,11 +2,11 @@
 // main conversation stopped with an agy response not read, and the daemon
 // writes the wake of no content into that session's peer socket.
 //
-// 何を保証するか:
-//   - 頼んだセッション自身の peer socket に、本文 `.` だけの user frame
-//     (封筒・from・msg_id 無し) を書く。宛先は接続のセッションで、引数で選べない
-//   - 書けたか (woken) を返し、daemon.log に残す
-//   - session role の接続だけが頼める
+// 保証内容:
+//   - リクエストしたセッション自身の peer socket に、本文 `.` のみの user frame
+//     (封筒・`from`・`msg_id` 無し) を書き込む。宛先は接続のセッションで、引数で選択できない
+//   - 書き込めたか (`woken`) を返し、daemon.log に記録する
+//   - session role の接続のみがリクエストできる
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import {

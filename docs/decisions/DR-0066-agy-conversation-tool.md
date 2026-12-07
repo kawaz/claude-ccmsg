@@ -1,6 +1,6 @@
 # DR-0066: エージェントが agy (Antigravity CLI) の会話を tool `agy` で使う
 
-- Status: Accepted (2026-11-28、kawaz AGY-Q8「推しのまま」) — ✅ 実装済み (ホストで動く版。config の `agy`、tool `agy` の登録と `tool.run` での答え・入力の組み合わせの検査、daemon の会話と依頼の記録・agy の起動と `init` の待ち・依頼の書き込み・出力のファイルの読み・応答の届け方 (`notice.append`、K15 の `turn.start`、応答を読まずに止まった相手にだけ送る本文 `.` だけの起こす文 (K16、module の見届けと `agy_wake`))・status・abort・終わる時に標準入力を閉じること・次の daemon の続き読みと 5 秒ごとの確認、ホストのプロセスの一覧 (`ps`) によるプロセスの見分け (Q22)・外のプロセスとの 2 重 (§6、Q21)・abort の信号の送り先 (Q23)、tool の description の使い方。daemon の `AgyProcessView` のホストの版は `packages/daemon/src/agy-host-processes.ts`。コンテナで動かす版 (§12) は M12 の後)
+- Status: Accepted (2026-11-28、kawaz AGY-Q8「推しのまま」) — ✅ 実装済み (ホストで動く版。config の `agy`、tool `agy` の登録と `tool.run` での答え・入力の組み合わせの検査、daemon の会話と依頼の記録・agy の起動と `init` の待ち・依頼の書き込み・出力のファイルの読み・応答の届け方 (`notice.append`、K15 の `turn.start`、応答を未読のまま停止した相手にのみ送信する本文 `.` のみの起床メッセージ (K16、module による確認と `agy_wake`))・status・abort・終わる時に標準入力を閉じること・次の daemon の続き読みと 5 秒ごとの確認、ホストのプロセスの一覧 (`ps`) によるプロセスの見分け (Q22)・外のプロセスとの 2 重 (§6、Q21)・abort の信号の送り先 (Q23)、tool の description の使い方。daemon の `AgyProcessView` のホストの版は `packages/daemon/src/agy-host-processes.ts`。コンテナで動かす版 (§12) は M12 の後)
 - Date: 2026-11-25
 
 Decision は kawaz の決定事項 (K1〜K17) および末尾の「裁定」(Q2・Q4〜Q16・Q20〜Q23) に基づく。コンテナ化を前提とするため、ホスト側の隔離は作り込まず、入出力・起動/停止・死活監視の管理基盤を先行実装する (kawaz 2026-11-28「どうせすぐコンテナにする予定なので現段階では面倒なこと考えず危険オプション付きで良いです。コンテナ化したら全部いらないのだから。入出力や起動停止や死活監視などを管理下に置ける様にすることが今やることです」)。実機の `agy` による未検証項目は「要る実測」にまとめている。
@@ -47,7 +47,7 @@ tool の裏では `agy` を起動し、`stream-json` で ccmsg が入出力を�
 - K13: 同一会話のプロセスが二重起動した場合は、後から起動した方を止める
 - K14: 応答本文は、相手が本体でも subagent / teammate でも、待機中でも稼働中でも `append` で会話に追加する。相手がターン終了後の待機状態であれば、`append` 後に本文 `.` のみの起床メッセージ (形式は K17) を送って起こし、追加済みの文を読ませる (待機中 teammate と終了済み subagent への順序は K15、稼働中の相手の扱いは K16)。既読確認して封筒で再送する仕組みは持たない (「全部 append でターン終わって止まってるやつなら append ごに SendMessage で "." とかを ccmsg:wakeup から投げて終わり。ユーザ権限は混じらない。」)。起床メッセージで起きた相手が前指示の続きを行っても問題としない (「. で良いや。ワーカーが前の指示を続けるのは問題ない。人相手だと前の指示と全然違うこと言い出す時あるけど」)。`append` した文にユーザ権限は混入しないものとして扱い、その実測は求めない (「append とソケット入力は別」)
 - K15: 待機中の teammate と終了済みの subagent に対しては、先に起床メッセージで起こし、その agent の `turn.start` hook 内 (`next(e)` の前) で本文を `append` する。追加した本文はその turn の初回 request に載る (C10)
-- K16 (2026-12-08): 起床メッセージは、`append` した応答を載せた request を出さないまま相手が止まった時にだけ送る。稼働中の相手には送らない (次の request が応答を載せる)。止まったかは turn の終わりや待機の event で判定し、応答と同時に送らなくてよい。入れ違いの最後の手当てとして、`append` から 5 分たっても載ったと分からない応答は、相手が turn の中でなければ起こす (「無くせるなら無くせ。本来は必要な時にしか要らんものだ。」「ターンの終わりや idle かどうかは分かるはず。方法によっては多少遅れてもよいので、そういう event のどこかで判定する。最悪は、5 分のタイマーで、動かなければ合図を付ける、でもよい。」)。待機中 teammate・終了済み subagent では拒否された `append` の後に送り、本文は K15 のとおり起床後の `turn.start` で追加する
+- K16 (2026-12-08): 起床メッセージは、`append` した応答を含む request を送信しないまま相手が停止した場合にのみ送信する。稼働中の相手には送信しない (次の request が応答を含む)。停止したかは turn の終了や待機の event で判定し、応答と同時に送信する必要はない。入れ違いへの最終手段として、`append` から 5 分経過しても含まれたと確認できない応答は、相手が turn 内でなければ起床メッセージを送信する (「無くせるなら無くせ。本来は必要な時にしか要らんものだ。」「ターンの終わりや idle かどうかは分かるはず。方法によっては多少遅れてもよいので、そういう event のどこかで判定する。最悪は、5 分のタイマーで、動かなければ合図を付ける、でもよい。」)。待機中 teammate・終了済み subagent では拒否された `append` の後に送信し、本文は K15 のとおり起床後の `turn.start` で追加する
 - K17 (2026-11-28): 起床メッセージは ccmsg の封筒・送り主名・印・`mid` を付けず、本文 `.` のみにする。本体へは peer socket に `session_id` と本文だけの user frame を書き込み、subagent / teammate へは印無しで `.` を送る。webui の TL に通常 ccmsg メッセージとして出さないため (「wakeup はプラグイン都合のゴミメッセージなので、通常の ccmsg として見えない様にして」「ただの wakeup は {session_id, msg_id, message:{content:"."}} を socket に書けば良いのでは？なんで余計なメッセージに見えることをするの?」「msg_id もいらないでしょ」「そもそも wakeup という from を使わなくなったんだから何もかも不要だろ」)
 
 ### agy の実測 (1.5.13〜1.5.15、macOS、2026-11-21〜25)
@@ -92,7 +92,7 @@ tool の裏では `agy` を起動し、`stream-json` で ccmsg が入出力を�
 - C2: tool は subagent / teammate にも見え、その呼び出しは `agentId` を持つ。`permit` と `comment_reply` は subagent の呼び出しを断り、他は通す
 - C15: `$.tool.register` で登録した tool に、`tool.call` でなく `tool.run` の hook で `{ result }` を返すと、permission の判定を通った上で module が答える形になる。`tool.run` は呼び出しが許可された後にだけ上がる。default の permission mode では PreToolUse → `tool.check` が ask → ダイアログで、Yes で `tool.run` が上がって答え、No で上がらず拒否の結果になった。auto では classifier の判定 (`tool.judge`) が allow なら上がり、deny なら上がらなかった。subagent からの呼び出しも同じで、ダイアログは本体の画面に出て、`e.agentId` に subagent の id が入った (どの升も 2 回)。auto で判定が取れない時は拒否になった。`next` を呼ばずに `tool.call` で答える形 (C1) は、同じ版でも判定の hook が 1 つも上がらなかった。Claude Code 2.1.332 で、代役の Messages API に向けて見たもの。auto の判定は代役が模したもので、本物の server 側の classifier は通していない。teammate からの呼び出しは試していない ([findings 2026-11-25-agy-tool-claude-code-probes](../findings/2026-11-25-agy-tool-claude-code-probes.md))
 - C16: C15 の形の tool の名前 (`mcp__<plugin>__<name>`) を、settings の `permissions.allow` に完全一致で入れると、default ではダイアログが出ず、auto では classifier に聞かず (`tool.judge` が上がらない)、どちらも `tool.run` が上がって答えた。代役が flagged と答える呼び出しも通った。本体と subagent で同じ (各 2 回)。allow の無い時は、default で呼び出しのたびにダイアログが出る。確かめたのは試験用の config dir の settings の allow (C15 と同じ版・条件)
-- C17: request と `append` の順序について、Claude Code 2.1.337 の型定義と実測から分かっていること。`$.session.append` の `user` の行は、その loop の次の request を待ち、その request が送る場所に記録される (型定義)。engine は request を組み立ててから `turn.step` を上げる: `turn.step` の hook で足した文はその request に載らず次に回り (C10)、本体の `turn.start` の hook で足した文は、`turn.step` の 1 ms 前に足し終えてもその request に載らないことがあった ([findings 2026-11-26-idle-notification-events](../findings/2026-11-26-idle-notification-events.md))。`turn.step` は request を送る前に上がり (型定義「about to send a model request」)、同じ request を送り直す時は index が変わらない (「the turn, the index and the message count are pinned」)。turn の始まりを聞いた hook は、その終わり (`turn.complete`) も聞く (型定義)。tool の結果の行は engine が `session.append` (door `tool-result`、subagent / teammate のものは `agentId` 付き) として上げ、hook の `next` で会話に入る (型定義「the engine's own call for every row it keeps」、event の標本 2.1.337)。`session.state` の `busy` は turn の間だけでなく background の agent が走る間も続き、loop を名指ししない (型定義)
+- C17: request と `append` の順序について、Claude Code 2.1.337 の型定義と実測から判明していること。`$.session.append` の `user` 行は、その loop の次の request を待機し、その request の送信位置に記録される (型定義)。engine は request を組み立ててから `turn.step` を発火する: `turn.step` の hook で追加した文はその request に含まれず次の request に回り (C10)、本体の `turn.start` の hook で追加した文は、`turn.step` の 1 ms 前に追加が完了してもその request に含まれないことがあった ([findings 2026-11-26-idle-notification-events](../findings/2026-11-26-idle-notification-events.md))。`turn.step` は request の送信前に発火し (型定義「about to send a model request」)、同一 request を再送する場合は index が変化しない (「the turn, the index and the message count are pinned」)。turn の開始を受け取った hook は、その終了 (`turn.complete`) も受け取る (型定義)。tool 結果の行は engine が `session.append` (door `tool-result`、subagent / teammate のものは `agentId` 付き) として発火し、hook の `next` で会話に追加される (型定義「the engine's own call for every row it keeps」、event の標本 2.1.337)。`session.state` の `busy` は turn の間のみでなく background の agent の実行中も継続し、loop を特定しない (型定義)
 - C3: module から daemon への依頼は `POST /op` の 1 往復で、host が 30 秒で打ち切る。依頼元セッションは socket 相手の pid で決定する ([DR-0046](./DR-0046-module-op-over-http.md))
 - C4: `launch` は daemon が外のコマンドを起こす前例。待ちを tool の待ち (`TOOL_REPLY_WAIT_MS`、8 秒、[DR-0071](./DR-0071-module-pipe-connection.md) Q12) で区切り、超えた結果は daemon からの知らせで呼んだ会話に入れる。届かなければ daemon.log に書いて終わる ([DR-0018](./DR-0018-session-launcher.md) §3.7)
 - C5: 知らせは預からない。届け先のセッションが走っていない・module が無い時は `not_delivered` で終わり、後で届け直さない ([DR-0036](./DR-0036-retire-rooms-for-p2p.md) §3)
@@ -140,8 +140,8 @@ Claude Code のエージェントが、別系統モデルとの会話を teammat
 | セッションに hooks module がある | tool が登録されず利用不可。代替経路は作らない (DR-0039 §7) |
 | teammate からの呼び出しと本物の server 側 classifier 判定でも、`tool.run` が判定に従う (C15 で検証済みなのは subagent とモック判定まで。M21、M22) | その範囲で K12 が成り立たず、§11 の筋 2〜6 (teammate なら筋 6) が塞がらない |
 | 待機中 teammate・終了済み subagent を起こした turn の `turn.start` で足した `append` が、その turn の初回 request に載る (C10。2.1.332 default mode で `$.session.send` 経由、`.` で各 2/2、通常文で各 3/3。auto mode・daemon `agent.send` 経路・hook 3 秒超過時は M23・M24) | K15 で足した本文が応答生成中の `append` となり、teammate では読まれず失われる (C10)。この 2 対象への配送方式を再検討する (`agent.send` 案は Alternatives) |
-| tool の結果の行が module の `session.append` hook を通ってから会話に入り、その結果を返す request はその後に組み立てられる。module が `turn.step` を聞いてから、その request が送られる (C17) | §7 の「載ったと分かる」が成り立たず、載っていない応答を載ったと見て起こさない。5 分の期限も同じ判定に従うので、相手が次に動くまで読まれない |
-| `append` の文が tool の結果に畳み込まれる条件 (system の message を取らないモデル、restart の後、managed の PostToolUse hook) で、最後の tool の結果が畳み込みを取らないもの (search results) ではない (型定義は、その時は後の request か次の turn へ回すと言う) | その turn の最後の request に載らず、載ったと見て起こさないので、相手が次に動くまで読まれない (M27) |
+| tool 結果の行が module の `session.append` hook を通過してから会話に追加され、その結果を返す request はその後に組み立てられる。module が `turn.step` を受け取ってから、その request が送信される (C17) | §7 の「含まれたと確認できる」が成立せず、含まれていない応答を含まれたとみなして起床メッセージを送信しない。5 分の期限も同一の判定に従うため、相手が次に動作するまで読まれない |
+| `append` の文が tool 結果に畳み込まれる条件 (system の message を受け付けないモデル、restart 後、managed の PostToolUse hook) で、最後の tool 結果が畳み込みを受け付けないもの (search results) ではない (型定義によれば、その場合は後の request か次の turn へ回される) | その turn の最終 request に含まれず、含まれたとみなして起床メッセージを送信しないため、相手が次に動作するまで読まれない (M27) |
 | ホストに `agy` が導入され、ユーザがサインイン済み (A14) | `run` が §6 の表のエラー文で拒否される |
 | `agy` が出力をファイルへ逐次フラッシュし、親プロセス終了後も稼働中ターンを書き切る (A19、A20 実測済み) | Q2 の (a) が成立せず、pipe 読み取り + daemon 入れ替わり時のターン中断方式になる |
 | daemon が送った SIGINT で `agy` が `interrupted` の `result` を出して終了する (A6、A21 実測済み。exec しない shell を挟む `agy.command` では pid 宛ては届かず process group 宛てが届く。daemon 起動分へは process group に送信、Q23) | `abort` を §9 の方式で実現できない |
@@ -166,18 +166,18 @@ sequenceDiagram
     A-->>D: "stdout.jsonl: result (200ms 周期で読み取り)"
     D->>M: "notice.append { mark: agyid:<id> から:, text }"
     M->>C: "$.session.append (待機中 agent は turn.start で追加)"
-    M->>M: "応答を載せた request を見届ける (turn.step / tool の結果 / turn.complete)"
-    M->>D: "本体が載せずに止まった時だけ: agy_wake"
+    M->>M: "応答を含む request を確認する (turn.step / tool 結果 / turn.complete)"
+    M->>D: "本体が含まないまま停止した場合のみ: agy_wake"
     D->>C: "本体: peer socket へ ."
-    M->>C: "agent が載せずに止まった時だけ: $.session.send ."
+    M->>C: "agent が含まないまま停止した場合のみ: $.session.send ."
 ```
 
 ### 1. 責務の境界
 
 | 担当 | 責務 |
 |---|---|
-| hooks module | tool handler (入力スキーマ検証・daemon への `POST /op` 依頼・返却テキスト整形)<br>daemon 依頼による呼び出し元会話 (本体・subagent / teammate) への応答追加 (§7)<br>起こした待機中 teammate / 終了済み subagent 向け本文の `turn.start` までの保持 (K15)<br>応答を載せた request の見届けと、載せずに止まった相手の起床判定 (K16)。subagent / teammate は自分で起こし、本体は daemon に `agy_wake` を頼む |
-| daemon | `agy` プロセス管理 (起動・依頼書き込み・出力ファイル読み取り・シグナル送信)<br>会話と依頼の永続記録<br>module への応答追加依頼と、module に頼まれた本体の起床メッセージ送信 (§7) |
+| hooks module | tool handler (入力スキーマ検証・daemon への `POST /op` 依頼・返却テキスト整形)<br>daemon 依頼による呼び出し元会話 (本体・subagent / teammate) への応答追加 (§7)<br>起こした待機中 teammate / 終了済み subagent 向け本文の `turn.start` までの保持 (K15)<br>応答を含む request の確認と、含まないまま停止した相手の起床判定 (K16)。subagent / teammate へは自身で起床メッセージを送信し、本体は daemon に `agy_wake` をリクエストする |
+| daemon | `agy` プロセス管理 (起動・依頼書き込み・出力ファイル読み取り・シグナル送信)<br>会話と依頼の永続記録<br>module への応答追加依頼と、module からリクエストされた本体の起床メッセージ送信 (§7) |
 | `agy` | 会話履歴の永続化と再開<br>書き込まれた依頼の実行順序 (A3)<br>モデル通信とツール実行 |
 | config の `agy.command` | `agy` をどの実行環境 (ホスト / コンテナ) で起動するか |
 
@@ -326,27 +326,27 @@ Design rationale: 通常の pipe 読み取り (`launch` 方式) ではなくフ�
 
 応答は依頼ごとに 1 件、その `run` を呼んだ会話へ届ける (K1)。`result` に依頼識別子が無いため、書き込み順に出る前提 (A22) で結果未確定の先頭依頼から順に割り当てる。引き継ぎ先セッションが `run` した場合、その応答は引き継ぎ先へ届く (K5)。
 
-応答本文は、相手が本体・subagent・teammate のいずれであっても、稼働中か待機中かにかかわらず `$.session.append` で会話へ追加する。本文先頭には送り主ラベル `agyid:<agyid> から:` を付ける (K11)。本文 `.` のみの起床メッセージは、応答を載せた request を出さないまま相手が止まった時にだけ送る (K14、K16、K17)。稼働中の相手は次の request で追加済みの本文を読むので送らない。起床メッセージには ccmsg 封筒・送り主名・印・`mid` を一切付けない。待機中の相手はこれで起床して追加済み `agyid:` 本文を読む。待機中 teammate・終了済み subagent は `append` が拒否されるため、起床メッセージで起こした後の該当 agent の `turn.start` で本文を `append` する (K15)。
+応答本文は、相手が本体・subagent・teammate のいずれであっても、稼働中か待機中かにかかわらず `$.session.append` で会話へ追加する。本文先頭には送り主ラベル `agyid:<agyid> から:` を付ける (K11)。本文 `.` のみの起床メッセージは、応答を含む request を送信しないまま相手が停止した場合にのみ送信する (K14、K16、K17)。稼働中の相手は次の request で追加済みの本文を読むため送信しない。起床メッセージには ccmsg 封筒・送り主名・印・`mid` を一切付けない。待機中の相手はこれで起床して追加済み `agyid:` 本文を読む。待機中 teammate・終了済み subagent は `append` が拒否されるため、起床メッセージで起こした後の該当 agent の `turn.start` で本文を `append` する (K15)。
 
 | 届け先 | 追加時の状態 | 本文の挿入 | 起床メッセージ (K16) | 本文が読まれるタイミング |
 |---|---|---|---|---|
-| 本体 | turn 実行中 | `append` | 応答を載せた request が分からないまま turn が終わった時だけ、module の `agy_wake` で daemon が peer socket へ `.` のみの user frame (封筒・`from`・`msg_id` 無し) を書く | 現 turn の次 request (C10)。最終応答ストリーム中の場合は下記参照 |
+| 本体 | turn 実行中 | `append` | 応答を含む request が確認できないまま turn が終了した場合のみ、module の `agy_wake` で daemon が peer socket へ `.` のみの user frame (封筒・`from`・`msg_id` 無し) を書き込む | 現 turn の次 request (C10)。最終応答ストリーム中の場合は下記参照 |
 | 本体 | 待機中 | `append` | `append` の直後に同 user frame。待機中セッションが起床する (C11) | 起床 turn の初回 request。`append` 本文が起床文より前 (C10) |
-| subagent / teammate | 走行中 | `append` (`agentId` 付き) | 応答を載せた request が分からないまま該当 agent の turn が終わった時だけ、module が `$.session.send` で印無し `.` を送る。終了済み subagent は resume し、待機中 teammate は起床する (C11) | 現 turn の次 request (C10)。最終応答ストリーム中の場合は下記参照 |
-| subagent / teammate | 待機中 teammate / 終了済み subagent | `append` が `refused: no running loop` となるため (C10)、起床後の該当 agent の `turn.start` (`agentId` 付き) 内で `next(e)` の前に `append` (K15) | 拒否の直後に、module が `$.session.send` で印無し `.` を送る。待機中 teammate が起床、終了済み subagent が resume (`agent.send` と同経路、C11) | 起床 turn の初回 request。`append` 本文が起床文より前 (C10) |
+| subagent / teammate | 走行中 | `append` (`agentId` 付き) | 応答を含む request が確認できないまま該当 agent の turn が終了した場合のみ、module が `$.session.send` で印無し `.` を送信する。終了済み subagent は resume し、待機中 teammate は起床する (C11) | 現 turn の次 request (C10)。最終応答ストリーム中の場合は下記参照 |
+| subagent / teammate | 待機中 teammate / 終了済み subagent | `append` が `refused: no running loop` となるため (C10)、起床後の該当 agent の `turn.start` (`agentId` 付き) 内で `next(e)` の前に `append` (K15) | 拒否の直後に、module が `$.session.send` で印無し `.` を送信する。待機中 teammate が起床、終了済み subagent が resume (`agent.send` と同経路、C11) | 起床 turn の初回 request。`append` 本文が起床文より前 (C10) |
 
-- **追加依頼と返却値**: daemon がサイドカー依頼 `notice.append { agentId?, mark, text }` を届け先セッションの module へ送る。module は `append` を試行し、`appended` または `not_delivered` (`not_running`: `no running loop` 拒否 (C10) / `refused`) を返す。`not_running` 時は module が該当 agent 宛て本文をメモリ保持して起床メッセージを送り、起床後の `turn.start` で `append` する (K15)。起こすかは module が決め、daemon は追加の後に何も送らない (K16)
-- **起こすかの判定** (K16、C17): `append` が通った時、相手が turn の外 (module が `turn.start` から `turn.complete` までを見ている。subagent / teammate は `append` が通ったことが走行中の証だが、その後に `turn.complete` を聞いていれば turn の外) なら、その場で起こす。turn の中の相手は、応答を「載ったと分かるまで」見張る。request は `turn.step` の前に組み立てられるので、`append` の後に聞いた `turn.step` の request が応答を載せたかは分からない (C17)。分かるのは、`append` の後に聞いた次のどちらかの後に、同じ loop の `turn.step` を聞いた時:
-  - その loop の tool の結果 (`session.append` の door `tool-result`): 結果を返す request はその行が入った後に組み立てられる
-  - その loop の `turn.step`: その request は hook の後に送られ、次の request はその答えの後に組み立てられる。同じ request の送り直しは index が変わらないので、index の進んだ `turn.step` だけを数える
+- **追加依頼と返却値**: daemon がサイドカー依頼 `notice.append { agentId?, mark, text }` を届け先セッションの module へ送る。module は `append` を試行し、`appended` または `not_delivered` (`not_running`: `no running loop` 拒否 (C10) / `refused`) を返す。`not_running` 時は module が該当 agent 宛て本文をメモリ保持して起床メッセージを送信し、起床後の `turn.start` で `append` する (K15)。起床メッセージを送信するかは module が決定し、daemon は追加後に何も送信しない (K16)
+- **起床メッセージを送信するかの判定** (K16、C17): `append` が成功した時点で相手が turn 外 (module が `turn.start` から `turn.complete` までを追跡している。subagent / teammate は `append` の成功が走行中の証拠だが、その後に `turn.complete` を受け取っていれば turn 外) なら、即座に送信する。turn 内の相手は、応答が「含まれたと確認できるまで」監視する。request は `turn.step` の前に組み立てられるため、`append` の後に受け取った `turn.step` の request が応答を含むかは確認できない (C17)。確認できるのは、`append` の後に以下のいずれかを受け取り、その後に同一 loop の `turn.step` を受け取った場合:
+  - その loop の tool 結果 (`session.append` の door `tool-result`): 結果を返す request はその行の追加後に組み立てられる
+  - その loop の `turn.step`: その request は hook の後に送信され、次の request はその応答の後に組み立てられる。同一 request の再送は index が変化しないため、index が進んだ `turn.step` のみを数える
 
-  載ったと分からないまま該当 loop の `turn.complete` を聞いたら (hook の `next` の前で判定する)、その loop を 1 回起こす (その turn の応答が複数でも 1 回)。turn の終わり方 (`reason` の `aborted`・`error`・`refusal` を含む) は問わない。最後の応答の最中に足した応答と、最後の tool の結果 (または `turn.start`) から次の `turn.step` までの間に足した応答がこれに当たり、後者は実際には載っていて起こしすぎになりうる (取りこぼさない側に倒す。subagent / teammate の最初の request は `turn.start` の hook を待つので、その間に足した応答は載る (C10) が、それも起こす)。ほかに起こしすぎになるのは、module から本体の turn が見えない間 (prompt を受けてから `turn.start` の hook まで、module を読み込み直した後のその turn の残り) に足した応答と、止まっている相手に続けて届いた応答 (応答ごとに起こす) である。逆に、載った request の後で turn が error / refusal で終わった時は起こさない。応答ごとに `append` から 5 分の期限を 1 回だけ張り、その時に載ったと分からず、loop が turn の中にいない (本体は module の見る turn、subagent / teammate は `$.agent.list()` の `status` が `running` でも `waiting` でもない) なら起こす。turn の中ならその `turn.complete` に任せる。見張りは module の読み込み 1 回分のメモリにだけ持つ
-- **起床メッセージの経路と形式** (K17): 本体へは、module が daemon に `agy_wake` (引数無し、session role のみ、宛先は依頼元セッション自身。`append` した時のセッション id の時だけ送る。pipe が開き直している等で daemon が受けなかった時は、run が名乗り直した時に 1 回だけ頼み直す) を頼み、daemon が peer socket に `{"type":"auth","token":…}` と `{"type":"user","session_id":"<sid>","message":{"content":"."}}` のみを書く (socket 探索・認証・セッション単位直列化は peer 注入 (C11) と同一で、封筒・`from`・`msg_id` を省略。`session_id` は pid 再利用時の誤注入防止のため残す。`from` 無しのため拒否返答は来ず、書き込み成功で起床完了とみなす。複数 run があれば全 run に書く。返り値は `{ woken }`)。subagent / teammate へは module が自分で `$.session.send` で印無し `.` を送る (C11)
-- **起床メッセージへの返信禁止**: 本文 `.` のみで意味を持たないため、skill には「本文 `.` のみの peer 文 (本体) および親からの文 (subagent / teammate) は `agy` 応答の追加に伴う起床用であり、返信せず追加された `agyid:` 文を読む」と明記する (§13)。起こしすぎ (上の判定) の時は作業中にも届くので、tool の description にその旨を書く
+  含まれたと確認できないまま該当 loop の `turn.complete` を受け取った場合 (hook の `next` の前で判定する)、その loop へ起床メッセージを 1 回送信する (その turn の応答が複数でも 1 回)。turn の終了理由 (`reason` の `aborted`・`error`・`refusal` を含む) は問わない。最終応答ストリーム中に追加した応答と、最後の tool 結果 (または `turn.start`) から次の `turn.step` までの間に追加した応答がこれに該当し、後者は実際には含まれていて過剰な送信になりうる (取りこぼさない側に倒す。subagent / teammate の初回 request は `turn.start` の hook を待機するため、その間に追加した応答は含まれる (C10) が、その場合も送信する)。ほかに過剰な送信になるのは、module から本体の turn が見えない間 (prompt 受付から `turn.start` の hook まで、module 再読込後のその turn の残り) に追加した応答と、停止中の相手に連続して到達した応答 (応答ごとに送信する) である。逆に、含まれた request の後で turn が error / refusal で終了した場合は送信しない。応答ごとに `append` から 5 分の期限を 1 回のみ設定し、その時点で含まれたと確認できず、loop が turn 外 (本体は module が追跡する turn、subagent / teammate は `$.agent.list()` の `status` が `running` でも `waiting` でもない) なら送信する。turn 内ならその `turn.complete` に任せる。監視状態は module の 1 回の読み込み分のメモリにのみ保持する
+- **起床メッセージの経路と形式** (K17): 本体へは、module が daemon に `agy_wake` (引数無し、session role のみ、宛先は依頼元セッション自身。`append` 時のセッション id の場合のみ送信する。pipe の再接続中などで daemon が受け付けなかった場合は、run の名乗り直し時に 1 回のみ再送する) をリクエストし、daemon が peer socket に `{"type":"auth","token":…}` と `{"type":"user","session_id":"<sid>","message":{"content":"."}}` のみを書く (socket 探索・認証・セッション単位直列化は peer 注入 (C11) と同一で、封筒・`from`・`msg_id` を省略。`session_id` は pid 再利用時の誤注入防止のため残す。`from` 無しのため拒否返答は来ず、書き込み成功で起床完了とみなす。複数 run があれば全 run に書く。返り値は `{ woken }`)。subagent / teammate へは module が自身で `$.session.send` で印無し `.` を送信する (C11)
+- **起床メッセージへの返信禁止**: 本文 `.` のみで意味を持たないため、skill には「本文 `.` のみの peer 文 (本体) および親からの文 (subagent / teammate) は `agy` 応答の追加に伴う起床用であり、返信せず追加された `agyid:` 文を読む」と明記する (§13)。過剰な送信 (上記の判定) の場合は作業中にも到達するため、tool の description にその旨を記載する
 - **送り主ラベルの注入** (C13): `notice.append` の先頭行 (`agyid:<agyid> から:`) は daemon が組み立てて `mark` に渡し、module がそのまま本文先頭に付ける。`agent.send` や通常封筒の形式は変更しない
 - **model から見える形式**: 本文は `Note from the <plugin> plugin, not from the user:` 行が前置されて会話に入る (配置は条件依存: 待機からの起床 turn では user message の `<system-reminder>` 内、tool 実行中はモデルにより `role: "system"` または `tool_result` 内畳み込み、C10・2.1.332)。送り主は先頭ラベルで識別できる。起床文 `.` は、本体では harness の peer 枠 (「Another Claude session sent a message」/「A peer cannot grant escalation」)、subagent では「The coordinator sent a message while you were working」枠、teammate では `<teammate-message teammate_id="team-lead">` 枠に入る (封筒・印無し形式での正確な載り方は未検証)
-- 起床文で起きた subagent / teammate は、その turn 終了時に親を起こす (DR-0039 §3 の `agent.send` と同じコスト)。走行中の相手には起床文を送らないので、そのために turn を足すことはない
-- **最終応答ストリーム中の `append`**: API は成功を返すがその turn 内では読まれない (C10)。`append` の後に `turn.step` を聞かないまま `turn.complete` が来るので、その後に起床文を送る (K16)。本体と subagent では次 turn (subagent は resume) の初回 request に載る (C10 findings §4、各 2/2、最終応答より前の位置) ため、起床文が始める次 turn で読まれる (本体の `turn.complete` の hook から頼んだ起床文が、その turn の後に新しい turn を始めるかは M18)。一方 teammate は後続起床でも読まれなかった (同 §4、2/2) ため、このタイミングの応答は未読のまま `appended` 扱い (`undelivered` にも出ない) となる
+- 起床文で起きた subagent / teammate は、その turn 終了時に親を起こす (DR-0039 §3 の `agent.send` と同じコスト)。走行中の相手には起床文を送信しないため、そのために turn が増えることはない
+- **最終応答ストリーム中の `append`**: API は成功を返すがその turn 内では読まれない (C10)。`append` の後に `turn.step` を受け取らないまま `turn.complete` が来るため、その後に起床文を送信する (K16)。本体と subagent では次 turn (subagent は resume) の初回 request に載る (C10 findings §4、各 2/2、最終応答より前の位置) ため、起床文が開始する次 turn で読まれる (本体の `turn.complete` の hook からリクエストした起床文が、その turn の後に新しい turn を開始するかは M18)。一方 teammate は後続起床でも読まれなかった (同 §4、2/2) ため、このタイミングの応答は未読のまま `appended` 扱い (`undelivered` にも出ない) となる
 - **配送本文の JSON 形式**: 最低限は `{ seq, status, finished_reason?, response, error? }`、`verbose: true` の依頼では `usage`・`denied_actions`・`duration_seconds`・`usage_total` を追加する。`result` の値は会話累計 (A18) のため、依頼単体値として `usage` は同会話の直前 `result` との各 field 差分 (初回はそのまま)、`duration_seconds` は依頼レコードの書き込み完了時刻〜`result` 受信時刻の差分を算出する (Q20)。会話累計は `usage_total` に出す。`result` 無しでプロセスが終了した場合は未完依頼の届け先へ `{ seq, error }` (「応答せずに終わった」または「agy に書けたか確かめられなかった」、§10) を届ける
 - **長文応答の退避**: `response` が 4096 bytes 以上なら会話ディレクトリへファイル出力し、`response` を `output is <N> bytes, file: <path>` に置換する (C6 と同規則、Q7)
 - **配送成功の判定**: `append` が `appended`、または待機中 teammate / 終了済み subagent で module が本文を預かった (`not_running`、K15) 時点で配送済みとする (`turn.start` での実際の追加成否は module から daemon へ通知されないため判定に含めない。失敗時は module debug log に残る。取りこぼし有無は未検証)。それ以外 (届け先セッション停止・module 不在・`refused`・無応答) は未配送扱い。起床メッセージ送信の失敗は記録のみとし (本体は daemon.log の `agy_wake` の行と module の debug log、subagent / teammate は module の debug log)、配送済み判定は変えない
@@ -454,7 +454,7 @@ Design rationale: 通常の pipe 読み取り (`launch` 方式) ではなくフ�
 - tool description に記載する使い方の要点 (DR-0039 §3「mods の tool の作り方」。本文 `.` のみ起床文へ返信しない規約は skill にも明記):
   - **使い所**: 別系統モデルの意見が必要な時、長時間の調査・読解を任せたい時。Bash から `agy` を直接呼ばない
   - **定型操作**: 新規会話・続き・`status` (会話 / 依頼 / 一覧)・`abort`。field 制約は §3 の表どおり
-  - **結果の読み方**: `run` の返り値は `{ agyid, seq, ahead }` (新規会話時は `tmpdir` 付き。セッション `$TMPDIR` 配下で会話中不変、一時ファイル受け渡しに使用)。応答は後から `agyid:<agyid> から:` 付きで会話に入り、作業中ならそのまま次の request で読める。turn を終えて止まっていた時は本文 `.` のみの起床文 (本体は別セッション文、subagent / teammate は親からの文として届く) も続いて届くが、これには返信せず追加された `agyid:` 文を読む (待機からの起床時は `agyid:` 文が起床文より前に載る、C10。入れ違いで作業中にも届くことがあり、その時も無視して作業続行)。待機中に同一依頼を再送せず、届いた応答へ返信せず、続きは `run` で依頼する。長文応答は `file` を Read する
+  - **結果の読み方**: `run` の返り値は `{ agyid, seq, ahead }` (新規会話時は `tmpdir` 付き。セッション `$TMPDIR` 配下で会話中不変、一時ファイル受け渡しに使用)。応答は後から `agyid:<agyid> から:` 付きで会話に追加され、作業中ならそのまま次の request で読める。turn を終了して停止していた場合は本文 `.` のみの起床文 (本体は別セッション文、subagent / teammate は親からの文として到達する) も続いて到達するが、これには返信せず追加された `agyid:` 文を読む (待機からの起床時は `agyid:` 文が起床文より前に載る、C10。入れ違いで作業中にも到達することがあり、その場合も無視して作業続行)。待機中に同一依頼を再送せず、届いた応答へ返信せず、続きは `run` で依頼する。長文応答は `file` を Read する
   - **返信不要メッセージの列挙**: skill の「届いたメッセージに返す」節の返信不要一覧 (自 session id、`ccmsg:daemon`) に「本文 `.` のみの起床文」を追加する
   - **引き継ぎ**: `agyid` を引き継ぎ文書に記載する。前セッション依頼の完了待ちは自セッションから `run` を投げる (ポーリングしない)。未配送応答は `status` の `undelivered` にある `seq` で読む
   - **cache と利用枠**: `agy` 経由の Claude モデルは最終応答から約 5 分で会話 cache が切れる。Gemini は間隔依存でない (A11)。ヒット状況は `status` 詳細の `cache_read_tokens` で確認する。利用枠切れの回復時間は当てにならないため待機の根拠にせず、時間をおいて短い依頼で確認する
@@ -467,7 +467,7 @@ Design rationale: 通常の pipe 読み取り (`launch` 方式) ではなくフ�
 - 入力組み合わせ検証と §6 表の拒否文
 - `run` の 4 ケース (§6) および同一 `agyid` への並行 `run` の直列書き込み
 - `init` 無し・`init` 前終了 (`conversation_id` 空 ERROR `result` 含む、A23・A24)・再開時別 ID
-- 応答配送: 本体待機中 (`append` + `agy_wake` で peer socket `.` frame、K16・K17)、本体 turn 中と subagent / teammate 走行中 (`append` のみ。tool の結果か次の `turn.step` の後の `turn.step` で載ったと見て起こさない。載ったと分からないまま `turn.complete` が来たら起こす。同じ index の `turn.step` を数えない。他の loop の event を数えない。5 分の期限で turn の外なら起こし、turn の中なら起こさない)、待機中 teammate / 終了済み subagent (`$.session.send` の `.` → `turn.start` で `append`、K15)、最終応答中の `append`、消失セッション、長文退避、依頼別記録と `undelivered`
+- 応答配送: 本体待機中 (`append` + `agy_wake` で peer socket `.` frame、K16・K17)、本体 turn 中と subagent / teammate 走行中 (`append` のみ。tool 結果か次の `turn.step` の後の `turn.step` で含まれたとみなして送信しない。含まれたと確認できないまま `turn.complete` が来たら送信する。同一 index の `turn.step` を数えない。他 loop の event を数えない。5 分の期限で turn 外なら送信し、turn 内なら送信しない)、待機中 teammate / 終了済み subagent (`$.session.send` の `.` → `turn.start` で `append`、K15)、最終応答中の `append`、消失セッション、長文退避、依頼別記録と `undelivered`
 - permission 判定通過 (K12、C15): `tool.run` で返却し、拒否時は handler 未実行。待機中/終了済み agent 本文は `turn.start` で追加 (K15)
 - `abort`: プロセス照合、SIGINT → `interrupted` → 次 `run` 再開、非ターン中・照合不能時の未送信
 - daemon 入れ替わり: stdin クローズ後のターン完走、次 daemon の継続読み取り・配送、終了コード不明扱い
@@ -482,7 +482,7 @@ Design rationale: 通常の pipe 読み取り (`launch` 方式) ではなくフ�
 - 同一 daemon 経由の依頼が同一会話に 2 つ目のプロセスを起動しない (排他ロックファイルも作らない)
 - 照合不能プロセスへシグナルを送らない
 - 書き込み未確認依頼を実行済みとも未実行とも返さない
-- 応答本文を封筒や `agent.send` に載せない (本文は `append` のみ、起床文は `.` のみ、K14・K15)。応答を載せた request が分かった相手を起こさない (K16)。同一応答を再送しない (クラッシュ時重複除く、§7)
+- 応答本文を封筒や `agent.send` に載せない (本文は `append` のみ、起床文は `.` のみ、K14・K15)。応答を含む request が確認できた相手には起床メッセージを送信しない (K16)。同一応答を再送しない (クラッシュ時重複除く、§7)
 - 続き `run` は記録の `model`・`cwd`・`dirs` (記録にあれば `effort`) と `tmpdir` で起動する。未知 `agyid` では起動しない
 - 新規会話の `TMPDIR` は依頼元セッション `$TMPDIR` 配下の会話専用ディレクトリで返り値に載り、作成不能時は起動しない
 - 新規 `run` は `--model` に一覧解決済みモデル名 1 つのみ渡し `--effort` を渡さない。系列外 `effort` は最近接強度へ丸める
@@ -521,8 +521,8 @@ Design rationale: 通常の pipe 読み取り (`launch` 方式) ではなくフ�
 - M15: 数百 KB を読ませる 10〜50 分の依頼 1 回で標準出力に書かれる量 (短いターンの量は A28)。§5
 - M16: `presence/<ID>.lock` が排他のロックに使われているか (A29)。§6、Q21
 - M17: 同じ会話を 2 つのプロセスで開いた時、残るのが後に書いた方か後に起動した方か (A31 では切り分けていない)。後から起動した方が書かずに先に閉じた時。Claude Sonnet 以外のモデルと、各通りの 2 回目。§6 (K13)
-- M18: 本体の `turn.complete` の hook (`next` の後) から頼んだ起床文が、その turn の後に新しい turn を始めるか。§7 (K16)
-- M27: §7 の「載ったと分かる」判定の実機での裏付け: `append` の後に tool の結果か `turn.step` を聞き、その後の `turn.step` の request に本文が載ること、最後の tool の結果と次の `turn.step` の間に足した本文が次の request に載るか (載るなら起こしすぎの幅)。畳み込みの条件で search results を返す tool の後に足した本文がどこに載るか。本物の daemon・module・`agy` で、本体と subagent・teammate の各 turn 中に応答が届いた時に起床文が出ないこと。C17、K16
+- M18: 本体の `turn.complete` の hook (`next` の前) からリクエストした起床文が、その turn の後に新しい turn を開始するか。§7 (K16)
+- M27: §7 の「含まれたと確認できる」判定の実機での検証: `append` の後に tool 結果か `turn.step` を受け取り、その後の `turn.step` の request に本文が含まれること、最後の tool 結果と次の `turn.step` の間に追加した本文が次の request に含まれるか (含まれるなら過剰な送信の範囲)。畳み込みの条件で search results を返す tool の後に追加した本文がどこに含まれるか。実 daemon・module・`agy` で、本体と subagent・teammate の各 turn 中に応答が到達した場合に起床文が送信されないこと。C17、K16
 - M21: teammate からの tool `agy` の呼び出しが、subagent と同じく判定を通り、`tool.run` が判定に従うか (C15 は subagent だけ)。K12、§11 の筋 6
 - M22: 本物の server 側の classifier の判定に、`tool.run` が従うか (C15 の auto は代役が模した判定)。あわせて、auto mode で subagent が報告を返す時に出ることのあった手元の classifier ("security monitor") への request が何を判定しているか。K12
 - M23: auto mode と、本物の daemon が書く peer 注入の封筒・`agent.send` で起こした時の、append の載り方と並び (C10 は default の permission mode で、module と試験用の道具で同じ形を作って見た)。§7
@@ -541,10 +541,10 @@ Design rationale: 通常の pipe 読み取り (`launch` 方式) ではなくフ�
 | 本体が turn の途中なら append し、読まれたかを本体の次の request で見届け、読まれなければ同じ応答を封筒でもう一度届ける | K14。止まっている相手は起こす文で起こせば足されている文を読むので、見届けと 2 度目の配送が要らない。見届けの答えは本体の次の request まで来ず、daemon が最長 30 分待つことになり、読まれなかった時と答えが失われた時に同じ応答が会話に 2 度入る |
 | 待機中の teammate と終わった subagent にだけ、本文を `agent.send` で届ける (起こすのと本文を 1 通にする) | K15。届くことは実測にある (C11) が、この 2 つの相手でだけ本文が親 (coordinator / `team-lead`) の枠の中で読まれ、K14 の「本文は append」から外れる。`turn.start` で足した文が最初の request に載らない場合 (「前提」) は改めて諮る |
 | 起こす文の本文を、`何もせず次の指示を待て` や `この知らせ自体への対応は不要。足された文があれば読んで続けよ` のような、文で指示する形にする | K14。起きた相手が前の指示の続きをすることは問題にならない。`何もせず次の指示を待て` には、止まっている本体が前に足された agy の応答まで「何もしない」対象と読むおそれと、走っている相手が作業の途中で読んで今の作業を止めるおそれがある |
-| 相手が待機中か稼働中かにかかわらず、`append` のたびに起こす文を送る | K16。稼働中の相手は次の request で読むので要らない文が会話に入り、受け手に「`.` には返信しない」を守らせることになる。teammate は起こす文のために turn を 1 つ足し、その終わりに親を起こす |
-| `append` の後に `turn.step` を 1 つ聞いたら載ったとみなす | K16。request は `turn.step` の前に組み立てられ (C17)、その間に足した応答は載らない。その turn がそこで終わると、起こさないまま読まれない |
-| 5 分の期限だけで起こす (turn の終わりを見ない) | K16。最後の応答の最中に足した応答が、止まった相手に最長 5 分読まれない。期限は入れ違いの最後の手当てにとどめる |
-| `session.state` (`busy` / `idle`) で止まったかを見る | 本体だけの状態で subagent / teammate を名指しせず、background の agent が走る間も `busy` が続く (C17)。止まった本体を起こさない |
+| 相手が待機中か稼働中かにかかわらず、`append` ごとに起床メッセージを送信する | K16。稼働中の相手は次の request で読むため不要な文が会話に追加され、受信側に「`.` には返信しない」を守らせることになる。teammate は起床メッセージのために turn が 1 つ増え、その終了時に親を起床させる |
+| `append` の後に `turn.step` を 1 つ受け取ったら含まれたとみなす | K16。request は `turn.step` の前に組み立てられ (C17)、その間に追加した応答は含まれない。その turn がそこで終了すると、起床メッセージを送信しないまま読まれない |
+| 5 分の期限のみで起床メッセージを送信する (turn の終了を見ない) | K16。最終応答ストリーム中に追加した応答が、停止した相手に最長 5 分読まれない。期限は入れ違いへの最終手段にとどめる |
+| `session.state` (`busy` / `idle`) で停止したかを判定する | 本体のみの状態で subagent / teammate を特定せず、background の agent の実行中も `busy` が継続する (C17)。停止した本体に起床メッセージを送信しない |
 | 足した時に相手が止まっていた時だけ起こす文を送り、最後の応答の最中に足した append は読まれないままにする | K16。本体と subagent は別の契機で turn が始まるまで読まず、応答は届かなかったとも記録されない |
 | tool `agy` も今の 6 つと同じく判定を通さず (C1)、config に `agy` の節を書いた環境でだけ使える | K12。判定を通す形が作れる (C15)。判定を通さないと §11 の筋 2〜6 がどれも塞がらず、口を開ける単位がプロジェクトでなく daemon (全部の面、全部のセッション) になる |
 | 記録に最後の応答 1 つだけを持つ | 届け先が居ない間に次の応答が来ると、前の応答が読めなくなる (§4) |
@@ -558,12 +558,12 @@ Design rationale: 通常の pipe 読み取り (`launch` 方式) ではなくフ�
 ## Consequences
 
 - protocol の `PROTOCOL_VERSION` の minor を上げる (tool・op・サイドカー依頼 `notice.append`・module から daemon への `agy_wake` の追加、DR-0002 §4)。`agent.send` と封筒形式は不変。`notice.append` 非対応の旧 module は行を無視するため応答が返らず未配送として `status` の `undelivered` に残る (DR-0039 §3 と同じくバージョン分岐ガードは作らない)
-- 起こすのは module で (K16)、daemon は `append` の後に起床文を送らず、subagent / teammate を起こすサイドカー依頼も持たない。この判定を持たない版の module のセッションでは、応答は会話に足されるが、止まっていても起こされない (次に動いた時に読む)。`agy_wake` を知らない daemon には、module は本体を起こしてもらえない (module の debug log に残る)。どちらもセッションの再起動と daemon の入れ替わりで揃う (DR-0002 §4 の互換切断の記録)
+- 起床メッセージを送信するのは module で (K16)、daemon は `append` の後に起床文を送信せず、subagent / teammate を起床させるサイドカー依頼も持たない。この判定を持たないバージョンの module のセッションでは、応答は会話に追加されるが、停止していても起床メッセージを受け取らない (次に動作した時に読む)。`agy_wake` を知らない daemon では、module は本体に起床メッセージを送信できない (module の debug log に残る)。いずれもセッションの再起動と daemon の入れ替わりで揃う (DR-0002 §4 の互換切断の記録)
 - daemon が自身より長寿命な子プロセスを持ち、後続 daemon がその出力を読み継ぐ初の構成となる。自分の子でないプロセスの終了を 5 秒周期の確認で検知し、プロセス起動前後およびシグナル送信前に OS プロセス一覧を参照する
 - ホスト版では参照のたびに `ps` を起動する。全一覧 (`ps -A`、約 1,000 プロセスで約 60 ms) は続き会話のプロセス起動前と `init` 後に各 1 回。単一 pid (`ps -p`、約 4 ms) は `init` 後・`abort`・二重相手停止前・前 daemon 起動分の確認 (残存中は 5 秒周期および該当会話の `run` / `status` / `abort` ごと) に実行する。存在しない pid は `ps` を起こさず signal 0 で即判定する
 - `agy` の `stream-json` 形式とシグナル挙動に依存する。`agy` のバージョンアップで出力形式が変わると daemon がパースできず応答が届かなくなる (パース不能行は診断材料として保存)
-- 相手は、応答を載せた request を出さずに止まった時だけ `.` のみの起床メッセージを受ける (K16)。§7 の判定に挙げた場面 (最後の tool の結果や `turn.start` と次の `turn.step` の間、module から turn が見えない間、止まった相手に続けて届いた応答) では、載っていても起こしすぎることがある。人が Esc で止めた turn と、error で終わった turn も、載ったと分からなければ起こす。起床した subagent / teammate は、その turn 終了時に親を起こす (DR-0039 §3 の `agent.send` と同じコスト)
-- module は、turn の中の相手に足した応答ごとに、載ったと分かるか turn が終わるまでの見張りと 5 分の期限 1 つを持つ (K16)。module の読み込み直しで見張りは消え、その応答では起こさない (K15 の保持と同じ)
+- 相手は、応答を含む request を送信せずに停止した場合のみ `.` のみの起床メッセージを受け取る (K16)。§7 の判定に挙げた場面 (最後の tool 結果や `turn.start` と次の `turn.step` の間、module から turn が見えない間、停止中の相手に連続して到達した応答) では、含まれていても過剰に送信することがある。ユーザが Esc で停止した turn と、error で終了した turn も、含まれたと確認できなければ送信する。起床した subagent / teammate は、その turn 終了時に親を起床させる (DR-0039 §3 の `agent.send` と同じコスト)
+- module は、turn 内の相手に追加した応答ごとに、含まれたと確認できるか turn が終了するまでの監視と 5 分の期限 1 つを保持する (K16)。module の再読込で監視状態は破棄され、その応答では起床メッセージを送信しない (K15 の保持と同様)
 - 最終応答ストリーム中に teammate へ追加した応答は、未読のまま配送済み扱いとなる (§7)
 - module は起床させた待機中 teammate / 終了済み subagent ごとに、追加する本文をその turn の `turn.start` までメモリに保持する (K15)
 - webui の Timeline における `agyid:` 追加行および `.` 起床行の描画仕様は別途定める (起床文は封筒無しの非 ccmsg メッセージとなり、待機中本体の行は peer 文として fold に入る。turn 中の本体の queue-operation enqueue 行に `.` が書かれると配布行と組にならずユーザ発言として描かれる可能性あり、未検証)
