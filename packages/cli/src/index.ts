@@ -2,8 +2,8 @@
 // ccmsg CLI. Subcommand style, long options, no-args prints help (per kawaz CLI
 // conventions). These go through ensure-daemon, which starts the daemon when
 // none runs: `peers`, `agents`, `notify`, `stop`, `daemon start` / `restart`,
-// `sidecar begin` and `sidecar permit`. `status`, `daemon stop`, `secret` and
-// `sidecar` itself only reach a running one, and `dump`, `origins`,
+// `sidecar begin` and `sidecar permit`. `status`, `daemon stop`, `secret`,
+// `sidecar` itself and `sidecar pipe` only reach a running one, and `dump`, `origins`,
 // `launch-context` and `version` do not reach the daemon (DR-0002 §2).
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -43,6 +43,7 @@ import {
   writeSessionFile,
 } from "./session-begin.ts";
 import { keepNamed, type Sidecar, socketPeerClosed, startSidecar } from "./sidecar.ts";
+import { runPipe } from "./pipe.ts";
 import { type AgentsFormat, agentsTable } from "./agents.ts";
 import { runSecretCommand } from "./secret.ts";
 import { runLaunchContext } from "./launch-context.ts";
@@ -278,15 +279,16 @@ async function runNotify(identity: Identity, req: RequestInput & { op: "notify" 
 
 // --- sidecar ---------------------------------------------------------------
 
-const SIDECAR_HELP = `ccmsg sidecar — the child process the ccmsg hooks module starts for its
+const SIDECAR_HELP = `ccmsg sidecar — the child processes the ccmsg hooks module starts for its
 session, and the way some of the module's tools go to the daemon. Not for
 direct use.
 `;
 
-/** `ccmsg sidecar` (DR-0035 §3), `ccmsg sidecar begin` (DR-0039 §2) and
- * `ccmsg sidecar permit` (DR-0040). All are the hooks module's: it starts the
- * first for its session's life, the second when the session starts or changes
- * its id, and the last for its `permit` tool. What else the module asks the daemon, the
+/** `ccmsg sidecar` (DR-0035 §3), `ccmsg sidecar begin` (DR-0039 §2),
+ * `ccmsg sidecar permit` (DR-0040) and `ccmsg sidecar pipe` (DR-0071). All
+ * are the hooks module's: it starts the first for its session's life, the
+ * second when the session starts or changes its id, the third for its
+ * `permit` tool, and keeps the last open as its connection to the daemon. What else the module asks the daemon, the
  * replies to the requests the first copies to it among them, goes over the
  * daemon's `POST /op` (DR-0046). The help says no more than that on purpose
  * (DR-0035 §4). */
@@ -302,6 +304,10 @@ async function runSidecarCommand(args: string[]): Promise<void> {
   }
   if (positionals[0] === "begin") {
     await runSidecarBegin(opts);
+    return;
+  }
+  if (positionals[0] === "pipe") {
+    await runSidecarPipe(positionals.slice(1), opts);
     return;
   }
   if (positionals.length > 0) {
@@ -398,6 +404,38 @@ async function runSidecar(opts: Record<string, string | boolean>): Promise<never
   await named;
   process.stderr.write(`${why} ${running.path}\n`);
   process.exit(0);
+}
+
+/** `ccmsg sidecar pipe`: connect to the daemon's socket and pass standard
+ * input to it and what it writes to standard output, until either ends
+ * (DR-0071 §2). Exits 0 when either ended, 1 with the reason on standard
+ * error when no daemon could be reached: none is started (DR-0002 §2), the
+ * module that keeps the pipe opens it again later. */
+async function runSidecarPipe(
+  positionals: string[],
+  opts: Record<string, string | boolean>,
+): Promise<never> {
+  const option = Object.keys(opts)[0];
+  const given = positionals[0] ?? (option !== undefined ? `--${option}` : undefined);
+  if (given !== undefined) {
+    process.stderr.write(`ccmsg sidecar pipe: unexpected argument '${given}'\n`);
+    process.exit(2);
+  }
+  const socketPath = resolvePaths().sock;
+  const ended = await runPipe({ socketPath, input: process.stdin, output: process.stdout });
+  switch (ended.kind) {
+    case "input_ended":
+      break;
+    case "connection_closed":
+      process.stderr.write(`ccmsg sidecar pipe: the daemon closed ${socketPath}\n`);
+      break;
+    case "unreachable":
+      process.stderr.write(`ccmsg sidecar pipe: cannot reach ${socketPath}: ${ended.reason}\n`);
+      process.exit(1);
+  }
+  // What the daemon wrote last goes out before the process does.
+  process.stdout.write("", () => process.exit(0));
+  return new Promise<never>(() => {});
 }
 
 /** `ccmsg sidecar begin --sid <sid> --cwd <dir>`: the session `<sid>` began
@@ -710,8 +748,8 @@ Commands:
                                single SIGKILL instead (irreversible — only
                                after a graceful stop reported
                                terminated:false)
-  sidecar                      The child process the ccmsg hooks module starts for
-                               its session, and the way its replies go back.
+  sidecar                      The child processes the ccmsg hooks module starts
+                               for its session, and the way its replies go back.
                                Not for direct use
   origins [list]               List persisted extra allowed Origins (webui reverse proxy)
   origins add <origin>         Allow an Origin (e.g. "https://ccmsg.example.com"), effective immediately
