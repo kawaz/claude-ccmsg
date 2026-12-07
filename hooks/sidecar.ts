@@ -42,7 +42,7 @@ import { type PipeState, pipeOp } from "./module-pipe.ts";
 import { ownTerminal, type TerminalState } from "./own-terminal.ts";
 import { type PromptSendState, type QueuedSend, queuePromptSend } from "./prompt-send.ts";
 import { requestOverrideSet } from "./request-override.ts";
-import { type LifecycleState, nextGeneration } from "./session-lifecycle.ts";
+import { hasComposer, type LifecycleState, nextGeneration } from "./session-lifecycle.ts";
 import { renameSession } from "./session-rename.ts";
 import { appendToAgent, sendToAgent, wakeAgent } from "./subagents.ts";
 import { abortMainTurn, type TurnAbortState } from "./turn-abort.ts";
@@ -345,10 +345,7 @@ export function startSidecar($: Engine, state: SidecarHost): void {
  * changed its id (/clear, /resume) is written to under the new one, and the
  * old sidecar would never be asked again. */
 async function replaceSidecar($: Engine, state: SidecarHost): Promise<void> {
-  // A command.run can be the first to arrive after a reload; whether the
-  // session draws a composer is then asked of the session itself.
-  state.interactive ??= (await $.session.surfaces()).length > 0;
-  if (!state.interactive) return;
+  if (!(await hasComposer($, state))) return;
   const sid = await $.session.id();
   if (state.sid !== undefined && state.sid !== sid) nextGeneration(state);
   state.sid = sid;

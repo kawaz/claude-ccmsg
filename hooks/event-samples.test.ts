@@ -1,7 +1,7 @@
 // The `*` hook that keeps samples of every event (DR-0070), against a
 // stand-in engine: what it keeps of each kind, when it writes them and where,
-// what it names to the daemon, and that every event goes on through `next`
-// whatever comes of keeping it.
+// what it names to the daemon (on the module's pipe, DR-0071), and that every
+// event goes on through `next` whatever comes of keeping it.
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import * as v from "valibot";
 import { EventSampleSchema, eventSamplesTempName } from "@ccmsg/protocol/event-samples";
@@ -9,12 +9,15 @@ import { jsonText, parseWith } from "@ccmsg/protocol/parse";
 import type { Engine, HookArgs, HookedEvent, HookOf, On, StarHook } from "./engine.ts";
 import {
   EVENT_SAMPLES_WRITE_INTERVAL_MS,
+  type EventSamplesHost,
   type EventSamplesState,
   kindOf,
   newEventSamplesState,
   registerEventSamples,
   writeArgv,
 } from "./event-samples.ts";
+import { type FakePipe, fakePipes, takesAll } from "./fake-pipe.ts";
+import { newPipeState, startPipe } from "./module-pipe.ts";
 
 const SID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const T0 = Date.parse("2026-12-01T00:00:00.000Z");
@@ -24,21 +27,23 @@ interface Fake {
   $: Engine;
   /** Each process.run: the argv and its standard input. */
   runs: { argv: readonly string[]; stdin: string | undefined }[];
-  /** Each `POST /op` body. */
-  ops: { op: string; path?: string; hello: { sid: string } }[];
+  /** Each request the module asked on its pipe other than the run's name,
+   * with the session the run was named as when it came. */
+  ops: { op: string; path?: string; sid: string }[];
+  /** The id the session has now (`$.session.id()`). */
+  sid: { value: string };
   logs: string[];
   env: Record<string, string | undefined>;
   /** What process.run does: exit 0 when absent. */
   run?: (argv: readonly string[]) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
 }
 
-const OpBodySchema = jsonText(
-  v.object({
-    op: v.string(),
-    path: v.optional(v.string()),
-    hello: v.object({ sid: v.string() }),
-  }),
-);
+/** A request on the pipe, as far as the fake daemon reads it. */
+const PipeRequestSchema = v.object({
+  op: v.string(),
+  sid: v.optional(v.string()),
+  path: v.optional(v.string()),
+});
 
 const unused = (): never => {
   throw new Error("not used by the event samples");
@@ -49,14 +54,26 @@ function fakeEngine(): Fake {
   const ops: Fake["ops"] = [];
   const logs: string[] = [];
   const env: Fake["env"] = { HOME: "/home/k", TMPDIR: "/tmp/sess/" };
-  const fake: Fake = { $: engineOf(), runs, ops, logs, env };
+  const sid = { value: SID };
+  // The daemon at the pipe's other end takes every request, and keeps each
+  // one but the name with the session the run was named as.
+  const named = new Map<FakePipe, string>();
+  const pipes = fakePipes((pipe, request) => {
+    const read = parseWith(PipeRequestSchema, request);
+    if (!read.ok) throw new Error(read.failure.summary);
+    const { op, sid: name, path } = read.value;
+    if (op === "module_hello" && name !== undefined) named.set(pipe, name);
+    else ops.push({ op, ...(path !== undefined ? { path } : {}), sid: named.get(pipe) ?? "" });
+    takesAll(pipe, request);
+  });
+  const fake: Fake = { $: engineOf(), runs, ops, sid, logs, env };
   return fake;
 
   function engineOf(): Engine {
     return {
       plugin: { root: "/plugin" },
       session: {
-        id: async () => SID,
+        id: async () => sid.value,
         root: async () => "/w",
         surfaces: async () => ["terminal"],
         model: async () => "claude-opus-5-5",
@@ -76,20 +93,12 @@ function fakeEngine(): Fake {
           return fake.run !== undefined ? fake.run(argv) : { exitCode: 0, stdout: "", stderr: "" };
         },
         spawn: unused,
-        open: unused,
-        send: unused,
-        read: unused,
+        open: (request) => pipes.open(request),
+        send: (input) => pipes.send(input),
+        read: (input) => pipes.read(input),
       },
       tool: { register: unused },
       env: { get: async (name) => env[name] },
-      http: {
-        fetch: async (_url, init) => {
-          const read = parseWith(OpBodySchema, init?.body ?? "");
-          if (!read.ok) throw new Error(read.failure.summary);
-          ops.push(read.value);
-          return { status: 200, ok: true, headers: {}, text: '{"ok":true}' };
-        },
-      },
       fs: { exists: async () => true, read: async () => '{"version":"9.9.9"}' },
       clock: { now: async () => Date.now(), after: () => ({ cancel: () => {} }) },
       ui: {
@@ -101,12 +110,27 @@ function fakeEngine(): Fake {
   }
 }
 
+/** `state` with the module's pipe beside it (no pipe open until
+ * `namedAs`), for a session whose composer `interactive` says. */
+function hostOf(state: EventSamplesState, interactive?: boolean): EventSamplesHost {
+  return Object.assign(state, newPipeState(), interactive !== undefined ? { interactive } : {});
+}
+
+/** Open the module's pipe and have the daemon take the run's name as
+ * session `sid`, as the session's start does. */
+async function namedAs(fake: Fake, state: EventSamplesHost, sid: string): Promise<void> {
+  fake.sid.value = sid;
+  startPipe(fake.$, Object.assign(state, { generation: 0, interactive: true }));
+  await settle();
+  await settle();
+}
+
 /** The module's `*` hook and its `.catch`, as registerEventSamples gives them
  * (with `isOwnTalk` when given). */
 function registered(
   state: EventSamplesState,
   isOwnTalk?: (event: string, e: unknown) => boolean,
-): { hook: StarHook; caught: StarHook } {
+): { hook: StarHook; caught: StarHook; host: EventSamplesHost } {
   const held: Partial<{ [K in HookedEvent]: HookArgs[K] }> = {};
   const caughtBy: Partial<{ [K in HookedEvent]: HookOf[K] }> = {};
   const on: On = (event, ...args) => {
@@ -117,12 +141,13 @@ function registered(
       },
     };
   };
-  registerEventSamples(on, state, isOwnTalk);
+  const host = hostOf(state);
+  registerEventSamples(on, host, isOwnTalk);
   const hook = held["*"]?.[0];
   const caught = caughtBy["*"];
   if (hook === undefined || caught === undefined) throw new Error("`*` not registered");
   expect(Object.keys(held)).toEqual(["*"]);
-  return { hook, caught };
+  return { hook, caught, host };
 }
 
 /** A `next` for `event` that counts its calls and answers `answer`. */
@@ -359,9 +384,12 @@ describe("when the samples are written", () => {
 
   test("session.end writes before it goes on, whatever the throttle, as the ending session", async () => {
     const fake = fakeEngine();
-    const { hook } = registered(newEventSamplesState());
-    await fire(fake, hook, "turn.start", { n: 1 });
+    const { hook, host } = registered(newEventSamplesState());
     const ending = "11111111-2222-4333-8444-555555555555";
+    // At /clear's session.end the run is still named as the ending session.
+    await namedAs(fake, host, ending);
+    fake.sid.value = SID;
+    await fire(fake, hook, "turn.start", { n: 1 });
     let runsAtNext = -1;
     const next = Object.assign(
       (e: unknown) => {
@@ -374,7 +402,7 @@ describe("when the samples are written", () => {
     expect(runsAtNext).toBe(1);
     const file = `/tmp/sess/${eventSamplesTempName(ending)}`;
     expect(fake.runs[0]?.argv).toEqual(writeArgv(file));
-    expect(fake.ops).toEqual([{ op: "event_samples", path: file, hello: { sid: ending } }]);
+    expect(fake.ops).toEqual([{ op: "event_samples", path: file, sid: ending }]);
     expect(Object.keys(written(fake)).sort()).toEqual(["session.end", "turn.start"]);
   });
 
@@ -393,11 +421,12 @@ describe("when the samples are written", () => {
 describe("what is written", () => {
   test("to $TMPDIR, by a process that keeps it to the user, named to the daemon", async () => {
     const fake = fakeEngine();
-    const { hook } = registered(newEventSamplesState());
+    const { hook, host } = registered(newEventSamplesState());
+    await namedAs(fake, host, SID);
     await fire(fake, hook, "session.end", { sessionId: SID });
     const file = `/tmp/sess/ccmsg-event-samples-${SID}.json`;
     expect(fake.runs[0]?.argv).toEqual(["/bin/sh", "-c", 'umask 077 && cat > "$1"', "sh", file]);
-    expect(fake.ops).toEqual([{ op: "event_samples", path: file, hello: { sid: SID } }]);
+    expect(fake.ops).toEqual([{ op: "event_samples", path: file, sid: SID }]);
   });
 
   test("each sample has the engine's version and when it was received", async () => {
@@ -457,9 +486,29 @@ describe("what is written", () => {
   test("a write that fails is not named to the daemon", async () => {
     const fake = fakeEngine();
     fake.run = async () => ({ exitCode: 1, stdout: "", stderr: "denied" });
-    const { hook } = registered(newEventSamplesState());
+    const { hook, host } = registered(newEventSamplesState());
+    await namedAs(fake, host, SID);
     await fire(fake, hook, "session.end", { sessionId: SID });
     expect(fake.ops).toEqual([]);
     expect(fake.logs.some((l) => l.includes("exit 1: denied"))).toBe(true);
+  });
+});
+
+// DR-0071 §7: a session started with `-p` (no composer) is not one ccmsg
+// serves. Once session.start has said so, nothing is kept, nothing written,
+// and nothing named to the daemon, its session.end's included.
+describe("a session without a composer", () => {
+  test("keeps no sample, writes none and names none to the daemon", async () => {
+    const fake = fakeEngine();
+    const state = newEventSamplesState();
+    const { hook, host } = registered(state);
+    await fire(fake, hook, "engine.create", { n: 0 });
+    host.interactive = false;
+    await fire(fake, hook, "turn.start", { n: 1 });
+    const { calls } = await fire(fake, hook, "session.end", { sessionId: SID });
+    expect(calls).toHaveLength(1);
+    expect(state.eventSamples.kinds.size).toBe(0);
+    expect(fake.runs).toEqual([]);
+    expect(fake.ops).toEqual([]);
   });
 });

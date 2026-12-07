@@ -17,7 +17,7 @@ import {
   type SessionFactsSubagent,
 } from "@ccmsg/protocol/sidecar";
 import type { Engine } from "./engine.ts";
-import { type FactsState, sendFacts } from "./facts.ts";
+import { type FactsHost, sendFacts } from "./facts.ts";
 import { isBtwFork, isListedBtwFork, type ForkState } from "./fork-ask.ts";
 
 // The engine's turn events name the subagent whose loop they belong to
@@ -29,7 +29,7 @@ export const SubagentTurnInputSchema = v.looseObject({ agentId: v.optional(v.str
  * the session changed its id). When their turns started is not known, so it
  * is left out. A btw's fork is not one of them: the web UI shows it as its
  * btw. Sends nothing; never rejects. */
-export async function readSubagents($: Engine, state: FactsState): Promise<void> {
+export async function readSubagents($: Engine, state: FactsHost): Promise<void> {
   try {
     const running = (await $.agent.list()).filter(
       (agent) => agent.status === "running" && !isListedBtwFork(agent),
@@ -59,11 +59,7 @@ function subagentFacts(
 /** A subagent's loop started a turn: it is running, and a message can be
  * added to its conversation until the turn ends. A btw's fork is left out:
  * the web UI shows it as its btw. Never rejects. */
-async function subagentStarted(
-  $: Engine,
-  state: FactsState & ForkState,
-  id: string,
-): Promise<void> {
+async function subagentStarted($: Engine, state: FactsHost & ForkState, id: string): Promise<void> {
   try {
     if (await isBtwFork($, state, id)) return;
     const since = Math.floor(await $.clock.now());
@@ -77,7 +73,7 @@ async function subagentStarted(
 }
 
 /** A subagent's turn ended: nothing can be added to its conversation now. */
-function subagentEnded($: Engine, state: FactsState, id: string): void {
+function subagentEnded($: Engine, state: FactsHost, id: string): void {
   const held = state.facts.subagents;
   if (held === undefined || !held.some((a) => a.id === id)) return;
   state.facts = { ...state.facts, subagents: held.filter((a) => a.id !== id) };
@@ -162,7 +158,7 @@ async function sessionSend(
  * the main thread's turns are session-facts.ts's). */
 export function subagentTurnStarted(
   $: Engine,
-  state: FactsState & ForkState,
+  state: FactsHost & ForkState,
   input: Output<typeof SubagentTurnInputSchema>,
 ): void {
   if (input.agentId !== undefined) void subagentStarted($, state, input.agentId);
@@ -171,7 +167,7 @@ export function subagentTurnStarted(
 /** A subagent's loop ended its turn. */
 export function subagentTurnCompleted(
   $: Engine,
-  state: FactsState,
+  state: FactsHost,
   input: Output<typeof SubagentTurnInputSchema>,
 ): void {
   if (input.agentId !== undefined) subagentEnded($, state, input.agentId);

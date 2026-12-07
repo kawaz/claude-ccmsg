@@ -7,13 +7,15 @@
 // push was out go together in the next (the daemon serves the requests of a
 // connection side by side, so two pushes out at once could land out of
 // order). A push that does not arrive is dropped, not sent again, and its
-// rows are read from the jsonl with the next one (DR-0071 Q6).
+// rows are read from the jsonl with the next one (DR-0071 Q6). A session
+// without a composer pushes none (DR-0071 §7).
 import * as v from "valibot";
 import type { TranscriptPushRow } from "@ccmsg/protocol";
 import { JsonValueSchema } from "@ccmsg/protocol/json-value";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
 import type { Engine } from "./engine.ts";
 import { type PipeState, pipeOp } from "./module-pipe.ts";
+import type { LifecycleState } from "./session-lifecycle.ts";
 
 /** What the module reads of `session.append`: the row's uuid, the door it
  * went in by, whose conversation it is in, and the row as the engine has it. */
@@ -47,14 +49,16 @@ export function newTranscriptPushState(): TranscriptPushState {
 }
 
 /** A row went into the conversation (`result` is what the event settled
- * to): push it, or let the push that is out take it next. A refused row, and
- * a row with no content, are not pushed. Never rejects. */
+ * to): push it, or let the push that is out take it next. A refused row, a
+ * row with no content, and a row of a session without a composer are not
+ * pushed. Never rejects. */
 export function rowAppended<R>(
   $: Engine,
-  state: TranscriptPushState & PipeState,
+  state: TranscriptPushState & PipeState & Pick<LifecycleState, "interactive">,
   input: v.InferOutput<typeof SessionAppendInputSchema>,
   result: R,
 ): void {
+  if (state.interactive !== true) return;
   if (parseWith(RefusedSchema, result).ok) return;
   if (parseWith(EmptyRowSchema, input.message).ok) return;
   state.unpushed.push({

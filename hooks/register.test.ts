@@ -11,6 +11,7 @@ import { type JsonObject, JsonObjectSchema } from "@ccmsg/protocol";
 import { stateDirOf, unknownOpRefusalMsg } from "@ccmsg/protocol/module-op";
 import { NOTHING_TO_REPLY_TEXT } from "@ccmsg/protocol/nothing-to-reply";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
+import { LAUNCH_TOOL_WAIT_MS } from "@ccmsg/protocol/launch";
 import { CCMSG_TOOLS } from "@ccmsg/protocol/peer-tools";
 import { UNCONFIRMED_ADVICE } from "@ccmsg/protocol/peer-tools-text";
 import {
@@ -69,6 +70,7 @@ import {
   type QueuedSend,
   samePrompt,
 } from "./prompt-send.ts";
+import { PIPE_REPLY_WAIT_MS } from "./module-pipe.ts";
 import { beginArgv } from "./session-lifecycle.ts";
 import { RENAME_WAIT_MS } from "./session-rename.ts";
 import { answer, lineSplitter, RESPAWN_MIN_MS } from "./sidecar.ts";
@@ -163,9 +165,6 @@ function emptyTable(): HookTable & CatchTable {
 /** What a ccmsg command the module runs answers. */
 type CommandRun = { exitCode: number; stdout: string; stderr: string };
 
-/** What the daemon's `POST /op` answers (DR-0046). */
-type OpAnswer = { status: number; text: string };
-
 /** The daemon's list of agy's models as the fake answers it (DR-0066 §3). */
 const AGY_CHOICES = {
   ok: true,
@@ -173,12 +172,6 @@ const AGY_CHOICES = {
   efforts: ["low", "medium", "high", "xhigh"],
 };
 
-/** A `POST /op` body, as far as the fake daemon tells requests apart: the
- * op, and the session the hello names. */
-const OpRequestSchema = v.object({
-  op: v.string(),
-  hello: v.object({ sid: v.string() }),
-});
 const FactsRequestSchema = v.object({ facts: SessionFactsSchema });
 const ReplyRequestSchema = v.object({ reply: SidecarReplySchema });
 const OpBodyTextSchema = jsonText(JsonObjectSchema);
@@ -188,14 +181,16 @@ interface Fake {
   composer: { text: string };
   /** What the session says of itself through `$.session`. */
   session: { model: string; window: number; root: string };
-  /** The facts each `session_facts` to the daemon carried, with the sid its
-   * hello named, in order. Kept apart from `asked`: they go with every
-   * session event, and what a test of the other requests asks is told
-   * without them. */
+  /** The facts each `session_facts` to the daemon carried, with the session
+   * the pipe's run was named as when it came, in order. Kept apart from
+   * `asked`: they go with every session event, and what a test of the other
+   * requests asks is told without them. */
   factsSent: { sid: string; facts: SessionFacts }[];
-  /** Each `POST /op` the module made other than `session_facts`,
-   * `sidecar_reply` and `ping`: the socket and the body, in order. */
-  asked: { socketPath: string | undefined; body: JsonObject }[];
+  /** Each request the module asked on its pipe other than the run's name,
+   * `transcript_push`, `sidecar_reply`, `session_facts`, `ping` and
+   * `agy_models`: the session the run was named as when it came, and the
+   * request without its request_id, in order. */
+  asked: { sid: string; body: JsonObject }[];
   /** Each reply the module handed the daemon (`sidecar_reply`, on its pipe),
    * with the session the pipe's run was named as when it came, in order.
    * Kept apart from `asked` as the facts are. */
@@ -303,14 +298,20 @@ function fakeEngine(
      * setuid program such as `/bin/ps` (measured on macOS 26). */
     sandboxed?: boolean;
     /** What the daemon's `ping` answers: a reply with this `webui_url`
-     * (none when undefined), or the fetch rejects. */
-    webuiUrl?: string | Error;
-    /** What the daemon answers a `POST /op` other than `session_facts` and
-     * `ping` with, given the body. */
-    daemon?: (body: JsonObject) => Promise<OpAnswer>;
-    /** The daemon's sockets in the state dir: both (`up`, the default), none
-     * (`none`), or the wire's alone (`old`, a daemon from before `POST /op`).
-     * Without `http.sock` every fetch rejects as the engine's does. */
+     * (none when undefined); an Error, the pipe ends before the reply;
+     * null, no reply. */
+    webuiUrl?: string | Error | null;
+    /** What the daemon answers a request on the pipe other than those
+     * `asked` leaves out with, given the request without its request_id: a
+     * reply, which goes back under the request's id; undefined, no reply; a
+     * rejection, the pipe ends before the reply. */
+    daemon?: (body: JsonObject) => Promise<JsonObject | undefined>;
+    /** What the daemon answers the `index`th `session_facts` (from 0) with:
+     * `{ ok: true }` when absent; undefined, no reply. */
+    facts?: (index: number) => Promise<JsonObject | undefined>;
+    /** The daemon's socket in the state dir, and the daemon behind it: one
+     * that takes the pipe's name (`up`, the default), none (`none`), or one
+     * from before the pipe's name, which refuses it (`old`). */
     sockets?: "up" | "none" | "old";
     /** What `$.turn.abort` does with the id it is given: resolve when
      * absent. */
@@ -341,7 +342,7 @@ function fakeEngine(
     pushed?: (request: JsonObject) => Promise<{ text: string }>;
     /** What the daemon answers `agy_models` with: AGY_CHOICES when absent,
      * a function answering each ask in turn. */
-    agyModels?: () => OpAnswer;
+    agyModels?: () => JsonObject;
     /** The children the module holds open (`$.process.open`, DR-0071):
      * pipes to this engine's daemon when absent; null, an engine without
      * `$.process.open` (a Claude Code before 2.1.336). */
@@ -394,8 +395,7 @@ function fakeEngine(
       env.HOME ?? "",
     );
   const socketThere = (file: string): boolean =>
-    (sockets === "up" && file === `${stateDir()}/http.sock`) ||
-    (sockets !== "none" && file === `${stateDir()}/daemon.sock`);
+    sockets !== "none" && file === `${stateDir()}/daemon.sock`;
   // The daemon at the other end of the pipes: it takes the run's name (a
   // daemon from before the name refuses the op it does not know), and keeps
   // what each request on a pipe carries.
@@ -404,6 +404,7 @@ function fakeEngine(
     const answer = (body: JsonObject): void => {
       pipe.write(`${JSON.stringify({ ...body, request_id: request.request_id ?? null })}\n`);
     };
+    const sid = named.get(pipe) ?? "";
     if (request.op === "module_hello") {
       if (sockets === "old") {
         answer({
@@ -419,7 +420,7 @@ function fakeEngine(
     if (request.op === "sidecar_reply") {
       const read = parseWith(ReplyRequestSchema, request);
       if (!read.ok) throw new Error(`reply not readable: ${read.failure.summary}`);
-      replies.push({ sid: named.get(pipe) ?? "", reply: read.value.reply });
+      replies.push({ sid, reply: read.value.reply });
       answer({ ok: true });
       return;
     }
@@ -436,15 +437,48 @@ function fakeEngine(
       });
       return;
     }
-    answer({ ok: true });
+    if (request.op === "session_facts") {
+      const read = parseWith(FactsRequestSchema, request);
+      if (!read.ok) throw new Error(`facts not readable: ${read.failure.summary}`);
+      const index = factsSent.push({ sid, facts: read.value.facts }) - 1;
+      if (options.facts === undefined) {
+        answer({ ok: true });
+        return;
+      }
+      void options.facts(index).then((reply) => {
+        if (reply !== undefined) answer(reply);
+      });
+      return;
+    }
+    if (request.op === "agy_models") {
+      agyModelsAsked.count += 1;
+      answer(options.agyModels?.() ?? AGY_CHOICES);
+      return;
+    }
+    if (request.op === "ping") {
+      statuses.count += 1;
+      const webuiUrl = options.webuiUrl;
+      if (webuiUrl instanceof Error) {
+        pipe.exit(1);
+        return;
+      }
+      if (webuiUrl === null) return;
+      const pong = { ok: true, pong: true, http: ["127.0.0.1:8642"] };
+      answer(webuiUrl === undefined ? pong : { ...pong, webui_url: webuiUrl });
+      return;
+    }
+    const { request_id: _id, ...body } = request;
+    asked.push({ sid, body });
+    if (options.daemon === undefined)
+      throw new Error(`no daemon here for ${JSON.stringify(request.op)}`);
+    options.daemon(body).then(
+      (reply) => {
+        if (reply !== undefined) answer(reply);
+      },
+      () => pipe.exit(1),
+    );
   };
   const pipes = options.pipes === null ? undefined : (options.pipes ?? fakePipes(pipeDaemon));
-  const answering = (status: number, reply: object) => ({
-    status,
-    ok: status >= 200 && status < 300,
-    headers: { "content-type": "application/json" },
-    text: JSON.stringify(reply),
-  });
   const $: Engine = {
     plugin: { root: "/plugin" },
     session: {
@@ -606,52 +640,6 @@ function fakeEngine(
       },
     },
     env: { get: async (name) => env[name] },
-    http: {
-      fetch: async (url, init) => {
-        if (!socketThere(init?.socketPath ?? "")) {
-          throw new Error(
-            `HooksError: ccmsg: $.http.fetch(${url}) over ${init?.socketPath ?? "?"} failed: ENOENT: ENOENT`,
-          );
-        }
-        const body = parseWith(OpBodyTextSchema, init?.body ?? "");
-        if (!body.ok) throw new Error(`not a body of POST /op: ${body.failure.summary}`);
-        const request = parseWith(OpRequestSchema, body.value);
-        if (!request.ok) throw new Error(`not a request of POST /op: ${request.failure.summary}`);
-        if (request.value.op === "session_facts") {
-          const read = parseWith(FactsRequestSchema, body.value);
-          if (!read.ok) throw new Error(`facts not readable: ${read.failure.summary}`);
-          factsSent.push({ sid: request.value.hello.sid, facts: read.value.facts });
-          return answering(200, { ok: true, request_id: "op" });
-        }
-        if (request.value.op === "agy_models") {
-          agyModelsAsked.count += 1;
-          const answered = options.agyModels?.() ?? {
-            status: 200,
-            text: JSON.stringify({ ...AGY_CHOICES, request_id: "op" }),
-          };
-          return {
-            ...answered,
-            ok: answered.status >= 200 && answered.status < 300,
-            headers: { "content-type": "application/json" },
-          };
-        }
-        if (request.value.op === "ping") {
-          statuses.count += 1;
-          const webuiUrl = options.webuiUrl;
-          if (webuiUrl instanceof Error) throw webuiUrl;
-          const pong = { ok: true, request_id: "op", pong: true, http: ["127.0.0.1:8642"] };
-          return answering(200, webuiUrl === undefined ? pong : { ...pong, webui_url: webuiUrl });
-        }
-        asked.push({ socketPath: init?.socketPath, body: body.value });
-        if (options.daemon === undefined) throw new Error(`no daemon here for ${request.value.op}`);
-        const answered = await options.daemon(body.value);
-        return {
-          ...answered,
-          ok: answered.status >= 200 && answered.status < 300,
-          headers: { "content-type": "application/json" },
-        };
-      },
-    },
     fs: {
       exists: async (path) => path in files || socketThere(path),
       read: async (path) => {
@@ -893,6 +881,28 @@ function queued(fake: Fake, state: ModuleState, text: string): QueuedSend {
 async function settle(): Promise<void> {
   for (let i = 0; i < 20; i++) await Promise.resolve();
   await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** Settle until the daemon took the run's name on the module's pipe as the
+ * session's id now, or refused it as a daemon from before the name; a daemon
+ * whose socket is not there is waited for no longer than a few settles. */
+async function untilNamed(fake: Fake): Promise<void> {
+  const settled = (): boolean =>
+    fake.logs.includes(`ccmsg pipe: the run is named as ${fake.sid.value}`) ||
+    fake.logs.some((l) => l.startsWith("ccmsg pipe: the daemon is older than this plugin"));
+  for (let i = 0; i < 20 && !settled(); i++) await settle();
+}
+
+/** A module whose session started, its run named on the pipe: what the
+ * start sent the daemon (the facts as they were, which the daemon asks for
+ * when the run is named) is forgotten, so a test counts what follows. */
+async function startedSession(fake: Fake): Promise<ModuleState> {
+  const state = registerOn(fake);
+  await fire(fake, "session.start", START, async () => ({}));
+  await untilNamed(fake);
+  await settle();
+  fake.factsSent.length = 0;
+  return state;
 }
 
 /** Fire the accept-wait timer once handlePromptSend has set it. */
@@ -1263,17 +1273,30 @@ describe("ccmsg sidecar begin", () => {
     ]);
   });
 
-  // A session with no composer still has a state file and a daemon, as the
-  // daemon shows it; it only has no sidecar.
-  test("a session with no composer begins too", async () => {
+  // DR-0071 §7: a session with no composer (`-p`, the SDK) is not one ccmsg
+  // serves: it begins nothing, at its start or at a /clear, and has no
+  // sidecar.
+  test("a session with no composer begins nothing", async () => {
     const fake = fakeEngine();
     registerOn(fake);
     await fire(fake, "session.start", { ...START, isInteractive: false, surface: null }, () =>
       Promise.resolve({}),
     );
+    await fire(fake, "command.run", command("clear"), async () => ({}));
     await settle();
-    expect(fake.begins.length).toBe(1);
+    expect(fake.begins).toEqual([]);
     expect(fake.spawns).toEqual([]);
+  });
+
+  // After a reload a command.run can come first: whether the session draws
+  // anywhere is asked of the session, and one that draws nowhere begins
+  // nothing.
+  test("/clear first, in a session that draws nowhere, begins nothing", async () => {
+    const fake = fakeEngine({ surfaces: [] });
+    registerOn(fake);
+    await fire(fake, "command.run", command("clear"), async () => ({}));
+    await settle();
+    expect(fake.begins).toEqual([]);
   });
 
   for (const name of ["clear", "resume"]) {
@@ -1470,8 +1493,10 @@ describe("the sidecar the module keeps", () => {
         "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
         "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee",
       ]);
-      // The replaced sidecar's end is not answered with a respawn.
-      expect(fake.timers).toEqual([]);
+      // The replaced sidecar's end is not answered with a respawn (the waits
+      // for the replies of what the module asked on its pipe are cancelled
+      // once answered).
+      expect(fake.timers.filter((t) => !t.cancelled)).toEqual([]);
     });
   }
 
@@ -1756,6 +1781,21 @@ async function untilLastFacts(fake: Fake, pred: (facts: SessionFacts) => boolean
   expect(holds()).toBe(true);
 }
 
+/** The facts the module answers the daemon's `session.facts` with, asked
+ * through the latest sidecar as the daemon asks when the run is named
+ * (DR-0071 Q5). */
+async function askedFacts(fake: Fake): Promise<SessionFacts> {
+  const sidecar = fake.spawns.at(-1);
+  if (sidecar === undefined) throw new Error("no sidecar");
+  const from = fake.replies.length;
+  sidecar.stream.push(`{"v":1,"op":"session.facts","id":"f${String(from)}","args":{}}\n`);
+  const reply = await nextReply(fake, from);
+  if (!reply.ok) throw new Error("session.facts failed");
+  const read = parseWith(SessionFactsSchema, reply.result);
+  if (!read.ok) throw new Error(read.failure.summary);
+  return read.value;
+}
+
 /** The facts the `index`th `session_facts` carried. */
 function factsAt(fake: Fake, index: number): { sid: string; facts: SessionFacts } {
   const sent = fake.factsSent[index];
@@ -1767,19 +1807,38 @@ describe("the facts the module sends of its session (session.facts)", () => {
   // The window is Claude Code's own, so the daemon has the denominator from
   // the start (findings 2026-10-14-mods-vs-transcript-information-sources);
   // the model keeps the `[1m]` the transcript drops.
-  test("session.start sends the model as the session names it and the window", async () => {
+  // The facts read at the start go out as soon as they are read, which is
+  // before the run is named on the pipe; the daemon asks for them when the
+  // name is taken (DR-0071 Q5, Q6).
+  test("session.start reads the model as the session names it and the window, which the daemon asks for at the name", async () => {
     const fake = fakeEngine();
-    registerOn(fake);
-    await fire(fake, "session.start", START, async () => ({}));
-    await untilFacts(fake, 1);
-    const { sid, facts } = factsAt(fake, 0);
-    expect(sid).toBe(fake.sid.value);
-    expect(facts.model).toBe("claude-opus-5-5[1m]");
-    expect(facts.context?.window).toBe(1_000_000);
+    await startedSession(fake);
+    const from = fake.replies.length;
+    spawned(fake, 0).stream.push('{"v":1,"op":"session.facts","id":"f1","args":{}}\n');
+    const reply = await nextReply(fake, from);
+    if (!reply.ok) throw new Error("session.facts failed");
+    const read = parseWith(SessionFactsSchema, reply.result);
+    if (!read.ok) throw new Error(read.failure.summary);
+    expect(read.value.model).toBe("claude-opus-5-5[1m]");
+    expect(read.value.context?.window).toBe(1_000_000);
+    expect(read.value.turn?.state).toBe("idle");
+    expect(fake.replies.at(-1)?.sid).toBe(fake.sid.value);
   });
 
-  // `-p` and the SDK have no sidecar, but the daemon still shows them.
-  test("a session without a composer sends them too", async () => {
+  // Once the run is named, the facts go out on the pipe as the session.
+  test("the facts go out on the pipe as the session the run is named as", async () => {
+    const fake = fakeEngine();
+    await startedSession(fake);
+    await fire(fake, "session.measure", { context: { window: 300_000 } }, async () => ({}));
+    await untilFacts(fake, 1);
+    expect(factsAt(fake, 0).sid).toBe(fake.sid.value);
+    expect(factsAt(fake, 0).facts.model).toBe("claude-opus-5-5[1m]");
+    expect(fake.asked).toEqual([]);
+  });
+
+  // DR-0071 §7: `-p` and the SDK are not sessions ccmsg serves: no facts go
+  // to the daemon, nor anything else, and no pipe is opened.
+  test("a session without a composer sends none", async () => {
     const fake = fakeEngine();
     registerOn(fake);
     await fire(
@@ -1788,30 +1847,31 @@ describe("the facts the module sends of its session (session.facts)", () => {
       { cwd: "/w", isInteractive: false, surface: null },
       async () => ({}),
     );
-    await untilFacts(fake, 1);
+    await fire(fake, "session.measure", { context: { window: 1 } }, async () => ({}));
+    await fire(fake, "turn.start", { text: "", turnId: "t" }, async () => ({}));
+    for (let i = 0; i < 5; i++) await settle();
     expect(fake.spawns).toEqual([]);
-    expect(factsAt(fake, 0).facts.context?.window).toBe(1_000_000);
+    expect(fake.pipes?.opened).toEqual([]);
+    expect(fake.factsSent).toEqual([]);
   });
 
   test("session.measure sends the window it says, the model kept", async () => {
     const fake = fakeEngine();
-    registerOn(fake);
-    await fire(fake, "session.start", START, async () => ({}));
-    await untilFacts(fake, 1);
+    await startedSession(fake);
     const { calls, next } = countingNext({ changed: ["context"] });
     const measure = { context: { window: 300_000 }, rateLimits: [], changed: ["context"] };
     expect(await fire(fake, "session.measure", measure, next)).toEqual({ changed: ["context"] });
     expect(calls.count).toBe(1);
-    await untilFacts(fake, 2);
-    expect(factsAt(fake, 1).facts.model).toBe("claude-opus-5-5[1m]");
-    expect(factsAt(fake, 1).facts.context?.window).toBe(300_000);
+    await untilFacts(fake, 1);
+    expect(factsAt(fake, 0).facts.model).toBe("claude-opus-5-5[1m]");
+    expect(factsAt(fake, 0).facts.context?.window).toBe(300_000);
   });
 
   // The fill comes with each measure; before the first response there is
   // none, and the facts say none rather than zero.
   test("session.measure sends the fill it says, and none when it says none", async () => {
     const fake = fakeEngine();
-    registerOn(fake);
+    await startedSession(fake);
     const measure = { context: { window: 1_000_000, tokens: 42_000 } };
     await fire(fake, "session.measure", measure, async () => ({}));
     await untilFacts(fake, 1);
@@ -1825,7 +1885,7 @@ describe("the facts the module sends of its session (session.facts)", () => {
   // any of its answer.
   test("the effort comes with a main-thread request, and is sent when it moves", async () => {
     const fake = fakeEngine();
-    registerOn(fake);
+    await startedSession(fake);
     const step = { turnId: "t", index: 0, model: "m", messageCount: 1 };
     const passed = await fireStep(fake, { ...step, effort: "high" }, ["a", "b"], { done: 1 });
     // The request's stream goes on as it came.
@@ -1848,7 +1908,7 @@ describe("the facts the module sends of its session (session.facts)", () => {
   // first request says the session's own (DR-0060 §6).
   test("only a turn's first request moves the effort", async () => {
     const fake = fakeEngine();
-    registerOn(fake);
+    await startedSession(fake);
     const step = { turnId: "t", model: "m", messageCount: 1 };
     await fireStep(fake, { ...step, index: 0, effort: "low" }, [], {});
     await untilFacts(fake, 1);
@@ -1885,30 +1945,31 @@ describe("the facts the module sends of its session (session.facts)", () => {
   // /model raises no session.measure, so the module reads both again.
   test("/model sends the new model and its window", async () => {
     const fake = fakeEngine();
-    registerOn(fake);
-    await fire(fake, "session.start", START, async () => ({}));
-    await untilFacts(fake, 1);
+    await startedSession(fake);
     fake.session.model = "claude-haiku-4-5-20251001";
     fake.session.window = 200_000;
     await fire(fake, "command.run", command("model"), async () => ({}));
-    await untilFacts(fake, 2);
-    expect(factsAt(fake, 1).facts.model).toBe("claude-haiku-4-5-20251001");
-    expect(factsAt(fake, 1).facts.context?.window).toBe(200_000);
+    await untilFacts(fake, 1);
+    expect(factsAt(fake, 0).facts.model).toBe("claude-haiku-4-5-20251001");
+    expect(factsAt(fake, 0).facts.context?.window).toBe(200_000);
   });
 
   // /clear and /resume raise no session.start: the command's end is when the
-  // session has its new id.
+  // session has its new id. The facts go as the new id once the run is named
+  // under it, never as the old one: until then the daemon is not told, and
+  // it asks for them when it takes the new name.
   for (const name of ["clear", "resume"]) {
     test(`after /${name} the facts go under the new id`, async () => {
+      const NEW = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
       const fake = fakeEngine();
-      registerOn(fake);
-      await fire(fake, "session.start", START, async () => ({}));
-      await untilFacts(fake, 1);
+      await startedSession(fake);
       await fire(fake, "session.end", { reason: name }, async () => ({}));
-      fake.sid.value = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+      fake.sid.value = NEW;
       await fire(fake, "command.run", command(name), async () => ({}));
-      await untilFacts(fake, 2);
-      expect(factsAt(fake, 1).sid).toBe("ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+      await untilNamed(fake);
+      await fire(fake, "session.measure", { context: { window: 1 } }, async () => ({}));
+      await untilLastFacts(fake, (f) => f.context?.window === 1);
+      expect(fake.factsSent.map((f) => f.sid)).toEqual(fake.factsSent.map(() => NEW));
     });
   }
 
@@ -1927,24 +1988,18 @@ describe("the facts the module sends of its session (session.facts)", () => {
   // One send at a time, and changes while one runs cost one more send, which
   // carries the latest of them.
   test("changes during a send are sent once, as they stand when it starts", async () => {
-    const fake = fakeEngine();
     const gate = Promise.withResolvers<void>();
-    const http = fake.$.http;
-    let held = 0;
-    fake.$.http = {
-      fetch: async (url, init) => {
-        if (init?.body?.includes('"op":"session_facts"') === true && held++ === 0) {
-          await gate.promise;
-        }
-        return http.fetch(url, init);
+    const fake = fakeEngine({
+      facts: async (index) => {
+        if (index === 0) await gate.promise;
+        return { ok: true };
       },
-    };
-    registerOn(fake);
-    await fire(fake, "session.start", START, async () => ({}));
-    await settle();
-    for (const window of [200_000, 300_000, 400_000]) {
+    });
+    await startedSession(fake);
+    for (const window of [1_000_000, 200_000, 300_000, 400_000]) {
       await fire(fake, "session.measure", { context: { window } }, async () => ({}));
     }
+    await untilFacts(fake, 1);
     gate.resolve();
     await untilFacts(fake, 2);
     await settle();
@@ -1957,7 +2012,7 @@ describe("the facts the module sends of its session (session.facts)", () => {
   // error only goes idle.
   test("the module hooks no classic event, and takes no part in the API error", async () => {
     const fake = fakeEngine();
-    registerOn(fake);
+    await startedSession(fake);
     expect(fake.registered.filter((e) => e.startsWith("classic."))).toEqual([]);
     await fire(fake, "turn.start", { text: "", turnId: "t" }, async () => ({}));
     await fire(fake, "turn.complete", { reason: "error", turnId: "t" }, async () => ({}));
@@ -1968,9 +2023,7 @@ describe("the facts the module sends of its session (session.facts)", () => {
   // transcript's assistant row lands at its end.
   test("a main-thread turn is responding from its start until its end", async () => {
     const fake = fakeEngine();
-    registerOn(fake);
-    await fire(fake, "session.start", START, async () => ({}));
-    await untilLastFacts(fake, (f) => f.turn?.state === "idle");
+    await startedSession(fake);
     const { calls, next } = countingNext({ turnId: "t1" });
     expect(await fire(fake, "turn.start", { text: "hi", turnId: "t1" }, next)).toEqual({
       turnId: "t1",
@@ -1990,33 +2043,44 @@ describe("the facts the module sends of its session (session.facts)", () => {
   // A compaction can run mid-turn; /clear begins a session with no turn.
   test("/compact leaves a running turn running; /clear ends it", async () => {
     const fake = fakeEngine();
-    registerOn(fake);
+    await startedSession(fake);
     await fire(fake, "turn.start", { text: "hi", turnId: "t1" }, async () => ({}));
     await untilLastFacts(fake, (f) => f.turn?.state === "responding");
     await fire(fake, "command.run", command("compact"), async () => ({}));
     await settle();
     expect(lastFacts(fake).turn?.state).toBe("responding");
+    // The turn's end is read under the id the run is named as, before the
+    // new name is taken: the facts after /clear are those of the session's
+    // id now.
     await fire(fake, "command.run", command("clear"), async () => ({}));
     await untilLastFacts(fake, (f) => f.turn?.state === "idle");
   });
 
-  test("a facts send that fails is logged, and the event goes on once", async () => {
-    const fake = fakeEngine();
-    fake.$.http = {
-      fetch: async () => {
-        throw new Error("aborted: no complete answer within 30000ms");
-      },
-    };
-    registerOn(fake);
+  // A facts send with no reply waits the op's bound (DR-0071 Q12), is
+  // logged, and the next change goes out behind it.
+  test("a facts send with no reply is logged after its wait, and the next one goes", async () => {
+    const fake = fakeEngine({
+      facts: async (index) => (index === 0 ? undefined : { ok: true }),
+    });
+    await startedSession(fake);
     const { calls, next } = countingNext();
     await fire(fake, "session.measure", { context: { window: 1 } }, next);
     expect(calls.count).toBe(1);
+    await untilFacts(fake, 1);
+    let timer: Timer | undefined;
+    for (let i = 0; i < 10 && timer === undefined; i++) {
+      await settle();
+      timer = fake.timers.find((t) => t.ms === PIPE_REPLY_WAIT_MS.session_facts && !t.cancelled);
+    }
+    if (timer === undefined) throw new Error("no wait for the facts' reply");
+    await fire(fake, "session.measure", { context: { window: 2 } }, async () => ({}));
+    timer.fn();
     for (let i = 0; i < 10 && !fake.logs.some((l) => l.includes("facts not sent")); i++) {
       await settle();
     }
-    expect(fake.logs).toContain(
-      "ccmsg: facts not sent: Error: aborted: no complete answer within 30000ms",
-    );
+    expect(fake.logs).toContain("ccmsg: facts not sent: no reply within 10 s");
+    await untilFacts(fake, 2);
+    expect(factsAt(fake, 1).facts.context?.window).toBe(2);
   });
 
   // The facts start no daemon (DR-0035 §3): with none running they are
@@ -2024,33 +2088,25 @@ describe("the facts the module sends of its session (session.facts)", () => {
   // refuses is logged.
   test("facts with no daemon running are dropped quietly; facts refused are logged", async () => {
     const stopped = fakeEngine({ sockets: "none" });
-    registerOn(stopped);
+    await startedSession(stopped);
     await fire(stopped, "session.measure", { context: { window: 1 } }, async () => ({}));
     await settle();
     await settle();
     expect(stopped.factsSent).toEqual([]);
     expect(stopped.logs.filter((l) => l.includes("facts"))).toEqual([]);
-    const refusing = fakeEngine();
-    const http = refusing.$.http;
-    refusing.$.http = {
-      fetch: async (url, init) =>
-        init?.body?.includes('"op":"session_facts"') === true
-          ? {
-              status: 200,
-              ok: true,
-              headers: {},
-              text: '{"ok":false,"error":{"code":"bad_request","msg":"no"},"request_id":"op"}',
-            }
-          : http.fetch(url, init),
-    };
-    registerOn(refusing);
+    const refusing = fakeEngine({
+      facts: async () => ({ ok: false, error: { code: "bad_request", msg: "no" } }),
+    });
+    await startedSession(refusing);
     await fire(refusing, "session.measure", { context: { window: 1 } }, async () => ({}));
     for (let i = 0; i < 10 && !refusing.logs.some((l) => l.includes("facts refused")); i++) {
       await settle();
     }
-    expect(refusing.logs).toContain(
-      'ccmsg: facts refused: {"ok":false,"error":{"code":"bad_request","msg":"no"},"request_id":"op"}',
-    );
+    expect(
+      refusing.logs.filter((l) =>
+        l.startsWith('ccmsg: facts refused: {"ok":false,"error":{"code":"bad_request","msg":"no"}'),
+      ),
+    ).toHaveLength(1);
   });
 });
 
@@ -2316,9 +2372,7 @@ describe("the overrides of the session's requests", () => {
   };
   async function started(): Promise<{ fake: Fake; state: ModuleState }> {
     const fake = fakeEngine({ onEnter: submitComposer });
-    const state = registerOn(fake);
-    await fire(fake, "session.start", START, async () => ({}));
-    await settle();
+    const state = await startedSession(fake);
     return { fake, state };
   }
   /** A prompt from the web UI with the one-shot override `override`. */
@@ -2366,6 +2420,7 @@ describe("the overrides of the session's requests", () => {
   // named it, and what /model in the terminal moves them to.
   test("the facts carry the values: the session's own under the session override", async () => {
     const { fake } = await started();
+    await fire(fake, "session.measure", { context: { window: 1_000_000 } }, async () => ({}));
     await untilLastFacts(fake, (f) => f.request_override !== undefined);
     expect(values(fake)).toEqual({
       session: { model: "claude-opus-5-5[1m]", effort: null },
@@ -3160,10 +3215,8 @@ describe("the subagents", () => {
 
   test("a subagent is in the facts from its turn's start to its end, with what list() says", async () => {
     const fake = fakeEngine();
-    registerOn(fake);
-    await fire(fake, "session.start", START, async () => ({}));
-    await untilLastFacts(fake, (f) => f.subagents !== undefined);
-    expect(lastFacts(fake).subagents).toEqual([]);
+    await startedSession(fake);
+    expect((await askedFacts(fake)).subagents).toEqual([]);
     fake.agents.push({ id: A, description: "調査", type: "Explore", status: "running" });
     await fire(fake, "turn.start", { text: "go", turnId: "s1", agentId: A }, async () => ({}));
     await untilLastFacts(fake, (f) => (f.subagents ?? []).length === 1);
@@ -3193,10 +3246,8 @@ describe("the subagents", () => {
       { id: A, description: "d", type: "general-purpose", status: "running" },
       { id: B, description: "done", type: "Explore", status: "completed" },
     );
-    registerOn(fake);
-    await fire(fake, "session.start", START, async () => ({}));
-    await untilLastFacts(fake, (f) => f.subagents !== undefined);
-    expect(lastFacts(fake).subagents).toEqual([
+    await startedSession(fake);
+    expect((await askedFacts(fake)).subagents).toEqual([
       { id: A, description: "d", type: "general-purpose" },
     ]);
   });
@@ -3211,10 +3262,10 @@ describe("the subagents", () => {
       { id: A, description: "ccmsg btw", type: "fork", status: "running", spawnedBy: "ccmsg-v1" },
       { id: B, description: "ccmsg btw", type: "fork", status: "running" },
     );
-    registerOn(fake);
-    await fire(fake, "session.start", START, async () => ({}));
-    await untilLastFacts(fake, (f) => f.subagents !== undefined);
-    expect(lastFacts(fake).subagents).toEqual([{ id: B, description: "ccmsg btw", type: "fork" }]);
+    await startedSession(fake);
+    expect((await askedFacts(fake)).subagents).toEqual([
+      { id: B, description: "ccmsg btw", type: "fork" },
+    ]);
 
     spawned(fake, 0).stream.push(
       `${JSON.stringify({ v: 1, op: "fork.ask", id: "f1", args: { key: "k1", prompt: "q" } })}\n`,
@@ -3423,6 +3474,7 @@ describe("the guidance", () => {
     const fake = fakeEngine(options);
     registerOn(fake);
     await fire(fake, "session.start", START, async () => ({}));
+    await untilNamed(fake);
     return fake;
   };
 
@@ -3499,10 +3551,10 @@ describe("the guidance", () => {
     const none = await started();
     await prompt(none, "one");
     expect(none.appended).toEqual([GUIDANCE]);
-    const failing = await started({ webuiUrl: new Error("timed out") });
+    const failing = await started({ webuiUrl: new Error("the pipe ends") });
     await prompt(failing, "one");
     expect(failing.appended).toEqual([GUIDANCE]);
-    expect(failing.logs).toContain("ccmsg: ping not answered: Error: timed out");
+    expect(failing.logs).toContain("ccmsg: ping not answered: the pipe ended before the reply");
     // No daemon running is no URL to tell, and nothing to log.
     const stopped = await started({ sockets: "none" });
     await prompt(stopped, "one");
@@ -3513,10 +3565,7 @@ describe("the guidance", () => {
   // The prompt waits on the ping, once per conversation: a daemon that does
   // not answer holds it PING_TIMEOUT_MS at most.
   test("a ping with no reply holds the prompt no longer than its wait", async () => {
-    const fake = await started({ webuiUrl: undefined });
-    fake.$.http = {
-      fetch: () => new Promise(() => {}),
-    };
+    const fake = await started({ webuiUrl: null });
     const prompting = prompt(fake, "one");
     let timer: Timer | undefined;
     for (let i = 0; i < 20 && timer === undefined; i++) {
@@ -3600,6 +3649,9 @@ describe("the ccmsg tools", () => {
   test("an interactive session.start registers send, say, peers, launch, permit, comment_reply and agy, deferred, each with its use", async () => {
     const fake = toolFake(printing({}));
     await fire(fake, "session.start", START, async () => ({}));
+    // agy once the run is named on the pipe, which asks the daemon's list.
+    await untilNamed(fake);
+    await settle();
     expect(fake.tools.map((t) => [t.name, t.description, t.isDeferred])).toEqual([
       ["send", SEND_DESCRIPTION, true],
       ["say", SAY_DESCRIPTION, true],
@@ -3703,17 +3755,10 @@ describe("the ccmsg tools", () => {
   // the tool is not registered, and a main turn's start registers it again
   // when the list changed.
   describe("agy's registration follows the daemon's list of agy's models", () => {
-    const listing = (choices: object) => (): OpAnswer => ({
-      status: 200,
-      text: JSON.stringify({ ok: true, ...choices, request_id: "op" }),
-    });
-    const NO_LIST = (): OpAnswer => ({
-      status: 200,
-      text: JSON.stringify({
-        ok: false,
-        error: { code: "agy_models_unavailable", msg: "agy models をまだ読んでいない" },
-        request_id: "op",
-      }),
+    const listing = (choices: JsonObject) => (): JsonObject => ({ ok: true, ...choices });
+    const NO_LIST = (): JsonObject => ({
+      ok: false,
+      error: { code: "agy_models_unavailable", msg: "agy models をまだ読んでいない" },
     });
     const agyRegistrations = (fake: Fake) => fake.tools.filter((t) => t.name === "agy");
 
@@ -3721,6 +3766,8 @@ describe("the ccmsg tools", () => {
       const fake = fakeEngine({ command: printing({}), agyModels: NO_LIST });
       registerOn(fake);
       await fire(fake, "session.start", START, async () => ({}));
+      await untilNamed(fake);
+      await settle();
       expect(fake.tools.map((t) => t.name)).toEqual([
         "send",
         "say",
@@ -3764,6 +3811,8 @@ describe("the ccmsg tools", () => {
       const fake = fakeEngine({ command: printing({}), agyModels: () => answer() });
       registerOn(fake);
       await fire(fake, "session.start", START, async () => ({}));
+      await untilNamed(fake);
+      await settle();
       expect(agyRegistrations(fake)).toHaveLength(0);
       answer = listing({ models: ["pro-orchestrator"], efforts: [] });
       await fire(fake, "turn.start", { text: "hi", turnId: "t1" }, async () => ({}));
@@ -3788,31 +3837,27 @@ describe("the ccmsg tools", () => {
     expect(fake.tools).toEqual([]);
   });
 
-  /** A module whose daemon answers each `POST /op` with `reply` as JSON,
-   * status 200. */
-  const replying = (reply: object) => async (): Promise<OpAnswer> => ({
-    status: 200,
-    text: JSON.stringify({ ...reply, request_id: "op" }),
-  });
+  /** A daemon that answers each request on the pipe with `reply`. */
+  const replying = (reply: JsonObject) => async (): Promise<JsonObject> => reply;
 
-  function daemonFake(
+  /** A module whose session started and whose run the daemon took the name
+   * of on the pipe (a daemon from before the name refuses it; with no
+   * daemon's socket no pipe is opened), the daemon answering with `daemon`. */
+  async function daemonFake(
     daemon: NonNullable<Parameters<typeof fakeEngine>[0]>["daemon"],
     options: Parameters<typeof fakeEngine>[0] = {},
-  ): Fake {
+  ): Promise<Fake> {
     const fake = fakeEngine({ ...options, daemon });
     registerOn(fake);
+    await fire(fake, "session.start", START, async () => ({}));
+    await untilNamed(fake);
     return fake;
   }
 
-  /** What the module says of who asks: the session it means, the plugin's
-   * version and the wire's protocol version. The daemon names the session by
-   * the asking process (DR-0046 §3), so nothing else is said. */
-  const HELLO = { sid: fake0, protocol: PROTOCOL_VERSION, ccmsg_version: "9.9.9" };
-
-  // The tools ask the daemon over its socket (DR-0046): no ccmsg process is
-  // started for them.
-  test("send asks the daemon's POST /op send_message under the session's hello, and reads its result", async () => {
-    const fake = daemonFake(
+  // The tools ask the daemon on the module's pipe, as the session the run is
+  // named as (DR-0071 §6 stage 3): no ccmsg process is started for them.
+  test("send asks the daemon's send_message on the pipe as the session, and reads its result", async () => {
+    const fake = await daemonFake(
       replying({
         ok: true,
         results: [{ sid: OTHER, name: "n", cwd: "/w", outcome: "delivered" }],
@@ -3826,10 +3871,7 @@ describe("the ccmsg tools", () => {
       tool_use_id: "toolu_1",
     });
     expect(fake.asked).toEqual([
-      {
-        socketPath: "/home/k/.local/state/ccmsg/http.sock",
-        body: { op: "send_message", to: { session_id: OTHER }, text, hello: HELLO },
-      },
+      { sid: fake0, body: { op: "send_message", to: { session_id: OTHER }, text } },
     ]);
     expect(fake.runs).toEqual([]);
     expect(result).toContain("1 件の宛先すべてに届いた");
@@ -3837,7 +3879,7 @@ describe("the ccmsg tools", () => {
   });
 
   test("a send to a session without a hooks module says it was not sent", async () => {
-    const fake = daemonFake(
+    const fake = await daemonFake(
       replying({
         ok: true,
         results: [{ sid: "c", outcome: "not_delivered", reason: "no_module" }],
@@ -3850,7 +3892,7 @@ describe("the ccmsg tools", () => {
 
   // A send that names a running subagent hands its agent_id on with the rest.
   test("send with agent_id hands it on in send_message", async () => {
-    const fake = daemonFake(
+    const fake = await daemonFake(
       replying({ ok: true, results: [{ sid: OTHER, outcome: "delivered" }] }),
     );
     const result = await callTool(fake, "mcp__ccmsg-v1__send", {
@@ -3859,7 +3901,7 @@ describe("the ccmsg tools", () => {
       text: "hi",
     });
     expect(fake.asked.map((a) => a.body)).toEqual([
-      { op: "send_message", to: { session_id: OTHER }, agent_id: "a1b2", text: "hi", hello: HELLO },
+      { op: "send_message", to: { session_id: OTHER }, agent_id: "a1b2", text: "hi" },
     ]);
     expect(result).toContain(`- session_id: ${OTHER}: 届いた`);
     expect(
@@ -3867,39 +3909,53 @@ describe("the ccmsg tools", () => {
     ).toContain("send の入力が形に合わない");
   });
 
-  // The socket is where the daemon binds it, by the rule the daemon's state
-  // dir follows: CCMSG_STATE_DIR, else XDG_STATE_HOME, else HOME.
-  test("the socket is the daemon's state dir's", async () => {
-    const asking = async (env: Record<string, string>) => {
-      const fake = daemonFake(replying({ ok: true, results: [] }), { env });
+  // The daemon's socket is looked for where the daemon binds it, by the rule
+  // the daemon's state dir follows: CCMSG_STATE_DIR, else XDG_STATE_HOME,
+  // else HOME. A tool asked with no pipe looks there to tell no daemon from
+  // one not reached yet.
+  test("the daemon's socket is looked for in the daemon's state dir", async () => {
+    const looking = async (env: Record<string, string>) => {
+      const fake = fakeEngine({ env, sockets: "none" });
+      const looked: string[] = [];
+      const { fs: files } = fake.$;
+      fake.$.fs = {
+        ...files,
+        exists: async (path) => {
+          looked.push(path);
+          return files.exists(path);
+        },
+      };
+      registerOn(fake);
       await callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER, text: "hi" });
-      return fake.asked.map((a) => a.socketPath);
+      return looked.filter((p) => p.endsWith(".sock"));
     };
-    expect(await asking({ HOME: "/h", CCMSG_STATE_DIR: "/s", XDG_STATE_HOME: "/x" })).toEqual([
-      "/s/http.sock",
+    expect(await looking({ HOME: "/h", CCMSG_STATE_DIR: "/s", XDG_STATE_HOME: "/x" })).toEqual([
+      "/s/daemon.sock",
     ]);
-    expect(await asking({ HOME: "/h", XDG_STATE_HOME: "/x/" })).toEqual(["/x/ccmsg/http.sock"]);
-    expect(await asking({ HOME: "/h", CCMSG_STATE_DIR: "" })).toEqual([
-      "/h/.local/state/ccmsg/http.sock",
+    expect(await looking({ HOME: "/h", XDG_STATE_HOME: "/x/" })).toEqual(["/x/ccmsg/daemon.sock"]);
+    expect(await looking({ HOME: "/h", CCMSG_STATE_DIR: "" })).toEqual([
+      "/h/.local/state/ccmsg/daemon.sock",
     ]);
   });
 
   // The plugin's version is read from its package.json, as `ccmsg version`
-  // prints it; one that cannot be read leaves the field out and is logged.
-  test("a plugin version that cannot be read is left out of the hello", async () => {
-    const fake = daemonFake(replying({ ok: true, results: [] }), {
+  // prints it; one that cannot be read leaves the field out of the run's
+  // name and is logged.
+  test("a plugin version that cannot be read is left out of the name", async () => {
+    const fake = await daemonFake(replying({ ok: true, results: [] }), {
       files: { "/plugin/package.json": new Error("EACCES") },
     });
-    await callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER, text: "hi" });
-    const { ccmsg_version: _version, ...rest } = HELLO;
-    expect(fake.asked.map((a) => a.body.hello)).toEqual([rest]);
+    const [name] = fake.pipes?.opened[0]?.requests ?? [];
+    expect(name?.op).toBe("module_hello");
+    expect(name).not.toHaveProperty("ccmsg_version");
+    expect(name?.protocol).toEqual(PROTOCOL_VERSION);
     expect(fake.logs).toContain("ccmsg: the plugin's version is not read: Error: EACCES");
   });
 
   // engine does not check the input against the schema (DR-0039 §3): the
   // handler reads it and answers what does not read, asking nothing.
   test("an input that is not send's is answered in text, and nothing is asked", async () => {
-    const fake = daemonFake(replying({ ok: true, results: [] }));
+    const fake = await daemonFake(replying({ ok: true, results: [] }));
     for (const input of [
       { text: 1, session_id: OTHER },
       { text: "hi" },
@@ -3942,7 +3998,7 @@ describe("the ccmsg tools", () => {
   });
 
   test("a send to the sender itself says so", async () => {
-    const fake = daemonFake(
+    const fake = await daemonFake(
       replying({
         ok: true,
         results: [{ sid: fake0, outcome: "not_delivered", reason: "self" }],
@@ -3954,34 +4010,45 @@ describe("the ccmsg tools", () => {
   });
 
   test("a send that reached no live session says so", async () => {
-    const fake = daemonFake(replying({ ok: true, results: [] }));
+    const fake = await daemonFake(replying({ ok: true, results: [] }));
     expect(
       await callTool(fake, "mcp__ccmsg-v1__send", { session_id: fake0, text: "hi" }),
     ).toContain("宛先の session_id の生きているセッションが無い");
   });
 
-  // Nothing went out when there was no socket to send to; what went to the
-  // socket and got no reply may have reached someone.
-  test("a send with no daemon, or one too old, was not sent; one with no reply is unconfirmed", async () => {
+  // Nothing went out when there was no daemon to send to, or the run was
+  // not named to the daemon there yet (DR-0071 Q6); what went out on the
+  // pipe and got no reply may have reached someone (DR-0046 §6).
+  test("a send with no daemon, one not reached yet, or one too old, was not sent; one with no reply is unconfirmed", async () => {
     const send = (fake: Fake) =>
       callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER, text: "hi" });
-    expect(await send(daemonFake(replying({}), { sockets: "none" }))).toBe(
+    expect(await send(await daemonFake(replying({}), { sockets: "none" }))).toBe(
       "ccmsg の daemon が居ないので、送っていない。daemon を起こす (`ccmsg daemon start`)",
     );
-    expect(await send(daemonFake(replying({}), { sockets: "old" }))).toBe(
+    // The daemon's socket is there, and the pipe is still to be opened.
+    const unreached = fakeEngine({ daemon: replying({}) });
+    registerOn(unreached);
+    expect(await send(unreached)).toBe(
+      "ccmsg の daemon にまだ繋がっていないので、送っていない。少し待ってから呼び直す (daemon の起動・再起動の直後は数秒かかる。続くなら daemon を起こす: `ccmsg daemon start`)",
+    );
+    expect(unreached.asked).toEqual([]);
+    expect(await send(await daemonFake(replying({}), { sockets: "old" }))).toBe(
       "ccmsg の daemon がこの plugin より古いので、送っていない。daemon を更新する (`ccmsg daemon restart`)",
     );
-    const aborted = daemonFake(async () => {
-      throw new Error("HooksError: ccmsg: aborted: no complete answer within 30000ms");
+    const ended = await daemonFake(async () => {
+      throw new Error("the pipe ends");
     });
-    expect(await send(aborted)).toBe(
-      `ccmsg の daemon から返事が無く、届いたか確かめられなかった: Error: HooksError: ccmsg: aborted: no complete answer within 30000ms。${UNCONFIRMED_ADVICE}`,
+    expect(await send(ended)).toBe(
+      `ccmsg の daemon から返事が無く、届いたか確かめられなかった: the pipe ended before the reply。${UNCONFIRMED_ADVICE}`,
     );
-    const other = daemonFake(async () => ({ status: 502, text: "Bad Gateway" }));
-    expect(await send(other)).toContain(
-      "届いたか確かめられなかった: the socket answered HTTP 502。",
+    const silent = await daemonFake(async () => undefined);
+    const sending = send(silent);
+    await settle();
+    lastTimer(silent).fn();
+    expect(await sending).toBe(
+      `ccmsg の daemon から返事が無く、届いたか確かめられなかった: no reply within 30 s。${UNCONFIRMED_ADVICE}`,
     );
-    const unread = daemonFake(async () => ({ status: 200, text: "{}" }));
+    const unread = await daemonFake(replying({ ok: true }));
     expect(await send(unread)).toBe(
       `ccmsg が送信の結果を返さず、届いたか確かめられなかった。${UNCONFIRMED_ADVICE}`,
     );
@@ -3991,17 +4058,14 @@ describe("the ccmsg tools", () => {
   // from an op that threw part way leaves the send unconfirmed. The tool says
   // the refusal's msg in words, not its JSON.
   test("a send the daemon refused says the daemon's reason, not its JSON", async () => {
-    const refusing = (code: string, status = 200) =>
-      daemonFake(async () => ({
-        status,
-        text: JSON.stringify({ ok: false, error: { code, msg: "the body is not JSON" } }),
-      }));
-    const send = (fake: Fake) =>
-      callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER, text: "hi" });
+    const refusing = (code: string) =>
+      daemonFake(replying({ ok: false, error: { code, msg: "the body is not JSON" } }));
+    const send = async (fake: Promise<Fake>) =>
+      callTool(await fake, "mcp__ccmsg-v1__send", { session_id: OTHER, text: "hi" });
     expect(await send(refusing("invalid_args"))).toBe(
       "ccmsg の daemon が送信を断ったので、送っていない: the body is not JSON",
     );
-    expect(await send(refusing("bad_request", 400))).toBe(
+    expect(await send(refusing("bad_request"))).toBe(
       "ccmsg の daemon が送信を断ったので、送っていない: the body is not JSON",
     );
     const threw = await send(refusing("internal"));
@@ -4013,9 +4077,8 @@ describe("the ccmsg tools", () => {
   // A handler that throws (here its log) is answered by the `.catch`, never
   // by `next`, which would only reach core's "no tool.call hook answered".
   test("a send whose handler fails is answered by its .catch", async () => {
-    const fake = daemonFake(async () => {
-      throw new Error("fetch broke");
-    });
+    // A reply that does not read is logged, which throws here.
+    const fake = await daemonFake(replying({ ok: true }));
     fake.$.ui = {
       log: () => {
         throw new Error("log broke");
@@ -4043,7 +4106,7 @@ describe("the ccmsg tools", () => {
   });
 
   test("peers lists the sessions send can reach, by session id, with their name and cwd", async () => {
-    const fake = daemonFake(
+    const fake = await daemonFake(
       replying({
         ok: true,
         peers: [
@@ -4054,9 +4117,7 @@ describe("the ccmsg tools", () => {
       }),
     );
     const result = await callTool(fake, "mcp__ccmsg-v1__peers", { cwd_prefix: "/w/" });
-    expect(fake.asked.map((a) => a.body)).toEqual([
-      { op: "peer_list", cwd_prefix: "/w/", hello: HELLO },
-    ]);
+    expect(fake.asked.map((a) => a.body)).toEqual([{ op: "peer_list", cwd_prefix: "/w/" }]);
     expect(fake.runs).toEqual([]);
     expect(result.split("\n")).toEqual([
       "送れる相手のセッション (send には session_id をこのまま書く):",
@@ -4108,7 +4169,7 @@ describe("the ccmsg tools", () => {
   // whatever it adds later beside the input; only the input goes to the
   // daemon, with the subagent's id the daemon tells a late result to.
   test("launch asks the daemon's launch_tool and answers what the command did as JSON", async () => {
-    const fake = daemonFake(replying(launched));
+    const fake = await daemonFake(replying(launched));
     // In the schema's order, which is the order the handler writes it in.
     const input = { cwd: "/w", model: "opus", effort: "high", prompt: "a\n`b` $c" };
     const result = await callTool(fake, "mcp__ccmsg-v1__launch", {
@@ -4119,28 +4180,28 @@ describe("the ccmsg tools", () => {
       engine_field_of_tomorrow: { any: "shape" },
     });
     expect(fake.asked.map((a) => a.body)).toEqual([
-      { op: "launch_tool", launch: input, agent_id: "a1", hello: HELLO },
+      { op: "launch_tool", launch: input, agent_id: "a1" },
     ]);
     expect(fake.runs).toEqual([]);
     expect(result).toBe(
       JSON.stringify({ session_id: OTHER, exit_code: 0, stdout: "started\n", stderr: "" }),
     );
     // A non-zero exit carries no session_id, and is answered as it came.
-    const failed = daemonFake(
+    const failed = await daemonFake(
       replying({ ok: true, outcome: "done", exit_code: 2, stdout: "", stderr: "no such dir\n" }),
     );
     expect(await callTool(failed, "mcp__ccmsg-v1__launch", { cwd: "/w", resume: RESUMED })).toBe(
       JSON.stringify({ exit_code: 2, stdout: "", stderr: "no such dir\n" }),
     );
     expect(failed.asked.map((a) => a.body)).toEqual([
-      { op: "launch_tool", launch: { cwd: "/w", resume: RESUMED }, hello: HELLO },
+      { op: "launch_tool", launch: { cwd: "/w", resume: RESUMED } },
     ]);
   });
 
   // 何を保証するか: model は簡易名でなくても (フルのモデル名、`[1m]` 付き)、書いたとおりに
   // daemon へ渡り、空文字は何も頼まずに断る (kawaz 2026-12-01)。
   test("launch passes a full model name on as written, and refuses an empty one", async () => {
-    const fake = daemonFake(replying(launched));
+    const fake = await daemonFake(replying(launched));
     for (const model of ["claude-opus-5-5", "opus[1m]"]) {
       await callTool(fake, "mcp__ccmsg-v1__launch", { cwd: "/w", model, effort: "high" });
     }
@@ -4148,11 +4209,10 @@ describe("the ccmsg tools", () => {
       {
         op: "launch_tool",
         launch: { cwd: "/w", model: "claude-opus-5-5", effort: "high" },
-        hello: HELLO,
       },
-      { op: "launch_tool", launch: { cwd: "/w", model: "opus[1m]", effort: "high" }, hello: HELLO },
+      { op: "launch_tool", launch: { cwd: "/w", model: "opus[1m]", effort: "high" } },
     ]);
-    const empty = daemonFake(replying(launched));
+    const empty = await daemonFake(replying(launched));
     expect(
       await callTool(empty, "mcp__ccmsg-v1__launch", { cwd: "/w", model: "", effort: "high" }),
     ).toBe(
@@ -4164,7 +4224,7 @@ describe("the ccmsg tools", () => {
   // 何を保証するか: 起動コマンドが daemon の待ちの内に終わらなかった launch は、
   // 結果が後でこの会話に届くと答える (DR-0018 §3.7)。
   test("a launch still running when the daemon answers says its result comes later", async () => {
-    const fake = daemonFake(replying({ ok: true, outcome: "running" }));
+    const fake = await daemonFake(replying({ ok: true, outcome: "running" }));
     expect(await callTool(fake, "mcp__ccmsg-v1__launch", { cwd: "/w", continue: true })).toBe(
       "起動コマンドがまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く",
     );
@@ -4173,7 +4233,7 @@ describe("the ccmsg tools", () => {
   // What a new session requires missing, a combination claude refuses, or a
   // field that does not read is answered in text, and nothing is asked.
   test("an input that is not a launch is answered in text, and nothing is asked", async () => {
-    const fake = daemonFake(replying(launched));
+    const fake = await daemonFake(replying(launched));
     for (const input of [
       {},
       { cwd: "/w" },
@@ -4208,14 +4268,11 @@ describe("the ccmsg tools", () => {
 
   test("a launch the daemon refused or could not be asked was not started; else it is unconfirmed", async () => {
     const refusing = (code: string, msg: string) =>
-      daemonFake(async () => ({
-        status: 200,
-        text: JSON.stringify({ ok: false, error: { code, msg }, request_id: "op" }),
-      }));
+      daemonFake(async () => ({ ok: false, error: { code, msg } }));
     const input = { tool: "mcp__ccmsg-v1__launch", cwd: "/w", continue: true };
     expect(
       await callTool(
-        refusing("invalid_args", "cwd: not a directory"),
+        await refusing("invalid_args", "cwd: not a directory"),
         "mcp__ccmsg-v1__launch",
         input,
       ),
@@ -4224,7 +4281,7 @@ describe("the ccmsg tools", () => {
     );
     expect(
       await callTool(
-        refusing("launch_busy", "4 launches are running"),
+        await refusing("launch_busy", "4 launches are running"),
         "mcp__ccmsg-v1__launch",
         input,
       ),
@@ -4234,33 +4291,51 @@ describe("the ccmsg tools", () => {
     // An op that threw may have run the command: the same words the webui
     // shows (launchErrorText), with what to do next.
     expect(
-      await callTool(refusing("internal", "spawn broke"), "mcp__ccmsg-v1__launch", input),
+      await callTool(await refusing("internal", "spawn broke"), "mcp__ccmsg-v1__launch", input),
     ).toBe("起動したか確かめられなかった: spawn broke。`peers` で確かめる");
     expect(
-      await callTool(daemonFake(replying({}), { sockets: "none" }), "mcp__ccmsg-v1__launch", input),
+      await callTool(
+        await daemonFake(replying({}), { sockets: "none" }),
+        "mcp__ccmsg-v1__launch",
+        input,
+      ),
     ).toBe("ccmsg の daemon が居ないので、起動していない。daemon を起こす (`ccmsg daemon start`)");
     expect(
-      await callTool(daemonFake(replying({}), { sockets: "old" }), "mcp__ccmsg-v1__launch", input),
+      await callTool(
+        await daemonFake(replying({}), { sockets: "old" }),
+        "mcp__ccmsg-v1__launch",
+        input,
+      ),
     ).toBe(
       "ccmsg の daemon がこの plugin より古いので、起動していない。daemon を更新する (`ccmsg daemon restart`)",
     );
-    const silent = daemonFake(async () => ({ status: 200, text: "{}" }));
-    expect(await callTool(silent, "mcp__ccmsg-v1__launch", input)).toBe(
+    const unread = await daemonFake(replying({ ok: true }));
+    expect(await callTool(unread, "mcp__ccmsg-v1__launch", input)).toBe(
       "ccmsg が起動の結果を返さなかった。起動したか確かめられなかった。`peers` で確かめる",
     );
-    // The fetch failed with the socket there: it may have started.
-    const broken = daemonFake(async () => {
-      throw new Error("socket hang up");
+    // The pipe ended with the request out: it may have started.
+    const broken = await daemonFake(async () => {
+      throw new Error("the pipe ends");
     });
     expect(await callTool(broken, "mcp__ccmsg-v1__launch", input)).toBe(
-      "ccmsg の daemon から返事が無かった: Error: socket hang up。起動したか確かめられなかった。`peers` で確かめる",
+      "ccmsg の daemon から返事が無かった: the pipe ended before the reply。起動したか確かめられなかった。`peers` で確かめる",
+    );
+    // The daemon answers a launch by LAUNCH_TOOL_WAIT_MS: the module waits
+    // longer, and says no reply only past that (DR-0071 Q12).
+    const silent = await daemonFake(async () => undefined);
+    const launching = callTool(silent, "mcp__ccmsg-v1__launch", input);
+    await settle();
+    expect(lastTimer(silent).ms).toBe(PIPE_REPLY_WAIT_MS.launch_tool);
+    expect(PIPE_REPLY_WAIT_MS.launch_tool).toBeGreaterThan(LAUNCH_TOOL_WAIT_MS);
+    lastTimer(silent).fn();
+    expect(await launching).toBe(
+      "ccmsg の daemon から返事が無かった: no reply within 20 s。起動したか確かめられなかった。`peers` で確かめる",
     );
   });
 
   test("a launch whose handler fails is answered by its .catch", async () => {
-    const fake = daemonFake(async () => {
-      throw new Error("fetch broke");
-    });
+    // A reply that does not read is logged, which throws here.
+    const fake = await daemonFake(replying({ ok: true }));
     fake.$.ui = {
       log: () => {
         throw new Error("log broke");
@@ -4541,7 +4616,7 @@ describe("the ccmsg tools", () => {
   // refused rather than dropped, which would list every session (peers) or
   // send by the id alone what was meant for others (send).
   test("send refuses every field but session_id, agent_id and text, asking nothing", async () => {
-    const fake = daemonFake(replying({ ok: true, results: [] }));
+    const fake = await daemonFake(replying({ ok: true, results: [] }));
     const takes = "send takes session_id, agent_id, text";
     for (const [field, value] of [
       ["cwd", "/w"],
@@ -4565,7 +4640,7 @@ describe("the ccmsg tools", () => {
   });
 
   test("peers refuses every field but cwd_prefix, asking nothing", async () => {
-    const fake = daemonFake(replying({ ok: true, peers: [] }));
+    const fake = await daemonFake(replying({ ok: true, peers: [] }));
     const takes = "peers takes cwd_prefix";
     for (const [field, value] of [
       ["name", "n"],
@@ -4583,7 +4658,7 @@ describe("the ccmsg tools", () => {
   });
 
   test("peers the daemon refused says the daemon's reason, not its JSON", async () => {
-    const fake = daemonFake(
+    const fake = await daemonFake(
       replying({ ok: false, error: { code: "invalid_args", msg: "op: unknown op: peer_list" } }),
     );
     expect(await callTool(fake, "mcp__ccmsg-v1__peers", {})).toBe(
@@ -4593,17 +4668,20 @@ describe("the ccmsg tools", () => {
 
   test("peers with no daemon, one too old, or no reply says why there is no list", async () => {
     const peers = (fake: Fake) => callTool(fake, "mcp__ccmsg-v1__peers", {});
-    expect(await peers(daemonFake(replying({}), { sockets: "none" }))).toBe(
+    expect(await peers(await daemonFake(replying({}), { sockets: "none" }))).toBe(
       "一覧を返せなかった: ccmsg の daemon が居ない。daemon を起こす (`ccmsg daemon start`)",
     );
-    expect(await peers(daemonFake(replying({}), { sockets: "old" }))).toBe(
+    expect(await peers(await daemonFake(replying({}), { sockets: "old" }))).toBe(
       "一覧を返せなかった: ccmsg の daemon がこの plugin より古い。daemon を更新する (`ccmsg daemon restart`)",
     );
-    const aborted = daemonFake(async () => {
-      throw new Error("aborted: no complete answer within 30000ms");
+    const ended = await daemonFake(async () => {
+      throw new Error("the pipe ends");
     });
-    expect(await peers(aborted)).toBe(
-      "一覧を返せなかった: Error: aborted: no complete answer within 30000ms",
+    expect(await peers(ended)).toBe("一覧を返せなかった: the pipe ended before the reply");
+    const unreached = fakeEngine({ daemon: replying({}) });
+    registerOn(unreached);
+    expect(await peers(unreached)).toBe(
+      "一覧を返せなかった: ccmsg の daemon にまだ繋がっていない。少し待ってから呼び直す (daemon の起動・再起動の直後は数秒かかる。続くなら daemon を起こす: `ccmsg daemon start`)",
     );
   });
 
@@ -4623,7 +4701,7 @@ describe("the ccmsg tools", () => {
       });
 
     test("asks the daemon to keep the reply under the call's id, and says the reply's cid", async () => {
-      const fake = daemonFake(replying({ ok: true, cid: "c8m1t", quote: "ここは?" }));
+      const fake = await daemonFake(replying({ ok: true, cid: "c8m1t", quote: "ここは?" }));
       expect(await call(fake)).toBe(
         'c7k2p (「ここは?」) への返信を記録した。この返信の cid は c8m1t (人がこれに返信すると "on":"comment:c8m1t" で届く)',
       );
@@ -4633,15 +4711,14 @@ describe("the ccmsg tools", () => {
           cid: "c7k2p",
           body: "そう、undefined を返す",
           tool_use_id: "toolu_1",
-          hello: HELLO,
         },
       ]);
     });
 
     test("a cid that is not a comment the session was sent is answered with what to do", async () => {
-      const fake = daemonFake(async () => ({
-        status: 200,
-        text: JSON.stringify({ ok: false, error: { code: "not_found", msg: "no" } }),
+      const fake = await daemonFake(async () => ({
+        ok: false,
+        error: { code: "not_found", msg: "no" },
       }));
       expect(await call(fake)).toBe(
         'cid c7k2p はこのセッションの本体に届いたコメントに無いので記録していない。届いたコメントの "comment" の cid を確かめて書き直す',
@@ -4649,24 +4726,26 @@ describe("the ccmsg tools", () => {
     });
 
     test("another refusal, no daemon and no answer each say so", async () => {
-      const refusing = daemonFake(async () => ({
-        status: 200,
-        text: JSON.stringify({ ok: false, error: { code: "state_not_writable", msg: "disk" } }),
+      const refusing = await daemonFake(async () => ({
+        ok: false,
+        error: { code: "state_not_writable", msg: "disk" },
       }));
       expect(await call(refusing)).toBe(
         "ccmsg の daemon が返信の記録を断ったので、記録していない: disk",
       );
-      expect(await call(daemonFake(replying({}), { sockets: "none" }))).toBe(
+      expect(await call(await daemonFake(replying({}), { sockets: "none" }))).toBe(
         "ccmsg の daemon が居ないので、返信を記録していない。daemon を起こす (`ccmsg daemon start`)",
       );
-      const aborted = daemonFake(async () => {
-        throw new Error("aborted");
+      const ended = await daemonFake(async () => {
+        throw new Error("the pipe ends");
       });
-      expect(await call(aborted)).toContain("返信を記録したか確かめられなかった: Error: aborted");
+      expect(await call(ended)).toContain(
+        "返信を記録したか確かめられなかった: the pipe ended before the reply",
+      );
     });
 
     test("a subagent's call, a call with no id and an input not of the tool's are not asked", async () => {
-      const fake = daemonFake(replying({ ok: true, cid: "c8m1t", quote: "q" }));
+      const fake = await daemonFake(replying({ ok: true, cid: "c8m1t", quote: "q" }));
       expect(await call(fake, { agentId: "a1b2" })).toBe(
         "comment_reply は subagent / teammate からは使えない (コメントは本体のセッションに届く)。何も記録していない",
       );
@@ -4689,14 +4768,14 @@ describe("the ccmsg tools", () => {
   describe("agy", () => {
     const AGY = "mcp__ccmsg-v1__agy";
 
-    test("agy is answered at tool.run only: permission sees its calls (K12)", () => {
-      const fake = daemonFake(replying({}));
+    test("agy is answered at tool.run only: permission sees its calls (K12)", async () => {
+      const fake = await daemonFake(replying({}));
       expect(fake.hooks["tool.call"].some(([matcher]) => matcher.tool === AGY)).toBe(false);
       expect(fake.hooks["tool.run"].map(([matcher]) => matcher.tool)).toEqual([AGY]);
     });
 
     test("a new run asks agy_run with the tool's fields and the subagent's id, and answers agyid, seq, ahead", async () => {
-      const fake = daemonFake(replying({ ok: true, agyid: "c1", seq: 1, ahead: 0 }));
+      const fake = await daemonFake(replying({ ok: true, agyid: "c1", seq: 1, ahead: 0 }));
       const result = await runTool(fake, AGY, {
         op: "run",
         prompt: "p",
@@ -4711,29 +4790,28 @@ describe("the ccmsg tools", () => {
           op: "agy_run",
           run: { prompt: "p", model: "flash", effort: "low" },
           agent_id: "a1",
-          hello: HELLO,
         },
       ]);
       expect(result).toBe(JSON.stringify({ agyid: "c1", seq: 1, ahead: 0 }));
     });
 
     test("status and abort go to their ops", async () => {
-      const fake = daemonFake(replying({ ok: true, conversations: [] }));
+      const fake = await daemonFake(replying({ ok: true, conversations: [] }));
       expect(await runTool(fake, AGY, { op: "status" })).toBe(
         JSON.stringify({ conversations: [] }),
       );
-      const aborting = daemonFake(replying({ ok: true, outcome: "no_turn" }));
+      const aborting = await daemonFake(replying({ ok: true, outcome: "no_turn" }));
       expect(await runTool(aborting, AGY, { op: "abort", agyid: "c1" })).toBe(
         JSON.stringify({ outcome: "no_turn" }),
       );
       expect([...fake.asked, ...aborting.asked].map((a) => a.body)).toEqual([
-        { op: "agy_status", status: null, hello: HELLO },
-        { op: "agy_abort", abort: { agyid: "c1" }, hello: HELLO },
+        { op: "agy_status", status: null },
+        { op: "agy_abort", abort: { agyid: "c1" } },
       ]);
     });
 
     test("a call whose fields do not go together is refused without asking (§3)", async () => {
-      const fake = daemonFake(replying({}));
+      const fake = await daemonFake(replying({}));
       for (const input of [
         { op: "run", prompt: "p" },
         { op: "run", agyid: "c1", prompt: "p", model: "m" },
@@ -4748,7 +4826,7 @@ describe("the ccmsg tools", () => {
     });
 
     test("a refusal says why and what to do next (§6's table)", async () => {
-      const fake = daemonFake(
+      const fake = await daemonFake(
         replying({ ok: false, error: { code: "agy_unknown_conversation", msg: "agyid c9" } }),
       );
       const result = await runTool(fake, AGY, { op: "run", agyid: "c9", prompt: "p" });
@@ -5122,6 +5200,7 @@ describe("transcript_push", () => {
   test("a row refused beneath is not pushed", async () => {
     const fake = fakeEngine();
     registerOn(fake);
+    await started(fake);
     await fire(fake, "session.append", ROW, async () => ({ deny: "refused" }));
     await settle();
     expect(fake.pushes).toEqual([]);
@@ -5185,12 +5264,27 @@ describe("transcript_push", () => {
   test("a push the daemon does not take is dropped and logged", async () => {
     const fake = fakeEngine({ sockets: "none" });
     registerOn(fake);
+    await started(fake);
     await fire(fake, "session.append", ROW, async () => ({}));
     await settle();
     expect(fake.logs).toContain("ccmsg: transcript_push not delivered (no_daemon)");
     await fire(fake, "session.append", { ...ROW, uuid: "r2" }, async () => ({}));
     await settle();
     expect(fake.logs.filter((l) => l.startsWith("ccmsg: transcript_push"))).toHaveLength(2);
+  });
+
+  // 何を保証するか (DR-0071 §7): composer の無いセッション (`-p`、SDK) の行は
+  // 渡さず、送れなかったことの log も残さない (ccmsg が扱うセッションではない)。
+  test("a session without a composer pushes no row", async () => {
+    const fake = fakeEngine();
+    registerOn(fake);
+    await fire(fake, "session.start", { ...START, isInteractive: false, surface: null }, () =>
+      Promise.resolve({}),
+    );
+    await fire(fake, "session.append", ROW, async () => ({}));
+    await settle();
+    expect(fake.pushes).toEqual([]);
+    expect(fake.logs.filter((l) => l.startsWith("ccmsg: transcript_push"))).toEqual([]);
   });
 });
 
@@ -5462,6 +5556,12 @@ describe("the terminal the module presses keys on is checked to be its own", () 
 
 describe("the pipe the module keeps to the daemon (DR-0071)", () => {
   const STATE_FILE = (sid: string) => `/home/k/.local/state/ccmsg/sessions/${sid}.json`;
+  /** The requests on a pipe but those a session's start asks besides the
+   * run's name (the agy tool's list once the run is named, the facts),
+   * which go whenever they are read (DR-0071 §6 stage 3). */
+  const talk = (requests: readonly JsonObject[] = []): JsonObject[] =>
+    requests.filter((r) => r.op !== "agy_models" && r.op !== "session_facts");
+  const OTHER_SID = "bbbbbbbb-2222-4333-8444-555555555555";
 
   // The pipe is the CLI beside the module; its run's name is the run the
   // sidecar names (the daemon counts one run), with the session's place as
@@ -5525,7 +5625,7 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
       await settle();
       await settle();
       expect(pipes.opened.length).toBe(1);
-      const names = pipes.opened[0]?.requests ?? [];
+      const names = talk(pipes.opened[0]?.requests);
       expect(names.map((r) => [r.op, r.sid])).toEqual([
         ["module_hello", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"],
         ["module_hello", "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee"],
@@ -5543,7 +5643,7 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
     await fire(fake, "command.run", command("compact"), async () => ({}));
     await settle();
     expect(pipes.opened.length).toBe(1);
-    expect(pipes.opened[0]?.requests.length).toBe(1);
+    expect(talk(pipes.opened[0]?.requests).length).toBe(1);
   });
 
   // DR-0071 §8: a Claude Code before 2.1.336 has no `$.process.open`. The
@@ -5594,7 +5694,7 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
     spawned(fake, 0).stream.push(`${DESCRIBE}\n`);
     await nextReply(fake);
     await settle();
-    const ops = fake.pipes?.opened[0]?.requests.map((r) => r.op);
+    const ops = talk(fake.pipes?.opened[0]?.requests).map((r) => r.op);
     expect(ops).toEqual(["module_hello", "transcript_push", "sidecar_reply"]);
     expect(fake.asked).toEqual([]);
   });
@@ -5663,7 +5763,7 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
     // The request that came under the old id is answered now.
     renamed();
     for (let i = 0; i < 5; i++) await settle();
-    const requests = () => pipes.opened[0]?.requests.map((r) => [r.op, r.sid ?? null]) ?? [];
+    const requests = () => talk(pipes.opened[0]?.requests).map((r) => [r.op, r.sid ?? null]);
     expect(requests()).toEqual([
       ["module_hello", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"],
       ["module_hello", NEW],
@@ -5675,6 +5775,173 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
     await fire(fake, "session.append", { ...ROW, uuid: "u-2" }, async () => ({}));
     await settle();
     expect(requests().at(-1)).toEqual(["transcript_push", null]);
+  });
+
+  // DR-0071 §6 stage 3: every request the module asks of the daemon goes on
+  // the pipe, as the session the run is named as: the facts, the tools'
+  // requests, the guidance's URL, the agy tool's list and the event
+  // samples. The engine the module is given has no `$.http`: nothing goes
+  // by `POST /op`.
+  test("every request goes on the pipe as the session the run is named as", async () => {
+    const fake = fakeEngine({
+      env: { HOME: "/home/k", TMPDIR: "/tmp/s" },
+      daemon: async (body): Promise<JsonObject> => {
+        if (body.op === "send_message") return { ok: true, results: [] };
+        if (body.op === "peer_list") return { ok: true, peers: [] };
+        if (body.op === "comment_reply") return { ok: true, cid: "c2", quote: "q" };
+        return { ok: true, outcome: "running", conversations: [] };
+      },
+    });
+    registerOn(fake);
+    await fire(fake, "session.start", START, async () => ({}));
+    await untilNamed(fake);
+    await settle();
+    await fire(fake, "prompt.submit", submitted("one"), entered);
+    await fire(fake, "session.measure", { context: { window: 1 } }, async () => ({}));
+    await callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER_SID, text: "hi" });
+    await callTool(fake, "mcp__ccmsg-v1__peers", {});
+    await callTool(fake, "mcp__ccmsg-v1__launch", { cwd: "/w", continue: true });
+    await callTool(fake, "mcp__ccmsg-v1__comment_reply", {
+      cid: "c7k2p",
+      body: "b",
+      tool_use_id: "toolu_1",
+    });
+    await runTool(fake, "mcp__ccmsg-v1__agy", { op: "status" });
+    await runTool(fake, "mcp__ccmsg-v1__agy", { op: "abort", agyid: "c1" });
+    const hook = fake.hooks["*"][0]?.[0];
+    if (hook === undefined) throw new Error("no * hook");
+    await hook(
+      fake.$,
+      { sessionId: fake.sid.value, reason: "exit" },
+      Object.assign(async () => ({}), { event: "session.end" }),
+    );
+    for (let i = 0; i < 5; i++) await settle();
+    const requests = fake.pipes?.opened[0]?.requests ?? [];
+    expect(new Set(requests.map((r) => r.op))).toEqual(
+      new Set([
+        "agy_abort",
+        "agy_models",
+        "agy_status",
+        "comment_reply",
+        "event_samples",
+        "launch_tool",
+        "module_hello",
+        "peer_list",
+        "ping",
+        "send_message",
+        "session_facts",
+      ]),
+    );
+    expect(fake.pipes?.opened).toHaveLength(1);
+    expect(new Set(fake.asked.map((a) => a.sid))).toEqual(new Set([fake.sid.value]));
+    expect(new Set(fake.factsSent.map((f) => f.sid))).toEqual(new Set([fake.sid.value]));
+    expect("http" in fake.$).toBe(false);
+  });
+
+  // DR-0071 Q3, Q6: after /clear the tools ask as the session's new id. Until
+  // the daemon took the run's name under it, nothing is sent (not as the old
+  // id), and the tool says the daemon is not reached yet.
+  test("/clear: until the new name is taken, a tool asks nothing and says so", async () => {
+    const NEW = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const held: { request?: JsonObject; pipe?: FakePipe } = {};
+    const asked: JsonObject[] = [];
+    const pipes = fakePipes((pipe, request) => {
+      if (request.op === "module_hello" && request.sid === NEW) {
+        held.request = request;
+        held.pipe = pipe;
+        return;
+      }
+      if (request.op === "send_message") asked.push(request);
+      takesAll(pipe, request);
+    });
+    const fake = fakeEngine({ pipes });
+    registerOn(fake);
+    await fire(fake, "session.start", START, async () => ({}));
+    await untilNamed(fake);
+    await fire(fake, "command.run", command("clear"), async () => {
+      fake.sid.value = NEW;
+      return {};
+    });
+    await settle();
+    expect(await callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER_SID, text: "hi" })).toBe(
+      "ccmsg の daemon にまだ繋がっていないので、送っていない。少し待ってから呼び直す (daemon の起動・再起動の直後は数秒かかる。続くなら daemon を起こす: `ccmsg daemon start`)",
+    );
+    expect(asked).toEqual([]);
+    if (held.pipe === undefined || held.request === undefined) throw new Error("no new name");
+    takesAll(held.pipe, held.request);
+    await settle();
+    await callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER_SID, text: "hi" });
+    expect(asked.map((r) => r.op)).toEqual(["send_message"]);
+  });
+
+  // A session started with its prompt submits it before the run is named:
+  // the guidance's ping waits for the name (within its bound), so the URL is
+  // told.
+  test("a prompt before the run is named waits for the name, and the guidance has the URL", async () => {
+    const url = "https://ccmsg.host.example.com";
+    const held: { request?: JsonObject; pipe?: FakePipe } = {};
+    const fake = fakeEngine({ webuiUrl: url });
+    const daemon = fakePipes((pipe, request) => {
+      if (request.op === "module_hello" && held.request === undefined) {
+        held.request = request;
+        held.pipe = pipe;
+        return;
+      }
+      if (request.op === "ping") {
+        pipe.write(
+          `${JSON.stringify({ ok: true, pong: true, webui_url: url, request_id: request.request_id })}\n`,
+        );
+        return;
+      }
+      takesAll(pipe, request);
+    });
+    fake.$.process = {
+      ...fake.$.process,
+      open: (request) => daemon.open(request),
+      send: (input) => daemon.send(input),
+      read: (input) => daemon.read(input),
+    };
+    registerOn(fake);
+    await fire(fake, "session.start", START, async () => ({}));
+    await settle();
+    const prompting = fire(fake, "prompt.submit", submitted("one"), entered);
+    await settle();
+    expect(fake.appended).toEqual([]);
+    if (held.pipe === undefined || held.request === undefined) throw new Error("no name");
+    takesAll(held.pipe, held.request);
+    await prompting;
+    expect(fake.appended).toEqual([guidanceText(url)]);
+  });
+
+  // DR-0071 §7: a session with no composer is not one ccmsg serves: no
+  // begin, no pipe, and nothing of its facts, rows or event samples goes to
+  // the daemon.
+  test("a session without a composer sends the daemon nothing", async () => {
+    const fake = fakeEngine({ env: { HOME: "/home/k", TMPDIR: "/tmp/s" } });
+    registerOn(fake);
+    const hook = fake.hooks["*"][0]?.[0];
+    if (hook === undefined) throw new Error("no * hook");
+    const raise = (event: string, e: object) =>
+      hook(
+        fake.$,
+        e,
+        Object.assign(async () => ({}), { event }),
+      );
+    await raise("session.start", { ...START, isInteractive: false, surface: null });
+    await fire(fake, "session.start", { ...START, isInteractive: false, surface: null }, () =>
+      Promise.resolve({}),
+    );
+    await fire(fake, "session.measure", { context: { window: 1 } }, async () => ({}));
+    await fire(fake, "session.append", ROW, async () => ({}));
+    await raise("session.end", { sessionId: fake.sid.value, reason: "other" });
+    for (let i = 0; i < 5; i++) await settle();
+    expect(fake.begins).toEqual([]);
+    expect(fake.spawns).toEqual([]);
+    expect(fake.pipes?.opened).toEqual([]);
+    expect(fake.factsSent).toEqual([]);
+    expect(fake.pushes).toEqual([]);
+    expect(fake.checks.filter((argv) => argv.some((a) => a.startsWith("/tmp/s/")))).toEqual([]);
+    expect(fake.logs.filter((l) => l.includes("event samples"))).toEqual([]);
   });
 
   // DR-0070: the engine raises the module's own calls on its pipe through
@@ -5722,7 +5989,10 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
       child: "hch_2",
       input: "x",
     });
-    expect(inner.opened[0]?.requests.map((r) => r.op)).toEqual(["module_hello", "transcript_push"]);
+    expect(talk(inner.opened[0]?.requests).map((r) => r.op)).toEqual([
+      "module_hello",
+      "transcript_push",
+    ]);
     expect(state.eventSamples.kinds.get("process.read")).toBeUndefined();
     expect(state.eventSamples.kinds.get("process.spawn")?.map((r) => r.event)).toEqual([
       { argv: ["git", "status"], cwd: "/w", child: "hch_2", input: "x" },

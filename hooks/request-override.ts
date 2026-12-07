@@ -32,13 +32,13 @@ import {
 } from "@ccmsg/protocol/request-override";
 import type { RequestOverrideArgs, RequestOverrideResult } from "@ccmsg/protocol/sidecar";
 import type { Engine } from "./engine.ts";
-import { type FactsState, requestOverrideState, sendFacts } from "./facts.ts";
+import { type FactsHost, requestOverrideState, sendFacts } from "./facts.ts";
 import { type PromptSendState, PromptSubmitInputSchema, samePrompt } from "./prompt-send.ts";
 
 /** What the overrides read and write: the facts' state, which holds them, and
  * the prompt.send whose submit is awaited, which carries a one-shot
  * override. */
-type OverrideHost = FactsState & Pick<PromptSendState, "awaiting">;
+type OverrideHost = FactsHost & Pick<PromptSendState, "awaiting">;
 
 /** A request as far as the override reads it: whose loop it is (absent on the
  * main thread), and the model it would be sent with. */
@@ -50,7 +50,7 @@ export const OverrideTurnInputSchema = v.looseObject({ agentId: v.optional(v.str
 
 /** Run `change` on the overrides, and send the facts when the values they put
  * on the requests moved. */
-function changeOverrides($: Engine, state: FactsState, change: () => void): void {
+function changeOverrides($: Engine, state: FactsHost, change: () => void): void {
   const before = JSON.stringify(requestOverrideState(state));
   change();
   if (JSON.stringify(requestOverrideState(state)) !== before) sendFacts($, state);
@@ -77,7 +77,7 @@ function without(
  * session's own from the next request. */
 export function requestOverrideSet(
   $: Engine,
-  state: FactsState,
+  state: FactsHost,
   args: RequestOverrideArgs,
 ): RequestOverrideResult {
   const { clear_once: named = [], ...override } = args;
@@ -139,7 +139,7 @@ export function promptSubmitSettled<R>(
 
 /** The session changed its id (/clear, /resume): the daemon holds the session
  * override by id, and the new id has none of the old one's. */
-export function overridesDropped($: Engine, state: FactsState): void {
+export function overridesDropped($: Engine, state: FactsHost): void {
   changeOverrides($, state, () => {
     state.overrides = { session: {} };
   });
@@ -147,13 +147,13 @@ export function overridesDropped($: Engine, state: FactsState): void {
 
 /** The main thread started a turn or made a request: a one-shot override
  * set since is this turn's from now on. */
-export function mainTurnMoved(state: FactsState): void {
+export function mainTurnMoved(state: FactsHost): void {
   const once = state.overrides.once;
   if (once !== undefined) once.bound = true;
 }
 
 /** The main thread's turn ended: the one-shot override it took goes. */
-export function mainTurnEnded($: Engine, state: FactsState): void {
+export function mainTurnEnded($: Engine, state: FactsHost): void {
   if (state.overrides.once?.bound !== true) return;
   changeOverrides($, state, () => {
     state.overrides = { session: state.overrides.session };
@@ -164,7 +164,7 @@ export function mainTurnEnded($: Engine, state: FactsState): void {
  * its model and effort, field by field; a subagent's request, and a
  * main-thread one with no override, as it came. A request that does not read
  * is passed on as received, and logged. */
-export function overriddenStep<E>($: Engine, state: FactsState, e: E): E {
+export function overriddenStep<E>($: Engine, state: FactsHost, e: E): E {
   const read = parseWith(OverrideStepInputSchema, e);
   if (!read.ok) {
     $.ui.log(`ccmsg: turn.step not overridden: ${read.failure.summary}`, { to: "debug" });

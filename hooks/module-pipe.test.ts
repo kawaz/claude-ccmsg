@@ -8,13 +8,16 @@ import type { JsonObject } from "@ccmsg/protocol";
 import type { Engine } from "./engine.ts";
 import { type FakeDaemon, type FakePipe, fakePipes, takesAll } from "./fake-pipe.ts";
 import { unknownOpRefusalMsg } from "@ccmsg/protocol/module-op";
+import { AGY_ABORT_WAIT_MS, AGY_INIT_WAIT_MS } from "@ccmsg/protocol/agy";
+import { LAUNCH_TOOL_WAIT_MS } from "@ccmsg/protocol/launch";
 import {
   askOverPipe,
   NAME_RETRY_MS,
+  namedWithin,
   newPipeState,
   PIPE_REOPEN_MAX_MS,
   PIPE_REOPEN_MIN_MS,
-  PIPE_REPLY_MAX_MS,
+  PIPE_REPLY_WAIT_MS,
   PIPE_SEND_MAX_UNITS,
   PIPE_STABLE_MS,
   type PipeState,
@@ -22,6 +25,7 @@ import {
   seenOnPipe,
   sendPieces,
   startPipe,
+  whenNamed,
 } from "./module-pipe.ts";
 import type { LifecycleState } from "./session-lifecycle.ts";
 import type { SidecarState } from "./sidecar.ts";
@@ -76,7 +80,6 @@ function engine(daemon: FakeDaemon = takesAll) {
     },
     tool: { register: unused },
     env: { get: async (name) => ({ HOME: "/home/k" })[name] },
-    http: { fetch: unused },
     fs: {
       exists: async (path) => files.has(path),
       read: async (path) => {
@@ -408,6 +411,7 @@ describe("asking the daemon as the run (pipeOp)", () => {
     expect(await pipeOp($, state, { op: "ping" })).toEqual({
       kind: "no_daemon",
       reason: "no pipe is open",
+      daemonSocket: true,
     });
   });
 
@@ -416,6 +420,7 @@ describe("asking the daemon as the run (pipeOp)", () => {
     expect(await pipeOp($, state, { op: "ping" })).toEqual({
       kind: "no_daemon",
       reason: "the run is not named yet",
+      daemonSocket: true,
     });
     expect(pipe.requests.map((r) => r.op)).toEqual(["module_hello"]);
   });
@@ -428,6 +433,7 @@ describe("asking the daemon as the run (pipeOp)", () => {
     expect(await pipeOp($, state, { op: "ping" }, { asSession: other })).toEqual({
       kind: "no_daemon",
       reason: `the run is named as ${SID}, not ${other}`,
+      daemonSocket: true,
     });
     expect((await pipeOp($, state, { op: "ping" }, { asSession: SID })).kind).toBe("answered");
     expect(pipe.requests.map((r) => r.op)).toEqual(["module_hello", "ping"]);
@@ -452,15 +458,57 @@ describe("asking the daemon as the run (pipeOp)", () => {
     const { $, state, pipe, timers } = await named(namesOnly);
     const asked = pipeOp($, state, { op: "ping" });
     await settle();
-    fireTimer(timers, PIPE_REPLY_MAX_MS);
+    fireTimer(timers, PIPE_REPLY_WAIT_MS.ping);
     expect(await asked).toEqual({
       kind: "unanswered",
-      reason: `no reply within ${String(PIPE_REPLY_MAX_MS / 1000)} s`,
+      reason: `no reply within ${String(PIPE_REPLY_WAIT_MS.ping / 1000)} s`,
     });
     const next = pipeOp($, state, { op: "ping" });
     await settle();
     pipe.write(`${JSON.stringify({ ok: true, request_id: pipe.requests[2]?.request_id })}\n`);
     expect((await next).kind).toBe("answered");
+  });
+
+  // DR-0071 Q6 and DR-0046 §6: what went nowhere says whether the daemon's
+  // socket is there, so a tool can tell no daemon from one not reached yet.
+  test("no pipe and no daemon's socket: no_daemon without the socket", async () => {
+    const { $, state, files } = engine();
+    files.delete(SOCKET);
+    expect(await pipeOp($, state, { op: "ping" })).toEqual({
+      kind: "no_daemon",
+      reason: "no pipe is open",
+      daemonSocket: false,
+    });
+  });
+
+  // DR-0071 Q12: each op waits for its reply longer than the daemon takes to
+  // answer it at worst; past that it is unanswered.
+  test("each op waits its own bound, longer than the daemon's", async () => {
+    expect(PIPE_REPLY_WAIT_MS.launch_tool).toBeGreaterThan(LAUNCH_TOOL_WAIT_MS);
+    expect(PIPE_REPLY_WAIT_MS.agy_run).toBeGreaterThan(AGY_INIT_WAIT_MS + 2 * 15_000);
+    expect(PIPE_REPLY_WAIT_MS.agy_abort).toBeGreaterThan(AGY_ABORT_WAIT_MS);
+    expect(PIPE_REPLY_WAIT_MS.agy_models).toBeGreaterThan(15_000);
+    expect(PIPE_REPLY_WAIT_MS.send_message).toBeGreaterThan(5_000);
+    const { $, state, timers } = await named(namesOnly);
+    const asks = [
+      pipeOp($, state, { op: "launch_tool", launch: { cwd: "/w", continue: true } }),
+      pipeOp($, state, { op: "agy_run", run: { prompt: "p", model: "flash" } }),
+      pipeOp($, state, { op: "agy_abort", abort: { agyid: "c1" } }),
+      pipeOp($, state, { op: "send_message", to: { session_id: SID }, text: "hi" }),
+      pipeOp($, state, { op: "peer_list" }),
+      pipeOp($, state, { op: "transcript_push", rows: [] }),
+    ];
+    await settle();
+    expect(timers.filter((t) => !t.cancelled).map((t) => t.ms)).toEqual([
+      PIPE_REPLY_WAIT_MS.launch_tool,
+      PIPE_REPLY_WAIT_MS.agy_run,
+      PIPE_REPLY_WAIT_MS.agy_abort,
+      PIPE_REPLY_WAIT_MS.send_message,
+      PIPE_REPLY_WAIT_MS.peer_list,
+      PIPE_REPLY_WAIT_MS.transcript_push,
+    ]);
+    for (const timer of timers) timer.fn();
+    expect((await Promise.all(asks)).map((a) => a.kind)).toEqual(asks.map(() => "unanswered"));
   });
 
   // DR-0071 Q5: a daemon from before module_hello refuses it as an op it does
@@ -617,5 +665,76 @@ describe("the pipe's own events (seenOnPipe)", () => {
     const send = (child: string) =>
       seenOnPipe(state, "process.spawn", { argv: PIPE_ARGV, child, input: "{}\n" });
     expect([send("hch_pipe"), send("hch_other")]).toEqual([true, false]);
+  });
+});
+
+// What asks the daemon once right after the session's start (the guidance's
+// URL) waits for the run to be named first, within its bound; what waits for
+// the name (the agy tool's list) is settled when the daemon takes it.
+describe("waiting for the name", () => {
+  test("whenNamed settles at the name, and at once when the run is named", async () => {
+    const held: { pipe?: FakePipe; request?: JsonObject } = {};
+    const { $, state } = engine((pipe, request) => {
+      held.pipe = pipe;
+      held.request = request;
+    });
+    let settled = false;
+    void whenNamed(state).then(() => {
+      settled = true;
+    });
+    startPipe($, state);
+    await settle();
+    expect(settled).toBe(false);
+    if (held.pipe === undefined || held.request === undefined) throw new Error("no name");
+    takesAll(held.pipe, held.request);
+    await settle();
+    expect(settled).toBe(true);
+    let again = false;
+    void whenNamed(state).then(() => {
+      again = true;
+    });
+    await settle();
+    expect(again).toBe(true);
+  });
+
+  test("namedWithin waits for the name, no longer than its bound", async () => {
+    const held: { pipe?: FakePipe; request?: JsonObject } = {};
+    const { $, state, timers } = engine((pipe, request) => {
+      held.pipe = pipe;
+      held.request = request;
+    });
+    startPipe($, state);
+    await settle();
+    let done = false;
+    void namedWithin($, state, 3_000).then(() => {
+      done = true;
+    });
+    await settle();
+    expect(done).toBe(false);
+    if (held.pipe === undefined || held.request === undefined) throw new Error("no name");
+    takesAll(held.pipe, held.request);
+    await settle();
+    expect(done).toBe(true);
+    // Never named: the bound ends the wait.
+    const other = engine(silent);
+    startPipe(other.$, other.state);
+    await settle();
+    let late = false;
+    void namedWithin(other.$, other.state, 3_000).then(() => {
+      late = true;
+    });
+    await settle();
+    expect(late).toBe(false);
+    fireTimer(other.timers, 3_000);
+    await settle();
+    expect(late).toBe(true);
+    expect(timers.filter((t) => t.ms === 3_000 && !t.cancelled)).toEqual([]);
+  });
+
+  test("namedWithin does not wait while no daemon's socket is there", async () => {
+    const { $, state, files, timers } = engine();
+    files.delete(SOCKET);
+    await namedWithin($, state, 3_000);
+    expect(timers.filter((t) => t.ms === 3_000)).toEqual([]);
   });
 });

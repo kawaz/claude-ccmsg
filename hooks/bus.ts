@@ -288,7 +288,7 @@ export function registerBus(on: On, state: BusState): void {
       concern("session-lifecycle", CommandRunInputSchema, {
         when: (input) => changesSessionId(input.command),
         after: () => {
-          void sessionBegin($);
+          void sessionBegin($, state);
         },
       }),
       concern("fork-ask", CommandRunInputSchema, {

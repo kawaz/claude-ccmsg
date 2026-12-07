@@ -2,7 +2,8 @@
 // daemon. The tool is answered at `tool.run`, after the call went through
 // permission (K12): `tool.check`, PreToolUse, the dialog, the auto mode
 // classifier, or a project's exact allow of the tool's name (C15, C16). Its
-// calls go to the daemon's `agy_run` / `agy_status` / `agy_abort`.
+// calls go to the daemon's `agy_run` / `agy_status` / `agy_abort`, on the
+// module's pipe as the session (module-pipe.ts, DR-0071 §6 stage 3).
 //
 // A response comes back later as the daemon's `notice.append`: appended into
 // the conversation that asked (K11, K14). A waiting teammate or an ended
@@ -29,9 +30,9 @@ import {
 import { errorText, type Output, parseWith } from "@ccmsg/protocol/parse";
 import { RefusalTextSchema } from "@ccmsg/protocol/peer-tools";
 import type { NoticeAppendArgs, NoticeAppendResult } from "@ccmsg/protocol/sidecar";
-import { type DaemonOpOutcome, daemonOp } from "./daemon-op.ts";
 import type { Engine } from "./engine.ts";
 import { type ForkState, isBtwFork } from "./fork-ask.ts";
+import { type PipeOpOutcome, type PipeState, pipeOp } from "./module-pipe.ts";
 import { AGY_DESCRIPTION } from "./tool-descriptions.ts";
 
 /** The texts kept for agents whose append was refused, by agent id, appended
@@ -77,10 +78,10 @@ export function agyToolInputSchema(base: JsonSchema, choices: AgyModelsResponse)
  * logged. Never rejects. */
 export async function registerAgyTool(
   $: Engine,
-  state: AgyToolState,
+  state: AgyToolState & PipeState,
   base: JsonSchema,
 ): Promise<void> {
-  const asked = await daemonOp($, { op: "agy_models" });
+  const asked = await pipeOp($, state, { op: "agy_models" });
   const why = agyChoicesOf(asked);
   if (typeof why === "string") {
     $.ui.log(`ccmsg: agy is not registered: ${why}`, { to: "debug" });
@@ -102,10 +103,12 @@ export async function registerAgyTool(
 }
 
 /** The list the daemon answered, or why there is none, in words. */
-function agyChoicesOf(asked: DaemonOpOutcome): AgyModelsResponse | string {
+function agyChoicesOf(asked: PipeOpOutcome): AgyModelsResponse | string {
   switch (asked.kind) {
     case "no_daemon":
-      return "ccmsg の daemon が居ない";
+      return asked.daemonSocket
+        ? `ccmsg の daemon にまだ繋がっていない: ${asked.reason}`
+        : "ccmsg の daemon が居ない";
     case "outdated":
       return "ccmsg の daemon がこの plugin より古い";
     case "unanswered":
@@ -193,6 +196,8 @@ const AgyToolCallSchema = v.object(AgyFieldsSchema.entries);
 const CallerSchema = v.object({ agentId: v.optional(v.string()) });
 
 const START_DAEMON = "daemon を起こす (`ccmsg daemon start`)";
+const WAIT_FOR_DAEMON =
+  "少し待ってから呼び直す (daemon の起動・再起動の直後は数秒かかる。続くなら daemon を起こす: `ccmsg daemon start`)";
 const UPDATE_DAEMON = "daemon を更新する (`ccmsg daemon restart`)";
 const RUN_UNCONFIRMED = "受け付けたか確かめられなかった。同じ依頼を投げ直さず、status で確かめる";
 
@@ -202,7 +207,7 @@ function notTheInput(summary: string): string {
 
 /** The tool `agy`: read the call, ask the daemon, and say what came of it.
  * Never rejects. */
-export async function agyTool<E>($: Engine, state: ForkState, e: E): Promise<string> {
+export async function agyTool<E>($: Engine, state: ForkState & PipeState, e: E): Promise<string> {
   const fields = parseWith(AgyToolCallSchema, e);
   if (!fields.ok) return notTheInput(fields.failure.summary);
   const call = readAgyCall(fields.value);
@@ -210,26 +215,32 @@ export async function agyTool<E>($: Engine, state: ForkState, e: E): Promise<str
   const caller = parseWith(CallerSchema, e);
   const agentId = caller.ok ? caller.value.agentId : undefined;
   const value = call.value;
-  let asked: DaemonOpOutcome;
-  if (value.op === "run") {
-    // A btw's fork ends once it answers: no conversation is left for the
-    // response (DR-0066 §11).
-    if (agentId !== undefined && (await isBtwFork($, state, agentId))) {
-      return "この btw の横道からは agy の run を使えない (応答の届け先が残らない)。何もしていない";
-    }
-    asked = await daemonOp($, {
-      op: "agy_run",
-      run: value.run,
-      ...(agentId !== undefined ? { agent_id: agentId } : {}),
-    });
-  } else if (value.op === "status") {
-    asked = await daemonOp($, { op: "agy_status", status: value.status });
-  } else {
-    asked = await daemonOp($, { op: "agy_abort", abort: value.abort });
+  // A btw's fork ends once it answers: no conversation is left for the
+  // response (DR-0066 §11).
+  if (value.op === "run" && agentId !== undefined && (await isBtwFork($, state, agentId))) {
+    return "この btw の横道からは agy の run を使えない (応答の届け先が残らない)。何もしていない";
   }
+  // The asking session is the one whose tool was called.
+  const asSession = await $.session.id();
+  const asked = await pipeOp(
+    $,
+    state,
+    value.op === "run"
+      ? {
+          op: "agy_run",
+          run: value.run,
+          ...(agentId !== undefined ? { agent_id: agentId } : {}),
+        }
+      : value.op === "status"
+        ? { op: "agy_status", status: value.status }
+        : { op: "agy_abort", abort: value.abort },
+    { asSession },
+  );
   switch (asked.kind) {
     case "no_daemon":
-      return `ccmsg の daemon が居ないので何もしていない。${START_DAEMON}`;
+      return asked.daemonSocket
+        ? `ccmsg の daemon にまだ繋がっていないので何もしていない。${WAIT_FOR_DAEMON}`
+        : `ccmsg の daemon が居ないので何もしていない。${START_DAEMON}`;
     case "outdated":
       return `ccmsg の daemon がこの plugin より古いので何もしていない。${UPDATE_DAEMON}`;
     case "unanswered":

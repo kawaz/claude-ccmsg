@@ -11,7 +11,7 @@ import * as v from "valibot";
 import { errorText, type Output } from "@ccmsg/protocol/parse";
 import type { SessionFactsContext, SessionFactsTurn } from "@ccmsg/protocol/sidecar";
 import type { Engine } from "./engine.ts";
-import { type FactsState, sendFacts } from "./facts.ts";
+import { type FactsHost, sendFacts } from "./facts.ts";
 import { readSubagents } from "./subagents.ts";
 
 export const SessionMeasureInputSchema = v.looseObject({
@@ -47,7 +47,7 @@ function contextFacts(
 /** Take the effort a main-thread request asks for, and send the facts when
  * it moved. A number (an effort given as a budget rather than a level) is
  * carried as its digits. */
-function requestEffort($: Engine, state: FactsState, effort: string | number | undefined): void {
+function requestEffort($: Engine, state: FactsHost, effort: string | number | undefined): void {
   const level = typeof effort === "number" ? String(effort) : effort;
   if (level === undefined || level === "" || level === state.facts.effort) return;
   state.facts = { ...state.facts, effort: level };
@@ -56,7 +56,7 @@ function requestEffort($: Engine, state: FactsState, effort: string | number | u
 
 /** Read the model and the context window off the session, and send the
  * facts. Never rejects. */
-export async function readModelAndWindow($: Engine, state: FactsState): Promise<void> {
+export async function readModelAndWindow($: Engine, state: FactsHost): Promise<void> {
   try {
     const model = await $.session.model();
     const { context } = await $.session.usage();
@@ -71,7 +71,7 @@ export async function readModelAndWindow($: Engine, state: FactsState): Promise<
 /** A session began (its start, or /clear): no turn is running, and the
  * model and the window are read, with the subagents running now, into one
  * send of the facts. Never rejects. */
-export async function sessionBegan($: Engine, state: FactsState): Promise<void> {
+export async function sessionBegan($: Engine, state: FactsHost): Promise<void> {
   try {
     const since = Math.floor(await $.clock.now());
     state.facts = { ...state.facts, turn: { state: "idle", since } };
@@ -86,7 +86,7 @@ export async function sessionBegan($: Engine, state: FactsState): Promise<void> 
  * Never rejects. */
 async function turnState(
   $: Engine,
-  state: FactsState,
+  state: FactsHost,
   turn: SessionFactsTurn["state"],
 ): Promise<void> {
   try {
@@ -101,7 +101,7 @@ async function turnState(
 /** session.measure says the window and the fill each main-thread turn. */
 export async function sessionMeasured(
   $: Engine,
-  state: FactsState,
+  state: FactsHost,
   input: Output<typeof SessionMeasureInputSchema>,
 ): Promise<void> {
   const window = input.context?.window;
@@ -124,7 +124,7 @@ export async function sessionMeasured(
  * DR-0060 §6). A request that names no place is taken. */
 export function stepRequested(
   $: Engine,
-  state: FactsState,
+  state: FactsHost,
   input: Output<typeof TurnStepInputSchema>,
 ): void {
   if (input.index !== undefined && input.index > 0) return;
@@ -132,11 +132,11 @@ export function stepRequested(
 }
 
 /** The main thread started answering a turn. */
-export function turnStarted($: Engine, state: FactsState): void {
+export function turnStarted($: Engine, state: FactsHost): void {
   void turnState($, state, "responding");
 }
 
 /** The main thread's turn ended. */
-export async function turnCompleted($: Engine, state: FactsState): Promise<void> {
+export async function turnCompleted($: Engine, state: FactsHost): Promise<void> {
   await turnState($, state, "idle");
 }

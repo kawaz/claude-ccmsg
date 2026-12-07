@@ -7,6 +7,11 @@
 // start no session.start: once the command went through, the session's id is
 // the new one. A request that arrived under the old id is not put into the
 // new session: the id's generation moves on.
+//
+// A session without a composer (`-p`, the SDK) is not one ccmsg serves
+// (DR-0071 §7): the module begins nothing for it, and keeps no sidecar, no
+// pipe, no tools; it sends the daemon no facts, no rows and no event
+// samples.
 import * as v from "valibot";
 import { errorText, type Output } from "@ccmsg/protocol/parse";
 import type { Engine } from "./engine.ts";
@@ -24,6 +29,17 @@ export interface LifecycleState {
 
 export function newLifecycleState(): LifecycleState {
   return { generation: 0 };
+}
+
+/** Whether the session has a composer to fill: as session.start said, or,
+ * when a command.run is the first to arrive after a reload, as the session
+ * says it draws somewhere (DR-0071 §7). */
+export async function hasComposer(
+  $: Engine,
+  state: Pick<LifecycleState, "interactive">,
+): Promise<boolean> {
+  state.interactive ??= (await $.session.surfaces()).length > 0;
+  return state.interactive;
 }
 
 /** The session moved to another id: what was waiting for the old one is
@@ -67,10 +83,15 @@ export function beginArgv(root: string, sid: string, cwd: string): string[] {
 export const BEGIN_TIMEOUT_MS = 25_000;
 
 /** The session began under the id it has now (its start, /clear, /resume):
- * write its state file and bring the daemon up (DR-0039 §2). Run without
- * being awaited, so neither holds the session up; never rejects. */
-export async function sessionBegin($: Engine): Promise<void> {
+ * write its state file and bring the daemon up (DR-0039 §2), unless it has no
+ * composer (DR-0071 §7). Run without being awaited, so neither holds the
+ * session up; never rejects. */
+export async function sessionBegin(
+  $: Engine,
+  state: Pick<LifecycleState, "interactive">,
+): Promise<void> {
   try {
+    if (!(await hasComposer($, state))) return;
     const sid = await $.session.id();
     const cwd = await $.session.root();
     const done = await $.process.run(beginArgv($.plugin.root, sid, cwd), {
@@ -86,14 +107,15 @@ export async function sessionBegin($: Engine): Promise<void> {
 
 /** The session started (or was reloaded): whether it has a composer, from
  * what the engine says of it, and its state file. No composer to fill (`-p`,
- * the SDK): no sidecar to keep (DR-0035 §3) and no tools (DR-0039 §3). */
+ * the SDK): nothing begun, no sidecar to keep (DR-0035 §3), no tools (DR-0039
+ * §3), nothing sent (DR-0071 §7). */
 export function sessionStarted(
   $: Engine,
   state: Pick<LifecycleState, "interactive">,
   input: Output<typeof SessionStartInputSchema>,
 ): void {
   state.interactive = input.isInteractive !== false && input.surface !== null;
-  void sessionBegin($);
+  void sessionBegin($, state);
 }
 
 /** The session ends for /clear or /resume: the requests that arrived under

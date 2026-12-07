@@ -3,8 +3,8 @@
 // and again after a compaction, which summarizes it away.
 import * as v from "valibot";
 import { errorText, jsonText, type Output, parseWith } from "@ccmsg/protocol/parse";
-import { daemonOp } from "./daemon-op.ts";
 import type { Engine } from "./engine.ts";
+import { namedWithin, PIPE_REPLY_WAIT_MS, type PipeState, pipeOp } from "./module-pipe.ts";
 import type { LifecycleState } from "./session-lifecycle.ts";
 
 /** What the model is told of ccmsg before its first turn: where to read how
@@ -26,8 +26,10 @@ export function guidanceText(webuiUrl: string | undefined): string {
 }
 
 /** How long the prompt waits for the daemon's `ping`, once per
- * conversation. */
-export const PING_TIMEOUT_MS = 3_000;
+ * conversation: the op's bound on the pipe. The prompt may wait as long
+ * again for the run to be named first (a session started with its prompt
+ * submits it before the pipe is named). */
+export const PING_TIMEOUT_MS = PIPE_REPLY_WAIT_MS.ping;
 
 /** The part of `ping`'s reply the guidance reads: the daemon's `webui_url`,
  * absent when it knows none. */
@@ -36,10 +38,12 @@ const PongTextSchema = jsonText(
 );
 
 /** The URL the webui is opened at, as the running daemon says, or undefined
- * when it says none, none runs, or it cannot be asked. Never rejects. */
-async function webuiUrl($: Engine): Promise<string | undefined> {
-  const asked = await daemonOp($, { op: "ping" }, { timeoutMs: PING_TIMEOUT_MS });
-  if (asked.kind === "no_daemon") return undefined;
+ * when it says none, none runs, or it cannot be asked (on the module's pipe,
+ * DR-0071 §6 stage 3). Never rejects. */
+async function webuiUrl($: Engine, state: PipeState): Promise<string | undefined> {
+  await namedWithin($, state, PING_TIMEOUT_MS);
+  const asked = await pipeOp($, state, { op: "ping" });
+  if (asked.kind === "no_daemon" && !asked.daemonSocket) return undefined;
   if (asked.kind !== "answered") {
     const why = asked.kind === "outdated" ? "the daemon is older than this plugin" : asked.reason;
     $.ui.log(`ccmsg: ping not answered: ${why}`, { to: "debug" });
@@ -83,7 +87,10 @@ async function guidedRecord(
  * for a session with no composer (`-p`, the SDK), which the tools are not
  * registered for either. Never rejects: without it the session runs as
  * before. */
-export async function guide($: Engine, state: Pick<LifecycleState, "interactive">): Promise<void> {
+export async function guide(
+  $: Engine,
+  state: Pick<LifecycleState, "interactive"> & PipeState,
+): Promise<void> {
   if (state.interactive !== true) return;
   try {
     const key = guidedKey(await $.session.id());
@@ -93,7 +100,7 @@ export async function guide($: Engine, state: Pick<LifecycleState, "interactive"
       if (now - held.at > GUIDED_TOUCH_MS) await $.store.set(key, { guided: true, at: now });
       return;
     }
-    const text = guidanceText(await webuiUrl($));
+    const text = guidanceText(await webuiUrl($, state));
     await $.session.append({ message: { type: "user", content: [{ type: "text", text }] } });
     await $.store.set(key, { guided: true, at: now });
   } catch (e) {

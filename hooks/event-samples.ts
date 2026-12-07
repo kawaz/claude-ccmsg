@@ -3,8 +3,10 @@
 // up what an event carries without a probe of its own. One `*` hook keeps
 // them in memory; at most once an hour, and at session.end, they are written
 // to `$TMPDIR/ccmsg-event-samples-<sid>.json` and the file is named to the
-// daemon (`event_samples`), which folds them into the session's file under
-// its state dir. A write leaves the memory as it is.
+// daemon (`event_samples`, on the module's pipe as the session, DR-0071 §6
+// stage 3), which folds them into the session's file under its state dir. A
+// write leaves the memory as it is. A session without a composer keeps and
+// writes none (DR-0071 §7).
 //
 // The hook is on every event, several times a turn, so what it does per
 // event is kept to a reference and a time: the event is held as the engine
@@ -20,8 +22,9 @@ import {
   utf8ByteLength,
 } from "@ccmsg/protocol/event-samples";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
-import { daemonOp } from "./daemon-op.ts";
 import type { Engine, On } from "./engine.ts";
+import { type PipeState, pipeOp } from "./module-pipe.ts";
+import type { LifecycleState } from "./session-lifecycle.ts";
 
 /** How long after a write the next one waits, in ms: the samples are written
  * by the first event once this has passed. */
@@ -56,6 +59,10 @@ export interface EventSamplesState {
     engineVersion: string | undefined;
   };
 }
+
+/** What the samples read and write: their own state, the module's pipe the
+ * file is named to the daemon on, and whether the session has a composer. */
+export type EventSamplesHost = EventSamplesState & PipeState & Pick<LifecycleState, "interactive">;
 
 export function newEventSamplesState(now: number = Date.now()): EventSamplesState {
   return {
@@ -180,7 +187,7 @@ export function writeArgv(file: string): string[] {
  * samples of their kinds out. */
 export function registerEventSamples(
   on: On,
-  state: EventSamplesState,
+  state: EventSamplesHost,
   isOwnTalk: (event: string, e: unknown) => boolean = () => false,
 ): void {
   on("*", ($, e, next) => {
@@ -200,17 +207,23 @@ export function registerEventSamples(
 }
 
 /** Keep `e` of `event`, and start a write when one is due. Answers the write
- * the event waits on (session.end's), which never rejects.
+ * the event waits on (session.end's), which never rejects. A session known
+ * to have no composer keeps nothing (DR-0071 §7); before session.start says
+ * so, events are kept.
  *
  * Touches `$` only to write, and never at engine.create, where it is still
  * empty. */
 export function eventSeen(
   $: Engine,
-  state: EventSamplesState,
+  state: EventSamplesHost,
   event: string,
   e: unknown,
 ): Promise<void> | undefined {
   const s = state.eventSamples;
+  if (state.interactive === false) {
+    s.kinds.clear();
+    return undefined;
+  }
   const now = Date.now();
   if (!isOwnWrite(state, event, e)) remember(state, kindOf(event, e), e, now);
   if (event === "session.end") {
@@ -245,7 +258,7 @@ function startWrite(state: EventSamplesState, write: Promise<void>): Promise<voi
  * way (`before`), whatever the throttle says. */
 async function writeAtEnd(
   $: Engine,
-  state: EventSamplesState,
+  state: EventSamplesHost,
   before: Promise<void> | undefined,
   sid: string | undefined,
 ): Promise<void> {
@@ -311,11 +324,13 @@ function jsonOf(event: unknown): string | undefined {
 }
 
 /** Write the samples to the session's `$TMPDIR` and name the file to the
- * daemon, as `sid` (the session's id now when undefined). Never rejects:
- * what fails is logged, and the next write tries again. */
+ * daemon, as `sid` (the session's id now when undefined): on the module's
+ * pipe while the run is named as that session (session.end's for /clear
+ * writes before the run is named under the new id). Never rejects: what
+ * fails is logged, and the next write tries again. */
 export async function writeSamples(
   $: Engine,
-  state: EventSamplesState,
+  state: EventSamplesHost,
   sid: string | undefined,
 ): Promise<void> {
   const s = state.eventSamples;
@@ -337,7 +352,7 @@ export async function writeSamples(
       );
       return;
     }
-    const asked = await daemonOp($, { op: "event_samples", path: file }, { sid: id });
+    const asked = await pipeOp($, state, { op: "event_samples", path: file }, { asSession: id });
     if (asked.kind !== "answered") {
       $.ui.log(`ccmsg: event_samples not delivered (${asked.kind})`, { to: "debug" });
     } else if (!parseWith(TakenTextSchema, asked.text).ok) {

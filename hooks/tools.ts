@@ -6,11 +6,12 @@
 // `permit` (ask the person for permission after the auto mode classifier
 // stopped an action, DR-0040) and `comment_reply` (answer a comment of the
 // person's, DR-0062 §5). Each is answered here without `next`: `send`,
-// `peers`, `launch` and `comment_reply` by asking the daemon (daemon-op.ts,
-// DR-0046), `permit` through `ccmsg sidecar permit`, the result always a text
-// the model reads. `say` is the daemon's to speak: it finds the
-// call in the rows the module pushes (DR-0045 §6), so the tool only reads
-// the input. SendMessage is left to the harness.
+// `peers`, `launch` and `comment_reply` by asking the daemon on the module's
+// pipe as the session (module-pipe.ts, DR-0071 §6 stage 3), `permit` through
+// `ccmsg sidecar permit`, the result always a text the model reads. `say`
+// is the daemon's to speak: it finds the call in the rows the module pushes
+// (DR-0045 §6), so the tool only reads the input. SendMessage is left to the
+// harness.
 import * as v from "valibot";
 import {
   CommentReplyResponseTextSchema,
@@ -41,9 +42,15 @@ import {
   PermitToolInputSchema,
 } from "@ccmsg/protocol/permit-request";
 import { type AgyToolState, agyTool, registerAgyTool } from "./agy.ts";
-import { daemonOp } from "./daemon-op.ts";
 import type { Engine, On } from "./engine.ts";
 import { type ForkState, isBtwFork } from "./fork-ask.ts";
+import {
+  type PipeOpOutcome,
+  type PipeRequest,
+  type PipeState,
+  pipeOp,
+  whenNamed,
+} from "./module-pipe.ts";
 import type { LifecycleState } from "./session-lifecycle.ts";
 import {
   COMMENT_REPLY_DESCRIPTION,
@@ -68,7 +75,7 @@ const TOOL_INPUT_SCHEMAS = toolInputSchemas();
  * ToolSearch, and none of it is in the context of one that does not (DR-0039
  * §3, "mods の tool の作り方"). Subagents and teammates see them too. A
  * registration that fails is logged; the session goes on without that tool. */
-async function registerTools($: Engine, state: AgyToolState): Promise<void> {
+async function registerTools($: Engine, state: AgyToolState & PipeState): Promise<void> {
   const registered = await Promise.allSettled([
     $.tool.register({
       name: "send",
@@ -106,15 +113,16 @@ async function registerTools($: Engine, state: AgyToolState): Promise<void> {
       inputSchema: TOOL_INPUT_SCHEMAS.comment_reply,
       isDeferred: true,
     }),
-    // Answered at tool.run, after permission (DR-0066 §3, K12); its
-    // choices are the daemon's list of agy's models.
-    registerAgyTool($, state, TOOL_INPUT_SCHEMAS.agy),
   ]);
   for (const outcome of registered) {
     if (outcome.status === "rejected") {
       $.ui.log(`ccmsg: a tool was not registered: ${errorText(outcome.reason)}`, { to: "debug" });
     }
   }
+  // Answered at tool.run, after permission (DR-0066 §3, K12); its choices
+  // are the daemon's list of agy's models, asked once the run is named on
+  // the module's pipe, which comes after the session's start (DR-0071).
+  void whenNamed(state).then(() => registerAgyTool($, state, TOOL_INPUT_SCHEMAS.agy));
 }
 
 /** `ccmsg sidecar permit` for session `sid`. The input goes on standard
@@ -129,23 +137,38 @@ function notTheInput(tool: string, summary: string): string {
   return `${tool} の入力が形に合わないので何もしていない: ${summary}`;
 }
 
-/** What to do about no daemon running (daemon-op.ts `no_daemon`): a tool
- * starts none (DR-0046 §6). */
+/** What to do about no daemon running (`no_daemon` with no daemon's
+ * socket): a tool starts none (DR-0046 §6). */
 const START_DAEMON = "daemon を起こす (`ccmsg daemon start`)";
+/** What to do about a daemon the module has not reached yet (`no_daemon`
+ * with the daemon's socket there): the pipe is being opened, or the run
+ * named, again (DR-0071 Q5, Q6). */
+const WAIT_FOR_DAEMON =
+  "少し待ってから呼び直す (daemon の起動・再起動の直後は数秒かかる。続くなら daemon を起こす: `ccmsg daemon start`)";
 /** What to do about a daemon from before the way the module asks it
- * (daemon-op.ts `outdated`). */
+ * (`outdated`). */
 const UPDATE_DAEMON = "daemon を更新する (`ccmsg daemon restart`)";
+
+/** Ask the daemon `request` on the module's pipe as the session's id now:
+ * the sender of a tool's request is the session whose tool was called. */
+async function askAsSession(
+  $: Engine,
+  state: PipeState,
+  request: PipeRequest,
+): Promise<PipeOpOutcome> {
+  return pipeOp($, state, request, { asSession: await $.session.id() });
+}
 
 /** The `send` tool: send the text to the sessions the input names, and say
  * what came of it for each. Never rejects.
  *
  * The daemon answers when every run's write (2 s) and refusal window
  * (0.25 s) are over, the runs in parallel: about 5 s at worst. */
-async function sendTool<E>($: Engine, e: E): Promise<string> {
+async function sendTool<E>($: Engine, state: PipeState, e: E): Promise<string> {
   const read = parseWith(SendToolInputSchema, e);
   if (!read.ok) return notTheInput("send", read.failure.summary);
   const { text, agent_id, ...to } = read.value;
-  const asked = await daemonOp($, {
+  const asked = await askAsSession($, state, {
     op: "send_message",
     to,
     ...(agent_id !== undefined ? { agent_id } : {}),
@@ -153,7 +176,9 @@ async function sendTool<E>($: Engine, e: E): Promise<string> {
   });
   switch (asked.kind) {
     case "no_daemon":
-      return `ccmsg の daemon が居ないので、送っていない。${START_DAEMON}`;
+      return asked.daemonSocket
+        ? `ccmsg の daemon にまだ繋がっていないので、送っていない。${WAIT_FOR_DAEMON}`
+        : `ccmsg の daemon が居ないので、送っていない。${START_DAEMON}`;
     case "outdated":
       return `ccmsg の daemon がこの plugin より古いので、送っていない。${UPDATE_DAEMON}`;
     case "unanswered":
@@ -199,13 +224,15 @@ function sayTool<E>(e: E): string {
 
 /** The `peers` tool: the sessions `send` can reach, spelled as it takes them.
  * Never rejects. */
-async function peersTool<E>($: Engine, e: E): Promise<string> {
+async function peersTool<E>($: Engine, state: PipeState, e: E): Promise<string> {
   const read = parseWith(PeersToolInputSchema, e);
   if (!read.ok) return notTheInput("peers", read.failure.summary);
-  const asked = await daemonOp($, { op: "peer_list", ...read.value });
+  const asked = await askAsSession($, state, { op: "peer_list", ...read.value });
   switch (asked.kind) {
     case "no_daemon":
-      return `一覧を返せなかった: ccmsg の daemon が居ない。${START_DAEMON}`;
+      return asked.daemonSocket
+        ? `一覧を返せなかった: ccmsg の daemon にまだ繋がっていない。${WAIT_FOR_DAEMON}`
+        : `一覧を返せなかった: ccmsg の daemon が居ない。${START_DAEMON}`;
     case "outdated":
       return `一覧を返せなかった: ccmsg の daemon がこの plugin より古い。${UPDATE_DAEMON}`;
     case "unanswered":
@@ -241,7 +268,7 @@ const CallerSchema = v.object({ agentId: v.optional(v.string()) });
  * for a launch still running when the daemon answers, that its result comes
  * later into this conversation (a subagent's own, for a subagent's call).
  * Never rejects. */
-async function launchTool<E>($: Engine, e: E): Promise<string> {
+async function launchTool<E>($: Engine, state: PipeState, e: E): Promise<string> {
   const call = parseWith(LaunchToolCallSchema, e);
   if (!call.ok) return notTheInput("launch", call.failure.summary);
   // The combinations claude refuses are LaunchInputSchema's checks.
@@ -249,14 +276,16 @@ async function launchTool<E>($: Engine, e: E): Promise<string> {
   if (!read.ok) return notTheInput("launch", read.failure.summary);
   const caller = parseWith(CallerSchema, e);
   const agentId = caller.ok ? caller.value.agentId : undefined;
-  const asked = await daemonOp($, {
+  const asked = await askAsSession($, state, {
     op: "launch_tool",
     launch: read.value,
     ...(agentId !== undefined ? { agent_id: agentId } : {}),
   });
   switch (asked.kind) {
     case "no_daemon":
-      return `ccmsg の daemon が居ないので、起動していない。${START_DAEMON}`;
+      return asked.daemonSocket
+        ? `ccmsg の daemon にまだ繋がっていないので、起動していない。${WAIT_FOR_DAEMON}`
+        : `ccmsg の daemon が居ないので、起動していない。${START_DAEMON}`;
     case "outdated":
       return `ccmsg の daemon がこの plugin より古いので、起動していない。${UPDATE_DAEMON}`;
     case "unanswered":
@@ -349,7 +378,7 @@ const COMMENT_REPLY_UNCONFIRMED =
  * cid (DR-0062 P6, as permit refuses one, DR-0040 §9). A btw's fork has the
  * main conversation's cids, and its answer is its own text (DR-0062 §14):
  * it is told so. */
-async function commentReplyTool<E>($: Engine, state: ForkState, e: E): Promise<string> {
+async function commentReplyTool<E>($: Engine, state: ForkState & PipeState, e: E): Promise<string> {
   const caller = parseWith(CallerSchema, e);
   if (caller.ok && caller.value.agentId !== undefined) {
     if (await isBtwFork($, state, caller.value.agentId)) {
@@ -365,7 +394,7 @@ async function commentReplyTool<E>($: Engine, state: ForkState, e: E): Promise<s
     return "comment_reply の呼び出しの id が読めず、記録していない";
   }
   const { cid, body } = read.value;
-  const asked = await daemonOp($, {
+  const asked = await askAsSession($, state, {
     op: "comment_reply",
     cid,
     body,
@@ -373,7 +402,9 @@ async function commentReplyTool<E>($: Engine, state: ForkState, e: E): Promise<s
   });
   switch (asked.kind) {
     case "no_daemon":
-      return `ccmsg の daemon が居ないので、返信を記録していない。${START_DAEMON}`;
+      return asked.daemonSocket
+        ? `ccmsg の daemon にまだ繋がっていないので、返信を記録していない。${WAIT_FOR_DAEMON}`
+        : `ccmsg の daemon が居ないので、返信を記録していない。${START_DAEMON}`;
     case "outdated":
       return `ccmsg の daemon がこの plugin より古いので、返信を記録していない。${UPDATE_DAEMON}`;
     case "unanswered":
@@ -397,12 +428,12 @@ async function commentReplyTool<E>($: Engine, state: ForkState, e: E): Promise<s
 }
 
 /** At session.start: register the tools, awaited so they are listed by the
- * first turn. `-p` and the SDK get none: talking with other sessions from
+ * first turn (agy once the run is named, registerTools). `-p` and the SDK get none: talking with other sessions from
  * there is not a use ccmsg serves (DR-0039 §3). Registrations outlive /clear
  * and /resume, so this is the one place. */
 export async function toolsAtStart(
   $: Engine,
-  state: Pick<LifecycleState, "interactive"> & AgyToolState,
+  state: Pick<LifecycleState, "interactive"> & AgyToolState & PipeState,
 ): Promise<void> {
   if (state.interactive) await registerTools($, state);
 }
@@ -412,28 +443,28 @@ export async function toolsAtStart(
  * session.start (DR-0066 §3). */
 export async function agyToolAtTurn(
   $: Engine,
-  state: Pick<LifecycleState, "interactive"> & AgyToolState,
+  state: Pick<LifecycleState, "interactive"> & AgyToolState & PipeState,
 ): Promise<void> {
   if (state.interactive) await registerAgyTool($, state, TOOL_INPUT_SCHEMAS.agy);
 }
 
-/** The tools' calls, each by its tool's name; `state` tells a btw's fork's
- * call of comment_reply. */
-export function registerToolCalls(on: On, state: ForkState): void {
+/** The tools' calls, each by its tool's name; `state` holds the module's pipe
+ * the requests go on, and tells a btw's fork's call of comment_reply. */
+export function registerToolCalls(on: On, state: ForkState & PipeState): void {
   // The tools answer without `next`, which would only reach core's "no
   // tool.call hook answered". A handler settles every failure as a text; the
   // `.catch` answers one that overran its budget the same way.
   on("tool.call", { tool: "mcp__ccmsg-v1__send" }, async ($, e) => ({
-    result: await sendTool($, e),
+    result: await sendTool($, state, e),
   })).catch(async () => ({
     result: `ccmsg の send が途中で止まり、届いたか確かめられなかった。${UNCONFIRMED_ADVICE}`,
   }));
   on("tool.call", { tool: "mcp__ccmsg-v1__say" }, async (_$, e) => ({ result: sayTool(e) }));
   on("tool.call", { tool: "mcp__ccmsg-v1__peers" }, async ($, e) => ({
-    result: await peersTool($, e),
+    result: await peersTool($, state, e),
   })).catch(async () => ({ result: "ccmsg の peers が途中で止まり、一覧を返せなかった" }));
   on("tool.call", { tool: "mcp__ccmsg-v1__launch" }, async ($, e) => ({
-    result: await launchTool($, e),
+    result: await launchTool($, state, e),
   })).catch(async () => ({ result: `ccmsg の launch が途中で止まった。${LAUNCH_UNCONFIRMED}` }));
   on("tool.call", { tool: "mcp__ccmsg-v1__permit" }, async ($, e) => ({
     result: await permitTool($, e),
