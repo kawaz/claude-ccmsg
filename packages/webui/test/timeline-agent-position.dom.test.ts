@@ -16,7 +16,8 @@ import { h } from "preact";
 import { act } from "preact/test-utils";
 import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
 import { useApp } from "../src/client/context.ts";
-import { agentTimelineHref, type AgentRef } from "../src/client/locator.ts";
+import { agentTimelineHref, timelineHref, type AgentRef } from "../src/client/locator.ts";
+import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
 import { useStoreState } from "../src/client/useStore.ts";
 import {
   assistantContentRow,
@@ -28,7 +29,14 @@ import {
 } from "../../protocol/test/transcript-rows.ts";
 import { defined, instanceOf, stubGlobal, stubProperty } from "./helpers.ts";
 import { withDom } from "./dom.ts";
-import { FakeTranscriptWs, Mounted, page, SID, timelineStore } from "./timeline-harness.ts";
+import {
+  exchange,
+  FakeTranscriptWs,
+  Mounted,
+  page,
+  SID,
+  timelineStore,
+} from "./timeline-harness.ts";
 
 withDom();
 
@@ -114,9 +122,12 @@ const AGENT_ID = "a0123456789abcdef";
 const AGENT: AgentRef = { agentId: AGENT_ID };
 const SIDECHAIN = { isSidechain: true, agentId: AGENT_ID };
 
-function TimelineOf({ agent }: { agent: AgentRef }) {
+/** The Timeline of the session or of the agent the store's locator names (as
+ * TimelinePanes draws it). */
+function TimelineOf() {
   const { store } = useApp();
   const tree = useStoreState(store, (s) => s.sessionTrees.get(SID));
+  const agent = useStoreState(store, (s) => s.currentAgent);
   if (tree === undefined) return null;
   return h(Timeline, {
     key: SID,
@@ -158,11 +169,20 @@ function answers(count: number): string[] {
 /** The agent's Timeline, opened at `position` (the URL's) and answered with
  * `lines` for its first read. */
 async function openAgent(lines: readonly string[], position?: string): Promise<HTMLElement> {
-  const store = timelineStore({ agent: AGENT, ...(position !== undefined ? { position } : {}) });
+  return (await open(AGENT, lines, position)).root;
+}
+
+/** The Timeline of `agent` (the session's own when null), opened at
+ * `position` and answered with `lines` for its first read. */
+async function open(agent: AgentRef | null, lines: readonly string[], position?: string) {
+  const store = timelineStore({
+    ...(agent !== null ? { agent } : {}),
+    ...(position !== undefined ? { position } : {}),
+  });
   const ws = new FakeTranscriptWs(store);
-  const root = await mounted.mount(store, ws.handle, h(TimelineOf, { agent: AGENT }));
+  const root = await mounted.mount(store, ws.handle, h(TimelineOf, {}));
   await ws.lastRead().answer(page(lines));
-  return root;
+  return { root, store, ws };
 }
 
 function scroller(root: HTMLElement): HTMLElement {
@@ -216,6 +236,48 @@ describe("an agent Timeline's position (DR-0073 §2・§3・§7)", () => {
     );
     expect(star.disabled).toBe(true);
     expect(star.title).toBe("エージェントの TL の項目はブックマークできない");
+  });
+});
+
+// 着地済みの記録は TL ごと: 同じセッションの別のエージェントの同じ位置を開くと、
+// その TL で改めて着地する。
+describe("landing on the same position in another agent's Timeline", () => {
+  test("switching to another agent at the same position lands there again", async () => {
+    const position = answerUuid(3);
+    const { root, store, ws } = await open(AGENT, answers(5), position);
+    expect(item(root, position).classList.contains("tl-position-selected")).toBe(true);
+    const other: AgentRef = { agentId: "a1111111111111111" };
+    await act(() =>
+      store.dispatch({
+        type: "locator/changed",
+        locator: { view: "timeline", sid: SID, position, agent: other },
+        sidebar: CLOSED_SIDEBAR,
+      }),
+    );
+    await ws.lastRead().answer(page(answers(5)));
+    const view = scroller(root);
+    const target = item(root, position);
+    expect(view.scrollTop).toBe(positioned(view).indexOf(target) * ITEM_PX);
+    expect(view.scrollTop).toBeGreaterThan(0);
+  });
+});
+
+// 位置の行が無い URL で開くと、head に戻して末尾へ移動する (先頭に残さない)。
+// セッション自身の TL も同じ hook を使う。
+describe("a position that is not there", () => {
+  test("an agent Timeline goes to its head at the bottom", async () => {
+    const root = await openAgent(answers(5), "00000000-0000-4000-8000-0000000009ff");
+    const view = scroller(root);
+    expect(navigations).toEqual([agentTimelineHref(SID, AGENT)]);
+    expect(view.scrollTop).toBe(view.scrollHeight);
+  });
+
+  test("the session's own Timeline goes to its head at the bottom", async () => {
+    const { root } = await open(null, [...exchange(1), ...exchange(2), ...exchange(3)], "u-none");
+    const view = scroller(root);
+    expect(navigations).toEqual([timelineHref(SID)]);
+    expect(view.scrollTop).toBe(view.scrollHeight);
+    expect(view.scrollTop).toBeGreaterThan(0);
   });
 });
 

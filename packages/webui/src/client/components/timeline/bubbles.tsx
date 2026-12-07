@@ -147,8 +147,8 @@ export function AssistantBubble({
   translationAvailability: TranslationAvailability;
   now: number;
   searchCtx: TLSearchCtx | undefined;
-  /** 重い操作 (dump) の材料。agent TL のように選択位置を表せない
-   * 文脈では undefined で、ハンバーガー自体を出さない。 */
+  /** 重い操作 (dump) の材料。エージェントの TL (DR-0073 §8) のように dump の
+   * メニューを表示しない文脈では undefined で、ハンバーガー自体を表示しない。 */
   actions: BubbleActions | undefined;
 }) {
   // 既定のタブは thinking と同じ判定 (DR-0049 §8): ja(plamo) が使えて本文に

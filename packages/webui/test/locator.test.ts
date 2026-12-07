@@ -320,6 +320,25 @@ describe("real-path locators", () => {
     }
   });
 
+  // 名前と位置に `/` や `%` を含んでも、1 つの segment として往復する。
+  test("agent names and positions with / and % round-trip", () => {
+    const cases: Array<[AgentRef, string]> = [
+      [{ teammate: "a/b%c" }, "u/1%2"],
+      [{ agentId: "a%2F" }, "%"],
+      [{ runId: "wf/%", agentId: "a/" }, "u%25"],
+    ];
+    for (const [agent, position] of cases) {
+      const url = new URL(agentTimelineHref("s1", agent, position), "http://localhost");
+      expect(parseUrl(url.pathname, url.search)).toEqual({
+        view: "timeline",
+        tab: "timeline",
+        sid: "s1",
+        position,
+        agent,
+      });
+    }
+  });
+
   // §8: an agent's Timeline has no filter and no seek, with a position too.
   test("positionHref writes an agent's position without the session's filter or seek", () => {
     expect(positionHref("s1", { agentId: "a1" }, "u-1", "say", true)).toBe(

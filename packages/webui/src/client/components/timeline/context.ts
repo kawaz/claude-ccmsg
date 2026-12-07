@@ -19,8 +19,8 @@ export const ItemRawContext = createContext<ItemRawLookup | null>(null);
 
 /** The session's bookmarks for the items' ☆ / ⭐ (DR-0058 §2): which rows are
  * bookmarked, and the way to set one. Null where an item cannot be
- * bookmarked: outside a session's own Timeline (an agent's Timeline selects
- * no position, so its items have none to come back to). */
+ * bookmarked: outside a session's own Timeline (an agent's Timeline has
+ * positions but no bookmarks, DR-0073 §8). */
 export interface TimelineBookmarks {
   marked: ReadonlySet<string>;
   /** Bookmark the row `uuid` (`on`) or take it off. */

@@ -64,6 +64,45 @@ describe("agyTimelineLines", () => {
     expect(lines.every((line) => line.kind === "broken" || line.uuid !== undefined)).toBe(true);
   });
 
+  // step_index は 0 以上の整数。それ以外の行は読めない行として表示する。
+  test("a step_index that is not a whole number from 0 reads as unreadable", () => {
+    const raws = [
+      JSON.stringify({ step_index: -1, type: "USER_INPUT", content: "x" }),
+      JSON.stringify({ step_index: 1.5, type: "USER_INPUT", content: "x" }),
+      JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "x" }),
+    ];
+    expect(agyTimelineLines(raws, AGYID).lines.map((line) => line.kind)).toEqual([
+      "broken",
+      "broken",
+      "turn",
+    ]);
+  });
+
+  // DR-0073 §7: 結果の step (GENERIC) は呼び出しのカードに統合されるため、その
+  // 位置はカードの呼び出し側の step で表示する。
+  test("a result step is drawn at its call's step", () => {
+    const raws = [
+      JSON.stringify({
+        step_index: 1,
+        type: "PLANNER_RESPONSE",
+        tool_calls: [
+          { name: "manage_task", args: {} },
+          { name: "manage_task", args: {} },
+        ],
+      }),
+      JSON.stringify({ step_index: 2, type: "GENERIC", content: "a" }),
+      JSON.stringify({ step_index: 3, type: "GENERIC", content: "b" }),
+      JSON.stringify({ step_index: 4, type: "GENERIC", content: "応答の無い結果" }),
+    ];
+    const { drawnAt, lines: drawn } = agyTimelineLines(raws, AGYID);
+    expect([...drawnAt]).toEqual([
+      ["2", "1"],
+      ["3", "1"],
+    ]);
+    // 呼び出しの無い結果は、自分の位置の行として表示する。
+    expect(drawn.some((line) => line.kind === "meta" && line.uuid === "4")).toBe(true);
+  });
+
   // The request is the calling session's, not a person's prompt: it is drawn
   // as an agent's spawn prompt is, in the fold group before the answer
   // (kawaz 2026-11-30).

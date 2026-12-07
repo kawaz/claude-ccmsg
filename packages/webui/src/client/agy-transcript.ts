@@ -31,7 +31,7 @@ import { agyName } from "./agy-note.ts";
 import type { FileToolResult, ParsedLine, Segment } from "./transcript-model.ts";
 
 const StepSchema = v.looseObject({
-  step_index: v.number(),
+  step_index: v.pipe(v.number(), v.integer(), v.minValue(0)),
   type: v.string(),
   status: v.optional(v.string()),
   created_at: v.optional(v.string()),
@@ -58,6 +58,10 @@ export interface AgyTimelineLines {
   offsets: number[];
   /** The index in the transcript of the step each line is drawn from. */
   steps: number[];
+  /** The position of the step a result step (GENERIC) is drawn in, by the
+   * result step's position: a call's result is drawn in its call's card, so
+   * the result step has no line of its own (DR-0073 §7). */
+  drawnAt: ReadonlyMap<string, string>;
 }
 
 /** How many Timeline lines one step can be at most (a key's room per step):
@@ -329,17 +333,22 @@ export function agyTimelineLines(
   // calls in order.
   const results = new Map<string, CallResult>();
   const answered = new Set<number>();
-  let waiting: string[] = [];
+  const drawnAt = new Map<string, string>();
+  let waiting: Array<{ id: string; call: Step }> = [];
   steps.forEach((read, i) => {
     if (!read.ok) return;
     const step = read.value;
     if (step.type === "PLANNER_RESPONSE") {
-      waiting = (step.tool_calls ?? []).map((_, j) => `${String(step.step_index)}-${String(j)}`);
+      waiting = (step.tool_calls ?? []).map((_, j) => ({
+        id: `${String(step.step_index)}-${String(j)}`,
+        call: step,
+      }));
     } else if (step.type === "GENERIC") {
-      const id = waiting.shift();
-      if (id === undefined) return;
-      results.set(id, callResult(step, agyid, outputs));
+      const next = waiting.shift();
+      if (next === undefined) return;
+      results.set(next.id, callResult(step, agyid, outputs));
       answered.add(i);
+      drawnAt.set(stepPosition(step), stepPosition(next.call));
     } else {
       waiting = [];
     }
@@ -408,5 +417,5 @@ export function agyTimelineLines(
         push(base, stepMeta(step, raw));
     }
   });
-  return { lines, offsets, steps: stepOf };
+  return { lines, offsets, steps: stepOf, drawnAt };
 }

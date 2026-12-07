@@ -101,7 +101,7 @@ export function AgyTimeline({
   const { store, ws } = useApp();
   const connStatus = useStoreState(store, (s) => s.connStatus);
   const transcript = useStoreState(store, (s) => s.agyTranscripts.get(agyid));
-  const currentPosition = useStoreState(store, (s) =>
+  const urlPosition = useStoreState(store, (s) =>
     s.currentSid === sid ? (s.timelinePosition ?? "head") : "head",
   );
   const agent = useMemo<AgentRef>(() => ({ agyid }), [agyid]);
@@ -173,14 +173,18 @@ export function AgyTimeline({
   }, [sid, agyid, truncated, ws]);
   const model = useMemo(() => {
     if (raws === null) return null;
-    const { lines, offsets, steps } = agyTimelineLines(raws, agyid, outputs);
+    const { lines, offsets, steps, drawnAt } = agyTimelineLines(raws, agyid, outputs);
     return {
       lines,
+      drawnAt,
       groups: groupTimelineLines(lines, offsets),
       raw: rawLookup(raws, offsets, steps),
     };
   }, [raws, agyid, outputs]);
   const groups = useMemo(() => model?.groups ?? [], [model]);
+  // A result step's position is landed on, and shown selected, at the card
+  // of its call (DR-0073 §7). A click writes the call's step.
+  const shownPosition = model?.drawnAt.get(urlPosition) ?? urlPosition;
   const parsed = useMemo(() => model?.lines ?? [], [model]);
   const translationAvailability = useTranslationAvailability();
   const now = useNow();
@@ -188,11 +192,16 @@ export function AgyTimeline({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const scrollHold = useScrollHold(scrollRef);
   const folds = useTimelineFolds(AGY_AUTO_OPEN.revision, groups);
-  const pin = usePositionPin({ sid, agent, currentPosition, currentFilter: null });
+  const pin = usePositionPin({
+    sid,
+    agent,
+    currentPosition: shownPosition,
+    currentFilter: null,
+  });
   useStickToBottom({
     sid,
     end: transcript?.end ?? 0,
-    atHead: currentPosition === "head",
+    atHead: shownPosition === "head",
     visible,
     content: groups,
     scrollRef,
@@ -218,7 +227,7 @@ export function AgyTimeline({
   usePositionLanding({
     sid,
     agent,
-    currentPosition,
+    currentPosition: shownPosition,
     currentFilter: null,
     timelineStatus: failure !== null ? "error" : model === null ? "loading" : "loaded",
     parsed,
@@ -233,8 +242,8 @@ export function AgyTimeline({
     onMissing: NO_MISSING_NOTICE,
   });
   const positionValue = useMemo<TimelinePosition>(
-    () => ({ position: currentPosition, select: pin.selectPosition }),
-    [currentPosition, pin.selectPosition],
+    () => ({ position: shownPosition, select: pin.selectPosition }),
+    [shownPosition, pin.selectPosition],
   );
   const tailRef = useRef<HTMLDivElement>(null);
   const tailInView = useTailInView({ scrollRef, tailRef, content: groups });

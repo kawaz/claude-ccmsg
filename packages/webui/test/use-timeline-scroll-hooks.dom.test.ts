@@ -410,8 +410,9 @@ describe("usePositionPin and usePositionLanding", () => {
     expect(calls).toEqual([`element:${target}`, `element:${target}`]);
   });
 
-  test("nothing lands before the transcript is loaded; a position not loaded falls back to the head", async () => {
-    const { hook, calls } = await mountPin({
+  // 位置の行が無い時は head に戻し、末尾へ即時に移動する (先頭に残さない)。
+  test("nothing lands before the transcript is loaded; a position not loaded falls back to the head at the bottom", async () => {
+    const { hook, calls, causes } = await mountPin({
       position: uuidOf("u", 9),
       status: "loading",
       parsedVersion: 0,
@@ -420,6 +421,8 @@ describe("usePositionPin and usePositionLanding", () => {
     expect(navigations).toEqual([]);
     await hook.rerender({ position: uuidOf("u", 9), status: "loaded", parsedVersion: 0 });
     expect(navigations).toEqual([timelineHref(SID)]);
+    expect(calls).toEqual(["bottom"]);
+    expect(causes).toEqual(["machine"]);
   });
 
   test("a click selects without landing, and clicking the selected one clears it", async () => {
@@ -609,6 +612,7 @@ describe("usePositionPin and usePositionLanding", () => {
     expect(causes).toEqual(["machine"]);
     await hook.rerender({ position: uuidOf("u", 9), status: "loaded", parsedVersion: 0, agent });
     expect(navigations).toEqual([agentTimelineHref(SID, agent)]);
+    expect(calls).toEqual([`element:${target}`, "bottom"]);
   });
 
   test("at the bottom the position is dropped only after the reader scrolled there", async () => {

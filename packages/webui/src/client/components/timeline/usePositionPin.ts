@@ -41,10 +41,10 @@ export class PinTracker {
    * それ以外 (URL を開いた、戻る / 進む) は位置の復元。 */
   private nextLandingCause: ScrollCause = "machine";
 
-  /** クリックで `next` を選んだ: その場で着地済みとし (着地のスクロールを
-   * 空振りさせる)、スクロールしたかを数え直す。 */
-  selected(sid: string, next: string): void {
-    this.landedKey = next === "head" ? null : positionLandingKey(sid, next);
+  /** TL `scope` (landingScope) でクリックで `next` を選んだ: その場で着地済み
+   * とし (着地のスクロールを空振りさせる)、スクロールしたかを数え直す。 */
+  selected(scope: string, next: string): void {
+    this.landedKey = next === "head" ? null : positionLandingKey(scope, next);
     this.userScrolledSincePin = false;
     this.nextLandingCause = "machine";
   }
@@ -93,6 +93,13 @@ export class PinTracker {
   }
 }
 
+/** 着地済みかを記録するキーの TL の部分: TL ごとに異なる (セッション自身の TL
+ * と、エージェントごとの TL)。同じセッションの別のエージェントの同じ位置も、
+ * 別の位置として着地する。 */
+function landingScope(sid: string, agent: AgentRef | null): string {
+  return positionHref(sid, agent, "head");
+}
+
 /** 位置 `position` を、セッションへ戻った時の位置として覚える。覚えるのは
  * セッション自身の TL (`agent` が null) の位置だけ。 */
 function rememberPosition(sid: string, agent: AgentRef | null, position: string): void {
@@ -132,7 +139,7 @@ export function usePositionPin({
   const selectPosition = useCallback(
     (uuid: string) => {
       const next = togglePosition(currentPosition, uuid);
-      tracker.selected(sid, next);
+      tracker.selected(landingScope(sid, agent), next);
       rememberPosition(sid, agent, next);
       replaceNavigation(positionHref(sid, agent, next, currentFilter));
     },
@@ -239,14 +246,17 @@ export function usePositionLanding({
 }): void {
   // seek で過去分を読んでいる位置 (同じ位置で 2 度読み始めない)。
   const seekingRef = useRef("");
+  // 窓に無い位置は head に戻し、末尾へ移動する (位置の行が無い時に先頭に
+  // 残さない)。位置の復元の続きなので、機械的な移動として即時 (DR-0056)。
   const backToHead = useCallback(() => {
     rememberPosition(sid, agent, "head");
     replaceNavigation(positionHref(sid, agent, "head", currentFilter));
-  }, [sid, agent, currentFilter]);
+    scrollHold.toBottom("machine");
+  }, [sid, agent, currentFilter, scrollHold]);
   useEffect(() => {
     if (currentPosition === "head") tracker.backToHead();
     if (timelineStatus !== "loaded" || currentPosition === "head") return;
-    const key = positionLandingKey(sid, currentPosition);
+    const key = positionLandingKey(landingScope(sid, agent), currentPosition);
     const target = scrollRef.current?.querySelector<HTMLElement>(
       `[data-timeline-uuid="${CSS.escape(currentPosition)}"]`,
     );

@@ -108,7 +108,7 @@ export function TimelinePanes({
       <div class="session-pane session-pane-viewer">
         {agent?.agyid !== undefined ? (
           <AgyTimeline
-            key={agent.agyid}
+            key={`${sid}/${agent.agyid}`}
             sid={sid}
             agyid={agent.agyid}
             conversation={sessionStatus?.agy_conversations?.find((c) => c.agyid === agent.agyid)}

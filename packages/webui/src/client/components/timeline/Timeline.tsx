@@ -320,7 +320,23 @@ export function Timeline({
   );
   const rooms = useStoreState(store, (s) => s.rooms);
   const agentActive = !!(agent && (agent.agentId || agent.teammate));
-  const pin = usePositionPin({ sid, agent: agent ?? null, currentPosition, currentFilter });
+  // The agent as one reference per agent: the store's locator gives a new
+  // object for each URL, and the position hooks depend on it.
+  const agentId = agent?.agentId;
+  const runId = agent?.runId;
+  const teammate = agent?.teammate;
+  const agentRef = useMemo<AgentRef | null>(
+    () =>
+      agentId === undefined && runId === undefined && teammate === undefined
+        ? null
+        : {
+            ...(agentId !== undefined ? { agentId } : {}),
+            ...(runId !== undefined ? { runId } : {}),
+            ...(teammate !== undefined ? { teammate } : {}),
+          },
+    [agentId, runId, teammate],
+  );
+  const pin = usePositionPin({ sid, agent: agentRef, currentPosition, currentFilter });
 
   const translationAvailability = useTranslationAvailability();
   // msg 時刻の相対時間表示 ("3h10m") 用の定期 tick (3 分おきで十分)。
@@ -1451,7 +1467,7 @@ export function Timeline({
   const [missingPosition, setMissingPosition] = useState<string | null>(null);
   usePositionLanding({
     sid,
-    agent: agent ?? null,
+    agent: agentRef,
     currentPosition,
     currentFilter,
     timelineStatus: timeline.status,

@@ -151,7 +151,32 @@ describe("an agy conversation's Timeline position (DR-0073 §2・§7)", () => {
   });
 
   test("a step the transcript does not have falls back to the conversation's bottom", async () => {
-    await open([REQUEST, ...steps(2)], "40");
+    const { scroller } = await open([REQUEST, ...steps(4)], "40");
+    expect(navigations).toEqual([agentTimelineHref(SID, { agyid: AGYID })]);
+    expect(scroller.scrollTop).toBe(scroller.scrollHeight);
+  });
+
+  // DR-0073 §7: a tool's result step (GENERIC) is drawn in its call's card, so
+  // its position lands on that card and shows it selected. The card's own
+  // position is its call's step: a click on it, selected, clears it.
+  test("a result step's position lands on the card of its call", async () => {
+    const call = JSON.stringify({
+      step_index: 3,
+      type: "PLANNER_RESPONSE",
+      tool_calls: [{ name: "manage_task", args: {} }],
+    });
+    const result = JSON.stringify({ step_index: 4, type: "GENERIC", content: "done" });
+    const lines = [REQUEST, ...steps(2), call, result, ...steps(3, 5)];
+    const { root, scroller } = await open(lines, "4");
+    expect(navigations).toEqual([]);
+    const card = defined(
+      [...root.querySelectorAll<HTMLElement>('[data-timeline-uuid="3"]')].find((el) =>
+        el.classList.contains("tl-position-selected"),
+      ),
+      "the card of step 3, selected",
+    );
+    expect(scroller.scrollTop).toBe(positioned(scroller).indexOf(card) * ITEM_PX);
+    await act(() => card.click());
     expect(navigations).toEqual([agentTimelineHref(SID, { agyid: AGYID })]);
   });
 });
