@@ -12,7 +12,13 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { jsonText, JsonObjectSchema, parseWith, PROTOCOL_VERSION } from "@ccmsg/protocol";
+import {
+  jsonText,
+  JsonObjectSchema,
+  parseWith,
+  PROTOCOL_VERSION,
+  type SidecarReply,
+} from "@ccmsg/protocol";
 import { listenOpHttp } from "../src/op-http.ts";
 import { parentOfStat, parentPid } from "../src/parent-pid.ts";
 import {
@@ -285,6 +291,91 @@ describe("module_hello on a pipe", () => {
       expect(refusal.msg).toContain("op 'module_hello' needs a connection that stays open");
       expect(ctx.daemon.sidecarRuns.liveOf(SID)).toEqual([]);
     } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+// DR-0071 §6 stage 2: the rows that go into the conversation and the
+// replies to the daemon's requests come on the pipe, as the run named there.
+describe("requests on a pipe", () => {
+  const ROW = { uuid: "u-1", door: "prompt", message: { type: "user" } };
+
+  test("transcript_push is the named session's; before the name it is refused", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    try {
+      const early = await pipe.ask({ op: "transcript_push", rows: [ROW] });
+      const refusal = refusedReply("transcript_push", JSON.stringify(early)).error;
+      expect(refusal.code).toBe("hello_required");
+      expect((await pipe.ask(nameOf(SID, configDir))).ok).toBe(true);
+      expect(await pipe.ask({ op: "transcript_push", rows: [ROW] })).toEqual({
+        ok: true,
+        request_id: "m3",
+      });
+    } finally {
+      await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("a reply to a request written to the run is taken on its pipe", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    try {
+      expect((await pipe.ask(nameOf(SID, configDir))).ok).toBe(true);
+      ctx.daemon.sidecarReplies.open("q1", SID);
+      const reply: SidecarReply = { id: "q1", ok: true, result: { outcome: "accepted" } };
+      expect((await pipe.ask({ op: "sidecar_reply", reply })).ok).toBe(true);
+      expect(await ctx.daemon.sidecarReplies.wait("q1", 1_000)).toEqual(reply);
+    } finally {
+      await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // DR-0071 Q3: a request that reached the run under the id the session had
+  // before /clear or /resume is answered on the same run's pipe, which is
+  // named under the new id by then.
+  test("a reply to a request under the id the session left is taken on the pipe named under the new one", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    try {
+      expect((await pipe.ask(nameOf(SID, configDir))).ok).toBe(true);
+      ctx.daemon.sidecarReplies.open("q2", SID);
+      recordSession(configDir, process.pid, NEXT);
+      expect((await pipe.ask(nameOf(NEXT, configDir))).ok).toBe(true);
+      const reply: SidecarReply = { id: "q2", ok: true, result: { outcome: "not_delivered" } };
+      expect((await pipe.ask({ op: "sidecar_reply", reply })).ok).toBe(true);
+      expect(await ctx.daemon.sidecarReplies.wait("q2", 1_000)).toEqual(reply);
+      // A request to the new id is answered there too.
+      ctx.daemon.sidecarReplies.open("q3", NEXT);
+      const next: SidecarReply = { id: "q3", ok: true, result: {} };
+      expect((await pipe.ask({ op: "sidecar_reply", reply: next })).ok).toBe(true);
+      expect(await ctx.daemon.sidecarReplies.wait("q3", 1_000)).toEqual(next);
+    } finally {
+      await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // The run a request went to is the one that answers it: a pipe of a run
+  // that never served the request's session cannot.
+  test("a pipe of another run cannot answer a request to a session its run never served", async () => {
+    const { ctx, configDir } = await started();
+    recordSession(configDir, process.pid, NEXT);
+    const pipe = openPipe(ctx);
+    try {
+      expect((await pipe.ask(nameOf(NEXT, configDir, { run_id: "mgq1k2x3other999" }))).ok).toBe(
+        true,
+      );
+      ctx.daemon.sidecarReplies.open("q4", SID);
+      const reply: SidecarReply = { id: "q4", ok: true, result: {} };
+      const refused = await pipe.ask({ op: "sidecar_reply", reply });
+      expect(refusedReply("sidecar_reply", JSON.stringify(refused)).error.code).toBe("not_found");
+      expect(await ctx.daemon.sidecarReplies.wait("q4", 10)).toBeUndefined();
+    } finally {
+      await pipe.close();
       await stopInProcessDaemon(ctx);
     }
   });

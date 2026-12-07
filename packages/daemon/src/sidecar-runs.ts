@@ -183,6 +183,17 @@ export class SidecarRuns {
     ];
   }
 
+  /** Whether `owner` is the connection of a module's pipe that names a run
+   * which has served `sid`: the pipe of the run a request to `sid` was
+   * written to, named since under the session's next id (/clear, /resume,
+   * DR-0071 Q3). */
+  pipeHasServed(owner: object, sid: string): boolean {
+    const key = this.#byOwner.get(owner);
+    const held = key === undefined ? undefined : this.#runs.get(key);
+    if (held?.pipe?.owner !== owner) return false;
+    return this.#served.get(held.run.runId)?.sids.has(sid) === true;
+  }
+
   /** The live runs of `sid`, oldest first — the order user_prompt asks
    * them in. A run whose harness is known to have ended is not live. */
   liveOf(sid: string): SidecarRun[] {

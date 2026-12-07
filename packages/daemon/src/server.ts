@@ -4503,9 +4503,12 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
     }
 
     case "sidecar_reply": {
-      // The replier is the session the request went to: its hooks module
-      // asks `POST /op` as that session (op-http.ts), the same process even
-      // when the session has changed its id since.
+      // The replier is the session the request went to. A module's pipe
+      // answers as the run it names (DR-0071 Q3): a request written to that
+      // run under an id the session has left since (/clear, /resume) is
+      // answered on the pipe named under the new one. A module of an earlier
+      // build asks `POST /op` as the session the request went to (op-http.ts),
+      // the same process even when the session has changed its id since.
       if (conn.identity?.role !== "session") {
         sendErr(conn, ErrorCode.bad_request, "op 'sidecar_reply' requires session role");
         return;
@@ -4514,7 +4517,10 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       // other place it would show, and a late or misaddressed reply is what
       // explains a user_prompt that came back unconfirmed.
       const reply = req.reply;
-      if (!daemon.sidecarReplies.take(conn.identity.sid, reply)) {
+      const to = daemon.sidecarReplies.sessionOf(reply.id);
+      const sid =
+        to !== undefined && daemon.sidecarRuns.pipeHasServed(conn, to) ? to : conn.identity.sid;
+      if (!daemon.sidecarReplies.take(sid, reply)) {
         daemon.log.warn(
           `sidecar_reply ${reply.id} from ${conn.identity.sid} refused: no request is waiting under that id for this session (answered already, past its wait, or sent elsewhere)`,
         );

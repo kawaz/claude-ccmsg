@@ -304,3 +304,46 @@ describe("a run its sidecar and its module's pipe both name", () => {
     expect(runs.leave(pipe)).toBe(false);
   });
 });
+
+// DR-0071 Q3: a reply comes on the pipe of the run its request was written
+// to, which may be named under the session's next id by then.
+describe("which sessions a pipe answers for", () => {
+  const PIPE = { kind: "pipe", pid: 300 } as const;
+
+  test("the ids its run has served, the one it left on /clear among them", () => {
+    const { runs } = registry();
+    const sidecar = {};
+    const pipe = {};
+    runs.announce(sidecar, hello(), []);
+    runs.announce(pipe, hello(), [], PIPE);
+    expect(runs.pipeHasServed(pipe, SID)).toBe(true);
+    runs.announce(pipe, hello({ sid: OTHER }), [], PIPE);
+    expect(runs.pipeHasServed(pipe, OTHER)).toBe(true);
+    expect(runs.pipeHasServed(pipe, SID)).toBe(true);
+    // The run's own sidecar is not a pipe, whatever it names.
+    expect(runs.pipeHasServed(sidecar, SID)).toBe(false);
+  });
+
+  test("not an id another run served, nor once the pipe closed", () => {
+    const { runs } = registry();
+    const other = {};
+    const pipe = {};
+    runs.announce(other, hello({ runId: "run2", sid: OTHER }), [], PIPE);
+    runs.announce(pipe, hello(), [], PIPE);
+    expect(runs.pipeHasServed(pipe, OTHER)).toBe(false);
+    runs.leave(pipe);
+    expect(runs.pipeHasServed(pipe, SID)).toBe(false);
+  });
+
+  test("a pipe opened again answers for what the run served before it", () => {
+    const { runs } = registry();
+    const sidecar = {};
+    const first = {};
+    const second = {};
+    runs.announce(sidecar, hello(), []);
+    runs.announce(first, hello(), [], PIPE);
+    runs.leave(first);
+    runs.announce(second, hello({ sid: OTHER }), [], PIPE);
+    expect(runs.pipeHasServed(second, SID)).toBe(true);
+  });
+});

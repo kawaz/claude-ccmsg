@@ -2,8 +2,9 @@
 // (DR-0035 §3), whatever the op.
 //
 // The daemon writes one SidecarRequest line to a run's sidecar socket; the
-// sidecar copies it to the module, which answers over `POST /op` (DR-0046),
-// arriving here as sidecar_reply. What this file owns is writing a request and
+// sidecar copies it to the module, which answers on its pipe (DR-0071), or
+// over `POST /op` (DR-0046) from a module of an earlier build, arriving here
+// as sidecar_reply. What this file owns is writing a request and
 // matching a reply to the request it names; which runs a session has is
 // sidecar-runs.ts's. What an op's result means belongs to whoever asked for
 // the op (user-prompt.ts for prompt.send).
@@ -44,6 +45,12 @@ export class SidecarReplies {
 
   close(id: string): void {
     this.#waiting.delete(id);
+  }
+
+  /** The session the request waiting under `id` was written to, or
+   * undefined when none waits under it. */
+  sessionOf(id: string): string | undefined {
+    return this.#waiting.get(id)?.sid;
   }
 
   /** Take `reply` from session `sid`. False when no request is waiting under
