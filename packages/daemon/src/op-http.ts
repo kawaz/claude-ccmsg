@@ -18,12 +18,9 @@
 // browser's fetch or WebSocket cannot name a Unix socket, so no page reaches
 // it.
 import * as fs from "node:fs";
-import { readFile } from "node:fs/promises";
-import * as path from "node:path";
 import * as v from "valibot";
 import {
   AnnouncedProtocolSchema,
-  ClaudeSessionFileTextSchema,
   ErrorCode,
   jsonText,
   JsonObjectSchema,
@@ -33,7 +30,8 @@ import {
   type RequestOp,
 } from "@ccmsg/protocol";
 import { type Http1Request, type Http1Response, readHttp1, writeHttp1 } from "./http1.ts";
-import { peerPid } from "./peer-pid.ts";
+import { socketPeerPid } from "./peer-pid.ts";
+import { sessionOfProcess } from "./process-session.ts";
 import { removeConn, serveRequest, sessionScope, type Conn, type Daemon } from "./server.ts";
 
 export interface OpHttpListener {
@@ -41,12 +39,13 @@ export interface OpHttpListener {
 }
 
 /** The ops that mean something only on a connection that stays open after
- * the reply: the hello (asked by the body's `hello`), the run a sidecar names
- * for as long as its connection is open, and the subscriptions of a
+ * the reply: the hello (asked by the body's `hello`), the run a sidecar or a
+ * module's pipe names for as long as its connection is open, and the subscriptions of a
  * connection's pushes. A connection here closes with its reply. */
 const CONNECTION_OPS = [
   "hello",
   "sidecar_hello",
+  "module_hello",
   "subscribe",
   "transcript_subscribe",
   "transcript_unsubscribe",
@@ -125,27 +124,11 @@ async function ask(
 /** The session process `pid` runs, as its `sessions/<pid>.json` in a config
  * dir this daemon reaches names it (the dirs it serves, and the dir a
  * session's own hello named for that session), or why there is none. */
-async function sessionOf(
+function sessionOf(
   daemon: Daemon,
   pid: number,
 ): Promise<{ sid: string; configDir: string } | { why: string }> {
-  const scope = sessionScope(daemon);
-  for (const configDir of scope.dirs) {
-    let text: string;
-    try {
-      text = await readFile(path.join(configDir, "sessions", `${String(pid)}.json`), "utf8");
-    } catch {
-      continue;
-    }
-    const read = parseWith(ClaudeSessionFileTextSchema, text);
-    if (!read.ok || read.value.pid !== pid) continue;
-    if (scope.has(configDir, read.value.sessionId)) {
-      return { sid: read.value.sessionId, configDir };
-    }
-  }
-  return {
-    why: `process ${String(pid)} is not a Claude Code session in a config dir this daemon reaches`,
-  };
+  return sessionOfProcess(sessionScope(daemon), pid);
 }
 
 /** The session ids each process was found running (`sessionOf`), while it
@@ -281,9 +264,6 @@ export async function answerOp(
   }
 }
 
-/** A Bun socket's file descriptor, which Bun has and its types do not. */
-const SocketFdSchema = v.object({ fd: v.pipe(v.number(), v.integer(), v.minValue(0)) });
-
 /** What one connection has sent, and who sent it. */
 interface OpConnState {
   pid: number | undefined;
@@ -337,9 +317,8 @@ export function listenOpHttp(daemon: Daemon): OpHttpListener {
     unix: socketPath,
     socket: {
       open(socket) {
-        const fd = parseWith(SocketFdSchema, socket);
         socket.data = {
-          pid: fd.ok ? peerPid(fd.value.fd) : undefined,
+          pid: socketPeerPid(socket),
           received: new Uint8Array(0),
           answering: false,
           unsent: undefined,

@@ -10,6 +10,8 @@
 // Verified with a Bun.listen server and a child connecting to it, Bun 1.4.2,
 // on macOS 26 (arm64) and in the oven/bun:1.4.2 image (Linux, glibc).
 import { dlopen, FFIType, ptr } from "bun:ffi";
+import * as v from "valibot";
+import { parseWith } from "@ccmsg/protocol";
 
 const SOL_LOCAL = 0;
 const LOCAL_PEERPID = 0x002;
@@ -48,4 +50,14 @@ export function peerPid(fd: number): number | undefined {
   const rc = libc.symbols.getsockopt(fd, reading.level, reading.name, ptr(value), ptr(length));
   const pid = value[0];
   return rc === 0 && pid !== undefined && pid > 0 ? pid : undefined;
+}
+
+/** A Bun socket's file descriptor, which Bun has and its types do not. */
+const SocketFdSchema = v.object({ fd: v.pipe(v.number(), v.integer(), v.minValue(0)) });
+
+/** The pid of the process at the other end of a Bun Unix socket, or
+ * undefined when it cannot be read. */
+export function socketPeerPid(socket: object): number | undefined {
+  const fd = parseWith(SocketFdSchema, socket);
+  return fd.ok ? peerPid(fd.value.fd) : undefined;
 }

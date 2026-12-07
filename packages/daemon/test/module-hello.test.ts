@@ -1,0 +1,311 @@
+// A hooks module's name of its run on its pipe (module_hello, DR-0071 §3–§4):
+// the daemon reads the process at the other end of the connection, takes its
+// parent as the Claude Code process, and checks the name against that
+// process's `sessions/<pid>.json`. A name it takes makes the connection the
+// session's, and the run live until the connection closes; a run its sidecar
+// names too is one run (Q9).
+//
+// The pipe here is the real one (`ccmsg sidecar pipe`), started by this test
+// process: the pipe's parent is this process, whose `sessions/<pid>.json` the
+// tests write as Claude Code writes one.
+import { describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import { jsonText, JsonObjectSchema, parseWith, PROTOCOL_VERSION } from "@ccmsg/protocol";
+import { listenOpHttp } from "../src/op-http.ts";
+import { parentOfStat, parentPid } from "../src/parent-pid.ts";
+import {
+  connect,
+  type InProcessDaemon,
+  refusedReply,
+  sessionConn,
+  startInProcessDaemon,
+  stopInProcessDaemon,
+  userConn,
+} from "./helpers.ts";
+
+const CLI = fileURLToPath(new URL("../../cli/src/index.ts", import.meta.url));
+const SID = "0c000000-0000-4000-8000-000000000001";
+const NEXT = "0c000000-0000-4000-8000-000000000002";
+const RUN = "mgq1k2x3abcd1234";
+
+const LineSchema = jsonText(JsonObjectSchema);
+
+/** Write `<configDir>/sessions/<pid>.json` naming `sid`, as Claude Code
+ * writes one for its process (and rewrites when /clear starts a new id). */
+function recordSession(configDir: string, pid: number, sid: string): void {
+  fs.mkdirSync(path.join(configDir, "sessions"), { recursive: true });
+  fs.writeFileSync(
+    path.join(configDir, "sessions", `${String(pid)}.json`),
+    JSON.stringify({ pid, sessionId: sid, cwd: "/tmp", startedAt: 1, kind: "interactive" }),
+  );
+}
+
+/** A module's name of its run as session `sid`. */
+function nameOf(sid: string, configDir: string, extra: object = {}): object {
+  return {
+    op: "module_hello",
+    sid,
+    protocol: PROTOCOL_VERSION,
+    ccmsg_version: "9.9.9",
+    config_dir: configDir,
+    run_id: RUN,
+    started_at: 1_791_955_713_123,
+    hyoui_session_id: "hy-1",
+    ...extra,
+  };
+}
+
+/** `ccmsg sidecar pipe` to `ctx`'s daemon, a child of this process, with the
+ * lines it passes back read one at a time. */
+function openPipe(ctx: InProcessDaemon) {
+  const proc = Bun.spawn([process.execPath, CLI, "sidecar", "pipe"], {
+    env: { ...process.env, CCMSG_STATE_DIR: ctx.daemon.paths.stateDir },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const reader = proc.stdout.getReader();
+  const decoder = new TextDecoder();
+  let buffered = "";
+  let sent = 0;
+  async function line(): Promise<string> {
+    for (;;) {
+      const at = buffered.indexOf("\n");
+      if (at >= 0) {
+        const next = buffered.slice(0, at);
+        buffered = buffered.slice(at + 1);
+        return next;
+      }
+      const { done, value } = await reader.read();
+      if (done) throw new Error(`the pipe ended: ${await new Response(proc.stderr).text()}`);
+      buffered += decoder.decode(value, { stream: true });
+    }
+  }
+  return {
+    proc,
+    /** Send `request` and read the reply that names it. */
+    async ask(request: object): Promise<Record<string, unknown>> {
+      sent += 1;
+      const id = `m${String(sent)}`;
+      void proc.stdin.write(`${JSON.stringify({ ...request, request_id: id })}\n`);
+      await proc.stdin.flush();
+      for (;;) {
+        const read = parseWith(LineSchema, await line());
+        if (!read.ok) throw new Error(read.failure.summary);
+        if (read.value.request_id === id) return read.value;
+      }
+    },
+    async close(): Promise<void> {
+      await proc.stdin.end();
+      await proc.exited;
+    },
+  };
+}
+
+async function started(): Promise<{ ctx: InProcessDaemon; configDir: string }> {
+  const ctx = await startInProcessDaemon();
+  const configDir = path.join(ctx.base, "module-config");
+  recordSession(configDir, process.pid, SID);
+  return { ctx, configDir };
+}
+
+/** Wait until `done` holds, reading the daemon's state after each turn. */
+async function until(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 5));
+  expect(done()).toBe(true);
+}
+
+describe("module_hello on a pipe", () => {
+  test("taken: the connection is the session's, and the run is live with the checked pid", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    try {
+      const reply = await pipe.ask(nameOf(SID, configDir, { cwd: ctx.base, branch: "b" }));
+      expect(reply).toEqual({ ok: true, request_id: "m1" });
+      const runs = ctx.daemon.sidecarRuns.liveOf(SID);
+      expect(runs.map((r) => [r.runId, r.pid, r.hyouiSessionId])).toEqual([
+        [RUN, process.pid, "hy-1"],
+      ]);
+      expect(ctx.daemon.sidecarRuns.namersOf(SID, RUN)).toEqual(["pipe"]);
+      const user = await userConn(ctx);
+      const row = (await user.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID);
+      expect([row?.cwd, row?.ccmsg_version]).toEqual([fs.realpathSync(ctx.base), "9.9.9"]);
+      user.close();
+      // Session-role ops are served on the connection from here on.
+      expect((await pipe.ask({ op: "peer_list" })).ok).toBe(true);
+    } finally {
+      await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("the run goes when the pipe's connection closes", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    try {
+      expect((await pipe.ask(nameOf(SID, configDir))).ok).toBe(true);
+      await pipe.close();
+      await until(() => ctx.daemon.sidecarRuns.liveOf(SID).length === 0);
+    } finally {
+      pipe.proc.kill();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // DR-0071 §4: the process that names a session is the one whose record
+  // names it. Another session's id is refused, and nothing is registered.
+  test("a name the parent process does not run is refused as unknown_peer", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    try {
+      const reply = await pipe.ask(nameOf(NEXT, configDir));
+      expect(reply.ok).toBe(false);
+      const refusal = refusedReply("module_hello", JSON.stringify(reply)).error;
+      expect(refusal.code).toBe("unknown_peer");
+      expect(refusal.msg).toBe(
+        `process ${String(process.pid)} runs session ${SID}, not ${NEXT} (its id may have just changed: /clear, /resume)`,
+      );
+      expect(ctx.daemon.sidecarRuns.liveOf(NEXT)).toEqual([]);
+      expect(ctx.daemon.sessions.has(NEXT)).toBe(false);
+      // Nothing of a session is served on a connection whose name was refused.
+      expect((await pipe.ask({ op: "peer_list" })).ok).toBe(false);
+    } finally {
+      await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("a parent that is not a session in a dir the daemon reaches is refused", async () => {
+    const { ctx } = await started();
+    const pipe = openPipe(ctx);
+    try {
+      const elsewhere = path.join(ctx.base, "no-such-config");
+      const reply = await pipe.ask(nameOf(SID, elsewhere));
+      const refusal = refusedReply("module_hello", JSON.stringify(reply)).error;
+      expect([refusal.code, refusal.msg]).toEqual([
+        "unknown_peer",
+        `process ${String(process.pid)} is not a Claude Code session in a config dir this daemon reaches`,
+      ]);
+    } finally {
+      await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // A connection that is not a module's pipe: this process connects itself,
+  // so the parent the daemon reads is the test runner's, which runs no
+  // session. Naming this process's session from here is refused.
+  test("a process that is not the session's child cannot name it", async () => {
+    const { ctx, configDir } = await started();
+    const client = await connect(ctx.sock);
+    try {
+      const refusal = await client.requestError({
+        op: "module_hello",
+        sid: SID,
+        protocol: PROTOCOL_VERSION,
+        config_dir: configDir,
+        run_id: RUN,
+        started_at: 1,
+      });
+      expect(refusal.error.code).toBe("unknown_peer");
+      expect(ctx.daemon.sidecarRuns.liveOf(SID)).toEqual([]);
+    } finally {
+      client.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // DR-0071 Q3: /clear and /resume name the run again on the same pipe. The
+  // daemon reads the same process's record again for each name.
+  test("named again under a new id on the same pipe: the record is read again", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    try {
+      expect((await pipe.ask(nameOf(SID, configDir))).ok).toBe(true);
+      // Before Claude Code has rewritten its record, the new id is refused.
+      expect((await pipe.ask(nameOf(NEXT, configDir))).ok).toBe(false);
+      recordSession(configDir, process.pid, NEXT);
+      expect((await pipe.ask(nameOf(NEXT, configDir))).ok).toBe(true);
+      expect(ctx.daemon.sidecarRuns.liveOf(SID)).toEqual([]);
+      expect(ctx.daemon.sidecarRuns.liveOf(NEXT).map((r) => r.runId)).toEqual([RUN]);
+      // The old id is the process's no more.
+      expect((await pipe.ask(nameOf(SID, configDir))).ok).toBe(false);
+    } finally {
+      await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // DR-0071 Q9: until the daemon's requests move to the pipe, the module
+  // names its run on both its sidecar's connection and its pipe. One run.
+  test("the run its sidecar names too is one run, live until both connections close", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    const sidecar = await sessionConn(ctx, SID, { config_dir: configDir });
+    try {
+      await sidecar.requestOk({
+        op: "sidecar_hello",
+        run_id: RUN,
+        started_at: 1_791_955_713_123,
+        config_dir: configDir,
+        hyoui_session_id: "hy-1",
+      });
+      expect((await pipe.ask(nameOf(SID, configDir))).ok).toBe(true);
+      expect(ctx.daemon.sidecarRuns.liveOf(SID).length).toBe(1);
+      expect(ctx.daemon.sidecarRuns.namersOf(SID, RUN)).toEqual(["sidecar", "pipe"]);
+      await pipe.close();
+      await until(() => ctx.daemon.sidecarRuns.namersOf(SID, RUN).join() === "sidecar");
+      expect(ctx.daemon.sidecarRuns.liveOf(SID).length).toBe(1);
+      // The pid the pipe brought stays the run's.
+      expect(ctx.daemon.sidecarRuns.liveOf(SID)[0]?.pid).toBe(process.pid);
+      sidecar.close();
+      await until(() => ctx.daemon.sidecarRuns.liveOf(SID).length === 0);
+    } finally {
+      sidecar.close();
+      pipe.proc.kill();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("POST /op refuses it: it needs a connection that stays open", async () => {
+    const { ctx, configDir } = await started();
+    ctx.daemon.opHttp = listenOpHttp(ctx.daemon);
+    try {
+      const res = await fetch("http://ccmsg/op", {
+        unix: ctx.daemon.paths.httpSock,
+        method: "POST",
+        body: JSON.stringify({
+          ...nameOf(SID, configDir),
+          hello: { sid: SID, protocol: PROTOCOL_VERSION },
+        }),
+      });
+      const refusal = refusedReply("module_hello", await res.text()).error;
+      expect(refusal.msg).toContain("op 'module_hello' needs a connection that stays open");
+      expect(ctx.daemon.sidecarRuns.liveOf(SID)).toEqual([]);
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+describe("parentPid", () => {
+  test("this process's parent", () => {
+    expect(parentPid(process.pid)).toBe(process.ppid);
+  });
+
+  test("no such process, and no pid", () => {
+    expect(parentPid(2 ** 30)).toBeUndefined();
+    expect(parentPid(0)).toBeUndefined();
+    expect(parentPid(-1)).toBeUndefined();
+  });
+
+  // The command name sits in parentheses and may hold both spaces and
+  // parentheses itself.
+  test("a /proc stat line is read after the last parenthesis", () => {
+    expect(parentOfStat("123 (a) b (c) S 456 123 123 0 -1")).toBe(456);
+    expect(parentOfStat("123 (bun) S 0 1 1")).toBeUndefined();
+    expect(parentOfStat("")).toBeUndefined();
+  });
+});

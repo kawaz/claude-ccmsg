@@ -808,6 +808,43 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
       { op: "sidecar_hello", run_id: "abc", started_at: 1, config_dir: "" },
     ],
   },
+  module_hello: {
+    ok: {
+      op: "module_hello",
+      sid: "11111111-2222-4333-8444-555555555555",
+      protocol: PROTOCOL_VERSION,
+      ccmsg_version: "9.9.9",
+      cwd: "/w",
+      repo_root: "/",
+      branch: "main",
+      config_dir: "/h/.claude",
+      run_id: "mgq1k2x3abcd1234",
+      started_at: 1_791_955_713_123,
+      hyoui_session_id: "hy-1",
+    },
+    bad: [
+      { op: "module_hello", protocol: PROTOCOL_VERSION, run_id: "abc", started_at: 1 },
+      { op: "module_hello", sid: "", protocol: PROTOCOL_VERSION, run_id: "abc", started_at: 1 },
+      { op: "module_hello", sid: "s", run_id: "abc", started_at: 1 },
+      {
+        op: "module_hello",
+        sid: "s",
+        protocol: { major: PROTOCOL_VERSION.major + 1, minor: 0 },
+        run_id: "abc",
+        started_at: 1,
+      },
+      { op: "module_hello", sid: "s", protocol: PROTOCOL_VERSION, run_id: "../x", started_at: 1 },
+      { op: "module_hello", sid: "s", protocol: PROTOCOL_VERSION, run_id: "abc", started_at: 0 },
+      {
+        op: "module_hello",
+        sid: "s",
+        protocol: PROTOCOL_VERSION,
+        run_id: "abc",
+        started_at: 1,
+        config_dir: "",
+      },
+    ],
+  },
   session_facts: {
     ok: {
       op: "session_facts",

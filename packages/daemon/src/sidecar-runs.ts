@@ -1,10 +1,17 @@
-// The live runs of each session, as their sidecars name them (DR-0035 §3).
+// The live runs of each session, as their sidecars and their modules' pipes
+// name them (DR-0035 §3, DR-0071 §1).
 //
 // A session's hooks module starts a sidecar, which binds `<sid>.<run id>.sock`
 // and names the run to the daemon (sidecar_hello) on a connection it keeps
 // open. The run is live while that connection is: a name is how a run arrives
 // and a close is how it goes, so nothing here watches the sidecar directory or
 // looks at processes to find runs.
+//
+// A module of DR-0071 also names the same run on the connection its pipe
+// holds (module_hello), whose harness process the daemon checked from the
+// kernel. Until the daemon's requests move to the pipe (DR-0071 §6, stage 4),
+// one run has both names: it is one run, live while either connection is
+// open, and still written to at its sidecar's socket (DR-0071 Q9).
 //
 // The sidecar does not know its harness's pid (finding it needs `ps`, which a
 // sandboxed session cannot run). The daemon ties a run to its harness process
@@ -67,8 +74,18 @@ export interface SidecarRunsDeps {
   now(): number;
 }
 
+/** Which connection named a run: its sidecar's (sidecar_hello), or its
+ * module's pipe (module_hello), which comes with the harness process the
+ * daemon checked. */
+export type RunNamer = { kind: "sidecar" } | { kind: "pipe"; pid: number };
+
+const BY_SIDECAR: RunNamer = { kind: "sidecar" };
+
+/** A run and the connections that hold its name: one of each kind at most,
+ * the newest of its kind. */
 interface Held {
-  owner: object;
+  sidecar?: object;
+  pipe?: { owner: object; pid: number };
   run: SidecarRun;
   namedAt: number;
 }
@@ -83,7 +100,8 @@ interface Served {
 
 export class SidecarRuns {
   readonly #deps: SidecarRunsDeps;
-  /** By `<sid>.<run id>`: one sidecar names a run of a session at a time. */
+  /** By `<sid>.<run id>`: one sidecar and one pipe name a run of a session
+   * at a time. */
   readonly #runs = new Map<string, Held>();
   /** The run each connection named. */
   readonly #byOwner = new Map<object, string>();
@@ -93,23 +111,42 @@ export class SidecarRuns {
     this.#deps = deps;
   }
 
-  /** Take the name `hello` on the connection `owner`. A run named again (its
-   * sidecar was started again) is held by the newer connection, and the
-   * older one's close no longer takes it away. `rows` are the agents poll's
-   * latest, for the run's pid; a run not listed there yet gets its pid from a
-   * later poll (reconcile). */
-  announce(owner: object, hello: SidecarRunHello, rows: readonly AgentRow[]): SidecarRun {
-    this.leave(owner);
+  /** Take the name `hello` on the connection `owner`, which `by` says is a
+   * sidecar's or a pipe's. A run named again by the same kind of connection
+   * (its sidecar was started again, its module's pipe was opened again) is
+   * held by the newer one, and the older one's close no longer takes it
+   * away; a run named by both kinds is one run, held until both close. `rows`
+   * are the agents poll's latest, for the pid of a run its sidecar alone
+   * names; a run not listed there yet gets its pid from a later poll
+   * (reconcile). A pipe's name brings the pid the daemon checked, which no
+   * row overrides. */
+  announce(
+    owner: object,
+    hello: SidecarRunHello,
+    rows: readonly AgentRow[],
+    by: RunNamer = BY_SIDECAR,
+  ): SidecarRun {
     const key = runKey(hello.sid, hello.runId);
+    if (this.#byOwner.get(owner) !== key) this.leave(owner);
+    const held = this.#runs.get(key);
+    const pipe = by.kind === "pipe" ? { owner, pid: by.pid } : held?.pipe;
     const run: SidecarRun = {
       ...hello,
       socket: path.join(this.#deps.sidecarDir, sidecarSocketName(hello.sid, hello.runId)),
     };
-    const pid = this.#pidAmong(run, rows);
+    const pid = pipe?.pid ?? this.#pidAmong(run, rows);
     if (pid !== undefined) run.pid = pid;
-    const replaced = this.#runs.get(key);
-    if (replaced !== undefined) this.#byOwner.delete(replaced.owner);
-    this.#runs.set(key, { owner, run, namedAt: this.#deps.now() });
+    const sidecar = by.kind === "sidecar" ? owner : held?.sidecar;
+    if (held !== undefined) {
+      const replaced = by.kind === "sidecar" ? held.sidecar : held.pipe?.owner;
+      if (replaced !== undefined && replaced !== owner) this.#byOwner.delete(replaced);
+    }
+    this.#runs.set(key, {
+      ...(sidecar !== undefined ? { sidecar } : {}),
+      ...(pipe !== undefined ? { pipe } : {}),
+      run,
+      namedAt: this.#deps.now(),
+    });
     this.#byOwner.set(owner, key);
     const served = this.#served.get(hello.runId) ?? { sids: new Set<string>() };
     served.sids.add(hello.sid);
@@ -118,16 +155,32 @@ export class SidecarRuns {
     return run;
   }
 
-  /** The connection `owner` closed: the run it named, if it still holds it,
-   * is gone. True when a run went. */
+  /** The connection `owner` closed: the name it holds, if it still holds
+   * one, is let go of, and the run goes once no connection names it. True
+   * when a run went. */
   leave(owner: object): boolean {
     const key = this.#byOwner.get(owner);
     if (key === undefined) return false;
     this.#byOwner.delete(owner);
     const held = this.#runs.get(key);
-    if (held === undefined || held.owner !== owner) return false;
+    if (held === undefined) return false;
+    if (held.sidecar === owner) held.sidecar = undefined;
+    else if (held.pipe?.owner === owner) held.pipe = undefined;
+    else return false;
+    if (held.sidecar !== undefined || held.pipe !== undefined) return false;
     this.#drop(key, held.run);
     return true;
+  }
+
+  /** Which kinds of connection name the run `runId` of `sid` now, sidecar
+   * first; empty when none does. */
+  namersOf(sid: string, runId: string): RunNamer["kind"][] {
+    const held = this.#runs.get(runKey(sid, runId));
+    if (held === undefined) return [];
+    return [
+      ...(held.sidecar !== undefined ? (["sidecar"] as const) : []),
+      ...(held.pipe !== undefined ? (["pipe"] as const) : []),
+    ];
   }
 
   /** The live runs of `sid`, oldest first — the order user_prompt asks
@@ -171,7 +224,7 @@ export class SidecarRuns {
       const { run } = held;
       if (run.pid !== undefined) {
         if (!this.#deps.isAlive(run.pid)) {
-          this.#byOwner.delete(held.owner);
+          this.#forgetOwners(held);
           this.#drop(key, run);
           dropped.push(run);
         }
@@ -189,7 +242,7 @@ export class SidecarRuns {
       const dirAnswered =
         run.configDir === undefined ? answered.size > 0 : answered.has(run.configDir);
       if (held.namedAt < begunAt && dirAnswered && !listed) {
-        this.#byOwner.delete(held.owner);
+        this.#forgetOwners(held);
         this.#drop(key, run);
         dropped.push(run);
       }
@@ -198,6 +251,11 @@ export class SidecarRuns {
       if (served.leftAt !== undefined && served.leftAt < begunAt) this.#served.delete(runId);
     }
     return { found, dropped };
+  }
+
+  #forgetOwners(held: Held): void {
+    if (held.sidecar !== undefined) this.#byOwner.delete(held.sidecar);
+    if (held.pipe !== undefined) this.#byOwner.delete(held.pipe.owner);
   }
 
   #drop(key: string, run: SidecarRun): void {

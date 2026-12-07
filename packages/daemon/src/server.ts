@@ -156,6 +156,9 @@ import {
 import { deriveLocation, type LocationRead, timedLocationIo } from "./repo-derive.ts";
 import { fsProbeSpec, probeFs } from "./fs-probe.ts";
 import { normalizeConfigDir } from "./config-dir.ts";
+import { parentPid } from "./parent-pid.ts";
+import { socketPeerPid } from "./peer-pid.ts";
+import { sessionOfProcess } from "./process-session.ts";
 import { PeerInjector } from "./peer-inject.ts";
 import { createMidIssuer } from "./mid-issuer.ts";
 import {
@@ -362,6 +365,11 @@ export interface Conn {
    * line and the `ws closed` line that ends the same connection cannot be
    * paired. UDS conns carry no label — the session they hello as names them. */
   id?: string;
+  /** The process at the other end of the connection, as the kernel tells
+   * it (peer-pid.ts): read at the first call and kept, as a connection's
+   * other end does not change. Present on daemon.sock's connections, the
+   * transport whose peer can be told; undefined when the read fails. */
+  peerPid?: () => number | undefined;
 }
 
 interface SessionEntry {
@@ -2033,7 +2041,7 @@ function refuseOtherMajor(
 
 /** What a hello claims about its own build: `ccmsg_version`, and the protocol
  * version it speaks. An empty version names none. */
-function readClientBuild(hello: HelloRequest): ClientBuild {
+function readClientBuild(hello: Pick<HelloRequest, "ccmsg_version" | "protocol">): ClientBuild {
   const version = hello.ccmsg_version;
   return { ...(version ? { version } : {}), protocol: hello.protocol };
 }
@@ -2970,6 +2978,97 @@ async function handleOneRequest(
   }
 }
 
+/** What a session's hello says of the session (role "session"), as the
+ * daemon adopts it: the sid checked to be a session id, the config dir, the
+ * transcript and the location read; or why the hello is refused. `took`
+ * gets how long each read took. A hello on daemon.sock and a module's
+ * module_hello read the session the same way. */
+async function sessionIdentityOf(
+  daemon: Daemon,
+  req: Pick<
+    HelloRequest,
+    "sid" | "cwd" | "transcript_path" | "repo_root" | "branch" | "config_dir"
+  >,
+  took: HelloReads & { locationReads: LocationRead[] },
+): Promise<SessionIdentity | string> {
+  const { locationReads } = took;
+  // A session is named by its Claude Code session id (a UUID). The sid
+  // ends up in places other programs read — the name of its sidecar's
+  // socket, the `from` of the envelope a recipient answers by — so
+  // nothing else is taken as one.
+  if (!req.sid || !isSessionIdShape(req.sid)) {
+    return "session hello requires sid: a Claude Code session id (lowercase UUID)";
+  }
+  // The config dir is not validated beyond "absolute path, canonically
+  // spelled": the value is compared with another session's announcement
+  // and searched for this sid's own `projects/<project>/<sid>.jsonl`, the
+  // shape an announced transcript_path is pinned to as well, and a
+  // session that lies about it can at most mislabel its own view of who
+  // is natively reachable.
+  const configDir = normalizeConfigDir(req.config_dir);
+  // Announced-and-validated path, else the session's own
+  // projects/<sid>.jsonl found on disk, under the config dir the session
+  // names first and the detected ones after it (DR-0009 §7): a session's
+  // hello names no transcript (nothing tells the hooks module its path,
+  // DR-0039 Consequences), its transcript is in its own config dir, and
+  // that dir need not be one of `~/.claude*`.
+  //
+  // Design rationale: a hello that announces none keeps the path already
+  // adopted for this sid (registerSession keeps it too) without searching
+  // again. The search reads `projects/` of the config dirs until it finds
+  // the file, and a hooks module hellos with every request it makes
+  // (DR-0046), each change of its facts among them.
+  const adopted =
+    req.transcript_path === undefined
+      ? daemon.sessions.get(req.sid)?.meta.transcript_path
+      : undefined;
+  let lap = performance.now();
+  const transcriptPath =
+    adopted ??
+    (await adoptTranscriptPath(req.sid, req.transcript_path, () =>
+      configDir !== undefined ? [configDir, ...homeConfigDirs(daemon)] : homeConfigDirs(daemon),
+    ));
+  took.transcript = performance.now() - lap;
+  lap = performance.now();
+  // A session names its own cwd, so the spelling is whatever its shell
+  // had (`/tmp/x` where the real directory is `/private/tmp/x`).
+  // `repo_root` is realpath'd by validateRepoRoot before adoption, and
+  // every containment check downstream compares against realpath'd
+  // roots — so canonicalize cwd at adoption too, and the two halves of
+  // `repo_root ?? cwd` stop disagreeing about how a path is spelled.
+  // This matters most for sessions that never announce a repo_root:
+  // there the raw cwd *is* the containment root the webui hands back to
+  // the daemon. Unresolvable cwd keeps its literal spelling (fail-open,
+  // same as before) and resolveRoot rejects it later as it always did.
+  // Empty stays empty — that is the hello saying it cannot name the
+  // session's location (DR-0003 §3 「所在の正本」), and realpath would
+  // answer it with this daemon process's own working directory.
+  const cwd = req.cwd ? await realpathOrSelf(req.cwd) : "";
+  took.cwd = performance.now() - lap;
+  lap = performance.now();
+  const repoRoot = await validateRepoRoot(cwd, req.repo_root, daemon.home);
+  took.repoRoot = performance.now() - lap;
+  lap = performance.now();
+  // vcs and repository are never announced: a hello that names a cwd
+  // always derives them (a few small file reads, no spawn).
+  // vcs.branch is the one part a hello also names: the announced branch
+  // wins there, as it is the only source of a jj bookmark.
+  // Fail-open: unresolvable stays absent and hello proceeds regardless.
+  const derived = await deriveLocation(cwd, timedLocationIo(locationReads));
+  took.location = performance.now() - lap;
+  const vcs = derived.vcs && req.branch ? { ...derived.vcs, branch: req.branch } : derived.vcs;
+  return {
+    role: "session",
+    sid: req.sid,
+    cwd,
+    ...(vcs ? { vcs } : {}),
+    ...(derived.repository ? { repository: derived.repository } : {}),
+    ...(transcriptPath ? { transcript_path: transcriptPath } : {}),
+    ...(repoRoot ? { repo_root: repoRoot } : {}),
+    ...(configDir ? { config_dir: configDir } : {}),
+  };
+}
+
 /** The requests by which a session works, which move its `last_activity_at` (DR-0053 §3): rows going into its conversation (`transcript_push`, its hooks module's), and what its agent asks of ccmsg (a message, a notice, the peers to send to, a launch, a request for permission). Each of these is a row of the session's transcript too. The rest is not the session working: a hello is a client connecting (a hooks module's every request says one first, DR-0046, and a sidecar's names itself again whenever the daemon starts), `sidecar_hello` and `sidecar_reply` are its sidecar naming a run and answering what the daemon asked, `session_facts` is what the module knows (also sent when a person changes an override from the webui), and the reads (ping, peers, read, ...) change nothing.
  *
  * Design rationale: a list of what counts rather than of what does not, so an op added later moves no one's idle time until it is put here. */
@@ -2997,6 +3096,119 @@ function clipRefusal(summary: string): string {
     : `${summary.slice(0, REFUSAL_MAX_CHARS)}… (${summary.length - REFUSAL_MAX_CHARS} more characters)`;
 }
 
+/** A module's pipe names its run (module_hello, DR-0071 §3–§4): the session
+ * is the one the pipe's parent process runs, as its `sessions/<pid>.json`
+ * says; a name that does not match it is refused as `unknown_peer`. Taken,
+ * the connection hellos as the session (with where the name says it is) and
+ * holds the run's name until it closes. Named again on the same connection
+ * (the session's id changed: /clear, /resume), the same process is read
+ * again: the pid is read once per connection, its file at every name.
+ *
+ * The parent's file is looked for in the config dirs the daemon reaches, and
+ * in the dir the name gives: a session's hello on daemon.sock adds its own
+ * dir to the reach (sessionScope), and so does this name, so it is not
+ * refused for coming before its session's first hello (`ccmsg sidecar
+ * begin`, which starts beside it). Only the session the parent's own record
+ * names is taken, wherever it was found. */
+async function nameModuleRun(
+  daemon: Daemon,
+  conn: Conn,
+  req: Extract<Request, { op: "module_hello" }>,
+): Promise<void> {
+  const pid = conn.peerPid?.();
+  if (pid === undefined) {
+    sendErr(
+      conn,
+      ErrorCode.unknown_peer,
+      "the process at the other end of the socket cannot be told",
+    );
+    return;
+  }
+  const harness = parentPid(pid);
+  if (harness === undefined) {
+    sendErr(conn, ErrorCode.unknown_peer, `the parent of process ${String(pid)} cannot be read`);
+    return;
+  }
+  const scope = sessionScope(daemon);
+  const named = normalizeConfigDir(req.config_dir);
+  // The named dir is searched whichever session its record names: a record
+  // of another session than the name's is refused below as a mismatch.
+  const reach: AgentsScope =
+    named === undefined
+      ? scope
+      : {
+          dirs: scope.dirs.includes(named) ? scope.dirs : [...scope.dirs, named],
+          has: (configDir, sid) => configDir === named || scope.has(configDir, sid),
+        };
+  const session = await sessionOfProcess(reach, harness);
+  if ("why" in session) {
+    daemon.log.warn(`module_hello ${req.sid} refused: ${session.why}`);
+    sendErr(conn, ErrorCode.unknown_peer, session.why);
+    return;
+  }
+  if (session.sid !== req.sid) {
+    const why = `process ${String(harness)} runs session ${session.sid}, not ${req.sid} (its id may have just changed: /clear, /resume)`;
+    daemon.log.warn(`module_hello refused: ${why}`);
+    sendErr(conn, ErrorCode.unknown_peer, why);
+    return;
+  }
+  daemon.staleClients.delete(req.sid);
+  const helloStarted = performance.now();
+  const timerLate = timerLateness();
+  const took: HelloReads & { locationReads: LocationRead[] } = {
+    transcript: 0,
+    cwd: 0,
+    repoRoot: 0,
+    location: 0,
+    locationReads: [],
+    timerLateMs: 0,
+  };
+  const identity = await sessionIdentityOf(
+    daemon,
+    {
+      sid: req.sid,
+      config_dir: session.configDir,
+      ...(req.cwd !== undefined ? { cwd: req.cwd } : {}),
+      ...(req.repo_root !== undefined ? { repo_root: req.repo_root } : {}),
+      ...(req.branch !== undefined ? { branch: req.branch } : {}),
+    },
+    took,
+  );
+  if (typeof identity === "string") {
+    sendErr(conn, ErrorCode.invalid_args, identity);
+    return;
+  }
+  // The connection may have closed while the files were read: nothing is
+  // registered for a pipe nobody holds (handleOneRequest's teardown would
+  // undo the identity, not the run).
+  if (!daemon.connections.has(conn)) return;
+  conn.identity = identity;
+  registerSession(daemon, identity, readClientBuild(req));
+  took.timerLateMs = timerLate();
+  const slow = slowHelloText(identity.sid, performance.now() - helloStarted, took);
+  if (slow !== undefined) daemon.log.warn(slow);
+  const run = daemon.sidecarRuns.announce(
+    conn,
+    {
+      sid: identity.sid,
+      runId: req.run_id,
+      startedAt: req.started_at,
+      configDir: session.configDir,
+      ...(req.hyoui_session_id !== undefined ? { hyouiSessionId: req.hyoui_session_id } : {}),
+    },
+    agentRows(daemon.agentsPoller.cache.agents),
+    { kind: "pipe", pid: harness },
+  );
+  daemon.log.info(
+    `module ${run.sid}.${run.runId} named pid=${String(harness)} pipe=${String(pid)}` +
+      (run.hyouiSessionId !== undefined ? " terminal" : " no terminal") +
+      ` named by ${daemon.sidecarRuns.namersOf(run.sid, run.runId).join("+")};` +
+      ` live runs of the session: ${String(daemon.sidecarRuns.liveOf(run.sid).length)}`,
+  );
+  send(conn, { ok: true });
+  refreshReadiness(daemon);
+}
+
 async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void> {
   switch (req.op) {
     case "hello": {
@@ -3009,7 +3221,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       const helloStarted = performance.now();
       const timerLate = timerLateness();
       const locationReads: LocationRead[] = [];
-      const took: HelloReads = {
+      const took: HelloReads & { locationReads: LocationRead[] } = {
         transcript: 0,
         cwd: 0,
         repoRoot: 0,
@@ -3028,89 +3240,12 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
             (ua ? ` ua=${ua}` : ""),
         );
       } else {
-        // A session is named by its Claude Code session id (a UUID). The sid
-        // ends up in places other programs read — the name of its sidecar's
-        // socket, the `from` of the envelope a recipient answers by — so
-        // nothing else is taken as one.
-        if (!req.sid || !isSessionIdShape(req.sid)) {
-          sendErr(
-            conn,
-            ErrorCode.invalid_args,
-            "session hello requires sid: a Claude Code session id (lowercase UUID)",
-          );
+        const read = await sessionIdentityOf(daemon, req, took);
+        if (typeof read === "string") {
+          sendErr(conn, ErrorCode.invalid_args, read);
           return;
         }
-        // The config dir is not validated beyond "absolute path, canonically
-        // spelled": the value is compared with another session's announcement
-        // and searched for this sid's own `projects/<project>/<sid>.jsonl`, the
-        // shape an announced transcript_path is pinned to as well, and a
-        // session that lies about it can at most mislabel its own view of who
-        // is natively reachable.
-        const configDir = normalizeConfigDir(req.config_dir);
-        // Announced-and-validated path, else the session's own
-        // projects/<sid>.jsonl found on disk, under the config dir the session
-        // names first and the detected ones after it (DR-0009 §7): a session's
-        // hello names no transcript (nothing tells the hooks module its path,
-        // DR-0039 Consequences), its transcript is in its own config dir, and
-        // that dir need not be one of `~/.claude*`.
-        //
-        // Design rationale: a hello that announces none keeps the path already
-        // adopted for this sid (registerSession keeps it too) without searching
-        // again. The search reads `projects/` of the config dirs until it finds
-        // the file, and a hooks module hellos with every request it makes
-        // (DR-0046), each change of its facts among them.
-        const adopted =
-          req.transcript_path === undefined
-            ? daemon.sessions.get(req.sid)?.meta.transcript_path
-            : undefined;
-        let lap = performance.now();
-        const transcriptPath =
-          adopted ??
-          (await adoptTranscriptPath(req.sid, req.transcript_path, () =>
-            configDir !== undefined
-              ? [configDir, ...homeConfigDirs(daemon)]
-              : homeConfigDirs(daemon),
-          ));
-        took.transcript = performance.now() - lap;
-        lap = performance.now();
-        // A session names its own cwd, so the spelling is whatever its shell
-        // had (`/tmp/x` where the real directory is `/private/tmp/x`).
-        // `repo_root` is realpath'd by validateRepoRoot before adoption, and
-        // every containment check downstream compares against realpath'd
-        // roots — so canonicalize cwd at adoption too, and the two halves of
-        // `repo_root ?? cwd` stop disagreeing about how a path is spelled.
-        // This matters most for sessions that never announce a repo_root:
-        // there the raw cwd *is* the containment root the webui hands back to
-        // the daemon. Unresolvable cwd keeps its literal spelling (fail-open,
-        // same as before) and resolveRoot rejects it later as it always did.
-        // Empty stays empty — that is the hello saying it cannot name the
-        // session's location (DR-0003 §3 「所在の正本」), and realpath would
-        // answer it with this daemon process's own working directory.
-        const cwd = req.cwd ? await realpathOrSelf(req.cwd) : "";
-        took.cwd = performance.now() - lap;
-        lap = performance.now();
-        const repoRoot = await validateRepoRoot(cwd, req.repo_root, daemon.home);
-        took.repoRoot = performance.now() - lap;
-        lap = performance.now();
-        // vcs and repository are never announced: a hello that names a cwd
-        // always derives them (a few small file reads, no spawn).
-        // vcs.branch is the one part a hello also names: the announced branch
-        // wins there, as it is the only source of a jj bookmark.
-        // Fail-open: unresolvable stays absent and hello proceeds regardless.
-        const derived = await deriveLocation(cwd, timedLocationIo(locationReads));
-        took.location = performance.now() - lap;
-        const vcs =
-          derived.vcs && req.branch ? { ...derived.vcs, branch: req.branch } : derived.vcs;
-        newId = {
-          role: "session",
-          sid: req.sid,
-          cwd,
-          ...(vcs ? { vcs } : {}),
-          ...(derived.repository ? { repository: derived.repository } : {}),
-          ...(transcriptPath ? { transcript_path: transcriptPath } : {}),
-          ...(repoRoot ? { repo_root: repoRoot } : {}),
-          ...(configDir ? { config_dir: configDir } : {}),
-        };
+        newId = read;
       }
       conn.identity = newId;
       // pushes ev:"peers" itself.
@@ -4428,6 +4563,11 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       return;
     }
 
+    case "module_hello": {
+      await nameModuleRun(daemon, conn, req);
+      return;
+    }
+
     case "session_facts": {
       // The sender is the session the facts are of: its hooks module asks
       // `POST /op` (op-http.ts) under that session's hello.
@@ -5556,6 +5696,7 @@ export function listenUds(daemon: Daemon): Listener {
     unix: daemon.paths.sock,
     socket: {
       open(socket) {
+        let peer: { pid: number | undefined } | undefined;
         const conn: Conn = {
           write(line) {
             const state = socket.data;
@@ -5564,6 +5705,10 @@ export function listenUds(daemon: Daemon): Listener {
           },
           identity: null,
           subscribed: false,
+          peerPid: () => {
+            peer ??= { pid: socketPeerPid(socket) };
+            return peer.pid;
+          },
         };
         socket.data = { conn, decoder: new TextDecoder(), buffer: "", pending: [] };
         daemon.connections.add(conn);

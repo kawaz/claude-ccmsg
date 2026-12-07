@@ -532,6 +532,38 @@ export const SidecarHelloRequestSchema = v.object({
 });
 export type SidecarHelloRequest = Output<typeof SidecarHelloRequestSchema>;
 
+/** A session's hooks module names its run, as the session, on the connection
+ * its pipe holds to the daemon (`ccmsg sidecar pipe`, DR-0071 §3): the hello
+ * of the connection and the name of the run in one line. It is the first
+ * line on the connection, and again whenever the session changes its id
+ * (/clear, /resume).
+ *
+ * The daemon does not take the session from the line alone: it reads the
+ * process at the other end of the connection (the pipe) from the kernel,
+ * takes that process's parent as the Claude Code process, and checks `sid`
+ * against the parent's `sessions/<pid>.json` (DR-0071 §4); a mismatch is
+ * refused as `unknown_peer`. The run counts among the session's live runs
+ * until the connection closes. */
+export const ModuleHelloRequestSchema = v.object({
+  op: v.literal("module_hello"),
+  sid: SessionIdSchema,
+  protocol: HelloRequestSchema.entries.protocol,
+  ccmsg_version: v.optional(v.string()),
+  /** Where the session is, as `ccmsg sidecar begin` wrote it to the
+   * session's state file (DR-0071 Q4); each absent while the file does not
+   * say it. */
+  cwd: v.optional(v.string()),
+  repo_root: v.optional(v.string()),
+  branch: v.optional(v.string()),
+  /** The run's CLAUDE_CONFIG_DIR as its hooks module reads it; absent when
+   * the variable is unset. */
+  config_dir: SidecarHelloRequestSchema.entries.config_dir,
+  run_id: SidecarHelloRequestSchema.entries.run_id,
+  started_at: SidecarHelloRequestSchema.entries.started_at,
+  hyoui_session_id: SidecarHelloRequestSchema.entries.hyoui_session_id,
+});
+export type ModuleHelloRequest = Output<typeof ModuleHelloRequestSchema>;
+
 /** Hand the daemon what a session's hooks module knows of its session
  * through Claude Code itself (session role, DR-0035 §3): `ccmsg sidecar
  * facts` sends it each time a part moves. The facts are the session's (its

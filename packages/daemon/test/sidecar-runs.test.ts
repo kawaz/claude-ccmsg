@@ -213,3 +213,94 @@ describe("a session that changed its id (/clear, /resume)", () => {
     expect(runs.movedOn(SID)).toBe(false);
   });
 });
+
+// DR-0071 Q9: until the daemon's requests move to the pipe, a module names
+// its run on its sidecar's connection and on its pipe. It is one run, live
+// while either connection is open, written to at its sidecar's socket.
+describe("a run its sidecar and its module's pipe both name", () => {
+  const PIPE = { kind: "pipe", pid: 300 } as const;
+
+  test("one run, which goes once both connections closed", () => {
+    const { runs } = registry();
+    const sidecar = {};
+    const pipe = {};
+    runs.announce(sidecar, hello(), []);
+    runs.announce(pipe, hello(), [], PIPE);
+    expect(runs.liveOf(SID).map((r) => r.socket)).toEqual([`/sidecars/${SID}.run1.sock`]);
+    expect(runs.namersOf(SID, "run1")).toEqual(["sidecar", "pipe"]);
+    expect(runs.leave(pipe)).toBe(false);
+    expect(runs.namersOf(SID, "run1")).toEqual(["sidecar"]);
+    expect(runs.liveOf(SID).length).toBe(1);
+    expect(runs.leave(sidecar)).toBe(true);
+    expect(runs.liveOf(SID)).toEqual([]);
+    expect(runs.namersOf(SID, "run1")).toEqual([]);
+  });
+
+  test("the pipe's name alone keeps the run live, and its close takes it away", () => {
+    const { runs } = registry();
+    const sidecar = {};
+    const pipe = {};
+    runs.announce(pipe, hello(), [], PIPE);
+    runs.announce(sidecar, hello(), []);
+    expect(runs.leave(sidecar)).toBe(false);
+    expect(runs.liveOf(SID).length).toBe(1);
+    expect(runs.leave(pipe)).toBe(true);
+    expect(runs.liveOf(SID)).toEqual([]);
+  });
+
+  // The pipe's pid is the one the daemon checked from the kernel; the
+  // agents poll's nearest start is a guess, and does not replace it.
+  test("the pid the pipe brought stays the run's when its sidecar names it again", () => {
+    const { runs } = registry();
+    runs.announce({}, hello(), [], PIPE);
+    expect(runs.announce({}, hello(), [row(100, T0 + 300)]).pid).toBe(300);
+    expect(runs.liveOf(SID)[0]?.pid).toBe(300);
+  });
+
+  test("the same pipe naming the run again holds it as before", () => {
+    const { runs } = registry();
+    const pipe = {};
+    runs.announce(pipe, hello(), [], PIPE);
+    runs.announce(pipe, hello(), [], PIPE);
+    expect(runs.liveOf(SID).length).toBe(1);
+    expect(runs.leave(pipe)).toBe(true);
+  });
+
+  // /clear: the pipe names the run under the new id; the old id's run stays
+  // while the old sidecar still names it.
+  test("a pipe that names the run under another id lets go of the old one", () => {
+    const { runs } = registry();
+    const sidecar = {};
+    const pipe = {};
+    runs.announce(sidecar, hello(), []);
+    runs.announce(pipe, hello(), [], PIPE);
+    runs.announce(pipe, hello({ sid: OTHER }), [], PIPE);
+    expect(runs.namersOf(SID, "run1")).toEqual(["sidecar"]);
+    expect(runs.namersOf(OTHER, "run1")).toEqual(["pipe"]);
+    expect(runs.leave(sidecar)).toBe(true);
+    expect(runs.movedOn(SID)).toBe(true);
+  });
+
+  test("a pipe opened again holds the run; the old pipe's close does not take it", () => {
+    const { runs } = registry();
+    const first = {};
+    const second = {};
+    runs.announce(first, hello(), [], PIPE);
+    runs.announce(second, hello(), [], PIPE);
+    expect(runs.leave(first)).toBe(false);
+    expect(runs.liveOf(SID).length).toBe(1);
+    expect(runs.leave(second)).toBe(true);
+  });
+
+  test("a harness gone drops the run from both connections", () => {
+    const { runs, alive } = registry();
+    const sidecar = {};
+    const pipe = {};
+    runs.announce(sidecar, hello(), []);
+    runs.announce(pipe, hello(), [], PIPE);
+    alive.delete(300);
+    expect(runs.reconcile({ agents: [], answeredDirs: [DIR] }, T0).dropped.length).toBe(1);
+    expect(runs.leave(sidecar)).toBe(false);
+    expect(runs.leave(pipe)).toBe(false);
+  });
+});

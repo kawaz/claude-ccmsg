@@ -445,6 +445,13 @@ export const SidecarHelloResponseSchema = v.object({
 });
 export type SidecarHelloResponse = Output<typeof SidecarHelloResponseSchema>;
 
+/** Payload of a module_hello the daemon took: the connection is the
+ * session's, and the run is live until it closes. */
+export const ModuleHelloResponseSchema = v.object({
+  ok: v.literal(true),
+});
+export type ModuleHelloResponse = Output<typeof ModuleHelloResponseSchema>;
+
 /** Payload of a session_facts the daemon took (newer facts than it held, or
  * older ones it dropped: the module has nothing to do about either). */
 export const SessionFactsResponseSchema = v.object({
