@@ -9,7 +9,14 @@ import { listAgyConversations } from "../src/agy-view.ts";
 import type { Conn } from "../src/server.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
 import { requestError, requestOk, stubDaemon } from "./drive-request.ts";
-import { sessionConn, startTestDaemon, stopTestDaemon, userConn } from "./helpers.ts";
+import {
+  sessionConn,
+  startInProcessDaemon,
+  startTestDaemon,
+  stopInProcessDaemon,
+  stopTestDaemon,
+  userConn,
+} from "./helpers.ts";
 
 const tmpDir = perTestTmpDir();
 
@@ -170,6 +177,7 @@ describe("agy_transcript_subscribe", () => {
     const reply = await requestOk(daemon, USER, {
       op: "agy_transcript_subscribe",
       request_id: "r1",
+      sid: "s1",
       agyid: "c1",
     });
     expect(reply).toEqual({
@@ -185,6 +193,7 @@ describe("agy_transcript_subscribe", () => {
     const reply = await requestOk(daemon, USER, {
       op: "agy_transcript_subscribe",
       request_id: "r1",
+      sid: "s1",
       agyid: "c1",
     });
     expect(reply).toEqual({ ok: true, agyid: "c1", lines: [], end: 0 });
@@ -195,6 +204,7 @@ describe("agy_transcript_subscribe", () => {
     const reply = await requestError(daemon, USER, {
       op: "agy_transcript_subscribe",
       request_id: "r1",
+      sid: "s1",
       agyid: "c9",
     });
     expect(reply.error.code).toBe(ErrorCode.not_found);
@@ -205,12 +215,177 @@ describe("agy_transcript_subscribe", () => {
     const dots = await requestError(daemon, USER, {
       op: "agy_transcript_subscribe",
       request_id: "r1",
+      sid: "s1",
       agyid: "..",
     });
     expect(dots.error.code).toBe(ErrorCode.bad_request);
-    for (const op of ["agy_transcript_subscribe", "agy_transcript_unsubscribe"] as const) {
-      const session = await requestError(daemon, SESSION, { op, request_id: "r2", agyid: "c1" });
-      expect(session.error.code).toBe(ErrorCode.bad_request);
+    const subscribe = await requestError(daemon, SESSION, {
+      op: "agy_transcript_subscribe",
+      request_id: "r2",
+      sid: "s1",
+      agyid: "c1",
+    });
+    expect(subscribe.error.code).toBe(ErrorCode.bad_request);
+    const unsubscribe = await requestError(daemon, SESSION, {
+      op: "agy_transcript_unsubscribe",
+      request_id: "r3",
+      agyid: "c1",
+    });
+    expect(unsubscribe.error.code).toBe(ErrorCode.bad_request);
+  });
+});
+
+// DR-0073 §1・§10: the Timeline of session `sid` reads a conversation `sid`
+// started (the daemon's record) or one of its descendants, followed through
+// agy's records of the subagents each conversation started
+// (`brain/<parent>/.system_generated/subagents/<child>.json`, DR-0072 §8). No
+// other conversation is read, the daemon's own included.
+describe("the conversations a session's Timeline reads", () => {
+  const BRAIN = "../home/.gemini/antigravity-cli/brain";
+  const transcriptOf = (agyid: string) =>
+    `${BRAIN}/${agyid}/.system_generated/logs/transcript_full.jsonl`;
+  const subagent = (parent: string, child: string, conversationId = child) => ({
+    [`${BRAIN}/${parent}/.system_generated/subagents/${child}.json`]: JSON.stringify({
+      conversationId,
+      subagentDescriptor: { typeName: "general", role: "worker" },
+      state: "SUBAGENT_STATE_ALIVE",
+      spawnStepIndex: 3,
+    }),
+  });
+  const LINE = '{"step_index":0}\n';
+  /** c1 started by s1, its child k1 and grandchild g1; c2 started by s2 with
+   * its child k2. Every conversation has a transcript. */
+  const tree = {
+    "agy/c1/conversation.json": record("c1"),
+    "agy/c2/conversation.json": record("c2", { created_by: "s2" }),
+    ...subagent("c1", "k1"),
+    ...subagent("k1", "g1"),
+    ...subagent("c2", "k2"),
+    [transcriptOf("c1")]: LINE,
+    [transcriptOf("k1")]: LINE,
+    [transcriptOf("g1")]: LINE,
+    [transcriptOf("c2")]: LINE,
+    [transcriptOf("k2")]: LINE,
+  };
+  const subscribe = (sid: string, agyid: string) => ({
+    op: "agy_transcript_subscribe" as const,
+    request_id: "r1",
+    sid,
+    agyid,
+  });
+
+  test("a child and a grandchild of a conversation the session started are read", async () => {
+    const daemon = daemonWith(tree);
+    for (const agyid of ["c1", "k1", "g1"]) {
+      const reply = await requestOk(daemon, USER, subscribe("s1", agyid));
+      expect(reply).toEqual({ ok: true, agyid, lines: ['{"step_index":0}'], end: 17 });
+    }
+  });
+
+  test("another session's conversation and its descendants are not read", async () => {
+    const daemon = daemonWith(tree);
+    for (const agyid of ["c2", "k2"]) {
+      const reply = await requestError(daemon, USER, subscribe("s1", agyid));
+      expect(reply.error.code).toBe(ErrorCode.not_found);
+    }
+    const own = await requestOk(daemon, USER, subscribe("s2", "k2"));
+    expect(own).toMatchObject({ ok: true, agyid: "k2" });
+    const crossed = await requestError(daemon, USER, subscribe("s2", "k1"));
+    expect(crossed.error.code).toBe(ErrorCode.not_found);
+  });
+
+  test("a subagent record that names another conversation than its file is not followed", async () => {
+    const daemon = daemonWith({
+      "agy/c1/conversation.json": record("c1"),
+      ...subagent("c1", "k1", "x9"),
+      [transcriptOf("k1")]: LINE,
+      [transcriptOf("x9")]: LINE,
+    });
+    for (const agyid of ["k1", "x9"]) {
+      const reply = await requestError(daemon, USER, subscribe("s1", agyid));
+      expect(reply.error.code).toBe(ErrorCode.not_found);
+    }
+  });
+
+  test("a subagent record that is a link is not followed", async () => {
+    const daemon = daemonWith({
+      "agy/c1/conversation.json": record("c1"),
+      "../elsewhere/k1.json": JSON.stringify({ conversationId: "k1" }),
+      [transcriptOf("k1")]: LINE,
+    });
+    const link = path.join(
+      daemon.paths.stateDir,
+      `${BRAIN}/c1/.system_generated/subagents/k1.json`,
+    );
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(path.join(daemon.paths.stateDir, "../elsewhere/k1.json"), link);
+    const reply = await requestError(daemon, USER, subscribe("s1", "k1"));
+    expect(reply.error.code).toBe(ErrorCode.not_found);
+  });
+
+  test("a step's output of a descendant is read, and of another session's is not", async () => {
+    const steps = (agyid: string) => `${BRAIN}/${agyid}/.system_generated/steps/2/output.txt`;
+    const daemon = daemonWith({ ...tree, [steps("g1")]: "孫の出力", [steps("k2")]: "よその出力" });
+    const read = (agyid: string) => ({
+      op: "agy_step_output_read" as const,
+      request_id: "r1",
+      sid: "s1",
+      agyid,
+      step: 2,
+    });
+    expect(await requestOk(daemon, USER, read("g1"))).toEqual({ ok: true, text: "孫の出力" });
+    const refused = await requestError(daemon, USER, read("k2"));
+    expect(refused.error.code).toBe(ErrorCode.not_found);
+  });
+});
+
+// DR-0073 §10: a descendant runs in its root's agy process and writes no
+// output the daemon reads, so its transcript is followed by watching the file
+// while a tab follows it.
+describe("following a descendant's transcript", () => {
+  test("the lines a child's transcript grows by come as ev:agy_transcript", async () => {
+    const ctx = await startInProcessDaemon();
+    const brain = path.join(ctx.daemon.home, ".gemini", "antigravity-cli", "brain");
+    const write = (file: string, text: string) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+    };
+    write(path.join(ctx.daemon.paths.stateDir, "agy", "c1", "conversation.json"), record("c1"));
+    write(
+      path.join(brain, "c1", ".system_generated", "subagents", "k1.json"),
+      JSON.stringify({ conversationId: "k1" }),
+    );
+    const transcript = path.join(brain, "k1", ".system_generated", "logs", "transcript_full.jsonl");
+    write(transcript, '{"step_index":0}\n');
+    try {
+      const user = await userConn(ctx);
+      const reply = await user.requestOk({
+        op: "agy_transcript_subscribe",
+        sid: "s1",
+        agyid: "k1",
+      });
+      expect(reply).toEqual({ ok: true, agyid: "k1", lines: ['{"step_index":0}'], end: 17 });
+      fs.appendFileSync(transcript, '{"step_index":1}\n');
+      const event = await user.readEvent("agy_transcript");
+      expect(event).toEqual({
+        ev: "agy_transcript",
+        agyid: "k1",
+        lines: ['{"step_index":1}'],
+        start: 17,
+        end: 34,
+      });
+      // Once the first is sent, only the watch can say the next one.
+      fs.appendFileSync(transcript, '{"step_index":2}\n');
+      expect(await user.readEvent("agy_transcript")).toEqual({
+        ev: "agy_transcript",
+        agyid: "k1",
+        lines: ['{"step_index":2}'],
+        start: 34,
+        end: 51,
+      });
+      user.close();
+    } finally {
+      await stopInProcessDaemon(ctx);
     }
   });
 });
@@ -227,6 +402,7 @@ describe("agy_step_output_read", () => {
     const reply = await requestOk(daemon, USER, {
       op: "agy_step_output_read",
       request_id: "r1",
+      sid: "s1",
       agyid: "c1",
       step: 2,
     });
@@ -238,6 +414,7 @@ describe("agy_step_output_read", () => {
     const reply = await requestError(daemon, USER, {
       op: "agy_step_output_read",
       request_id: "r1",
+      sid: "s1",
       agyid: "c9",
       step: 2,
     });
@@ -252,6 +429,7 @@ describe("agy_step_output_read", () => {
     const reply = await requestError(daemon, USER, {
       op: "agy_step_output_read",
       request_id: "r1",
+      sid: "s1",
       agyid: "c1",
       step: 3,
     });
@@ -270,6 +448,7 @@ describe("agy_step_output_read", () => {
     const reply = await requestError(daemon, USER, {
       op: "agy_step_output_read",
       request_id: "r1",
+      sid: "s1",
       agyid: "c1",
       step: 4,
     });
@@ -281,6 +460,7 @@ describe("agy_step_output_read", () => {
     const dots = await requestError(daemon, USER, {
       op: "agy_step_output_read",
       request_id: "r1",
+      sid: "s1",
       agyid: "..",
       step: 2,
     });
@@ -288,6 +468,7 @@ describe("agy_step_output_read", () => {
     const session = await requestError(daemon, SESSION, {
       op: "agy_step_output_read",
       request_id: "r2",
+      sid: "s1",
       agyid: "c1",
       step: 2,
     });

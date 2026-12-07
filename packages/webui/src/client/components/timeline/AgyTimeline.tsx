@@ -112,7 +112,7 @@ export function AgyTimeline({
   useEffect(() => {
     if (connStatus !== "connected") return;
     let live = true;
-    ws.agyTranscriptSubscribe(agyid).then(
+    ws.agyTranscriptSubscribe(sid, agyid).then(
       (reply) => {
         if (!live) return;
         if (!reply.ok) {
@@ -133,9 +133,9 @@ export function AgyTimeline({
     );
     return () => {
       live = false;
-      void ws.agyTranscriptUnsubscribe(agyid).catch(() => {});
+      void ws.agyTranscriptUnsubscribe(sid, agyid).catch(() => {});
     };
-  }, [agyid, connStatus, store, ws]);
+  }, [sid, agyid, connStatus, store, ws]);
   // The lines go with the Timeline, not with a connection.
   useEffect(
     () => () => {
@@ -159,7 +159,7 @@ export function AgyTimeline({
     for (const step of truncated) {
       if (asked.current.has(step)) continue;
       asked.current.add(step);
-      ws.agyStepOutputRead(agyid, step).then(
+      ws.agyStepOutputRead(sid, agyid, step).then(
         (reply) =>
           settle(
             step,
@@ -170,7 +170,7 @@ export function AgyTimeline({
         (error: unknown) => settle(step, { kind: "failed", reason: String(error) }),
       );
     }
-  }, [agyid, truncated, ws]);
+  }, [sid, agyid, truncated, ws]);
   const model = useMemo(() => {
     if (raws === null) return null;
     const { lines, offsets, steps } = agyTimelineLines(raws, agyid, outputs);

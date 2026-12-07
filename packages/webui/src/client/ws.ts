@@ -398,17 +398,26 @@ export interface WsHandle {
   /** Read the whole text of an agy response the delivered note names by its
    * file (`output is <N> bytes, file: <path>`, user role only). */
   agyResponseRead(agyid: string, seq: number): Promise<ReplyOf<"agy_response_read">>;
-  /** Follow the transcript agy itself keeps of a conversation the daemon has a
-   * record of (user role only, DR-0066 §12): the reply carries its lines (the
-   * caller dispatches `agy-transcript/loaded`), and the lines it grows by come
-   * as `ev:"agy_transcript"` pushes (folded into the store as
+  /** Follow the transcript agy itself keeps of a conversation, for the
+   * Timeline of session `sid`: one `sid` started or one of its descendants
+   * (user role only, DR-0066 §12, DR-0073 §1): the reply carries its lines
+   * (the caller dispatches `agy-transcript/loaded`), and the lines it grows by
+   * come as `ev:"agy_transcript"` pushes (folded into the store as
    * `agy-transcript/tail`) until agyTranscriptUnsubscribe of the same agyid,
    * or disconnect. Ordered per agyid like sessionStatusSubscribe. */
-  agyTranscriptSubscribe(agyid: string): Promise<ReplyOf<"agy_transcript_subscribe">>;
-  agyTranscriptUnsubscribe(agyid: string): Promise<ReplyOf<"agy_transcript_unsubscribe">>;
+  agyTranscriptSubscribe(sid: string, agyid: string): Promise<ReplyOf<"agy_transcript_subscribe">>;
+  agyTranscriptUnsubscribe(
+    sid: string,
+    agyid: string,
+  ): Promise<ReplyOf<"agy_transcript_unsubscribe">>;
   /** The whole output of a tool call agy cut short in conversation `agyid`'s
-   * transcript, by the step it is kept under (DR-0066 §12). */
-  agyStepOutputRead(agyid: string, step: number): Promise<ReplyOf<"agy_step_output_read">>;
+   * transcript, by the step it is kept under (DR-0066 §12), for the Timeline
+   * of session `sid` (the same conversations as agyTranscriptSubscribe). */
+  agyStepOutputRead(
+    sid: string,
+    agyid: string,
+    step: number,
+  ): Promise<ReplyOf<"agy_step_output_read">>;
   /** Write `sid`'s dump to a file on the daemon host and answer where it
    * landed (user role only). Slow for the same reason as sessionSearch:
    * dumping reads the whole transcript plus its agent transcripts. `params`
@@ -1383,16 +1392,18 @@ export function createWsClient(
     },
     ({ sid, agent }) => transcriptTargetKey(sid, agent),
   );
+  // The daemon follows a conversation once per connection, by its agyid.
   const agyTranscriptSubscriptions = orderSubscriptions<
     ReplyOf<"agy_transcript_subscribe">,
-    ReplyOf<"agy_transcript_unsubscribe">
+    ReplyOf<"agy_transcript_unsubscribe">,
+    { sid: string; agyid: string }
   >(
     {
-      subscribe: (agyid) => send({ op: "agy_transcript_subscribe", agyid }),
-      unsubscribe: (agyid) => send({ op: "agy_transcript_unsubscribe", agyid }),
-      superseded: (agyid) => ({ ok: true, agyid }),
+      subscribe: ({ sid, agyid }) => send({ op: "agy_transcript_subscribe", sid, agyid }),
+      unsubscribe: ({ agyid }) => send({ op: "agy_transcript_unsubscribe", agyid }),
+      superseded: ({ agyid }) => ({ ok: true, agyid }),
     },
-    (agyid) => agyid,
+    ({ agyid }) => agyid,
   );
   const sessionStatusSubscriptions = orderSubscriptions<
     ReplyOf<"session_status_subscribe">,
@@ -1490,9 +1501,10 @@ export function createWsClient(
     sessionSearch: (params) => send({ op: "session_search", ...params }),
     forkOrigin: (sid) => send({ op: "fork_origin", sid }),
     agyResponseRead: (agyid, seq) => send({ op: "agy_response_read", agyid, seq }),
-    agyTranscriptSubscribe: (agyid) => agyTranscriptSubscriptions.subscribe(agyid),
-    agyTranscriptUnsubscribe: (agyid) => agyTranscriptSubscriptions.unsubscribe(agyid),
-    agyStepOutputRead: (agyid, step) => send({ op: "agy_step_output_read", agyid, step }),
+    agyTranscriptSubscribe: (sid, agyid) => agyTranscriptSubscriptions.subscribe({ sid, agyid }),
+    agyTranscriptUnsubscribe: (sid, agyid) =>
+      agyTranscriptSubscriptions.unsubscribe({ sid, agyid }),
+    agyStepOutputRead: (sid, agyid, step) => send({ op: "agy_step_output_read", sid, agyid, step }),
     sessionDumpFile: (params) => send({ op: "session_dump_file", ...params }),
     ping: () => send({ op: "ping" }),
     translate: (texts) => send({ op: "translate", texts }),

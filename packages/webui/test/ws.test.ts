@@ -509,6 +509,31 @@ describe("createWsClient pending queue on close/reconnect", () => {
     if (res.ok) expect(res.size).toBe(200);
   });
 
+  // DR-0073 §10: the agy ops say which session's Timeline reads the
+  // conversation, so the daemon reads only its conversations and their
+  // descendants.
+  test("agyTranscriptSubscribe and agyStepOutputRead send the session they read for", () => {
+    const handle = createWsClient(() => {});
+    openHandles.push(handle);
+    handle.connect();
+    const ws1 = defined(instances[0], "the first socket");
+    ws1.readyState = MockWebSocket.OPEN;
+
+    void handle.agyTranscriptSubscribe("sess-1", "c1");
+    expect(sentBody(ws1, "agy_transcript_subscribe")).toEqual({
+      op: "agy_transcript_subscribe",
+      sid: "sess-1",
+      agyid: "c1",
+    });
+    void handle.agyStepOutputRead("sess-1", "c1", 4);
+    expect(sentBody(ws1, "agy_step_output_read")).toEqual({
+      op: "agy_step_output_read",
+      sid: "sess-1",
+      agyid: "c1",
+      step: 4,
+    });
+  });
+
   test("transcriptUnsubscribe sends {op:'transcript_unsubscribe', sid}", async () => {
     const handle = createWsClient(() => {});
     openHandles.push(handle);

@@ -69,7 +69,8 @@ async function openAll(root: HTMLElement): Promise<void> {
 describe("AgyTimeline", () => {
   test("reads the conversation's transcript and draws the request, the cards and the answer", async () => {
     const { root, ws } = await open(new Map([[AGYID, RAWS]]));
-    expect(ws.agySubscribes.map((p) => p.agyid)).toEqual([AGYID]);
+    // The daemon reads it for this session's Timeline (DR-0073 §10).
+    expect(ws.agySubscribes.map((p) => [p.sid, p.agyid])).toEqual([[SID, AGYID]]);
     expect(root.querySelector(".tl-agent-header-label")?.textContent).toBe(
       "agy: agyid:0f1e2d3c (gemini-4-neon-high)",
     );
@@ -125,7 +126,7 @@ describe("AgyTimeline", () => {
       new Map([[AGYID, raws]]),
       new Map([[`${AGYID}|2`, "Created At: x\nCommand output:\n./a\n./middle-of-the-list\n./z\n"]]),
     );
-    expect(ws.agyStepOutputReads).toEqual([{ agyid: AGYID, step: 2 }]);
+    expect(ws.agyStepOutputReads).toEqual([{ sid: SID, agyid: AGYID, step: 2 }]);
     await openAll(root);
     expect(root.textContent).toContain("./middle-of-the-list");
     expect(root.textContent).not.toContain("Here is a preview");

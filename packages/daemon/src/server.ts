@@ -95,7 +95,7 @@ import {
   readAgyResponse,
   readAgyStepOutput,
 } from "./agy-view.ts";
-import { AgyTranscriptFollows } from "./agy-transcript-follow.ts";
+import { AgyTranscriptFollows, watchTranscript } from "./agy-transcript-follow.ts";
 import { productionKillDeps, sessionKill } from "./session-kill.ts";
 import {
   productionSessionRenameDeps,
@@ -734,7 +734,8 @@ export function createDaemon(host: DaemonHost): Daemon {
       models: agyModels,
     }),
     agyTranscripts: new AgyTranscriptFollows<Conn>({
-      fileOf: (agyid) => agyTranscriptFile(agyDirOf(daemon), agyHomeOf(daemon), agyid),
+      fileOf: (sid, agyid) => agyTranscriptFile(agyDirOf(daemon), agyHomeOf(daemon), sid, agyid),
+      watch: (file, changed) => watchTranscript(file, changed, { error: (msg) => log.error(msg) }),
       push: (conn, agyid, read) => send(conn, { ev: "agy_transcript", agyid, ...read }),
       log: { error: (msg) => log.error(msg) },
     }),
@@ -4780,7 +4781,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         return;
       }
       const agyid = req.agyid;
-      await daemon.agyTranscripts.subscribe(agyid, conn, (read) => {
+      await daemon.agyTranscripts.subscribe(req.sid, agyid, conn, (read) => {
         if (!read.ok) sendErr(conn, read.code, read.msg);
         else send(conn, { ok: true, agyid, lines: read.value.lines, end: read.value.end });
       });
@@ -4805,6 +4806,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       const read = await readAgyStepOutput(
         agyDirOf(daemon),
         agyHomeOf(daemon),
+        req.sid,
         req.agyid,
         req.step,
       );

@@ -38,6 +38,8 @@ export interface PendingRead {
 }
 
 export interface PendingAgySubscribe {
+  /** The session whose Timeline asked (DR-0073 §10). */
+  sid: string;
   agyid: string;
   /** その要求に応答を返す。reducer まで流し終えてから解決する。 */
   answer(reply: ReplyOf<"agy_transcript_subscribe">): Promise<void>;
@@ -69,7 +71,7 @@ export class FakeTranscriptWs {
   /** answerAgySubscribe が返す行 (agyid ごと)。無ければ not_found。 */
   agyTranscripts = new Map<string, readonly string[]>();
   /** agy_step_output_read の要求 (送られた順)。 */
-  readonly agyStepOutputReads: Array<{ agyid: string; step: number }> = [];
+  readonly agyStepOutputReads: Array<{ sid: string; agyid: string; step: number }> = [];
   /** agy_step_output_read の答えの本文 (`<agyid>|<step>` ごと)。無ければ not_found。 */
   agyStepOutputs = new Map<string, string>();
   /** fork_origin の答え (既定は fork ではない)。 */
@@ -136,12 +138,13 @@ export class FakeTranscriptWs {
         this.forkOrigins.push(sid);
         return Promise.resolve({ ok: true, origin: this.origin });
       },
-      agyTranscriptSubscribe: (agyid) => {
+      agyTranscriptSubscribe: (sid, agyid) => {
         let resolveReply: (reply: ReplyOf<"agy_transcript_subscribe">) => void = () => {};
         const replied = new Promise<ReplyOf<"agy_transcript_subscribe">>((resolve) => {
           resolveReply = resolve;
         });
         this.agySubscribes.push({
+          sid,
           agyid,
           // transcriptRead の answer と同じく、要求側の then の後に解決する。
           answer: (reply) =>
@@ -152,12 +155,12 @@ export class FakeTranscriptWs {
         });
         return replied;
       },
-      agyTranscriptUnsubscribe: (agyid) => {
+      agyTranscriptUnsubscribe: (_sid, agyid) => {
         this.agyUnsubscribes.push(agyid);
         return Promise.resolve({ ok: true, agyid });
       },
-      agyStepOutputRead: (agyid, step) => {
-        this.agyStepOutputReads.push({ agyid, step });
+      agyStepOutputRead: (sid, agyid, step) => {
+        this.agyStepOutputReads.push({ sid, agyid, step });
         const text = this.agyStepOutputs.get(`${agyid}|${String(step)}`);
         return Promise.resolve(
           text === undefined

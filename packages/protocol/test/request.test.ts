@@ -390,20 +390,26 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
     ],
   },
   agy_transcript_subscribe: {
-    ok: { op: "agy_transcript_subscribe", agyid: "c1" },
-    bad: [{ op: "agy_transcript_subscribe" }, { op: "agy_transcript_subscribe", agyid: "a/b" }],
+    ok: { op: "agy_transcript_subscribe", sid: "s1", agyid: "c1" },
+    bad: [
+      { op: "agy_transcript_subscribe" },
+      { op: "agy_transcript_subscribe", sid: "s1", agyid: "a/b" },
+      { op: "agy_transcript_subscribe", agyid: "c1" },
+      { op: "agy_transcript_subscribe", sid: "", agyid: "c1" },
+    ],
   },
   agy_transcript_unsubscribe: {
     ok: { op: "agy_transcript_unsubscribe", agyid: "c1" },
     bad: [{ op: "agy_transcript_unsubscribe" }, { op: "agy_transcript_unsubscribe", agyid: "a/b" }],
   },
   agy_step_output_read: {
-    ok: { op: "agy_step_output_read", agyid: "c1", step: 2 },
+    ok: { op: "agy_step_output_read", sid: "s1", agyid: "c1", step: 2 },
     bad: [
-      { op: "agy_step_output_read", agyid: "c1" },
-      { op: "agy_step_output_read", agyid: "c1", step: -1 },
-      { op: "agy_step_output_read", agyid: "c1", step: 1.5 },
-      { op: "agy_step_output_read", agyid: "a/b", step: 2 },
+      { op: "agy_step_output_read", sid: "s1", agyid: "c1" },
+      { op: "agy_step_output_read", sid: "s1", agyid: "c1", step: -1 },
+      { op: "agy_step_output_read", sid: "s1", agyid: "c1", step: 1.5 },
+      { op: "agy_step_output_read", sid: "s1", agyid: "a/b", step: 2 },
+      { op: "agy_step_output_read", agyid: "c1", step: 2 },
     ],
   },
   agy_response_read: {

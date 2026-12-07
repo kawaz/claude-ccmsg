@@ -9,6 +9,11 @@ import type { Output } from "./parse.ts";
 
 const SeqSchema = v.pipe(v.number(), v.integer("seq は整数"), v.minValue(1, "seq は 1 から"));
 
+/** The session whose Timeline reads an agy conversation (DR-0073 §10): the
+ * daemon reads only a conversation that session started, or one of its
+ * descendants (§1). */
+const ViewerSidSchema = v.pipe(v.string(), v.nonEmpty("Expected the session id"));
+
 /** The whole text of a response the delivered note names by its file
  * (`output is <N> bytes, file: <path>`, DR-0066 §7). */
 export const AgyResponseReadRequestSchema = v.object({
@@ -39,14 +44,17 @@ export const AgyConversationSummarySchema = v.object({
 });
 export type AgyConversationSummary = Output<typeof AgyConversationSummarySchema>;
 
-/** Follow the transcript agy itself keeps of a conversation the daemon has a
- * record of (`<agy's HOME>/.gemini/antigravity-cli/brain/<agyid>/
- * .system_generated/logs/transcript_full.jsonl`, one step a line), for its
- * Timeline: the reply carries the transcript as it is, and the lines it grows
- * by come as `ev:"agy_transcript"` until agy_transcript_unsubscribe of the
- * same agyid, or disconnect. */
+/** Follow the transcript agy itself keeps of a conversation (`<agy's HOME>/
+ * .gemini/antigravity-cli/brain/<agyid>/.system_generated/logs/
+ * transcript_full.jsonl`, one step a line), for the Timeline of session `sid`:
+ * a conversation `sid` started (the daemon's record says so), or one of its
+ * descendants (agy's records of the subagents each conversation started,
+ * DR-0073 §1). The reply carries the transcript as it is, and the lines it
+ * grows by come as `ev:"agy_transcript"` until agy_transcript_unsubscribe of
+ * the same agyid, or disconnect. */
 export const AgyTranscriptSubscribeRequestSchema = v.object({
   op: v.literal("agy_transcript_subscribe"),
+  sid: ViewerSidSchema,
   agyid: AgyIdSchema,
 });
 export type AgyTranscriptSubscribeRequest = Output<typeof AgyTranscriptSubscribeRequestSchema>;
@@ -90,9 +98,11 @@ export type AgyTranscriptStreamEvent = Output<typeof AgyTranscriptStreamEventSch
  * step's content says "The tool's output was truncated … file://…/brain/
  * <agyid>/.system_generated/steps/<n>/output.txt"), named by the step `n` the
  * file is kept under. The daemon reads `steps/<n>/output.txt` of a
- * conversation it has a record of, and nothing else under agy's brain. */
+ * conversation session `sid` started or one of its descendants, as
+ * agy_transcript_subscribe does (DR-0073 §10). */
 export const AgyStepOutputReadRequestSchema = v.object({
   op: v.literal("agy_step_output_read"),
+  sid: ViewerSidSchema,
   agyid: AgyIdSchema,
   step: v.pipe(v.number(), v.integer("step は整数"), v.minValue(0, "step は 0 から")),
 });

@@ -1,12 +1,19 @@
 // Following an agy conversation's transcript (agy-transcript-follow.ts): a
 // subscription gets the file whole, then on each line of agy's output the
-// complete lines the file grew by, from where the previous send ended.
+// complete lines the file grew by, from where the previous send ended. A
+// descendant's transcript (DR-0073 §10) is read on when a watch of the file
+// says it changed, while it is followed.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, test } from "bun:test";
-import { AgyTranscriptFollows, type AgyTranscriptLines } from "../src/agy-transcript-follow.ts";
+import {
+  AgyTranscriptFollows,
+  watchTranscript,
+  type AgyTranscriptLines,
+} from "../src/agy-transcript-follow.ts";
 import type { AgyViewAnswer } from "../src/agy-view.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
+import { defined } from "./helpers.ts";
 
 const tmpDir = perTestTmpDir();
 
@@ -16,19 +23,37 @@ interface Pushed {
   read: AgyTranscriptLines;
 }
 
-/** Follows of transcript `file` for conversation `c1` (any other agyid is
- * not the daemon's), with what they push kept in order and a way to wait for
- * the next push. */
+/** A watch a test fires by hand, and whether it was closed. */
+interface HandWatch {
+  file: string;
+  fire: () => void;
+  closed: boolean;
+}
+
+/** Follows of transcript `file` for conversation `c1`, a conversation the
+ * daemon started, and `k1`, a descendant of it (any other agyid is read for no
+ * session), with what they push kept in order, a way to wait for the next
+ * push, and the watches made. */
 function follows(file: string) {
   const pushed: Pushed[] = [];
   const waiters: Array<() => void> = [];
+  const watches: HandWatch[] = [];
   const f = new AgyTranscriptFollows<string>({
-    fileOf: (agyid) =>
+    fileOf: (_sid, agyid) =>
       Promise.resolve(
-        agyid === "c1"
-          ? { ok: true, value: file }
+        agyid === "c1" || agyid === "k1"
+          ? { ok: true, value: { file, descendant: agyid === "k1" } }
           : { ok: false, code: "not_found", msg: `${agyid} は無い` },
       ),
+    watch: (watched, changed) => {
+      const watch: HandWatch = { file: watched, fire: changed, closed: false };
+      watches.push(watch);
+      return {
+        close: () => {
+          watch.closed = true;
+        },
+      };
+    },
     push: (conn, agyid, read) => {
       pushed.push({ conn, agyid, read });
       waiters.shift()?.();
@@ -36,7 +61,7 @@ function follows(file: string) {
     log: { error: () => {} },
   });
   const nextPush = () => new Promise<void>((resolve) => waiters.push(resolve));
-  return { f, pushed, nextPush };
+  return { f, pushed, nextPush, watches };
 }
 
 async function subscribe(
@@ -45,7 +70,7 @@ async function subscribe(
   conn: string,
 ): Promise<AgyViewAnswer<AgyTranscriptLines>> {
   let answer: AgyViewAnswer<AgyTranscriptLines> | undefined;
-  await f.subscribe(agyid, conn, (a) => {
+  await f.subscribe("s1", agyid, conn, (a) => {
     answer = a;
   });
   if (answer === undefined) throw new Error("subscribe did not reply");
@@ -139,5 +164,61 @@ describe("AgyTranscriptFollows", () => {
       ok: true,
       value: { lines: [], start: 0, end: 0 },
     });
+  });
+
+  test("a descendant's transcript is watched while followed and read on when it changes", async () => {
+    const file = transcript();
+    const { f, pushed, nextPush, watches } = follows(file);
+    await subscribe(f, "k1", "a");
+    await subscribe(f, "k1", "b");
+    expect(watches.map((w) => [w.file, w.closed])).toEqual([[file, false]]);
+    // Two appends, one notification: read from where each tab left off.
+    fs.appendFileSync(file, '{"step_index":2}\n');
+    fs.appendFileSync(file, '{"step_index":3}\n');
+    const both = Promise.all([nextPush(), nextPush()]);
+    defined(watches[0], "watch").fire();
+    await both;
+    expect(pushed.map((p) => p.read.lines)).toEqual([
+      ['{"step_index":2}', '{"step_index":3}'],
+      ['{"step_index":2}', '{"step_index":3}'],
+    ]);
+    f.unsubscribe("k1", "a");
+    expect(watches[0]?.closed).toBe(false);
+    f.unsubscribeAll("b");
+    expect(watches[0]?.closed).toBe(true);
+  });
+
+  test("a conversation the daemon started is not watched: its output says when it grew", async () => {
+    const { f, watches } = follows(transcript());
+    await subscribe(f, "c1", "tab");
+    expect(watches).toEqual([]);
+  });
+});
+
+describe("watchTranscript", () => {
+  test("says each write of the file, and a file put in its place", async () => {
+    const file = transcript();
+    const changes: Array<() => void> = [];
+    const changed = () => new Promise<void>((resolve) => changes.push(resolve));
+    const watch = watchTranscript(file, () => changes.shift()?.(), { error: () => {} });
+    try {
+      expect(watch).not.toBeNull();
+      const appended = changed();
+      fs.appendFileSync(file, '{"step_index":2}\n');
+      await appended;
+      const replaced = changed();
+      fs.writeFileSync(`${file}.tmp`, '{"step_index":0}\n');
+      fs.renameSync(`${file}.tmp`, file);
+      await replaced;
+    } finally {
+      watch?.close();
+    }
+  });
+
+  test("a directory not made yet is not watched", () => {
+    const errors: string[] = [];
+    const file = path.join(tmpDir("ccmsg-agy-follow-"), "logs", "transcript_full.jsonl");
+    expect(watchTranscript(file, () => {}, { error: (msg) => errors.push(msg) })).toBeNull();
+    expect(errors).toHaveLength(1);
   });
 });
