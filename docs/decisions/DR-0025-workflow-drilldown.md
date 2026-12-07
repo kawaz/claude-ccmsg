@@ -184,7 +184,7 @@ flowchart LR
 - 本体 TL と同様に、開いた時・別セッションから戻った時・再接続時に読み込み済み末尾から `after` でキャッチアップする (購読開始前や切断中に書かれた行を補う)。「更新」ボタンは末尾を再読込する
 - 開く agent が切り替わったら、そのセッションの TL 読み込み済み内容を破棄して読み直す
 - ツールバーの 🔔 / 🔐 と `filter` は表示しない (集計対象は main thread の未読であり、agent TL には該当バブルが無いため、DR-0050 §3)
-- TL 内の位置選択と、位置を使う吹き出しの dump メニューは表示しない (§7 のとおり agent TL の URL は位置を持てないため)
+- TL 内の位置 (行の uuid) は本体 TL と同じく吹き出しのクリックで選択し、§7 の位置付き path に書く。位置付き URL で開くとその行へ着地し、無い時は末尾 ([DR-0073](./DR-0073-agent-timeline-links-and-scroll.md) §2・§3)。位置を使う吹き出しの dump メニューは表示しない (DR-0073 §8)
 
 ### 7. URL
 
@@ -193,8 +193,10 @@ flowchart LR
 | `/s/<sid>/timeline/agent/tm/<name>` | teammate の TL |
 | `/s/<sid>/timeline/agent/sub/<agentId>` | subagent の TL |
 | `/s/<sid>/timeline/agent/wf/<runId>/<agentId>` | workflow の agent の TL |
+| `/s/<sid>/timeline/agent/agy/<conversationId>` | agy 会話とその子孫の TL ([DR-0073](./DR-0073-agent-timeline-links-and-scroll.md) §1) |
 
-- 各 segment は URL エンコードする。agent TL の位置は常に `head` であり、URL に位置は載せない。`?filter=` も読まない
+- 各 segment は URL エンコードする。`?filter=` と `?seek=` は読まない
+- TL 位置は path 末尾に付ける (`/s/<sid>/timeline/agent/sub/<agentId>/<position>` 等、DR-0073 §7)。`<position>` は agent TL では行の uuid、agy 会話 TL では `step_index` の数字。位置が無ければ `head`
 - URL 文法の正本は [webui-url-grammar](../design/webui-url-grammar.md)
 
 ### 8. 扱わないこと
@@ -215,7 +217,7 @@ flowchart LR
 - 深い段の agent の state は推定であり、出力のない長い tool call 中は 2 分で `stopped` と表示される
 - agent TL が live に伸びるのは、module が agent 行を push するセッションに限る。daemon は購読された agent ごとに該当ファイルを読む
 - teammate の購読は購読開始時に名前で解決したファイルを追う。同名の新しい teammate ファイルが後から作られても、TL を開き直すまで追従しない
-- agent 指定と TL 位置を同時に URL で表せないため、agent TL では位置選択と位置依存の dump メニューを非表示にする
+- agent TL の位置は path 末尾に載る (DR-0073 §7)。位置依存の dump メニューは agent TL では非表示のまま (DR-0073 §8)
 - `agents[]` は webui が表示しない field (`tool_calls` / `last_tool` / `result_preview` / `error` / `started_at` / `duration_ms` / `phase_title`) も運ぶ
 - snapshot ごとに以下を読み取る (ファイルごとの `mtime`・`size`・`ino` メモ化により、未変更内容は読み直さない)
   - `readWorkflowDrilldown`: `workflows[]` の `run_id` 付き項目ごと、および agent tree の run 群ごとに各 1 回 (両方に現れる run は 2 回以上参照される)。都度 state または journal と `meta.json` を読む

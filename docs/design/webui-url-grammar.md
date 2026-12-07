@@ -83,6 +83,8 @@ URL は 3 つの独立した名前空間で構成され、**互いに干渉し�
 | `/s/<sid>/timeline/agent/tm/<name>` | teammate の Timeline |
 | `/s/<sid>/timeline/agent/sub/<agentId>` | サブエージェントの Timeline |
 | `/s/<sid>/timeline/agent/wf/<runId>/<agentId>` | workflow 内エージェントの Timeline |
+| `/s/<sid>/timeline/agent/agy/<conversationId>` | agy の会話とその子孫の Timeline (子も孫も同じ形で、親を入れない。DR-0073 §1) |
+| `/s/<sid>/timeline/agent/tm/<name>/<position>`<br>`/s/<sid>/timeline/agent/sub/<agentId>/<position>`<br>`/s/<sid>/timeline/agent/wf/<runId>/<agentId>/<position>`<br>`/s/<sid>/timeline/agent/agy/<conversationId>/<position>` | 位置付きのエージェントの Timeline (DR-0073 §7)。`<position>` は、Claude Code のエージェントでは行の uuid、agy の会話では `step_index` の数字 (先頭に 0 を付けない。それ以外の綴りの path は画面を持たない)。開くとその位置へ着地し、読み込んだ範囲に無ければ位置の無い path に戻す。`seek` と `filter` は付かない |
 | `/s/<sid>/terminal` · `/status` | 各タブ |
 | `/usage` | LLM クオータ |
 | `/usage/stats/<period>` | 使用量 (`daily` / `weekly` / `monthly`) |

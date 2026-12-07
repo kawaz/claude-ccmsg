@@ -41,7 +41,7 @@ TL 上で後から戻りたい項目に印を付け、どの端末・タブか�
 - **fold 内部行への着地**: 対象行が閉じた fold 内にある場合は囲む fold を開き (`openFoldsAt`、画面内検索と同経路)、さらに行内最外側の `<details>` (tool 中身・thinking 等) も開いて着地する。選択中の fold 行は境界吹き出しと同色の枠で示す。`useFoldOpen` の購読は同 commit の着地を取りこぼさないよう layout effect で張る
 - **fold 内部行のクリック**: 境界項目と同じく、非フィルタ時は位置選択・解除、フィルタ時は移動 (§6) を行う (`TimelinePositionContext` で集約し memo 行の再描画を最小化)
 - **`seek=true` クエリ** (kawaz 2026-11-20): 対象 uuid が現在窓に無い時、行が入るまで過去分を 1 ページずつ読み込み (`loadOlderUntil`) 着地させるオプション (値は `true` のみ、`head` には付けない)。`seek=true` 無し時は誤入力 uuid での全件走査を防ぐため従来どおり `head` へ戻す。フィルタ項目クリック (§6) や「↑前 | 次↓」(§3) の遷移 URL には `seek=true` を付与し、リロードや別窓でも同じ行へ着地できる。先頭まで見つからなければ末尾へ戻し `tl-say-error` に未発見メッセージを出す (読んだ過去分は窓に残る)。通常の選択・解除遷移では `seek` を引き継がない
-- **押下無効の ☆**: uuid を持たない項目 (`broken` 行、worker `say`、窓外合流の `say`/`permit`) および agent TL の全項目では ☆ を `disabled` (hover 時 `opacity: 0.35`、タッチ 0.25、通常カーソル、`title` で理由明示) とする
+- **押下無効の ☆**: uuid を持たない項目 (`broken` 行、worker `say`、窓外合流の `say`/`permit`) および agent TL の全項目 (位置は持つがブックマークは持たせない、[DR-0073](./DR-0073-agent-timeline-links-and-scroll.md) §8。`title` は「エージェントの TL の項目はブックマークできない」) では ☆ を `disabled` (hover 時 `opacity: 0.35`、タッチ 0.25、通常カーソル、`title` で理由明示) とする
 - **⭐ フィルタでの fold 内ブックマーク**: fold が隠れているため、窓外ブックマークと同様に `listed-bookmarks.ts` (`bookmarkedFoldRows`) が `LineView` の `bare` 形式で直接描く。daemon の `bookmark_rows` も uuid を持つ全行種別を返す
 
 ### 3. ☆ / ⭐ 部品・配置・ユーザ発言の「↑前 | 次↓」

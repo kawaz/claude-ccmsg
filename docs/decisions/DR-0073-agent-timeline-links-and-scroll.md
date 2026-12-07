@@ -1,6 +1,6 @@
 # DR-0073: エージェントの Timeline に main と同じメッセージごとのリンク・開いた時の末尾・一番下へのボタンを持たせ、agy の子孫も同じ URL で開く
 
-- Status: Accepted (2026-12-07、kawaz) — ⬜ 未実装
+- Status: Accepted (2026-12-07、kawaz) — ✅ 実装済み (URL は `locator.ts` の `parseUrl` / `agentTimelineHref` / `positionHref`、位置は `usePositionPin.ts`、agy の会話の TL は `AgyTimeline.tsx` が `usePositionPin` / `usePositionLanding` / `useStickToBottom` / `useTimelineFolds` と `ScrollButtons.tsx` の `ToolbarEdgeButtons` / `ToBottomPill` を使う、行の位置は `agy-transcript.ts` の `stepPosition`、fold の既定は `timeline-auto-open.ts` の `defaultTimelineAutoOpen`、daemon の範囲の確認は `agy-view.ts` の `brainDirOf`、子孫の transcript の監視は `agy-transcript-follow.ts` の `watchTranscript`)
 - Date: 2026-12-08
 
 「Decision」は kawaz 2026-12-07 の決定をそのまま書いたもの。「Decision の細部 (統括 2026-12-08)」は、kawaz の決定で決まっていなかった点を統括が決めたもの。「エージェントの TL」は claude の subagent / teammate / workflow の agent の TL ([DR-0025](./DR-0025-workflow-drilldown.md) §6) と、agy の会話の TL ([DR-0066](./DR-0066-agy-conversation-tool.md) §12) を指す。
@@ -33,6 +33,8 @@
 - agy は同じ transcript を 100 KiB ずつの `logs/chunks/transcript_full/<番号>.jsonl` にも書き、`8c659b8f…` では chunk を順につなぐと `transcript_full.jsonl` と byte 単位で同じだった (前の chunk の時刻は古いまま)。追記だけで書かれていると読める
 - 道具の出力を逃がす `steps/<n>/` の `n` は、その道具の結果の行 (`GENERIC`) の `step_index` と同じ (`8c659b8f…` の `steps/6`・`8`・`10` 等)。webui の `agy-transcript.ts` は既に行を `step_index` で読み (`StepTextSchema`)、この対応で `steps/<n>/output.txt` を引いている
 - 時間をおいて同じファイルを 2 度読み比べてはいない。step の番号が後から変わらないことは、上の観測からの推定
+
+**子の transcript の追記の通知** ([findings](../findings/2026-12-08-agy-child-transcript-watch.md)): macOS の Bun で、動いている子の `transcript_full.jsonl` の 9 回の追記の全部に、ファイルとディレクトリの `fs.watch` の通知が来た (サイズの変化と同じ時刻か、それより前)。agy は transcript を、書き込みの間に開いたままにしていない。DR-0066 §5 の「閉じるまで通知が来ない」は、agy の出力のファイル (開いたまま書かれる) の話で、子の transcript には当たらない。1 回の通知の間に 2 回伸びたことがあり、通知の回数は追記の回数と限らない
 
 ## Decision
 
@@ -110,7 +112,7 @@ kawaz の決定 (上の Decision) で決まっていなかった点を、統括�
 - [DR-0025](./DR-0025-workflow-drilldown.md) §6 の「TL の位置の選択と、位置を使う吹き出しの dump のメニューは出さない。§7 のとおり agent の TL の URL は位置を持てない」と §7 の「agent の TL の位置は常に `head` で、URL に位置は載らない」: §2 と §7 で位置を持つ。dump のメニューを出さないことは §8 のとおり変わらないが、その理由 (位置を持てない) の記述が古くなる
 - [DR-0025](./DR-0025-workflow-drilldown.md) §7 の URL の表と [webui-url-grammar](../design/webui-url-grammar.md) の path の表: agy の会話の TL の行 (§1) と、位置付きの path (§7) が無い
 - [DR-0058](./DR-0058-timeline-bookmarks.md) §2 の「agent の TL では全部 (agent の TL は位置を URL で表せず …)」: ☆ を出さないことは §8 のとおり変わらないが、その理由の記述が古くなる
-- [DR-0066](./DR-0066-agy-conversation-tool.md) §5 は、macOS の Bun で、別のプロセスが開いたまま書く追記に fs.watch の通知が来ず、ファイルが閉じられた時だけ来たと記録している (agy の出力のファイルで確かめたもの)。§10 の子の transcript の監視が同じ条件に当たるかは確かめていない
+- [DR-0066](./DR-0066-agy-conversation-tool.md) §5 は、macOS の Bun で、別のプロセスが開いたまま書く追記に fs.watch の通知が来ず、ファイルが閉じられた時だけ来たと記録している (agy の出力のファイルで確かめたもの)。§10 の子の transcript は同じ条件に当たらない (「確かめたこと」の子の transcript の追記の通知)
 - [DR-0066](./DR-0066-agy-conversation-tool.md) §12 の「daemon が読むのは、自分の会話の記録がある agyid の、そのファイルだけ」: §1 の「そのセッションの始めた会話かその子孫」と範囲が違う
 - `packages/webui/src/client/timeline-auto-open.ts` の `defaultTimelineAutoOpen(true)` (agent の TL の既定で A と E が開く): §5 と食い違う
 
