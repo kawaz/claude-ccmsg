@@ -46,7 +46,7 @@ kawaz 2026-12-05〜07 の裁定:
 
 - module は `$.process.open` で子を 1 つ起こし、token を module の state に持つ。この子を **管** と呼ぶ。管は daemon の Unix socket に繋ぎ、module は `send` で書き、`read` で読む
 - module → daemon の依頼、daemon → module の依頼とその返事、run の生存を、この 1 本の接続に流す。daemon は接続が開いている間をその run の生存とする (サイドカーの名乗りの接続と同じ扱い)
-- 管が繋ぐ先 (Q1) と、接続の上の行の形 (Q2) は Open Questions に残す
+- 管は `daemon.sock` に繋ぎ、wire に module の run の名乗りを足す (Q1 の A)。接続の上の行の形は Q2 の推しのとおり
 
 ### 2. 管は判断を持たない
 
@@ -122,13 +122,13 @@ kawaz 2026-12-05〜07 の裁定:
 
 ### 8. 要る Claude Code の版
 
-- 管は `$.process.open` を使うので、Claude Code 2.1.336 以降が要る
-- plugin の manifest に `engines: { "claude-code": ">=2.1.336" }` を書く (kawaz 2026-12-07)
-- これは DR-0039 Consequences と [DR-0060](./DR-0060-btw-mode.md) の「plugin の `engines` は足さない」と食い違う。扱いは Q11
+- 管は `$.process.open` を使うので、Claude Code 2.1.336 以降が要る。README の最低版を 2.1.336 に上げる
+- plugin の manifest に `engines` は書かない。DR-0039 Consequences と [DR-0060](./DR-0060-btw-mode.md) のとおり、`engines` は ccmsg の install の経路では効かない
+- 2.1.335 以前で `$.process.open` が無い時、module は管を起こさず debug の log に 1 行残す。daemon との経路が無いので、module の無いセッションと同じに見える (別の経路へ落とさない)
 
 ## Open Questions
 
-確定に kawaz の判断か実機の確認が要るもの。推しは起草の時点の案で、裁定ではない。
+Q1〜Q6・Q9 は推しのとおりに決めた (統括、2026-12-07。kawaz の方針の中の実装の判断)。Q7・Q11・Q12 は実測と §8 で決着した。残るのは Q8 (desktop のセッション) と Q10 (段 6 の前に決める)。
 
 ### Q1. 管が繋ぐ先
 
@@ -205,11 +205,9 @@ A を推す理由: socket を分ける DR-0046 §1 の理由が当たらず、�
 
 ### Q7. 親の pid の読み方と、管の親が Claude Code の process であること
 
-- `$.process.open` の子の親が Claude Code の process であることは実測していない (`$.process.run` の子の親が claude であることは 2.1.332 で実測、DR-0035 §3)
-- launcher (`bin/ccmsg`) は `exec bun run` で bun に置き換わるので、socket に繋ぐ process は `open` が返す `pid` と同じはずだが、実測していない
-- daemon が別の process の親の pid を読む手段 (外部コマンドを起こさない読み方が macOS と Linux にあるか) を決めていない
-- claude と管の間に別の process が挟まる起こし方があるかを確かめていない
-- 段 1 で実測して決める
+- 実測 (2.1.337、`-p`、2 回): `$.process.open` で起こした `sh` の `$PPID` は、`$.process.run` で起こした `sh` の `$PPID` (claude の pid) と同じで、`open` が返す `pid` は子自身の `$$` だった
+- launcher (`bin/ccmsg`) は `exec bun run` で bun に置き換わるので、socket に繋ぐ process は `open` が返す `pid` と同じになる見込み。段 1 で管そのもので確かめる
+- daemon が別の process の親の pid を読む手段 (外部コマンドを起こさない読み方。macOS は `proc_pidinfo`、Linux は `/proc/<pid>/stat`) は段 1 で決める
 
 ### Q8. `-p` の判定と desktop アプリのセッション
 
@@ -232,21 +230,16 @@ A を推す理由: socket を分ける DR-0046 §1 の理由が当たらず、�
   - 名乗りが運ぶ版を run ごとに持ち、消す版より前の版の run が居ないことを見る
 - 見せる場所 (`ccmsg status`、`ping` の返事、webui) も決めていない
 
-### Q11. `engines` と既存の判断の食い違い
+### Q11. `engines`
 
-- DR-0039 Consequences は「plugin が要る Claude Code の最低版は plugin の manifest の `engines` では示さない (効くのは git の url からの install だけ)」、DR-0060 は「plugin の `engines` は足さない」と書く。plugin の manifest に `engines` は無く、README は最低版を 2.1.330 と書いている
-- reference `claude-mods/develop` の実測 (2.1.323): `engines` が効くのは cache に複製して install する経路だけで、local folder の marketplace と `--plugin-dir` は範囲外でも読む
-- ccmsg の install の経路で `engines` が効くかは確かめていない
-- §8 の `engines` を書くなら、上の 2 つの記述を置き換える。書いても効かない経路では、2.1.335 以前の Claude Code が module を読み、`$.process.open` を呼んだ所で TypeError になる。その時に module の他の機能をどうするかを決める
-- README の最低版は 2.1.336 に上げる
+§8 で決着した。`engines` は書かず、DR-0039 Consequences と DR-0060 の記述のまま。reference `claude-mods/develop` の実測 (2.1.323) では、`engines` が効くのは cache に複製して install する経路だけで、local folder の marketplace と `--plugin-dir` は範囲外でも読む。
 
 ### Q12. hook の中で返事を待つ時の予算と上限
 
 - tool の handler (`tool.call`) と案内 (`prompt.submit` の前の `ping`) は、hook の中で daemon の返事を待つ。`POST /op` ではこの待ちは `$.http.fetch` の待ちで、hook の 10 秒の予算に数えられない
-- 管では、返事を待つのは module の中の Promise になる (読みのループが返事の行を受けて解く)。reference `claude-mods/dollar-api` は、module の中の素の Promise を待つ時間は予算に数えられると読める、と書く (型定義の文からの推測で、未検証)
-- 数えられるなら、10 秒を超えて待つ依頼 (`send_message` の配送の待ち、`launch_tool` の 15 秒、agy) の hook が飛ばされて core に落ちる (DR-0039 §3 の「待ち方」の実測と同じ落ち方)
-- `$.http.fetch` は返事の無い要求を host が 30 秒で打ち切る (DR-0046 の実測)。管にはその打ち切りが無いので、接続が開いたまま返事が来ない要求の上限を誰が持つかも決める
-- 段 3 の前に実機で確かめる。数えられる時の待ち方は、その結果で決める
+- 管では、返事を待つのは module の中の Promise になる (読みのループが返事の行を受けて解く)
+- 実測 (2.1.337、`-p` の自前の `/command` の `command.run` hook で 12 秒待つ、各 1 回): `$.clock.sleep(12000)` は `command.run hook skipped: ran past its 10s budget` になった。別の async の読みのループ (`$.process.read`) が解く素の Promise を待った hook と、hook 自身が `$.process.read` を待った hook は、どちらも 12 秒待って最後まで走り、予算の超過は出なかった。読みのループで解く待ちは予算に数えられない
+- `$.http.fetch` は返事の無い要求を host が 30 秒で打ち切る (DR-0046 の実測)。管にはその打ち切りが無いので、返事が来ない要求の上限は module が持つ (段 3 で決める。daemon の側の期限より長くする)
 
 ## Alternatives Considered
 
@@ -278,13 +271,12 @@ A を推す理由: socket を分ける DR-0046 §1 の理由が当たらず、�
 - 置き換わる判断 (本文は実装が進んだ段で直す):
   - DR-0035 §3: サイドカーの全体 (socket の bind、名乗りの接続と繋ぎ直し、harness の死の検知、module の起こし直し、run と process の対応付け)、返事と事実の送り方、「composer を持たないセッション (`-p` / SDK) も送る」
   - DR-0046: 口 (§1・§2)、頼み手を要求ごとに決めること (§3)、module 側の client (§6)、移さないとしたもの (§7 の `sidecar permit` と daemon → module の向き)
-  - DR-0039: §3 の「待ち方」(`POST /op` の返事の待ちと host の 30 秒)、§4 の module の transport、§7 の no_module の判定の材料 (「サイドカーが生きている run」)、Consequences の `engines` の記述 (Q11)
+  - DR-0039: §3 の「待ち方」(`POST /op` の返事の待ちと host の 30 秒)、§4 の module の transport、§7 の no_module の判定の材料 (「サイドカーが生きている run」)
   - DR-0045: §2 の push の経路、§3 の live の起点 (`sidecar_hello`)
   - DR-0002: §2 の「module が CLI を起こすのは 2 つ」とサイドカーの繋ぎ直し、§4・§5 のサイドカーの名乗り直しと daemon が立つ契機の記述
   - DR-0040: `permit` の CLI の経路
   - DR-0070: `-p` のセッションでも見本を集めること
-  - DR-0060: `engines` の記述 (Q11)
-- 触る範囲: hooks (管の持ち方、名乗り、対応付け、各依頼の送り先、`-p` の判定)、CLI (管の subcommand、段 4 と 5 でサイドカーと `sidecar permit` の削除)、protocol (名乗り、daemon の依頼を運ぶ行)、daemon (受け口、頼み手の確かめ、run の帳簿、依頼の届け先、段 6 で `http.sock` とサイドカーへの connect の削除)、plugin の manifest と README (§8)
+- 触る範囲: hooks (管の持ち方、名乗り、対応付け、各依頼の送り先、`-p` の判定)、CLI (管の subcommand、段 4 と 5 でサイドカーと `sidecar permit` の削除)、protocol (名乗り、daemon の依頼を運ぶ行)、daemon (受け口、頼み手の確かめ、run の帳簿、依頼の届け先、段 6 で `http.sock` とサイドカーへの connect の削除)、README の最低版 (§8)
 
 ## 関連
 
