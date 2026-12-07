@@ -2,8 +2,8 @@
 // ccmsg CLI. Subcommand style, long options, no-args prints help (per kawaz CLI
 // conventions). These go through ensure-daemon, which starts the daemon when
 // none runs: `peers`, `agents`, `notify`, `stop`, `daemon start` / `restart`,
-// `sidecar begin` and `sidecar permit`. `status`, `daemon stop`, `secret`,
-// `sidecar` itself and `sidecar pipe` only reach a running one, and `dump`, `origins`,
+// `sidecar begin` and `sidecar permit`. `status`, `daemon stop`, `secret` and
+// `sidecar pipe` only reach a running one, and `dump`, `origins`,
 // `launch-context` and `version` do not reach the daemon (DR-0002 §2).
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -16,7 +16,6 @@ import {
   migrateLegacyConfigFiles,
   parseWith,
   SessionStateFileTextSchema,
-  SidecarRunIdSchema,
   resolvePaths,
   sessionProjectDir,
   type Identity,
@@ -26,7 +25,6 @@ import {
   type SessionStateFile,
 } from "@ccmsg/protocol";
 import { runDaemon } from "@ccmsg/daemon/run";
-import { holdTestLifeline } from "@ccmsg/daemon/test-lifeline";
 import {
   detectConfigDirs,
   dumpSession,
@@ -42,7 +40,6 @@ import {
   sessionFilePath,
   writeSessionFile,
 } from "./session-begin.ts";
-import { keepNamed, type Sidecar, socketPeerClosed, startSidecar } from "./sidecar.ts";
 import { runPipe } from "./pipe.ts";
 import { type AgentsFormat, agentsTable } from "./agents.ts";
 import { runSecretCommand } from "./secret.ts";
@@ -279,19 +276,15 @@ async function runNotify(identity: Identity, req: RequestInput & { op: "notify" 
 
 // --- sidecar ---------------------------------------------------------------
 
-const SIDECAR_HELP = `ccmsg sidecar — the child processes the ccmsg hooks module starts for its
-session, and the way some of the module's tools go to the daemon. Not for
-direct use.
+const SIDECAR_HELP = `ccmsg sidecar — what the ccmsg hooks module runs for its session: its
+start, its connection to the daemon, and its permit tool. Not for direct use.
 `;
 
-/** `ccmsg sidecar` (DR-0035 §3), `ccmsg sidecar begin` (DR-0039 §2),
- * `ccmsg sidecar permit` (DR-0040) and `ccmsg sidecar pipe` (DR-0071). All
- * are the hooks module's: it starts the first for its session's life, the
- * second when the session starts or changes its id, the third for its
- * `permit` tool, and keeps the last open as its connection to the daemon. What else the module asks the daemon, the
- * replies to the requests the first copies to it among them, goes over the
- * daemon's `POST /op` (DR-0046). The help says no more than that on purpose
- * (DR-0035 §4). */
+/** `ccmsg sidecar begin` (DR-0039 §2), `ccmsg sidecar pipe` (DR-0071) and
+ * `ccmsg sidecar permit` (DR-0040). All are the hooks module's: it runs the
+ * first when the session starts or changes its id, keeps the second open as
+ * its connection to the daemon, and runs the last for its `permit` tool.
+ * The help says no more than that on purpose (DR-0035 §4). */
 async function runSidecarCommand(args: string[]): Promise<void> {
   const { positionals, opts } = parseArgs(args);
   if (opts.help === true) {
@@ -310,100 +303,11 @@ async function runSidecarCommand(args: string[]): Promise<void> {
     await runSidecarPipe(positionals.slice(1), opts);
     return;
   }
-  if (positionals.length > 0) {
-    process.stderr.write(`ccmsg sidecar: unexpected argument '${positionals[0]}'\n`);
-    process.exit(2);
-  }
-  await runSidecar(opts);
-}
-
-/** `ccmsg sidecar --sid <sid> --run <run id> --started-at <epoch ms>
- * [--config-dir <dir>] [--hyoui-session-id <id>]`: bind the run's socket and
- * keep the run named to the daemon (sidecar_hello) with what the module read
- * of the session — its CLAUDE_CONFIG_DIR and HYOUI_SESSION_ID through
- * `$.env.get`, and when it was loaded.
- *
- * Standard input is not read: the module's spawn closes it at once, so its
- * end says nothing about whether anybody still reads. What does is a write to
- * standard output failing, and the signal the harness sends the child when
- * the module goes. */
-async function runSidecar(opts: Record<string, string | boolean>): Promise<never> {
-  const sid =
-    str(opts, "sid") ??
-    strField(process.env.CCMSG_SID) ??
-    strField(process.env.CLAUDE_CODE_SESSION_ID);
-  if (sid === undefined || !isSessionIdShape(sid)) {
-    process.stderr.write(`ccmsg sidecar: --sid must be a session id (got ${sid ?? "nothing"})\n`);
-    process.exit(2);
-  }
-  const runId = str(opts, "run");
-  if (runId === undefined || !parseWith(SidecarRunIdSchema, runId).ok) {
-    process.stderr.write(
-      `ccmsg sidecar: --run must be a run id: lowercase letters and digits (got ${runId ?? "nothing"})\n`,
-    );
-    process.exit(2);
-  }
-  const givenStart = str(opts, "started-at");
-  const startedAt = Number(givenStart);
-  if (givenStart === undefined || !Number.isSafeInteger(startedAt) || startedAt <= 0) {
-    process.stderr.write(
-      `ccmsg sidecar: --started-at must be a time in epoch milliseconds (got ${givenStart ?? "nothing"})\n`,
-    );
-    process.exit(2);
-  }
-  const configDir = str(opts, "config-dir");
-  const hyouiSessionId = str(opts, "hyoui-session-id");
-  const identity = resolveSessionIdentity(opts, "sidecar");
-  if (identity === null) refuseWriteWithoutSid("sidecar");
-  const paths = resolvePaths();
-  let running: Sidecar;
-  try {
-    running = startSidecar({
-      dir: paths.sidecars,
-      sid,
-      runId,
-      out: (line, done) => {
-        process.stdout.write(line, done);
-      },
-      outClosed: socketPeerClosed(1),
-    });
-  } catch (e) {
-    process.stderr.write(
-      `ccmsg sidecar: cannot bind: ${e instanceof Error ? e.message : String(e)}\n`,
-    );
-    process.exit(1);
-  }
-  const stop = (): void => running.stop();
-  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, stop);
-  process.stdout.on("error", stop);
-  // A sidecar a test run started lives no longer than the run, as its daemons
-  // do (test-lifeline.ts): neither a write failing nor stdout's socket ending
-  // reaches one whose output is a pipe nobody writes to. Held before `ready`,
-  // so a test that read `ready` knows the sidecar is held.
-  const lifelinePath = process.env.CCMSG_TEST_LIFELINE;
-  if (lifelinePath !== undefined && lifelinePath !== "") {
-    const lifeline = await holdTestLifeline(lifelinePath, running.path, stop);
-    void running.stopped.then(() => lifeline.release());
-  }
-  process.stderr.write(`ready ${running.path}\n`);
-  const named = keepNamed({
-    paths,
-    // The sid is the one --sid gave, so a later read names the same session;
-    // only where it is can have been written since.
-    identity: () => resolveSessionIdentity(opts, "sidecar") ?? identity,
-    name: {
-      runId,
-      startedAt,
-      ...(configDir !== undefined ? { configDir } : {}),
-      ...(hyouiSessionId !== undefined ? { hyouiSessionId } : {}),
-    },
-    stopped: running.stopped,
-    log: (line) => process.stderr.write(`${line}\n`),
-  });
-  const why = await running.stopped;
-  await named;
-  process.stderr.write(`${why} ${running.path}\n`);
-  process.exit(0);
+  const given = positionals[0] === undefined ? "no subcommand" : `'${positionals[0]}'`;
+  process.stderr.write(
+    `ccmsg sidecar: ${given}: the subcommands are begin, pipe and permit (see ccmsg sidecar --help)\n`,
+  );
+  process.exit(2);
 }
 
 /** `ccmsg sidecar pipe`: connect to the daemon's socket and pass standard
@@ -569,10 +473,10 @@ async function runDaemonStart(): Promise<never> {
  *
  * The stop→respawn sequence is the same one `ensureDaemon` runs for a
  * client-driven version upgrade (shutdown, waitDaemonGone, spawn), reused here
- * rather than duplicated. Live sidecars and webui tabs reattach on their own
- * once the replacement is listening; the sidecars' no-spawn contract only
- * keeps them from resurrecting a daemon nobody replaced, and here the
- * restarting client is the one putting it back.
+ * rather than duplicated. Live sessions' hooks modules and webui tabs
+ * reattach on their own once the replacement is listening; the modules'
+ * no-spawn contract only keeps them from resurrecting a daemon nobody
+ * replaced, and here the restarting client is the one putting it back.
  *
  * With nothing running this degrades to `daemon start` (restarted:false,
  * started:true) instead of erroring — "make a current daemon be running" is the
@@ -748,9 +652,9 @@ Commands:
                                single SIGKILL instead (irreversible — only
                                after a graceful stop reported
                                terminated:false)
-  sidecar                      The child processes the ccmsg hooks module starts
-                               for its session, and the way its replies go back.
-                               Not for direct use
+  sidecar                      What the ccmsg hooks module runs for its session:
+                               its start, its connection to the daemon, and its
+                               permit tool. Not for direct use
   origins [list]               List persisted extra allowed Origins (webui reverse proxy)
   origins add <origin>         Allow an Origin (e.g. "https://ccmsg.example.com"), effective immediately
   origins remove <origin>      Remove a persisted Origin
@@ -763,7 +667,7 @@ Commands:
                                edited config.ts/js/json (see CCMSG_CONFIG_DIR)
                                takes effect, since configuration is read once
                                at startup. Starts the daemon if none was running.
-                               Live sidecars and webui tabs reattach on their own
+                               Live sessions and webui tabs reattach on their own
 
 Command Options:
   --since <value>              dump: inclusive lower bound — an ISO 8601 timestamp with

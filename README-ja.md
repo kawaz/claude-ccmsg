@@ -48,8 +48,8 @@ daemon は既定で `http://127.0.0.1:8642` で web UI を配信する (人間�
 - **中央デーモン** (bun) — 動いているセッションの一覧を持ち、セッション間のメッセージを届け、web UI からの人の入力をセッションに入れ、web UI を配信する
 - **ストレージ** — daemon はメッセージの状態を持たない: メッセージは送り手と受け手のセッションの transcript に残り、say はどれが既読かだけを持つ (`<state dir>/say-read.json`)。room のログ (`<data dir>/rooms/r<N>.jsonl`) は読み取り専用で、web UI が表示し、何も書き込まない ([DR-0036](./docs/decisions/DR-0036-retire-rooms-for-p2p.md) §2)
 - **配送** — セッションは plugin の `send` tool で別のセッションに送り、daemon は受け手の peer messaging socket に直接書き込んで、届いたかを送り手に返す。後で送り直すために預かることはしない ([DR-0034](./docs/decisions/DR-0034-peer-socket-injection.md)、[DR-0036](./docs/decisions/DR-0036-retire-rooms-for-p2p.md) §1、[DR-0039](./docs/decisions/DR-0039-all-mods-and-typed-tools.md) §3)。web UI からの人の入力はセッションの入力欄に入れて送る ([DR-0035](./docs/decisions/DR-0035-user-input-via-composer-fill.md))
-- **トランスポート** — ローカルクライアントは UNIX Domain Socket (`0600` + UID check)。plugin の hooks module はその隣のもう 1 つの socket (`http.sock`、`0600`) に HTTP で頼む: 1 つの依頼に `POST /op` 1 回で、同じプロトコルの request を送る。daemon は頼み手のセッションを、socket の相手の process (kernel の記録) とその `sessions/<pid>.json` で決める ([DR-0046](./docs/decisions/DR-0046-module-op-over-http.md))。webui は WebSocket (`/ws`) で同一プロトコル: セキュリティ層 = role を User に固定する identity pinning、接続元は loopback 限定 bind + source-IP allowlist (loopback、`CCMSG_HTTP_ALLOW`) + ブラウザ `Origin` 検証 (既定は loopback origin のみ、tailscale serve 等の追加は `CCMSG_HTTP_ALLOW_ORIGIN`) で審査
-- **クライアント** — plugin の hooks module (`send` / `say` / `peers` / `launch` の tool と、人の入力を受けるサイドカー)、kawaz が直接叩くユーザ CLI (`peers`・`agents`・`dump`・`status`・`daemon`・`stop` など。`notify` は justfile 等のスクリプトからセッションの会話に一言入れる)、web UI。CLI は daemon をヘルスチェックし、落ちていれば起動する
+- **トランスポート** — ローカルクライアントは UNIX Domain Socket (`0600` + UID check)。plugin の hooks module は、開いたまま持つ子 (`ccmsg sidecar pipe`) を通して、その socket との接続を 1 本持つ: module の依頼、daemon から module への依頼とその返事はどれもこの接続を通る。daemon は module が名乗るセッションを、socket の相手の process (kernel の記録) の親とその `sessions/<pid>.json` で確かめる ([DR-0071](./docs/decisions/DR-0071-module-pipe-connection.md))。前の版の module は、隣のもう 1 つの socket (`http.sock`、`0600`) に HTTP で頼む ([DR-0046](./docs/decisions/DR-0046-module-op-over-http.md))。webui は WebSocket (`/ws`) で同一プロトコル: セキュリティ層 = role を User に固定する identity pinning、接続元は loopback 限定 bind + source-IP allowlist (loopback、`CCMSG_HTTP_ALLOW`) + ブラウザ `Origin` 検証 (既定は loopback origin のみ、tailscale serve 等の追加は `CCMSG_HTTP_ALLOW_ORIGIN`) で審査
+- **クライアント** — plugin の hooks module (`send` / `say` / `peers` / `launch` の tool と、daemon がその接続で渡す人の入力)、kawaz が直接叩くユーザ CLI (`peers`・`agents`・`dump`・`status`・`daemon`・`stop` など。`notify` は justfile 等のスクリプトからセッションの会話に一言入れる)、web UI。CLI は daemon をヘルスチェックし、落ちていれば起動する
 
 ## ディレクトリ構成
 
@@ -58,7 +58,7 @@ CHANGELOG.md         # 版ごとの変更点 (bump の前に新版の節を書�
 packages/
   protocol/          # 共有型定義 (wire protocol / XDG paths / version)、概略は docs/design/protocol-package.md
   daemon/            # 中央デーモン (bun)
-  cli/               # CLI クライアント (session sidecar + ユーザ CLI)
+  cli/               # CLI クライアント (hooks module が走らせるもの + ユーザ CLI)
   webui/             # Web UI (hono + vanilla ESM、daemon が配信)
 docs/
   decisions/         # DR-NNNN 設計判断記録

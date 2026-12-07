@@ -1,11 +1,10 @@
-// The test run's end of the lifeline its daemons and sidecars hold
+// The test run's end of the lifeline its daemons hold
 // (packages/daemon/src/test-lifeline.ts).
 //
-// A daemon or sidecar a test spawns is not tied to the test process by
-// anything bun offers: `bun test` fires no `exit` / `beforeExit` event, so a
-// registry killed from there never runs, and a daemon the CLI spawns (or a
-// sidecar started behind a shell pipe) is a grandchild that bun does not know
-// about. Each one that a test fails to stop — a setup that throws after the
+// A daemon a test spawns is not tied to the test process by anything bun
+// offers: `bun test` fires no `exit` / `beforeExit` event, so a registry
+// killed from there never runs, and a daemon the CLI spawns is a grandchild
+// that bun does not know about. Each one that a test fails to stop — a setup that throws after the
 // spawn, a test that times out before its `finally` — would outlive the run.
 //
 // The lifeline is a UNIX socket this process listens on; its path goes to every
@@ -18,8 +17,7 @@ import type { Socket } from "bun";
 export interface Lifeline {
   /** The socket the holders connect to: the value for CCMSG_TEST_LIFELINE. */
   path: string;
-  /** What each holder still on the line said it is: a daemon's state dir, a
-   * sidecar's socket. */
+  /** What each holder still on the line said it is: a daemon's state dir. */
   holders(): string[];
   /** Drop every holder (each one leaves) and stop listening. */
   close(): void;

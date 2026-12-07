@@ -29,7 +29,7 @@ import {
   testHomeEnv,
 } from "../../daemon/test/helpers.ts";
 import { fakeHarness, parseEnvelope } from "../../daemon/test/peer-harness.ts";
-import { nameRunNoSpawn } from "../src/client.ts";
+import { connectIfRunning, helloRequest } from "../src/client.ts";
 import { CliStatusSchema, printed, served } from "./cli-output.ts";
 import { runCli, CLI } from "./run-cli.ts";
 
@@ -491,12 +491,16 @@ describe("ccmsg CLI end-to-end", () => {
       });
       expect(own.frames).toEqual([]);
 
-      const module = await nameRunNoSpawn(
-        resolvePaths(served1),
-        { role: "session", sid: SELF, cwd: "" },
-        { runId: "run1", startedAt: 1 },
-      );
+      // A module's run named as a sidecar of an earlier module names it
+      // (sidecar_hello): live while the connection is open.
+      const module = await connectIfRunning(resolvePaths(served1));
       expect(module).not.toBeNull();
+      expect(
+        (await module?.request(helloRequest({ role: "session", sid: SELF, cwd: "" })))?.ok,
+      ).toBe(true);
+      expect(
+        (await module?.request({ op: "sidecar_hello", run_id: "run1", started_at: 1 }))?.ok,
+      ).toBe(true);
       try {
         const sent = await notify();
         expect(sent.code).toBe(0);

@@ -1,13 +1,13 @@
-// A test run's hold on the daemons and sidecars it spawns:
+// A test run's hold on the daemons it spawns:
 // `CCMSG_TEST_LIFELINE` names a UNIX socket the test process listens on
-// (packages/testkit/src/lifeline.ts), and a daemon or sidecar started with it
+// (packages/testkit/src/lifeline.ts), and a daemon started with it
 // connects there and leaves when that connection ends. The test process holding the socket is the only writer, so
 // its exit — a finished run, a failed one, Ctrl-C, SIGKILL — closes the
 // connection in the kernel and every daemon it spawned follows, including the
 // ones a test never stopped and the ones a CLI it ran spawned detached.
 //
-// Each says what it is on connect — a daemon its state dir, a sidecar its
-// socket — so the test run can name one a test left running. It lets go of the
+// Each says what it is on connect — its state dir — so the test run can name
+// one a test left running. It lets go of the
 // line itself when it leaves for any other reason: the line still open when
 // the run ends is then a process nothing asked to stop.
 //

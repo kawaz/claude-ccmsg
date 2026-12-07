@@ -4,8 +4,8 @@ import * as path from "node:path";
 import { openLifeline } from "./lifeline.ts";
 import { contentsOf, openRunTmp } from "./tmp.ts";
 
-// No CCMSG_* of the developer's shell reaches a test: the CLIs, sidecars and
-// daemons tests start inherit this process's environment, and each of those
+// No CCMSG_* of the developer's shell reaches a test: the CLIs and daemons
+// tests start inherit this process's environment, and each of those
 // variables changes what they do (where their files are, what they listen on,
 // which config dirs a daemon serves, which daemon a CLI starts). A test that
 // wants one passes its own.
