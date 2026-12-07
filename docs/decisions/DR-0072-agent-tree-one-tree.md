@@ -3,7 +3,7 @@
 - Status: Accepted (2026-12-07、kawaz) — ⬜ 未実装
 - Date: 2026-12-08
 
-Decision は kawaz 2026-12-07 の決定をそのまま書いたもの。[DR-0020](./DR-0020-session-status-tab.md) の「Addendum 2026-11-06: agent tree パネルの行」を置き換える。「確かめたこと」は起草の時に記録と実装を読んで確かめた事実で、決定ではない。
+「Decision」は kawaz 2026-12-07 の決定をそのまま書いたもの。「Decision の細部 (統括 2026-12-08)」は、kawaz の決定で決まっていなかった点を統括が決めたもの。[DR-0020](./DR-0020-session-status-tab.md) の「Addendum 2026-11-06: agent tree パネルの行」を置き換える。「確かめたこと」は起草の時に記録と実装を読んで確かめた事実で、決定ではない。
 
 ## Context
 
@@ -138,12 +138,84 @@ agy の子孫も木に出す (kawaz 2026-12-07)。
 - 子の行の `{name}` は `role`
 - 子の model と effort は、子の transcript の行の `model` から読める (「確かめたこと」)。descriptor は model を持たない
 
+## Decision の細部 (統括 2026-12-08)
+
+kawaz の決定 (上の Decision) で決まっていなかった点を、統括が決めた。
+
+### 9. 見出しの数
+
+- `(N live / M)` は木の上の、`[ ] inactive を表示` のチェックボックスと同じ行に置く
+- 数えるのは main 以外の木の全部の行 (agent、fork、agy の会話、agy の子孫)。N は inactive (§5) でない行の数、M は全部の行の数
+
+### 10. 根の main の行
+
+- 点はセッションの state
+- model と effort は、状態行の ctx 行 (DR-0020 Addendum 2026-10-25) と同じ出どころ
+- dur はセッションの最後の活動からの経過
+- `{name}` は `main`
+- main は inactive でも常に出す
+
+### 11. effort が分からない時
+
+- 行は `[opus]` のように model だけを出す
+- 並びでは、同じ model の中で effort の分かるものの後に置く
+
+### 12. 系統の読み取り方
+
+- model の id を `-` で分けた語の中に、§4 の表の 11 系統の名前と同じ語があれば、その系統とする (`gemini-4-hydrogen-tiered-high` は `hydrogen`)
+- 無ければ「系統を読み取れない id」で、id のまま出す (`gemini-3.8-flash` は `gemini-3.8-flash`)
+- meta.json の `model` の `inherit` は model として扱わない
+
+### 13. model の読み元
+
+- 読み元の順は今のまま: ノードの `running_model`、無ければ meta.json の `model`
+- fork の行で、自分の transcript に assistant 行がまだ無い間は、親の行の model と effort を出す。fork の model と effort は、親と全件で一致していた (「確かめたこと」)。親も分からなければ `[?]`
+
+### 14. agy の会話の点と inactive
+
+- 結果の無い依頼がある会話は、動いているもの
+- プロセスだけが居る会話は idle として、§5 の 30 分の規則に掛ける。時刻は会話の記録の `last_at`
+- プロセスの無い会話は inactive
+- dur は `last_at` からの経過
+
+### 15. agy の子
+
+- `state` が `SUBAGENT_STATE_KILLED` の子は inactive
+- `SUBAGENT_STATE_ALIVE` は生死を表さない (「確かめたこと」) ので、その子は idle として §5 の 30 分の規則に掛ける。時刻は子の transcript の最後の行の時刻
+- 子が今動いているかの見分け方は未確認。実装の時に、動いている子の transcript を観測して決める
+- 子の model と effort は、子の transcript の最後の `PLANNER_RESPONSE` の行の `model` から読む
+
+### 16. agy の会話の木の位置
+
+- subagent が始めた agy の会話は、始めた subagent の行の下に置く。どの subagent かは、依頼の記録の届け先の agent id で決める
+- main が始めた会話は main の直下に置く
+
+### 17. agy の名前の引数
+
+- 引数の名前は `description` (Agent ツールと同じ名前)
+- 新しい会話の run で必須。空は不可。長さの上限は設けない
+- 続きの run では書けない (`model` 等と同じ扱い。DR-0066 §3 の「表に無い field を書いた呼び出しは断る」)
+- status の返事に含める
+
+§7 の DR-0066 で変える点に、次を足す:
+
+- §3: 引数の名前は `description`。field の表の「run (続き)」には足さない (書けば断る)
+- §8 の status の返事の表: `description` を返す
+
+### 18. チェックボックスの状態
+
+`[ ] inactive を表示` の状態は覚えない。開くたびに off から始まる。
+
+### 19. 本体が待っている agent の数
+
+[DR-0054](./DR-0054-timeline-day-bands.md) §4 の「本体が待っている agent の数」の数え方は変えない。
+
 ## 影響を受ける既存の記述
 
 - [DR-0020](./DR-0020-session-status-tab.md) の「Addendum 2026-11-06: agent tree パネルの行」: この DR への参照に置き換えた
 - [DR-0025](./DR-0025-workflow-drilldown.md) §6 の「Agents の行と state ごとの区画は DR-0020 Addendum 2026-11-06」: 置き換えた Addendum を指している
-- [DR-0054](./DR-0054-timeline-day-bands.md) §4 の「本体が待っている agent の数」: 数え方を、置き換えた Addendum の `active` の区画で説明している (数え方の条件そのものは同じ箇条に書いてある)
-- [DR-0066](./DR-0066-agy-conversation-tool.md) §3・§4・§12・§13: §7 のとおり
+- [DR-0054](./DR-0054-timeline-day-bands.md) §4 の「本体が待っている agent の数」: 数え方を、置き換えた Addendum の `active` の区画で説明している (数え方の条件そのものは同じ箇条に書いてあり、§19 のとおり変えない)
+- [DR-0066](./DR-0066-agy-conversation-tool.md) §3・§4・§8・§12・§13: §7 と §17 のとおり
 
 ## Consequences
 
@@ -151,6 +223,10 @@ agy の子孫も木に出す (kawaz 2026-12-07)。
 - agy の会話が Agents と同じ木に入り、agy の節は無くなる
 - agy の子孫を木に出すために、daemon が `brain/<親の id>/.system_generated/subagents/` と子の transcript を読むことになる。子は daemon の会話の記録を持たない
 - 系統の表 (§4) は model が出るたびに手で更新する
+
+## 未決
+
+- Workflows の節 (run → phase → member) を main を根とした木に入れるか、別の節のまま残すか (kawaz の裁定待ち)
 
 ## 関連
 

@@ -3,7 +3,7 @@
 - Status: Accepted (2026-12-07、kawaz) — ⬜ 未実装
 - Date: 2026-12-08
 
-Decision は kawaz 2026-12-07 の決定をそのまま書いたもの。「エージェントの TL」は claude の subagent / teammate / workflow の agent の TL ([DR-0025](./DR-0025-workflow-drilldown.md) §6) と、agy の会話の TL ([DR-0066](./DR-0066-agy-conversation-tool.md) §12) を指す。
+「Decision」は kawaz 2026-12-07 の決定をそのまま書いたもの。「Decision の細部 (統括 2026-12-08)」は、kawaz の決定で決まっていなかった点を統括が決めたもの。「エージェントの TL」は claude の subagent / teammate / workflow の agent の TL ([DR-0025](./DR-0025-workflow-drilldown.md) §6) と、agy の会話の TL ([DR-0066](./DR-0066-agy-conversation-tool.md) §12) を指す。
 
 ## Context
 
@@ -66,11 +66,51 @@ agy の会話の TL の URL は `/s/<sid>/timeline/agent/agy/<conversationId>`�
 
 理由は、エージェントの TL は 1 つの fold に項目が多数たまりやすく、開いた項目の描画で重くなるため。重さの原因がどこかは未計測。
 
+## Decision の細部 (統括 2026-12-08)
+
+kawaz の決定 (上の Decision) で決まっていなかった点を、統括が決めた。
+
+### 6. 対象
+
+この DR の「エージェントの TL」は全部のエージェントの TL: subagent、teammate、workflow の agent、agy の会話とその子孫。
+
+### 7. URL の位置の書き方
+
+位置は path の末尾に足す。位置が無ければ今の形のまま。
+
+| エージェント | 位置付きの path |
+|---|---|
+| subagent | `/s/<sid>/timeline/agent/sub/<agentId>/<position>` |
+| teammate | `/s/<sid>/timeline/agent/tm/<name>/<position>` |
+| workflow の agent | `/s/<sid>/timeline/agent/wf/<runId>/<agentId>/<position>` |
+| agy の会話とその子孫 | `/s/<sid>/timeline/agent/agy/<conversationId>/<position>` |
+
+`<position>` は、claude の agent では行の uuid、agy では `step_index` の数字。
+
+### 8. エージェントの TL に足さないもの
+
+位置を持った後も、ブックマークの ☆、位置を使う dump のメニュー、`seek=true` は、エージェントの TL には足さない (今回の範囲外)。
+
+### 9. fold の既定の範囲 (§5)
+
+- エージェントの TL の既定で閉じるのは、agent との通信 (A: SendMessage、Agent の spawn、agy の依頼と応答) と、ファイルの書き換え (E: Edit / Write)
+- ccmsg (C)、thinking (T)、Read のカードは、今もエージェントの TL の既定で閉じている
+- fold の群 (items) の既定は変えない
+- 既に localStorage に覚えている設定は、そのまま使う (人が選んだ値なので消さない)
+- agy の TL に、fold の既定のチェックボックスは足さない
+
+### 10. agy の子の TL
+
+- 開いている間は、子の transcript のファイルの変更を監視して、伸びた分を届ける (時間で見に行かない)
+- `agy_step_output_read` も、`agy_transcript_subscribe` と同じ範囲 (そのセッションの始めた会話とその子孫) で許す
+- `agy_transcript_subscribe` と `agy_step_output_read` は、どのセッションの TL かを渡す引数を持つ
+
 ## 影響を受ける既存の記述
 
-- [DR-0025](./DR-0025-workflow-drilldown.md) §6 の「TL の位置の選択と、位置を使う吹き出しの dump のメニューは出さない。§7 のとおり agent の TL の URL は位置を持てない」と §7 の「agent の TL の位置は常に `head` で、URL に位置は載らない」: §2 と食い違う
-- [DR-0025](./DR-0025-workflow-drilldown.md) §7 の URL の表と [webui-url-grammar](../design/webui-url-grammar.md) の path の表: agy の会話の TL の行 (§1) と、エージェントの TL の位置 (§2) が無い
-- [DR-0058](./DR-0058-timeline-bookmarks.md) §2 の「agent の TL では全部 (agent の TL は位置を URL で表せず …)」: ☆ を押せない理由が §2 で無くなる
+- [DR-0025](./DR-0025-workflow-drilldown.md) §6 の「TL の位置の選択と、位置を使う吹き出しの dump のメニューは出さない。§7 のとおり agent の TL の URL は位置を持てない」と §7 の「agent の TL の位置は常に `head` で、URL に位置は載らない」: §2 と §7 で位置を持つ。dump のメニューを出さないことは §8 のとおり変わらないが、その理由 (位置を持てない) の記述が古くなる
+- [DR-0025](./DR-0025-workflow-drilldown.md) §7 の URL の表と [webui-url-grammar](../design/webui-url-grammar.md) の path の表: agy の会話の TL の行 (§1) と、位置付きの path (§7) が無い
+- [DR-0058](./DR-0058-timeline-bookmarks.md) §2 の「agent の TL では全部 (agent の TL は位置を URL で表せず …)」: ☆ を出さないことは §8 のとおり変わらないが、その理由の記述が古くなる
+- [DR-0066](./DR-0066-agy-conversation-tool.md) §5 は、macOS の Bun で、別のプロセスが開いたまま書く追記に fs.watch の通知が来ず、ファイルが閉じられた時だけ来たと記録している (agy の出力のファイルで確かめたもの)。§10 の子の transcript の監視が同じ条件に当たるかは確かめていない
 - [DR-0066](./DR-0066-agy-conversation-tool.md) §12 の「daemon が読むのは、自分の会話の記録がある agyid の、そのファイルだけ」: §1 の「そのセッションの始めた会話かその子孫」と範囲が違う
 - `packages/webui/src/client/timeline-auto-open.ts` の `defaultTimelineAutoOpen(true)` (agent の TL の既定で A と E が開く): §5 と食い違う
 
