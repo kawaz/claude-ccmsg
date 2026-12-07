@@ -1,16 +1,9 @@
-// FAB + floating popup panel の共通配管 (webui simplify componentization、
-// issue 2026-07-17)。RoomComposerFab.tsx と SessionInputComposer.tsx が同一の
-// open state / openTicket カウンタ / 「open 中 (かつ blocked でない) だけ
-// document click で外側クリック close」パターンを重複させていた
-// (SessionInputComposer 側コメントで「RoomComposerFab と同じ pattern」と明記
-// 済み)。見た目 (fab button / panel markup) は各所で構造が違う (RoomComposerFab
-// は Composer 委譲、SessionInputComposer は独自 form) ので統合しない — ここは
-// state + イベント配管だけを担う。
+// FAB + floating popup panel の共通配管 (RoomComposerFab / SessionInputComposer 共通)。
+// 見た目 (fab button / panel markup) は各所で構造が異なるため統合せず、
+// open state / openTicket / 外側クリック close のイベント配管だけを担う。
 //
-// `useDismissOnOutsidePointer` (RoomTitle のインライン編集等) とは別物:
-// あちらは pointerdown/up + 移動量閾値で判定するタッチ耐性 dismiss、
-// こちらは click 単発判定 — 各所のコメントに残る意図的な選択で、
-// イベントモデル自体が異なるため統合しない。
+// `useDismissOnOutsidePointer` (pointerdown/up + 移動量閾値) とはイベントモデルが異なる
+// (こちらは click 単発判定) ため統合しない。
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 export interface FabPopup {
@@ -73,26 +66,13 @@ export function useFabPopup(blocked: boolean, onClose?: () => void): FabPopup {
     onCloseRef.current?.();
   }, []);
 
-  // フォーム外の **click** で閉じる (kawaz r17 mid=8,10,11、2026-07-14)。
-  // mousedown/touchstart 判定はスクロール目的のタッチ (指を置いた瞬間) でも
-  // 閉じてしまい不便なので不可 — click は tap 完了 (押して離す) でだけ発火し、
-  // スクロール gesture では発火しない。kawaz 明言「フォーム関連要素以外の
-  // click イベントで閉じて」。open 中だけ listener を張る (閉じてる間は
-  // 無駄 listener を避ける)。`open === false` の間 (fab 表示中) に張らない
-  // ことは fab クリック自体を閉じ扱いする事故の防止でもある (open にした
-  // click は listener 登録 (re-render 後) より前のイベントなので二重発火も
-  // しない)。
+  // フォーム外の **click** で閉じる。mousedown / touchstart はスクロール開始でも
+  // 発火して誤閉するため不可。open 中のみ listener を張り、閉時は不要な listener を避ける。
   //
-  // kawaz r46 mid=39 (2026-07-23): capture-phase pointerdown で「押した瞬間」
-  // に panel 内かを ref に記録し、click 時にその記録を優先する。
-  // Why: 添付ピルの × を押すと React が該当 `<li>` を DOM から即除去する
-  // ため、click イベントが document に来た時点で `e.target` (= × ボタン)
-  // は既に panel 外にある。素の `panel.contains(e.target)` はそれを「外側
-  // クリック」と誤判定して composer を閉じてしまう (r46m39 バグ)。
-  // pointerdown は capture phase なら React の render/removal より前に走る
-  // ため、その瞬間の内外判定が信頼できる。close は依然 click でだけ判定
-  // するので、スクロール gesture (pointerdown → 移動 → pointerup → click
-  // 発火せず) では close されない ─ 元の click 単発判定の安全性は維持。
+  // capture-phase pointerdown で「押した瞬間」に panel 内かを記録し、click 時に優先する。
+  // 添付ピルの × 等を押すと click が document に届く前に React が該当 `<li>` を DOM から
+  // 除去してしまい、`panel.contains(e.target)` だけでは外側クリックと誤判定するため。
+  // 閉じる判定自体は click のままなので、スクロール gesture で誤閉しない性質も維持される。
   useEffect(() => {
     if (!open) return;
     if (blocked) return;
@@ -124,18 +104,12 @@ export function useFabPopup(blocked: boolean, onClose?: () => void): FabPopup {
       if (!panel || !(e.target instanceof Node)) return;
       if (!panel.contains(e.target)) closePanel();
     };
-    // kawaz r46m53 (2026-07-23): listener 装着は次 macrotask に defer する。
-    // 理由: FAB クリックで open=true になった直後、Preact が commit 途中で
-    // useEffect を同期実行するケースがある (r46m51 の useFabPanelPositionLink
-    // で useLayoutEffect が panelDrag.setPosition を呼び、その付随で
-    // useEffect flush が誘発される)。すると **同じ click イベントの bubbling
-    // 継続中に** document click listener が装着され、target=FAB
-    // (panel 外) を「外側クリック」と誤判定して開いたばかりの panel を
-    // 即閉じてしまう (v0.72.9 リグレッション: FAB がドラッグ位置で残り、
-    // panel 側は position 適用済みだが display:none のまま = 開かない症状)。
-    // setTimeout(0) で macrotask 境界まで待てば、開閉トリガー click は完全に
-    // 過ぎ去ったあとに listener が張られる (通常の click 判定は不変、
-    // r17 のスクロール誤 close 回避も維持)。
+    // listener 装着は次 macrotask に defer する。
+    // FAB クリックで open=true になった直後、Preact が commit 途中で useEffect を同期実行する
+    // ケース (`useFabPanelPositionLink` の `useLayoutEffect` 経由の state 更新等) があり、
+    // 同じ click イベントの bubbling 中に document click listener が装着されると
+    // FAB クリック自体を「外側クリック」と誤判定して即閉じてしまう。
+    // `setTimeout(0)` で開閉トリガーの click が完全に終わってから装着する。
     let attached = false;
     const timer = setTimeout(() => {
       document.addEventListener("pointerdown", onPointerDown, true);
@@ -153,22 +127,11 @@ export function useFabPopup(blocked: boolean, onClose?: () => void): FabPopup {
     };
   }, [open, blocked, closePanel]);
 
-  // cross-origin iframe (Terminal タブの hyoui embed) 内のクリックで閉じる
-  // (kawaz r55 mid=70、2026-07-26)。iframe 内のイベントは親 document に
-  // 伝播しないため、上の click 判定は Terminal タブでは一切発火しない
-  // (= フォーム外をタップしても閉じない)。代わりに window の blur を見て
-  // 「フォーカスが iframe へ移った」ことを検知する。
-  //
-  // 実測 (Chrome Beta、cross-origin iframe を仕込んだ probe ページ):
-  //   - iframe 内クリック → blur 発火、`document.activeElement.tagName ===
-  //     "IFRAME"`、`document.hasFocus() === true`、visibility は "visible"
-  //   - 別タブ / 別ウィンドウへの切替では activeElement は移動前の要素の
-  //     まま (IFRAME にならない) ので、この判定に引っかからない
-  // 仮に別アプリ切替で blur したとしても、activeElement が IFRAME という
-  // ことは既に iframe をクリック済み = その時点で閉じているので二重に
-  // 閉じるだけ (実害なし)。panel は close されても unmount されないため
-  // 書きかけの本文・添付は保持される (RoomComposerFab は display 切替、
-  // SessionInputComposer は state + localStorage 保存)。
+  // cross-origin iframe (Terminal タブの hyoui embed) 内のクリックで閉じる。
+  // iframe 内のイベントは親 document に伝播しないため、上の click 判定が効かない。
+  // 代わりに window の blur 時に `document.activeElement` が外側 IFRAME になったことで検知する
+  // (別タブ / 別ウィンドウ切替では activeElement が IFRAME にならないため誤発火しない)。
+  // close しても panel は unmount されず、書きかけの本文・添付は保持される。
   useEffect(() => {
     if (!open) return;
     if (blocked) return;

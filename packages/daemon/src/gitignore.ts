@@ -1,4 +1,4 @@
-// .gitignore matching for the fs_find walk (kawaz r55m127). Searching a repo
+// .gitignore matching for the fs_find walk. Searching a repo
 // for "package.json" is useless when `node_modules` supplies a hundred hits
 // before the user's own file, and the result cap means those hits don't just
 // add noise — they crowd the real answer out of the reply entirely.

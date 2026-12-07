@@ -226,9 +226,8 @@ export function BashUseFold({
 }
 
 /**
- * The file body an attachment carried, drawn like a Read card's (kawaz r99
- * m35) — before this, an edited-file or @-mentioned-file row showed only raw
- * JSON with the text as one escaped string.
+ * The file body an attachment carried, drawn like a Read card's rather than as
+ * raw JSON with escaped text.
  *
  * The content comes from the transcript row itself, so the preview works for a
  * file that has since changed or been deleted; the *path* above it links into
@@ -321,8 +320,7 @@ function BashRunOutput({ output }: { output: BashCommandOutput }) {
 
 /**
  * A TUI `! <cmd>` run, drawn on the user side of the conversation as a
- * terminal execution rather than as speech (kawaz r76m20). Deliberately not a
- * `<details>` fold: unlike the harness plumbing that surrounds it this is
+ * terminal execution rather than as speech. Deliberately not a `<details>` fold: unlike the harness plumbing that surrounds it this is
  * something the user typed and expects to see, so it stays open and the
  * *output* is what gets bounded — `max-height` + scroll in CSS, with the
  * oversized case already reduced by Claude Code itself to a preview plus a

@@ -1,7 +1,6 @@
-// 走行中の subagent への人の入力 (DR-0039 §6) の、
-// 送信結果の文言に落とす pure な層。SessionInputComposer の subagent 宛ての送信は
-// この結果だけを見る。JSX を通さず
-// bun test から直接叩けるよう .ts に切り出している (session-input.ts と同じ流儀)。
+// 走行中の subagent への入力 (DR-0039 §6) の送信結果を表示文言へ分類する pure な層。
+// SessionInputComposer の subagent 宛て送信はこの結果だけを見る。
+// JSX を含めず bun test から直接検証できるよう .ts に分離している (session-input.ts と同様)。
 import type { UserMessageReason, UserMessageResponse, ErrorResponse } from "@ccmsg/protocol";
 
 /** 入力欄の近くに常に出す注記: 足されるのは文脈であって権限ではない。 */

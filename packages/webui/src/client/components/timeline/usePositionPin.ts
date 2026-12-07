@@ -1,12 +1,11 @@
-// TL の位置 (`/s/<sid>/timeline/<uuid>`) の選択と着地 (kawaz r76 m71)。
+// TL の位置 (`/s/<sid>/timeline/<uuid>`) の選択と着地。
 //
-// 位置の意味は **`#id` 付き URL を開いたときと同じ**: その位置へ着地 (スクロール)
-// するのは「外からその位置へ来た」時 (直リンク / 戻る・進む / フィルタの
-// 間の項目のクリック、DR-0050 §6・DR-0058 §6) だけで、以降は
-// 選択の装飾を出すだけ。画面内のバルーンをクリックした選択ではスクロール
-// しない (kawaz r115 m4: 「クリックした瞬間に勝手に一番上へ寄せられると、
-// ダブルクリックの単語選択ができないし、2 クリック目が別の場所に当たって事故
-// る」)。判断は timeline-position.ts、ここは store / URL / DOM への配線。
+// 位置の意味は `#id` 付き URL を開いたときと同じ: その位置へ着地 (スクロール)
+// するのは外から遷移した時 (直リンク / 戻る・進む / フィルタ中の項目クリック、
+// DR-0050 §6・DR-0058 §6) だけで、以降は選択装飾を出すだけにする。画面内の
+// バルーンをクリックした選択ではスクロールしない (ダブルクリックの単語選択を
+// 妨げ、2 クリック目が別位置に当たる誤操作を防ぐため)。判断は
+// timeline-position.ts、ここは store / URL / DOM への配線。
 //
 // 位置 (`/timeline/<uuid>`) は親セッションの TL しか指せない — locator の
 // grammar 上、agent TL (`/timeline/agent/...`) の position は常に "head" で、
@@ -107,9 +106,8 @@ export function usePositionPin({
   agentActive: boolean;
 }): {
   tracker: PinTracker;
-  /** 項目のクリック: その位置を選ぶ。選択中の項目なら外して head に戻す
-   * (kawaz r76 m71: 「今だと msgid を外す方法が無い」)。head に戻しても
-   * その場ではスクロールしない。 */
+  /** 項目のクリック: その位置を選ぶ。選択中の項目なら解除して head に戻す
+   * (head に戻してもその場ではスクロールしない)。 */
   selectPosition: (uuid: string) => void;
   /** フィルタを外して `uuid` の位置へ移り、外からその位置へ来た時と同じに
    * 着地させる (TL 表示領域の一番上に置く)。フィルタの間の項目のクリックが使う。
@@ -148,9 +146,9 @@ export function usePositionPin({
     (scroller: HTMLElement, nearBottom: boolean) => {
       if (nearBottom) {
         // 位置を張った直後 (= 画面内クリックでの選択) にここで外すと、選択した
-        // 瞬間に URL と装飾が剥がされて **最下部が見えている間はメッセージを
-        // 選べない** (kawaz r115 m4)。内容が縮んでスクロール位置が詰まった時の
-        // ように、読み手が動かさなくても scroll は来る。
+        // 瞬間に URL と装飾が剥がされて最下部が見えている間は項目を選べなくなる
+        // (内容が縮んでスクロール位置が詰まった時のように、読み手が動かさなくても
+        // scroll は発火する)。
         if (currentPosition !== "head") {
           if (!tracker.mayReturnToHead(currentPosition)) return;
           rememberTimelinePosition(sid, "head");
@@ -281,12 +279,11 @@ export function usePositionLanding({
       const offset = rowOffset(currentPosition);
       if (offset !== undefined) openFoldsAt(offset);
     }
-    // 着地は「対象が TL 表示領域の一番上 (toolbar 直下)」(kawaz r76 m47) —
-    // 画面中央ではなく先頭に置く。保持 (useScrollHold) なので、着地の後に上の
-    // 項目が伸びても対象は toolbar 直下に留まる。この effect の再実行
-    // (parsed の変化) は着地済みとして上で抜けるので、保持を取り消さない。
-    // この TL の操作 (フィルタの間の項目のクリック) で来た時は読み手の操作なので短い smooth、
-    // URL を開いた・戻る / 進むで来た時は位置の復元なので一瞬 (DR-0056)。
+    // 着地は対象を TL 表示領域の一番上 (toolbar 直下) に置く。useScrollHold で
+    // 保持するため、着地後に上の項目が伸びても対象は toolbar 直下に留まる。
+    // この effect の再実行 (parsed の変化) は着地済みとして上で抜けるので、
+    // 保持を取り消さない。フィルタ中の項目クリックは読み手の操作なので短い
+    // smooth、URL 直開き・戻る / 進むは位置復元なので一瞬 (DR-0056)。
     scrollHold.toElement(target, topBelowToolbar, cause);
   }, [
     sid,

@@ -70,9 +70,9 @@ export function useTailInView({
 }
 
 /** TL の一番下の状態の行のある箱 (`.tl-bottom-controls`) が TL の表示領域に
- * 入っているか。「↑最新のプロンプトへ移動↑」は、これが見えている間だけ出す
- * (kawaz 2026-11-24: TL を遡って読んでいる間は出さない)。まだ知らせが来て
- * いない時と、箱が描かれていない時は undefined。 */
+ * 入っているか。「↑最新のプロンプトへ移動↑」はこれが見えている間だけ出す
+ * (TL を遡って読んでいる間は出さない)。まだ知らせが来ていない時と、箱が
+ * 描かれていない時は undefined。 */
 export function useBottomControlsInView({
   scrollRef,
   content,

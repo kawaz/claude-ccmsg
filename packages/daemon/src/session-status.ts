@@ -356,10 +356,9 @@ function isTrackedToolUse(call: ToolUse): boolean {
   // Workflow's input is not read, only its result.
   if (!isKnownToolUse(call)) return call.name === "Workflow";
   switch (call.name) {
-    // r44 m6: 同期 Agent (subagent) も Status に載せるため、run_in_background /
-    // name の有無に関わらず全 Agent tool_use を追跡する。teammate 判定は
-    // applyToolResult 側 (foldTeammateSpawn) が result.status で行うため、
-    // ここは分岐せず「Agent の tool_use は全部 pending に積む」で済ませる。
+    // 同期 Agent (subagent) も Status に載せるため、run_in_background / name の
+    // 有無に関わらず全 Agent tool_use を追跡する (teammate 判定は applyToolResult
+    // 側の foldTeammateSpawn が result.status で行う)。
     case "Agent":
       return true;
     case "Bash":
@@ -495,13 +494,10 @@ function foldAssistant(state: SessionStatusState, row: AssistantRow): boolean {
   return changed;
 }
 
-/** DR-0020 addendum (r38 mid=4): TaskUpdate の `addBlockedBy` / `addBlocks` は
- * 「入力に含まれた ID を既存集合に足す」形。fold 側は現在の list に merge して
- * dedup + 数値順で並べ替える。string ID の numeric-first sort は数字だけの ID
- * (実データの主形) を人間直感順に並べつつ、非数値の ID も lexicographic で安定
- * させる (Array.prototype.sort の同値要素の順序保証を利用する必要はない、id は
- * ユニークだから)。空配列は undefined に落として snapshot の subject/status と
- * 同じく「無い時は field 自体を出さない」不変条件を維持する。 */
+/** DR-0020 addendum: TaskUpdate の `addBlockedBy` / `addBlocks` は既存集合への
+ * 追加なので、現在値に merge して重複排除し数値優先で並べる (実データの ID は
+ * 数字文字列が多いため数値順にし、非数値は辞書順)。空配列は undefined にして
+ * 「無い時は field を出さない」不変条件を保つ。 */
 function compareTaskIds(a: string, b: string): number {
   const na = Number(a);
   const nb = Number(b);
@@ -753,7 +749,7 @@ function foldSubagent(
   timestamp: string,
 ): boolean {
   const isAsync = result.isAsync === true || result.status === "async_launched";
-  // r44 m6: agent_type = subagent_type of the spawn call (`general-purpose`,
+  // agent_type = subagent_type of the spawn call (`general-purpose`,
   // `Explore`, custom agent name...). Absent when Claude Code omits it from
   // the input row — keep the field optional rather than fabricate a value.
   const agentType = call.input.subagent_type;
@@ -1074,7 +1070,7 @@ export async function snapshot(
    * spurious empty allowlist. */
   workspace?: { cwd: string; home: string },
 ): Promise<SessionStatusSnapshot> {
-  // r44 m7: agent_tree lookup shares the same "read at snapshot time" fold
+  // agent_tree lookup shares the same "read at snapshot time" fold
   // pattern as readTeammateModels — meta.json / subagent transcripts are
   // written by the harness outside the transcript stream we fold, so a
   // per-line fold would miss late-appearing files. Skip entirely when we
@@ -1212,7 +1208,7 @@ export async function readTeammateModels(sidDir: string): Promise<Map<string, st
   return models;
 }
 
-/** r44 m7: max depth (inclusive) surfaced by readAgentTree. The top level is
+/** Max depth (inclusive) surfaced by readAgentTree. The top level is
  * depth 0, so a value of 5 admits depth 0..5 — matching the `spawnDepth`
  * ceiling CC itself enforces (observed via test fixture `Recursive depth-5
  * agent spawn`). The depth is the node's nesting in the assembled tree
@@ -1221,7 +1217,7 @@ export async function readTeammateModels(sidDir: string): Promise<Map<string, st
  * placed at the top level counts from 0. */
 const MAX_AGENT_TREE_DEPTH = 5;
 
-/** r44 m7: liveness heuristic threshold. A transcript file whose mtime is
+/** Liveness heuristic threshold. A transcript file whose mtime is
  * newer than `Date.now() - AGENT_LIVE_MTIME_WINDOW_MS` is considered still
  * writing (= "active"). This is a fallback for depth≥1 subagents whose
  * lifecycle the root fold cannot observe (they emit tool-use rows in their
@@ -1442,7 +1438,7 @@ async function readAgentToolUseIds(file: string, out: Set<string>): Promise<void
   for (const id of scan.ids) out.add(id);
 }
 
-/** r44 m7: build a `SessionStatusSnapshot.agent_tree` from `<sidDir>/subagents/`.
+/** Build a `SessionStatusSnapshot.agent_tree` from `<sidDir>/subagents/`.
  *
  * Approach:
  *
@@ -1616,7 +1612,7 @@ export async function readAgentTree(
     }
   }
 
-  // r46 m12: workflow run 単位で subgroup を組む。フェーズ情報の一次ソースは
+  // workflow run 単位で subgroup を組む。フェーズ情報の一次ソースは
   // readWorkflowDrilldown (SessionStatusView / TUI と同経路)。member の agentId
   // をキーに drilldown.agents の state / phase_index を突き合わせ、node は
   // meta.json から生成 (last_activity_ms は agent-<id>.jsonl mtime)。
@@ -1635,11 +1631,10 @@ export async function readAgentTree(
       });
     }
 
-    // phase skeleton: drilldown.phases が正 (state.json 済 run)。無ければ
-    // 空 → unassigned bucket に全 member を流す。index は宣言の元の index
-    // (DrilldownPhase) で、member は自分の phase_index と同じ index の phase
-    // に入る。並び順で振り直すと、title が空で出ない phase や progress が
-    // 補った index の後ろで番号がずれ、member が別の phase に入る。
+    // phase skeleton: drilldown.phases (state.json がある run) を正とし、
+    // 無ければ空 (全 member を unassigned へ)。index は宣言元の index
+    // (DrilldownPhase) を維持する — 並び順で振り直すと title 空の phase や
+    // progress 補完分の後ろで番号がずれ、member が別 phase に入ってしまう。
     interface WorkingPhase {
       index: number;
       title: string;
@@ -1679,8 +1674,7 @@ export async function readAgentTree(
       if (m.mtimeMs > latest) latest = m.mtimeMs;
     }
 
-    // phase 統計は drilldown 値を優先。drilldown が phases を持たない (run 中)
-    // 場合は member 側の集計 (今回は 0 件) から差し戻し。
+    // phase 統計は drilldown 値を優先する。
     const phases: AgentTreeWorkflowPhase[] = [];
     for (const wp of phaseByIndex.values()) {
       phases.push({
@@ -1694,8 +1688,8 @@ export async function readAgentTree(
       totalTotal += wp.total;
     }
     if (phases.length === 0) {
-      // run 中 (state.json 未 landing): drilldown.agents の done 数から
-      // 手動で done/total を出す。unassigned に全 member。
+      // run 中 (state.json 未生成): 全 member が unassigned に入るため、
+      // done/total は unassigned から集計する。
       totalTotal = unassigned.length;
       doneTotal = 0;
       for (const n of unassigned) {
@@ -1714,9 +1708,8 @@ export async function readAgentTree(
   }
   workflowGroups.sort((a, b) => (b.last_activity_ms ?? 0) - (a.last_activity_ms ?? 0));
 
-  // Depth cap via BFS (agents 側のみ。workflow member はフェーズ
-  // 内で常に depth 0 相当のフラット列挙なので対象外)。root direct 子 =
-  // depth 0、上限 MAX_AGENT_TREE_DEPTH。
+  // 深さ上限を適用する (agents 側のみ; workflow member はフェーズ内で常に
+  // フラット列挙なので対象外)。root 直下 = depth 0、上限 MAX_AGENT_TREE_DEPTH。
   function capAndSort(nodes: readonly AgentTreeNode[], depth: number): AgentTreeNode[] {
     if (depth > MAX_AGENT_TREE_DEPTH) return [];
     const capped = nodes.map((n) => ({
@@ -1737,12 +1730,6 @@ function regularFileNames(entries: readonly fs.Dirent[]): ReadonlySet<string> {
   return new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
 }
 
-/** r46 m8: `subagents/` 直下や `subagents/workflows/<runId>/` 直下から
- * `agent-<agentId>.meta.json` を 1 件読んで `AgentMetaFile` に整形する共通
- * ヘルパ。JSON parse エラー / 型不一致は undefined を返し呼び出し側で skip。
- * transcript (`agent-<agentId>.jsonl`) は `regularFiles` (同じ directory の
- * listing の通常のファイル) にある時だけ読む。mtime は transcript を優先、
- * 無ければ meta.json 自身。 */
 /** Whether an agent is a btw's fork, which the web UI shows as its btw
  * (DR-0060 §2): a fork a plugin started under the module's FORK_DESCRIPTION. */
 function isBtwFork(meta: AgentMeta): boolean {
@@ -1753,6 +1740,10 @@ function isBtwFork(meta: AgentMeta): boolean {
   );
 }
 
+/** `subagents/` や `subagents/workflows/<runId>/` から `agent-<agentId>.meta.json` を
+ * 1 件読んで `AgentMetaFile` に整形する。JSON 破損・型不一致は undefined を返す。
+ * transcript (`agent-<agentId>.jsonl`) は `regularFiles` にある通常ファイルのみ読み、
+ * mtime は transcript を優先し、無ければ meta.json の値を使う。 */
 async function loadAgentMeta(
   dir: string,
   fileName: string,
@@ -1786,9 +1777,7 @@ async function loadAgentMeta(
   return { agentId, metaPath, transcriptPath, mtimeMs, meta: cached.meta, engine };
 }
 
-/** r46 m8: meta.json + kind + state から `AgentTreeNode` を組む共通ヘルパ。
- * teammate は meta.name / description の chain、subagent は description /
- * agentType / agentId の chain。オプションで workflow_id を追加。 */
+/** meta.json + kind + state から `AgentTreeNode` を組み立てる。 */
 function buildAgentTreeNode(
   m: AgentMetaFile,
   kind: AgentTreeNode["kind"],

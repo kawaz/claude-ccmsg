@@ -3,7 +3,7 @@
 // Design rationale: gradual plugin rollout means old and new client versions
 // connect to the daemon concurrently. Equality-based mismatch detection makes
 // old and new clients fight over which version the daemon should run
-// (docs/issue/2026-07-10-daemon-version-flapping-on-gradual-rollout.md). A
+// (docs/issue/archive/2026-07-10-daemon-version-flapping-on-gradual-rollout.md). A
 // "client wins only if strictly newer" rule breaks that tie deterministically:
 // the daemon only ever gets upgraded, never downgraded back and forth. This is
 // intentionally NOT a full semver implementation (no build metadata, no

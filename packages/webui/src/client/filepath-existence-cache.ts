@@ -1,7 +1,6 @@
-// Client-side cache + batch coordinator for the message-body path linkifier
-// (kawaz r46 m55-m58). Given a stream of "does this absolute path exist as a
-// file the daemon will serve?" questions arriving from TimelineItem renders,
-// this module:
+// Client-side cache + batch coordinator for the message-body path linkifier.
+// Given a stream of "does this absolute path exist as a file the daemon will
+// serve?" questions arriving from TimelineItem renders, this module:
 //
 //   1. dedupes and holds an authoritative Map<sid, Map<absPath, Status>> so a
 //      re-render never re-asks something already answered (or in flight);

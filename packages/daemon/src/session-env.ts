@@ -1,9 +1,9 @@
 // session_env boundary: resolve sid→pid with the same fresh state-file
-// lookup + pid verification session-kill.ts uses (kawaz r55m133: "普通に
-// プロトコル追加で pid から取る" — the daemon's own subscribe-process env is
-// not the session's env, Claude Code adds its own vars on the way down), then
-// read that process's environment. Pure logic split out of server.ts with the
-// external effects injectable, same division of labor as session-kill.ts.
+// lookup + pid verification session-kill.ts uses (the daemon's own
+// subscribe-process env is not the session's env because Claude Code adds its
+// own vars on the way down), then read that process's environment. Pure logic
+// split out of server.ts with the external effects injectable, same division
+// of labor as session-kill.ts.
 import { findVerifiedProcess, type SessionKillDeps } from "./session-kill.ts";
 
 /** `ps eww` on a large env is still a small read, but a wedged ps must not
@@ -13,7 +13,7 @@ export const PS_TIMEOUT_MS = 5000;
 /** The subset of SessionKillDeps this op needs (sid→pid resolution and the
  * pid-reuse guard) plus the env read itself. Typed as a widening of the kill
  * deps so `findVerifiedProcess` can be reused verbatim — deliberately NOT
- * a new pid-resolution mechanism (r55m133). */
+ * a new pid-resolution mechanism. */
 export interface SessionEnvDeps extends SessionKillDeps {
   /** Read the process environment for `pid`. Resolves to the raw platform
    * output; rejects when the process is gone or the reader fails. */

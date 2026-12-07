@@ -61,9 +61,9 @@ export function ComposerAttachments({
         const href = previewHref(a);
         return (
           <li key={a.n} class={cls}>
-            {/* upload 済みはファイル名クリックでプレビュー (kawaz r17 mid=44)。
-             * 画像は in-app lightbox (kawaz r26 mid=49: standalone PWA で
-             * target=_blank は脱出不能)、他 mime のみ新タブの既定挙動。 */}
+            {/* upload 済みはファイル名クリックでプレビューする。
+             * 画像は in-app lightbox で開き (standalone PWA で target=_blank にすると戻れないため)、
+             * それ以外の mime は新タブの既定挙動に任せる。 */}
             {href !== null ? (
               <a
                 class="composer-attachment-label"

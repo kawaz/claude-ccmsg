@@ -143,13 +143,13 @@ import { countBadgeText } from "./CountBadge.tsx";
 import { SendSplitButton, type SendMode } from "./SendSplitButton.tsx";
 
 /** A plain send of the FAB takes along everything stocked first (DR-0062
- * §11, §15, kawaz 2026-11-24): the unsent comments and the FAB's queued
- * drafts, in the order written, in the session's line of sends; the box's
- * text is sent only once their send has answered, so it goes in after them.
- * It answers why the text must not follow: a prompt not put in (the rest stay
- * unsent too, P7), or a send whose answer was not had. One not known to have
- * arrived (`unconfirmed`), or refused, does not stop it, as it does not stop
- * the ones after it. */
+ * §11, §15): the unsent comments and the FAB's queued drafts, in the order
+ * written, in the session's line of sends; the box's text is sent only once
+ * their send has answered, so it goes in after them. It answers why the text
+ * must not follow: a prompt not put in (the rest stay unsent too, P7), or a
+ * send whose answer was not had. One not known to have arrived
+ * (`unconfirmed`), or refused, does not stop it, as it does not stop the ones
+ * after it. */
 async function sendStockedAhead(
   queueSend: (items: readonly QueueSendItem[]) => Promise<ReplyOf<"queue_send">>,
   items: readonly QueueSendItem[],
@@ -561,11 +561,10 @@ export function SessionInputComposer({
   );
 
   // btw (DR-0062 §14): the text is a btw comment at the moment of the
-  // conversation, with the attachments, asked now (a btw
-  // is not put in the queue: 裁定 10). Once the daemon kept it the box is left as a send's:
-  // cleared, closed, and unchecked. Kept and not asked (its fork not
-  // started), the box is cleared (the comment waits in the 💬 filter) and
-  // stays open saying why.
+  // conversation, with the attachments, asked now (a btw is not put in the
+  // queue). Once the daemon kept it the box is left as a send's: cleared,
+  // closed, and unchecked. Kept and not asked (its fork not started), the box
+  // is cleared (the comment waits in the 💬 filter) and stays open saying why.
   const handleBtwSubmit = useCallback(async () => {
     const body = text.trim();
     if (body === "" || hasPendingUpload(attachments)) return;

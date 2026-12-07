@@ -82,10 +82,10 @@ export { isSafeUrl };
 export type FilePathLinker = (token: string) => string | null;
 
 /** A callback that MarkdownView invokes on every markdown *link* whose target
- * is a filesystem path rather than an off-app URL (kawaz r55 m116/m117).
+ * is a filesystem path rather than an off-app URL.
  * Returns the FileViewer href naming that path.
  *
- * Whether the file exists is deliberately not consulted (kawaz r55 m129): the
+ * Whether the file exists is deliberately not consulted: the
  * viewer reports a missing file itself, and resolving synchronously is what
  * makes a link clickable the instant the document renders. `null` means no
  * absolute path could be formed at all — the link then renders **without an
@@ -299,13 +299,12 @@ interface MarkdownRenderCtx {
   search?: MarkdownSearchCtx;
   headings?: readonly MarkdownHeading[];
   headingIndex: number;
-  /** kawaz r46 m55-m58: per-token linker that renders inline code as a
+  /** Per-token linker that renders inline code as a
    * FileViewer link when the sender's session has a real file matching that
    * token (daemon-confirmed via fs_stat_batch, cached by
-   * filepath-existence-cache). `undefined` = plain rendering, matching the
-   * pre-DR baseline byte-for-byte. */
+   * filepath-existence-cache). `undefined` = plain rendering. */
   filePathLinker?: FilePathLinker;
-  /** kawaz r55 m116/m117: resolver for markdown links whose target is a
+  /** Resolver for markdown links whose target is a
    * filesystem path (`[x](fixtures/a.json)`, `[x](/docs/spec.md)`). When
    * absent, such links render as inert text — never as an `<a href>` to the
    * webui origin, which is the dead end this whole path exists to prevent. */
@@ -319,7 +318,7 @@ interface MarkdownRenderCtx {
   /** Running count of task items visited so far — the ordinal assigned to the
    * next one. Mutated during the walk, mirroring `headingIndex`. */
   taskIndex: number;
-  /** kawaz r259 m1: `owner/name` of the repository the text belongs to, when
+  /** `owner/name` of the repository the text belongs to, when
    * known. Set = `#NNN` runs in plain text become links to that repo's
    * issues; absent = they render as the text they always were. */
   issueRepo?: string;
@@ -602,8 +601,7 @@ function withInlineCopy(span: VNode, value: string, key: string, inLink: boolean
 }
 
 /** A run of prose holding no file link: plain text, with `#NNN` issue links
- * (kawaz r259 m1) when the repo is known and we are not already inside an
- * `<a>`. */
+ * when the repo is known and we are not already inside an `<a>`. */
 function renderProseRun(value: string, key: string, ctx: MarkdownRenderCtx): VNode | string {
   const search = ctx.search;
   const issuePieces = ctx.inLink ? null : splitTextForIssueRefs(value, ctx.issueRepo);
@@ -875,15 +873,14 @@ function renderNodeOf(node: AnyNode, key: string, ctx: MarkdownRenderCtx): VNode
 
     case "strong": {
       const strong = node;
-      // kawaz r119 m15: a bold path gets the same FileViewer link an
-      // inline-code path gets — agents write `**docs/x.md**` and
-      // `` `docs/x.md` `` interchangeably, and only one of them being
-      // clickable reads as a bug. Same linker, so the same guards apply:
-      // path shape + a daemon-confirmed file, which is what keeps ordinary
-      // emphasis (`**重要**`, `**Note**`) from turning into links. The extra
-      // condition here is structural — exactly one `text` child — so a bold
-      // span carrying further inline markup keeps its existing rendering
-      // (any inline code inside still linkifies through its own case).
+      // A bold path gets the same FileViewer link an inline-code path gets —
+      // agents write `**docs/x.md**` and `` `docs/x.md` `` interchangeably.
+      // Same linker, so the same guards apply: path shape + a daemon-confirmed
+      // file, which keeps ordinary emphasis (`**重要**`, `**Note**`) from
+      // turning into links. The extra condition here is structural — exactly
+      // one `text` child — so a bold span carrying further inline markup keeps
+      // its existing rendering (any inline code inside still linkifies through
+      // its own case).
       const only = strong.children.length === 1 ? strong.children[0] : undefined;
       const href =
         only?.type === "text" && ctx.filePathLinker ? ctx.filePathLinker(only.value) : null;
@@ -903,14 +900,13 @@ function renderNodeOf(node: AnyNode, key: string, ctx: MarkdownRenderCtx): VNode
 
     case "inlineCode": {
       const value = node.value;
-      // kawaz r46 m55-m58: linkify inline-code tokens shaped like
-      // `packages/foo.ts:L10-12` / `foo.ts:42` when the sender's session has
-      // a real file matching that token. The link's *text* keeps the exact
-      // inline `<code>` rendering so a false-positive (or a click-averse
-      // reader) still sees the original token visually. Any token the linker
-      // declines — non-path shape, unknown to the daemon, still pending its
-      // batch answer — falls through to plain `<code>`, matching pre-DR
-      // output byte-for-byte.
+      // Linkify inline-code tokens shaped like `packages/foo.ts:L10-12` /
+      // `foo.ts:42` when the sender's session has a real file matching that
+      // token. The link's *text* keeps the exact inline `<code>` rendering so
+      // a false-positive (or a click-averse reader) still sees the original
+      // token visually. Any token the linker declines — non-path shape, unknown
+      // to the daemon, still pending its batch answer — falls through to plain
+      // `<code>`.
       const href = ctx.filePathLinker ? ctx.filePathLinker(value) : null;
       if (!href) return renderCodeSpan(value, key, ctx.inLink, ctx.webuiUrls);
       return withInlineCopy(
@@ -952,8 +948,8 @@ function renderNodeOf(node: AnyNode, key: string, ctx: MarkdownRenderCtx): VNode
         // which is a single text run, but be defensive).
         const alt = link.children.map((c) => (c.type === "text" ? c.value : "")).join("");
         if (attachment.isImage) {
-          // kawaz r26 mid=49: target="_blank" は standalone PWA で脱出不能に
-          // なる (戻る UI が無い) ため in-app lightbox で開く。
+          // target="_blank" は standalone PWA で戻る UI が無く脱出不能になるため、
+          // アプリ内 lightbox で開く。
           return (
             <a
               key={key}
@@ -980,7 +976,7 @@ function renderNodeOf(node: AnyNode, key: string, ctx: MarkdownRenderCtx): VNode
           </a>
         );
       }
-      // kawaz r55 m116/m117. Four outcomes, see `classifyMarkdownLinkUrl`.
+      // Four outcomes; see `classifyMarkdownLinkUrl`.
       const target = classifyMarkdownLinkUrl(link.url, currentOrigin(), ctx.webuiUrls);
       const label = renderLinkLabel(link.children, key, ctx);
       if (target.kind === "disarm") {
@@ -991,8 +987,7 @@ function renderNodeOf(node: AnyNode, key: string, ctx: MarkdownRenderCtx): VNode
       }
       if (target.kind === "path") {
         // A repo-relative / absolute path the author meant as a file. The
-        // resolver does not check that the file exists (kawaz r55 m129) — a
-        // target that names nothing opens the viewer's not-found view, which
+        // resolver does not check that the file exists — a target that names nothing opens the viewer's not-found view, which
         // is recoverable and legible, whereas gating on a probe left every
         // link inert until it answered. `null` here means no absolute path
         // could be formed at all, so there is nothing to link to.
@@ -1171,7 +1166,7 @@ function renderNodeOf(node: AnyNode, key: string, ctx: MarkdownRenderCtx): VNode
       return <br key={key} />;
 
     case "ccmsgDetails": {
-      // The sole structural HTML mapping (kawaz r55 m77, see foldDetailsBlocks).
+      // The sole structural HTML mapping (see `foldDetailsBlocks`).
       // Only `open` crosses from source into the DOM, and only as a boolean —
       // the tag's own text never becomes markup, so this stays inside the
       // "no raw HTML" guarantee the module doc comment describes.
@@ -1297,8 +1292,7 @@ function unusedPrivateUseMarker(source: string): string {
 // CommonMark's HTML-block rule is greedy: a line starting with a tag-shaped
 // token swallows every following line until a blank one into a single `html`
 // node, so `<確認項目> の **意味**` would lose its emphasis and render as raw
-// text (kawaz r55m83 is the same class of surprise, seen through a different
-// parser). Protecting pre-parse also lets the `<details>` fold below match on
+// text. Protecting pre-parse also lets the `<details>` fold below match on
 // `text` nodes, where inline and fenced code are already claimed by their own
 // node kinds.
 //
@@ -1436,7 +1430,7 @@ function restoreProtectedText(node: Nodes, marker: string, replacement: string):
 }
 
 // ---------------------------------------------------------------------------
-// `<details>` folding (kawaz r55 m77)
+// `<details>` folding
 //
 // One of the few HTML constructs this renderer recognizes by shape (DR-0010
 // §3 lists them; `<br>` is handled by `splitLineBreakTags`). Everything
@@ -1713,7 +1707,7 @@ function foldInsideRoot(node: RootContent): RootContent {
   }
 }
 
-/** Group a flat block sequence into nested sections (kawaz r151 m41).
+/** Group a flat block sequence into nested sections.
  *
  * mdast is flat: `## A`, its paragraphs, and `### A.1` are siblings, which is
  * fine to *render* but leaves nothing to collapse — "close section A" has no
@@ -1976,7 +1970,7 @@ export function parseMarkdownDocument(source: string): Root {
   return { ...root, children: foldDetailsBlocks(root.children, foldInsideRoot) };
 }
 
-/** Restricted-mode renderer for user-authored messages (kawaz r55 m12).
+/** Restricted-mode renderer for user-authored messages.
  *
  * When a human types a message into the composer, they almost never intend
  * `#foo` to be an H1 heading, `**word**` to be bold, or `<R G B>` to be an
@@ -2079,7 +2073,7 @@ export function renderRestrictedMarkdown(
  * verbatim (no swallowing). Scanning is left-to-right with `lastIndex`
  * tracked manually so each character is claimed by at most one token. */
 /** Plain text under restricted rendering: verbatim, except that `#N` issue
- * references become links when the repo is known (kawaz r259m55). The
+ * references become links when the repo is known. The
  * characters are untouched — only an href is attached — so this stays within
  * restricted mode's promise of not reinterpreting what the user typed. */
 function renderRestrictedText(
@@ -2306,17 +2300,17 @@ export function MarkdownView({
   highlightWords?: readonly SearchWord[];
   onMatchClick?: () => void;
   tableOfContents?: boolean;
-  /** kawaz r46 m55-m58: per-token linker used to turn inline-code file
+  /** Per-token linker used to turn inline-code file
    * references into FileViewer links (see `FilePathLinker` doc). Omit for
    * viewers that don't have a sender to attribute paths to (e.g.
    * InlineFileViewer reads a file rendered inline — the file being viewed
    * *is* the target, there's no separate author to link out from). */
   filePathLinker?: FilePathLinker;
-  /** kawaz r55 m116/m117: resolver for markdown links/images whose target is a
+  /** Resolver for markdown links/images whose target is a
    * filesystem path. Omit and such links render inert — which is the safe
    * default, not a degraded one (see `MarkdownPathLinker`). */
   pathLinker?: MarkdownPathLinker;
-  /** kawaz r55 m12: user-authored message rendering. In restricted mode,
+  /** User-authored message rendering. In restricted mode,
    * only inline code / fenced code blocks / blockquotes render as markdown;
    * everything else (headings, lists, tables, emphasis, links, HTML) is
    * shown verbatim so a user typing `#123 の件` doesn't lose the line to an
@@ -2330,13 +2324,13 @@ export function MarkdownView({
    * body has no file behind it to write a toggle back to. Ignored in
    * `restricted` mode (user-typed `- [ ]` is prose, not a task list). */
   taskList?: MarkdownTaskListCtx;
-  /** Collapsible `##`-and-deeper sections (kawaz r151 m41). Only the file
+  /** Collapsible `##`-and-deeper sections. Only the file
    * preview asks for them: a Timeline bubble is a message, not a document —
    * its headings are a few lines apart and a caret per heading would be
    * noise. Ignored in `restricted` mode for the same reason the rest of the
    * markdown pipeline is. */
   foldSections?: boolean;
-  /** kawaz r259 m1: `owner/name` of the repository this text belongs to.
+  /** `owner/name` of the repository this text belongs to.
    * Given, `#NNN` in prose links to that repo's GitHub issue; omitted (no
    * attributable session, or a session outside the repos path convention),
    * `#NNN` stays plain text. Applies in `restricted` mode too: the user's

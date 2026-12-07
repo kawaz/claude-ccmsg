@@ -1,5 +1,5 @@
 // The input box's textarea keeps the person's focus across the box's own
-// controls (DR-0062 §3, §15, kawaz 2026-11-24): the btw / 後で pill, the
+// controls (DR-0062 §3, §15): the btw / 後で pill, the
 // attachments' ×, the 📎 and its file choice. On a phone, a focus that leaves
 // the textarea puts the keyboard away and moves the screen, and the person is
 // in the middle of writing.
@@ -21,7 +21,7 @@
 //
 // Tab and Shift+Tab in the FAB's box and the comment form stop at the
 // textarea and the split button's chosen side alone, and go round between the
-// two (kawaz 2026-11-30): the box's other controls (📎, the clipboard, md |
+// two: the box's other controls (📎, the clipboard, md |
 // source, effort, ✕, ...) take no Tab stop, and are pressed with a pointer as
 // before.
 import { createContext } from "preact";
@@ -39,9 +39,9 @@ function focused(element: HTMLElement | null): boolean {
 /** The capturing `onPointerDownCapture` / `onMouseDownCapture` of an input
  * box (the FAB's panel, the comment form): a press on any button of the box
  * while its textarea has the focus takes no default, so the focus stays and
- * a phone's keyboard stays out (kawaz 2026-12-01: a tap that takes the focus
- * puts the keyboard away and moves the screen, and the second tap of a double
- * tap then misses). It covers every button of the box at once, not only those
+ * a phone's keyboard stays out (a tap that takes the focus puts the keyboard
+ * away and moves the screen, causing the second tap of a double tap to miss).
+ * It covers every button of the box at once, not only those
  * that ask (`useKeepsComposeFocus`), and mousedown too: iOS Safari moves the
  * focus on the mouse events it makes after a tap. A select, a text field and
  * a link are left alone (a select has to open, a field takes the caret). */

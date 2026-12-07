@@ -2,7 +2,7 @@
 // Split out of SessionView.tsx so the pane-split state (ratio) lives with
 // the panes rather than the tab shell — SessionView itself stays a
 // stateless dispatch between Files/Timeline. The two panes sit side by side
-// at every width (kawaz 2026-11-23: 狭い幅でもサイドバーと同じ左右の並び),
+// at every width (matching the sidebar's side-by-side layout on narrow screens),
 // so the ratio is the tree's share of the container's width. The splitter is
 // drag-only; the tree is hidden and shown by the ☰ at the left of the
 // session's header (SessionPaneToggle), and hidden by the button under it
@@ -95,9 +95,9 @@ export function FilesPanes({
   // never fires while the URL replacement is still in flight.
   const paneTree = canonicalPath === selectedPath ? tree : { ...tree, selectedPath: canonicalPath };
 
-  // Drag plumbing lives in the shared PaneSplitter (kawaz r26 mid=76) — this
-  // callback only owns the layout interpretation: the tree pane is at the
-  // container's left edge, so the ratio is measured from there.
+  // Drag plumbing lives in the shared PaneSplitter — this callback only owns
+  // the layout interpretation: the tree pane is at the container's left edge,
+  // so the ratio is measured from there.
   const onSplitterDrag = (e: PointerEvent) => {
     const container = containerRef.current;
     if (!container) return;

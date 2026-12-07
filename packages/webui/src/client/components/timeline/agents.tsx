@@ -22,17 +22,12 @@ import { TranslatedScope } from "./translated-scope.tsx";
 import { BubbleFooter } from "./BubbleFooter.tsx";
 import { CommentReplyRow } from "./comments.tsx";
 
-// エージェント識別子 (avatar + 名前)。`linkify=true` の時だけ名前クリックで
-// TL 遷移リンクを描く (kawaz r46m15 の「名前クリックで良いんじゃない?」の
-// 適用先を絞る)。kawaz 2026-07-23 追加要件: フォルド閉状態 (= FoldSummary)
-// では中身のクリック責務は open/close のみに専念させたいので、そこには
-// linkify を渡さない。展開後のバブル内ヘッダ (AgentCard 側) では従来通り
-// リンク化する。fold の details toggle と両立させるため click は
-// stopPropagation する (バブル内でも fold summary の別 <details> に
-// 巻き込まれないよう予防的に維持)。名前のすぐ右に、その agent が実際に
-// 動いている model / effort を淡色で並べる (kawaz 2026-11-06、`(fable-5-1/low)`)。
-// 源は agent tree のノード (AgentEngineLabelsContext)、取れない時だけ spawn の
-// Agent call が渡した `spawnModel`。どちらも無ければ出さない。
+// エージェント識別子 (avatar + 名前)。`linkify=true` の時だけ名前を TL への
+// リンクにする: FoldSummary 内ではクリックを fold の開閉のみに専念させるため
+// linkify を渡さず、展開後の AgentCard ヘッダ側でのみリンク化する。
+// fold の <details> toggle に巻き込まれないよう click は stopPropagation する。
+// 名前の右には agent tree から取得した model / effort (取れない時だけ spawn の
+// `spawnModel`) を淡色で並べる。
 export function AgentIdentity({
   name,
   spawnModel,
@@ -90,20 +85,11 @@ export function AgentCard({
 }) {
   const now = useContext(CcmsgRenderContext)?.now;
   const marker = agentDirectionMarker(direction);
-  // AgentCard の展開表示は CcmsgBubble (別セッション間 msg) と同じ rich
-  // バブル形式に統一する (kawaz r55m29 裁定: 「もういいよ ccmsg 形式でさ。
-  // そこから微調整していく」)。hue seed は AgentIdentity アイコンと同じ
-  // `agent:${name}` — 同画面に並ぶ AgentCard とアイコンで色が揃う。左寄せ
-  // (`.tl-bubble-left`) + max-width 85% で右端 (ユーザエリア) に触れさせない。
-  //
-  // ヘッダ順序 (kawaz r55m33): 行頭に direction marker (🤖← / 🤖→)、続けて
-  // 相手セッションの icon + 名前 (model chip があれば名前の右)。peer-message
-  // はルーム経由ではないため 🏠 room 表記は付けない (kawaz r55m32 で撤回)。
-  // 右上の "送信 / 受信 / new / タスク指示 …" badge チップは kawaz 指示外
-  // の改変だったので撤去し、direction は marker で表現する。
-  // body は plain pre-wrap ではなく LinkedMarkdownView で描画: SendMessage /
-  // spawn の prompt に含まれる `path:line` を TL 側同様にリンク化する
-  // (filePathCtx はセッション owner の SessionFilePathCtxContext を使う)。
+  // CcmsgBubble と同じ左寄せの rich バブル形式に統一する (max-width 85% で
+  // 右端のユーザ領域に触れさせない)。hue seed はアイコンと同じ `agent:${name}`
+  // で色を揃える。ヘッダは direction marker (🤖← / 🤖→) → icon + 名前 の順で、
+  // ルーム経由ではないため room 表記や方向バッジは付けない。
+  // body は LinkedMarkdownView で描画し、prompt 内の `path:line` もリンク化する。
   const filePathCtx = useContext(SessionFilePathCtxContext);
   const hue = hueForSeed(`agent:${name}`);
   // 翻訳タブと既定の判定は応答のバブルと同じ (DR-0049 §8)。訳すのは本文
@@ -200,12 +186,8 @@ export function AgentSendFold({
   );
 }
 
-/* Agent tool 起動 (spawn) は SendMessage / peer-message と同型 fold として
- * 描画する (kawaz r46m15): 閉サマリは「Agent → name」(SendMessage 同形式)、
- * カード内は → マーカー + 名前クリックで TL 遷移 + 名前右にモデル。
- * 「送信 / 受信」バッジ位置には spawn を示す "new" を置く。
- * agentType / background は既存の badge 文字列に含まれる情報だが、new に
- * 譲るため title 直前のメタ行に降ろす (description が本文の主タイトル)。 */
+/* Agent tool 起動 (spawn) も SendMessage / peer-message と同じ fold 形式で
+ * 描画する。agentType / background は description と結合してタイトル行に置く。 */
 export function AgentSpawnFold({
   segment,
   ts,

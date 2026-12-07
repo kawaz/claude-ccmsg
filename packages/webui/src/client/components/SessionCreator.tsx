@@ -52,14 +52,14 @@ export type LaunchState =
   | { status: "error"; message: string }
   | { status: "done"; result: SessionLaunchResponse };
 
-/** issue 2026-07-17-session-creator-cwd-picker-unify: the cwd field's two
- * display modes. "confirmed" shows the picked path as text plus an edit (✎)
- * button; "editing" shows a single input that both filters CwdTree (debounced
- * substring match) and accepts a full path typed by hand (Enter commits it
- * directly, for paths deeper than the tree surfaces). Selecting a row in the
- * tree commits the same way. `filterInput` is local — it's transient UI text,
- * not part of the launch, and resets each time editing mode is (re-)entered
- * so the edit button doesn't reopen with stale search text. */
+/** The cwd field's two display modes. "confirmed" shows the picked path as
+ * text plus an edit (✎) button; "editing" shows a single input that both
+ * filters CwdTree (debounced substring match) and accepts a full path typed
+ * by hand (Enter commits it directly, for paths deeper than the tree
+ * surfaces). Selecting a row in the tree commits the same way. `filterInput`
+ * is local — it's transient UI text, not part of the launch, and resets each
+ * time editing mode is (re-)entered so the edit button doesn't reopen with
+ * stale search text. */
 function CwdPicker({
   cwd,
   mode,

@@ -1,5 +1,5 @@
 /**
- * Issue references in rendered markdown (kawaz r259 m1 / m45).
+ * Issue references in rendered markdown.
  *
  * The repository a session runs in, as an `owner/name` slug (`PeerInfo.repository`
  * via `peerRepoSlug`, or `MemberEvent.repo`), is what turns the `#123` an
@@ -69,8 +69,8 @@ export interface IssueRefPiece {
   external: boolean;
 }
 
-/** `rNmM` / `#rNmM` — a ccmsg room message id as the CLI prints it
- * (kawaz r259m56). Links to that message in the app; no repo needed. */
+/** `rNmM` / `#rNmM` — a ccmsg room message id as the CLI prints it.
+ * Links to that message in the app; no repo needed. */
 const ROOM_REF_RE = /(?<![\w#])#?r([1-9]\d*)m([1-9]\d*)\b/g;
 
 export function roomRefUrl(room: string, mid: string): string {

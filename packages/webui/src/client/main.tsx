@@ -32,7 +32,7 @@ startUserscript(store, { load: () => ws.userscriptLoad(), importUserscript }, lo
 setupNavigation(store, ws);
 ws.connect();
 
-// kawaz r46 m55-m58: wire the message-body path linkifier's cache to the WS
+// Wire the message-body path linkifier's cache to the WS
 // so TimelineItem's `enqueueFilePathProbe` calls flush into fs_stat_batch.
 // Kept out of ws.ts / store.ts to keep those modules unaware of the linker
 // — this is the one place both dependencies are known simultaneously. The

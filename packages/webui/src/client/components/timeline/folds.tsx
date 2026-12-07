@@ -32,22 +32,11 @@ import { PeerCcmsgLineView } from "./ccmsg.tsx";
 import { commentOnOfFoldLine } from "../../comment-view.ts";
 import { itemCommentTarget } from "./comments.tsx";
 
-// 表示形式の統一 (kawaz spec 2026-07-12): fold 対象アイテム (thinking/
-// tool_use/tool_result/meta 行/システム由来 user メッセージ) は全て同一の
-// 「▶ HH:MM:SS ラベル」1 行 summary + <details> 展開に統一する — 以前は meta
-// 行だけこの形、tool_use/tool_result は「時刻の行」+「▶ ラベルの行」の 2 行、
-// システム由来 user メッセージは fold すらされず時刻+チップ+本文全開、と
-// 3 通りに割れていた (kawaz: 「時刻表示の位置や出る出ないが不規則」)。ts が
-// null の行 (Segment 自体は ts を持たないので親 TurnLine の ts を渡す) は
-// 時刻 span を省略して詰める。
-/** 展開 fold の左端縦線ガイド (kawaz r17 mid=45,49): クリックすると最も近い
- * 祖先の <details> (= 自分が中身を描いている fold) を閉じ、summary 位置へ
- * スクロールバックする。DOM 走査 (closest) 方式なのは、この線を fold group /
- * thinking / tool_use / tool_result / meta の全展開部で
- * 使い回すため — 各コンポーネントの open state を prop で配るより、閉じる
- * 対象を「線が属する details」と構造で決める方が一貫する (details の open
- * 属性除去は onToggle 経由で各コンポーネントの state にも同期される)。
- * summary へ戻るのは押した結果の移動なので短い smooth (DR-0056)。 */
+/** 展開 fold の左端縦線ガイド。クリックで最も近い祖先の <details> を閉じ、
+ * summary 位置へスクロールバックする。全 fold 種別で使い回すため、open state
+ * を prop で配らず DOM 構造 (`closest("details")`) で閉じる対象を決める
+ * (open 属性の除去は onToggle 経由で state にも同期される)。
+ * ユーザ操作の結果なので短い smooth スクロールを使う (DR-0056)。 */
 export function FoldGuide() {
   const scrollHold = useContext(TimelineScrollHoldContext);
   return (
@@ -67,6 +56,8 @@ export function FoldGuide() {
   );
 }
 
+/** fold 対象アイテム共通の 1 行 summary (`▶ HH:MM:SS ラベル`)。ts が null の
+ * ときは時刻 span を省略して詰める。 */
 export function FoldSummary({
   ts,
   label,
@@ -93,9 +84,9 @@ export function FoldSummary({
       {view.decoration?.kind === "thinking" ? (
         <span class="tl-fold-label tl-summary-decoration">thinking</span>
       ) : view.decoration?.kind === "agent" ? (
-        // agent-communication 3 タイプ (SendMessage / peer-message / Agent
-        // spawn) は同型の閉サマリを持つ (kawaz r46m15): 「prefix + 方向 badge
-        // + identicon + 名前」。TL リンクや model chip は閉サマリには出さない。
+        // agent 通信系 (SendMessage / peer-message / Agent spawn) の閉サマリは
+        // 「prefix + 方向 badge + identicon + 名前」で統一し、TL リンクや model
+        // chip は展開後のカード側に出す。
         <span class="tl-fold-label tl-summary-decoration">
           <span>{view.decoration.prefix}</span>
           {view.decoration.direction ? (
@@ -203,12 +194,9 @@ export function LineView({
       line.uuid,
     );
   }
-  // r55 m14 (peer ccmsg を fold group 内で thinking/agent と同格に): この
-  // line が peer 発 (u1 以外) の ccmsg messages を運んでいるなら、SystemMessageFold
-  // に落とさず CcmsgBubble を直接描画する — boundary 側と同じ吹き出し UI に
-  // 揃え、閉時は thinking/agent と同トーンの 1 行 summary が出る。u1 発を含む
-  // 行は classifyBoundaryLine が boundary に格上げして Timeline トップで
-  // 処理するのでここには来ない (groupTimelineLines の isBoundaryLine 経由)。
+  // peer 発 (u1 以外) の ccmsg は SystemMessageFold に落とさず、fold group
+  // 内で thinking/agent と同格の CcmsgBubble として描画する。u1 発を含む行は
+  // classifyBoundaryLine で boundary に格上げされるためここには来ない。
   const peerCcmsgMessages = extractCcmsgMessages(line);
   if (peerCcmsgMessages.length > 0) {
     return (
@@ -221,13 +209,8 @@ export function LineView({
       />
     );
   }
-  // システム由来の "type:user" メッセージ分類 (U2 kawaz spec,
-  // transcript-model.ts's classifyUserMessage): role:"user" かつ
-  // "user-prompt" (= 本物のユーザ発話) 以外の kind が付いているラインは
-  // 表示形式統一タスクで details 化 (以前は常時全文表示だった —
-  // kawaz: 「task-notification が fold されてない」)。summary は
-  // 「▶ HH:MM:SS <kind>」形式 (kind をそのままラベルに)。本文は
-  // SystemMessageBody の rich|raw タブに委譲 (U2 リッチ表示タスク)。
+  // システム由来の user メッセージ (classifyUserMessage で user-prompt 以外に
+  // 分類された行) は SystemMessageFold で 1 行 summary + rich|raw タブに畳む。
   const sysKind =
     line.role === "user" && line.userMessageKind && !isUserSpeechKind(line.userMessageKind)
       ? line.userMessageKind
@@ -243,13 +226,10 @@ export function LineView({
       line.uuid,
     );
   }
-  // 畳む assistant の応答 (cache-keepalive 応答 (kawaz r259 m60) と、人に伝える
-  // ことが無い nothing_to_reply (DR-0062 §12)): text segment 1 個だけの
-  // assistant turn なので、下の既定経路では SegmentView の text 分岐に落ちて
-  // 生文字列が ▶ も時刻もラベルも無しで裸で並ぶ — 同じ fold 内の
-  // task-notification / queue-operation 行と揃わない。システム由来 user
-  // メッセージ (SystemMessageFold) と同じ「▶ 時刻 ラベル」の 1 行に畳み、
-  // 中身はその文そのものを開いてから見せる。
+  // 畳む assistant 応答 (cache-keepalive 応答や、人に伝えることが無い
+  // nothing_to_reply (DR-0062 §12)): text segment 1 個の turn のため下の既定
+  // 経路に流すとラベル無しで裸表示になる。SystemMessageFold と同じ 1 行
+  // summary に畳み、開いた時だけ本文を見せる。
   const foldedReply = foldedAssistantReplyLabel(line);
   if (foldedReply !== null) {
     return wrap(
@@ -305,17 +285,11 @@ export function LineView({
 // `translationAvailability` and `searchCtx`.
 const MemoLineView = memo(LineView);
 
-// Tools folding (kawaz spec): the run of thinking/tool_use/tool_result/meta
-// entries between a user prompt and the assistant's next user-facing final
-// response, collapsed into one <details> — default-collapsed via the native
-// <details> element itself (no manual open/close state to manage, matches
-// every other tl-fold in the Timeline), label text from
-// transcript-model.ts's foldGroupLabel (grouping/counting stays a pure,
-// unit-tested function; this component only renders it). Open state is
-// lifted into React state (rather than left fully uncontrolled) so it can be
-// threaded down to each entry's ThinkingSegment as `foldGroupOpen` — the
-// signal that drives the "fold を開いた時 thinking は details open + ja
-// デフォルト" behavior (kawaz spec).
+// Tools folding: collapses the run of thinking/tool_use/tool_result/meta
+// entries between boundary turns into one <details>. Open state is tracked
+// in FoldOpenStore rather than left uncontrolled so nav can open a fold
+// whose body is not mounted yet, and so `foldGroupOpen` can be passed to
+// ThinkingSegment (auto-opening thinking + defaulting to ja when expanded).
 function FoldGroup({
   entries,
   translationAvailability,
@@ -354,21 +328,17 @@ function FoldGroup({
     () => entries.filter((entry) => !isDirectFoldEntry(entry)).length,
     [entries],
   );
-  // 1 件だけの group も fold にする (kawaz 2026-11-20)。件数で包み方を変える
-  // と、live tail で 2 件目が来た時に 1 件目が作り直され、開いた details や
-  // 位置が消える (docs/issue/archive/2026-11-11-single-tool-fold-remounts-when-second-arrives.md)。
+  // 1 件だけの group も fold にする。件数で包み方を変えると live tail で
+  // 2 件目が来た時に 1 件目が remount され、開いた details や位置が消える
+  // (docs/issue/archive/2026-11-11-single-tool-fold-remounts-when-second-arrives.md)。
   return (
     <details
       class="tl-line tl-fold-group"
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      {/* summary の「N thinking」部だけ thinking と同じ装飾 (kawaz r17
-       * mid=47): 展開せずとも thinking の在処 (紫破線トーン) が判る。文言は
-       * foldGroupLabel (単体テスト済み) と同じ順序で、装飾のために span を
-       * 分けて組み立てる。 */}
-      {/* 「N agent messages」部も同様に agent カードと同じ破線トーンで囲う
-       * (kawaz r38 mid=21)。 */}
+      {/* summary 内の「N thinking」「N agent messages」等に各要素と同じ装飾を
+       * 当て、展開せずとも中身の種別が判るようにする (文言順は foldGroupLabel と一致)。 */}
       <summary>
         {thinkingCount > 0 || ccmsgCount > 0 || agentMessageCount > 0 ? (
           <>
@@ -422,12 +392,3 @@ function FoldGroup({
 }
 
 export const MemoFoldGroup = memo(FoldGroup);
-
-// --- 境界行の吹き出し表示 (kawaz spec: 「timeline のユーザプロンプトと
-// エージェントアウトプットは ROOM のチャットに寄せた表現にしたい」) ---
-// 吹き出しになるのは 3 種のみ: 本物のユーザプロンプト (右寄せ, 緑系) /
-// メインセッションのアシスタント最終応答 (左寄せ) / ccmsg メッセージを含む
-// システムメッセージ (左寄せ, 第三者カラー)。見た目は ROOM チャット
-// (TimelineItem.tsx の .msg 表示) の角丸・背景・メタ行構成に寄せるが、
-// ROOM 側のコードそのものは参照のみで変更しない (app.css に .tl-bubble-*
-// として別定義)。

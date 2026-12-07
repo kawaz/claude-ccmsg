@@ -1,11 +1,10 @@
-// Terminal タブの iframe パネル (issue 2026-07-21-webui-terminal-tab-embed)。
+// Terminal タブの iframe パネル。
 // 外部 hyoui web gateway の embed ページ (`/sessions/<HYOUI_SESSION_ID>?embed=1`
 // = ヘッダ無しのターミナル + resume バナー + input 欄) を iframe で埋め込む。
-// ccmsg 側はターミナル描画/入力ロジックを一切持たない — iframe を出すだけ。
+// ccmsg 側はターミナル描画/入力ロジックを一切持たず iframe を出すだけ。
 //
 // gateway URL は daemon `<configDir>/config.json` の `terminal_gateway_url`
-// で設定し hello response 経由で受け取る (旧 localStorage `ccmsg.terminalGatewayUrl`
-// 方式と画面内の設定 UI は r46m7 で撤去)。gateway URL 未設定 / HYOUI_SESSION_ID
+// で設定し hello response 経由で受け取る。gateway URL 未設定 / HYOUI_SESSION_ID
 // 未解決の場合は SessionView 側でそもそも Terminal タブ自体を出さないので、
 // ここに来る時点で両方 non-empty が保証される。防御的に不正 URL は
 // buildTerminalEmbedUrl 側で null を返し、その時だけ簡素なエラー表示に落ちる
@@ -20,10 +19,9 @@ interface Props {
 
 export function TerminalPanel({ hyouiSessionId, gatewayUrl }: Props) {
   const embedUrl = buildTerminalEmbedUrl(gatewayUrl, hyouiSessionId);
-  // iframe は中身のドキュメントが描画されるまで背景が UA 既定の白になる
-  // (dark テーマだと一瞬白く眩しい、kawaz r55m27)。load 完了までは iframe を
-  // opacity:0 にして親 .terminal-pane の --bg を見せ、load 後にフェードイン。
-  // embed 側 (hyoui) がどう直っても効く、埋め込み側で完結する対策。
+  // iframe は中身が描画されるまで背景が UA 既定の白になり dark テーマで一瞬
+  // 白く光るため、load 完了までは opacity:0 で親 .terminal-pane の --bg を
+  // 見せ、load 後にフェードインする。embed 側 (hyoui) に依存せず埋め込み側で完結する対策。
   const [loaded, setLoaded] = useState(false);
   if (!embedUrl) {
     // 通常到達しない (daemon が config.json 読み込み時に http/https 以外を

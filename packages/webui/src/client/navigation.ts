@@ -99,7 +99,7 @@ function readRecent(sid: string): RecentRecord | null {
  * session itself was — so it is neither recorded as nor accepted as the
  * session's recent view. Restoring one for `/s/<sid>` (the sidebar's session
  * link) made every return to the session land back on that subagent, with no
- * way to reach the session's own timeline from the sidebar (kawaz r76 m59).
+ * way to reach the session's own timeline from the sidebar.
  * The agent may also be gone by the time the record is read, while the
  * session's own timeline always exists. */
 export function isAgentTimelineUrl(url: string, origin: string = location.origin): boolean {
@@ -311,7 +311,7 @@ export function navigationTarget(
  * `navigationTarget`, which either carried the current panel over or applied
  * an explicit state (including "closed"). A navigation without it (a plain
  * `<a href>` such as a session tab, a typed URL) says nothing about the panel,
- * so the intercept keeps the one that is open (kawaz r259m65). */
+ * so the intercept keeps the one that is open. */
 const SIDEBAR_COMPOSED = { sidebar: "composed" } as const;
 
 /** `navigate()` info re-issuing a navigation the daemon was asked about (the

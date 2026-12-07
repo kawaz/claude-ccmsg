@@ -127,13 +127,13 @@ export interface Box {
 /** The gap between a bubble and the 💬 put beside it (at its right or left). */
 const LEFT_GAP = 4;
 
-/** Where the 💬 of a choice goes (DR-0062 §3, kawaz 2026-11-23): outside the
+/** Where the 💬 of a choice goes (DR-0062 §3): outside the
  * bubble, at the middle of the choice's height, so that the system's menu of
  * the choice (above or below it) and the handles at its ends do not cover
  * it. Its column is just right of the bubble (a gap away from its right
- * edge), no further right than the item's right end (kawaz 2026-12-01: on a
- * wide screen the item's right end is far from a bubble that stops in the
- * middle), when the button fits between the bubble and the item's right end;
+ * edge), no further right than the item's right end (on a wide screen the
+ * item's right end is far from a bubble that stops in the middle), when the
+ * button fits between the bubble and the item's right end;
  * else, when it fits at the bubble's left (a bubble on the person's side),
  * just left of the bubble; else (no room either side) the right end of the
  * item, over the bubble. Of a choice taller than what is seen, the middle of

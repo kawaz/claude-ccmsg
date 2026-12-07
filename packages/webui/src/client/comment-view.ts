@@ -244,8 +244,8 @@ export function commentPlaceRow(
   return record.row_uuid ?? (record.sent ?? record.written).after_uuid;
 }
 
-/** The threads the 💬 filter's selection opens (DR-0062 §13, kawaz
- * 2026-11-24): the replies of the agent's side are shown only in these.
+/** The threads the 💬 filter's selection opens (DR-0062 §13): the replies
+ * of the agent's side are shown only in these.
  * A comment selected (its quote's 💬, a press of it in the filter) opens its
  * thread; an item's 💬 (all the comments on it) opens the threads of those
  * comments. None selected: none. */
@@ -275,7 +275,7 @@ export function threadOpenOf(
 }
 
 /** What a press of the person's comment `cid` in the 💬 filter makes the
- * selection (DR-0062 §13, kawaz 2026-11-24): the first comment of a thread
+ * selection (DR-0062 §13): the first comment of a thread
  * open closes it (null: none selected, no thread open, whichever selection
  * opened it); any other comment is selected, which opens its thread (or
  * keeps it open). */
@@ -545,7 +545,7 @@ export function commentItemShown(show: CommentShow, item: CommentItemKind): bool
   );
 }
 
-/** Everything a send takes along (DR-0062 §11, kawaz 2026-11-24): the
+/** Everything a send takes along (DR-0062 §11): the
  * comments not sent (`draft`) and the FAB's drafts queued, in the order
  * written, each at the version seen. A btw comment is not one of them: it
  * goes to a fork, not to the session. The FAB's 送る, the comment form's 送る
@@ -692,7 +692,7 @@ export function sendResultText(result: QueueSendResult): string | null {
 }
 
 /** What became of the items a send took that the session did not take in,
- * in words, one line per reason (DR-0062 §13, kawaz 2026-11-24): items for
+ * in words, one line per reason (DR-0062 §13): items for
  * the same reason are said once, with how many (「N 件: <理由>」; one alone
  * is said as it is), in the order first met. Null when every item went in. */
 export function sendResultsText(results: readonly QueueSendResult[]): string | null {

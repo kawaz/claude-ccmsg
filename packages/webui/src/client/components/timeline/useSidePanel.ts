@@ -19,10 +19,10 @@ export function useSidePanel(listRef: { readonly current: Element | null }): {
 } {
   const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
-  // パネル外 click で自動収納 (kawaz r38 mid=66)。useFabPopup と同じ理由で
-  // click イベント (tap 完了) のみ — mousedown/touchstart はスクロール目的の
-  // タッチでも閉じてしまう。open 中だけ listener を張る。項目リストへの
-  // click だけは畳まない (判断は shouldCloseSidePanel)。
+  // パネル外 click で自動収納する。useFabPopup と同じ理由で click イベント
+  // (tap 完了) のみ — mousedown/touchstart はスクロール目的のタッチでも閉じて
+  // しまう。open 中だけ listener を張り、項目リストへの click は畳まない
+  // (判断は shouldCloseSidePanel)。
   useEffect(() => {
     if (!open) return;
     const onClick = (e: MouseEvent) => {

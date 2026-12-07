@@ -3,8 +3,7 @@
 // `<emoji-badge plus="none">` (NotificationBadges); this is for the counts
 // drawn without it (the FAB's queued drafts).
 
-/** No `+` and no third digit (kawaz 2026-12-02「99 で cap して良い。+99 とかも
- * いらん」). */
+/** Cap at 99 with no `+` suffix and no third digit. */
 export function countBadgeText(count: number): string | null {
   if (count <= 0) return null;
   return String(Math.min(count, 99));

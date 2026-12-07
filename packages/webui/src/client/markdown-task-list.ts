@@ -1,4 +1,4 @@
-/** GFM task-list toggling against the *source text* (kawaz r55, markdown
+/** GFM task-list toggling against the *source text* (markdown
  * preview checkbox interaction).
  *
  * The preview renders from mdast, but a click has to write back to the file,

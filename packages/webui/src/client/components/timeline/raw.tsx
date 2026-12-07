@@ -27,11 +27,10 @@ import { CommentMark, CommentTargetScope, type CommentTarget } from "./comments.
 import type { FoldSubject } from "../../item-fold.ts";
 import { useItemFold } from "./ItemFolded.tsx";
 
-/** raw / pretty の切替タブ (kawaz r76 m91)。raw 展開のすぐ上に出す (全体 raw
- * ビューの先頭、項目トグルなら展開した行の直前)。設定は raw-view-mode.ts の
- * グローバル store — 全体ビューと項目トグル、複数ペインの Timeline が同じ
- * 1 つの値を見る。`disabled` は「この場に整形できる行が 1 つも無い」場合 —
- * 押しても何も変わらないボタンを生かしておかない。 */
+/** raw / pretty の切替タブ。raw 展開のすぐ上に出す (全体 raw ビューの先頭、
+ * 項目トグルなら展開した行の直前)。設定は raw-view-mode.ts のグローバル store
+ * で共有し、全体ビュー・項目トグル・複数ペインの Timeline で同じ値を見る。
+ * `disabled` は整形できる行が 1 つも無い場合にボタンを無効化する。 */
 function RawModeTabs({
   disabled = false,
   disabledReason,
@@ -246,9 +245,8 @@ function ItemRawRows({ offset }: { offset: number }) {
   const anyPretty = rows.some((row) => canPrettyRawLine(row.text));
   return (
     <>
-      {/* 行の位置はすべてタブの横に、ファイル順に並べる (2 行の項目 = tool の
-       * 呼び出しと結果を 1 枚にしたカードなら 2 つ)。kawaz: 「[raw] [pretty]
-       * L123 @2572835-3540 byte」。 */}
+      {/* 行の位置 (`L123 @2572835-3540 byte`) はタブの横にファイル順で並べる
+       * (呼び出しと結果を 1 枚にしたカードなら 2 つ)。 */}
       <RawModeTabs
         disabled={!anyPretty}
         disabledReason="この項目の JSONL 行は JSON として整形できません"

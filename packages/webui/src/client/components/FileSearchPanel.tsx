@@ -1,10 +1,10 @@
-// "Search files by name" for the Files pane (kawaz r55 m67). Replaces the tree
-// body while a query is active, rather than filtering the tree in place: the
-// tree is lazy (DR-0008), so a filtered *tree* could only ever hide rows the
-// user had already expanded, which is not what "search this project" means.
-// A flat result list also lets a hit show its whole path, which is the useful
-// thing to read when the point of searching is that you don't know where the
-// file lives.
+// "Search files by name" for the Files pane. Replaces the tree body while a
+// query is active, rather than filtering the tree in place: the tree is lazy
+// (DR-0008), so a filtered *tree* could only ever hide rows the user had
+// already expanded, which is not what "search this project" means. A flat
+// result list also lets a hit show its whole path, which is the useful thing
+// to read when the point of searching is that you don't know where the file
+// lives.
 //
 // The panel follows SessionSearchPanel's flow (type → submit → result rows →
 // click opens the target) but stays a plain input rather than that panel's
@@ -39,17 +39,17 @@ function basename(filePath: string): string {
   return slash < 0 ? filePath : filePath.slice(slash + 1);
 }
 
-/** One hit row: the path as a single string (kawaz r55m76). File names alone
- * are ambiguous when a repo holds a dozen `index.ts` / `SKILL.md`, so the path
- * is what identifies the hit. Long paths scroll horizontally rather than wrap
- * or truncate.
+/** One hit row: the path as a single string. File names alone are ambiguous
+ * when a repo holds a dozen `index.ts` / `SKILL.md`, so the path is what
+ * identifies the hit. Long paths scroll horizontally rather than wrap or
+ * truncate.
  *
  * `display` is what the row shows, `hit.path` is what it links to and stars —
  * the two differ only for workspace hits, where the folder's absolute prefix
- * is shortened to its name (kawaz r55m127). Only the display side is
- * shortened: the href and the favorites key are the daemon's own path space,
- * and rewriting them would break the link and desynchronize the ★ from the
- * tree row for the same file. The `title` keeps the full path one hover away. */
+ * is shortened to its name. Only the display side is shortened: the href and
+ * the favorites key are the daemon's own path space, and rewriting them would
+ * break the link and desynchronize the ★ from the tree row for the same file.
+ * The `title` keeps the full path one hover away. */
 function HitRow({
   sid,
   hit,
@@ -69,10 +69,9 @@ function HitRow({
         />
         <span class="file-search-hit-path">{display}</span>
       </a>
-      {/* お気に入り (kawaz r55m82): ツリー行と同じ FavoriteToggle を行末に置く。
-       * 同じ一覧を共有しているので、検索結果で付けた星はツリー側にも即座に
-       * 反映される。`<a>` の兄弟として置くのはツリー行と同じ理由 (ネストは
-       * 不正 HTML かつクリック対象が競合する)。 */}
+      {/* ツリー行と同じ FavoriteToggle を行末に置く。同じ一覧を共有しているため、
+       * 検索結果で付けた星はツリー側にも即座に反映される。`<a>` の兄弟に置くのは
+       * ツリー行と同じ理由 (ネストは不正 HTML でクリック対象も競合するため)。 */}
       {fav ? (
         <FavoriteToggle
           path={hit.path}

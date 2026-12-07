@@ -6,9 +6,9 @@
 // itself lives in SessionView (shared with the Timeline mini panel, which
 // needs the same live data); session identity metadata is resolved here from
 // the shared store so Status uses the same peer/bookmark/agent fallback as the topbar.
-// Background tasks, TODOs, agents and workflows are not listed here (kawaz
-// 2026-11-09): agents and workflows are the Timeline's agent tree's
-// (`AgentTreePanel`), and how many are running is the sidebar badge's.
+// Background tasks, TODOs, agents and workflows are not listed here: agents
+// and workflows live in the Timeline's agent tree (`AgentTreePanel`), and
+// running counts live in the sidebar badge.
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import {
@@ -57,17 +57,15 @@ import { SecretHandoff } from "./SecretHandoff.tsx";
 import { ProjectAutoMode } from "./ProjectAutoMode.tsx";
 
 /** DR-0028 danger zone: terminate the OS process behind this session.
- * Deliberately at the very bottom of the Status tab (kawaz: "普段触らない
- * 場所" — a prominent placement like the Sidebar would be a mis-click
- * hazard), a row of the operations list's shape in the danger colour, and
- * guarded by window.confirm, the same confirm convention as MemberChip's kick.
- * The ws send itself is injected via `onKill` so this component stays
- * presentation-only (StatusPanel's existing division of labor with
- * SessionView). `terminated: false` on a successful reply is not an error —
- * the daemon sent both SIGTERMs but couldn't observe the process disappear
- * within its grace (protocol doc).
+ * Deliberately placed at the very bottom of the Status tab (out of the way to
+ * avoid mis-clicks, unlike the Sidebar), styled as an operations row in the
+ * danger colour, and guarded by window.confirm. The ws send itself is injected
+ * via `onKill` so this component stays presentation-only (StatusPanel's
+ * existing division of labor with SessionView). `terminated: false` on a
+ * successful reply is not an error — the daemon sent both SIGTERMs but
+ * couldn't observe the process disappear within its grace (protocol doc).
  *
- * r38 mid=6: SIGTERM で落ちなかった時に SIGKILL へ 2 段エスカレーションする。
+ * SIGTERM で落ちなかった時に SIGKILL へ 2 段エスカレーションする。
  * DR-0028 の「daemon は勝手に SIGKILL しない」原則を維持しつつ、ユーザーが
  * SIGTERM の未確認を目視して opt-in できる動線を UI 側で提供する:
  *
@@ -79,8 +77,7 @@ import { ProjectAutoMode } from "./ProjectAutoMode.tsx";
  *      通常状態にリセット
  *
  * confirm は force 時も必ず出し、文言に SIGKILL である旨と不可逆性を明記する
- * (kawaz の「-KILL モードに変化させて欲しい」= 表示だけでなく操作にも一段
- * 追加のガードを掛ける意).
+ * (-KILL モードでは表示だけでなく操作にも追加のガードを掛ける)。
  *
  * The session actions above it (新セッションを起動, 再起動) are not dangerous
  * and sit outside the zone; while one of them runs, the kill waits
@@ -418,11 +415,11 @@ function SessionTitleInput({ sid, title }: { sid: string; title: string }) {
   );
 }
 
-/** One value cell. A sensitive name (r55m134) renders as a button that swaps
- * between a fixed-width mask and the real value — fixed-width because the
- * mask's length would otherwise leak the secret's length. Non-sensitive
- * values render as plain text with no affordance, so the click target exists
- * only where it means something.
+/** One value cell. A sensitive name renders as a button that swaps between a
+ * fixed-width mask and the real value — fixed-width because the mask's length
+ * would otherwise leak the secret's length. Non-sensitive values render as
+ * plain text with no affordance, so the click target exists only where it
+ * means something.
  *
  * The colon split applies to the revealed value only: masked rows have
  * nothing to split, and applying it to the mask would turn one placeholder
@@ -463,19 +460,19 @@ function EnvValue({
   );
 }
 
-/** ENV panel (kawaz r55m132): the session process's environment, folded away
- * by default and fetched lazily on first open — the daemon has to resolve
- * sid→pid and shell out to `ps`, so paying that on every Status render would
- * be waste for a panel most visits never open. Re-opening refetches, since a
- * long-lived session can gain variables (and a stale list is worse than a
- * brief spinner for a debugging view).
+/** ENV panel: the session process's environment, folded away by default and
+ * fetched lazily on first open — the daemon has to resolve sid→pid and shell
+ * out to `ps`, so paying that on every Status render would be waste for a
+ * panel most visits never open. Re-opening refetches, since a long-lived
+ * session can gain variables (and a stale list is worse than a brief spinner
+ * for a debugging view).
  *
  * Values whose NAME matches a sensitive pattern start masked and reveal on
- * click (kawaz r55m134). The transport already restricts the viewer to the
- * owner of these secrets (tailnet + Origin verification), so the masking is
- * not an access control — it's a shoulder-surfing / screen-share guard, which
- * is why one click is enough to lift it and why nothing is hidden from the
- * search index below. */
+ * click. The transport already restricts the viewer to the owner of these
+ * secrets (tailnet + Origin verification), so the masking is not an access
+ * control — it's a shoulder-surfing / screen-share guard, which is why one
+ * click is enough to lift it and why nothing is hidden from the search index
+ * below. */
 function EnvPanel({
   sid,
   onLoadEnv,

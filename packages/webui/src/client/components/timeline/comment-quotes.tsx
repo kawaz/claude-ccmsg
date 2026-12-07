@@ -494,8 +494,7 @@ export function putAt(button: HTMLElement, left: number, top: number): void {
 }
 
 /** The 💬 beside a choice made in a bubble that can be commented on (DR-0062
- * §3, kawaz 2026-11-23): pressing it opens the comment form on the quote. It
- * is in the band at the right of the item, outside the bubble, at the middle
+ * §3): pressing it opens the comment form on the quote. It is in the band at the right of the item, outside the bubble, at the middle
  * of the choice's height (choiceButtonPlace), so the system's menu of the
  * choice and its handles leave it seen. */
 export function SelectionToolbar() {

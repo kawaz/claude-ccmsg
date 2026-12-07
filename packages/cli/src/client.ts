@@ -3,8 +3,8 @@
 // ensure-daemon path: connect -> (fail) spawn -> backoff-retry connect -> hello.
 // If the running daemon's version is OLDER than ours, shut it down and re-spawn
 // the current one (client-driven upgrade, DR-0002 §4, newer-wins policy per
-// docs/issue/2026-07-10-daemon-version-flapping-on-gradual-rollout.md: a
-// same-or-newer daemon is left alone so old and new clients don't fight over
+// docs/issue/archive/2026-07-10-daemon-version-flapping-on-gradual-rollout.md:
+// a same-or-newer daemon is left alone so old and new clients don't fight over
 // which version should run during a gradual plugin rollout).
 import * as fs from "node:fs";
 import type { Socket } from "bun";

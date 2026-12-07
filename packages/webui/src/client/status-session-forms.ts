@@ -130,7 +130,7 @@ export function forkLaunch(fork: {
   });
 }
 
-/** The 再起動 of a session that ended (DR-0028 restart、kawaz 2026-11-24): the
+/** The 再起動 of a session that ended (DR-0028 restart): the
  * launch that resumes `sid` where it ran (`cwd`) under its `name` with the
  * form's `prompt`, as `session_launch` — there is no process to stop, so not
  * `session_restart`. `resume` names the session itself rather than
@@ -163,7 +163,7 @@ function seededField(spelled: string | undefined, named: string | undefined): st
   return named ?? "";
 }
 
-/** The new-session form 新セッションを起動 opens with (kawaz 2026-11-17): its
+/** The new-session form 新セッションを起動 opens with: its
  * model and effort on what the session runs as (`runsAs`, the daemon's
  * `session_runs_as`, per field — see `seededField`), never on what was saved
  * nor on the defaults while the session names a value; and the prompt saved,

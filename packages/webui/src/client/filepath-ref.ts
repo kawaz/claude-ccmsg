@@ -3,7 +3,7 @@
 // sender session's FileViewer. Kept as pure functions so both the parser
 // and the resolver can be unit-tested without a DOM.
 //
-// Design (kawaz r46 mid=55):
+// Design:
 //   - Trigger surfaces are inline code (`...`), bold runs, and absolute /
 //     `~/` paths in prose (`findProsePaths`). Prose is limited to the
 //     absolute forms because a relative `a/b` there is as often a word as a
@@ -90,7 +90,7 @@ export function looksLikeFile(path: string): boolean {
  * look like a path reference at all — the caller keeps rendering the plain
  * `<code>` in that case.
  *
- * Two independent signals qualify a token as a file reference (kawaz r46 m56):
+ * Two independent signals qualify a token as a file reference:
  *   - `looksLikeFile(path)` — basename has a file-shaped extension, or
  *   - The token carried a line-info suffix (`:L…` / `:<n>` / `:<n>:<c>`).
  *
@@ -207,7 +207,7 @@ function normalizeHomePath(p: string): string | null {
   return `~/${rest}`;
 }
 
-// --- daemon-backed resolution (Phase B/C, kawaz r46 m57/m58) ---
+// --- daemon-backed resolution ---
 
 /** Convert a parsed ref to the absolute filesystem path the daemon needs to
  * probe — the client is the natural place to expand `./` / `../` /
@@ -249,7 +249,7 @@ export function refToAbsolutePath(ref: ParsedFilePathRef, ctx: FilePathResolveCt
   return abs;
 }
 
-/** The single absolute path a **markdown link** target names (kawaz r76 m11).
+/** The single absolute path a **markdown link** target names.
  *
  * Each of the three target shapes has exactly one reading:
  *
@@ -271,7 +271,7 @@ export function refToAbsolutePath(ref: ParsedFilePathRef, ctx: FilePathResolveCt
  *
  * Nothing is probed before rendering — links resolve synchronously so they are
  * clickable the moment the document paints, and a miss lands on the viewer's
- * not-found view rather than leaving the link inert (kawaz r55 m129). */
+ * not-found view rather than leaving the link inert. */
 export function refLinkTarget(ref: ParsedFilePathRef, ctx: FilePathResolveCtx): string | null {
   if (ref.path.startsWith("/")) return normalizePosix(ref.path);
   return refToAbsolutePath(ref, ctx);
@@ -308,7 +308,7 @@ export function viewerPathForAbsolute(abs: string, containmentRoot: string | und
   return abs.slice(root.length + 1);
 }
 
-/** Resolve context for the **file preview** (kawaz r55 m116/m117), where a
+/** Resolve context for the **file preview**, where a
  * relative markdown link anchors at the directory holding the previewed file
  * rather than at the session's cwd.
  *
@@ -351,7 +351,7 @@ export function previewFilePathCtx(
   };
 }
 
-/** The *other* reading of a link that landed on nothing (kawaz r55 m152/m153).
+/** The *other* reading of a link that landed on nothing.
  *
  * A link target has one reading the resolver committed to and, in two shapes,
  * a second one the author may have meant. This runs **only after the committed
@@ -414,7 +414,7 @@ export function alternateLinkReading(
 }
 
 /** Errors a mis-read link target can explain, and so the ones worth deriving a
- * second reading for (kawaz r76 m45).
+ * second reading for.
  *
  * `not_found` is the obvious one. `path_forbidden` is the same failure wearing
  * a different code: the viewer serves absolute targets through the DR-0024
@@ -460,7 +460,7 @@ export function extractInlineCodeTokens(source: string): string[] {
   return extractTokens(source, /`([^`]+)`/g);
 }
 
-/** Same scan for `**bold**` runs (kawaz r119 m15): agents write paths bold as
+/** Same scan for `**bold**` runs: agents write paths bold as
  * often as they write them in backticks, and a reader clicking one expects
  * the same FileViewer jump. Only runs with no `*` inside are taken, which is
  * the mdast shape the renderer also requires (a single `text` child) — a

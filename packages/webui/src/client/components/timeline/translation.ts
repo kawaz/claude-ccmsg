@@ -23,9 +23,8 @@ import { hasCachedPlamoText, translateTextWithPlamo } from "../../plamo-translat
 export interface TranslationAvailability {
   host: boolean;
   browser: boolean;
-  // translateTextOnHost が英語段落ごとに 1 op を送るための
-  // ws.translate ラッパ。複数 thinking・複数段落をまとめず、各 op を独立して
-  // 並列実行する (kawaz 裁定 r34 mid=11,13-14、DR-0023 addendum)。
+  // translateTextOnHost が英語段落ごとに 1 op を送るための ws.translate ラッパ。
+  // 複数 thinking・複数段落をまとめず、各 op を独立して並列実行する (DR-0023 addendum)。
   hostRequest: HostTranslateRequest;
   /** ja(plamo) の翻訳サーバの base URL。hello で届き `/health` が通った時
    * だけあり、無ければ ja(plamo) タブを出さない (DR-0049)。 */
@@ -38,8 +37,7 @@ export type TranslationTab = "original" | "ja-plamo" | "ja-host" | "ja-browser";
  * browser は mount 時の feature detect、host は WS hello 後の daemon の
  * capability probe、plamo は hello の URL への `/health` (DR-0049)。host の
  * 翻訳は 1 op = 1 英語段落で、各本文が独立に ws.translate([paragraph]) を
- * 送り、完了した順で反映される (kawaz 裁定 r34 mid=11,13-14、DR-0023
- * addendum)。 */
+ * 送り、完了した順で反映される (DR-0023 addendum)。 */
 export function useTranslationAvailability(): TranslationAvailability {
   const { store, ws } = useApp();
   const host = useStoreState(store, (s) => s.hostTranslatorAvailable);
@@ -207,9 +205,8 @@ export function useTranslatedText(
   // 間はまだ残りの段落を訳しているので、ラベルは出したままにする。
   const translating = selected !== null && selected.translating && !selected.done;
 
-  // 翻訳中の進捗表示 (kawaz r38 m94,95): 「翻訳中… 3s (待ち 5)」の形で、
-  // リクエストを投げてからの経過秒と host 経路の未完了段落数を出す。固まっ
-  // ているのか妥当な待ちなのかの判断材料。
+  // 翻訳中の進捗表示: 「翻訳中… 3s (待ち 5)」の形で経過秒と host 経路の
+  // 未完了段落数を出し、停滞と妥当な待ちを見分けられるようにする。
   const [translationStartedAt, setTranslationStartedAt] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [pendingHostQueue, setPendingHostQueue] = useState(() => getPendingHostTranslationCount());

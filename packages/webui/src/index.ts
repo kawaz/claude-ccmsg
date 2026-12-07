@@ -215,17 +215,11 @@ export function createWebuiApp(): WebuiApp {
     }
   });
 
-  // SPA catch-all (kawaz r55m115/m116): 未知パスにも HTML シェルを返す。
-  //
-  // 素の 404 を返すと standalone webapp (iPad のホーム画面追加) で詰む —
-  // アドレスバーも戻るボタンも無いので、フルスクリーンのエラーページから
-  // 抜ける手段がアプリ終了しかない。実際に markdown 中の相対リンク
-  // (`/fixtures/…json`) を踏んで詰む事故が起きた: `target="_blank"` は
-  // standalone では新規タブにならず同一ウィンドウ遷移になるため、リンク先が
-  // この webui の 404 に着地する。
-  //
-  // シェルを返せば少なくともアプリが立ち上がり、サイドバーから復帰できる。
-  // 未知パスをどう扱うか (SPA 側でのエラー表示) は URL 再設計側の担当。
+  // SPA catch-all: 未知パスにも HTML シェルを返す。
+  // standalone webapp（iPad ホーム画面追加）にはアドレスバーや戻るボタンがなく、
+  // 素の 404 ページに遷移するとアプリ再起動以外に復帰手段がなくなるため
+  // （`target="_blank"` も standalone では同一ウィンドウ遷移になる）。
+  // シェルを返せば SPA 側でエラー表示しつつサイドバーから復帰できる。
   app.get("*", async (c) => {
     let shell: EncodedAsset;
     try {

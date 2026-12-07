@@ -1,15 +1,10 @@
-// localStorage / sessionStorage の try/catch を1箇所に集約する pure I/O ヘルパ
-// (webui simplify componentization、issue 2026-07-17)。private mode / quota
-// 超過でアクセスが例外を投げる環境への耐性が各所で同一の try/catch ラップと
-// して重複していた。
+// localStorage / sessionStorage の try/catch を 1 箇所に集約する pure I/O ヘルパ。
+// private mode や quota 超過で例外を投げる環境への耐性をここに集める。
 //
-// garbage 耐性の解釈 (clamp / 型 validate / filter / reject) は呼び出し側
-// ごとに意図的に異なる (各 utils.ts ヘルパのコメント参照) ので、そちらは
-// 統合しない — ここは read/write/remove の I/O 例外吸収と key 列挙だけを
-// 担う配管。
+// garbage 値の扱い (clamp / 型 validate / filter / reject) は呼び出し側ごとに異なるため
+// 統合せず、ここは read / write / remove の例外吸収と key 列挙のみを担う。
 //
-// **どこに置くかは 3 分類** (kawaz r273 m44)。「その値は窓ごとに違ってよいか」
-// で決まる:
+// **置き場の 3 分類** (値がウィンドウごとに独立すべきかで決める):
 //
 // | 分類 | 置き場 | 例 |
 // |---|---|---|

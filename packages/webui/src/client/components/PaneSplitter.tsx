@@ -1,6 +1,6 @@
 /** @jsxImportSource preact */
-// Shared drag-splitter primitive (kawaz r26 mid=76: FilesPanes の splitter と
-// sidebar 幅調整で pointer capture / drag lifecycle が重複し始めたので抽出)。
+// Shared drag-splitter primitive (FilesPanes の splitter と sidebar 幅調整で
+// 共通の pointer capture / drag lifecycle を切り出したもの)。
 //
 // 責務は「ドラッグの配管」だけ: pointer capture、dragging 状態、pointerup/
 // cancel の解放。**位置 → レイアウト値の解釈は持たない** — FilesPanes は
@@ -31,10 +31,9 @@ export function PaneSplitter({
 }) {
   const draggingRef = useRef(false);
   // Mirrors draggingRef in state so the "being grabbed" class actually
-  // re-renders (kawaz r46m40: wants visible feedback while dragging, not
-  // just the drag plumbing). The ref stays the source of truth read inside
-  // pointermove/up handlers to avoid stale-closure races; this state exists
-  // purely to drive the class.
+  // re-renders (provides visible feedback while dragging). The ref stays the
+  // source of truth read inside pointermove/up handlers to avoid stale-closure
+  // races; this state exists purely to drive the class.
   const [dragging, setDragging] = useState(false);
   return (
     <div

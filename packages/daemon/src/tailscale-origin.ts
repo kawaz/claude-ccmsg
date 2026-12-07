@@ -1,5 +1,6 @@
-// Zero-config tailscale serve origin auto-allow (docs/issue/2026-07-11-tailscale-serve-
-// origin-auto-allow.md, DR-0004 trust-model addendum). `tailscale serve status --json`
+// Zero-config tailscale serve origin auto-allow
+// (docs/issue/archive/2026-07-11-tailscale-serve-origin-auto-allow.md, DR-0004
+// trust-model addendum). `tailscale serve status --json`
 // reports which ts.net hostnames this machine's tailscale serve is proxying to which
 // local port. If one of those ports is a port this daemon itself is bound to, the page
 // served at that ts.net hostname *is* this daemon's own webui (TLS-terminated on this

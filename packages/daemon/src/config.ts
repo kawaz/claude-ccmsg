@@ -242,8 +242,8 @@ const ccmsgConfigObjectSchema = (home: string, searchPath: string) =>
     agy: v.optional(agySchema(home, searchPath)),
     /** Web gateway (hyoui) の base URL — SessionView の Terminal タブが
      * `${terminal_gateway_url}/sessions/<HYOUI_SESSION_ID>?embed=1` を iframe に
-     * 埋める (issue 2026-07-21-webui-terminal-tab-embed)。未設定なら webui は
-     * Terminal タブ自体を出さない。 */
+     * 埋める (docs/issue/archive/2026-07-21-webui-terminal-tab-embed.md)。
+     * 未設定なら webui は Terminal タブ自体を出さない。 */
     terminal_gateway_url: v.optional(HttpUrlSchema),
     /** LLM gateway の usage endpoint URL — webui の Usage 画面が `llm_usage` op
      * 経由でここの JSON を読む (endpoint が CORS ヘッダを返さないため browser

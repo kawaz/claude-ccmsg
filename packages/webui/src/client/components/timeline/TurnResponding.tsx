@@ -60,7 +60,7 @@ export function TurnResponding({
 
   const press = async (turn: string): Promise<void> => {
     // Asked first: a mistaken press throws away the turn the context was
-    // already spent on (DR-0044 §4, kawaz 2026-11-30).
+    // already spent on (DR-0044 §4).
     if (!window.confirm(TURN_ABORT_CONFIRM)) return;
     setState({ kind: "pending", turn });
     // The request is refused before it is sent when the connection is not

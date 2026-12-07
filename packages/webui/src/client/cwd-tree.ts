@@ -13,8 +13,8 @@ import type { DirTreeEntry } from "@ccmsg/protocol";
 
 /** Collect every path in the pre-loaded tree that has a non-empty `children`
  * array. CwdTree seeds its `expanded` state with this set on each fresh fetch
- * so the depth-2 walk the daemon already paid for (repo → wt/ws layer for
- * kawaz's layout) is visible without a per-repo expand click. Boundary
+ * so the depth-2 walk the daemon already paid for (the repo → wt/ws layer)
+ * is visible without a per-repo expand click. Boundary
  * entries (`children === undefined`) are not included — expanding them would
  * trigger a lazy fetch, which is fine on user click but not as a bulk default.
  * Real empty directories (`children: []`) are also excluded since there's

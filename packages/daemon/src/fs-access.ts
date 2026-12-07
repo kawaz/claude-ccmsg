@@ -891,7 +891,7 @@ export async function fsResolveForServe(
   return { ok: true, data: { realPath, size: stat.size } };
 }
 
-// --- fs_stat_batch (kawaz r46 m55-m58, message-body path linkifier) ---
+// --- fs_stat_batch (message-body path linkifier) ---
 
 /** `~/rest` joined onto `home`, any other input unchanged, or `null` for a
  * `~/` path that names the home itself or climbs out of it (`~/../x`) — a
@@ -1297,7 +1297,7 @@ export async function fsCreate(
  * destructive side — kind ∈ {contained, workspace}, same authorization
  * surfaces fs_edit reuses via fsResolveForServe. Refuses:
  *   - directories (never recursive; a "delete dir" op would need its own
- *     policy design and the scope was explicitly file-only per kawaz r46 m25)
+ *     policy design and this op is intentionally file-only)
  *   - a requested name that is itself a symlink (the leaf of `reqPath` as
  *     spelled, lstat'd without following it). Authorization resolves the
  *     path to its realpath, which for such a name is the link's target —

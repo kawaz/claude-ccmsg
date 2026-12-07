@@ -11,10 +11,10 @@
 // its text: the sides keep their texts and widths. A send under way also
 // pulses the chosen side, so it does not look like a side that cannot run.
 //
-// From the keyboard it goes as a radio group does (roving tabindex, kawaz
-// 2026-11-30): Tab stops at the chosen side alone, ← / → choose the side to
-// its left / right (round from one end to the other) and take the focus
-// there, running nothing, and Enter / Space press the chosen side (run it).
+// From the keyboard it goes as a radio group does (roving tabindex):
+// Tab stops at the chosen side alone, ← / → choose the adjacent side
+// (clamped at either end) and move focus there without running anything,
+// and Enter / Space press the chosen side (run it).
 // The sides stay buttons named by what pressing them does, not radios: a
 // radio's Space only checks it, and this side's runs.
 import type { ComponentChildren } from "preact";
@@ -84,10 +84,8 @@ export function SendSplitButton({
   const sides = offered ? ORDER : (["now"] as const);
   const current: SendMode = offered ? chosen : "now";
   const note = busy ? "送信中..." : runNote;
-  /** ← / → on `from`: choose the side beside it, the focus going with it. At
-   * either end it stays: it does not go round to the other end (kawaz
-   * 2026-12-01: a press that goes round chooses a side the person did not
-   * look for). */
+  /** ← / → on `from`: choose the side beside it, moving focus with it. Stops
+   * at either end without wrapping (wrapping would select an unintended side). */
   const onKeyDown = (from: SendMode, event: KeyboardEvent) => {
     if (!offered || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;

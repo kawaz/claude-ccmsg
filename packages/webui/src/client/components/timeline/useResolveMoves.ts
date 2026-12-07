@@ -1,6 +1,5 @@
-// What has changed under the 💬 filter since it was entered (DR-0062 §13,
-// kawaz 2026-11-24): the threads resolved or not anew and whether the
-// `resolved` box was turned, which fold away and back (comment-threads.ts
+// What has changed under the 💬 filter since it was entered (DR-0062 §13):
+// the threads resolved or not anew and whether the `resolved` box was turned, which fold away and back (comment-threads.ts
 // ResolveMoves). Kept from the render before, as react.dev's "Storing
 // information from previous renders" (useKeyedState.ts): a step is taken in
 // the render that sees the change, so the item that folds carries its mark in

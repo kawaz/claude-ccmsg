@@ -262,28 +262,28 @@ export const AgentTreeWorkflowPhaseSchema = v.object({
   title: v.string(),
   done: v.number(),
   total: v.number(),
-  /** 当該フェーズに割当てられた member (順序は drilldown 出現順)。 */
+  /** 当該フェーズに割り当てられた member (順序は drilldown 出現順)。 */
   members: v.array(AgentTreeNodeSchema),
 });
 export type AgentTreeWorkflowPhase = Output<typeof AgentTreeWorkflowPhaseSchema>;
 
-/** 1 workflow run 分の subgroup。フェーズ情報の出典は
- * `readWorkflowDrilldown` (state.json → journal.jsonl の 2 段フォールバック、
- * DR-0025 §1 / §2)。既存 `SessionWorkflowStatus.phases` / `.agents` と同一
- * ソースを再利用する = TUI / SessionStatusView の phase 表示と数値が揃う。 */
+/** 1 workflow run 分の subgroup。フェーズ情報の出典は `readWorkflowDrilldown`
+ * (state.json → journal.jsonl の 2 段フォールバック、DR-0025 §1 / §2)。
+ * `SessionWorkflowStatus.phases` / `.agents` と同じソースを再利用し、
+ * TUI / SessionStatusView の phase 表示と数値を揃える。 */
 export const AgentTreeWorkflowGroupSchema = v.object({
   /** `wf_XXXXXXXX-XXX` (RUN_ID_RE)。 */
   workflow_id: v.string(),
   /** run 全体の done/total (all agents 集計)。UI ヘッダの
-   *「Workflow wf_xxx  4/6」表示に使う。 */
+   * 「Workflow wf_xxx  4/6」表示に使う。 */
   done: v.number(),
   total: v.number(),
-  /** 宣言済みフェーズ (state.json 由来)。run 中で state.json が未 landing の
-   * 場合は空配列 (このとき agents は `unassigned` に流れる、フェーズ未知)。 */
+  /** 宣言済みフェーズ (state.json 由来)。run 中で state.json が未生成の
+   * 場合は空配列 (agents は `unassigned` に入る)。 */
   phases: v.array(AgentTreeWorkflowPhaseSchema),
-  /** phase_index を持たない member (state.json 未 landing の run 中、または
-   * drilldown が phase を割当てられなかった変則) の fallback bucket。
-   * 通常は空。空でない場合 UI は「(phase 未確定)」ヘッダで並べる。 */
+  /** phase_index を持たない member (state.json 未生成の run 中、または
+   * drilldown で phase を割り当てられなかった場合) の fallback bucket。
+   * 通常は空で、空でない場合 UI は「(phase 未確定)」ヘッダで並べる。 */
   unassigned: v.array(AgentTreeNodeSchema),
   /** run 内 member で最も新しい `last_activity_ms`。run 単位のソート用。 */
   last_activity_ms: v.optional(v.number()),
@@ -291,7 +291,7 @@ export const AgentTreeWorkflowGroupSchema = v.object({
 export type AgentTreeWorkflowGroup = Output<typeof AgentTreeWorkflowGroupSchema>;
 
 /** エージェントツリーのルート集約。workflow の run に属さない agent と、
- * workflow の run の 2 つに分ける。空 (= 0 件) は空配列を返す — UI 側で
+ * workflow の run の 2 つに分ける。0 件なら空配列を返し、UI 側で
  * ヘッダごと非表示にする。 */
 export const AgentTreeGroupsSchema = v.object({
   /** teammate と単発 Agent 起動 (plugin/skill 由来含む) を種類で分けずに

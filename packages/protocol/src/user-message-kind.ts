@@ -8,18 +8,14 @@ import { isKnownContentBlock, type ContentBlock } from "./transcript-content.ts"
 import type { UserRow } from "./transcript-row.ts";
 
 /**
- * Classification of a `type:"user"` jsonl entry's actual origin (webui
- * Timeline UI improvement, kawaz spec): Claude Code's harness injects
- * several kinds of system-generated content under the wire-protocol "user"
- * role (slash-command plumbing, Monitor/Task notifications, ccmsg
- * teammate-message relays, tool_result echoes, ...), which would otherwise
- * render identically to a real human utterance. See
- * `docs/findings/2026-07-1?-jsonl-user-message-patterns.md`-style research
- * (scratchpad `jsonl-user-message-patterns.md`, U2 delegation) for the full
- * sample-derived pattern catalog this mirrors — kept as one flat union
- * rather than a nested taxonomy so a genuinely new/unseen pattern degrades
- * to "unknown-meta"/"unknown-array" (both still rendered, not dropped)
- * instead of needing a new case to compile.
+ * Classification of a `type:"user"` jsonl entry's actual origin: Claude Code's
+ * harness injects several kinds of system-generated content under the
+ * wire-protocol "user" role (slash-command plumbing, Monitor/Task
+ * notifications, ccmsg teammate-message relays, tool_result echoes, ...),
+ * which would otherwise render identically to a real human utterance. Kept as
+ * one flat union rather than a nested taxonomy so a genuinely new/unseen
+ * pattern degrades to "unknown-meta"/"unknown-array" (both still rendered, not
+ * dropped) instead of needing a new case to compile.
  */
 export type UserMessageKind =
   | "user-prompt"
@@ -28,13 +24,12 @@ export type UserMessageKind =
   | "skill-invocation-preamble"
   | "system-caveat"
   | "slash-command-invocation"
-  /** A slash command the user submitted with arguments — `/clear <次タスクの
-   * 本文>` のような形 (kawaz r244m18)。コマンド行の体裁は harness の配管だが、
-   * `<command-args>` の中身はユーザが書いた文章そのものなので、fold に沈める
-   * 配管ではなく本物のユーザ発話として扱う (引数なしの裸コマンドは
-   * `slash-command-invocation` のまま — セッションを動かすだけで何も喋って
-   * いない)。daemon 側 prompt 判定 (packages/daemon/src/session-user-input.ts
-   * の classifyUserInputRow) と同じ「非空 command-args」規則。 */
+  /** 引数付きの slash command (`/clear <次タスクの本文>` など)。
+   * コマンド行の体裁は harness の配管だが、`<command-args>` の中身はユーザが
+   * 書いた文章そのものなので、fold に沈めずユーザ発話として扱う (引数なしの
+   * 裸コマンドは `slash-command-invocation` のまま)。daemon 側の
+   * `classifyUserInputRow` (`packages/daemon/src/session-user-input.ts`) と
+   * 同じ「非空 command-args」規則。 */
   | "slash-command-prompt"
   | "slash-command-stdout"
   | "bash-command-invocation"
@@ -67,15 +62,12 @@ function isTextOrImageBlock(block: ContentBlock): boolean {
   return isKnownContentBlock(block) && (block.type === "text" || block.type === "image");
 }
 
-/** `<command-name>` と、中身が空でない `<command-args>` を持つ user 行から、
- * コマンド名と引数本文を取り出す (どちらか欠けていれば null = 引数なしの裸
- * コマンド、または slash command ですらない行)。
+/** `<command-name>` と非空の `<command-args>` を持つ user 行から、コマンド名と
+ * 引数本文を取り出す (どちらか欠けていれば null)。
  *
- * 引数本文に `<` が含まれていても拾えるよう非貪欲マッチで書いてある
- * (コード片や XML を /clear に渡す形が普通にあるため)。daemon 側の同じ規則は
- * packages/daemon/src/session-user-input.ts の hasNonEmptyCommandArgs — TL の
- * 表示と prompt 件数の判定がずれないよう、両者は同じ「非空 command-args」で
- * 揃える (パッケージ境界を跨ぐ共有ではなく、相互参照で同期を保つ)。 */
+ * 引数本文にコード片や XML (`<`) を含むことがあるため非貪欲マッチを使う。
+ * TL 表示と prompt 件数がずれないよう、daemon 側の `hasNonEmptyCommandArgs`
+ * (`packages/daemon/src/session-user-input.ts`) と同じ規則を保つ。 */
 const COMMAND_NAME_TAG_RE = /<command-name>([\s\S]*?)<\/command-name>/;
 const COMMAND_ARGS_TAG_RE = /<command-args>([\s\S]*?)<\/command-args>/;
 
@@ -155,16 +147,11 @@ export function classifyUserMessage(row: UserRow): UserMessageKind {
   const content = row.message.content;
   const isMeta = row.isMeta === true;
 
-  // Agent (subagent) transcript の先頭 user 行 = Agent tool の spawn prompt
-  // (親セッションから渡された指示書)。wire signal は `isSidechain: true` と
-  // `parentUuid: null` の組。`isSidechain` は subagent 転写の全行で true、通常
-  // セッションの全行で false (agentId を持つのも subagent 転写の行だけ)。
-  // `parentUuid: null` だけでは足りない: 通常セッションの最初の user 行 (人の
-  // prompt も sdk 経由の prompt も) も `parentUuid: null` で書かれることがある。
-  // string 直接値 + プレフィックスマッチではなく wire フィールドで判定して、
-  // 「plain text spawn」「<teammate-message> wrapper 付き spawn」の両ケースを
-  // 同一 kind に落とす (peer-message 経路は「会話中に届いた relay」用として
-  // 温存)。
+  // subagent transcript の先頭 user 行 = Agent tool の spawn prompt。
+  // 通常セッションの最初の user 行も `parentUuid: null` になり得るため、
+  // `isSidechain: true` との組で判定する。文字列 prefix ではなく wire フィールド
+  // で判定することで、plain text spawn と `<teammate-message>` 付き spawn の
+  // 両方を同一 kind にまとめ、`peer-message` は会話途中の relay 用に残す。
   if (row.isSidechain && row.parentUuid === null) return "spawn-prompt";
 
   // The wire field decides, not the summary's opening sentence: the text is
@@ -263,10 +250,10 @@ export function classifyUserText(text: string, isMeta: boolean): UserMessageKind
     return "unknown-meta";
   }
 
-  // slash command の invocation/stdout は isMeta 付きが通常形だが、isMeta
-  // なしで届く transcript もある (kawaz r20、2026-07-15 実観測 — /reload-plugins
-  // 等が緑のユーザ発話バブルで表示された)。タグ prefix は人間の発話が取り得
-  // ない形なので、meta フラグに依らず同じ分類に落とす。
+  // slash command の invocation/stdout は通常 `isMeta: true` だが、
+  // `/reload-plugins` 等が `isMeta` なしで届く transcript も実観測されている
+  // (2026-07-15)。タグ prefix は人間の発話には現れないため meta フラグに依らず
+  // 同じ分類に落とす。
   if (text.startsWith("<command-name>") || text.startsWith("<command-message>")) {
     return "slash-command-invocation";
   }
@@ -283,13 +270,9 @@ export function classifyUserText(text: string, isMeta: boolean): UserMessageKind
     return text.includes("<task-notification>") ? "task-notification" : "unknown-meta";
   }
   // TUI で workflow を pause → resume した際にハーネスが注入する定型再開命令。
-  // 実 transcript では `promptSource:"typed"` / `origin:{kind:"human"}` / `isMeta`
-  // なし、で通常のタイプ入力と wire 上区別できず、文字列 prefix で判定するしかない
-  // (kawaz r46 mid=14、本セッションの transcript で 2 件実観測)。
-  // 誤爆リスク: 人間が手打ちで `Resume the paused workflow by calling: Workflow({`
-  // で始まる文章を送ると誤分類されるが、`{`まで含んだこの厳密 prefix を能動的に
-  // 打つケースは実用上ゼロ (=`<task-notification>` prefix 判定と同種の accepted
-  // false-negative)。
+  // `promptSource:"typed"` / `origin:{kind:"human"}` / `isMeta` なしで通常入力と
+  // wire 上区別できないため厳密 prefix で判定する (`{` まで含めた prefix を
+  // 人間が手打ちする誤爆は `<task-notification>` と同様の accepted false-negative)。
   if (text.startsWith("Resume the paused workflow by calling: Workflow({")) {
     return "workflow-resume";
   }

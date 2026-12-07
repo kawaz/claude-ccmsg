@@ -65,10 +65,10 @@ function parseAbsoluteReset(raw: string | null): boolean {
   return read?.ok ? read.value : v.getDefault(AbsoluteResetSchema);
 }
 
-/** Glyph from the period's length, carried over from the CLI rendering kawaz
- * asked to reproduce: a short period is a clock, a long one a calendar. Length
- * rather than a key lookup so a limit and a window of the same span get the
- * same mark, and a period of unknown length gets the hourglass. */
+/** Glyph from the period's length, matching the CLI rendering: a short period
+ * is a clock, a long one a calendar. Length rather than a key lookup so a
+ * limit and a window of the same span get the same mark, and a period of
+ * unknown length gets the hourglass. */
 function periodGlyph(durationMs: number | null): string {
   if (durationMs === null) return "⏳";
   return durationMs <= 86_400_000 ? "⏰" : "📆";
@@ -98,15 +98,12 @@ function UsageBar({ progress, label }: { progress: BarProgress; label: string })
   );
 }
 
-/** One bar row — a quota window or a provider limit. Both carry a label, the
- * same two-track bar and the same figures, so they share a row rather than
- * each growing a near-copy that would drift apart. */
-/** One bar row, laid out as a flat grid so every column — bar, and each figure
- * — starts and ends at the same x on every row. Consumption sits left of the
- * bar (it is what fills the bar); the period figures sit right of it (they are
- * what the bar is measured against). A cell with nothing to show still
- * occupies its column, so a row missing a reset time does not pull the rows
- * around it out of line. */
+/** One bar row — shared by quota windows and provider limits so they never
+ * drift apart. Laid out as a flat grid so every column (bar and each figure)
+ * starts and ends at the same x on every row. Consumption sits left of the
+ * bar (what fills it) and period figures sit right (what it is measured
+ * against); an empty cell still occupies its column so a missing reset time
+ * never pulls surrounding rows out of line. */
 function TrackRow({
   progress,
   label,
@@ -499,7 +496,7 @@ function UsageTabs({ screen }: { screen: UsageScreen }) {
         ]
       : []),
     // The catalog rides this strip rather than the topbar: it is host-wide
-    // chrome the same way quota is, and needs no icon of its own (kawaz r119m7).
+    // chrome the same way quota is, and needs no icon of its own.
     { tab: "catalog" as const, label: "カタログ", href: catalogHref() },
   ];
   // A single tab is not a choice; showing one lone tab strip would be chrome

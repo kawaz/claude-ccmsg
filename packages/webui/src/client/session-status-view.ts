@@ -23,13 +23,10 @@ export function shortModel(model: string): string {
   return model.startsWith("claude-") ? model.slice("claude-".length) : model;
 }
 
-/** issue 2026-07-21 (workflow ID 表示ゆれ #6): workflow の workflowProgress や
- * meta.json では `model` が短縮エイリアス ("haiku") と full ID
- * ("claude-haiku-4-5-20251001") で混在することがある (呼び出し側が渡した値
- * をそのまま記録するため)。kawaz 裁定 (2026-07-21): 表示名 ("Haiku 4.5") への
- * 正規化は情報を減らすため行わない — エイリアスだけを full ID に寄せて混在を
- * 解消する。未知の値はそのまま通す (open-set: 新しいモデル alias が増えた時に
- * 沈黙で切り落とさない)。 */
+/** workflow の `workflowProgress` や `meta.json` では、呼び出し側が渡した値がそのまま記録されるため
+ * `model` が短縮エイリアス ("haiku") と full ID ("claude-haiku-4-5-20251001") で混在することがある。
+ * 表示名 ("Haiku 4.5") への変換は情報を落とすため行わず、既知エイリアスだけを full ID へ寄せる。
+ * 未知の値はそのまま通す (新しいモデル alias を黙って切り落とさない)。 */
 const MODEL_ALIAS_TO_CANONICAL: Record<string, string> = {
   haiku: "claude-haiku-4-5-20251001",
   sonnet: "claude-sonnet-5",
@@ -40,15 +37,13 @@ export function canonicalModelId(raw: string): string {
   return MODEL_ALIAS_TO_CANONICAL[raw] ?? raw;
 }
 
-/** issue 2026-07-21 (#5): 同一 workflow run が pause→resume を経ると transcript
- * に `Workflow` toolUseResult が複数回出現する。Fold は taskId をキーにするため
- * (毎回異なる taskId で追記される) 同じ run_id を持つ workflow が WORKFLOWS
- * セクションに複数行並ぶ。表示層でこれを畳む: run_id が同じ entry は 1 件に
- * 集約する。集約規則:
- *   - running が 1 件でもあれば running のうち最新 (started_at 降順) を採用
- *   - すべて terminal なら started_at が最新のものを採用
- * run_id 未設定 (旧型 workflow / RUN_ID_RE 不合致) は元の entry を落とさず並列で通す。
- * 出現順は「run_id グループの初回登場位置」を保つ (fold 順を大きく崩さない)。 */
+/** 同一 workflow run が pause → resume を経ると、transcript に `Workflow` toolUseResult が
+ * 異なる `taskId` で複数回追記され WORKFLOWS セクションに重複表示される。
+ * 表示層で同一 `run_id` を 1 件に集約する:
+ *   - running が 1 件でもあれば running のうち最新 (`started_at` 降順) を採用
+ *   - すべて terminal なら `started_at` が最新のものを採用
+ * `run_id` 未設定の旧形式 entry は落とさずそのまま通す。
+ * 出現順は `run_id` グループの初回登場位置を保つ。 */
 export function dedupeWorkflowRunsByRunId(
   workflows: readonly SessionWorkflowStatus[],
 ): SessionWorkflowStatus[] {
@@ -282,7 +277,7 @@ export function sessionRowModelEffort(
   return formatSessionModelEffort([{ model, effort }]);
 }
 
-/** TL 下ミニパネル (DR-0020 §2.1、issue 2026-07-17 #1/#5 で拡張) の 1 行分。 */
+/** TL 下ミニパネル (DR-0020 §2.1) の 1 行分。 */
 export type MiniSummaryLineKind = "context" | "repo";
 export interface MiniSummaryLine {
   kind: MiniSummaryLineKind;
@@ -348,18 +343,13 @@ function repoSummaryLine(source: MiniRepoSource): MiniSummaryLine | null {
   };
 }
 
-/** TL の一番下の状態の行: context 消費 (issue 2026-07-17 #1。末尾にプロセスの
- * 稼働時間、ccmsg と Claude Code の版) の行と、リポジトリの行の 2 つだけ。
- * 走っている workflow の名前の行と teammate / subagent の名前の行は出さない
- * (kawaz 2026-11-24)。context が無ければ空配列 (呼び出し側はこれをパネル
- * 非表示の合図にする、DR-0020 §2.1 "ゼロ件なら非表示")。
+/** TL 下ミニパネルの行一覧: context 消費行 (末尾にプロセス稼働時間・ccmsg / Claude Code 版)
+ * とリポジトリ行の 2 行のみ。実行中 workflow や teammate / subagent 名の行は出さない。
+ * context が無ければ空配列を返す (呼び出し側はこれをパネル非表示の合図とする、DR-0020 §2.1)。
  *
- * セッションのリポジトリ (`repo`) は ctx 行 (版の並び) の次の段に、
- * `<owner/repo>@<ws> <セッションの名前>` の 1 行として置く。ctx 行がある時だけ出し (版の次の段
- * という位置が決まらない)、リポジトリが分からない (peer の行が未着、
- * リポジトリの情報が取れない) 間はリポジトリの部分を出さず、セッションの名前も
- * 無ければ段を出さない (名前だけなら名前だけの段)。URL が http(s) でなければ
- * 名前だけで、リンクにしない。 */
+ * リポジトリ (`repo`) は ctx 行があるときのみ次段に `<owner/repo>@<ws> <セッション名>` として出す。
+ * リポジトリ不明時はセッション名のみ表示し、どちらも無ければ行自体を省く。
+ * URL が http(s) でなければリンク化しない。 */
 export function miniSummaryLines(
   snapshot: SessionStatusSnapshot,
   tail: readonly LinePart[] = [],

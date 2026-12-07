@@ -6,8 +6,8 @@
 // glyphs say nothing to assistive technology.
 //
 // `fit`: ⭐ is drawn smaller, in ☆'s box (app.css `.star-mark-fit`), so the box
-// is the size ☆ always had and the controls around a bookmark do not grow when it
-// is set (kawaz 2026-11-20: the bookmarks of SESSIONS and of the session header).
+// is the size ☆ always had and the controls around a bookmark do not grow when
+// it is set (used for SESSIONS and session header bookmarks).
 import { StackedLabels } from "./StackedLabels.tsx";
 
 const STARS = ["☆", "⭐"] as const;

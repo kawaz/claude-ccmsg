@@ -61,9 +61,9 @@ const BOOL_FLAGS = new Set([
 
 /** Write ops require a session identity; without one the CLI refuses to run
  * rather than silently posting as u1 (the User admin), which would forge
- * user-authored msgs (see docs/decisions/DR-0003 §3, docs/issue/2026-07-12-
- * prevent-u1-masquerade-on-missing-sid.md). peers/status stay available
- * identity-less because they only observe. */
+ * user-authored msgs (see docs/decisions/DR-0003 §3,
+ * docs/issue/archive/2026-07-12-prevent-u1-masquerade-on-missing-sid.md).
+ * peers/status stay available identity-less because they only observe. */
 const WRITE_OPS = new Set(["notify"]);
 
 interface Parsed {
@@ -146,7 +146,7 @@ function strField(v: string | undefined): string | undefined {
  * available. The CLI intentionally does NOT fall back to `{ role: "user" }`
  * (u1, admin) for a missing sid — that fallback is what forged u1-authored
  * msgs when a Monitor subprocess inherited an env without CCMSG_SID (DR-0003
- * §3 revision, docs/issue/2026-07-12-prevent-u1-masquerade-on-missing-sid.md).
+ * §3 revision, docs/issue/archive/2026-07-12-prevent-u1-masquerade-on-missing-sid.md).
  * Callers of write ops turn this null into a hard error; observe-only ops
  * (peers/status) treat null as user role. */
 function resolveSessionIdentity(
@@ -805,7 +805,7 @@ async function main(): Promise<void> {
 
   const sessionIdentity = resolveSessionIdentity(opts, cmd);
   // Write ops refuse to run without a sid — silently degrading to u1 was the
-  // masquerade bug (docs/issue/2026-07-12-prevent-u1-masquerade-on-missing-sid.md).
+  // masquerade bug (docs/issue/archive/2026-07-12-prevent-u1-masquerade-on-missing-sid.md).
   if (sessionIdentity === null && WRITE_OPS.has(cmd)) refuseWriteWithoutSid(cmd);
   // Observe ops fall back to user role: peers/status don't need identity, but
   // hello with role=user is harmless and uniform.
@@ -860,10 +860,8 @@ async function main(): Promise<void> {
       return;
     }
     case "peers": {
-      // RL-Q2 (kawaz r26 mid=104、裁定=a): help `peers [cwd(partial)]` に合わせ
-      // positional 引数を cwd 部分一致 filter として実装する。絞りは CLI 側で
-      // 行う (webui の op:"peers" を汚さない方針、interface-wording
-      // rule 準拠)。
+      // `peers [cwd(partial)]` の cwd 部分一致フィルタは CLI 側で絞り込む
+      // (webui と共用する op:"peers" に CLI 専用パラメータを増やさないため)。
       const cwdFilter = args[0];
       const client = await ensureDaemon(resolvePaths(), identity);
       const res = await client.request({ op: "peers" });

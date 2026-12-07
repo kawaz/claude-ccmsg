@@ -36,8 +36,7 @@ export type SessionTreeNode =
     }
   | { kind: "others"; key: string; rows: SessionRow[] };
 
-/** The heading of the group of sessions with no repository (kawaz
- * 2026-11-21: owner が無いケースは 1 番下に others で). */
+/** The heading of the group of sessions with no repository (placed at the bottom). */
 export const OTHERS_LABEL = "others";
 
 /** Fold keys of the levels that fold: an owner and `others`. The kind is

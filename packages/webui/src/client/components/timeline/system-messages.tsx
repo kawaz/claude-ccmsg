@@ -21,21 +21,13 @@ import { CommentReplyRow } from "./comments.tsx";
 import { type TranslationAvailability } from "./translation.ts";
 import { SegmentView } from "./segments.tsx";
 
-// システム由来 user メッセージの rich 表示 (U2 kawaz spec): transcript-model.ts's
-// parseSystemMessageFields が返す SystemMessageRich の 3 レイアウトを描画する
-// だけの純表示コンポーネント — パース自体は行わない (ロジックは transcript-
-// model.ts 側でユニットテスト可能に保つ、他の *-model.ts と描画部品の
-// 分業と同じ)。"event" フィールドだけ等幅フォントを当てる (kawaz spec:
-// 「event 本文は monospace で」) — task-notification 以外の kind がたまたま
-// 同名フィールドを持つことは想定していないが、フィールド名一致だけで判定する
-// のでどの kind から来ても等幅になる (副作用として無害)。
+// システム由来 user メッセージの rich 表示。パースは transcript-model.ts の
+// parseSystemMessageFields に委譲し、ここは結果を描画するだけに留める。
+// "event" フィールドは構造化ログ本文のため等幅フォントを当てる。
 type PeerMessageRich = PeerRelay;
 
-// idle 通知は operational noise (kawaz r46m6: 「でしゃばらせるな」)。
-// 通常 peer メッセージのような decorated fold / AgentCard には流さず、
-// 閉じた <details> の compact 行に demote する — 第 1 層 (Timeline 直下 /
-// 展開済み fold 内) では時刻 + 淡色の "idle {from}" のみを見せて、body
-// (実際の通知テキスト) は summary を開いたときだけ表示する。
+// idle 通知は運用ノイズになりやすいため、decorated fold / AgentCard にせず
+// 閉じた compact 行へ降格し、開いた時だけ本文を見せる。
 function IdlePeerRow({ peer, ts }: { peer: PeerMessageRich; ts: string | null }) {
   const presentation = peerMessagePresentation(peer);
   if (presentation.kind !== "idle") return null;
@@ -132,11 +124,9 @@ function SystemMessageRichView({
   }
 }
 
-// rich|raw タブ (U2 kawaz spec: 「ccmsg 吹き出しの msg/raw タブと同じ UI
-// 流儀」、デフォルト rich) — LineView の sysKind 分岐 (システム由来 user
-// メッセージの details 本文) から呼ばれる。raw タブは変更前と全く同じ描画
-// (segments.map + SegmentView) を保つことで、rich 側のパースが空振りしても
-// 元の情報は raw タブから必ず参照できる ("壊れた入力は raw fallback" 要件)。
+// rich|raw タブ (ccmsg 吹き出しの msg/raw タブと同じ UI 流儀、既定 rich)。
+// raw タブでは全 segment をそのまま描画し、rich パースが空振りしても元の情報を
+// 必ず参照できるようにする。
 export function systemMessageRawText(segments: readonly Segment[]): string {
   return segments
     .filter((s): s is Extract<Segment, { kind: "text" }> => s.kind === "text")
@@ -250,10 +240,9 @@ export function SystemMessageFold({
     );
   }
   const peer = relays.find((relay) => relay.category !== "idle") ?? relays[0] ?? null;
-  // peer 形に落ちたものがエージェントメッセージのカテゴリ (kawaz r55 m35:
-  // AUTO OPEN の A チェックで開いておいてほしい対象)。spawn prompt は
-  // wrapper の有無に関わらず parseSystemMessageFields が peer 形を返すので
-  // (r55m155)、ここで kind を個別に見る必要はない。
+  // peer 形に分類されたものが agent カテゴリ (auto-open の A チェック対象)。
+  // spawn prompt も wrapper の有無に関わらず peer 形に正規化されるため、
+  // ここで kind を個別に見る必要はない。
   const isAgentCategory = peer !== null;
   const open = isAgentCategory ? agentOpen : manualOpen;
   const setOpen = isAgentCategory ? setAgentOpen : setManualOpen;

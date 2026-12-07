@@ -27,10 +27,9 @@ import {
 } from "../notification-badges.ts";
 
 /** The emoji with its count (DR-0050 §3): `<emoji-badge>` as its demo has
- * it, stopping at 99 (kawaz 2026-12-02「99 で cap して良い。+99 とかもいらん」).
- * It is a flex item of what wraps it (the link, or the folded heading's
- * span), so `layout="block"`. The wrapper's aria-label names it with its
- * count, so it takes no `label`. */
+ * it, capped at 99 with no `+` suffix. It is a flex item of what wraps it
+ * (the link, or the folded heading's span), so `layout="block"`. The wrapper's
+ * aria-label names it with its count, so it takes no `label`. */
 function CountedEmoji({ kind, count }: { kind: TimelineFilter; count: number }) {
   return (
     <emoji-badge count={String(count)} plus="none" layout="block">

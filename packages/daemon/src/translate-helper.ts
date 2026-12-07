@@ -233,8 +233,8 @@ class TranslationHelperService implements TranslateService {
     }
 
     // Wire shape: one JSONL line in, one line out, carrying every text in
-    // this call. The webui sends one text per call (1 op = 1 thinking, kawaz
-    // r34 mid=11 — batching many thinkings into one request wedged
+    // this call. The webui sends one text per call (1 op = 1 thinking —
+    // batching many thinkings into one request wedged
     // Translation.framework on large inputs), but the N-text shape stays for
     // the capability probe (texts:[]) and any future multi-text caller.
     const id = `${process.pid}-${++this.nextId}`;

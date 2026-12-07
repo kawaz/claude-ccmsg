@@ -1,10 +1,9 @@
 // DR-0015 §2.2 attachment upload helper. Extracted from Composer.tsx so both
-// the room Composer and SessionView's SessionInputComposer can share the same
-// XHR upload path (kawaz r15 mid=5、2026-07-14)。
+// the room Composer and SessionView's SessionInputComposer share the same XHR
+// upload path.
 //
-// XHR (not fetch) は Composer 側の doc comment 参照 — `fetch` に upload
-// progress hook が無いため、`xhr.upload.onprogress` で bytes-sent を chip に
-// 反映する用途では XHR しか選択肢が無い。
+// `fetch` には upload progress hook がないため、`xhr.upload.onprogress` で
+// 送信済みバイト数を chip に反映する用途では XHR を使う。
 import {
   type AttachmentUploadResponse,
   AttachmentUploadResponseSchema,

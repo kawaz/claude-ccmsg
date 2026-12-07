@@ -147,7 +147,7 @@ function useBuiltin(version: string | undefined, onStale: () => void, reads: num
 
 /** The danger zone's autoMode row of session `sid`'s project: a row of the
  * operations' shape whose button opens the editor in the row's own frame.
- * The button has the danger zone's look (終了's, kawaz 2026-11-24).
+ * The button uses the danger zone's styling (same as 終了).
  * `shown`: the tab is in front. Closed (the start), the editor is not drawn
  * and nothing is read; closing it drops what was being written. */
 export function ProjectAutoMode({ sid, shown }: { sid: string; shown: boolean }) {
@@ -534,7 +534,7 @@ function ProjectEntries({
  * removes the entry, or adds nothing — and Esc or やめる leaves it as it was.
  * The buttons are there on every device (a screen with no keyboard has
  * neither key), in the order of the comment form's row (DR-0062's
- * CommentForm); 保存 has the danger zone's look (終了's, kawaz 2026-11-24). Losing the focus
+ * CommentForm); 保存 uses the danger zone's styling (same as 終了). Losing the focus
  * keeps it open, so what was written is not lost. While it saves it is
  * disabled; a refusal keeps it open with the reason under it. `note`: what
  * another page did to its entry. */

@@ -142,23 +142,22 @@ function splitLines(content: string): string[] {
   return lines;
 }
 
-/** Owns the write behind a preview checkbox click (kawaz r55, QUESTIONS.md
+/** Owns the write behind a preview checkbox click (e.g. QUESTIONS.md
  * arbitration UX).
  *
  * **The click is applied to the view immediately** and the write happens
- * behind it (kawaz r55 m90). The earlier design refetched the file on every
- * successful write, which remounted the preview and threw away the scroll
- * position — unusable for the actual workflow, which is ticking several boxes
- * down a long document. Now a toggle patches the cached source in place
- * (`fs/file-patched`), so the only thing that changes on screen is the one
- * checkbox; if the write ultimately fails, that one checkbox is put back and
- * the reason appears *at that item*, which is where the user is looking — a
- * preview banner is off-screen the moment the document is scrolled, so the
- * rollback read as unexplained. The row also flashes once as it reverts, since
- * a checkbox quietly returning to its old state is easy to miss. Failures are
- * per-item (several writes can be in flight), and clear on reload: they
- * describe a disagreement between the view and disk, which is precisely what
- * ↻ resolves. Checkboxes stay clickable throughout: writes are
+ * behind it. The earlier design refetched the file on every successful write,
+ * which remounted the preview and threw away the scroll position — unusable
+ * for ticking several boxes down a long document. Now a toggle patches the
+ * cached source in place (`fs/file-patched`), so the only thing that changes
+ * on screen is the one checkbox; if the write ultimately fails, that one
+ * checkbox is put back and the reason appears *at that item*, which is where
+ * the user is looking — a preview banner is off-screen the moment the document
+ * is scrolled, so the rollback read as unexplained. The row also flashes once
+ * as it reverts, since a checkbox quietly returning to its old state is easy
+ * to miss. Failures are per-item (several writes can be in flight), and clear
+ * on reload: they describe a disagreement between the view and disk, which is
+ * precisely what ↻ resolves. Checkboxes stay clickable throughout: writes are
  * serialized through `queueRef` (one `fs_edit` in flight at a time, in click
  * order) rather than blocked, so a run of quick clicks all land.
  *
@@ -209,8 +208,7 @@ function useTaskListToggle({
   /** Bumped by the parent every time the file is (re)fetched from the daemon.
    * Failures describe a disagreement between the view and disk, so a reload —
    * the very action every message tells the user to take — has to clear them;
-   * leaving them up made a resolved conflict look unresolved (kawaz r55
-   * m125). */
+   * leaving them up made a resolved conflict look unresolved. */
   loadSeq: number;
 }): { taskList: MarkdownTaskListCtx | undefined } {
   const { store, ws } = useApp();
@@ -346,10 +344,10 @@ function useTaskListToggle({
   return { taskList };
 }
 
-/** The recovered reading, offered as a link (kawaz r55 m152/m153). Derived from
- * the failure itself rather than searched for, so it is stated plainly — and it
- * stays a link rather than a redirect, since sending someone silently to an
- * address they did not ask for is harder to follow than the error was.
+/** The recovered reading, offered as a link. Derived from the failure itself
+ * rather than searched for, so it is stated plainly — and it stays a link
+ * rather than a redirect, since sending someone silently to an address they
+ * did not ask for is harder to follow than the error was.
  *
  * Rendering `null` when there is no candidate is what lets both error
  * presentations mount it unconditionally. */
@@ -368,7 +366,7 @@ function DidYouMeanSuggestion({ sid, candidate }: { sid: string; candidate: stri
   );
 }
 
-/** "Did you mean…" recovery for a link that landed on nothing (kawaz r55 m152/m153).
+/** "Did you mean…" recovery for a link that landed on nothing.
  *
  * A relative markdown link resolves against the document holding it, which is
  * correct but routinely not what the author (usually an AI) meant — writing
@@ -1008,23 +1006,17 @@ export function FileViewer({
     null,
   );
 
-  // Markdown preview toggle (kawaz spec): only offered for .md / .markdown
-  // paths (isMarkdownPath). A session that has not toggled it yet opens
-  // markdown in the preview (DEFAULT_MARKDOWN_VIEW_MODE). HTML preview is
-  // deliberately not implemented (see comment on the toggle-button block
-  // below).
+  // Markdown preview toggle: only offered for .md / .markdown paths
+  // (isMarkdownPath). A session that has not toggled it yet opens markdown in
+  // preview (DEFAULT_MARKDOWN_VIEW_MODE). HTML preview is deliberately not
+  // implemented (see comment on the toggle-button block below).
   //
-  // 復元規則 (kawaz r17 mid=5 初版 → r26 mid=112 で意味論拡張):
-  // 「saved.path === 現 path 一致時のみ preview を復活」だと、A(preview)
-  // → B → A で戻ったとき B 選択時に record が {B, code} で上書きされて A
-  // に戻ったときは saved.path !== A で復元経路を外れていた (kawaz が「タブ
-  // 切り替えのたびにコードビューへ戻る」と感じていた真因)。r26 mid=112 以降
-  // は record.viewMode を **per-sid の markdown モードの last choice** として
-  // 扱い、markdown を開くたびに saved.viewMode を復元する (resolveMarkdownViewMode)。
-  // 非 markdown ファイル選択時は record.viewMode を "code" で上書きせず
-  // 継承 (resolveMarkdownViewModePersist) — 途中で .ts を挟んでも記憶を
-  // 失わない。同じ effect 内で record も更新する (復元値を含めた確定値を
-  // 書くので、初期値 "code" が保存済み preview を先に上書きする race がない)。
+  // 復元規則: record.viewMode を per-sid の markdown 表示モード記憶として扱い、
+  // markdown を開くたびに saved.viewMode を復元する (resolveMarkdownViewMode)。
+  // 非 markdown (.ts 等) を挟んでも record.viewMode を "code" で上書きせず継承する
+  // (resolveMarkdownViewModePersist) ことで、A(preview) → B → A で戻っても
+  // コードビューへ落ちないようにする。同じ effect 内で復元値を含めた確定値を
+  // 保存し、初期値 "code" が保存済み preview を上書きする race を防ぐ。
   const [viewMode, setViewMode] = useState<"code" | "preview">(DEFAULT_MARKDOWN_VIEW_MODE);
   // 描画 / ソース of an .svg file (DR-0067 §1). Back to 描画 whenever the
   // file changes (another path, another session), going back included; not
@@ -1066,7 +1058,7 @@ export function FileViewer({
     [markdownEligible, sid, path, peer?.repo_root, peer?.cwd],
   );
   // No existence probe: link targets resolve synchronously so they are
-  // clickable the moment the preview renders (kawaz r55 m129).
+  // clickable the moment the preview renders.
   const previewPathLinker = useMemo(() => makeMarkdownPathLinker(previewLinkCtx), [previewLinkCtx]);
   const taskToggle = useTaskListToggle({
     sid,
@@ -1151,7 +1143,7 @@ export function FileViewer({
     if (revealView !== null) showRevealView(revealView);
   }, [revealAsked, revealView]);
 
-  // ── スクロール位置の history entry 単位の記憶 / 復元 (kawaz r76 m39) ──
+  // ── スクロール位置の history entry 単位の記憶 / 復元 ──
   // スクロールするのは root ではなく中身側 (VIEWER_SCROLLER_SELECTOR)。
   const viewerRef = useRef<HTMLDivElement | null>(null);
   const scroller = (): HTMLElement | null =>
@@ -1336,13 +1328,11 @@ export function FileViewer({
     scrollToMatch(next);
   }
 
-  // 開いているファイルを強制再取得する (kawaz 2026-07-14、task #23)。fs_read は
-  // 別プロセスによる更新を picking しないため (現在の DR-0008 は push notify を
-  // 持たない)、viewer が古い内容を掴んだままになりうる。↻ ボタンで明示的に
-  // 現 path を再フェッチする。useEffect の deps に依らず直接叩くのは
-  // 「path 不変で content だけ更新したい」意図を通すため — 通常の path 遷移
-  // 経路 (上の Effect) と同じ readFileIntoStore を手で呼ぶ形にして、
-  // reducer/state 遷移の一貫性を保つ。
+  // 開いているファイルを強制再取得する。fs_read は別プロセスによる更新を
+  // 自動検知しない (DR-0008 は push notify を持たない) ため、↻ ボタンで明示的に
+  // 現 path を再取得する。path 不変で content だけ更新したいので useEffect の
+  // deps 経由ではなく、通常の path 遷移と同じ readFileIntoStore を直接呼び
+  // reducer / state 遷移の一貫性を保つ。
   const canRefetch = path != null && connStatus === "connected";
   const handleRefetch = () => {
     if (!canRefetch) return;
@@ -1380,7 +1370,7 @@ export function FileViewer({
 
   if (file.status === "error") {
     // Three ways a file can fail to open, told apart by glyph and words rather
-    // than by three different layouts (kawaz r76 m76). Following a markdown
+    // than by three different layouts. Following a markdown link to a file that
     // link to a file that isn't there is a normal outcome — links no longer
     // verify their target first — so it reads as a 404 rather than as a raw
     // daemon string; a path outside what this session may read is a 403, which
@@ -1559,11 +1549,9 @@ export function FileViewer({
         />
         {/* Preview/Code toggle: rendered only for markdown-eligible paths
          * (isMarkdownPath) so non-markdown files don't get a dead button.
-         * Deliberately not offered for .html (kawaz decision, security
-         * scope: an HTML preview would need a sandbox we haven't built
-         * yet — a separate-origin iframe / CSP scaffolding is the topic
-         * of a future issue, and shipping raw innerHTML in the same
-         * origin as the daemon UI is not acceptable). */}
+         * Deliberately not offered for .html (security scope: shipping raw
+         * innerHTML in the same origin as the daemon UI is unsafe; HTML
+         * viewing goes through SandboxActions in a separate-origin tab). */}
         {markdownEligible ? (
           <Tabs
             class="viewer-mode-toggle joined-buttons"
@@ -1578,15 +1566,13 @@ export function FileViewer({
           />
         ) : null}
         {svgTabs}
-        {/* ファイルの本文全体をコピーする (kawaz 2026-12-01「Files でコードのコピー
-         * ボタンが欲しい」)。truncated の時は手元に先頭しか無く、全体のつもりで先頭だけを
-         * 写すことになるので出さない (「編集」と同じ条件)。 */}
+        {/* ファイル本文全体をコピーする。truncated の時は先頭しか手元に無く、
+         * 全体のつもりで一部だけコピーしてしまうのを防ぐため隠す (「編集」と同条件)。 */}
         {!res.truncated ? <CopyButton value={res.content} label="ファイルの本文" /> : null}
-        {/* 「編集」: 現在のテキスト内容を編集領域 (CodeEditor) で開いて fs_edit で上書きする。
-         * truncated (先頭 512KB のみ取得済) の時はテールが手元にないので隠す
-         * — うっかり保存でファイルが縮む事故を防ぐ。コードを見ている時も
-         * プレビューを見ている時も出し、編集はいつもコードから始まる
-         * (DR-0051 §8、kawaz 2026-11-25)。 */}
+        {/* 「編集」: 現在のテキスト内容を CodeEditor で開いて fs_edit で上書きする。
+         * truncated (先頭 512KB のみ取得済) の時は末尾が手元にないため隠して
+         * 誤保存による切り詰めを防ぐ。コード表示・プレビュー表示のどちらからでも
+         * 押せ、編集は常にコード表示から始まる (DR-0051 §8)。 */}
         {!res.truncated ? (
           <button
             type="button"
@@ -1627,10 +1613,9 @@ export function FileViewer({
         <div class="viewer-preview" ref={(el) => registerSearchLineRef(0, el)}>
           {/* Task-list write failures are *not* reported here. A banner at the
            * top of the preview is off-screen for anyone who scrolled down to
-           * the item they clicked, which is everyone (kawaz r55 m125); the
-           * message is rendered at the item itself instead, next to the
-           * checkbox that just sprang back. `MarkdownView`'s `taskList` ctx
-           * carries them. */}
+           * the item they clicked; the message is rendered at the item itself
+           * instead, next to the checkbox that just sprang back.
+           * `MarkdownView`'s `taskList` ctx carries them. */}
           <MarkdownPreview
             source={res.content}
             taskList={taskToggle.taskList}

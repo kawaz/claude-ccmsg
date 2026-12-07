@@ -25,15 +25,14 @@ import { peerWorkspaceLabel } from "../../peer-location.ts";
 import { commentOnOfCcmsg } from "../../comment-view.ts";
 import { CommentReplyRow, itemCommentTarget } from "./comments.tsx";
 
-/** fold group 内で peer 発 ccmsg messages を描画する (r55 m14 kawaz 裁定)。
- * CcmsgBubble を再利用するため、boundary 側 (Timeline() 直下) と同じ props
- * を組み立てる。共有状態 (now / rooms / peers / visibleCcmsgKeys) は
- * CcmsgRenderContext から取る。どのバブルを出すかは `ccmsgRenderTargets` が
- * 分類フェーズで確定済み — ここは key の在否を読むだけ (render 中に dedup
- * 状態を書き換えない: fold の開閉は Timeline 本体を再実行しないため、
- * render 中の mutation では 2 回目以降の pass で自分を消してしまう)。
- * u1 発は含まれない前提 (classifyBoundaryLine で boundary に格上げされて
- * いる) — 万一混じっても同じ key 集合で dedup される。 */
+/** fold group 内で peer 発 ccmsg messages を描画する。
+ * CcmsgBubble を再利用するため、boundary 側 (Timeline 直下) と同じ props を
+ * 組み立て、共有状態は CcmsgRenderContext から受け取る。
+ * 描画対象は分類フェーズの `ccmsgRenderTargets` で確定済みなので、ここでは
+ * key の在否を読むだけにする (fold の開閉は Timeline 本体を再実行しないため、
+ * render 中に dedup 状態を書き換えると 2 回目以降の pass で自身を消してしまう)。
+ * u1 発は classifyBoundaryLine で boundary に格上げ済みだが、混じっても同じ
+ * key 集合で dedup される。 */
 export function PeerCcmsgLineView({
   line,
   offset,
@@ -114,9 +113,8 @@ export function PeerCcmsgLineView({
 // send (Phase 2, from/msg initially empty) fills in from what the daemon
 // actually stored.
 //
-// Cache lives at module scope, not store, per DR-0027's "実物の流儀で判断"
-// bracket: this is a read-through of a daemon-owned canonical, not app
-// state — reducers have nothing to touch. Values transition
+// Cache lives at module scope rather than in store (DR-0027): this is a
+// read-through of a daemon-owned canonical, not app state — reducers have nothing to touch. Values transition
 // Promise<CcmsgReadBody | null> → CcmsgReadBody (success) or "failed" (room
 // gone / daemon error / msg not found). A "failed" entry is retried on the
 // next mount of a bubble for that key (the daemon might have come back) but
@@ -214,17 +212,12 @@ function useCcmsgBody(room: string, mid: number | undefined): CcmsgReadBody | "f
   return c !== undefined && !(c instanceof Promise) ? c : undefined;
 }
 
-// ccmsg メッセージ吹き出し (kawaz spec): msg/raw 切替は thinking の
-// original|ja タブと同じ UI 流儀 (下タブボタン列)。raw は抽出元行の生
-// テキスト全文 (extractCcmsgMessages が読んだのと同じ text segment 結合、
-// 複数 msg が同じ行から来た場合は全吹き出しで同じ raw を共有する — 各
-// メッセージ個別の断片ではなく「この行に何が書いてあったか」を見るためのタブ
-// なので、行単位で共通の全文がふさわしい)。
+// ccmsg メッセージ吹き出し。msg/raw 切替は thinking の言語タブと同じ UI 流儀
+// で、raw には抽出元行の text segment 結合をそのまま出す (複数 msg が同じ行
+// 由来の場合は共通の行全文を共有する)。
 //
-// from:u1 (ADMIN_ID) は本物のユーザ発話と同じ「右寄せ + user 吹き出し
-// 色」で表示する (kawaz r15 mid=6、2026-07-14)。RoomView TimelineItem
-// の .msg-user と同じ意味論を transcript 側に横展開する形。それ以外
-// (agent 発 ccmsg msg) は従来通り .tl-bubble-left .tl-bubble-peer (青系)。
+// from:u1 (ADMIN_ID) は RoomView TimelineItem の .msg-user と揃え、本物のユーザ
+// 発話と同じ右寄せ・user 色で表示する。それ以外 (agent 発) は左寄せの peer 色。
 export function CcmsgBubble({
   message,
   rawText,
@@ -237,9 +230,8 @@ export function CcmsgBubble({
   message: CcmsgMessage;
   rawText: string;
   now: number;
-  // In-view search (DR-0022 §3, extended by kawaz r26 mid=97's 💬 target
-  // toggle): undefined whenever the ccmsg target toggle is off, mirroring
-  // SegmentView's searchCtx={undefined} convention for out-of-scope units —
+  // In-view search (DR-0022 §3, 💬 target toggle): undefined whenever the ccmsg
+  // target toggle is off, mirroring SegmentView's searchCtx={undefined} convention for out-of-scope units —
   // only message.msg (the "msg" tab) is searchable, the raw fallback tab
   // stays unhighlighted like every other raw fallback in the Timeline.
   searchKey: string;
@@ -254,10 +246,8 @@ export function CcmsgBubble({
   peers: readonly PeerInfo[];
 }) {
   const [tab, setTab] = useState<"msg" | "raw">("msg");
-  // peer 側 bubble は thinking と同じ fold パターンに乗せる (kawaz r55 m10)。
-  // auto-open は独立軸 "ccmsg" (C トグル、kawaz r55 m11) で制御 — TL 既定は
-  // C=on (自 TL に届く peer ccmsg は主要文脈)、agent TL は C=off (peer 会話
-  // よりも agent 通信/items を主にする defaultTimelineAutoOpen 参照)。
+  // peer 側 bubble は thinking と同じ fold パターンに載せ、独立軸 "ccmsg"
+  // (C トグル) で auto-open を制御する (defaultTimelineAutoOpen 参照)。
   const [foldOpen, setFoldOpen] = useCategoryOpen("ccmsg");
   // DR-0027 §2 Phase 1 lazy read: daemon-canonical body if known, otherwise
   // the placeholder / recovered body from the extraction. Fields fall back
@@ -278,9 +268,8 @@ export function CcmsgBubble({
   const ts = body?.ts || message.ts;
   const isUser = from === ADMIN_ID;
   const direct = message.direct;
-  // バルーン配色は ROOM 側 MsgItem と同一の bubbleHue (room 基準色 + room 内
-  // member の nth 等分割、kawaz r55m54/m56)。同じ room の同じ発言者なら ROOM /
-  // TL で同色になる。room 未解決なら undefined = 無彩色 degrade。
+  // バルーン配色は ROOM 側 MsgItem と同じ bubbleHue (room 基準色 + room 内
+  // member の等分割) で揃え、room 未解決時は無彩色にフォールバックする。
   const hue = isUser ? undefined : bubbleHue(room, from || message.from);
   // filePathCtxForSender は ROOM 側と同じ helper。room が未解決な場面では
   // undefined を返し LinkedMarkdownView が MarkdownView に degrade する
@@ -314,8 +303,7 @@ export function CcmsgBubble({
             "…"
           )}
           {(() => {
-            // u1 (ADMIN_ID) は always-exempt 配信済みなので mention 表示から
-            // 除外 (TimelineItem 側と同ポリシー、kawaz 2026-07-20)。
+            // u1 (ADMIN_ID) は常時配信対象のため mention 表示から除外する (TimelineItem と同方針)。
             const shown = to?.filter((id) => id !== ADMIN_ID) ?? [];
             if (!shown.length) return null;
             return (
@@ -365,11 +353,9 @@ export function CcmsgBubble({
           ]}
         />
         {tab === "msg" ? (
-          // tl-ccmsg-msg: chat 様式の本文なので単一改行を行分けとして見せる
-          // (CSS の white-space: pre-wrap、kawaz r17 mid=13)。markdown AST は
-          // 段落内の改行を text node "\n" のまま保持しており、素の <p> では
-          // 空白に潰れる。文書様式が前提の assistant markdown には波及させない
-          // (ソフト折り返しを空白扱いする通常の markdown 表示のまま)。
+          // tl-ccmsg-msg: chat 様式の本文なので CSS の white-space: pre-wrap で
+          // 単一改行を行分けとして見せる (markdown AST の段落内 "\n" は素の <p>
+          // だと空白に潰れる)。文書様式の assistant markdown には波及させない。
           <div class="tl-ccmsg-msg" data-comment-text="">
             <LinkedMarkdownView source={msgBody} ctx={filePathCtx} restricted={isUser} />
           </div>
@@ -404,13 +390,9 @@ export function CcmsgBubble({
       open={foldOpen}
       onToggle={(e) => setFoldOpen(e.currentTarget.open)}
     >
-      {/* kawaz r55 m14: 閉時サマリは thinking/agent の `▶ HH:MM:SS <kind>`
-       * と同トーンの控えめ 1 行 (identicon + 名前 + #room[m<mid>] + preview
-       * を tl-summary-decoration の小さいチップにまとめる)、開時は装飾を
-       * 落として時刻 + `ccmsg` ラベルだけ (rich な hue バブルは本文側に出る)。
-       * FoldSummary を直接使わないのは MemberAvatar/memberLabel が room 依存
-       * のため — decoration を context 化するより summary を局所組立する方が
-       * 素直。 */}
+      {/* 閉時は thinking/agent と揃えた控えめな 1 行サマリ、開時は装飾を落として
+       * 時刻 + `ccmsg` ラベルのみにする (rich な hue バブルは本文側に出る)。
+       * MemberAvatar / memberLabel が room 依存のため FoldSummary は使わず局所で組む。 */}
       {foldOpen ? (
         <summary>
           {ts ? <span class="tl-time">{formatClockTime(ts)}</span> : null}
@@ -419,10 +401,8 @@ export function CcmsgBubble({
       ) : (
         <summary class="tl-decorated-summary tl-ccmsg-summary">
           {ts ? <span class="tl-time">{formatClockTime(ts)}</span> : null}
-          {/* agent decoration (`peer-message ← name`) と同じ寸法感の控えめな
-           * 1 行 (kawaz r55 m14): `ccmsg ← <avatar> <name>`。#room / preview
-           * のような詳細は展開後の rich バブル本体に寄せる — 閉サマリで hue 枠
-           * カードを出さない (「ウザい/デカい」対処)。 */}
+          {/* agent decoration (`peer-message ← name`) と同じ寸法感の 1 行
+           * (`ccmsg ← <avatar> <name>`)。詳細は展開後のバブル本体に任せる。 */}
           <span class="tl-fold-label tl-summary-decoration tl-ccmsg-summary-body">
             <span>ccmsg</span>
             {direct?.direction === "out" ? (

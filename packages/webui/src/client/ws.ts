@@ -247,8 +247,8 @@ export interface WsHandle {
   /** DR-0026: read a file under one of the session's workspace_folders. Same
    * directory-prefix allowlist as fsListWorkspace. */
   fsReadWorkspace(sid: string, path: string): Promise<ReplyOf<"fs_read_workspace">>;
-  /** Batch existence probe for the message-body path linkifier (kawaz r46
-   * m55-m58). `paths` must be absolute; the daemon returns a parallel array
+  /** Batch existence probe for the message-body path linkifier.
+   * `paths` must be absolute; the daemon returns a parallel array
    * of `FsStatEntry | null` — non-null when a real regular file is reachable
    * under one of the three read-op authorization surfaces. See
    * `FsStatBatchRequest` in @ccmsg/protocol for the full contract. */
@@ -278,7 +278,7 @@ export interface WsHandle {
     kind: "contained" | "workspace",
     content: string,
   ): Promise<ReplyOf<"fs_create">>;
-  /** Delete a regular file (viewer trash action, kawaz r46 m25). File-only,
+  /** Delete a regular file (viewer trash action). File-only,
    * never recursive; refuses directories/symlinks. The caller is expected to
    * confirm() before invoking — the daemon has no confirmation surface. */
   fsDelete(
@@ -897,10 +897,9 @@ export function createWsClient(
         });
       }
       if (hello.ok) {
-        // Terminal タブの gateway URL (issue 2026-07-21) — daemon config.json 未設定
-        // なら省略されるので null に落とす。値が来ていれば AppState に反映し、
-        // SessionView は「hyoui_session_id 解決済み かつ この URL 有り」の
-        // 両条件でのみ Terminal タブを出す。
+        // Terminal タブの gateway URL。daemon の config.json 未設定時は省略されるため
+        // null に落とす。SessionView は `hyoui_session_id` 解決済みかつこの URL が
+        // ある場合のみ Terminal タブを表示する。
         dispatch({
           type: "terminal-gateway/loaded",
           url: hello.terminal_gateway_url ?? null,

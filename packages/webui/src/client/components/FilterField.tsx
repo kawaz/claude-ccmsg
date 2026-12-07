@@ -1,5 +1,5 @@
-// A filter box with the words the person keeps for it (DR-0043 §9, kawaz
-// 2026-11-24): the SESSIONS quick filter and the Files pane's name search.
+// A filter box with the words the person keeps for it (DR-0043 §9):
+// the SESSIONS quick filter and the Files pane's name search.
 // Typing narrows as it goes, as before. ⌘Enter (Ctrl+Enter), or the save pill
 // inside the box, keeps the word; the kept words sit under the box as pills,
 // and pressing one puts it in the box (the box's own way in, so it narrows at

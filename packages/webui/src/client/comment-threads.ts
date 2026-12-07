@@ -4,8 +4,8 @@
 // (an agent's comment_reply, a person's reply to that) follows right after
 // it, each reply after what it answers, the replies to one item in the order
 // of their time. An item whose reply-to is not listed (not read, gone) stands
-// at its own place, as do the ones of no thread (a FAB's draft, a btw). What
-// is not sent (kawaz 2026-11-24) stands apart from all that, at the bottom,
+// at its own place, as do the ones of no thread (a FAB's draft, a btw). Unsent
+// items stand apart from all that, at the bottom,
 // whatever its time or thread: the unsent ones in the order written. Between
 // two threads shown, and above the unsent ones, a line (the first item shown
 // of a thread or of the unsent ones carries it, the first shown none).
@@ -61,8 +61,8 @@ export interface ThreadPlace {
   motion: boolean;
 }
 
-/** What has changed under the 💬 filter since it was entered (DR-0062 §13,
- * kawaz 2026-11-24): the threads resolved or not anew (by the person or a
+/** What has changed under the 💬 filter since it was entered (DR-0062 §13):
+ * the threads resolved or reopened anew (by the person or a
  * push from another device), and whether the `resolved` box was turned. The
  * items of those (the resolved ones, for the box) fold away and back; the
  * list as the filter is entered with does not move. What else shows or hides
@@ -305,7 +305,7 @@ export interface ThreadNumber {
 }
 
 /** The numbers of the person's comments in the threads with two or more of
- * them (「1 / 3」, kawaz 2026-11-24): the comments not deleted (unsent ones
+ * them (「1 / 3」): the comments not deleted (unsent ones
  * too), in the thread's order (each reply after what it answers, the replies
  * to one record by their time; an unsent one where it stands in its thread,
  * not at the bottom the 💬 filter puts it). An agent's reply or a btw answer

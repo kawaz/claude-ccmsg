@@ -197,9 +197,8 @@ export function SessionView({
   // `<configDir>/projects/<project>/<sid>.jsonl` (daemon の resolveTranscript
   // virtualConfigDirs)。early return より前 = hooks 位置で要るのでここで引く。
   // Terminal タブは daemon の config.json で terminal_gateway_url が設定されて
-  // いるセッションでのみ表示する (issue 2026-07-21, kawaz r46m7)。iframe を出す
-  // のは agent の hyoui_session_id が解決済みの時 (無いと iframe の src が組めない)。
-  // 「設定していないユーザには存在しない機能」に倒す。
+  // いる場合にのみ表示し、未設定ユーザには機能自体を隠す。iframe を出すのは
+  // agent の hyoui_session_id が解決済みの時 (無いと iframe の src が組めない)。
   const hyouiSessionId = agentForSid?.hyoui_session_id;
   const terminalGatewayUrl = slice.terminalGatewayUrl;
   // 端末が無い・分からないと分かっているセッション (daemon の input_readiness が
@@ -339,14 +338,11 @@ export function SessionView({
     };
   }, [active, sid, needsStatus, hasTranscript, statusSource, slice.connStatus, store, ws]);
 
-  // Files タブのファイル選択の復元 (kawaz r17 mid=5、2026-07-14)。Files タブ
-  // のリンクは `#s<sid>` (path なし) なので、Timeline↔Files のタブ往復や
-  // セッション切替のたびに selectedPath が null に戻る。path なしの Files
-  // locator に居て per-sid の保存 record (files-view-store.ts) があれば、
-  // 保存 path の fileHref へ location.replace で差し替える (replace なのは
-  // 「path なし → 復元後」の中間状態を history に残さないため — back で
-  // 直前の画面に戻れる挙動を維持する)。viewMode の復元は FileViewer 側
-  // (path 一致時のみ) が担う。
+  // Files タブのファイル選択復元。Files タブのリンクは path なしのため、
+  // タブ往復やセッション切替で selectedPath が null になる。保存済みの
+  // per-sid record (files-view-store.ts) があれば fileHref へ replace で
+  // 差し替える (中間状態を history に残さず戻る操作を保つため)。
+  // viewMode の復元は FileViewer 側が担う。
   const selectedPath = slice.tree.selectedPath;
   useEffect(() => {
     if (!active || tab !== "files" || selectedPath !== null) return;
@@ -383,14 +379,9 @@ export function SessionView({
              * the session declares no transcript: its absence would silently
              * change the shape of the row between sessions.
              *
-             * Order (kawaz r46 mid=9,11 / r26 mid=66): Terminal sits next to
-             * Timeline (similar views adjacent).
-             *
-             * kawaz r38 mid=7: Status stays a link even while a sub-agent TL is
-             * open (= state.currentAgent set) — navigating to `statusHref(sid)`
-             * clears currentAgent, which a <button> could not do; the tab
-             * resolution above (`state.currentAgent ? "timeline" : ...`) would
-             * keep forcing "timeline" otherwise. */}
+             * Status stays a link even while a sub-agent TL is open
+             * (`state.currentAgent` set) — navigating to `statusHref(sid)`
+             * clears `currentAgent`, which a `<button>` could not do. */}
             <Tabs
               class="session-tabs-list"
               tabClass="session-tab"

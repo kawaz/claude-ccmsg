@@ -37,7 +37,7 @@ export type ErrorViewProps = {
 };
 
 /** The single presentation for every "you are somewhere that isn't there, or
- * that can't be read" state in the UI (kawaz r76 m76).
+ * that can't be read" state in the UI.
  *
  * Before this, each site had grown its own look — a structured 404 in one
  * place, a bare red line for a refused path in another, borrowed 404 classes

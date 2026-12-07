@@ -1,6 +1,5 @@
-// FileViewer のスクロール位置を **history entry 単位** で覚えるための store
-// (kawaz r76 m39: 「少しスクロールした状態でリンクを開いて Back で戻ると
-// 一番上に戻ってしまう」)。
+// FileViewer のスクロール位置を **history entry 単位** で保持する store。
+// スクロール後にリンク遷移して Back で戻ったとき先頭へ巻き戻るのを防ぐ。
 //
 // SessionView 側の scroll capture/restore は「SessionView が hidden ↔ active
 // を往復する」ケース専用で、同一 SessionView 内でファイルだけが差し替わる

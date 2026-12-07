@@ -67,18 +67,17 @@ export function PeersSortButton({
   sortKey: PeerSortKey;
   onCycle: () => void;
 }) {
-  // Labels are prompt/name/created/recent (kawaz 2026-07-16: "わかりづらい。
-  // name/created/recent にして"); "click for X" names the *next* key in
-  // PEER_SORT_CYCLE's order (prompt -> name -> connected -> idle -> prompt).
+  // Labels are prompt/name/created/recent; "click for X" names the *next* key
+  // in PEER_SORT_CYCLE's order (prompt -> name -> connected -> idle -> prompt).
   const titles: Record<PeerSortKey, string> = {
     prompt: "sorted by last user input (most recent first) — click for name",
     name: "sorted by name (repo · ws · branch) — click for created",
     connected: "sorted by connect time (most recently connected first) — click for recent",
     idle: "sorted by idle time (most recently active first) — click for prompt",
   };
-  // Every mode's label stacked in one place (StackedLabels): the button keeps
-  // the width of the widest, so cycling the modes moves nothing beside it
-  // (kawaz 2026-11-20). Its name is the shown mode's label.
+  // Every mode's label is stacked in one place (StackedLabels): the button
+  // keeps the width of the widest, so cycling modes never shifts adjacent
+  // controls. Its accessible name is the shown mode's label.
   return (
     <button
       id="peers-sort"
@@ -147,9 +146,8 @@ function sidebarSlice(state: AppState) {
  * (`null` = どれも開いていない)。単一の値がそれを構造として保証する
  * (boolean を並べると互いを知る必要が出る)。
  *
- * **状態の正本は URL** (kawaz r259 m47-m53)。トグルは
- * `pushSidebarState(toggleSidebarPanel(...))` で `?sb.panel=new|search`
- * を書き換える遷移で、store の `sidebar` はそれを読み直した結果でしかない。
+ * **状態の正本は URL**。トグルは `pushSidebarState(toggleSidebarPanel(...))` で
+ * `?sb.panel=new|search` を書き換える遷移で、store の `sidebar` はそれを読み直した結果でしかない。
  * これで「今どのセッションを見ながら、どのフォームを何の値で開いているか」
  * が丸ごと 1 本の URL になり、リロード・戻る・リンク共有のどれでも同じ画面に
  * なる。文法は sidebar-url.ts、表は docs/design/webui-url-grammar.md。
@@ -158,20 +156,18 @@ function sidebarSlice(state: AppState) {
  * `/s/<sid>/timeline` を開いたまま横で使うものなので、「どこを見ているか」を
  * 名乗る path とは別の名前空間 (`sb.`) に属する。
  *
- * **2 つともサイドバーの中に描く** (kawaz r273 m35): フォームは一覧に対する
- * 操作 (セッションを起動する / 探す) なので、一覧を管理する
- * このコンポーネントの責務に属する。幅が splitter で自由に動かせる今、これを
- * main ペイン側に出す理由は無い — フォームの表示欠け
- * (docs/findings/2026-08-12-form-ux-width-survey.md) は「サイドバーの外へ
- * 出す」ではなく「サイドバーを広げられるようにする」で解ける。
+ * **2 つともサイドバーの中に描く**: フォームは一覧に対する操作
+ * (セッションを起動する / 探す) なので、一覧を管理するこのコンポーネントの責務に属する。
+ * 幅を splitter で自由に動かせるため、フォームの表示欠け
+ * (docs/findings/2026-08-12-form-ux-width-survey.md) はサイドバー外へ逃がさず
+ * サイドバー幅の調整で解決する。
  *
- * 中は一覧とフォームの 2 段 (`#sidebar-panes`) で、並ぶ軸だけが画面で変わる:
+ * 中は一覧とフォームの 2 段 (`#sidebar-panes`) で、並ぶ軸だけが画面幅で変わる:
  *
  * - **横並び**: 左が一覧、右がフォーム。一覧を見ながら入力できる。
- * - **縦積み** (本文が viewport 幅を占める幅): 上がフォーム、下が
- *   一覧 (kawaz r273 m26)。同じ形を縦長の画面に合わせて積み替えたもので、
- *   一覧側の既定の高さは行が 2〜3 本見える程度。もっと見たくなったら間の
- *   スプリッターを下げる。
+ * - **縦積み** (本文が viewport 幅を占める幅): 上がフォーム、下が一覧。
+ *   同じ構成を縦長画面向けに積み替えたもので、一覧側の既定の高さは
+ *   行が 2〜3 本見える程度 (間のスプリッターで調整可)。
  *
  * 軸を決めるのは app.css の `flex-direction` だけで、DOM も mount するものも
  * どちらでも同じ。 */
@@ -223,9 +219,8 @@ export function Sidebar() {
       id="sidebar"
       // `off` が消す指示で、実際に消すかは app.css が決める — 横に並べきれない
       // 幅ではサイドバーは出しっぱなしで、ハンバーガーはどちら側を見るかの
-      // 切り替えになる (kawaz r273 m63、App.tsx)。`hidden` 属性ではなく class
-      // なのはそのため: 属性で「隠している」と名乗りながら見えている状態を
-      // 作らない。
+      // 切り替えになる (App.tsx)。`hidden` 属性ではなく class なのは、
+      // 属性で「隠している」と名乗りながら見えている状態を作らないため。
       //
       // 消すのは display だけで要素は残す。unmount すると書きかけのフォームと
       // 一覧のスクロール位置が消えるが、消す目的は画面共有で見せないことなので、
@@ -245,9 +240,9 @@ export function Sidebar() {
        * splitter はこの外なので、軸が変わるのはこの中だけ。 */}
       <div id="sidebar-panes" ref={panesRef}>
         {/* 一覧の段は開閉できる区画の列 (DR-0043 §1)。SESSIONS が日常の主動線
-         * なので上で、開いて始まる (kawaz r76m52)。ROOMS は過去の読み取り専用の
-         * ログで参照頻度が低いので閉じて始まり、開いた時に一覧を取る。GLOBALS は
-         * セッションに属さないものの置き場で、下端に付く (app.css)。 */}
+         * なので上で、開いて始まる。ROOMS は過去の読み取り専用のログで参照頻度が
+         * 低いので閉じて始まり、開いた時に一覧を取る。GLOBALS はセッションに属さ
+         * ないものの置き場で、下端に付く (app.css)。 */}
         <div id="sidebar-lists">
           <SidebarFold
             id="sidebar-sessions"
@@ -318,10 +313,10 @@ export function Sidebar() {
           </>
         ) : null}
       </div>
-      {/* サイドバーの右端。横並びでは右のペイン (= フォーム、閉じていれば一覧)
-       * の幅を、縦積みではサイドバーそのものの幅を動かす — どちらも「右に残った
-       * main を見ながら操作できる」ための同じ操作 (kawaz r273 m15)。幅は自分の
-       * 左辺からの距離で測る (左のものの幅を足し直すより、動いても壊れない)。 */}
+      {/* サイドバーの右端。横並びでは右のペイン (フォーム、閉じていれば一覧)
+       * の幅を、縦積みではサイドバー全体の幅を動かす — どちらも右に残った main を
+       * 見ながら操作するための調整。幅は自身の左辺からの距離で測る
+       * (左の要素の幅を足し直すより移動に強い)。 */}
       <PaneSplitter
         id="sidebar-splitter"
         ariaOrientation="vertical"

@@ -85,8 +85,7 @@ export function agySeriesOf(ids: readonly string[]): Map<string, AgySeries> {
   return series;
 }
 
-/** The series the tool offers, of those agy has (kawaz 2026-11-29: hydrogen,
- * neon and carbon, and none of the others). */
+/** The subset of agy series the tool offers (hydrogen, neon, and carbon only). */
 export const AGY_OFFERED_SERIES: readonly string[] = ["hydrogen", "neon", "carbon"];
 
 /** The series of `ids` the tool offers: those named in `names`, in its
@@ -114,8 +113,8 @@ export function agyEffortsOf(s: AgySeries): AgyEffort[] {
  * there is none (a series not in the list). The effort, `medium` when none is
  * written, is the series' own when it has it; when not, the nearest the
  * series has, the one below before the one above (`carbon` at `xhigh` is
- * `high`, at `max` too), so a run is not refused for its effort (kawaz
- * 2026-11-29: a refusal is only a round trip). A series of no effort at all
+ * `high`, at `max` too), so a run is not refused for its effort (a refusal
+ * only wastes a round trip). A series of no effort at all
  * goes as its id without one. */
 export function agyModelFor(
   series: ReadonlyMap<string, AgySeries>,
@@ -209,8 +208,7 @@ export class AgyModels {
 
   /** Whether a conversation recorded with model id `id` may go on: its series
    * is one the tool offers. A conversation started on another series before
-   * the tool offered only these does not go on (kawaz 2026-11-30: hydrogen,
-   * neon and carbon, and none of the others). */
+   * the tool offered only these (hydrogen, neon, and carbon) does not go on. */
   offers(id: string): boolean {
     const names = this.deps.offered;
     if (names === "all") return true;

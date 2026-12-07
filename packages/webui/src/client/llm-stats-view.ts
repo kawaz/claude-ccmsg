@@ -196,8 +196,8 @@ export function dailyTotals(
  * than the span they draw (32 for a month of days, 96 for ~13 weeks, 397 for
  * 13 months) so the oldest bucket on screen is whole rather than clipped mid
  * -bucket. "yearly" asks for a century of days on purpose: the gateway clamps
- * to its full history, which is what "everything" means here (kawaz r99m17 —
- * no cleverness needed, just a number nothing will ever exceed). */
+ * to its full history, which is what "everything" means here —
+ * no cleverness needed, just a number nothing will ever exceed. */
 export const STATS_PERIODS = ["daily", "weekly", "monthly", "yearly"] as const;
 export type StatsPeriod = (typeof STATS_PERIODS)[number];
 

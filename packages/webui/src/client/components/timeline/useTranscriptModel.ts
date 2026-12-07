@@ -20,15 +20,13 @@ import {
 } from "../../transcript-model.ts";
 
 /**
- * Per-item raw JSONL lookup (kawaz r55 m89: 「個別に raw モードトグルが
- * 欲しい。そのアイテムが raw jsonl 用ビューコンポーネントとトグルされる
- * イメージ」). Keyed by the item's byte offset — the same key the rich view
- * already uses — and returning every jsonl line that item was built from
- * (`itemRawSourceOffsets`: normally the item's own line, plus the merged
- * tool_result line for a tool card). Threaded as context rather than as a
- * prop because the toggle sits on items several levels down the
- * FoldGroup/LineView chain, and every one of them would
- * otherwise have to forward it unchanged.
+ * Per-item raw JSONL lookup, keyed by the item's byte offset — the same key
+ * the rich view already uses — and returning every jsonl line that item was
+ * built from (`itemRawSourceOffsets`: normally the item's own line, plus the
+ * merged tool_result line for a tool card). Threaded as context rather than as
+ * a prop because the toggle sits on items several levels down the
+ * FoldGroup/LineView chain, and every one of them would otherwise have to
+ * forward it unchanged.
  *
  * The tables are rebuilt on every live-tail append, so the value changes with
  * them. Only `ItemRawRows` reads it, and that is mounted just for the items
@@ -45,8 +43,8 @@ export interface TranscriptModel {
   /** 行ごとの絶対 byte offset。"load older" で前に足しても変わらないので
    * Preact の key に使える (transcript-model.ts の lineByteOffsets)。 */
   offsets: readonly number[];
-  /** tools folding (kawaz spec): 境界の行 (ユーザの発話 / assistant の最終
-   * 応答) は単独の entry、その間はまとめて 1 つの fold group。 */
+  /** tools folding: 境界の行 (ユーザの発話 / assistant の最終応答) は
+   * 単独の entry、その間はまとめて 1 つの fold group。 */
   groups: readonly TimelineGroup[];
   /** `groups` と同じ index の境界の分類 (entry 以外は null)。 */
   boundaries: ReadonlyArray<ReturnType<typeof classifyBoundaryLine> | null>;
@@ -112,12 +110,11 @@ export function useTranscriptModel(
 
   // 同一 ccmsg event (room + ts + from、DR-0027 以降は room + mid) が transcript
   // の複数箇所から抽出される場合 (queue-operation enqueue と task-notification
-  // 経由の Monitor tool_result 両方に載っているケース、kawaz r15 mid=21) の
-  // 二重表示を避ける。**どれを描画するかは分類フェーズで確定**させ、render は
-  // key の在否を読むだけにする — boundary 側と fold-group 側
-  // (CcmsgRenderContext 経由の PeerCcmsgLineView) は別コンポーネントなので、
-  // render 中に共有 Set を mutate すると fold の開閉のような子局所 re-render で
-  // 判定が変わってしまう。
+  // 経由の Monitor tool_result 両方に載っているケース) の二重表示を避ける。
+  // どれを描画するかは分類フェーズで確定させ、render は key の在否を読むだけ
+  // にする — boundary 側と fold-group 側 (CcmsgRenderContext 経由の
+  // PeerCcmsgLineView) は別コンポーネントなので、render 中に共有 Set を mutate
+  // すると fold の開閉のような子局所 re-render で判定が変わってしまう。
   const ccmsgTargets = useMemo(() => ccmsgRenderTargets(groups), [groups]);
   // Carried over whenever the set of visible bubbles is unchanged: this rides
   // in a context value, so a fresh Set per appended line would re-render every
@@ -133,10 +130,8 @@ export function useTranscriptModel(
 
   // 生 JSONL の行 + その絶対 byte offset。rich 側の Preact key と同じ offset
   // 由来なので、raw の行と rich のバブルを突き合わせられる。項目ごとの
-  // jsonl トグル (kawaz r55 m89) が「どの項目が展開されるか事前に判らない」
-  // ため常に必要。行テキストは `timeline.lines` を指すだけなのでコピーは
-  // 発生しない。データは rich と同じ `timeline.lines` — daemon への追加取得
-  // なし。
+  // jsonl トグルでどの項目が展開されるか事前に判らないため常に用意しておく
+  // (行テキストは `timeline.lines` の参照のみ、daemon への追加取得もなし)。
   const rawRows = useMemo(
     () => rawTranscriptRowsFrom(timeline.lines, offsets, byteLengths),
     [timeline.lines, offsets, byteLengths],

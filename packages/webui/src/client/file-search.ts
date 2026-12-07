@@ -30,7 +30,7 @@ export interface FileSearchTarget {
  * plus each DR-0026 workspace folder. Searching only the project root would
  * silently miss the ワークスペース section the tree renders right above it —
  * the user has no reason to expect the search box to cover less than the tree
- * does. The reverse matters just as much (kawaz r55 m97): `treeRoot` is the
+ * does. The reverse matters just as much: `treeRoot` is the
  * session's cwd, not the daemon's wider containment root, so the search covers
  * exactly the subtree shown rather than every sibling worktree the daemon
  * would still authorize. Hits stay containment-relative either way, which is
@@ -94,7 +94,7 @@ export function filterExternalFiles(externalFiles: readonly string[], query: str
 }
 
 /** Display form of a hit inside a workspace folder: `{folder name}/{path
- * relative to that folder}` (kawaz r55m127). The daemon returns these as
+ * relative to that folder}`. The daemon returns these as
  * absolute paths — that is the shape fs_read_workspace authorizes against, so
  * it is what the row must *link* to — but a `/Users/…/repos/host/owner/repo/`
  * prefix repeated down the list is prefix noise that pushes the part telling

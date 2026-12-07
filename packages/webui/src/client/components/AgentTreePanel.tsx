@@ -1,13 +1,12 @@
-// r46 m8 / m12 / m17: セッションツリーの左ペイン (TimelinePanes 内)。
+// セッションツリーの左ペイン (TimelinePanes 内)。
 // daemon 側で 2 グループ (Agents / Workflows) に分けた AgentTreeGroups を
 // 受け取り、以下のルールで描画する:
 //
 // - グループヘッダは "Agents (N live / M)" 形式。空グループはヘッダごと非表示。
 // - Agents グループ (teammate と subagent を分けない) 内は、ノードを
 //   active / idle / completed / unknown の 4 区画に分け (agentListSection)、
-//   それぞれ折りたたみ可能に。default 開閉は active / idle = 開、
-//   completed / unknown = 閉。空の区画は出さない。数十体ぶら下がって縦に
-//   伸びるのを畳むための r46 m17 対応。
+//   それぞれ折りたたみ可能にする。default 開閉は active / idle = 開、
+//   completed / unknown = 閉 (数十体ぶら下がって縦に伸びるのを防ぐため)。空の区画は出さない。
 // - Workflows は run 単位でネスト。run ヘッダに done/total、run の下に
 //   フェーズ (title + done/total)、フェーズの下に member agent を並べる。
 //   フェーズ情報が取れない (run 中で state.json 未 landing) 場合は unassigned
@@ -56,11 +55,10 @@ import {
   type WorkflowDrilldownAgentView,
 } from "../session-status-view.ts";
 
-/** issue 2026-07-21 (workflow TUI parity): agentId → workflow drilldown view の
- * 逆引き。同一 agentId が複数 run に出現する事はない (workflows/<runId>/ の
- * 一意 subagent id) が、pause→resume で同じ run が複数 Workflow toolUseResult
- * を持つ場合に備えて dedup 後の workflows から作る。呼び出し側 (TimelinePanes)
- * が snapshot.workflows を渡さない場合は空 Map (enrichment 無し)。 */
+/** agentId → workflow drilldown view の逆引き。同一 agentId が複数 run に
+ * 出現する事はない (workflows/<runId>/ の一意 subagent id) が、pause→resume で
+ * 同じ run が複数 Workflow toolUseResult を持つ場合に備えて dedup 後の workflows
+ * から作る。呼び出し側 (TimelinePanes) が snapshot.workflows を渡さない場合は空 Map。 */
 function buildAgentDrillLookup(
   workflows: readonly SessionWorkflowStatus[] | undefined,
 ): Map<string, WorkflowDrilldownAgentView> {
@@ -93,8 +91,7 @@ function isLive(state: string): boolean {
 // 区画の表示順。
 const SECTION_ORDER: readonly AgentListSection[] = ["active", "idle", "completed", "unknown"];
 
-// 既定で開く区画。idle は使っていないだけで生きている agent なので開く
-// (kawaz 2026-11-06)。completed と unknown は畳む (r46 m17)。
+// 既定で開く区画。idle は仕事待ちで生きている agent のため開く。completed と unknown は畳む。
 const DEFAULT_OPEN_SECTIONS: ReadonlySet<AgentListSection> = new Set(["active", "idle"]);
 
 function displayLabel(node: AgentTreeNode): string {
@@ -111,7 +108,7 @@ function LastActivity({ atMs }: { atMs: number | undefined }) {
   return <span class="agent-tree-elapsed">{formatCoarseDuration(now - atMs)}</span>;
 }
 
-/** kawaz r46 mid=29: 選択中の agent TL をツリー上で識別するための現在地。
+/** 選択中の agent TL をツリー上で識別するための現在地。
  * prop drilling (4 呼び出し経路 × 階層) を避けて context で配る。 */
 const CurrentAgentContext = createContext<AgentRef | null>(null);
 
@@ -163,9 +160,8 @@ function AgentTreeNodeRow({
   sid: string;
   node: AgentTreeNode;
   workflowId?: string;
-  /** issue 2026-07-21 (workflow TUI parity): agentId → drilldown view lookup。
-   * Workflows section の member 行にモデル名/tokens/state 注記を出すためだけに
-   * 参照する (Agents section の node には無い情報)。 */
+  /** agentId → drilldown view lookup。Workflows section の member 行に
+   * モデル名 / tokens / state 注記を出すためだけに参照する (Agents section には無い情報)。 */
   drillLookup?: Map<string, WorkflowDrilldownAgentView>;
   /** model の見出しの下の行 (Agents の区画の最上段)。model は見出しが示すので
    * 行には出さず、`effort` を経過時間と名前の前に `[high]` の形で出す。 */
@@ -388,7 +384,7 @@ function makeStateResolver(
   return (node) => drillLookup?.get(node.agent_id)?.state ?? node.state;
 }
 
-/** 子孫に error がいることを畳んだ祖先行で示すバッジ (kawaz r99 m34)。 */
+/** 子孫に error がいることを畳んだ祖先行で示すバッジ。 */
 function ErrorBadge({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
@@ -409,11 +405,10 @@ function WorkflowPhaseRow({
   workflowId: string;
   drillLookup?: Map<string, WorkflowDrilldownAgentView>;
 }) {
-  // kawaz r46 mid=27: workflow 配下は内部含めて default 全閉
+  // workflow 配下は内部含めてデフォルト全閉にする。
   const [open, setOpen] = useState(false);
-  // issue 2026-07-21 (#3): 宣言済みだが member 0 & total 0 の phase は「未開始」
-  // として淡色表示 (index + title、TUI の「3 Finalize」形式)。members が居るが
-  // 未 done は running 側なので dim にしない (done < total は進行中)。
+  // 宣言済みだが member 0 & total 0 の phase は未開始として淡色表示する。
+  // members が居るが未 done は進行中 (done < total) のため淡色にしない。
   const isEmpty = phase.members.length === 0 && phase.total === 0;
   const errorCount = countPhaseErrors(phase, makeStateResolver(drillLookup));
   const cls =
@@ -441,7 +436,7 @@ function WorkflowPhaseRow({
         <ErrorBadge count={errorCount} />
         {isEmpty ? null : (
           <span class="agent-tree-phase-progress">
-            {/* kawaz r46 mid=27: 全完了は頭に ✓ */}
+            {/* 全完了は頭に ✓ */}
             {phase.done >= phase.total && phase.total > 0 ? "✓ " : ""}
             {phase.done}/{phase.total}
           </span>
@@ -473,7 +468,7 @@ function WorkflowRunRow({
   run: AgentTreeWorkflowGroup;
   drillLookup?: Map<string, WorkflowDrilldownAgentView>;
 }) {
-  // kawaz r46 mid=27: workflow 配下は内部含めて default 全閉
+  // workflow 配下は内部含めてデフォルト全閉にする。
   const [open, setOpen] = useState(false);
   // run 単位の走行状態。判定は WorkflowsGroup の live/完了 振り分けと同じ式で、
   // 畳んだ run 行だけを見ても走行中か完了かが分かるようにする。
@@ -498,7 +493,7 @@ function WorkflowRunRow({
         </span>
         <ErrorBadge count={errorCount} />
         <span class="agent-tree-workflow-run-progress">
-          {/* kawaz r46 mid=27: 全完了は頭に ✓ */}
+          {/* 全完了は頭に ✓ */}
           {run.done >= run.total && run.total > 0 ? "✓ " : ""}
           {run.done}/{run.total}
         </span>
@@ -609,12 +604,10 @@ export function AgentTreePanel({
   tree: AgentTreeGroups;
   /** そのセッションが始めた agy の会話 (session_status の `agy_conversations`)。 */
   agyConversations?: readonly AgyConversationSummary[];
-  /** issue 2026-07-21 (workflow TUI parity): Status タブの workflow drilldown と
-   * 同じ SessionWorkflowStatus[] を渡すと、workflow member 行に model / tokens /
-   * state 注記が付く (無ければ従来通り [dot label] だけ)。 */
+  /** Status タブの workflow drilldown と同じ SessionWorkflowStatus[] を渡すと、
+   * workflow member 行に model / tokens / state 注記を付与する (無ければ [dot label] のみ)。 */
   workflows?: readonly SessionWorkflowStatus[];
-  /** kawaz r46 mid=29: 選択中の agent TL (locator の AgentRef)。一致する
-   * ノード行がハイライトされる。 */
+  /** 選択中の agent TL (locator の AgentRef)。一致するノード行をハイライトする。 */
   currentAgent?: AgentRef | null;
 }) {
   const drillLookup = buildAgentDrillLookup(workflows);
@@ -624,19 +617,16 @@ export function AgentTreePanel({
     <CurrentAgentContext.Provider value={currentAgent ?? null}>
       <NowContext.Provider value={now}>
         <div class="agent-tree-panel">
-          {/* kawaz r76 m59: ツリーはセッションが生やした agent しか並べておらず、
-           * agent TL からセッション自身の TL へ戻る導線がツリー側に無かった。
-           * 先頭にセッション自身の行を置き、他の行と同じ選択ハイライト規則
-           * (agent 未選択 = ここが current) で現在地も示す。 */}
+          {/* agent TL からセッション自身の TL へ戻る導線として先頭に main 行を置き、
+           * 他の行と同じ選択ハイライト規則 (agent 未選択 = ここが current) で現在地を示す。 */}
           <ul class="agent-tree-root agent-tree-self">
             <li class="agent-tree-node">
               <div
                 class={"agent-tree-row" + (onMain ? " agent-tree-row-current" : "")}
                 aria-current={onMain ? "true" : undefined}
               >
-                {/* kawaz r99m36: main はグループ見出しと同レベルの単独行なので
-                 * caret/dot のスペーサを置かず左端に揃える (agent 行との整列
-                 * ではなく見出しとの整列が正)。 */}
+                {/* main はグループ見出しと同レベルの単独行なので
+                 * caret/dot のスペーサを置かず左端に揃える (見出しと整列させる)。 */}
                 <a
                   class="agent-tree-label"
                   href={timelineHref(sid)}

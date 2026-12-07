@@ -13,15 +13,13 @@ export const COMPOSER_MAX_LINES = 10;
 export const COMPOSER_MAX_HEIGHT_REM =
   COMPOSER_LINE_REM * COMPOSER_MAX_LINES + COMPOSER_PADDING_REM;
 
-/** keydown event を「送信すべきか / textarea default (= 改行) に任せるか」に
- * 分類する pure function。kawaz 方針 (2026-07-13): Cmd+Enter (macOS) or
- * Ctrl+Enter (Linux/Windows) で送信、素の Enter と Shift+Enter はどちらも
- * textarea 既定の改行動作をそのまま (= false 返却で preventDefault しない)。
- * IME 変換確定の Enter (`isComposing === true`) は送信も改行も奪わず default
- * に任せる — IME 側の変換確定 UI を潰さないため。
+/** keydown event を送信か textarea 既定の改行かに分類する pure function。
+ * Cmd+Enter (macOS) または Ctrl+Enter (Linux/Windows) で送信し、素の Enter と
+ * Shift+Enter はどちらも既定の改行に任せる (false を返して preventDefault しない)。
+ * IME 変換確定の Enter (`isComposing === true`) も変換 UI を壊さないよう既定に任せる。
  *
- * pure function にしておくことで Composer の DOM を組まずとも keyboard event
- * の分岐だけを unit test できる (webui/test/composer.test.ts)。 */
+ * DOM を組まずにキーボード分岐だけを単体テストできるよう pure function にしている
+ * (webui/test/composer.test.ts)。 */
 export function shouldSendOnKeyDown(e: {
   key: string;
   isComposing?: boolean;

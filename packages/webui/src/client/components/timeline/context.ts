@@ -55,8 +55,7 @@ export const AgentEngineLabelsContext = createContext<ReadonlyMap<string, string
 export const FileToolSidContext = createContext("");
 
 /** Sender-scoped `FilePathResolveCtx` for the session that this Timeline pane
- * belongs to (kawaz r46m62): TL displays this session's own transcript, so
- * the "sender" of every assistant / thinking segment is the session owner
+ * belongs to: TL displays this session's own transcript, so the "sender" of every assistant / thinking segment is the session owner
  * itself, and `filepath[:LINE[:COL]]` inline-code tokens should resolve
  * against that session's own cwd/repo_root. Undefined when the daemon has
  * not yet announced the peer row (rare — cleared to plain code, same as
@@ -110,16 +109,14 @@ export function useFoldOpen(
   return { open, mountBody: open || store.isBodyMounted(key), setOpen };
 }
 
-/** Fold-group 内で peer 発 CcmsgBubble を描画するために必要な、Timeline 直下で
- * だけ供給できる共有状態のバンドル (r55 m14, kawaz 裁定: peer 発 ccmsg は
- * boundary から外して fold group 内で thinking/agent と同格に扱う)。
+/** Fold group 内で peer 発 CcmsgBubble を描画するために Timeline 直下から
+ * 供給する共有状態 (peer 発 ccmsg は boundary から外し、fold group 内で
+ * thinking/agent と同格に扱う)。
  *
- * - now: msg 相対時刻の再描画 tick 値 (useNow)
- * - rooms/peers: CcmsgBubble の rich 表示 (identicon / hue / filepath-linker)
- *   に必要な AppState の投影
- * - visibleCcmsgKeys: `ccmsgRenderTargets` が確定させた「描画するバブル」の
- *   key 集合 (boundary 側と共有)。同じ ccmsg event が両経路に流れても一箇所
- *   だけ残る (kawaz r15 mid=21 の 2 重表示回避方針を維持)
+ * - now: 相対時刻の再描画 tick (useNow)
+ * - rooms/peers: CcmsgBubble の rich 表示 (identicon / hue / filepath-linker) に必要な投影
+ * - visibleCcmsgKeys: `ccmsgRenderTargets` で確定済みの描画対象 key 集合
+ *   (boundary 側と共有し、同一 ccmsg の二重表示を防ぐ)
  */
 export interface CcmsgRenderCtxValue {
   now: number;

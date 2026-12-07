@@ -1,16 +1,16 @@
 :root {
-  /* Tell the UA which theme our custom palette is in — without this the
-   * native scrollbars / form controls render light even when the dark
-   * palette below is active (kawaz r26 mid=9: classic scrollbars showed as
-   * bright bands on the dark UI under AppleShowScrollBars=Always). */
+  /* Tell the UA which theme our custom palette is in — without this,
+   * native scrollbars and form controls render light even when the dark
+   * palette below is active (classic scrollbars show as bright bands on
+   * the dark UI under AppleShowScrollBars=Always). */
   color-scheme: light;
-  /* kawaz r26 mid=21: テーマ追従 (color-scheme) だけでは classic scrollbar
-   * の太さが残って邪魔 — 全 scroll コンテナを thin + 透明トラックに。 */
+  /* テーマ追従 (color-scheme) だけでは classic scrollbar の太さが残って邪魔になるため、
+   * 全スクロールコンテナを thin + 透明トラックにする。 */
   scrollbar-width: thin;
   scrollbar-color: var(--fg-muted) transparent;
   --bg: #ffffff;
   --bg-alt: #f4f5f7;
-  /* 配色によらず暗い面 (dark の --bg と同じ値)。ダークを選んだ mermaid の図の下地。 */
+  /* 配色によらず暗い面 (dark の --bg と同じ値)。ダーク指定の Mermaid 図の下地用。 */
   --figure-dark-bg: #16181d;
   --fg: #1a1d23;
   --fg-muted: #6b7280;
@@ -19,38 +19,31 @@
   --accent-fg: #ffffff;
   --user-bg: #eef2ff;
   --user-bubble-bg: #dcf8c6;
-  /* Timeline チャット吹き出し (kawaz spec): ccmsg メッセージを含むシステム
-   * メッセージ用の「第三者」カラー。本物のユーザ発話 (--user-bubble-bg,
-   * 緑系) / アシスタント最終応答 (--assistant-bubble-*) と見分けが付く青系。 */
+  /* Timeline チャット吹き出し: ccmsg メッセージを含むシステムメッセージ用の
+   * 「第三者」カラー。ユーザ発話 (--user-bubble-bg、緑系) やアシスタント
+   * 最終応答 (--assistant-bubble-*) と見分けが付く青系。 */
   --peer-bubble-bg: #dbeafe;
-  /* セッション主 (メインコンテキスト) のアシスタント出力 (kawaz r17 mid=28、
-   * mid=33 でオレンジを試し mid=36 で紫に確定): 無彩色 --bg-alt では枠が
-   * 目立たず、別セッション msg の青系とも紛れる — 紫系の専用色 +
-   * はっきりした枠線で「この画面の主役の発話」と分かる色に。 */
+  /* メインコンテキストのアシスタント出力。無彩色 --bg-alt では枠が目立たず、
+   * 別セッション msg の青系とも紛れるため、紫系の専用色と明確な枠線で
+   * 「この画面の主役の発話」と識別できるようにする。 */
   --assistant-bubble-bg: #f3eefc;
   --assistant-bubble-border: #b79ae8;
   --agent-comm-bg: #f7f7fa;
   --agent-comm-border: #a8acb8;
   --danger: #dc2626;
   --warn: #b45309;
-  /* スプリッターの grip 印 (.cache-ring と違い、意味ではなく操作の手掛かり)。
-   * 罫線と地続きに見えては掴める場所が分からず、文字と同じ濃さでは常時
-   * 主張しすぎる。両者の間に置くことで「線ではない何かがある」とだけ伝わる。
-   * 絶対色でなく 2 つのトークンの中間として持つので、ライト / ダークの
-   * どちらでも同じ「罫線と文字の間」の位置に来る。 */
+  /* スプリッターのグリップ印 (.cache-ring と違い、状態ではなく操作の手掛かり)。
+   * 罫線と文字色の中間を 2 トークンの color-mix で取ることで、ライト / ダークの
+   * 両方で主張しすぎず「掴める場所」と伝わる位置に置く。 */
   --splitter-grip: color-mix(in oklab, var(--border), var(--fg-muted) 45%);
-  /* prompt cache が生きている残量を示す輪 (.cache-ring)。accent は「押せる」
-   * の色なので、残量という別の意味には別の色を当てる。accent 色の FAB の上に
-   * 重なるので、地に沈まない明るさを選ぶ。 */
+  /* prompt cache の残量を示す輪 (.cache-ring)。accent は「押せる」の意味を持つため
+   * 別色とし、accent 色の FAB 上でも沈まない明るさを選ぶ。 */
   --cache-ring: #22c55e;
-  /* 合図 (keepalive) で延命している間の輪。本来の窓が閉じた後も残っている
-   * = 会話ではなく延命が支えている状態なので、同じ緑では「まだ 1 時間ある」
-   * としか読めない。警告色 (--warn) ではなく別トークンなのは、異常ではなく
-   * 「別の資源を使っている」という区別だから。 */
+  /* keepalive 延命中の輪。本来のキャッシュ窓が閉じた後も延命で支えている状態を
+   * 通常の緑と区別する。異常ではないため警告色 (--warn) とは別トークンにする。 */
   --cache-keepalive-ring: #eab308;
   /* 本文より濃い文字色。システムフォントの 400 と 700 の差は本文サイズでは
-   * 小さく、太さだけの強調は地の文に沈む — 太さに濃さを足して初めて拾える
-   * (kawaz r119 m13「bold って人には微妙な違いでしかなくわかりにくい」)。 */
+   * 微妙で地の文に沈むため、太さに加えて濃さでも強調する。 */
   --fg-strong: #000000;
 
   /* DR-0033 の 3 層 (入力 → 段 → 意味名)。コンポーネントは意味名だけを参照する。 */
@@ -228,29 +221,23 @@
   --card-surface: light-dark(var(--bg), var(--gray-4));
   --elevation-shadow: light-dark(oklch(0 0 0 / 22%), oklch(0 0 0 / 60%));
 
-  /* markdown 装飾が基準にする「いま自分が載っている面の色」。inline code の
-   * 地や blockquote の罫のような装飾は、絶対色で持つと面ごとに効き方が変わる —
-   * 白地のプレビューで --bg-alt を敷いても地の文とほぼ同じ色にしかならず、
-   * 何も強調されない (kawaz r119 m16/m17)。面から --fg 方向へ何 % 離すか、
-   * という距離で持てばどの面でも同じだけ浮く。
-   * 宣言する責務は md を載せる容器の側にあり、宣言は容器の background の隣に
-   * 置く (規約は docs/design/design-tokens.md)。ここは容器が背景を持たない
-   * とき (body 直下 = --bg の上) の既定値。 */
+  /* Markdown 装飾の基準となる「いま載っている面の色」。絶対色だと面ごとに
+   * コントラストが崩れる (白地プレビューに --bg-alt を敷いてもほぼ地の文と
+   * 同化する) ため、面からの相対距離で指定してどの面でも同じだけ浮かす。
+   * 宣言責務は Markdown を載せるコンテナ側にあり、background の隣に置く
+   * (規約は docs/design/design-tokens.md)。ここは背景を持たないときの既定値。 */
   --md-surface: var(--bg);
 
-  /* コード (inline / ブロック) の色味。面から --fg 方向へ離すだけでは「同じ色が
-   * 少し濃いだけ」にしかならず、リンク色 (--accent) へ寄せても地の吹き出しが
-   * 青系・紫系なので同系統に見える (kawaz r119 m19/m22)。この UI の面はすべて
-   * 無彩色か寒色 (白 / 緑 / 青 / 紫) なので、暖色を 1 つ立てればどの面の上でも
-   * 「別系統の色が載っている」と一目で分かる。
+  /* コード (inline / ブロック) の色味。面から --fg 方向へ寄せるだけでは同系統の
+   * 濃い色にしかならず、--accent へ寄せても青系・紫系の吹き出しと紛れる。
+   * この UI の面は無彩色か寒色 (白 / 緑 / 青 / 紫) のみなので、暖色を 1 つ立てて
+   * どの面でも一目で別系統と分かるようにする。
    *
-   * Design rationale: 面と混ぜる (color-mix) のではなく、面から明度だけを
-   * 受け取って色相を差し替える (`oklch(from …)`) — 混色では面の色相が残り、
-   * 補色に近い面 (青い吹き出し × 暖色) では彩度が打ち消し合って灰色になる。
-   * 実測: 青い吹き出しのダーク面で暖色を 22% 混ぜても 32% 混ぜても地は
-   * 青灰色のまま (明るくなるだけ)。色相を絶対値で与えれば、任意の
-   * `--member-hue` の吹き出しの上でも同じだけ「コードの色」に見える。
-   * 面からの距離は明度 (--md-code-l-shift) が持つので、相対の原則は保つ。 */
+   * Design rationale: color-mix では補色に近い面 (青い吹き出し × 暖色) で彩度が
+   * 打ち消し合って青灰色になる (ダーク面で 22%〜32% 混ぜても灰色化を実測)。
+   * oklch(from …) で明度だけ面から受け取り色相を絶対値で差し替えることで、
+   * 任意の `--member-hue` の上でも一定の「コードの色」を保ちつつ、面との明度距離
+   * (--md-code-l-shift) の相対原則を維持する。 */
   --md-code-hue: 55;
   /* 面より暗い側へずらす (ライト)。ダークでは光の側へ振る。inline code の罫は
    * この 2.4 倍、面積の広いブロックコードは 0.4 倍と、同じ 1 つの値で連動する。 */
@@ -310,22 +297,19 @@
   --search-hl-fg: #000000;
   --search-current-color: #111827;
 
-  /* UNIF-Q1=b (kawaz r15 mid=3、2026-07-14): floating "+" fab + popup panel
-   * を SessionView のセッション入力欄と RoomView 通常/broadcast の Composer で共通化。
-   * 位置・寸法値をここで 1 箇所に集約し、両 fab class から参照する。
-   * RoomView と SessionView は App.tsx で排他表示 (同時に画面に出ない) の
-   * ため、両方右下 (--composer-fab-offset) で被らない。 */
+  /* floating "+" FAB とポップアップパネルの位置・寸法を SessionView の入力欄と
+   * RoomView (通常 / broadcast) の Composer で共通化する。両ビューは App.tsx で
+   * 排他表示のため、同じ右下 (--composer-fab-offset) に配置しても重ならない。 */
   --composer-fab-size: 3.2rem;
   --composer-fab-offset: 1.2rem;
-  /* PC / iPad では 24rem は狭すぎる (kawaz r17 mid=8) — 広め既定。
-   * スマホ幅は 720px breakpoint (下の @media) で画面の幅いっぱいにする。 */
+  /* PC / iPad では 24rem は狭すぎるため広めの既定幅にする。
+   * スマホ幅は 720px breakpoint (下の @media) で画面幅いっぱいに広げる。 */
   --composer-panel-width: min(40rem, calc(100vw - 4rem));
   /* 右下の入力欄とコメントのフォームの右端の余白。FAB と同じ。 */
   --composer-panel-right: var(--composer-fab-offset);
-  /* 書く欄の既定の高さ (kawaz 2026-11-25「PC の場合もう少し広げて」、スマホは
-   * 「もう 1 行分くらい」): 右下の入力欄 (.session-input-textarea) は 7rem に
-   * PC で 3 行、スマホで 1 行を足し、コメントの欄 (.tl-comment-input) は 3 行に
-   * 同じだけ足す。1 行は lh (欄の字の行の高さ)。 */
+  /* 入力欄の既定の高さ。右下の入力欄 (.session-input-textarea) は 7rem に
+   * PC で 3 行、スマホで 1 行を足し、コメント欄 (.tl-comment-input) は 3 行に
+   * 同じだけ足す (1 行 = lh)。 */
   --session-input-min-height: calc(7rem + 3lh);
   --comment-input-rows: 6;
   /* スプリッターの太さ。見える線は 1px で、残りは掴むための透明な padding
@@ -335,36 +319,30 @@
   /* セッションのタブの左ペインと本文の間のスプリッター (.session-splitter) の
    * 太さ。スマホの幅で左ペインの幅の上限の計算 (DR-0069) も使う。 */
   --session-splitter-px: 4px;
-  /* 一覧の側 (サイドバーの一覧、Files のツリー、Timeline のエージェントの
-   * リスト) をスプリッターで縮められる下限。5 文字ほどが読める幅 (kawaz
-   * 2026-11-22)。意味の無い細さまで縮められる必要は無い — 要らない時は ☰ で消す。 */
+  /* 一覧ペイン (サイドバー一覧、Files ツリー、Timeline エージェントリスト) を
+   * スプリッターで縮められる下限。5 文字ほど読める幅で止め、不要なときは ☰ で閉じる。 */
   --pane-list-min: 5rem;
-  /* 一覧の側の横の本体 (Files のプレビュー、Timeline) の幅の下限。一覧を
-   * 広げてもこれより狭くならない (スプリッターの上限)。Timeline のツール
-   * バーのバッジの並びが 1 段に収まり、日付の帯が 2 段で収まる幅 (kawaz
-   * 2026-11-23)。 */
+  /* 本体ペイン (Files プレビュー、Timeline) の幅の下限 (スプリッターの上限)。
+   * Timeline ツールバーのバッジが 1 段、日付の帯が 2 段に収まる幅を確保する。 */
   --pane-body-min: 17rem;
   --z-composer: 40;
-  /* 開いている間だけ出る操作の面 (吹き出しの ☰ のメニュー)。右下の FAB や
-   * 入力欄 (--z-composer) と同じ root の重なりの文脈にいるので、同じ値だと
-   * DOM の後ろにいる FAB が手前に描かれてメニューを隠す。一時的な面なので
-   * 常設の FAB / 入力欄より手前に置き、全画面の lightbox (100) よりは奥。 */
+  /* 一時的な操作メニュー (吹き出しの ☰ メニュー)。右下の FAB / 入力欄
+   * (--z-composer) と同じ root stacking context にいるため、同値だと DOM 後方の
+   * FAB に隠される。常設の入力系より手前、全画面 lightbox (100) より奥に置く。 */
   --z-menu: 50;
 }
 
 @media (max-width: 720px) {
   :root {
-    /* スマホの幅では、右下の入力欄とコメントのフォームは画面の幅いっぱい
-     * (kawaz 2026-11-25「どうせほぼ見えないし」)。置き場の箱 (#app) の幅。 */
+    /* スマホ幅では入力欄とコメントフォームをコンテナ (#app) の幅いっぱいに広げる。 */
     --composer-panel-width: 100%;
     --composer-panel-right: 0px;
     --session-input-min-height: calc(7rem + 1lh);
     --comment-input-rows: 4;
   }
 
-  /* 右下の入力欄の下の行 (📎・📋・md | source・effort・3 分割のボタン) が 390 幅で
-   * 1 行に収まるよう、📎 と 📋 の左右の余白を詰める (kawaz 2026-11-25、DR-0065 §8)。
-   * 縦の余白はそのまま。 */
+  /* 入力欄の下段 (📎・📋・md | source・effort・3 分割ボタン) が 390px 幅で
+   * 1 行に収まるよう、📎 と 📋 の左右 padding だけ詰める (DR-0065 §8)。 */
   .session-input-panel :is(.composer-attach-btn, .compose-paste-btn) {
     padding-inline: 0;
   }
@@ -437,14 +415,11 @@
   box-sizing: border-box;
 }
 
-/* ページ (文書) 自体はスクロールしない。スクロールするのは中の区画だけで、
- * #app が見える範囲に収まる。何かが画面の外へはみ出しても文書に
- * スクロールを生やさず、区画のスクロールが端まで行っても、あふれていない
- * 区画の上でスワイプしても、ページ全体が引っ張られて跳ねない
- * (overscroll-behavior: none)。
- * iOS でソフトウェアキーボードが出ている間は、WebKit がこの overflow を無視
- * して見える範囲を文書の中で動かせるようにする (WebKit bug 240860)。その間は
- * #app が見える範囲に追従する (visible-area.ts)。 */
+/* ページ (文書) 自体はスクロールさせず、内部ペインだけをスクロールさせる。
+ * はみ出しによる文書スクロールや端到達・非スクロール領域でのバウンスを
+ * overscroll-behavior: none で抑止する。
+ * iOS でソフトウェアキーボード表示中は WebKit がこの overflow を無視して
+ * 可視領域を動かす (WebKit bug 240860) ため、その間は #app が追従する (visible-area.ts)。 */
 html {
   overflow: hidden;
   overscroll-behavior: none;
@@ -461,24 +436,20 @@ body {
   color: var(--fg);
 }
 
-/* button / link のダブルタップズームを止める (kawaz r17 mid=60+68、2026-07-15):
- * touch-action は inherit しない仕様のため、親コンテナ (#topbar / .session-tabs /
- * .tl-toolbar) に指定しても内側の button / a 要素の tap には効かない。ここで
- * インタラクティブ要素全般に一括で当てる (pinch-zoom は残るので画像ピンチは
- * 通常通り)。 */
+/* button / link のダブルタップズームを抑止する。touch-action は継承されないため、
+ * 親コンテナに指定しても内側の button / a のタップには効かない。ここで一括指定する
+ * (pinch-zoom は維持されるため画像ピンチには影響しない)。 */
 button,
 a {
   touch-action: manipulation;
 }
 
-/* #app は見える範囲そのものに置く。ふだんは画面の高さ (100dvh)、上端 0。
- * ソフトウェアキーボードが出ている間は visible-area.ts が :root に書く見える
- * 範囲 (--visible-top / --visible-height) に追従する — iOS はキーボードが
- * 出ても 100dvh と fixed の基準 (layout viewport) を縮めず、見える範囲だけを
- * 縮めてその中で動かすので、CSS の単位だけでは見える範囲に収まらない。
- * contain: layout で #app を中の position: fixed の基準にする: 浮いている
- * 入力パネル・FAB・TL のつまみ等は #app (= 見える範囲) の中に置かれ、
- * キーボードが出ればその上に来る。 */
+/* #app を可視領域そのものに配置する (通常は 100dvh・上端 0)。
+ * ソフトウェアキーボード表示中は visible-area.ts が :root に書く
+ * --visible-top / --visible-height に追従する — iOS はキーボード表示時も
+ * 100dvh や fixed 基準 (layout viewport) を縮めず可視領域だけ縮めるため。
+ * contain: layout で内部の position: fixed の基準にし、浮動パネル・FAB・
+ * TL つまみ等がキーボードの上に収まるようにする。 */
 #app {
   position: fixed;
   inset-inline: 0;
@@ -504,7 +475,7 @@ a {
   padding: var(--space-8) var(--space-11);
   border-bottom: 1px solid var(--border);
   background: var(--bg-alt);
-  /* iOS Safari のダブルタップズームと 300ms tap delay を防止 (kawaz r17 mid=60、2026-07-15)。 */
+  /* iOS Safari のダブルタップズームと 300ms タップ遅延を抑止する。 */
   touch-action: manipulation;
 }
 
@@ -526,9 +497,9 @@ a {
   white-space: nowrap;
 }
 
-/* SPA 内リロードボタン (App.tsx、kawaz 2026-07-14 RLD-Q1=a)。iOS PWA でブラウザ
- * リロードが無い時のフォールバック。ConnectionStatus の隣に配置。
- * &#8635; (↻) は system font が表現する回転矢印。 */
+/* SPA 内リロードボタン (App.tsx)。iOS PWA でブラウザのリロードが無いときの
+ * フォールバックとして ConnectionStatus の隣に配置する。
+ * &#8635; (↻) はシステムフォントの回転矢印。 */
 .app-history-controls {
   display: flex;
   align-items: center;
@@ -551,8 +522,8 @@ a {
   line-height: 1;
 }
 
-/* サイドバーの在り / 無しの切り替えは幅を問わず常に出す (kawaz r273 m42)。
- * 履歴・リロードと違って画面の骨格を動かす操作なので、色は muted に落とさない。 */
+/* サイドバー開閉ボタンは画面幅を問わず常時表示する。
+ * 履歴・リロードと異なり画面骨格を動かす操作のため、色は muted に落とさない。 */
 #menu-toggle {
   color: var(--fg);
 }
@@ -607,10 +578,9 @@ a {
   color: var(--accent);
 }
 
-/* version 不一致 (version-guard.ts) の知らせ。専用のボックスや行は作らず、
- * 常設のリロードボタンの色だけを変える (kawaz r273 m27: 見出しの上に箱が
- * 出てレイアウトが変わるのが邪魔)。効かせるのは色だけなので、不一致の前後で
- * ボタンの占める大きさは 1px も変わらない。何が起きているかは title が言う。 */
+/* version 不一致 (version-guard.ts) の通知。専用バナーを出すとレイアウトが
+ * 動くため、常設のリロードボタンの色だけを変える (サイズは 1px も変わらない)。
+ * 詳細は title 属性で伝える。 */
 #app-reload.app-reload-update {
   color: var(--accent);
 }
@@ -645,13 +615,11 @@ a {
   color: var(--fg-muted);
 }
 
-/* サイドバーと本文の横並び。サイドバーは「在る / 無い」の 2 状態で、無い時は
- * display:none でフローから外れる (#sidebar.off)。重ねて上に乗せる形を
- * 採らないので、基準要素・transform・z-index はどれも要らない。
+/* サイドバーと本文の横並び。サイドバー非表示時は display: none でフローから外す
+ * (#sidebar.off)。オーバーレイ配置を採らないため、基準要素・transform・z-index は不要。
  *
- * `overflow-x` はこの後の幅ごとの節で決まる: デスクトップは clip、スマホは
- * auto (本文が viewport 幅を占めるので、サイドバーが在る間は本文が右へ押し
- * 出され、横スクロールで覗く)。 */
+ * `overflow-x` は幅ごとのルールで切り替える: デスクトップは clip、スマホは auto
+ * (本文が viewport 幅を占め、サイドバー表示中は本文が右へ押し出されて横スクロールで覗ける)。 */
 #layout {
   display: flex;
   flex: 1;
@@ -665,11 +633,9 @@ a {
   overflow-x: clip;
 }
 
-/* 中のどのスクロール領域も、横スクロールを外へ伝播させない。端まで行った
- * 拍子に Layout ごと (= 実質ページ全体が) 左右に運ばれるのを断つ
- * (kawaz r46m36 の iPad D&D と同じ現象)。個々のスクロール領域を数え上げず
- * 子孫全体に敷くのは、スクロールしない要素にこの指定は何の効果も持たない
- * ため — 新しく横スクロールする箱が増えても書き足しが要らない。 */
+/* 内部スクロール領域の横スクロールを外へ伝播させず、端到達時に #layout ごと
+ * (実質ページ全体が) 左右に動くのを防ぐ (iPad D&D 等での横ずれ対策)。
+ * 非スクロール要素には無害なため子孫全体に一括指定し、将来の横スクロール要素にも自動適用する。 */
 #layout * {
   overscroll-behavior-x: contain;
 }
@@ -678,22 +644,17 @@ a {
   display: none;
 }
 
-/* サイドバーは中身 (#sidebar-panes) と、右端の幅スプリッターの横並び。
+/* サイドバーは中身 (#sidebar-panes) と右端スプリッターの横並び。
  *
- * 幅は中の段から足し上げて明示する。中身の max-content に決めさせると、段が
- * 持つスクロールバーのぶんだけ細く見積もられて一覧がはみ出す (実測 WebKit
- * 1280x900: 287px のはずが 270px)。
+ * 幅は内側のペイン幅を合算して明示する。max-content 任せにするとスクロールバー分だけ
+ * 細く見積もられて一覧がはみ出す (WebKit 1280x900 実測: 287px のはずが 270px)。
  *
- * ここでは clip しない。右端の #sidebar-splitter は指で掴めるよう当たり判定を
- * 左右に広げており (下の pointer:coarse ブロック)、ここで overflow を切ると
- * 外側の半分が消えて、縁を狙った指が「内側ちょうど」に当たらないと掴めなく
- * なる (実測: 43px のはずが 25px)。横方向にスクロールさせない目的
- * (kawaz r46m36: iPad 等の D&D で sidebar 全体 = 実質ページ全体が左右に
- * 運ばれる現象の根治) は、下の #sidebar-lists / #sidebar-form 側の
- * overflow-x で果たしている — 長い行の横スクロールを担うのは、さらに内側の
- * #session-list / #room-list。overflow を持たないことで、サイドバー自身が
- * 縦のスクロールコンテナになる (片軸 hidden が反対軸の visible を auto に
- * 変える) のも避けられる。 */
+ * ここでは clip しない。右端 #sidebar-splitter はタッチ用に当たり判定を左右へ拡張
+ * しており (下の pointer: coarse)、overflow を切ると外半分が削れて掴めなくなる
+ * (実測 43px → 25px)。iPad D&D 等でサイドバー全体が横ずれする防止は内側の
+ * #sidebar-lists / #sidebar-form の overflow-x で担い、長い行の横スクロールは
+ * さらに内側の #session-list / #room-list に集約する。overflow を持たないことで
+ * 片軸 hidden による縦スクロールコンテナ化も避けられる。 */
 #sidebar {
   /* 記憶している幅 (--sidebar-width、JS) が一覧の幅の下限 (--pane-list-min)
    * より細くても、下限の幅で描く。これより狭い所では見出しの道具が重なるのは受け入れる。 */
@@ -710,12 +671,10 @@ a {
   );
 }
 
-/* 一覧とフォームの 2 段。横並びでは左が一覧・右がフォーム、縦積みでは
- * 上がフォーム・下が一覧 (kawaz r273 m26) — DOM は一覧が先で固定で、順序は
- * 子の `order` で入れ替える。`*-reverse` を使わないのは、段が 3 つ以上に
- * なったとき全部まとめてひっくり返すことしかできず、任意の順を指定できない
- * ため。JS はこの flex-direction を読んで splitter の軸を決める
- * (pane-axis.ts)。 */
+/* 一覧とフォームの 2 ペイン。横並びでは左が一覧・右がフォーム、縦積みでは
+ * 上がフォーム・下が一覧になるよう DOM は一覧先頭で固定し子の `order` で並べ替える
+ * (`*-reverse` は 3 段以上になったとき任意の順を指定できないため使わない)。
+ * JS はこの flex-direction を読んでスプリッター軸を決める (pane-axis.ts)。 */
 #sidebar-panes {
   flex: 1 1 auto;
   min-width: 0;
@@ -920,10 +879,9 @@ select.sidebar-globals-endpoint {
   max-height: 10rem;
 }
 
-/* ドラッグ splitter (PaneSplitter)。従来の border-right 1px の見た目をこの
- * splitter 自身が担う。見える線は 1px のまま、当たり判定は透明 padding で
- * 7px 確保 (kawaz r273m2: 余白は増やさず掴める太さを)。hover / drag 中は線を
- * accent にして「掴める場所」を示す (.session-splitter と同じ合図)。 */
+/* ドラッグスプリッター (PaneSplitter)。従来の border-right 1px の見た目を担いつつ、
+ * 余白を増やさず当たり判定だけ透明 padding で 7px 確保する。
+ * hover / drag 中は線を accent にして操作可能を示す (.session-splitter と共通)。 */
 #sidebar-splitter,
 #sidebar-pane-splitter {
   flex: 0 0 var(--splitter-px);
@@ -1211,12 +1169,11 @@ select.sidebar-globals-endpoint {
   padding: 0;
 }
 
-/* kawaz r46m36: サイドバー Rooms / Sessions リストは長いリポ名 / パス /
- * タイトルを ellipsis で切らず、リスト単位で横スクロールさせる (DR-0024
- * の .tree-root / .tree-row と同じ形式)。行の背景 (hover / active) が
- * スクロール幅全体に伸びるよう、行側は width:max-content + min-width:100%。
- * サイドバー全体が左右に運ばれる事故は上の #sidebar { overflow-x:hidden }
- * で塞ぎ、実際の横スクロール担当をここに集約する。 */
+/* サイドバーの Rooms / Sessions リストは長いリポ名・パス・タイトルを ellipsis で
+ * 切らず、リスト単位で横スクロールさせる (DR-0024 の .tree-root / .tree-row と同様)。
+ * hover / active 背景がスクロール幅全体に伸びるよう行側は width: max-content +
+ * min-width: 100% とし、サイドバー全体の横ずれ防止は親側の overflow-x に任せて
+ * 実際の横スクロールをここに集約する。 */
 #room-list,
 #room-list-1on1 > ul,
 #room-list-archived > ul,
@@ -1261,13 +1218,10 @@ select.sidebar-globals-endpoint {
   white-space: nowrap;
 }
 
-/* セクションの中の owner → 組の木 (DR-0043 §10)。見出しはセクションの
- * 見出しと同じ形 (既定の marker、行と同じ左右の余白、折り返さない) で、
- * 文字は普通の色 (owner・組は状態の区分ではなく中身の名前なので、区分の
- * 見出しの弱い色にしない)。文字の大きさと太さは行の 1 行目の repo 名
- * (.session-line1-repo) と同じ (kawaz 2026-11-21: 見た目の強さは元の
- * owner/repo と同じ)。中身は行の左右の余白と同じ量 (--space-8) だけ
- * 字下げする。 */
+/* セクション内の owner → 組ツリー (DR-0043 §10)。見出しはセクション見出しと同じ形
+ * (既定 marker、行と同じ左右余白、折り返しなし) だが、状態区分ではなく実体名なので
+ * 通常の文字色にし、サイズと太さは行の 1 行目 repo 名 (.session-line1-repo) に揃える。
+ * 中身は行の左右余白と同じ --space-8 だけインデントする。 */
 .session-tree-fold > :not(summary) {
   margin-left: var(--space-8);
 }
@@ -1333,11 +1287,10 @@ details[open] > summary > .session-tree-badges {
   color: var(--fg-muted);
 }
 
-/* kawaz r46 mid=42: Waiting (承認待ち等でユーザ入力待ち) は見出しの warn 色
- * と、行の時々跳ねるアニメーションでユーザ対応を促す。行の跳ねは Waiting の
- * セクションの中でも owner の木の中でも同じ (DR-0043 §12)。跳ねは
- * composer-fab-draft と同じ「周期の一部だけ」方式で鬱陶しさを抑える
- * (keyframes も流用)。reduced-motion では静止色のみ。 */
+/* Waiting (承認待ち等のユーザ入力待ち) は見出しの warn 色と行の間欠バウンスで
+ * 注意を促す。バウンスは Waiting セクションでも owner ツリー内でも共通 (DR-0043 §12)。
+ * composer-fab-draft と同じ「周期の一部だけ跳ねる」方式 (keyframes 流用) で
+ * 煩わしさを抑え、reduced-motion では静止色のみにする。 */
 .session-waiting-section > .session-section-summary {
   color: var(--warn);
 }
@@ -1382,10 +1335,9 @@ details[open] > summary > .session-tree-badges {
   text-overflow: ellipsis;
 }
 
-/* Room 行の `<li><a>` は #room-list (非アーカイブ・非1on1) と
- * #room-list-archived / #room-list-1on1 (折り畳みグループ内、同じ RoomRow
- * を render) のいずれにも現れる — 後者をセレクタから漏らすとデフォルトの
- * 青下線リンクで表示される (kawaz r17 mid=12 の実観測)。 */
+/* Room 行の `<li><a>` は #room-list (通常) だけでなく #room-list-archived /
+ * #room-list-1on1 (折り畳みグループ内、同じ RoomRow を描画) にも現れる。
+ * 後者をセレクタから漏らすとデフォルトの青下線リンクになるため併記する。 */
 #room-list li a,
 #room-list-archived li a,
 #room-list-1on1 li a {
@@ -1413,10 +1365,9 @@ details[open] > summary > .session-tree-badges {
   font-size: var(--font-size-md);
 }
 
-/* kawaz r55 mid=22: 開閉トグル (▶/▽ の details marker) を表示する。以前は
- * list-style:none + ::-webkit-details-marker { display:none } で消していたが、
- * 開閉状態が視覚的に分からないという指摘で復活。SessionList の
- * .session-section-summary と同じくデフォルトの marker をそのまま活かす。 */
+/* 開閉トグル (▶/▽ の details marker) を表示する。marker を消すと開閉状態が
+ * 視覚的に分かりにくいため、SessionList の .session-section-summary と同じく
+ * デフォルトの marker を活かす。 */
 #room-list-archived summary,
 #room-list-1on1 summary {
   cursor: pointer;
@@ -1475,10 +1426,10 @@ details[open] > summary > .session-tree-badges {
   color: var(--accent-fg);
 }
 
-/* 木の上の区画 (Errors / Waiting / Bookmarks) の選択中は控えめに (kawaz
- * r259m66): これらの行は木の行の複製で、同じ sid が木にも出るため、両方が同じ
- * accent 塗りだと「どちらが本体か」で目が迷う。上の区画の行は塗らず accent の
- * 枠線だけにし、文字色も通常のまま — 選択の主表示は木の側 (DR-0043 §12)。 */
+/* ツリー上部の区画 (Errors / Waiting / Bookmarks) の選択表示は控えめにする。
+ * これらはツリー内行の複製であり同じ sid が 2 箇所に出るため、両方同じ accent 塗りに
+ * すると主表示が紛れる。上部区画は背景を塗らず accent 枠線のみとし、選択の主表示は
+ * ツリー側に任せる (DR-0043 §12)。 */
 .session-copy-section .session-row.active {
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--accent);
@@ -1497,21 +1448,18 @@ details[open] > summary > .session-tree-badges {
   color: inherit;
 }
 
-/* kawaz r55 mid=19: sid (opacity 0.75) / line3 (opacity 0.7) の非 active の
- * 減光は accent 背景では読めなくなるため、active 時は減光を弱める (0.85 で
- * 他のテキストと同じ存在感。完全不透明だと存在感が強すぎるので若干残す)。
- * line3 の中の経過時間 (kawaz r15 mid=11) もこれで読める。 */
+/* sid (opacity 0.75) や line3 (opacity 0.7、経過時間を含む) の非 active 減光は
+ * accent 背景上で読みにくくなるため、active 時は 0.85 まで戻して視認性を確保する
+ * (完全不透明だと主張が強すぎるためわずかに残す)。 */
 .session-row.active .session-sid,
 .session-row.active .session-line4,
 .session-row.active .session-line3 {
   opacity: 0.85;
 }
 
-/* kawaz r55 mid=19: session-live-dot-running は通常 var(--accent) 塗り、
- * session-status-badge も var(--accent) 文字 — active 行の背景と同色に
- * なり見えなくなる (badge は「謎の左スペース」の正体)。active 時は
- * accent-fg 側に反転して視認性を確保する。outline 側 (r15 mid=11) は
- * base rule で accent-fg を当てている。 */
+/* session-live-dot-running (accent 塗り) と session-status-badge (accent 文字) は
+ * active 行の背景と同化して見えなくなるため、active 時は accent-fg 側へ反転する
+ * (outline 側は base ルールで accent-fg を適用済み)。 */
 .session-row.active .session-live-dot-running {
   background: var(--accent-fg);
 }
@@ -1538,10 +1486,9 @@ details[open] > summary > .session-tree-badges {
 }
 
 /* repo/ws を持たない行ではタイトルが 1 行目に上がる (SessionRowItem の
- * hasRepoWs 分岐)。その行だけリンクの幅をリストの可視幅に留める: 行は
- * width:max-content で伸びる (r46m36) ため、長いタイトルを素通しにすると
- * 右に添えた ✎ が可視域の外へ出て、横スクロールしないと押せなくなる。
- * repo@ws の行は 1 行目に編集導線を持たないので、従来どおり伸ばす。 */
+ * hasRepoWs 分岐)。行は width: max-content で伸びるため、この行だけリンク幅を
+ * リスト可視幅に抑えないと右端の ✎ が可視域外へ出て横スクロールが必要になる。
+ * repo@ws 行は 1 行目に編集導線を持たないため従来どおり伸ばす。 */
 .session-line1-titled > .session-main-link {
   max-width: calc(100cqi - var(--space-8) * 2);
 }
@@ -1560,9 +1507,8 @@ details[open] > summary > .session-tree-badges {
   opacity: 0.6;
 }
 
-/* 1 行目 = repo@ws。行内で唯一の強い文字 (kawaz r135m18)。repo は長い方が
- * 先に削れてよいので ellipsis を持たせ、ws 側は縮めない — 同じ repo の行を
- * 見分ける手掛かりが ws なので、そこを削ると行の区別が付かなくなる。 */
+/* 1 行目 = repo@ws (行内で唯一の強い文字)。長い repo 名は ellipsis で削ってよいが、
+ * 同じ repo の行を区別する手掛かりである ws は縮めない。 */
 .session-line1-repo {
   font-size: var(--font-size-md);
   font-weight: 600;
@@ -1573,9 +1519,9 @@ details[open] > summary > .session-tree-badges {
   min-width: 0;
 }
 
-/* `@ws` は @ ごと 1 単位で別色 (kawaz r135m18)。accent 行では下の
- * .session-row.active 側が accent-fg に上書きする。セッションが 1 つだけの
- * repo の組の見出しの `@ws` (.session-tree-ws、DR-0043 §10) も同じ見た目。 */
+/* `@ws` は @ ごと 1 単位で別色にする。active 行では下の .session-row.active 側が
+ * accent-fg に上書きする。単一セッションの repo グループ見出し (.session-tree-ws、
+ * DR-0043 §10) も同じ見た目。 */
 .session-line1-ws,
 .session-tree-ws {
   flex-shrink: 0;
@@ -1585,9 +1531,8 @@ details[open] > summary > .session-tree-badges {
   white-space: nowrap;
 }
 
-/* 2 行目 = セッションのタイトル。3 行目以下と同じ弱い文字 (kawaz r135m18)
- * だが、任意長の日本語が入るので ellipsis で 1 行に収める (全文は行の title
- * 属性に出る)。 */
+/* 2 行目 = セッションタイトル。3 行目以下と同じ控えめな文字色とし、
+ * 任意長のテキストを ellipsis で 1 行に収める (全文は行の title 属性)。 */
 .session-title {
   font-size: var(--font-size-sm);
   color: var(--fg-muted);
@@ -1613,26 +1558,20 @@ details[open] > summary > .session-tree-badges {
   white-space: nowrap;
 }
 
-/* U3: busy/idle/done/offline no longer render as per-row badges (that status
- * now shows via the Sessions-list section heading instead, see
- * .session-section-summary above) — .session-badge-bg is the only badge kind
- * SessionRowItem still emits (kind, not status: a background agent tag). */
+/* busy/idle/done/offline no longer render as per-row badges (status is shown
+ * by the Sessions-list section heading above); .session-badge-bg is the only
+ * badge kind SessionRowItem still emits (a background agent tag). */
 .session-badge-bg {
   background: var(--bg);
   color: var(--fg-muted);
   border: 1px solid var(--border);
 }
 
-/* 🔔 (未読の say) と 🔐 (未読の許可依頼) のバッジ (DR-0050 §3, §7)。TL の
- * ツールバーと Sessions の行で同じ部品 (NotificationBadges)。ここでは link は
- * 絵文字の <emoji-badge> を包むだけで余白を持たない (link の大きさは
- * <emoji-badge> の箱)。2 つの間隔は置き場で決める: TL のツールバーは
- * フィルタの入口なので指で押し違えない間隔 (.tl-toolbar-badges)、Sessions の
- * 行は数のはみ出しの分 (下)。選択中 (TL がその種類だけを出している) の見た目
- * も .tl-toolbar-badges が持つ。選択中になるのは TL のツールバーだけ
- * (Sessions の行は選択を持たない)。
- * 数の背景は <emoji-badge> のデモの既定の色 (部品の既定の 0.57 でなく
- * 0.588)。他の見た目は部品の既定のまま。 */
+/* 🔔 (未読 say) と 🔐 (未読の許可依頼) のバッジ (DR-0050 §3, §7)。
+ * TL ツールバーと Sessions 行の共通部品 (NotificationBadges)。リンク自体は
+ * 余白を持たず <emoji-badge> のサイズそのままにし、間隔と選択中表示は配置先
+ * (.tl-toolbar-badges / .session-row-badges) 側で制御する。
+ * バッジ数値の背景は既定の 0.57 ではなく 0.588 とし、その他は部品既定のまま。 */
 .notif-badges {
   display: inline-flex;
   align-items: center;
@@ -1751,8 +1690,7 @@ details[open] > summary > .session-tree-badges {
   min-width: 0;
 }
 
-/* sid は素のテキスト (kawaz r135m41) — なぞって選択する対象なので、カーソル
- * 以外の「押せる」見た目は付けない。 */
+/* sid は素のテキスト — なぞって選択する対象のため、text カーソル以外に押せる見た目は付けない。 */
 .session-sid {
   font-size: var(--font-size-2xs);
   font-family: ui-monospace, monospace;
@@ -1776,12 +1714,10 @@ details[open] > summary > .session-tree-badges {
 /* 3 行目: 左から live dot と経過時間、model/effort、セッション UUID の先頭
  * 8 文字。折り返しはさせず、入り切らない幅では sid 側の ellipsis に任せる。 */
 .session-line3 {
-  /* 幅の基準は行ではなくリストの可視幅 — .session-line4 と同じ理由 (行は
-   * width:max-content なので、行幅を基準にすると器が中身ちょうどに広がって
-   * 折り返しが一生起きない)。中身が可視幅に収まらない細いサイドバーでは
-   * 折り返さず、はみ出す右側を隠す (kawaz r244m7)。行の高さが状況で変わら
-   * ず、sid の読める部分は先頭側 (= 識別に効く側) が残る。全長は sid の
-   * title で届く。 */
+  /* 幅の基準は行ではなくリストの可視幅 (.session-line4 と同じ理由: 行は
+   * width: max-content のため、行幅基準では折り返しや省略が起きない)。
+   * 狭いサイドバーでは折り返さず右側をクリップし、行高を一定に保ちつつ
+   * 識別用の先頭側を残す (全長は sid の title 属性)。 */
   width: calc(100cqi - var(--space-8) * 2);
   box-sizing: border-box;
   display: flex;
@@ -1812,16 +1748,14 @@ details[open] > summary > .session-tree-badges {
   min-width: 2.5em;
 }
 
-/* 4 行目: project path (repo も ws も無い行だけ)。左省略 (右端が常に見える) — direction:rtl が
- * ellipsis を行頭側に回す唯一の CSS 手段で、その副作用 (中立文字の並べ替え)
- * は中身の <bdi dir="ltr"> が吸収する (SessionList.tsx のコメント参照)。
+/* 4 行目: project path (repo も ws も無い行のみ)。左省略 (右端の worktree 名を
+ * 常に表示) のため direction: rtl を用い、中立文字の並べ替えは内側の
+ * <bdi dir="ltr"> で吸収する (SessionList.tsx 参照)。
  *
- * 幅の基準が行ではなくリストの可視幅 (100cqi) なのが肝。行は r46m36 の方針で
- * width:max-content (= 最長行が幅を決め、リストごと横スクロール) なので、
- * 行幅を基準にすると (a) path 自身が最長行になって器が中身ちょうどに広がり
- * 省略が一生起きない、(b) 他の行が長い時は path の右端が可視領域の外に出る、
- * のどちらかになる。リストの可視幅から行の左右 padding を引いた幅に固定する
- * ことで、どの行でも path の右端 (= worktree 名) が可視領域に収まる。 */
+ * 幅の基準は行ではなくリストの可視幅 (100cqi)。行が width: max-content で
+ * リストごと横スクロールする構造上、行幅基準だと path 自身が最長行になって
+ * 省略されなかったり、他行が長いときに右端が可視域外へ出たりする。
+ * リスト可視幅から行の左右 padding を引いた幅に固定して右端を常に収める。 */
 .session-line4 {
   width: calc(100cqi - var(--space-8) * 2);
   box-sizing: border-box;
@@ -1854,9 +1788,7 @@ details[open] > summary > .session-tree-badges {
   border: 1px solid var(--border);
 }
 
-/* ブックマーク解除の ⭐ (StarMark の fit)。箱は 1 行の高さ (1lh = 字の大きさ) の正方形:
- * 字 1 つのボタンを横長にしない (kawaz 2026-11-20)。高さは変えず、横の余白を
- * 削る。 */
+/* ブックマーク解除の ⭐ (StarMark fit)。1 文字ボタンが横長にならないよう 1lh の正方形にする。 */
 .session-bookmark-remove-btn {
   flex-shrink: 0;
   display: inline-grid;
@@ -2092,10 +2024,8 @@ details[open] > summary > .session-tree-badges {
   border-color: var(--accent);
 }
 
-/* 選択中 (このヒットの Timeline が今開いている、kawaz 指摘 2026-08-26:
- * クリック後マウスが離れると選択中の行が分からなくなる) — hover の枠色を
- * 持続させ、薄い accent tint を足して常設の選択装飾にする (文字色は上書き
- * しない)。 */
+/* 選択中 (このヒットの Timeline を表示中): ポインタが離れても選択行が分かるよう、
+ * hover の枠色を維持しつつ薄い accent tint を常設する (文字色は変えない)。 */
 .session-search-hit.active .session-search-hit-main {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-alt));
@@ -2340,9 +2270,8 @@ details[open] > summary > .session-tree-badges {
   resize: vertical;
 }
 
-/* クラシックスクロールバー (kawaz 環境は常時表示) で縦横 2 本が出た時に
- * 塗られる角。既定が白なので dark テーマで白い四角として浮き、その上に
- * resize グリップが重なって目立つ (kawaz r273m3/m21)。 */
+/* クラシックスクロールバー常時表示環境で縦横 2 本が出たときのコーナー。
+ * 既定の白のままだと dark テーマで白い四角が浮き resize グリップと重なって目立つため透過にする。 */
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
@@ -2367,9 +2296,8 @@ details[open] > summary > .session-tree-badges {
   color: var(--fg-muted);
 }
 
-/* issue 2026-07-17-session-creator-cwd-picker-unify: the "confirmed" mode of
- * CwdPicker (SessionCreator.tsx) — picked cwd rendered as text with an edit
- * (✎) button, replacing the input+CwdTree pair that "editing" mode shows. */
+/* Confirmed mode of CwdPicker (SessionCreator.tsx) — picked cwd rendered as
+ * text with an edit (✎) button, replacing the input+CwdTree pair in editing mode. */
 .session-creator-cwd-confirmed {
   display: flex;
   align-items: center;
@@ -2527,9 +2455,9 @@ details[open] > summary > .session-tree-badges {
   color: var(--fg);
   cursor: pointer;
   font: inherit;
-  /* r46 m38: モバイル (Apple HIG 44pt 目安) のタッチターゲット確保のため
-   * base の font/padding を一段上げる。desktop でも視認性が上がる方向で悪影響
-   * は無いと判断。coarse pointer では下の @media で min-height 44px を追加。 */
+  /* モバイルのタッチターゲット確保 (Apple HIG 44pt 目安) に向けて基本の
+   * font/padding を一段上げる (デスクトップでも視認性が向上)。coarse pointer では
+   * 下の @media で min-height: 44px を追加する。 */
   font-size: var(--font-size-lg);
   line-height: 1.4;
   text-align: left;
@@ -2556,7 +2484,7 @@ details[open] > summary > .session-tree-badges {
   border-radius: 999px;
   color: var(--fg-muted);
   cursor: pointer;
-  /* r46 m38: 上と同じくタッチ用に一段拡大。 */
+  /* タッチターゲット確保のためアイコンサイズも一段上げる。 */
   font-size: var(--font-size-sm);
   line-height: 1;
   padding: var(--space-5) var(--space-10);
@@ -2583,10 +2511,9 @@ details[open] > summary > .session-tree-badges {
   color: var(--danger);
 }
 
-/* r46 m38: coarse pointer (touch device) では行・選択ボタンの hit area を
- * Apple HIG 44pt 目安まで拡大 — desktop の指定は上の base 側で控えめに、
- * ここで touch 側を積み増す。CwdTree は初期表示で最大 14rem まで開くので、
- * min-height 拡大でスクロール量が増える点は既存の overflow-y:auto で吸収。 */
+/* coarse pointer (タッチ端末) では行と選択ボタンのヒット領域を Apple HIG 44pt
+ * 目安まで拡大する。CwdTree は初期最大高 14rem のため、増加した高さは
+ * overflow-y: auto で吸収する。 */
 @media (pointer: coarse) {
   .cwd-tree-row {
     min-height: 44px;
@@ -2719,8 +2646,7 @@ details[open] > summary > .session-tree-badges {
   border-radius: 999px;
   padding: var(--space-2) var(--space-9);
   font-size: var(--font-size-sm);
-  /* avatar と名前の間隔 (Avatar 自身の margin は廃止 — AvatarLabel 導入に
-   * 伴い、間隔は常にコンテナの gap で管理する方針、kawaz 2026-07-15)。 */
+  /* avatar と名前の間隔。Avatar 自身の margin は使わず、AvatarLabel 側のコンテナ gap で統一管理する。 */
   display: inline-flex;
   align-items: center;
   gap: var(--space-4);
@@ -2730,10 +2656,9 @@ details[open] > summary > .session-tree-badges {
   font-weight: 600;
 }
 
-/* Member chip whose session isn't in the live `peers` roster
- * (disconnected, distinct from `left` — see MemberChip.tsx / isMemberConnected
- * doc comment). Grey + strikethrough per kawaz spec ("非アクティブなセッション
- * は打ち消し線やグレー表示"), kept subtle (opacity, not a border/bg change). */
+/* Member chip whose session isn't in the live `peers` roster (disconnected,
+ * distinct from `left` — see MemberChip.tsx / isMemberConnected). Muted +
+ * strikethrough to mark inactive sessions without changing border/background. */
 .chip-offline {
   opacity: 0.55;
   text-decoration: line-through;
@@ -2782,9 +2707,8 @@ details[open] > summary > .session-tree-badges {
   display: flex;
   flex-direction: column;
   gap: var(--space-7);
-  /* 最下部に composer パネル高相当の空き (kawaz r17 mid=24,25、2026-07-15):
-   * floating composer がスマホで末尾メッセージを隠す問題の room 側。
-   * .tl-lines の padding-bottom と同じ意図のただの余白。 */
+  /* 末尾に composer パネル高相当の余白を確保 (.tl-lines の padding-bottom と同意図)。
+   * スマホで浮動 composer が末尾メッセージを隠すのを防ぐ。 */
   padding-bottom: 12rem;
 }
 
@@ -2796,19 +2720,11 @@ details[open] > summary > .session-tree-badges {
   max-width: 90%;
 }
 
-/* agent 同士の発言カードを送信者ごとに identicon 基調色で色付け
- * (kawaz 2026-07-20: 「みんな同じ色だと分かりにくい」)。TimelineItem が
- * inline style で --member-hue に 0..359 の値を渡す。彩度は低く抑え
- * (背景 30% / 明度 95%)、テキストコントラストを損なわない薄いトーンに
- * 揃える。左ボーダー 3px は同じ hue の彩度高めで送信者マーカーとして機能。
- * .msg-user (u1) は --member-hue を持たないのでこの規則にマッチしない
- * (既存の --user-bubble-bg を維持)。 */
-/* バルーン配色 (kawaz r55m54 で 1 系統に集約): 背景 / 左ボーダー 3px /
- * 上ボーダー 1px すべて `--member-hue` の 1 色。hue は room id をシードに
- * した基準色を room 内の member 数で等分割したもの (詳細は TimelineItem.tsx
- * の `bubbleHue`) — identicon (アイコン) の色はバルーンに使わない。第 2
- * アクセント hue との 2 系統は色数が増えすぎて見づらかったため廃止。
- * テーマカラーは oklch (r56m13: 「テーマカラーは oklab / グラデは oklch」)。 */
+/* agent 同士の発言カードを送信者ごとの `--member-hue` (0..359、room id 起点の
+ * 等分割色相、詳細は TimelineItem.tsx の `bubbleHue`) で色分けする。背景・
+ * 左ボーダー 3px・上ボーダー 1px を oklch の 1 系統に統一し、テキストの可読性を
+ * 保つ薄いトーンに抑える。.msg-user (u1) は --member-hue を持たないため
+ * --user-bubble-bg を維持する。 */
 .msg[style*="--member-hue"] {
   background: oklch(0.96 0.03 var(--member-hue));
   --md-surface: oklch(0.96 0.03 var(--member-hue));
@@ -2824,13 +2740,9 @@ details[open] > summary > .session-tree-badges {
   }
 }
 
-/* u1 (User) 発言は自分の発言として右寄せ + LINE/iMessage 風の緑系背景で他の
- * ROOM 参加者からの発言と一目で区別する (kawaz 2026-07-13)。緑系
- * (--user-bubble-bg) は既に Timeline (transcript) 側の tl-bubble-right で
- * 「本物のユーザ発話」の吹き出し色として使っている既存デザイントークン。
- * ROOM の from:u1 も同じ「自分の発話」意味論なので同じトークンに寄せる —
- * 以前使っていた --user-bg (青系) はエージェント側の TimelineItem 吹き出しと
- * 色相が近く識別性が弱かった。 */
+/* u1 (User) 発言は右寄せ + 緑系背景 (--user-bubble-bg) で他の ROOM 参加者と
+ * 一目で区別する。Timeline のユーザ発話 (.tl-bubble-right) と同じトークンに揃え、
+ * エージェント吹き出しとの識別性を保つ。 */
 .msg-user {
   align-self: flex-end;
   background: var(--user-bubble-bg);
@@ -2846,9 +2758,7 @@ details[open] > summary > .session-tree-badges {
   margin-bottom: var(--space-2);
 }
 
-/* アイコン + 名前ラベルの一体コンポーネント (avatar.tsx AvatarLabel、kawaz
- * 指示 2026-07-15): 両者の間隔は外側の gap / 名前側 padding に依らず
- * この gap だけで決まる。 */
+/* アイコン + 名前ラベルの一体コンポーネント (avatar.tsx AvatarLabel)。両者の間隔はこの gap だけで管理する。 */
 .avatar-label {
   display: inline-flex;
   align-items: center;
@@ -2870,8 +2780,7 @@ details[open] > summary > .session-tree-badges {
 }
 
 /* mention 先の (avatar + name) 1 ペアを inline-flex でまとめ、カンマ区切りの
- * 途中で改行しても avatar と name が離れないようにする (kawaz 2026-07-13:
- * mention 先アイコン追加)。gap は avatar と label の識別性用の 3px。 */
+ * 途中で改行しても avatar と name が分断されないようにする。 */
 .msg-to-item {
   display: inline-flex;
   align-items: center;
@@ -2890,21 +2799,17 @@ details[open] > summary > .session-tree-badges {
   font-size: var(--font-size-xl);
 }
 
-/* say の発話バブル (kawaz r244 m5-m6)。人に向けた呼びかけなので、
- * エージェント間の msg (色の付いた面だけの吹き出し) とは形で分ける: 角の
- * 丸い札の左に丸いアイコンの印を立て、琥珀の面と枠 2px で囲む。未読と既読で
- * 見た目は変えず、アイコン (🔔 / 🔕) と既読ボタンの有無で見分ける。
- * PushNotification (既読を持たない) も同じ形で出る。 */
+/* say の発話バブル。人間向けの呼びかけをエージェント間 msg と形で区別するため、
+ * 角丸カード左に丸アイコンを配し琥珀の面と 2px 枠で囲む。未読・既読の区別は
+ * 背景色ではなくアイコン (🔔 / 🔕) と既読ボタンの有無で行う (PushNotification も共通)。 */
 .say {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   column-gap: var(--space-8);
   border-radius: 0.9rem;
   padding: var(--space-7) var(--space-11) var(--space-7) var(--space-7);
-  /* 幅は中身なり (kawaz r244 m16): 親 (.timeline / .tl-item) が
-   * flex-direction:column なので、指定なしだと stretch して短い一言でも
-   * 行いっぱいに伸び、TL の吹き出し (.tl-bubble-body の width:fit-content)
-   * より長く見える。上限も .tl-bubble と同じ 85%。 */
+  /* 親 (.timeline / .tl-item) が flex-direction: column で既定 stretch になるため、
+   * fit-content + align-self: flex-start で中身幅に収め、上限も .tl-bubble と同じ 85% にする。 */
   align-self: flex-start;
   width: fit-content;
   max-width: 85%;
@@ -2991,27 +2896,18 @@ details[open] > summary > .session-tree-badges {
   white-space: pre-wrap;
   word-break: break-word;
   font-size: var(--font-size-xl);
-  /* markdown を通さない素のテキストなので .md の行間が乗らない。会話の
-   * 吹き出しとして同じ密度で読めるよう明示する (kawaz r244 m16
-   * 「行間がつまりすぎ」)。 */
+  /* Markdown を通さない素のテキストで .md の行間が乗らないため、
+   * 会話吹き出しと同じ行間 (--md-leading-tight) を明示する。 */
   line-height: var(--md-leading-tight);
   color: var(--fg-strong);
 }
 
-/* 許可依頼 (DR-0040)。外枠は TL の吹き出し (.tl-bubble-*) をそのまま使い、
- * 人の操作を待って止まっている印を形で出す: 送り手の行を本文の幅いっぱいの
- * 帯にして墨 (--gray-11) で塗り、面は TL の地より明るい札にし、同じ墨の枠
- * 2px と影で浮かせ、「まとめて許可」を塗りのボタンにする — 色の付いた面だけの
- * エージェント間の msg とも、琥珀の say とも、色相でなく明度の差で分かれる。
- * 墨を文字色 (--fg) より 1 段明るくするのは、依頼が何件も並んだ時に帯と枠
- * が画面を占めて「まとめて許可」より重くならないようにするため。未読 (既読にも
- * 許可済みにもしていない、[data-unread]) の依頼は帯と枠を、Sessions 一覧や
- * TL の見出しの 🔐 の数のバッジと同じ --danger で塗る: フィルタで中身を
- * 省いていても、どれが未読かが帯と枠の色で一目で分かる (kawaz 2026-11-21)。
- * 既読にした・許可した時はその場で墨に戻る。帯の字は墨の時と同じ --bg で、
- * ライト (#dc2626 に白) でもダーク (#f87171 に地の黒) でも読める。帯の
- * アイコン (🔐 / 🔓) も未読と既読で替える。中身にコードブロックと折り畳みを
- * 持つので、本文は中身なりより広く取る。 */
+/* 許可依頼 (DR-0040)。外枠は TL 吹き出し (.tl-bubble-*) を流用し、ユーザ操作待ちを
+ * 明度差で示す: 送り手行を幅いっぱいの墨帯 (--gray-11) にし、面は TL 地より明るい
+ * カード面 + 2px 枠と影で浮かせる (墨を --fg より 1 段明るくして並んだときの重さを
+ * 抑える)。未読 ([data-unread]) は帯と枠を 🔐 バッジと同じ --danger に切り替え、
+ * フィルタ省略時でも未読を一目で識別できるようにする (既読・許可で即座に墨へ戻る)。
+ * 帯の文字は --bg でライト・ダーク双方のコントラストを確保し、アイコンも 🔐 / 🔓 で切り替える。 */
 .tl-bubble-permit {
   --permit-ink: var(--gray-11);
 }
@@ -3068,10 +2964,8 @@ details[open] > summary > .session-tree-badges {
   word-break: break-all;
 }
 
-/* 項目を持つ欄 (添付・許可してほしいこと・settings の修正許可) のリスト。
- * 項目は 1 件ずつ li で、印と字下げと項目の間は markdown のリスト (.md ul /
- * .md li) と同じにする (kawaz 2026-11-26: 段落が並ぶだけでは区切りが分から
- * ない)。 */
+/* 項目リスト (添付・許可してほしいこと・settings 修正許可)。
+ * 段落だけでは項目の区切りが曖昧なため、マーカー・インデント・間隔を .md ul / .md li に揃える。 */
 .permit-list {
   margin: 0;
   padding-left: var(--space-15);
@@ -3139,9 +3033,9 @@ details[open] > summary > .session-tree-badges {
   color: var(--fg-muted);
 }
 
-/* 3 つのラベル (まとめて許可 / 許可済み / コピーしました) を同じ升目に重ね、幅を
- * 一番広いものに固定する: 押した後に切り替わってもボタンの幅が動かない。
- * 許可済み (.granted) は塗りを外した枠だけにして、未操作の塗りと一目で分ける。 */
+/* 3 つのラベル (まとめて許可 / 許可済み / コピーしました) を同じセルに重ね、
+ * 最大幅に固定して押下後のラベル切替でボタン幅が動かないようにする。
+ * 許可済み (.granted) は塗りを外した枠のみにして未操作と一目で分ける。 */
 .permit-grant {
   display: inline-grid;
   font-size: var(--font-size-md);
@@ -3251,11 +3145,10 @@ details[open] > summary > .session-tree-badges {
   flex-basis: 100%;
 }
 
-/* 項目のトグル (DR-0040 §4、§8): ✔️ (選ぶ) と ✖️ (やらない)。絵文字は
- * StackedLabels で同じ升目に重ね、✅ / ❌ に切り替わっても幅が動かない。枠の
- * 無い小さなボタンにし、押していない方 (✔️ / ✖️) は薄く、押した方 (✅ / ❌) は
- * 濃く出す。選んで文字列をコピーした時に絵文字が混ざらないよう、選べなくする。 */
-/* 操作の行の文字 (font-size-xs) に合わせず、押しやすい大きさにする。 */
+/* 項目トグル (DR-0040 §4, §8): ✔️ (選ぶ) と ✖️ (やらない)。StackedLabels で重ねて
+ * ✅ / ❌ 切替時の幅揺れを防ぎ、枠なしボタンで未選択を薄く・選択を濃く表示する。
+ * コピー時に絵文字が混ざらないよう選択不可とし、操作行 (--font-size-xs) より
+ * 押しやすい --font-size-md にする。 */
 .permit-toggles {
   font-size: var(--font-size-md);
   display: inline-flex;
@@ -3387,18 +3280,14 @@ details[open] > summary > .session-tree-badges {
   color: var(--fg-muted);
 }
 
-/* textarea の高さは Composer.tsx の autosizeTextarea が content に追随して
- * 直接 style.height を書き換える (kawaz 2026-07-13: 入力欄自動リサイズ)。
- * `resize: none` にすることでユーザによる手動リサイズを禁じ、auto-grow と
- * ハンドル操作の競合を避ける。上限を超えたら textarea 内スクロールに切替
- * (max-height は JS 側 = COMPOSER_MAX_HEIGHT_REM が同じ 10 行相当を計算する)。 */
+/* textarea の高さは Composer.tsx の autosizeTextarea が内容に合わせて直接設定する。
+ * 手動リサイズとの競合を避けるため `resize: none` とし、上限 (COMPOSER_MAX_HEIGHT_REM、
+ * 10 行相当) を超えたら内部スクロールへ切り替える。 */
 .composer textarea {
   resize: none;
-  /* 初期高さ最小 (kawaz r15 mid=9、2026-07-14): fab で開いた最初の状態でも
-   * 作業分 (7 行程度) の入力域を確保する。autosizeTextarea は content 起点で
-   * height を書き換えるが、content が空/1 行なら 1 行分になってしまい、
-   * kawaz が「小さすぎてつぶれちゃってる」と観測した状態になっていた。
-   * min-height で下限を保証、上限は JS の COMPOSER_MAX_HEIGHT_REM (10 行)。 */
+  /* 初期の最小高さを確保する (7 行相当)。autosizeTextarea は内容起点で高さを
+   * 書き換えるため、min-height が無いと空・1 行時に 1 行分へ潰れてしまう。
+   * 上限は JS の COMPOSER_MAX_HEIGHT_REM (10 行)。 */
   min-height: 7rem;
   font: inherit;
   padding: var(--space-7);
@@ -3454,13 +3343,10 @@ details[open] > summary > .session-tree-badges {
   cursor: default;
 }
 
-/* kawaz r55m48: `hidden` 属性 / `display:none` の <input type="file"> は
- * Mac Chrome で showPicker() / label→click / .click() いずれの経路でも
- * ダイアログが開かないことがある (kawaz 実機報告: DevTools で hidden を外すと
- * ネイティブボタンからは開く = input 自体は生きているが、非表示化された
- * まま open picker できない)。標準的な visually-hidden パターン (絶対配置 +
- * 極小サイズ + 透過) に切り替えることで、input を rendering ツリー内に
- * 残しつつ視覚だけ消せる (= showPicker/click の visibility 前提を満たす)。 */
+/* `hidden` 属性や `display: none` の <input type="file"> は Mac Chrome で
+ * showPicker() / label→click / .click() のいずれでもファイル選択ダイアログが
+ * 開かないことがある。visually-hidden パターンでレンダリングツリーに残しつつ
+ * 視覚のみ隠すことで、ピッカー起動の可視性前提を満たす。 */
 .composer-attach-file {
   position: absolute;
   width: 1px;
@@ -3489,11 +3375,9 @@ details[open] > summary > .session-tree-badges {
   cursor: not-allowed;
 }
 
-/* r46 m38: 添付一覧はピル (丸角チップ) を横並びで折り返す。旧: 縦積みで
- * × ボタンが小さく、誤タップで添付が消える事故があった。ピルの右端に十分
- * な hit area (coarse pointer で 44px) を取り、ラベルと × を border-left で
- * 視覚分離することで、送信ボタン誤爆の防止 (× をラベル直隣に置く r38 m38 の
- * 意図) は保ちつつタッチ精度を確保する。 */
+/* 添付一覧は丸角ピルを横並び折り返しで配置する。× ボタンの誤タップ防止のため
+ * 右端に十分なヒット領域 (coarse pointer で 44px) を確保しつつ、border-left で
+ * ラベルと視覚分離する (送信ボタン誤爆を防ぐため × はラベル直隣に置く)。 */
 .composer-attachments {
   list-style: none;
   margin: 0;
@@ -3531,8 +3415,7 @@ details[open] > summary > .session-tree-badges {
   white-space: nowrap;
 }
 
-/* upload 済みのプレビューリンク (kawaz r17 mid=44)。ピル内では下線を常時
- * 出すと視覚ノイズが強いので hover でだけ下線を出す。 */
+/* upload 済みのプレビューリンク。ピル内での視覚ノイズを抑えるため下線は hover 時のみ出す。 */
 a.composer-attachment-label {
   color: inherit;
   text-decoration: none;
@@ -3566,8 +3449,7 @@ a.composer-attachment-label:hover {
   background: var(--hover-bg, var(--border));
 }
 
-/* r46 m38: coarse pointer では × を Apple HIG 44pt 目安に拡大 (誤タップの
- * 主戦場)。ラベル側も同時に拡大して pill の高さを揃える。 */
+/* coarse pointer では誤タップしやすい × を Apple HIG 44pt 目安へ拡大し、ラベル側も高さを揃える。 */
 @media (pointer: coarse) {
   .composer-attachment-label {
     padding: var(--space-8) var(--space-11);
@@ -3630,12 +3512,10 @@ a.composer-attachment-label:hover {
   flex-shrink: 0;
   position: relative;
   z-index: 2;
-  /* iOS Safari のダブルタップズームと 300ms tap delay を防止 (kawaz r17 mid=60、2026-07-15)。 */
+  /* iOS Safari のダブルタップズームと 300ms タップ遅延を抑止する。 */
   touch-action: manipulation;
-  /* border-bottom は撤去 (kawaz r17 mid=59+68、2026-07-15): 1px border が
-   * 明色帯 (bg-alt) の中で暗い横線として「ぼっそい隙間」に見えていた。
-   * tl-toolbar 側の border-bottom + 背景色差 (下の .timeline-view) で
-   * 十分に領域を区切れる。 */
+  /* border-bottom は置かない: 明色帯 (bg-alt) 内で 1px 線が不自然な暗い隙間に見えるため。
+   * 領域の区切りは tl-toolbar 側の border-bottom と背景色差で十分。 */
 }
 
 /* The tabs proper. Nested inside .session-tabs rather than being it, so the
@@ -3646,17 +3526,15 @@ a.composer-attachment-label:hover {
   gap: var(--space-4);
 }
 
-/* TL のツールバーの左端のバッジ。ボタンと同じ高さの行に縦中央で置く。
- * 各バッジの間は --space-6 (kawaz 2026-12-03: --space-13 では空きすぎ)。 */
+/* TL ツールバー左端のバッジ群。ボタン行の中央に揃え、間隔は詰めた --space-6 にする。 */
 .tl-toolbar-badges {
   align-self: center;
   gap: var(--space-6);
   margin-right: var(--space-4);
 }
 
-/* 3 つとも同じ大きさの正方形 (kawaz 2026-11-20): link は余白を持たず、
- * <emoji-badge> の箱 (字の大きさの 1.25 倍の正方形) そのものの大きさ。
- * 選択中の面は正方形の外へはみ出して描く (下)。 */
+/* 3 種とも同サイズの正方形。リンク自体は余白を持たず <emoji-badge> (文字サイズの
+ * 1.25 倍) の箱そのままにし、選択中の面は下の ::before で外へはみ出して描く。 */
 .tl-toolbar-badges .notif-badge {
   align-items: center;
   justify-content: center;
@@ -3665,13 +3543,10 @@ a.composer-attachment-label:hover {
   isolation: isolate;
 }
 
-/* 選択中 (kawaz 2026-11-22): 枠だけでは選んでいるかが分からないので面を塗り、
- * 絵文字の周りに余白を見せる。余白は見た目だけに効かせ、箱 (行の高さ・並び・
- * 押せる範囲) は広げない — 面は箱の外へはみ出す ::before で描き、押せる範囲に
- * 入れない (pointer-events: none)。はみ出しは縦 2px・横 4px: 縦は行 (⤒ ⤓ の
- * ボタンの高さ 25px) の中で正方形 (20px) の上下に空いている 2.5px に収まる
- * 量、横は隣との間 (--space-13) の 1/4。面の色は accent の中間の濃さ: 地を
- * --accent で塗ると青い 👤 が沈み、--accent-surface ではダークで地と区別できない。 */
+/* 選択中は枠だけでは分かりにくいため面を塗り、::before で箱の外へ縦 2px・横 4px
+ * はみ出して余白を見せる (pointer-events: none でレイアウトや当たり判定を広げない)。
+ * 縦 2px は行高 25px 内の空き 2.5px に収まり、色は --accent (青い 👤 が沈む) と
+ * --accent-surface (ダークで地と同化) の中間の濃さを取る。 */
 .tl-toolbar-badges .notif-badge[aria-current="true"]::before {
   content: "";
   position: absolute;
@@ -3714,9 +3589,8 @@ a.composer-attachment-label:hover {
   cursor: not-allowed;
 }
 
-/* Rooms tab (U3) is a <button>, not an <a> like Files/Timeline (no locator
- * form of its own — see SessionView.tsx) — reset button chrome so it matches
- * the link tabs exactly. */
+/* Rooms tab is a <button>, not an <a> like Files/Timeline (no locator form of
+ * its own — see SessionView.tsx) — reset button chrome so it matches link tabs. */
 button.session-tab {
   background: none;
   border: none;
@@ -3726,9 +3600,8 @@ button.session-tab {
   cursor: pointer;
 }
 
-/* セッションのヘッダの右端のブックマーク (StarMark の fit)。箱は高さ (1 行 + 上下の
- * 余白 + 枠) と同じ幅の正方形: 字 1 つのボタンを横長にしない (kawaz
- * 2026-11-20)。高さは ☆ の時のままで、横の余白を削って幅を合わせる。 */
+/* セッションヘッダ右端のブックマークボタン (StarMark fit)。1 文字ボタンが横長に
+ * ならないよう、高さ (1 行 + 上下余白 + 枠) と同じ幅の正方形にする。 */
 .session-bookmark-toggle {
   margin-left: auto;
   align-self: center;
@@ -3756,11 +3629,8 @@ button.session-tab {
   color: var(--accent-fg);
 }
 
-/* アーカイブ済み room 行の淡色化 (kawaz r15 mid=14): 折り畳みで隠すだけ
- * でなく、開いた状態で active と一目で区別できるよう行そのものを薄く。
- * sidebar 側 RoomList でも共通で使う global class として定義しておく
- * (現状 sidebar は details 折り畳みだけで class 未付与、必要になれば
- * RoomList.tsx 側で class を足すだけで淡色化が乗る)。 */
+/* アーカイブ済み room 行の淡色化。折り畳みを開いた状態でも active と一目で
+ * 区別できるようにする (sidebar 側 RoomList でも共通利用できるグローバルクラス)。 */
 .room-archived {
   opacity: 0.55;
 }
@@ -3839,10 +3709,9 @@ button.session-tab {
   min-height: 0;
 }
 
-/* 左ペインの隠すボタン (PaneHideButton、DR-0025 §6)。区画は中身の下の空きに
- * 伸び、空きが無ければ 1 行分の高さで下端に残る。区画の高さをサイズコンテナで
- * 読み、空きがある時 (下の @container) はボタンをその真ん中に押しやすい大きさで、
- * 無い時は幅いっぱいの 1 行で置く。JS で高さを測らない。 */
+/* 左ペインの隠すボタン (PaneHideButton、DR-0025 §6)。中身の下の余白を埋め、
+ * 余白がなければ 1 行分で下端に残る。サイズコンテナと下の @container だけで
+ * 余白の有無に応じて中央ボタン / 全幅 1 行を切り替え、JS で高さを測らない。 */
 .pane-hide {
   flex: 1 0 2.5rem;
   min-height: 2.5rem;
@@ -3920,10 +3789,9 @@ button.session-tab {
   }
 }
 
-/* Drag handle between tree and viewer. Deliberately narrow (4px) plus
- * touch-action:none so touch drags reach the pointer handlers instead of
- * being interpreted as scroll gestures. Drag-only — the pane fold buttons
- * were removed per kawaz (twin ◀/▶ read as noise). */
+/* Drag handle between tree and viewer. Deliberately narrow (4px) with
+ * touch-action: none so touch drags reach pointer handlers instead of scrolling.
+ * Drag-only (fold buttons were omitted to avoid visual noise). */
 .session-splitter {
   flex: 0 0 var(--session-splitter-px);
   position: relative;
@@ -3934,21 +3802,16 @@ button.session-tab {
   transition: background-color 0.1s ease;
 }
 
-/* Grabbed feedback (kawaz r46m40: "掴んでる実感"). Applies regardless of
- * pointer type — touch, mouse, and pen all get the same accent-colored bar
- * for the duration of the drag. `.dragging` is toggled by PaneSplitter.tsx
- * from pointerdown/up/cancel state, not CSS `:active` — pointer capture
- * keeps the drag alive even once the pointer leaves the splitter's own box,
- * and `:active` alone wouldn't track that. */
+/* Grabbed feedback during drag across touch, mouse, and pen. `.dragging` is
+ * toggled by PaneSplitter.tsx from pointerdown/up/cancel rather than CSS
+ * `:active`, since pointer capture keeps drags alive outside the splitter box. */
 .session-splitter.dragging,
 .session-splitter.dragging::after {
   background: var(--accent);
 }
 
-/* Hover-only feedback (kawaz r46m40) so mouse/pen users can see where the
- * bar is before committing to a drag. `hover: hover` excludes touch, which
- * has no hover state to speak of and would otherwise get a flash of this
- * on tap that never clears until the next unrelated repaint. */
+/* Hover-only feedback so mouse/pen users can spot the handle before dragging.
+ * `hover: hover` excludes touch devices so taps do not leave a sticky hover flash. */
 @media (hover: hover) {
   .session-splitter:hover {
     background: var(--accent);
@@ -3960,27 +3823,14 @@ button.session-tab {
   }
 }
 
-/* Enlarges the splitter's touch/pointer hit area to ~40px total (4px visible
- * + 18px extra each side) without widening the visible 4px bar itself — the
- * bar alone is too narrow to reliably grab on a touchscreen. Scoped to
- * `pointer: coarse` (adversarial review, major finding): an always-on ±18px
- * box sits, as a positioned element, on top of the static `.file-tree` /
- * `.file-viewer` panes beneath it — on a mouse+classic-scrollbar desktop
- * that dead-zones `.file-tree`'s scrollbar drag, the right ~18px of every
- * tree row's click, and wheel/touch-scroll starting in that strip. A mouse
- * doesn't need the enlarged box anyway (the bare 4px bar is already easy to
- * land with a pointer), so scoping to coarse pointers keeps the touch
- * affordance this was added for without the desktop hit-stealing.
- * `z-index: 1` is explicit rather than relying on paint order: `.session-
- * splitter` and `.viewer-header` (`.file-viewer`'s `position: sticky`
- * header) both end up in the same "positioned, z-index:auto" paint layer,
- * and `.viewer-header` sits later in document order (nested inside
- * `.session-pane-viewer`, which comes after `.session-splitter`), so without
- * this it would paint over the right-side extension for the header's own
- * height and swallow the grab there. FilesPanes.tsx's
- * onSplitterPointer{Down,Move,Up} read `e.currentTarget` (`.session-splitter`
- * itself, pointer capture and all), so this enlarged hit area routes
- * straight into the existing drag logic with no JS change. */
+/* Enlarges the splitter's touch hit area to ~40px (4px visible + 18px each
+ * side) without widening the visible 4px bar. Scoped to `pointer: coarse`:
+ * an always-on ±18px positioned box sits over `.file-tree` / `.file-viewer`
+ * and on desktop dead-zones the tree scrollbar, right edge of tree rows, and
+ * wheel scrolling in that strip.
+ * `z-index: 1` prevents `.viewer-header` (position: sticky, later in document
+ * order) from painting over the right-side hit strip. FilesPanes.tsx reads
+ * `e.currentTarget`, so hits route directly to the existing drag handlers. */
 @media (pointer: coarse) {
   .session-splitter::before {
     content: "";
@@ -4092,11 +3942,10 @@ button.session-tab {
   color: var(--danger);
 }
 
-/* U-fav: wraps a DirNode/FileNode's own row button/link + its ★ toggle as
- * flex siblings (see FileTree.tsx's doc comment on why they can't nest —
- * a <button> inside a <button>/<a> is invalid HTML). width:max-content lets
- * long/deep rows widen the section's .tree-root scroll area; min-width:100%
- * still keeps the star at the pane edge for short rows. */
+/* Wraps a DirNode/FileNode's row button/link + its ★ toggle as flex siblings
+ * (see FileTree.tsx — a <button> inside a <button>/<a> is invalid HTML).
+ * width: max-content lets deep rows widen .tree-root's scroll area;
+ * min-width: 100% keeps the star at the pane edge for short rows. */
 .tree-row-line {
   display: flex;
   align-items: center;
@@ -4110,11 +3959,10 @@ button.session-tab {
   width: auto;
 }
 
-/* Glyph stays small (kawaz: "視覚は小さく") but the clickable box is padded
- * out to a ~32px touch target so it's reliably tappable on mobile.
- * The 28px min-height is scoped to coarse pointers only: on desktop it
- * inflated every tree row (~+124px scrollHeight on a typical tree, kawaz
- * r26 mid=9 — shorter thumb made scrollbars far more prominent). */
+/* Visual glyph stays small while padding expands the mobile touch target to
+ * ~32px. The 28px min-height is scoped to coarse pointers only: on desktop it
+ * inflated every tree row (~+124px scrollHeight on a typical tree) and made
+ * scrollbars needlessly prominent. */
 .tree-fav-toggle {
   flex: 0 0 auto;
   display: inline-flex;
@@ -4142,10 +3990,8 @@ button.session-tab {
   }
 }
 
-/* U-fav: "お気に入り" / "プロジェクト" section separators. The label text is
- * plain (kawaz r26 mid=5: the "== x ==" in the request was a UI sketch, not
- * literal text) — the horizontal rule effect comes from ::before/::after
- * flex lines instead. */
+/* "お気に入り" / "プロジェクト" section separators — plain label text flanked
+ * by ::before / ::after horizontal rules. */
 .tree-section-label {
   display: flex;
   align-items: center;
@@ -4168,16 +4014,14 @@ button.session-tab {
   flex: 0 0 auto;
 }
 
-/* ファイル名検索 (kawaz r55 m67): ツリーの一番上に全幅で置き、pane 全体
- * (containment root + workspace folder + 触ったファイル) を対象にする
- * ことを見た目でも示す。 */
+/* ファイル名検索。ツリー最上部に全幅配置し、ペイン全体 (containment root +
+ * workspace folder + 触ったファイル) が対象であることを視覚的に示す。 */
 .tree-search {
   /* 上はツリーの余白 (--space-8) と自分の余白 (--space-4) を合わせた量。 */
   padding: var(--space-11) var(--space-8) var(--space-6) var(--space-8);
-  /* ツリーをスクロールしても見えたままにする (kawaz 2026-11-22、SESSIONS の
-   * クイックフィルタ .session-filter と同じ形)。ツリーの縦スクロール (.file-tree)
-   * の上端に貼り付き、下を流れる行を地で隠す。横のスクロールは区画ごと
-   * (.tree-root) なので、検索欄は横には流れない。 */
+  /* ツリーをスクロールしても常時表示 (SESSIONS の .session-filter と同様)。
+   * .file-tree の縦スクロール上端に sticky で固定し、横スクロールは区画ごと
+   * (.tree-root) に分離されているため検索欄は横へ流れない。 */
   position: sticky;
   top: 0;
   z-index: 1;
@@ -4188,8 +4032,7 @@ button.session-tab {
   background: var(--bg-alt);
 }
 
-/* 検索ボックス直下のオプション行 (.gitignore トグル、kawaz r55m127)。
- * 入力欄と同じ左端に揃え、結果リストより弱いテキストで従属を示す。 */
+/* 検索ボックス直下の .gitignore トグル行。入力欄と左端を揃え、控えめな色で従属を示す。 */
 .tree-search-option {
   display: flex;
   align-items: center;
@@ -4209,9 +4052,8 @@ button.session-tab {
   list-style: none;
   margin: 0;
   padding: 0;
-  /* 長いパスは省略せず横スクロールで見せる (kawaz r55m76 / m78)。行 (li) を
-   * 内容幅にするため min-content を敷き、はみ出し分をここでスクロールする。
-   * スクロールバーは邪魔なので出さない (スクロールはできる)。 */
+  /* 長いパスは省略せず横スクロールで見せる。行 (li) を内容幅にするため
+   * min-content を敷き、はみ出しをここで吸収する (スクロールバーは非表示)。 */
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -4222,8 +4064,7 @@ button.session-tab {
   align-items: center;
 }
 
-/* お気に入りの星は行末に置くが、パスが長くて横スクロールしている時も
- * 画面内に留まってほしい (kawaz r55m82) ので右端に sticky で貼る。 */
+/* 横スクロール中もお気に入りの星が画面右端に留まるよう sticky で固定する。 */
 .file-search-list > li > .tree-fav-toggle {
   position: sticky;
   right: 0;
@@ -4235,14 +4076,12 @@ button.session-tab {
   background: var(--bg-alt);
 }
 
-/* 検索結果行: パス全体を 1 本の文字列で出す (kawaz r55m76 — 同名ファイルが
- * 多いリポでは名前だけでは識別できない)。長いパスは省略や折返しをせず
- * 横スクロールで見せる (`.file-search-list` 側が overflow-x)。 */
+/* 検索結果行: 同名ファイルの識別にパス全体が必要なため、省略・折り返しせず
+ * フルパスを 1 行で出し、はみ出しは .file-search-list の横スクロールに任せる。 */
 .file-search-hit {
-  /* inline-flex + min-width:100% で「内容幅、ただし最低でも親幅」にする。
-   * 素の flex だと行が親幅に押し込まれてパスが ellipsis で切れ、親側の
-   * overflow-x が働かない (kawaz r55m78)。min-width があることで hover の
-   * 背景は短いパスの行でも全幅に届く。 */
+  /* inline-flex + min-width: 100% で「内容幅かつ最低でも親幅」にする。
+   * 素の flex だと親幅に押し込まれて ellipsis で切れ、親の overflow-x が効かない。
+   * min-width により短いパスでも hover 背景が全幅に届く。 */
   display: inline-flex;
   min-width: 100%;
   align-items: center;
@@ -4267,10 +4106,9 @@ button.session-tab {
   color: var(--fg-muted);
 }
 
-/* Per-DirNode "+ 新規ファイル" affordance (kawaz r46 mid=24). Sits inside
- * .tree-row-line as a flex sibling of the row button, next to (before) the
- * ★ toggle so both trailing affordances line up at the pane edge. Same
- * "small glyph, generous touch target" split as .tree-fav-toggle. */
+/* Per-DirNode "+ 新規ファイル" affordance. Flex sibling inside .tree-row-line
+ * beside the ★ toggle so trailing actions align at the pane edge, sharing the
+ * same small-glyph / generous-touch-target split as .tree-fav-toggle. */
 .tree-new-file-toggle {
   flex: 0 0 auto;
   display: inline-flex;
@@ -4331,12 +4169,10 @@ button.session-tab {
   font-size: var(--font-size-sm);
 }
 
-/* Per-FileNode delete affordance (kawaz r46 m25). Only rendered while the row
- * is selected — the "select then act" pattern makes the destructive action
- * discoverable but never present on every row. Same "small glyph, generous
- * touch target on coarse pointers" split as .tree-fav-toggle / .tree-new-file-toggle,
- * hover color shifts to --danger so it reads as destructive. Confirmation
- * lives in FileTree.tsx's onDelete via window.confirm(). */
+/* Per-FileNode delete affordance, rendered only while the row is selected so
+ * destructive actions stay discoverable without cluttering every row. Shares
+ * the coarse-pointer touch target split; hover shifts to --danger. Confirmation
+ * is handled in FileTree.tsx via window.confirm(). */
 .tree-delete-toggle {
   flex: 0 0 auto;
   display: inline-flex;
@@ -4467,8 +4303,7 @@ button.session-tab {
   padding-bottom: 12rem;
   background: var(--bg);
   color: var(--fg);
-  /* 閲覧側 .viewer-body と合わせる (kawaz r46 mid=23): 編集中も同じ等幅・
-   * 同じ文字サイズで、コード見た目のまま編集できる。 */
+  /* 閲覧側 .viewer-body と等幅フォント・サイズを揃え、編集中も同じ見た目にする。 */
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: var(--font-size-md);
   line-height: 1.5;
@@ -4524,12 +4359,10 @@ button.session-tab {
 .viewer-preview {
   padding: var(--space-11) var(--space-13);
   overflow: auto;
-  /* 読み通す文書なので、UI ラベルの段ではなく本文の段で組む (kawaz r119 m13)。
-   * Timeline の密度はここには持ち込まない。 */
+  /* 読み通す文書のため UI ラベルではなく本文スケールで組み、Timeline の密度は持ち込まない。 */
   font-size: var(--font-size-2xl);
   line-height: var(--md-leading);
-  /* .viewer-body / .file-editor-body と同じ意図の末尾余白 (kawaz r46 mid=43):
-   * floating composer がプレビュー末尾を隠して見ながら書けない。 */
+  /* .viewer-body / .file-editor-body と同じ末尾余白: 浮動 composer がプレビュー末尾を隠すのを防ぐ。 */
   padding-bottom: 12rem;
 }
 
@@ -4559,8 +4392,7 @@ button.session-tab {
 
 .md-task-checkbox {
   flex: none;
-  /* Tap target on touch without inflating the visual box (kawaz uses this
-   * from a phone to answer arbitration files). */
+  /* Enlarge the touch tap target without inflating the visual checkbox. */
   margin: 0;
   padding: var(--space-6);
   accent-color: var(--accent);
@@ -4586,10 +4418,9 @@ button.session-tab {
   margin: 0;
 }
 
-/* A failed toggle reports at its own item, not in a banner the user has
- * scrolled past (kawaz r55 m125). The row flashes once on the way back to its
- * old state — the checkbox springing back is otherwise easy to miss — and then
- * holds a persistent outline so the item stays findable after the flash. */
+/* Report toggle failures inline on the item itself rather than in a banner the
+ * user may have scrolled past. Flash once while snapping back so the revert is
+ * noticeable, then hold a persistent outline so the failed item stays findable. */
 .md-task-item-error {
   border-radius: 0.35rem;
   outline: 1px solid var(--danger);
@@ -4759,9 +4590,8 @@ button.session-tab {
   white-space: nowrap;
 }
 
-/* ファイル再取得ボタン (FileViewer.tsx、kawaz 2026-07-14 task #23)。
- * viewer-header の path 直後、他 header 要素 (banner, mode-toggle) の前に置く。
- * ページ全体の topbar reload とは別で、fs_read の再フェッチだけを掛ける。 */
+/* ファイル再取得ボタン (FileViewer.tsx)。viewer-header の path 直後に配置し、
+ * topbar リロードとは別に fs_read の再フェッチだけを行う。 */
 .viewer-refetch {
   background: none;
   border: none;
@@ -4786,18 +4616,13 @@ button.session-tab {
   padding: var(--space-13);
 }
 
-/* Failure states (kawaz r76 m76) — the single look for every "you are
- * somewhere that isn't there, or that can't be read" screen: a file address
- * naming nothing, a path this session may not read, a URL naming a session or
- * room that is gone, a structurally unknown path, a transcript that would not
- * load. They differ in glyph, words and recovery; the layout, spacing and
- * colour live only here, so the family reads as one thing however the reader
- * arrives at it.
+/* Failure states — unified layout for missing/unreadable targets (missing file
+ * or route, denied path, deleted session/room, failed transcript load). They
+ * differ only in glyph, wording, and recovery action.
  *
- * All of them sit *beside* the sidebar rather than replacing the screen: being
- * off-route has to stay recoverable by clicking, which a full-page error is
- * not. `.errorview-fill` takes the whole content area, the bare class sits
- * inside whichever pane failed. */
+ * All of them sit beside the sidebar rather than replacing the screen so the
+ * user can recover by clicking. `.errorview-fill` takes the whole content area;
+ * the bare class sits inside whichever pane failed. */
 .errorview {
   display: flex;
   flex-direction: column;
@@ -4869,11 +4694,9 @@ button.session-tab {
   color: var(--accent);
 }
 
-/* The supplemental slot's card treatment. Its one occupant today is "did you
- * mean" (kawaz r55 m152/m153): the failed link re-read as repo-root relative.
- * Derived from the failure itself rather than searched for, so it is one
- * candidate and a confident one — but presented as a link, never a redirect,
- * since being moved somewhere unasked is harder to follow than the error. */
+/* Supplemental slot card, currently used for "did you mean" when a failed link
+ * resolves as repo-root relative. Presented as an explicit link rather than an
+ * auto-redirect so navigation stays predictable. */
 .errorview-suggest {
   margin: var(--space-12) 0 0;
   padding: var(--space-9) var(--space-12);
@@ -4941,9 +4764,7 @@ button.session-tab {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: var(--font-size-md);
   overflow-x: auto;
-  /* .tl-lines と同じ意図の末尾余白 (kawaz r26 mid=16): floating composer
-   * (FAB/panel) がファイル末尾側のコードを隠し、コードを見ながらメッセージが
-   * 書けない。機能は載せない、ただの余白。 */
+  /* .tl-lines と同じ末尾余白: 浮動 composer がファイル末尾のコードを隠すのを防ぐ。 */
   padding-bottom: 12rem;
 }
 
@@ -5149,24 +4970,16 @@ button.session-tab {
   display: flex;
   flex-direction: column;
   overflow-y: auto;
-  /* 背景色を明示 (kawaz r17 mid=59+68、2026-07-15): 未指定 = transparent で、
-   * iOS Safari 等で subpixel gap が生まれると裏 (bg) が透けて「暗い隙間」に
-   * 見えていた。session-tabs / tl-toolbar と同じ bg-alt にして揃える。 */
+  /* 背景色を明示する: transparent のままだと iOS Safari 等の subpixel gap で
+   * 裏の --bg が透けて暗い線に見えるため、session-tabs / tl-toolbar と同じ --bg-alt に揃える。 */
   background: var(--bg-alt);
-  /* 横あふれの clip はここで担う (2026-07-15 playwright-cli で切り分けた
-   * バグ、kawaz r17 mid=53): 以前は子 .tl-lines に overflow-x:hidden を
-   * 付けていたが、overflow-x 単独指定は overflow-y を暗黙 "auto" にキャスト
-   * する CSS 仕様 (visible 以外の片側指定は反対側にも波及) のため、
-   * .tl-lines が 20k px の中身を持ちながら要素自身は 587px に縦 clip され、
-   * 結果として .timeline-view の scrollHeight は clientHeight と同じ = 一切
-   * スクロール不能になっていた (⤒⤓ ボタンも自動 scroll も全滅)。親 (自身)
-   * に overflow-x:hidden を持たせれば同じ clip 効果は得られ、かつ子は
-   * overflow visible のままで縦方向の自然な伸長が親 scrollHeight に届く。 */
+  /* 横あふれの clip はここで担う。子 .tl-lines に overflow-x: hidden を置くと、
+   * CSS 仕様により overflow-y が暗黙に auto へ昇格して .tl-lines 自身が縦 clip され、
+   * 親 .timeline-view のスクロール (⤒⤓ や自動スクロール含む) が効かなくなる。
+   * 親自身で clip すれば子は overflow: visible のまま縦に伸びて親 scrollHeight に届く。 */
   overflow-x: hidden;
   /* 右端のフロートパネル (.tl-auto-open-float) が開いている間だけ、その幅ぶん
-   * 本文を左へ詰める。重ねたままだとパネルの真下の項目が押せず fork 地点を
-   * 選び直せない (issue 2026-08-16-timeline-float-panel-blocks-record-click)。
-   * 値は components/timeline/useSidePanel.ts が実測して入れる (パネル幅は中身で変わる)。 */
+   * 本文を左へ寄せてパネル下の項目を押せるようにする (幅は useSidePanel.ts が実測)。 */
   padding-right: var(--tl-float-reserve, 0px);
   transition: padding-right 180ms ease-out;
 }
@@ -5179,8 +4992,7 @@ button.session-tab {
 
 .tl-toolbar {
   display: flex;
-  /* スマホ幅でボタンが収まらないときは行を折り返す (ボタン内で文字を
-   * 折り返して縦長に潰れるのを防ぐ — kawaz r17 mid=1、2026-07-14)。 */
+  /* 狭幅でボタンが収まらないときはボタン内で改行して潰れないよう行単位で折り返す。 */
   flex-wrap: wrap;
   gap: var(--space-8);
   padding: 0 var(--space-11) var(--space-8);
@@ -5188,11 +5000,10 @@ button.session-tab {
   background: var(--bg-alt);
   position: sticky;
   top: 0;
-  /* sticky ヘッダが後続の tl-line 系要素 (details / img / fold group) より
-   * z 軸で下に潜ると背面に隠れて操作できない (kawaz r17 mid=53 続報、
-   * 2026-07-15)。同一 stacking context 内の後続要素より確実に上に置く。 */
+  /* sticky ヘッダが後続の tl-line 系要素 (details / img / fold group) の背面へ
+   * 潜るのを防ぎ、同一 stacking context 内で確実に前面へ出す。 */
   z-index: 1;
-  /* iOS Safari のダブルタップズームと 300ms tap delay を防止 (kawaz r17 mid=60、2026-07-15)。 */
+  /* iOS Safari のダブルタップズームと 300ms タップ遅延を抑止する。 */
   touch-action: manipulation;
   /* 狭い幅で検索条件のチップを縮めて 1 段に収める判定 (下の @container
    * tl-toolbar) の基準。 */
@@ -5218,11 +5029,9 @@ button.session-tab {
   cursor: default;
 }
 
-/* TL の行の列の上下に置く幅いっぱいのボタン: 最上部の「過去分を上に読み込む」
- * 「過去分を下に読み込む」(.tl-load-older が半分ずつに分ける) と、フィルタ中の
- * 末尾の「TL に戻る」。押すとその場所に TL が現れる (読み込まれる / 戻る) こと
- * を幅で示す (kawaz 2026-11-11)。それ以外の操作のボタンには使わない。
- * プライマリではない控えめな見た目で、どれも同じ見た目にする。 */
+/* TL の行の上下に置く全幅ボタン: 最上部の「過去分を上に/下に読み込む」(.tl-load-older)
+ * と、フィルタ末尾の「TL に戻る」。押すとその位置に TL が展開されることを全幅で示し、
+ * プライマリではない控えめな見た目に揃える。 */
 .tl-wide-button {
   font: inherit;
   font-size: var(--font-size-md);
@@ -5369,17 +5178,14 @@ button.session-tab {
   align-content: start;
   gap: var(--space-5);
   padding: var(--space-8) var(--space-11);
-  /* 横長 pre の幅がここまで伝播してページ横スクロールになるのを遮断
-   * (kawaz r17 mid=33)。overflow-x:hidden は親 .timeline-view で担う
-   * (mid=53 の scroll 死亡 bug の根本原因はここに overflow-x:hidden を
-   * 置いていたこと — 詳細は .timeline-view の同旨コメント)。 */
+  /* 横長 pre の幅が伝播してページ全体が横スクロールするのを遮断する。
+   * overflow-x: hidden は親 .timeline-view に置く (ここに置くと暗黙の
+   * overflow-y: auto で親スクロールが死ぬ — .timeline-view のコメント参照)。 */
   min-width: 0;
   max-width: 100%;
-  /* 最下部に composer パネル高相当の空き (kawaz r17 mid=24、2026-07-15):
-   * floating composer (1on1 FAB/panel) がスマホで末尾メッセージや fold
-   * summary を隠して押しづらい。機能は載せない、ただの余白。末尾の
-   * 「↑最新のプロンプトへ移動↑」はこの余白の上端から置く (下の
-   * .tl-latest-prompt)。 */
+  /* 末尾に composer パネル高相当の余白を確保し、スマホで浮動 composer が末尾の
+   * メッセージや fold summary を隠すのを防ぐ。末尾の「↑最新のプロンプトへ移動↑」は
+   * この余白の上端を基準に配置する (下の .tl-latest-prompt)。 */
   --tl-lines-end-space: 12rem;
   padding-bottom: var(--tl-lines-end-space);
   /* 狭い TL で吹き出しの足元のツールバーを詰める判定 (下の @container
@@ -5437,9 +5243,8 @@ button.session-tab {
   word-break: break-all;
 }
 
-/* raw / pretty の切替タブ (r76m91)。見た目は thinking の original|ja タブに
- * 揃える (.tl-thinking-tab を再利用) — TL 内の小さなモード切替という役割が
- * 同じなので、raw 表示だけ別の意匠を持たせる理由がない。 */
+/* raw / pretty 切替タブ。TL 内の小さなモード切替として thinking の
+ * original | ja タブ (.tl-thinking-tab) と見た目を揃える。 */
 .tl-raw-mode {
   display: flex;
   gap: var(--space-4);
@@ -5473,10 +5278,8 @@ button.session-tab {
   word-break: break-all;
 }
 
-/* 項目ごとの jsonl トグル (kawaz r55 m89)。ラッパ自体は縦 flex なので、
- * 中の吹き出しの align-self (左右振り分け) はこの中で効く。項目は TL の行の
- * 列 (.tl-lines、1 列の grid) にも fold の中 (.tl-guided-content、縦 flex) にも
- * 置かれ、どちらでも項目は幅いっぱいに伸びる。 */
+/* 項目ごとの jsonl トグルラッパ。縦 flex なので中の吹き出しの align-self
+ * (左右振り分け) が効き、TL (.tl-lines) でも fold 内 (.tl-guided-content) でも全幅に伸びる。 */
 .tl-item {
   display: flex;
   flex-direction: column;
@@ -5484,11 +5287,9 @@ button.session-tab {
   min-width: 0;
 }
 
-/* ボタンは通常時ほぼ不可視 (アイテム毎に並ぶと邪魔、kawaz 要望)。hover /
- * focus / 展開中だけ浮かび上がる。位置は項目の右上角に重ね、レイアウトを
- * 一切動かさない (absolute)。右端は ☆ / ⭐ (.tl-item-star) で、その左に並ぶ。
- * ユーザの発言 (.tl-item-controls-above) は右詰めの吹き出しの右上の外側
- * (下の規則)。 */
+/* ボタンは常時ほぼ不可視にし、hover / focus / 展開中だけ表示する。
+ * 項目の右上角へ absolute 配置してレイアウトを動かさない (右端は .tl-item-star、
+ * その左に配置。ユーザ発話 .tl-item-controls-above は吹き出し右上の外側)。 */
 .tl-item > .tl-item-raw-toggle {
   position: absolute;
   top: 0;
@@ -5521,21 +5322,16 @@ button.session-tab {
   }
 }
 
-/* 閉じた項目 (見えている開いた details を持たない fold。判定は「N items」の項目の間隔の規則と同じ) には出さない (kawaz 2026-11-11): 右端をスクロールのために触った指で押してしまうため。項目を開くと出る。jsonl 表示中に閉じた時も同じ (元の行も隠れ、開くとどちらも戻る)。
+/* 閉じた項目 (開いた details を持たない fold) には出さない: 右端スクロール操作時の
+ * 誤タップを防ぐため (開くと表示、jsonl 表示中に閉じても元の行ごと隠す)。
  *
- * 「見えている開いた details を持つ」は「項目の中で一番外側の details の
- * どれかが開いている」と同じ: 見えている開いた details の項目の中の祖先は
- * 全部開いているので一番外側のものも開いており、逆に一番外側のものが開いて
- * いればそれ自体が見えている (項目の外の祖先が閉じていれば項目ごと見えない)。
- * 一番外側は「項目の中で別の details の中に無い」(`:not(.tl-item details
- * details)`、項目は入れ子にならない) と構造だけで書ける。
+ * 「見えている開いた details を持つ」は「項目内の最外 details のいずれかが開いている」
+ * と同値なので、`:not(.tl-item details details)` と構造だけで表現する。
  *
- * Design rationale: 「閉じた details の中に無い」(`:not(details:not([open])
- * details)`) とは書かない。:has の引数の中で祖先の [open] を見ると、どこかの
- * details が開閉するたびに Chrome がその details の子孫を全部 style の計算に
- * 掛け直す (サイドバーの SESSIONS の fold を開くと中の 3,783 要素、6 倍遅延で
- * 約 50ms)。[open] を見るのが判定する details 自身だけなら、計算し直すのは
- * 開閉した details の祖先だけで済む (同じ開閉で 26 要素)。 */
+ * Design rationale: `:not(details:not([open]) details)` のように祖先の [open] を
+ * :has 内で参照すると、details 開閉のたびに Chrome が全子孫を再計算する
+ * (実測: SESSIONS fold 開閉で 3,783 要素、約 50ms / 6 倍遅延)。判定対象の
+ * details 自身の [open] のみを見る形なら再計算は祖先 26 要素に留まる。 */
 .tl-item:has(details):not(:has(details[open]:not(.tl-item details details))) > .tl-item-raw-toggle {
   display: none;
 }
@@ -5546,11 +5342,9 @@ button.session-tab {
   border-color: var(--accent);
 }
 
-/* jsonl 表示中は項目を残したまま中身だけ元の行に替える (kawaz 2026-11-11):
- * fold の summary (▼ mode 等) はその場に残し、details の中身を隠して、
- * その下に元の行を出す。summary を持たない項目 (tool のカード、say 等) は
- * 丸ごと隠す。表示中に summary を押して閉じたら元の行も隠す (開き直すとまた
- * 出る)。jsonl のトグルと ☆ / ⭐、ユーザの発言の「↑前 | 次↓」は残す。 */
+/* jsonl 表示中は項目の枠を残したまま中身だけ元の行へ差し替える。fold の summary
+ * は残し、details 本文や summary 無し項目を隠して元の行を出す (表示中に summary を
+ * 閉じれば元の行も隠れる)。jsonl トグル・☆/⭐・「↑前 | 次↓」は維持する。 */
 .tl-item-raw-on details > :not(summary) {
   display: none;
 }
@@ -5570,13 +5364,10 @@ button.session-tab {
   margin-top: var(--space-4);
 }
 
-/* 入れ替わるラベルを大きさを変えずに出す部品 (StackedLabels、DR-0058 §3)。
- * 候補を全部同じ升目に重ね、見せない方を visibility で隠す: 箱は一番大きい候補の
- * 大きさのままで、切り替えても周りが動かない。どれを見せるかは箱の data-shown
- * (候補の番号)。候補は 6 つまで (StackedLabels.tsx の STACKED_LABELS_MAX)。
- * 「まとめて許可」のボタンの 3 つのラベル (.permit-grant) と同じ形。使う所:
- * ☆ と ⭐ (StarMark。☆ は文字、⭐ は絵文字で、字の形も送りもフォントで違う)、
- * SESSIONS の並べ替えのボタン (#peers-sort)。 */
+/* 入れ替わるラベルをサイズ固定で表示する部品 (StackedLabels、DR-0058 §3)。
+ * 候補を同じセルに重ね、非表示側を visibility: hidden にすることで最大候補幅を
+ * 保ち周囲のレイアウト揺れを防ぐ。data-shown のインデックスで切替 (最大 6 候補、
+ * STACKED_LABELS_MAX)。用途: ☆/⭐ (StarMark)、SESSIONS 並べ替え (#peers-sort)。 */
 .stacked-labels {
   display: inline-grid;
   place-items: center;
@@ -5600,27 +5391,18 @@ button.session-tab {
   line-height: 1;
 }
 
-/* ⭐ を ☆ の箱に収める (StarMark の fit、kawaz 2026-11-20)。⭐ は絵文字で字の
- * 送りが ☆ より広い (11.2px の字で ☆ は 11.2px、⭐ は Chromium で 14px、WebKit
- * で 16px) ので、⭐ だけ 0.7em に縮めて、箱を ☆ の大きさのままにする。ブックマークの
- * ボタン (SESSIONS の行・検索の結果・セッションのヘッダ) が、ブックマークを付けても
- * 広がらず、周りが動かない。 */
+/* ⭐ を ☆ の箱に収める (StarMark fit)。⭐ は絵文字で字送りが ☆ より広い
+ * (11.2px で ☆ 11.2px に対し ⭐ は Chromium 14px / WebKit 16px) ため、
+ * ⭐ のみ 0.7em に縮めてブックマーク切替時のレイアウト揺れを防ぐ。 */
 .star-mark-fit > :nth-child(2) {
   font-size: 0.7em;
 }
 
-/* 項目の ☆ / ⭐ (BookmarkStar、DR-0058 §3)。どの項目も右上の角に置き、jsonl
- * はその左に並ぶ。ボタンの大きさは隣の jsonl のトグルと同じ高さの正方形 (字の
- * 大きさ 0.6rem + 上下の余白 + 枠) で、中の StarMark を小さい字で真ん中に置く
- * (kawaz 2026-11-20): 項目の先頭の行 (fold の summary など小さい字の行) より
- * 高い箱を置くと、項目の下へはみ出して次の項目との間が詰まって見える。箱は
- * absolute なので項目の高さには入らない (置く前と後で項目の矩形は同じ)。
- * ⭐ (ブックマーク済み) は常に見せ、☆ は jsonl と同じ決まりで出す (hover /
- * focus の間、タッチの端末では常に薄く)。uuid を持たない項目 (位置を持たない
- * 項目) の ☆ は押せない (disabled) ことが分かるように薄くし、カーソルも普通の
- * 矢印にする。z-index は付けない: ユーザの発言の上に出す組は前の項目の領域に
- * 重なるので項目の中身より上に描くが (位置指定の要素なので z-index なしでも
- * そうなる)、sticky な TL のツールバー (z-index: 1) より下にする。 */
+/* 項目の ☆ / ⭐ (BookmarkStar、DR-0058 §3)。各項目の右上角に absolute 配置し、
+ * サイズは隣の jsonl トグルと同じ高さの正方形にして小さい行からはみ出さないようにする。
+ * ⭐ (済) は常時表示、☆ は jsonl と同じ条件で表示 (uuid 無し項目は disabled で淡色化)。
+ * z-index は付けない: 位置指定要素として本文より前面に出しつつ、sticky な TL ツールバー
+ * (z-index: 1) の下へ潜らせるため。 */
 .tl-item {
   --tl-star-size: calc(var(--font-size-3xs) + 2 * var(--space-1) + 2px);
 }
@@ -5781,12 +5563,9 @@ button.session-tab {
   scroll-margin-top: 4rem;
 }
 
-/* fold 展開部 (縦線ガイドの右) に入った行は .tl-line の横 padding を落とす
- * (kawaz r17 mid=51 — devtools 実測で行あたり左右 8px が積み、ガイドの
- * ネストと合わせて thinking が余計にインデントして見えた)。縦 padding は
- * 行間の見やすさのため残す。 */
-/* .tl-item は項目ごとの jsonl トグルのラッパ (r55 m89) — 行そのものは
- * その 1 つ内側に来るので、直下・ラッパ越しの両方を対象にする。 */
+/* fold 展開部 (縦線ガイドの右) の行はガイドのインデントと二重にならないよう
+ * .tl-line の横 padding を落とす (縦 padding は行間のため残す)。 */
+/* .tl-item ラッパ越しに配置される行にも同じ横 padding 打ち消しを適用する。 */
 .tl-guided-content > .tl-line,
 .tl-guided-content details.tl-line,
 .tl-guided-content > .tl-item > .tl-line,
@@ -5818,24 +5597,17 @@ button.session-tab {
   word-break: break-word;
 }
 
-/* --- チャット吹き出し (表示形式統一タスク, kawaz spec):
- * 「timeline のユーザプロンプトとエージェントアウトプットは ROOM のチャット
- * に寄せた表現にしたい」。ROOM チャット (TimelineItem.tsx の .msg 表示) の
- * 角丸・背景・メタ行構成に寄せた見た目を .tl-bubble-* として独自定義する
- * (ROOM 側のクラス/コードは参照のみ、変更しない)。吹き出しになるのは 3 種
- * のみ: 本物のユーザプロンプト (右寄せ, 緑系 .tl-bubble-right) / メイン
- * セッションのアシスタント最終応答 (左寄せ .tl-bubble-left) / ccmsg メッ
- * セージを含むシステムメッセージ (左寄せ・第三者カラー .tl-bubble-peer)。
- * 吹き出しを包む .tl-item が flex-direction:column なので、吹き出し自身は
- * align-self で左右に振り分けるだけで済む (親側の変更不要)。 */
+/* チャット吹き出し (.tl-bubble-*)。ROOM チャット (.msg) に寄せた角丸・背景・
+ * メタ行を独自定義する。対象はユーザプロンプト (右寄せ・緑 .tl-bubble-right)、
+ * メインのアシスタント最終応答 (左寄せ・紫 .tl-bubble-left)、ccmsg 等システム
+ * メッセージ (左寄せ・青 .tl-bubble-peer) の 3 種。.tl-item が縦 flex なので
+ * align-self だけで左右に振り分けられる。 */
 .tl-bubble {
   display: flex;
   flex-direction: column;
   max-width: 85%;
-  /* 横長 pre (md-code / tl-fold-body) が bubble → tl-lines → tl 全体の
-   * 横幅を押し広げてページ横スクロールを生む (kawaz r17 mid=33) のを遮断。
-   * flex 子の暗黙 min-width:auto を潰すことで、内側の overflow-x: auto が
-   * 「はみ出す代わりに自分でスクロールする」ように働く。 */
+  /* 横長 pre が bubble → tl-lines → TL 全体へ伝播してページ横スクロールを生むのを
+   * 遮断する。flex 子の暗黙 min-width: auto を潰し、内側の overflow-x: auto を効かせる。 */
   min-width: 0;
 }
 
@@ -5867,19 +5639,15 @@ button.session-tab {
   --md-surface: var(--bg-alt);
 }
 
-/* ccmsg msg 本文 (CcmsgBubble の msg タブ) はチャット様式: 段落内の単一
- * 改行 (markdown AST の text "\n") をそのまま行分けとして表示する
- * (kawaz r17 mid=13 — 添付リンク前後の改行が潰れて 1 行に繋がっていた)。
- * 文書様式の assistant markdown には適用しない。 */
+/* ccmsg msg 本文 (CcmsgBubble の msg タブ) はチャット様式のため、段落内の単一改行を
+ * 潰さずそのまま表示する (添付リンク前後の改行維持)。文書様式の assistant Markdown には適用しない。 */
 .tl-ccmsg-msg .md p {
   white-space: pre-wrap;
 }
 
-/* kawaz r55 m12: user-authored msg (u1) は restricted markdown で描画する。
- * heading / list / emphasis / autolink 等は解釈せず verbatim なので、行分けは
- * white-space: pre-wrap で表現する (元テキストの改行がそのまま可視化される)。
- * .md-restricted-text は「非 code / 非 blockquote」の連続テキストを 1 塊で
- * 包む span で、そこに pre-wrap を効かせる。 */
+/* user-authored msg (u1) は restricted markdown で描画する。見出しやリスト等は
+ * 解釈せず verbatim のため、非 code / 非 blockquote テキストを包む .md-restricted-text に
+ * white-space: pre-wrap を当てて改行をそのまま表示する。 */
 .md-restricted .md-restricted-text {
   white-space: pre-wrap;
 }
@@ -5983,10 +5751,9 @@ button.session-tab {
   display: none;
 }
 
-/* 💬 のフィルタは人のコメントを並べ、エージェントの側 (comment_reply の返信、btw の
- * 答え) は選んだスレッド (data-thread-open) でだけ出す (DR-0062 §13、kawaz
- * 2026-11-24)。btw は質問と答えが 1 つの項目なので、答えの吹き出しと前の試行、足元を
- * 隠す。 */
+/* 💬 フィルタでは人のコメントを一覧し、エージェント側 (comment_reply の返信、
+ * btw の回答) は展開中のスレッド (data-thread-open) のみ表示する (DR-0062 §13)。
+ * btw は質問と回答が 1 項目のため、回答吹き出し・過去の試行・足元だけ隠す。 */
 .tl-lines[data-filter="comment"] > .tl-item[data-comment-agent]:not([data-thread-open]) {
   display: none;
 }
@@ -6016,9 +5783,8 @@ button.session-tab {
   display: none;
 }
 
-/* スレッドの間の線は TL の日の帯の罫 (.tl-day の ::before / ::after) と同じ太さと
- * 色で、札は持たない (kawaz 2026-11-24)。線の無い項目も太さ 0 の同じ罫を持つ
- * (線が付く・外れる時に太さだけを動かせるように、下の解決の動き)。 */
+/* スレッド区切り線は TL 日付帯の罫 (.tl-day) と同じ太さ・色 (札なし)。
+ * 線の無い項目にも 0px の同じ罫を持たせ、下の解決アニメーションで太さだけ補間できるようにする。 */
 .tl-lines[data-filter="comment"] > .tl-item[data-thread-order] {
   border-top: 0 solid var(--day-band-line);
 }
@@ -6029,25 +5795,14 @@ button.session-tab {
   padding-top: var(--space-11);
 }
 
-/* 解決の付け外しで出入りする項目 (DR-0062 §13、kawaz 2026-11-24): 💬 のフィルタで
- * resolved が切れている時に解決済みにしたスレッドの項目 (開いていればその返信も、
- * 項目の持つスレッドの間の線も) は、薄くなりながら縦に縮んで消え、下の項目が上がって
- * きてその位置に来る。解決を外して並びに戻る時と、resolved のチェックの入り切りも
- * 同じ動きで開く・閉じる。スクロール位置は動かさない (高さが縮むことで詰まる)。
- * 動くのは、フィルタに入った後に解決が変わったスレッドの項目 (data-thread-motion)
- * と、resolved のチェックを切り替えた後の解決済みの項目だけ (comment-threads.ts の
- * ResolveMoves): フィルタに入った時の最初の描画と、他のチェックボックスの入り切りは
- * 動かさない。線は動きのあるリスト (data-comment-motion) の間だけ、付く・外れるのを
- * 太さと余白で動かす (隣のスレッドが一覧の頭になって線を失う時に、線の分だけ跳ねない)。
+/* 解決状態の切替で出入りする項目 (DR-0062 §13): 💬 フィルタで resolved 非表示時に
+ * 解決したスレッドや resolved チェック切替時は、フェードしながら高さを 0 へ縮めて
+ * スクロール位置を保ったまま詰める (data-thread-motion / data-comment-motion のみ
+ * 対象とし、初期描画や他チェックボックス切替では動かさない)。
  *
- * 作り: 隠すのは今までどおり display: none (下の隠れた形の規則と、上のチェック
- * ボックスの規則)。display を allow-discrete で終わりまで残し、高さを auto と 0 の間で
- * 補間する (interpolate-size)。高さが 0 になった後の行の間 (.tl-lines の gap) は、
- * 下の余白を gap の分だけ負にして消える前に詰める。縮んでいる間は押せず、はみ出しを
- * 切る。縮み終わると display: none で支援技術からも外れる。interpolate-size の無い
- * ブラウザと、動きを減らす設定 (prefers-reduced-motion) では動かさず一瞬で切り替わる。
- * 時間はパネルの出入り (.timeline-view の padding-right、.tl-auto-open-float) と
- * 同じ 180ms ease-out。 */
+ * display: none を allow-discrete で終了まで保持し interpolate-size で auto↔0 を補間、
+ * margin-bottom で .tl-lines の gap 分も詰める。非対応ブラウザや prefers-reduced-motion
+ * では即時切替 (時間は他パネルと同じ 180ms ease-out)。 */
 .tl-lines[data-filter="comment"]:not([data-comment-show~="resolved"])
   > .tl-item:has([data-resolved]) {
   height: 0;
@@ -6108,18 +5863,12 @@ button.session-tab {
   cursor: progress;
 }
 
-/* フィルタの中では項目の本文を 5〜6 行分 (8lh。lh は本文の字の normal の行の高さで、ユーザの発言の字の行で約 6 行、markdown の箇条書きで約 5 行) の高さに抑える (kawaz 2026-11-20、
- * DR-0058 §6)。対象は AI の応答・ユーザの発言の吹き出しの本文、許可依頼の
- * 中身 (.permit-content。帯の 🔐 / 🔓 と最後の行の「既読」「まとめて許可」は省か
- * ない)、say の本文 (足元の行の既読は省かない) (useFilterClamp.ts の
- * CLAMPED_BODY_SELECTOR と同じ組)。未読か既読かを見せる所は省略の外に置く
- * (許可依頼は未読なら帯と枠も赤い。.tl-bubble-permit[data-unread])。収まら
- * ない分がある項目 (data-clamped、useFilterClamp が測る) は下の 2 行分を
- * 透明へ向けて薄くし (mask-image の線形グラデーション)、省いていると分かる
- * ようにする。項目をクリックすると広げ (data-expanded)、抑えない。戻す操作は
- * 持たない。フィルタの外では抑えない。人のコメントの吹き出しは本文の字だけを抑え、
- * 頭の行・引用・操作のボタン・「返信」は抑えの外に置く (切れて見えないように)。
- * 💬 のフィルタで開いたスレッドの項目 (data-thread-open) は抑えない (DR-0062 §13)。 */
+/* フィルタ内では項目本文を 5〜6 行分 (8lh) にクランプする (DR-0058 §6)。
+ * 対象は応答・ユーザ発言本文、許可依頼中身 (.permit-content)、say 本文
+ * (useFilterClamp.ts の CLAMPED_BODY_SELECTOR と同期)。未読/既読の識別部や
+ * 操作行・引用はクランプ外に置き、超過時 (data-clamped) は下 2 行を mask-image で
+ * フェードアウトする。クリック展開 (data-expanded) や 💬 フィルタで開いたスレッド
+ * (data-thread-open、DR-0062 §13) では解除する。 */
 .tl-lines[data-filter]
   > .tl-item:not([data-expanded], [data-thread-open])
   > :is(.tl-bubble-right, .tl-bubble-assistant):not(.tl-bubble-comment)
@@ -6192,10 +5941,9 @@ button.session-tab {
   --md-surface: var(--peer-bubble-bg);
 }
 
-/* セッション主 (メインコンテキスト) のアシスタント出力 (kawaz r17 mid=28):
- * 無彩色ではどれが「この画面の主役の発話」か目立たない — 紫系の専用色 +
- * はっきりした枠線。別セッション msg (青系 .tl-bubble-peer) / ユーザ発話
- * (緑系 .tl-bubble-right) と三者三色で見分けが付く。 */
+/* メインコンテキストのアシスタント出力。紫系の専用色と明確な枠線で主役の発話を
+ * 際立たせ、別セッション msg (青 .tl-bubble-peer) / ユーザ発話 (緑 .tl-bubble-right)
+ * と三者三色で見分ける。 */
 .tl-bubble-assistant .tl-bubble-body {
   background: var(--assistant-bubble-bg);
   border: 1px solid var(--assistant-bubble-border);
@@ -6244,27 +5992,18 @@ button.session-tab {
   color: var(--warn);
 }
 
-/* TL の末尾の「↑最新のプロンプトへ移動↑」(DR-0054 §10)。行の列の流れに高さを
- * 持たせず、手前に描かれている行の下端に浮かせる (kawaz 2026-11-24): 出ても
- * 隠れても行の列の高さと、その下の一番下の状態の行の位置は変わらない。基準の
- * 箱は行の列 (.tl-lines) で、ボタンを除くと行の列の中身の下端は手前に描かれて
- * いる行の下端なので、末尾の余白の上端から行の間の gap だけ下に置く (隠れて
- * いる行は数えない)。横は行の列の内側の右端 (ユーザの発言の吹き出しの右端と
- * 同じ)。置き場がユーザの発言の側なので、地・枠・文字の色を枠だけの accent で
- * なくユーザの発言の吹き出し (`.tl-bubble-right .tl-bubble-body`: 地は
- * --user-bubble-bg、枠線なし、文字は --fg) に合わせる (kawaz 2026-11-22)。最新の
- * 発言が見えている間とフィルタの間は hidden で隠す。
+/* TL 末尾の「↑最新のプロンプトへ移動↑」(DR-0054 §10)。行の列のフローに高さを
+ * 持たせず .tl-lines 基準で末尾余白の上端から gap 分だけ下に浮かせ、表示切替で
+ * レイアウトが動かないようにする。ユーザ発話側 (右端) に置くため配色はユーザ吹き出し
+ * (--user-bubble-bg、枠線なし、--fg) に揃え、最新発話が見えている間とフィルタ中は hidden。
  *
  * Design rationale: 手前の行を CSS anchor positioning のアンカーにしない。
- * 1007 行の TL で確かめると (2026-11-24)、全ての行に anchor-name を付けると
- * Chromium の layout が 1 回約 100ms から約 1770ms になった。付ける行を selector
- * で絞ると、行を 1 つ足す時の WebKit の再計算が約 3ms から、最後の項目とその
- * 後ろ (`:nth-last-child(1 of …) ~`) で約 2200ms、ボタンの手前の 2 つ
- * (`:has(+ …)`) でも約 40ms になった。末尾の余白から置く形は同じ位置になり、
- * どちらも使わない。
+ * 1007 行の TL で実測したところ、全行に anchor-name を付けると Chromium の layout が
+ * 約 100ms → 約 1770ms に悪化し、セレクタで末尾だけ絞っても行追加時の WebKit 再計算が
+ * 約 3ms → 約 2200ms (`:nth-last-child(1 of …) ~`) / 約 40ms (`:has(+ …)`) に増えた。
+ * 末尾余白基準の絶対配置ならどちらも使わず同じ位置に置ける。
  *
- * 字は TL の本文と同じ大きさ (kawaz 2026-11-25)。形を借りている「既読」の
- * ボタンの小さな字にはしない。「↓先頭に移動↓」も同じ。 */
+ * 文字サイズは TL 本文と同じ --font-size-2xl に揃える (「↓先頭に移動↓」も同様)。 */
 .tl-latest-prompt {
   font-size: var(--font-size-2xl);
   position: absolute;
@@ -6332,12 +6071,9 @@ button.session-tab {
   font-variant-numeric: tabular-nums;
 }
 
-/* 吹き出しの足元の行 (BubbleFooter、全吹き出し共通)。左から 時刻 →
- * 翻訳タブ → 付随ボタン。タブとボタンは hover ツールバーで、時刻と同じ行に同居
- * させる (kawaz: 「常時非表示、hover で出現」) — ツールバーは opacity だけで
- * 隠すので場所は常に確保されており、hover しても行の高さが動かない。本文の
- * 上に重ねる案は 1 行目の右端を隠し、出し入れする案はレイアウトが跳ねるので
- * 採らない。右寄せの吹き出しは時刻を右端に置く (timeAtEnd)。 */
+/* 吹き出しの足元行 (BubbleFooter、全吹き出し共通)。時刻・翻訳タブ・付随ボタンを
+ * 同じ行に並べる。hover ツールバーは opacity のみで隠して場所を常時確保し、
+ * hover 時のレイアウト跳ねや本文 1 行目の遮蔽を避ける。右寄せ吹き出しは時刻を右端に置く (timeAtEnd)。 */
 .tl-bubble-footer {
   display: flex;
   align-items: center;
@@ -6383,8 +6119,7 @@ button.session-tab {
   overscroll-behavior-x: contain;
   align-items: center;
   gap: var(--space-5);
-  /* 出入りは即時。メニューを外側クリックで畳んだ直後に ☰ 側がふわっと
-   * 消えるのは、閉じたことの余計な残像になる (kawaz r278m23)。 */
+  /* 出入りは即時。メニューを外側クリックで閉じた直後に ☰ がフェードで残ると余計な残像になるため。 */
   opacity: 0;
 }
 
@@ -6538,22 +6273,14 @@ button.session-tab {
   min-width: 0;
 }
 
-/* --- Markdown rendering (DR-0010): assistant text segments only, walked
- * from mdast into JSX by markdown-view.tsx. Kept compact (small margins) to
- * match kawaz's "無駄な空白を増やし過ぎない" spec for the timeline — this is
- * a chat transcript, not a rendered document.
+/* Markdown rendering (DR-0010): assistant text segments walked from mdast into
+ * JSX by markdown-view.tsx. Kept compact for chat transcripts without excess
+ * vertical whitespace.
  *
- * 組版の骨格は 2 つの比で決まり、この節はどちらも「比」として書いてある
- * (kawaz r119 m13「全体的に何か詰まってて読みにくい」):
- *
- *   1. 段落間隔 > 行間。同じだと段落の切れ目が行の切れ目に埋もれ、文章が
- *      ひと塊の壁になる。Timeline も文書も、この不等号は保つ。
- *   2. 見出しの上余白 > 下余白。見出しは直後の本文に属するので、上に離して
- *      下に寄せる。等間隔だと前の節の末尾にぶら下がって見える。
- *
- * 比だけを共有し、実際の値は文脈で変える — 会話 (.md 単体) は密度優先の
- * 小さい値、文書 (.viewer-preview .md、下のブロック) は読み通す前提の
- * 大きい値。 */
+ * 組版の骨格は 2 つの比で決め、文脈によって実際の値だけを切り替える
+ * (会話 .md は密度優先、文書 .viewer-preview .md は通読向け):
+ *   1. 段落間隔 > 行間 — 同じだと段落の切れ目が行間に埋もれて壁になる。
+ *   2. 見出しの上余白 > 下余白 — 直後の本文への帰属を明確にする。 */
 .md {
   line-height: var(--md-leading-tight);
   /* 地の文の切れ目のない長いトークン (絶対パス・URL) は行の途中で折り返し、
@@ -6577,17 +6304,10 @@ button.session-tab {
   margin: var(--space-10) 0;
 }
 
-/* 見出しの階層 (kawaz r119 m14「見出しに関しても雑さが拭えない」)。
- *
- * 旧: 全レベルが accent 一色 + サイズ差だけ。2 つ壊れていた —
- *   1. 見出しがリンクと同じ色になり、リンクの色が「押せる」の印でなくなる
- *   2. 色が同じでサイズだけが違うと、単独で現れた見出しが何段目か分からない
- *      (前後の見出しと並べて比べないと判定できない = 拾い読みで効かない)
- *
- * 新: 色は本文の最も強い色 (--fg-strong) に統一して accent をリンクへ返し、
- * 階層は **サイズ・上の余白・罫** の 3 つで出す。3 つとも「上ほど強い」で
- * 揃うので、1 個だけ見えている状態でも段が読める。h5/h6 は本文とサイズが
- * 並ぶので、そこだけ濃さを落として「これ以上は細目」であることを示す。 */
+/* 見出しの階層。全レベルを accent 一色にするとリンク色と競合し、単独で見えたときに
+ * 階層も判別できない。色は --fg-strong に統一して accent をリンクへ返し、
+ * サイズ・上余白・罫の 3 軸を「上ほど強い」で揃えて単体でも段が読めるようにする。
+ * 本文と同サイズの h5/h6 は濃さを落として細目を示す。 */
 .md h1,
 .md h2,
 .md h3,
@@ -6771,28 +6491,18 @@ button.session-tab {
   border-top: 1px solid var(--md-hr-rule);
 }
 
-/* Markdown セクション折り畳み (kawaz r151 m41)。`##` 以深の見出しを
- * 「見出し + 配下」の入れ子 <section> に組み直したものが .md-sec で、
- * 開閉の三角 (▶/▼) と、展開中の左端の縦ガイドを持つ。
+/* Markdown セクション折り畳み。`##` 以深の見出しを「見出し + 配下」の入れ子
+ * <section> (.md-sec) に組み直し、開閉三角 (▶/▼) と展開中の左縦ガイドを持つ。
  *
- * 三角は見出しの左の溝に絶対配置する — 行内に置くと見出しが flex item に
- * なり、h2 の罫 (border-bottom) が文字幅までしか伸びなくなる。溝の分は
- * .md 自身の padding-left で確保するので、負の left が viewer の内側余白を
- * はみ出して切れることはない。
- *
- * 余白は折り畳み導入前と同じでなければならないので、section / head / body の
- * どれにも上下 padding と border を置かない — 見出しと本文の margin はこれらを
- * 貫通して collapse し、以前と同じ間隔に落ち着く。縦ガイドも絶対配置なので
- * 通常フローに触らない。
- *
- * 閉じた section の中身は unmount せず display:none で隠す: プレビューの
- * in-view search は描画済みテキストを辿るし、閉じた節の中への見出しリンクは
- * 「まず対象要素を見つけてから祖先を開く」(revealMarkdownAnchor)。 */
+ * 三角は見出し左の溝に絶対配置する (行内配置だと見出しが flex item になり h2 の
+ * border-bottom が文字幅で止まる)。溝幅は .md 自身の padding-left で確保する。
+ * section / head / body には上下 padding・border を置かず、見出しと本文の margin が
+ * 貫通 collapse して折り畳み導入前と同じ余白を保つ。
+ * 閉じた中身は unmount せず display: none で保持する (in-view search 走査と
+ * 見出しリンクによる自動展開 revealMarkdownAnchor のため)。 */
 .md-sections {
   --md-sec-caret: 1.4em;
-  /* 入れ子 1 段ぶんのインデントはキャレットの溝と同じ幅 (kawaz r151m47:
-   * 「余白込みで▼と同じ幅分で十分」) — 縦ガイドの列とキャレットの列が
-   * 同じグリッドに乗る。 */
+  /* 入れ子 1 段のインデントはキャレット溝と同幅にし、縦ガイドとキャレットを同じグリッドに揃える。 */
   --md-sec-indent: var(--md-sec-caret);
   padding-left: var(--md-sec-caret);
 }
@@ -6895,9 +6605,8 @@ button.session-tab {
   background: var(--accent);
 }
 
-/* kawaz r55 m77: `<details>`/`<summary>` は markdown 中で唯一構造として解釈する
- * HTML (markdown-view.tsx の foldDetailsBlocks 参照)。RoomList 等の既存折り畳み
- * と同じく marker はデフォルトのまま活かす。 */
+/* <details>/<summary> は Markdown 中で唯一構造として解釈する HTML
+ * (markdown-view.tsx の foldDetailsBlocks)。他の折り畳みと同様に既定 marker を活かす。 */
 .md-details {
   --md-details-bg: color-mix(in oklab, var(--md-surface), var(--fg) 5%);
   --md-details-rule: color-mix(in oklab, var(--md-surface), var(--fg) 20%);
@@ -6917,8 +6626,7 @@ button.session-tab {
   padding: var(--space-3) 0;
   cursor: pointer;
   font-weight: 600;
-  /* 本文と同じ色にする (kawaz r55m85): accent はリンク色なので、クリックで
-   * 遷移する要素だと誤読される。開閉であることは marker が示している。 */
+  /* 本文と同色にする: accent はリンク色のため遷移と誤認されやすい (開閉は marker で示す)。 */
   color: inherit;
   touch-action: manipulation;
 }
@@ -6947,10 +6655,9 @@ button.session-tab {
   color: var(--fg-muted);
 }
 
-/* Markdown links pointing at files rather than off-app URLs (kawaz r55
- * m116/m117). Opens the FileViewer, so it reads as a normal in-app link
- * (`.md a` already colors it) and only carries the dotted underline that
- * distinguishes "opens a file here" from "leaves the app". */
+/* Markdown links pointing at files rather than external URLs. Opens FileViewer,
+ * so it keeps the standard link color from `.md a` and adds a dotted underline
+ * to distinguish in-app file opens from external navigation. */
 .md-path-link {
   text-decoration-style: dotted;
   text-underline-offset: 0.15em;
@@ -7025,14 +6732,10 @@ a.md-prose-file-link {
   line-height: 1.55;
 }
 
-/* 描いて見せるコードブロック (DR-0010 §12、FenceFigure.tsx)。罫で囲んだ
- * 1 つの箱に、上から切り替えの列 (「描画 / ソース」のタブと mermaid の配色。
- * TL の小さなタブ .tl-thinking-tab)、描画できない時の理由の文、図かソースを
- * 置く。コピー
- * ボタンは箱を包む .code-copy-frame に付き、箱の左上の真上 (箱の外) に出る
- * ので、箱の中のタブとは重ならない。下の余白はコードの塊と同じだけ包みの
- * 外に取る (上は .code-copy-frame の規則が取る。詳細度 0 にして、.md の
- * 末尾の子の余白 0 に負けるようにする)。 */
+/* 描画するコードブロック (DR-0010 §12、FenceFigure.tsx)。罫で囲んだ枠に
+ * 切替バー (描画 / ソースタブ・Mermaid 配色)、エラー理由、図またはソースを積む。
+ * コピーボタンは外側の .code-copy-frame の左上外側に出るため内部タブと重ならない。
+ * 下余白はコードブロックと同じ量を詳細度 0 で取り、.md 末尾の margin-bottom: 0 に譲る。 */
 :where(.md .code-copy-frame:has(> .md-figure)) {
   margin-bottom: var(--space-10);
 }
@@ -7252,9 +6955,8 @@ a.md-prose-file-link {
  * 1rem のとき h1 が 1.25rem では「大きい文字の段落」にしか見えず、かといって
  * 段を足すと 1 箇所でしか使わないトークンが増える (design-tokens.md の
  * 「em 指定は意図的」に該当)。 */
-/* 幅の上限は設けない (kawaz r151m19)。46em の行長キャップを敷いていたら、
- * 表が狭い箱に押し込まれてセル内改行だらけになった — この画面の主用途は
- * docs/ の表・コード込み文書を読むことなので、器いっぱいに使う。 */
+/* 幅の上限は設けない。行長キャップを敷くと docs/ の表が狭い箱へ押し込まれて
+ * セル内改行だらけになるため、プレビュー領域いっぱいに広げる。 */
 
 .viewer-preview .md p {
   margin: var(--space-12) 0;
@@ -7348,13 +7050,9 @@ a.md-prose-file-link {
   word-break: break-word;
 }
 
-/* 表示形式統一タスク (kawaz spec): fold 対象アイテム (thinking/tool_use/
- * tool_result/meta 行/システム由来 user メッセージ) は全て「▶ 時刻 ラベル」
- * の同一 1 行 summary 形式に揃える — list-style:none はブラウザ標準の
- * disclosure marker を消すので (Safari は ::-webkit-details-marker 側)、
- * 開閉 affordance の ▶/▼ を ::before で自前描画して全ブラウザ統一する。
- * .tl-fold-group (「N thinkings + M items」の外枠) も同じマーカーを使うので
- * セレクタを併記。 */
+/* fold 対象アイテム (thinking / tool_use / tool_result / meta 行 / システム由来 user)
+ * はすべて「▶ 時刻 ラベル」の 1 行 summary 形式に統一する。ブラウザ標準の marker を
+ * 消して ::before で ▶/▼ を自前描画し全ブラウザで揃える (.tl-fold-group も共通)。 */
 .tl-fold summary,
 .tl-fold-group summary {
   cursor: pointer;
@@ -7416,15 +7114,13 @@ a.md-prose-file-link {
 .tl-fold:not([open]) > .tl-task-notification-summary .tl-summary-decoration {
   background: var(--bg-alt);
   border: 1px dashed var(--border);
-  /* kawaz r99m37: この 2 種はチップ背景が地の色とほぼ同化して見えないため、
-   * チップの左 padding が「余計な先頭スペース」に見える。テキスト開始位置を
-   * 非チップ行の tl-fold-label と揃える (チップはその分左へ張り出す)。 */
+  /* この 2 種はチップ背景が地とほぼ同化して見えないため、左 padding が余計な先頭余白に
+   * 見える。負の margin-left でテキスト開始位置を非チップ行の tl-fold-label と揃える。 */
   margin-left: -0.35rem;
 }
 
-/* idle 通知 (kawaz r46m6: 「でしゃばらせるな」) — Timeline の第 1 層に
- * bold で露出させず、時刻の隣に淡色 sans-serif の compact 行として置く。
- * marker (▶/▼) は default disclosure のまま。展開時のみ body が出る。 */
+/* idle 通知。第 1 層で主張しすぎないよう、時刻の隣に淡色 sans-serif の compact 行で置く。
+ * marker (▶/▼) は既定のままとし、展開時のみ本文を表示する。 */
 .tl-agent-idle > summary {
   list-style-position: outside;
   color: var(--muted, #888);
@@ -7669,17 +7365,14 @@ a.md-prose-file-link {
   margin-top: var(--space-4);
   color: var(--fg-muted);
   font-size: var(--font-size-md);
-  /* thinking にも「通常出力に次ぐ」メッセージ枠を当てる (kawaz r17 mid=40):
-   * アシスタント出力 (assistant-bubble、実線 + 濃い背景) と同系統の色で、
-   * 破線 + 薄い背景により格の違いを見せる。フォントサイズは従来の小ささを
-   * 維持。 */
+  /* thinking にも通常出力に次ぐメッセージ枠を当てる。アシスタント出力 (実線 + 濃い背景)
+   * と同系統の色に破線 + 薄い背景を使い、文字サイズは控えめにして格の違いを示す。 */
   background: var(--assistant-bubble-bg);
   --md-surface: var(--assistant-bubble-bg);
   border: 1px dashed var(--assistant-bubble-border);
   border-radius: 0.5rem;
   padding: var(--space-6) var(--space-8);
-  /* 左寄せメッセージの慣習に合わせた右側余白 (kawaz r20、2026-07-15):
-   * .tl-bubble の max-width: 85% と同じ「左の発話」シグナル。 */
+  /* 左寄せメッセージの慣習に合わせ、.tl-bubble と同じ max-width: 85% で右余白を残す。 */
   max-width: 85%;
 }
 
@@ -7735,10 +7428,8 @@ a.md-prose-file-link {
   text-autospace: normal;
 }
 
-/* 訳文を出すタブ (ja(*)) が選ばれている間は、選択色を青でなく琥珀にする:
- * 本文が訳文か原文かを、タブの色だけでぱっと見で分かるようにする (kawaz
- * 2026-11-06)。警告の赤系までは行かない注意系の色を、青の選択と同じ塗りの
- * 強さで使う (淡い面だと選ばれていないタブに見える)。 */
+/* 訳文タブ (ja(*)) 選択中は青ではなく琥珀 (--warn) で塗り、タブ色だけで
+ * 訳文表示中と一目で分かるようにする (淡い面だと未選択に見えるため塗りの強さは青と同等)。 */
 .tl-thinking-tab.tl-translated-tab.active {
   background: var(--warn);
   color: var(--bg);
@@ -7751,27 +7442,17 @@ a.md-prose-file-link {
   color: var(--fg-muted);
 }
 
-/* AgentCard は CcmsgBubble と同じ rich バブル (`.tl-bubble.tl-bubble-peer`)
- * を再利用する (kawaz r55m29 裁定「もういいよ ccmsg 形式でさ」)。左寄せ
- * (`.tl-bubble-left`, max-width 85%) で右端 (ユーザエリア) に触れさせず、
- * direction は header 内 badge (`marker + 送信/受信/new`) で示す。以前あった
- * `.tl-agent-card` / `.tl-agent-outbound` / `.tl-agent-inbound` の右寄せ +
- * dashed background 表示は revert 済み — 下記 `.tl-bubble-agent` 系ルールが
- * 後任。 */
+/* AgentCard は CcmsgBubble と同じ rich バブル (`.tl-bubble.tl-bubble-peer`) を再利用する。
+ * 左寄せ (max-width: 85%) で右端のユーザ領域と分離し、direction はヘッダ内バッジ
+ * (`marker + 送信/受信/new`) で示す。 */
 
-/* CcmsgBubble (peer 側) を thinking と同じ折り畳みで包む (kawaz r55 m10,
- * 2026-07-23): TL の主役は TL セッション自身、peer からの ccmsg は参照材料。
- * 左端接触は主役側 (assistant/thinking) の特権にするため、fold 全体を
- * `margin-left` で左端から離す。フォントサイズと本文余白は .tl-thinking-body
- * と揃え、控えめな見た目にする (rich 中身 = hue 色/タブ/LinkedMarkdown は
- * 展開時にそのまま出るので、fold 自体はコンパクトに寄せる)。
+/* CcmsgBubble (peer 側) を thinking と同じ折り畳みで包む。TL の主役はメインセッション
+ * 自身のため、左端接触を主役側 (assistant / thinking) に譲り margin-left で左から離す。
  *
- * この余白は **トップレベル配置に固有** の関心なので `:not(.tl-fold-group *)`
- * で限定する (kawaz r76 m49)。fold group の中 (peer 発のみの ccmsg 行、r55 m14)
- * では FoldGuide が既にインデントを与えており、そこへ更に 1.5rem 乗せると
- * fold 内の他の行より一段深く見え「items の内側にネストされている」
- * ように読める。u1 発を含む行は今も boundary = トップレベルなので、そちらでは
- * 従来どおり左端から離れる。 */
+ * この余白はトップレベル配置に固有なので `:not(.tl-fold-group *)` に限定する。
+ * fold group 内 (peer 発のみの ccmsg 行) では FoldGuide が既にインデントを与えており、
+ * さらに 1.5rem 足すと他行より一段深くネストして見える。u1 発を含む行はトップレベルのため
+ * そのまま左から離す。 */
 .tl-ccmsg-fold:not(.tl-fold-group *) {
   margin-left: var(--space-15);
   max-width: calc(100% - 1.5rem);
@@ -7832,16 +7513,10 @@ a.md-prose-file-link {
   margin-top: var(--space-4);
 }
 
-/* CcmsgBubble (peer 側) の発言者ごと identicon 基調色 (kawaz 2026-07-23
- * rich-unify 続き): ROOM 側 `.msg[style*="--member-hue"]` と同じ hsl 配色を
- * TL のルームメッセージにも適用し、同一発言者が ROOM と TL で同色になる
- * ようにする (hue seed は CcmsgBubble 側で ROOM 側 MsgItem と同一式で導出、
- * `room.membersById.get(from)?.sid ?? from`)。u1 (自分の発話) は
- * `.tl-bubble-ccmsg-user` 側で `--user-bubble-bg` を維持するので --member-hue
- * は付かない。style は外側 .tl-bubble に、背景/ボーダーは内側 .tl-bubble-body
- * (角丸と padding を持つ層) に適用する。 */
-/* 背景 / 左ボーダー 3px / 上ボーダー 1px を `--member-hue` の 1 色で。
- * ROOM 側 `.msg` と同方式・同トークン (oklch)。詳細はそちらのコメント参照。 */
+/* CcmsgBubble (peer 側) の送信者ごとの色分け。ROOM 側 `.msg[style*="--member-hue"]`
+ * と同じ oklch 配色 (背景・左ボーダー 3px・上ボーダー 1px) と同一の hue seed 導出
+ * (`room.membersById.get(from)?.sid ?? from`) を使い、同一発言者が ROOM と TL で
+ * 同色になるようにする。u1 は `.tl-bubble-ccmsg-user` で `--user-bubble-bg` を維持する。 */
 .tl-bubble-ccmsg-peer[style*="--member-hue"] .tl-bubble-body {
   background: oklch(0.96 0.03 var(--member-hue));
   --md-surface: oklch(0.96 0.03 var(--member-hue));
@@ -7881,8 +7556,7 @@ a.md-prose-file-link {
   height: 1.15em;
 }
 
-/* 名前クリックで TL 遷移 (kawaz r46m15: セッションツリーと同じ挙動)。
- * strong の見た目は継承し、リンクである視覚 hint は hover の下線のみ。 */
+/* 名前クリックで対象 TL へ遷移 (セッションツリーと同様)。strong の見た目を保ち hover のみ下線を出す。 */
 .tl-agent-name-link {
   color: inherit;
   text-decoration: none;
@@ -7891,8 +7565,7 @@ a.md-prose-file-link {
   text-decoration: underline;
 }
 
-/* 🤖 の名前のすぐ右に、その agent の model / effort を淡色で並べる
- * (kawaz r46m15、2026-11-06)。取れない時は出さない。 */
+/* 🤖 の名前のすぐ右にその agent の model / effort を淡色で並べる (取得不可時は非表示)。 */
 .tl-agent-model-inline {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: var(--font-size-2xs);
@@ -7916,12 +7589,9 @@ a.md-prose-file-link {
   font-weight: 600;
 }
 
-/* AgentCard 本文 (SendMessage の `message` / Agent spawn の `prompt`)。
- * plain pre-wrap ではなく LinkedMarkdownView で描画する — filepath:line や
- * inline code / list を assistant markdown と同じ体裁で見せる (kawaz r55m29
- * 「ccmsg 形式でさ」)。CcmsgBubble の msg タブと同じく、`.md p` 段落内の
- * 改行を pre-wrap で保つ (SendMessage の message にはハードラップされた
- * プロンプト整形が多く、改行が消えると読めなくなる)。 */
+/* AgentCard 本文 (SendMessage の `message` / Agent spawn の `prompt`) を LinkedMarkdownView で
+ * 描画する。CcmsgBubble の msg タブと同じく `.md p` に pre-wrap を当て、ハードラップされた
+ * プロンプト内の改行を保つ。 */
 .tl-agent-md {
   margin-top: var(--space-4);
 }
@@ -7929,11 +7599,9 @@ a.md-prose-file-link {
   white-space: pre-wrap;
 }
 
-/* AgentCard を CcmsgBubble と同じ hue バブルにする (kawaz r55m29): 内側
- * `.tl-bubble-body` に hue 背景。hue seed は `agent:${name}` (AgentIdentity
- * アイコンと同一) — 同画面で AgentCard とアイコンの色が揃う。
- * kawaz r55m34: 左ボーダー (3px solid hue) は色主張が強いので撤去し、hue の
- * 薄背景のみで識別する (CcmsgBubble = ルームメッセージ側は現状維持)。 */
+/* AgentCard の内側 `.tl-bubble-body` に `agent:${name}` 起点の hue 背景を当てる
+ * (AgentIdentity アイコンと同一シードで同色化)。左ボーダーは色主張が強すぎるため置かず、
+ * 薄い背景色のみで識別する (ルームメッセージの CcmsgBubble 側は左ボーダーを維持)。 */
 .tl-bubble-agent[style*="--member-hue"] .tl-bubble-body {
   background: oklch(0.96 0.03 var(--member-hue));
   --md-surface: oklch(0.96 0.03 var(--member-hue));
@@ -7952,11 +7620,8 @@ a.md-prose-file-link {
   flex: 1;
 }
 
-/* システムメッセージ rich|raw タブ (U2 kawaz spec: 「分類済みシステムメッ
- * セージの details 展開時の本文に rich | raw のタブ切替、ccmsg 吹き出しの
- * msg/raw タブと同じ UI 流儀」)。タブボタン自体は .tl-thinking-tabs/
- * .tl-thinking-tab を再利用する (components/timeline/system-messages.tsx)、以下は rich 側の中身の
- * レイアウトのみを追加する。 */
+/* 分類済みシステムメッセージの rich | raw タブ (ccmsg 吹き出しの msg | raw と共通流儀)。
+ * タブ自体は .tl-thinking-tabs / .tl-thinking-tab を再利用し、以下は rich 側の本文レイアウトのみ定義する。 */
 .tl-sysmsg-fields {
   margin-top: var(--space-5);
 }
@@ -7990,15 +7655,13 @@ a.md-prose-file-link {
   word-break: break-word;
 }
 
-/* task-notification の "event" フィールドだけ等幅 (kawaz spec: 「event 本文
- * は monospace で」) — JSON/イベントログを読みやすくする。 */
+/* task-notification の "event" フィールドは JSON / イベントログを読みやすくするため等幅にする。 */
 .tl-sysmsg-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: var(--font-size-xs);
 }
 
-/* slash-command-invocation のチップ表示 (kawaz spec: 「"/model" + args を
- * チップ風に」)。 */
+/* slash-command-invocation ("/model" + args) のチップ表示。 */
 .tl-sysmsg-chip-row {
   display: flex;
   align-items: center;
@@ -8020,10 +7683,9 @@ a.md-prose-file-link {
   color: var(--fg-muted);
 }
 
-/* TUI の `! <cmd>` 実行 (kawaz r76m20)。ユーザが確実に打ったものなので
- * ユーザ発話と同じ流れに置くが、緑の吹き出しではなく Bash ツール実行と
- * 同系統のカード (.tl-file-tool-card/.tl-bash-* を共用) で描く。畳まないので
- * 代わりに出力側を max-height で抑えてカード内スクロールさせる。 */
+/* TUI の `! <cmd>` 実行。ユーザ入力と同じ流れに置きつつ、緑の吹き出しではなく
+ * Bash ツール実行と同系統のカード (.tl-file-tool-card / .tl-bash-*) で描く。
+ * 折り畳まない代わりに、出力を max-height で抑えてカード内スクロールさせる。 */
 .tl-bashrun {
   display: flex;
   justify-content: flex-end;
@@ -8076,8 +7738,7 @@ a.md-prose-file-link {
   background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
-/* attachment が抱えたファイル本文のプレビュー (kawaz r99 m35)。Read カードの
- * インラインビューアをそのまま使い、その上にパス 1 行 (Files へのリンク) を置く。 */
+/* attachment 内のファイル本文プレビュー。Read カードのインラインビューアを流用し、上にパス 1 行 (Files リンク) を置く。 */
 .tl-attachment-file {
   padding: var(--space-5) var(--space-10) var(--space-7);
 }
@@ -8113,11 +7774,9 @@ a.tl-attachment-file-path {
   font-weight: 600;
 }
 
-/* tools folding (kawaz spec): ユーザプロンプトと次のユーザ向けアシスタント
- * 最終レスポンスの間に挟まる thinking/tool_use/tool_result/meta 行/ccmsg
- * メッセージを含まないシステムメッセージをまとめて 1 グループに折り畳む。
- * 中身は既存の .tl-line 群をそのまま縦に並べるだけなので、外枠は他の fold
- * 要素と同じ薄いトーンに揃える (▶/▼ マーカーは上の .tl-fold と共通定義)。 */
+/* tools folding: ユーザプロンプトと次のアシスタント最終応答の間に挟まる
+ * thinking / tool_use / tool_result / meta 行 / 非 ccmsg システムメッセージを
+ * 1 グループに折り畳む。外枠は他の fold と同じ控えめなトーンに揃える。 */
 .tl-fold-group {
   color: var(--fg-muted);
   font-size: var(--font-size-sm);
@@ -8128,14 +7787,12 @@ a.tl-attachment-file-path {
   margin-top: var(--space-5);
 }
 
-/* 展開 fold の左端縦線ガイド (kawaz r17 mid=45、2026-07-15): クリックで
- * その fold を閉じる — 大量 items を展開した後、summary までスクロールで
- * 戻らずに畳めるように。ガイド (button) + 中身の 2 カラム flex。 */
+/* 展開 fold の左端縦線ガイド。大量の項目を展開した後に summary まで戻らず
+ * クリックで閉じられるようにする (ガイド button + 中身の 2 カラム flex)。 */
 .tl-guided {
   display: flex;
   align-items: stretch;
-  /* ガイドは全展開部 (fold group / items / thinking / tool_use / ...) に
-   * 付くためネストでインデントが積む — 幅と gap は最小限 (kawaz r17 mid=49)。 */
+  /* ガイドはネストした全展開部に付くため、インデント過多を避けて幅と gap を最小限に抑える。 */
   gap: var(--space-4);
   min-width: 0;
 }
@@ -8182,14 +7839,10 @@ a.tl-attachment-file-path {
   gap: var(--space-5);
 }
 
-/* 「N items」の fold を開いた中の項目の間隔 (kawaz 2026-11-11): 項目どうし
- * は詰めて一覧として読めるようにし、開いた項目の下にだけ少し空きを取る。
- * 開け閉めで押した ▶ / ▼ の行が上下に動かないよう、開け閉めする項目
- * (details を持つ項目) の上側の間隔は開閉でも jsonl 表示の切り替えでも変えない。
- * fold でない項目 (吹き出し等) は開け閉めしないので上下に空きを取る。
- *
- * 間隔は gap でなく各項目の margin で持つ (gap は閉じた行どうしの間にも
- * 一律に入るため)。 */
+/* 「N items」fold 内の項目間隔。閉じた行同士は詰めて一覧性を保ち、開いた項目の
+ * 下にだけ空きを取る。開閉や jsonl 切替で押した ▶ / ▼ 行が上下に動かないよう、
+ * details を持つ項目の上側余白は固定し、非 fold 項目のみ上下に空きを取る
+ * (gap だと閉じた行間にも一律に入るため各項目の margin で制御する)。 */
 .tl-fold-group-body > .tl-guided-content {
   gap: 0;
 }
@@ -8215,9 +7868,7 @@ a.tl-attachment-file-path {
   margin-bottom: 0;
 }
 
-/* fold summary の「N thinkings」部の装飾 (kawaz r17 mid=47): thinking 本文
- * (.tl-thinking-body) と同じ紫系 + 破線トーンで、展開せずとも thinking の
- * 在処が判る。 */
+/* fold summary の「N thinkings」装飾。.tl-thinking-body と同じ紫系 + 破線で展開せずとも存在を示す。 */
 .tl-summary-thinkings {
   background: var(--assistant-bubble-bg);
   border: 1px dashed var(--assistant-bubble-border);
@@ -8225,16 +7876,14 @@ a.tl-attachment-file-path {
   padding: 0 var(--space-6);
 }
 
-/* 「N agent messages」部の装飾 (kawaz r38 mid=21): agent 通信カード
- * (.tl-agent-card) と同じ破線トーンで、展開せずとも agent 通信の在処が判る。 */
+/* 「N agent messages」装飾。agent 通信カードと同じ破線トーンで展開せずとも存在を示す。 */
 .tl-summary-agent-messages {
   border: 1px dashed var(--agent-comm-border);
   border-radius: 0.4rem;
   padding: 0 var(--space-6);
 }
 
-/* 「N items」部も同系の装飾 (kawaz r76 m104): 種別ごとの色は持たない
- * 雑多アイテムなので muted の破線トーン。 */
+/* 「N items」装飾。種別固有の色を持たない雑多アイテムのため muted の破線トーンにする。 */
 .tl-summary-items {
   border: 1px dashed var(--border);
   border-radius: 0.4rem;
@@ -8442,9 +8091,9 @@ a.tl-attachment-file-path {
   content: attr(data-label);
 }
 
-/* 帯と空きは見方 (TL 全体と各フィルタ) ごとに決め、全部を描いておいて、今の
- * 見方のものだけを出す。フィルタの切り替えで描き直さない (DR-0050 §5)。
- * フィルタ中の側は上のフィルタの規則が隠す。 */
+/* 日付帯と経過空きはビュー種別 (TL 全体・各フィルタ) ごとに事前描画し、
+ * 現在のビューに属するものだけ表示する (フィルタ切替で再描画しない、DR-0050 §5)。
+ * フィルタ中は上のフィルタルール側で非表示にする。 */
 .tl-lines:not([data-filter]) > [data-tl-views]:not([data-tl-views~="all"]) {
   display: none;
 }
@@ -8508,12 +8157,10 @@ a.tl-attachment-file-path {
   line-height: 1;
   cursor: pointer;
 }
-/* 見方の一番上の帯 (その見方の全ての項目より上) の ↑ は、上に飛ぶ先も
- * 読み足す過去分も無いので隠す: TL 全体と agent の TL では読み込んだ範囲が
- * transcript の先頭から始まっている時 (`data-at-start`)、フィルタの間は常に
- * (フィルタは全ての say / 許可依頼を出している、DR-0050 §5)。`visibility` で
- * 隠し、場所は残す: 札の幅と日付の位置が ↑ の有無で揺れず、日付が罫の中央
- * (↓ と対の位置) に留まる。隠れたボタンはフォーカスも支援技術も受けない。 */
+/* 最上部の日付帯の ↑ は移動先も追加読み込み対象も無いため隠す: TL 全体 / agent TL
+ * では transcript 先頭到達時 (`data-at-start`)、フィルタ中は常に非表示 (DR-0050 §5)。
+ * `visibility: hidden` で場所を保ち、↑ の有無で札の幅や中央揃えが揺れないようにする
+ * (フォーカス・支援技術からも除外される)。 */
 .tl-lines[data-at-start]:not([data-filter]) > [data-tl-top~="all"] .tl-day-step[data-step="up"],
 .tl-lines[data-filter="prompt"] > [data-tl-top~="prompt"] .tl-day-step[data-step="up"],
 .tl-lines[data-filter="search"] > [data-tl-top~="search"] .tl-day-step[data-step="up"],
@@ -8649,17 +8296,12 @@ a.tl-attachment-file-path {
  * JS 側はこの flex-direction を読んで splitter の軸を決める (pane-axis.ts)
  * ので、閾値を持つのはここだけ。 */
 @media (max-width: 720px) {
-  /* 本文は幅いっぱい (Layout の幅 = viewport 幅) を占め、サイドバーが在る間は
-   * その右へ押し出される。押し出されたぶんは Layout の横スクロールで覗く —
-   * 重ねて隠すのをやめたので、本文とサイドバーは同時に画面に居られる幅を
-   * 持たないだけで、どちらもいつでも見に行ける。
+  /* 本文は Layout 全幅 (= viewport 幅) を占め、サイドバー表示中は右へ押し出されて
+   * Layout の横スクロールで行き来する (オーバーレイで本文を覆わない)。
    *
-   * `100vw` でなく `100%` にするのは、Layout 自身の幅が viewport 幅なので
-   * 同じ値になり、かつ縦スクロールバーのぶんを含むかどうかという vw の
-   * ばらつきを持ち込まないため。
-   *
-   * スナップ点をサイドバーと本文の先頭に置くので、指を離した位置がどこでも
-   * どちらかの左端で止まる (= 両方が半端に見えている状態で止まらない)。 */
+   * `100vw` でなく `100%` にすることで、縦スクロールバー幅を含むかどうかの
+   * vw 差異を避ける。スナップ点をサイドバーと本文の先頭に置き、中途半端な位置で
+   * 止まらないようにする。 */
   /* 開いた時の幅がこの境の内側か (スマホの幅) を JS が読む (layout-mode.ts の
    * layoutNarrow)。Timeline のエージェントのリストの既定がこれで決まる。 */
   :root {
@@ -8675,12 +8317,10 @@ a.tl-attachment-file-path {
     scroll-snap-align: start;
   }
 
-  /* 左ペインが出ている間も、本文 (TL、Files のビューア) は sessions の時の
-   * #layout と同じく画面の幅 (.session-panes の幅) のまま (kawaz 2026-12-03
-   * 「スマホでは保つ」)。左ペインは本文の左に足され、その分だけ本文の右が
-   * .session-panes の外に出る (クリップする)。左ペインの幅は比率から決まり
-   * (下限 --pane-list-min、画面に見える本文に --pane-body-min を残す上限)、
-   * 出し入れ・スワイプの途中・sessions の出し入れで本文の幅は変わらない。 */
+  /* 狭幅でも左ペイン表示中の本文 (TL / Files ビューア) は画面幅 (.session-panes 幅) を
+   * 保つ。左ペインを左に足して本文右端をクリップすることで、左ペインやサイドバーの
+   * 開閉・スワイプ中も本文幅が揺れない (左ペイン幅は --pane-list-min 以上、
+   * 本文残幅 --pane-body-min 以上になる上限でクランプ)。 */
   .session-panes:has(> .session-pane-tree:not([hidden])) {
     --pane-tree-width: clamp(
       var(--pane-list-min),
@@ -8749,17 +8389,14 @@ a.tl-attachment-file-path {
     );
   }
 
-  /* この幅ではサイドバーを消さない (kawaz r273 m63)。消しても本文の左に
-   * 見えなくなるだけで、横スクロールで戻れる今の形では「隠す」に意味が無い。
-   * ハンバーガーは代わりにスナップ点の切り替えになる (App.tsx)。 */
+  /* この幅ではサイドバーを display: none で消さない (横スクロールで常に戻れる構造のため
+   * 隠す意味がなく、ハンバーガーボタンはスナップ点の切り替えとして動作する — App.tsx)。 */
   #sidebar.off {
     display: flex;
   }
 
-  /* 上がフォーム、下が一覧 (kawaz r273 m26)。DOM の順 (一覧 → splitter →
-   * フォーム) は変えずに `order` で並べ替える。間の splitter は既定の 0 の
-   * ままなので、その前後に来るよう両端に負と正を振る — フォームだけを前に
-   * 出すと、splitter が一覧より後ろ (= 一番下) に残る。 */
+  /* 縦積みでは上がフォーム、下が一覧。DOM 順 (一覧 → splitter → フォーム) は固定し
+   * `order` で並べ替える (splitter は既定 0 なのでフォームに負、一覧に正を振る)。 */
   #sidebar-panes {
     flex-direction: column;
   }
@@ -8827,10 +8464,8 @@ a.tl-attachment-file-path {
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
   z-index: var(--z-composer);
-  /* kawaz r46 mid=46: D&D ハンドルとしての FAB。touch-action: none が無いと
-   * touch drag がブラウザの pan (背景 TL のスクロール) に取られて「+ の
-   * 1 文字分しか掴めない」ように見える。user-select は長押しでボタン文字や
-   * 背後のテキスト選択が始まるのを止める。 */
+  /* D&D ハンドルとしての FAB。touch-action: none が無いとタッチドラッグが背景の
+   * スクロール (pan) に奪われる。user-select: none は長押しテキスト選択を抑止する。 */
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -8845,10 +8480,8 @@ a.tl-attachment-file-path {
   filter: brightness(1.05);
 }
 
-/* kawaz r26 mid=15: 書きかけの下書きが残ったまま panel を閉じている fab の
- * 存在主張。--warn 系の色 + 時々ビヨンと跳ねるアニメーションで「下書きを
- * 放置している」ことに気づかせる。跳ねは常時でなく周期の一部 (10% まで) に
- * 留めて鬱陶しさを抑える。 */
+/* 下書きを残したまま閉じている FAB の存在通知。--warn 色 + 周期の一部 (10% まで)
+ * だけ跳ねるアニメーションで、煩わしさを抑えつつ下書き放置に気づかせる。 */
 .composer-fab-draft {
   background: var(--warn);
   animation: composer-fab-bounce 3s infinite;
@@ -8856,9 +8489,8 @@ a.tl-attachment-file-path {
   --draft-bounce-height: 1.8rem;
 }
 
-/* kawaz r26 mid=31: 「固い」→ スライムっぽくポヨンポヨン。squash & stretch
- * (潰れ scaleX>1/scaleY<1 ↔ 伸び scaleX<1/scaleY>1 を交互) + 着地の余韻を
- * 2 バウンド分。transform-origin: bottom で地面に付いたまま潰れる。 */
+/* squash & stretch (潰れ ↔ 伸び) + 着地 2 バウンドの弾性アニメーション。
+ * transform-origin: bottom で接地したまま潰れる。 */
 @keyframes composer-fab-bounce {
   0%,
   30%,
@@ -8869,9 +8501,7 @@ a.tl-attachment-file-path {
   4% {
     transform: scaleX(1.18) scaleY(0.78);
   }
-  /* 跳ね上がり: 縦に伸びる。高さは跳ねる要素が --draft-bounce-height で
-   * 自分の大きさに合わせて持つ (kawaz r26 mid=35: FAB は自身の高さ 3.2rem の
-   * 半分強の 1.8rem) */
+  /* 跳ね上がり: 縦に伸びる。高さは要素ごとの --draft-bounce-height で指定 (FAB は 3.2rem に対し 1.8rem)。 */
   9% {
     transform: translateY(calc(-1 * var(--draft-bounce-height))) scaleX(0.88) scaleY(1.16);
   }
@@ -8907,24 +8537,16 @@ a.tl-attachment-file-path {
   border: 1px solid var(--border);
   border-radius: 0.6rem;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
-  /* 上下の余白 (パネルの上下の padding と子の間の gap) は詰める: 見出しの行と
-   * 下の操作の行の上下が空かないように (kawaz 2026-11-25: スマホでは入力中の
-   * 高さが貴重)。左右はそのまま。 */
+  /* 狭幅での縦スペースを確保するため、上下の padding と gap のみ詰める (左右は維持)。 */
   padding: var(--space-5) var(--space-9);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   z-index: var(--z-composer);
-  /* kawaz r46 mid=47: 「テキストエリア外の黒枠内」全体をドラッグハンドルに
-   * する。touch-action: none をパネル面に敷き、入力系の子 (textarea 等) だけ
-   * 下で auto に戻す — こうしないと touch drag がブラウザ pan に奪われて
-   * isPanelDragHandle が許可している余白からも掴めない。
-   * user-select: none も同じ理由でパネル面に必須 (kawaz r46 m49): マウスで
-   * 余白を drag するとブラウザが text selection ジェスチャを開始し、5px
-   * 動いた地点で pointer capture が事実上無効化されて pointercancel が
-   * 発火する → onUp が走って drag 終了 → 次の pointerdown で再開... の
-   * 繰り返しで「数 px ずつしか動かない」症状になる。FAB (button の default)
-   * と header (明示指定済) が動くのはこの user-select 差が理由。 */
+  /* テキストエリア外のパネル面全体をドラッグハンドルにする。touch-action: none を
+   * パネル面に敷いて入力系の子だけ下で auto に戻すことで、余白からのタッチドラッグが
+   * ブラウザ pan に奪われるのを防ぐ。user-select: none も必須: マウスドラッグでテキスト
+   * 選択が始まると約 5px 移動で pointercancel が発火してドラッグが途切れるため。 */
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -8963,19 +8585,16 @@ a.tl-attachment-file-path {
   align-items: center;
   font-size: var(--font-size-lg);
   color: var(--fg-muted);
-  /* kawaz r46 mid=46,47: パネルのドラッグハンドル面。FAB と同じく
-   * touch-action: none が無いと touch drag が pan に奪われて掴めない。
-   * user-select は長押しのテキスト選択抑止。cursor で掴める場所を示す。 */
+  /* パネルのドラッグハンドル面。FAB と同じく touch-action: none で pan 奪取を防ぎ、
+   * user-select: none で長押し選択を抑止する。 */
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   cursor: grab;
 }
 
-/* パネルの閉じるボタン (kawaz r55 mid=70)。SessionSearchPanel の
- * `.session-search-close` と同じ地味な見た目 (背景なし、muted 色、hover で
- * 前景色) に揃える。padding で指のタップ target を稼ぐ (グリフ自体は
- * 0.85rem と小さいため、素の inline サイズでは押しにくい)。 */
+/* パネルを閉じるボタン (.session-search-close と同じ控えめなスタイル)。
+ * グリフ自体は 0.85rem と小さいため padding でタップ領域を確保する。 */
 .composer-panel-close {
   background: none;
   border: none;
@@ -8994,18 +8613,12 @@ a.tl-attachment-file-path {
   background: var(--bg-alt);
 }
 
-/* タッチの端末では、右下の入力欄の小さいボタン (見出しの × と下の行の 📎・📋) の
- * 押せる範囲を、見た目の大きさ・並び・高さを変えずに縦横 2.25rem (3 分割の送信の
- * ボタンのタッチの端末での高さ) に向けて広げる (kawaz 2026-11-25、DR-0035 §1)。
- * 広げるのはボタンの透明な疑似要素で、そこを押すとボタンを押したことになる。
- * 足りない分を両側に半分ずつ出し、隣の押せるもの・パネルの外の手前で止める:
- *  - × の上はパネルの上の padding、下は次の子 (textarea の枠か編集中の帯) との
- *    gap まで。右はパネルの右の padding いっぱいまで出す。左は止めない (宛先の
- *    名前が長い時は名前の端に掛かる) が、宛先のエージェントの select は × の
- *    範囲より手前に置き、select の範囲は削らない
- *  - 📎 と 📋 は操作の行の gap の真ん中で分け、📋 の右は md | source との gap の
- *    真ん中まで。📎 の左はパネルの左の padding まで出して足りない分を補う。上下は
- *    操作の行の中に収まる */
+/* タッチ端末では、入力パネルの小さいボタン (×・📎・📋) のヒット領域を、見た目の
+ * 寸法や行高を変えずに透明疑似要素で 2.25rem (3 分割送信ボタンのタッチ高) へ向けて
+ * 拡張する (DR-0035 §1)。隣接コントロールやパネル外へはみ出さないよう境界で止める:
+ *  - ×: 上下はパネル padding / 次要素との gap まで、右はパネル端まで
+ *    (宛先エージェントの select は × より手前に置きヒット領域を削らない)
+ *  - 📎・📋: 操作行 gap の中央で分割し、📎 の左はパネル padding まで補う */
 @media (pointer: coarse) {
   .session-input-panel :is(.composer-panel-close, .session-input-actions .composer-attach-btn) {
     position: relative;
@@ -9049,9 +8662,7 @@ a.tl-attachment-file-path {
   border-radius: 0.2rem;
 }
 
-/* 宛先 (アイコン + リポ名、kawaz r17 mid=1): AvatarLabel (アイコン + 名前の
- * 一体、gap は .avatar-label が管理) と宛先のエージェントの select を中央揃えで
- * 横並びに。長い repo 名は ellipsis。 */
+/* 宛先 (AvatarLabel とエージェント選択 select の横並び)。長い repo 名は ellipsis で切る。 */
 .session-input-target {
   display: inline-flex;
   align-items: center;
@@ -9218,24 +8829,18 @@ a.tl-attachment-file-path {
   white-space: nowrap;
 }
 
-/* 繋がったボタン: 選択肢を隙間なく 1 つの枠に並べ、外側の角だけを丸め、間を 1 本の
- * 縦線で仕切る。載るのは 3 分割の送信のボタン (.send-split) と、本文の表示形式の
- * md | source と翻訳のタブ (.tl-thinking-tabs、DR-0010 §15、DR-0049 §8。kawaz
- * 2026-11-25: 2 つのボタンでなく合体ボタンに)。ここが持つのは枠と仕切りだけで、区画の
- * 大きさ・字・選ばれた区画の塗りは各部品の規則のまま。区画の枠線は消し、その分を外枠が
- * 持つので、区画の外寸は単独のボタンの時と変わらない。縦に並べる親 (column の flex)
- * の中でも枠が行の幅に伸びないよう、幅は中身に合わせる。 */
+/* 連結ボタン: 選択肢を隙間なく 1 枠に並べて外角のみ丸め、縦線で仕切る。
+ * 3 分割送信ボタン (.send-split)、md | source、翻訳タブ (.tl-thinking-tabs、
+ * DR-0010 §15、DR-0049 §8) で共用する。ここは枠と仕切りのみを持ち、区画のサイズ・
+ * 塗りは各部品側に任せる (区画枠線を外枠へ移すため外寸は単独時と同じ)。 */
 .joined-buttons {
-  /* 角丸、仕切りの幅 (字と字の間隔を受け持つ。線はその真ん中)、区画の最小の幅。
-   * 仕切りの幅と最小の幅は字の幅の単位 (ch) で、使う区画の字の大きさに付いて
-   * 変わる (kawaz 2026-11-25)。 */
+  /* 角丸・仕切り幅・区画の最小幅。ch 単位にして各部品のフォントサイズに自動追従させる。 */
   --joined-radius: 0.4rem;
   --joined-divide: 1.5ch;
   --joined-min: 5ch;
   gap: 0;
   inline-size: fit-content;
-  /* 外枠と仕切りは、選ばれた区画の塗りと同じ色 (--accent) で描く (kawaz
-   * 2026-11-25: ボタンの色で描いた方が 1 つの組としての一体感が分かりやすい)。 */
+  /* 1 つの組としての一体感を出すため、外枠と仕切りは選択中と同じ --accent で描く。 */
   border: 1px solid var(--accent);
   border-radius: var(--joined-radius);
 }
@@ -9259,11 +8864,9 @@ a.tl-attachment-file-path {
   border-end-end-radius: calc(var(--joined-radius) - 1px);
 }
 
-/* 繋がった md | source と翻訳のタブの区画の横の決まり (kawaz 2026-11-25): 字と字の
- * 間隔は仕切りの幅だけで決め、隣り合う 2 つの区画が半分ずつ持つ (選ばれた区画の塗り
- * が仕切りの線まで届く)。両端は角丸の分だけ空ける。短いラベル (md) が細くなりすぎ
- * ないよう、区画に最小の幅を置いて字を中央に寄せる。離れて並ぶ単独のタブ
- * (.tl-thinking-tab) と、字の短い 3 分割の送信のボタンの余白は変えない。 */
+/* 連結された md | source と翻訳タブの横幅調整: 仕切り幅を隣接 2 区画で半分ずつ
+ * 負担して選択塗りが仕切り線まで届くようにし、両端は角丸ぶん空ける。短いラベル
+ * (md 等) が細くなりすぎないよう最小幅を設けて中央揃えにする。 */
 .joined-buttons > .tl-thinking-tab {
   padding-inline: calc(var(--joined-divide) / 2);
   min-inline-size: var(--joined-min);
@@ -9278,11 +8881,9 @@ a.tl-attachment-file-path {
   padding-inline-end: var(--joined-radius);
 }
 
-/* btw・後で・送る の 3 分割のボタン (SendSplitButton、DR-0062 §3、§15): 繋がった
- * ボタン (.joined-buttons) に 3 つの区画を同じ幅で並べる。選ばれている区画
- * (aria-current) は送信のボタンと同じアクセントの地。区画の字は選択で変わらないので幅も動かない。
- * 縦は詰め (28px、タッチの端末で 36px)、横は押しやすい幅を保つ (タッチの端末で最低 44px。
- * kawaz 2026-11-24: 上下が大きいと領域を食う、左右は狭いと押しにくい)。 */
+/* btw・後で・送る の 3 分割ボタン (SendSplitButton、DR-0062 §3, §15)。.joined-buttons に
+ * 3 区画を等幅で並べ、選択中 (aria-current) をアクセント塗りにする。縦領域を圧迫せず
+ * 横の押しやすさを保つため、高さは 28px (タッチ 36px)・幅はタッチで最低 44px にする。 */
 .send-split {
   display: inline-grid;
   grid-auto-flow: column;
@@ -9428,10 +9029,9 @@ a.tl-attachment-file-path {
 }
 
 /* The facts table: term, copy, value in three columns, the value column
- * shared by every row through subgrid so the values start on one line whether
- * a row has a copy button or not. The same at every width, like ENV below
- * (kawaz 2026-11-24): a term and its value stay on one line, and a value
- * longer than its cell scrolls sideways (`.status-scroll`). */
+ * shared by every row through subgrid so values align whether a row has a
+ * copy button or not. Same layout at every width (like ENV below): each term
+ * and value stay on one line, and long values scroll sideways (`.status-scroll`). */
 .status-facts {
   display: grid;
   grid-template-columns: 8.5rem 1.6rem minmax(0, 1fr);
@@ -9470,9 +9070,8 @@ a.tl-attachment-file-path {
   grid-column: 2;
 }
 
-/* A value in one line, never wrapped: longer than its cell, it scrolls
- * sideways with no scrollbar shown (kawaz 2026-11-09: a wrapped value makes
- * its row taller and opens gaps down the table). */
+/* Single-line value that scrolls sideways without a scrollbar (wrapping would
+ * inflate row height and create uneven gaps down the table). */
 .status-scroll {
   display: block;
   min-width: 0;
@@ -9572,9 +9171,8 @@ a.tl-attachment-file-path {
   height: 0.95rem;
 }
 
-/* 成功表示でボタンの寸法を 1px も動かさないための組み (kawaz r259m4)。
- * 絵は常に place を取り続け (成功時は visibility で消えるだけ)、✓ はその上に
- * 絶対配置で重なる。 */
+/* 成功表示でボタン寸法を 1px も動かさないための構造。アイコンは visibility: hidden で
+ * 場所を保持し、✓ をその上へ絶対配置で重ねる。 */
 .status-meta-copy.copied .status-meta-copy-icon {
   visibility: hidden;
 }
@@ -9593,8 +9191,8 @@ a.tl-attachment-file-path {
   opacity: 1;
 }
 
-/* The gauges: the one区画 on its own ground, what the session runs as now.
- * LIVE large, MODEL and EFFORT beside it (each pressed to choose another,
+/* The gauges: the one section on its own ground, showing what the session runs
+ * as now. LIVE large, MODEL and EFFORT beside it (each clickable to override,
  * DR-0041 §6.4), CONTEXT across the bottom with its share of the window as a
  * meter. */
 .status-gauges {
@@ -9981,10 +9579,9 @@ a.tl-attachment-file-path {
   white-space: pre;
 }
 
-/* Masked sensitive value (kawaz r55m134): a bare-looking button so the row
- * still reads as a table cell, with the dotted underline as the only hint
- * that it is clickable. Revealed values drop the accent so a screenful of
- * revealed secrets doesn't look alarming. */
+/* Masked sensitive value: a bare-looking button so the row still reads as a
+ * table cell, with a dotted underline as the only click affordance. Revealed
+ * values drop the accent so a screenful of revealed secrets isn't alarming. */
 .status-env-reveal {
   font: inherit;
   font-family: var(--font-mono, monospace);
@@ -10241,9 +9838,8 @@ a.tl-attachment-file-path {
   cursor: default;
 }
 
-/* r38 mid=6: SIGKILL エスカレーションモードのボタン。SIGTERM を試した後に
- * 表示されるため、通常より一段強い視覚 (danger 色を背景に反転 + 太字) にして
- * 「もう 1 回押したら不可逆」を明示する。 */
+/* SIGKILL エスカレーション時のボタン。SIGTERM 試行後に表示されるため、
+ * danger 背景反転 + 太字で不可逆な操作であることを明示する。 */
 .status-kill-button-force {
   color: var(--bg);
   background: var(--danger);
@@ -10351,10 +9947,9 @@ a.tl-attachment-file-path {
   margin-top: var(--space-4);
 }
 
-/* An entry and its translation tabs (BubbleFooter, the timeline's hover
- * toolbar): the tabs below the entry at every width, as under a timeline
- * bubble, so the entry's text takes the row's whole width (kawaz
- * 2026-11-24). */
+/* An entry and its translation tabs (BubbleFooter): tabs sit below the entry
+ * at every width, as under a timeline bubble, so the entry text uses the full
+ * row width. */
 .status-automode-entry {
   display: block;
   min-width: 0;
@@ -10543,9 +10138,7 @@ a.tl-attachment-file-path {
   display: flex;
   align-items: stretch;
   max-width: 100vw;
-  /* 閉時は handle 幅 (18px、.tl-auto-open-handle) だけ残して収納。値は
-   * handle 幅と同期させること (kawaz r38 mid=65: 44px のまま残っていて
-   * パネルが 26px はみ出していた)。 */
+  /* 閉時は handle 幅 (18px、.tl-auto-open-handle) だけ残して収納する (handle 幅と同期必須)。 */
   transform: translate(calc(100% - 18px), -50%);
   transition: transform 180ms ease-out;
 }
@@ -10561,8 +10154,7 @@ a.tl-attachment-file-path {
 }
 
 .tl-auto-open-handle {
-  /* 細身のグレーつまみ (kawaz r38 mid=63: 44px + accent 色はデカすぎて邪魔)。
-   * タップ領域は縦長で確保し、横幅は最小限。 */
+  /* 細身のグレーつまみ。横幅は最小限に抑え、タップ領域は縦長で確保する。 */
   flex: 0 0 18px;
   width: 18px;
   min-height: 56px;
@@ -10570,8 +10162,7 @@ a.tl-attachment-file-path {
   border: 1px solid var(--border);
   border-right: 0;
   border-radius: 0.4rem 0 0 0.4rem;
-  /* 背景 (bg-alt) と同化してコントラスト不足 (kawaz r38 mid=65) — 一段
-   * 明るいグレーで塗る。 */
+  /* 背景 (bg-alt) と同化しないよう、一段コントラストのあるグレーで塗る。 */
   background: color-mix(in srgb, var(--fg) 18%, var(--bg-alt));
   color: var(--fg);
   font: inherit;
@@ -10665,9 +10256,8 @@ a.tl-attachment-file-path {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 
-/* kawaz r26 mid=68: Status mini panel はスクロールフロー内で .tl-lines の直後 =
- * その padding-bottom 12rem の余白帯の位置に負 margin で引き上げる。末尾まで
- * スクロールしたときだけ見える。 */
+/* Status mini panel は .tl-lines 直後に置き、負 margin で .tl-lines の
+ * padding-bottom 12rem 余白帯へ引き上げて末尾スクロール時のみ見せる。 */
 .tl-bottom-controls {
   margin: -1rem var(--space-11) var(--space-6);
   display: flex;
@@ -10676,8 +10266,7 @@ a.tl-attachment-file-path {
 }
 
 .tl-auto-open legend {
-  /* fieldset 標準の legend は枠線上に半分はみ出し、背後のテキストと重なると
-   * 読めない (kawaz r38 mid=64) — float で通常フローに落として枠内配置に。 */
+  /* fieldset 標準の legend は枠線上に半分はみ出して背後テキストと重なるため、float で枠内配置にする。 */
   float: left;
   padding: 0 var(--space-4) 0 0;
   font-size: var(--font-size-2xs);
@@ -10720,9 +10309,8 @@ a.tl-attachment-file-path {
   font-size: var(--font-size-sm);
   color: var(--fg-muted);
   text-align: left;
-  /* 非対話 (kawaz r135m37): FAB と重なる位置での誤クリック事故防止。表示は
-   * そのまま、クリックだけ下の要素へ完全に通す (button から div へ変更した
-   * 上でのベルト & サスペンダー)。 */
+  /* 非対話: FAB と重なる位置での誤クリックを防ぐため、表示は維持しつつポインタを
+   * 透過させる (div 化に加えた多層防御)。 */
   pointer-events: none;
 }
 
@@ -10885,10 +10473,9 @@ a.tl-attachment-file-path {
   white-space: nowrap;
 }
 
-/* kawaz r26 mid=49: 添付画像の in-app lightbox。standalone PWA (ホーム画面
- * 起動) では新タブに開くと戻る UI が無く脱出不能になるため、overlay 表示 +
- * 「どこを押しても閉じる」(背景/画像タップ、× ボタン、Esc)。モーダルの
- * <dialog> (ImageLightbox.tsx) を画面いっぱいに広げ、暗幕は dialog 自身が持つ。 */
+/* 添付画像の in-app lightbox。standalone PWA では新タブに開くと戻る UI が無く
+ * 戻れないため、モーダル <dialog> (ImageLightbox.tsx) を全画面に広げて暗幕ごと表示し、
+ * 背景・画像タップ / × / Esc のいずれでも閉じられるようにする。 */
 .image-lightbox {
   inset: 0;
   width: 100%;
@@ -11112,10 +10699,8 @@ a.tl-attachment-file-path {
 }
 
 ::highlight(ccmsg-search-current) {
-  /* color を明示しないと、この highlight が最前面に重なった時に文字色が
-   * 下層の色付き highlight の --search-hl-fg でなく要素本来の色 (ダーク
-   * テーマでは白) に解決され、ハイライト bg + 白文字で読めなくなる
-   * (kawaz r76m101)。bg は下層のクエリ色が残るので指定しない。 */
+  /* color を明示しないと最前面に重なったとき文字色が要素本来の色 (ダークテーマでは白)
+   * へ戻ってハイライト背景上で読めなくなる。bg は下層のクエリ色を残すため未指定にする。 */
   color: var(--search-hl-fg);
   text-decoration: underline solid var(--search-current-color) 0.16em;
   text-underline-offset: 0.12em;
@@ -11130,10 +10715,8 @@ a.tl-attachment-file-path {
   display: contents;
 }
 
-/* r46 m3: セッションツリーパネル (Sidebar 下段 section)。ノードは 1 行 =
- * ▶︎/▽ caret + live dot + label (TL リンク) の 3 要素で、条件分岐で表示が
- * 変わる要素は持たない (kawaz r46m3)。caret は子なしノードでも同じ幅の
- * spacer を置いてインデントを揃える。 */
+/* セッションツリーパネル。各ノードは ▶︎/▽ caret + live dot + label (TL リンク) の
+ * 固定 3 要素とし、子なしノードにも同幅のスペーサを置いてインデントを揃える。 */
 .agent-tree-root,
 .agent-tree-children {
   list-style: none;
@@ -11141,8 +10724,7 @@ a.tl-attachment-file-path {
   padding: 0;
 }
 
-/* 子の行の字下げ: 親の行の点から子の行の点まで、段差と見分けられる最小限の
- * 0.5rem (kawaz 2026-11-30「インデントが無駄にデカすぎる」)。 */
+/* 子行のインデントは親子段差が判別できる最小限の 0.5rem に抑える。 */
 .agent-tree-children {
   padding-left: var(--space-8);
 }
@@ -11184,8 +10766,7 @@ a.tl-attachment-file-path {
   cursor: default;
 }
 
-/* kawaz r46 mid=18: 折り返し (ellipsis 切り詰め含む) はせず、パネル側の
- * 横スクロール (.timeline-pane-tree-scroll overflow-x) で全文を見せる。 */
+/* 折り返しや ellipsis 切り詰めはせず、パネル側の横スクロール (.timeline-pane-tree-scroll) で全文を見せる。 */
 .agent-tree-label {
   white-space: nowrap;
   flex: 0 0 auto;
@@ -11197,9 +10778,8 @@ a.tl-attachment-file-path {
   text-decoration: underline;
 }
 
-/* 行のどこを押しても名前のリンクと同じ所へ行く (kawaz 2026-11-30「name しか
- * クリックできない。li 全体でクリックできるべき」)。リンクの当たりを行の箱
- * (.agent-tree-row) いっぱいに広げる。行に指が乗っている間は名前に下線を出す。 */
+/* 行のどこを押しても対象へ遷移できるよう、リンクの当たりを行 (.agent-tree-row)
+ * 全体へ広げる。hover 中は名前に下線を出す。 */
 .agent-tree-row > .agent-tree-label::after {
   content: "";
   position: absolute;
@@ -11210,9 +10790,8 @@ a.tl-attachment-file-path {
   text-decoration: underline;
 }
 
-/* r46 m8 / m12: Teammates / Agents / Workflows の 3 グループ + 完了折りたたみ +
- * workflow フェーズ (title + done/total)。ヘッダ 1 行 + 内側 ul は既存の
- * .agent-tree-root スタイルを流用する。 */
+/* Teammates / Agents / Workflows の 3 グループ + 完了折りたたみ + workflow フェーズ。
+ * ヘッダ 1 行 + 内側 ul は .agent-tree-root のスタイルを流用する。 */
 .agent-tree-panel {
   display: flex;
   flex-direction: column;
@@ -11334,9 +10913,8 @@ a.tl-attachment-file-path {
   flex: 1 1 auto;
 }
 
-/* issue 2026-07-21 (workflow TUI parity, #3): 宣言済みだが未開始 (members 0 /
- * total 0) の phase は「index title」を淡色で見せて、run が今後どこへ進むかの
- * 骨格を示す (TUI 側 /workflows の未着手行と同じ役割)。 */
+/* 宣言済み未開始 (members 0 / total 0) の phase は「index title」を淡色で表示し、
+ * run の今後の進行骨格を示す (TUI 側 /workflows の未着手行と同等)。 */
 .agent-tree-phase-index {
   font-variant-numeric: tabular-nums;
   font-size: var(--font-size-sm);
@@ -11350,8 +10928,7 @@ a.tl-attachment-file-path {
   font-weight: 400;
 }
 
-/* kawaz r46 mid=29: 選択中の agent TL のノード行をハイライト (accent 薄背景 +
- * ラベル強調)。aria-current="true" と対で付く。 */
+/* 選択中 agent TL のノード行ハイライト (accent 薄背景 + ラベル強調、aria-current="true" と対)。 */
 .agent-tree-row-current {
   background: color-mix(in srgb, var(--accent, #4a9eff) 14%, transparent);
   border-radius: 4px;
@@ -11361,11 +10938,9 @@ a.tl-attachment-file-path {
   text-decoration: underline;
 }
 
-/* issue 2026-07-21 (workflow TUI parity, #1/#2): workflow member 行に付く
- * モデル名 / トークン数 / state 注記。ラベル本文とは視覚的に区別できる淡色
- * かつ小さめのサイズで並べる。
- * kawaz r46 mid=37: ハイフンで折り返して行が縦に膨らまないよう nowrap
- * (ツリーは横スクロールで全文が見える、r46 mid=18 方針)。 */
+/* workflow member 行のモデル名・トークン数・state 注記。ラベル本文と区別できるよう
+ * 控えめなサイズ・淡色にし、ハイフン折り返しで行が縦に膨れないよう nowrap とする
+ * (全文はツリーの横スクロールで参照)。 */
 .agent-tree-model,
 .agent-tree-tokens,
 .agent-tree-elapsed,
@@ -11384,10 +10959,9 @@ a.tl-attachment-file-path {
   font-style: italic;
 }
 
-/* r46 m5: AgentTreePanel は Timeline タブ内左ペイン (TimelinePanes) に置く。
- * .session-pane (overflow:hidden + flex column) の中で、一覧の自前スクロールと
- * 内側パディングは .timeline-pane-tree-scroll が担う (.file-tree の同種のルール
- * と同じ役割)。その下に隠すボタンの区画 (.pane-hide) が続く。 */
+/* AgentTreePanel は Timeline タブ左ペイン (TimelinePanes) に配置する。
+ * 一覧のスクロールと内側余白は .timeline-pane-tree-scroll が担い (.file-tree と同様)、
+ * その下に .pane-hide を置く。 */
 .timeline-pane-tree {
   font-size: var(--font-size-lg);
   background: var(--bg-alt);
@@ -11395,7 +10969,7 @@ a.tl-attachment-file-path {
 
 .timeline-pane-tree-scroll {
   overflow-y: auto;
-  /* kawaz r46 mid=18: ノード名は折り返さず右スクロールで見せる */
+  /* ノード名は折り返さず横スクロールで見せる。 */
   overflow-x: auto;
   padding: var(--space-8) var(--space-11);
 }
@@ -11406,11 +10980,8 @@ a.tl-attachment-file-path {
   color: var(--fg-muted);
 }
 
-/* Terminal タブ (issue 2026-07-21-webui-terminal-tab-embed) の iframe パネル。
- * #session-view は column flex、.session-tabs が flex-shrink:0 のため、
- * .terminal-pane が flex:1 で残余高さを取り iframe を 100% で埋める。
- * iPad standalone (PWA) 前提で、ヘッダ無し embed ページがビューポート全体
- * にフィットするようにする。 */
+/* Terminal タブの iframe パネル。#session-view (column flex) の残余高さを flex: 1 で
+ * 取り iframe を 100% で埋め、iPad standalone PWA でもビューポート全体へフィットさせる。 */
 .terminal-pane {
   flex: 1 1 auto;
   min-height: 0;
@@ -11427,9 +10998,8 @@ a.tl-attachment-file-path {
   background: var(--bg);
 }
 
-/* iframe 中身の描画完了までは透明にして親の --bg を見せる (kawaz r55m27:
- * 読み込みの最初の一瞬だけ UA 既定の白ドキュメントが出て dark テーマで
- * 眩しい)。load 後にフェードイン。 */
+/* iframe 描画完了まで透明にして親の --bg を見せ、読み込み直後の一瞬に UA 既定の
+ * 白ドキュメントがフラッシュする (dark テーマで眩しい) のを防ぐ。load 後にフェードイン。 */
 .terminal-iframe-loading {
   opacity: 0;
 }
@@ -11556,20 +11126,13 @@ a.tl-attachment-file-path {
   gap: var(--space-6);
 }
 
-/* One grid so every credential's bars start and end at the same x — the
-   screen is read by comparing rows against each other, which only works if
-   the tracks line up. */
-/* Every column is fixed except the bar, which takes what is left — so the
-   bars share both edges and each figure sits under its own kind on every row.
-   An auto-width figures cell instead let a wide row steal width from the bar
-   (ragged right edges) and shifted the numbers relative to each other. The
-   label column is sized for the longest thing that goes in it, a scoped limit
-   like "weekly_scoped (Fable)" rather than just "5h". */
-/* Consumption left of the bar, the period figures right of it. Every column is
-   fixed except the bar, which takes what is left — so the bars share both
-   edges and each figure sits under its own kind on every row. The reset column
-   is sized for the wider of its two forms ("08-02 09:00"), so toggling between
-   them does not move the layout. */
+/* One grid across credentials so bars share both edges and figures align in
+ * columns for row-to-row comparison. Consumption sits left of the bar, period
+ * figures right of it; every column is fixed except the bar, which takes the
+ * remainder (an auto-width figures cell would steal width from the bar and
+ * shift numbers between rows). The label column accommodates scoped limits
+ * like "weekly_scoped (Fable)", and the reset column fits its wider form
+ * ("08-02 09:00") so toggling formats does not shift the layout. */
 .usage-window {
   display: grid;
   grid-template-columns: minmax(0, 11rem) 2.6rem minmax(4rem, 1fr) 4.6rem 5.8rem;
@@ -12321,20 +11884,15 @@ button.usage-reset:hover {
   color: var(--fg-muted);
 }
 
-/* prompt cache の残り時間リング (kawaz r99m25-m29)。ev:"llm_requests" で
- * 届いたリクエスト時刻を起点に、要素の枠に重ねた輪が 0 時の位置から時計回りに
- * 欠けていき、窓が閉じると消える (半分経過なら半周が残る)。
+/* prompt cache の残り時間リング。ev:"llm_requests" のリクエスト時刻を起点に、
+ * 要素枠に重ねた輪が 0 時から時計回りに欠け、窓が閉じると消える。
  *
- * 描くのは輪郭の線だけで、面は塗らない (CacheRing.tsx)。`pathLength="1"` で
- * 周長を 1 に正規化してあるので、進行 (0→1) をそのまま `stroke-dashoffset` に
- * 入れれば始点から順に線が消える。周長に沿って測るので、辺の中央と角で進む
- * 速さが変わらない。
+ * 輪郭線のみを描画 (CacheRing.tsx)。`pathLength="1"` で周長を正規化しているため、
+ * 進行 (0→1) をそのまま `stroke-dashoffset` に入れれば辺の中央と角で等速に欠ける。
  *
- * 進行 (0→1) の --cache-ring-progress は CacheRing.tsx が線の要素に直接書く
- * (線の端が半 px 動くたびに、見えている間だけ)。線の要素だけが持つ値なので
- * 継承させない。型付きの数として登録してあるので、書かれる前も 0 (満ちた輪)
- * として計算に入る。@property は Safari 16.4+ / Chrome で安定なので
- * フォールバックは持たない。 */
+ * --cache-ring-progress は CacheRing.tsx が線要素へ直接書き込む (継承不要)。
+ * @property で <number> 登録することで書き込み前も 0 (満ちた輪) として計算でき、
+ * Safari 16.4+ / Chrome で安定しているためフォールバックは持たない。 */
 @property --cache-ring-progress {
   syntax: "<number>";
   inherits: false;
@@ -12420,9 +11978,8 @@ circle.cache-ring-shape {
   stroke-dashoffset: calc(var(--cache-ring-progress) * -1px);
 }
 
-/* SESSIONS 行のアイコン (kawaz r99m29: 行に要素は足さず、アイコンの枠で
- * 示す)。リングの有無に関わらず常設する: 条件付きで包むと Avatar が remount
- * され、リング開始のたびに再描画が走る。 */
+/* SESSIONS 行のアイコン枠にリングを重ねる (行に別要素は足さない)。
+ * リング有無に関わらず常設し、条件付きラップによる Avatar の remount と再描画を防ぐ。 */
 .session-avatar-ring {
   position: relative;
   display: inline-flex;
@@ -12440,10 +11997,9 @@ circle.cache-ring-shape {
   --cache-ring-width: 2px;
 }
 
-/* 展開中の入力欄 (kawaz r99m26: 展開中は FAB が消えるので装飾の置き場が
- * textarea になる)。textarea は子を持てないので、重ねる 1 枚を置くためだけの
- * 入れ物が要る — 余白も背景も持たない。リングの有無に関わらず常設: 条件付きで
- * 包むと textarea が remount され、入力中の caret とフォーカスが飛ぶ。 */
+/* 展開中の入力欄 (FAB 非表示中は textarea 枠にリングを表示)。textarea は子を持てないため
+ * 重ね描き専用の透明ラッパを常設する (条件付きラップにすると textarea が remount され
+ * 入力中のキャレットとフォーカスが飛ぶ)。 */
 .session-input-textarea-ring {
   position: relative;
   display: flex;
@@ -12456,11 +12012,9 @@ circle.cache-ring-shape {
   min-width: 0;
 }
 
-/* 入力欄の左上のつまみ (kawaz 2026-10-30): パネルは画面の下に付くので、上端を
- * 掴んで高さを変えられるようにする。目立たせず場所も取らない: textarea の
- * 内側の角に重ねる小さな斜線 2 本で、レイアウトに参加しない。掴める時
- * (hover・入力中・ドラッグ中) だけ少し濃くする。斜線は右下の組み込みの
- * つまみを左上へ写した向き。 */
+/* 入力欄左上のリサイズつまみ。パネルが画面下端に付くため上端ドラッグで高さを調整
+ * できるようにする。textarea 内角に重ねる斜線 2 本 (右下標準つまみの反転) で
+ * レイアウトに参加せず、操作可能時 (hover・入力中・ドラッグ中) のみ少し濃くする。 */
 .session-input-resize-top {
   position: absolute;
   top: 1px;
@@ -12753,9 +12307,8 @@ circle.cache-ring-shape {
   padding-bottom: 0;
 }
 
-/* 色の内訳は「実物」と「実物から読んだ数字」を必ず並べて置く (数字だけの表は
- * どの絵を測ったのか確かめようがない)。狭い画面では縦に積み、広い画面では
- * 見本を左に固定幅で置いて表を隣に流す。 */
+/* 色の内訳は実物と実測値を必ず並べて表示する (数値表だけでは測定対象を検証できない)。
+ * 狭幅は縦積み、広幅は見本を左に固定幅で置き表を右へ流す。 */
 .catalog-md-colors {
   display: flex;
   flex-wrap: wrap;
@@ -13030,17 +12583,15 @@ circle.cache-ring-shape {
   gap: var(--space-8);
 }
 
-/* say_read 失敗の表示 (kawaz r244m14)。TL の say バブルの既読は
- * RoomView と同じ非楽観なので、失敗がどこにも出ないと「押しても何も起きない」
- * ように見える。次の試行まで残る 1 行。 */
+/* say_read 失敗表示。TL の say 既読は RoomView と同じ非楽観更新のため、
+ * 失敗を明示しないと操作が無反応に見える。次の試行まで残る 1 行。 */
 .tl-say-error {
   color: var(--danger);
   font-size: var(--font-size-sm);
   margin: 0;
 }
 
-/* 引数付き slash command (`/clear <本文>`) のユーザ発話バブルに添えるコマンド
- * ラベル (kawaz r244m18)。本文が主役なので、吹き出し内で控えめに 1 行。 */
+/* 引数付き slash command (`/clear <本文>`) のユーザ発話バブルに添えるコマンドラベル。本文を邪魔しない控えめな 1 行。 */
 .tl-slash-command-prefix {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: var(--font-size-xs);
@@ -13050,10 +12601,9 @@ circle.cache-ring-shape {
 
 /* --- userscript (DR-0057) --- */
 
-/* GLOBALS の状態: 走るなら緑、保存してあって走らないなら赤。選ぶ部品は
- * endpoint の行と同じ素の select で、文字の色だけで状態を分ける。 */
-/* 状態の select は縮めない (行に ?safe の注記が並んでも enabled / disabled が
- * 読める幅を保つ)。注記の方を折り返す。 */
+/* GLOBALS の userscript 状態表示: 有効時は緑、無効時は赤 (endpoint 行と同じ素の
+ * select で文字色のみ変える)。?safe 注記が並んでも enabled / disabled が読めるよう
+ * select は縮めず注記側を折り返す。 */
 .sidebar-globals-userscript > label {
   flex: none;
 }
@@ -13178,20 +12728,13 @@ select.sidebar-globals-userscript-state.is-disabled {
 
 /* ---- コメント (DR-0062) ---- */
 
-/* 項目の 💬 (コメントの数、P8、kawaz 2026-11-24): 吹き出しの外に常に出す。
- * 左寄せの吹き出しはすぐ右、右寄せの吹き出し (人の発言、送ったコメント) はすぐ
- * 左で、上端を吹き出しの上端に揃える。吹き出しは「返信」の行を持つ要素 (コメントの
- * 対象の吹き出しの本文の枠、comment-quotes.tsx の region) で、anchor positioning で
- * 吊る。名前の届く範囲は項目に閉じる (.tl-msg-menu と同じ理由)。
+/* 項目の 💬 (コメント数、DR-0062 P8): 吹き出し外へ常時表示する。左寄せ吹き出しはすぐ右、
+ * 右寄せ吹き出しはすぐ左に上端揃えで anchor positioning により吊り、anchor-scope で
+ * 名前を項目内へ閉じる (.tl-msg-menu と同様)。
  *
- * 左寄せの右の余白には項目の右上の組 (「jsonl ☆」、hover で出る) が居るので、
- * 置ける範囲の右を組の幅だけ空ける。入らなければ組の下に、それでも入らなければ
- * (狭い画面で右の余白が無い) 吹き出しの右上の角の内側、組の下に重ねる。右寄せの
- * 組は吹き出しの上の外側の右端に居るので重ならない。左の余白が無ければ、吹き出しの
- * 上の外側の左端 (組と同じ段の反対の端) に置く。
- *
- * anchor-scope を持たないブラウザは、組の中 (jsonl と ☆ の間) に置く (下の
- * @supports の外の規則)。 */
+ * 左寄せの右余白には「jsonl ☆」組があるためその幅を空け、収まらなければ組の下、
+ * さらに狭ければ吹き出し右上内側へ重ねる。右寄せは左余白が無ければ吹き出し上外側の左端へ置く。
+ * anchor-scope 非対応ブラウザは下の @supports 外ルールで jsonl と ☆ の間に配置する。 */
 .tl-item {
   --tl-comments-width: calc(var(--font-size-3xs) * 4);
 }
@@ -13289,9 +12832,8 @@ select.sidebar-globals-userscript-state.is-disabled {
     position-try-fallbacks: --tl-comments-above-left;
   }
 
-  /* 吹き出しの上の外側の左端。項目の外 (右寄せの吹き出しの上端は項目の上端) なので
-   * 上端から書く (position-area の上の領域や bottom で書くと置ける範囲の高さが 0 に
-   * なり、入らないと判じられる)。高さは ☆ の升目と同じ。 */
+  /* 吹き出し上外側の左端。項目の外に出るため top 基準で指定する (position-area の
+   * 上領域や bottom 指定だと利用可能高さが 0 と判定されて配置されない)。高さは ☆ と同じ。 */
   @position-try --tl-comments-above-left {
     position-area: none;
     top: calc(anchor(top) - var(--tl-star-size));
@@ -13302,28 +12844,18 @@ select.sidebar-globals-userscript-state.is-disabled {
   }
 }
 
-/* 解決済みのスレッドの吹き出しの畳み (DR-0062 §12、P37、kawaz 2026-11-26) と、既読の
- * 応答・未読でない say と許可依頼の畳み (DR-0068 §5、kawaz 2026-11-28): フィルタの無い
- * TL で、畳む項目 (data-folded) は元の吹き出しをそのまま描き (翻訳・markdown・source の
- * 表示は開いた時と同じ)、見た目だけを本文の 1 行目に縮める。
+/* 解決済みスレッド (DR-0062 §12, P37) および既読応答・既読 say・既読許可依頼
+ * (DR-0068 §5) の折り畳み。非フィルタ TL で data-folded の項目は元の吹き出しを
+ * 保ったまま見た目だけを本文 1 行目に縮める:
  *
- * - 枠 (吹き出しの地と縁を持つ要素: .tl-bubble-body、say は .say) の高さを 1 行と余白と
- *   上下の縁 (--tl-item-fold-height) にする。本文の箱 (枠の直下で本文を持つ要素) は
- *   1 行で切って行末を「…」にし (-webkit-line-clamp)、2 行目以降は描いたまま隠す
- * - 本文の前の頭の行 (何への返信か、範囲を選んで付けたコメントの選んだ字の引用、許可依頼の
- *   帯と見出し、say の送り手) と、本文の後の
- *   もの (中のボタンの行、2 つ目以降の本文の箱) は出さない
- * - 枠の下の行 (時刻、翻訳と md | source のタブ) と、btw の答えの吹き出しは高さを 0 に
- *   縮めて隠す (伸び縮みの動きで跳ねないように、display: none にしない)
- * - 枠の上辺の左寄りに、ラベル (「✅既読」「✅解決済み」、--tl-item-fold-label。
- *   ItemFolded.tsx が item-fold.ts の字を入れる) を、fieldset の legend のように枠の線に
- *   重ねて乗せる。形は応答の既読のボタンの押されている時 (.tl-read-mark) と同じ札。CSS
- *   の字で、代替の文字を空にして選択・コピー・読み上げに入れない (読み上げの名前は
- *   開くボタン .tl-item-fold が持つ)
+ * - 枠 (.tl-bubble-body / .say) の高さを 1 行 + 余白 + 上下枠 (--tl-item-fold-height)
+ *   にし、本文は -webkit-line-clamp で 1 行省略
+ * - 頭の行 (返信先・選択引用・許可依頼帯・say 送り手) と本文後続の要素は非表示
+ * - 足元行と btw 回答は伸縮アニメーションで跳ねないよう display: none ではなく高さ 0 に縮小
+ * - 枠上辺左寄りにラベル (「✅既読」「✅解決済み」) を legend 風に重ねる (CSS content で
+ *   代替テキストを空にし選択・コピー・読み上げから除外、読み上げ名は .tl-item-fold が担う)
  *
- * 枠の高さの式は本文の行の高さ (markdown の 1em × --md-leading-tight、say は本文の字の
- * 大きさ × 同じ行間) で書く。開く・縮む動きの始まりと終わりの高さで、auto の間で補間
- * するのに長さが要る。 */
+ * 枠高の式は auto との補間用に具体的な長さとして本文行高から計算する。 */
 .tl-item {
   --tl-item-fold-border: 1px;
   --tl-item-fold-height: calc(
@@ -13459,22 +12991,16 @@ select.sidebar-globals-userscript-state.is-disabled {
   outline-offset: 2px;
 }
 
-/* 開く・縮む動き (P37): 枠の高さを 1 行の高さ (--tl-item-fold-height) と元の高さ (auto)
- * の間で、枠の下の行と btw の答えの高さを 0 と元の高さの間で、続けて伸び縮みさせる。
- * 押して開く・畳む時と、見ている間に解決済み・既読になった時 (data-fold-motion) だけ
- * 動かし、フィルタの出入りでは動かさない。
+/* 開閉アニメーション (P37): 枠高を 1 行高 (--tl-item-fold-height) ↔ auto、
+ * 足元行と btw 回答を 0 ↔ auto で補間する。手動開閉および閲覧中の解決・既読化
+ * (data-fold-motion) のみ動かし、フィルタ切替では動かさない。
  *
- * 開く時は、中身 (頭の行、本文の 2 行目以降、中のボタンの行) を始めに出し、1 行の高さ
- * から伸ばす。縮む時は、中身を開いたままにして元の高さから縮め、縮み終わってから
- * 1 行の形に替える (枠の中の display と余白の切り替えを、動きの時間だけ遅らせる。
- * transition-behavior: allow-discrete)。auto との間の補間は、その時の中身で auto を
- * 測るので、中身を先に替えると縮み始めの高さが元の高さより低くなり、跳ねる。
+ * 開くときは中身を先に展開して 1 行高から伸ばし、縮むときは中身を開いたまま
+ * 縮めきってから 1 行形へ切り替える (`transition-behavior: allow-discrete` で遅延)。
+ * auto 補間はその時点の中身から高さを測るため、先に切り替えると縮み始めに跳ねる。
  *
- * 項目は上端を基準に下へ伸び縮みし、押した項目の画面の中の位置は ItemFolded.tsx が
- * 保つ。薄くはしない。高さを auto との間で補間する作り方 (interpolate-size) と時間
- * (180ms ease-out) は 💬 のフィルタの解決の動き (上の data-thread-motion) と同じ。
- * 補間の無いブラウザと動きを減らす設定では一瞬で替わる。動き終わると印は外れる
- * (ItemFolded.tsx)。 */
+ * 画面位置の維持と完了後の属性解除は ItemFolded.tsx が担う。補間方式 (interpolate-size)
+ * と時間 (180ms ease-out) は data-thread-motion と共通で、非対応環境・reduced-motion では即時切替。 */
 @supports (interpolate-size: allow-keywords) {
   @media (prefers-reduced-motion: no-preference) {
     .tl-item[data-fold-motion] > .tl-bubble > :is(.tl-bubble-body, .tl-bubble-footer),
@@ -13594,14 +13120,10 @@ select.sidebar-globals-userscript-state.is-disabled {
   margin-top: var(--space-5);
 }
 
-/* 右端の組: 解決のボタン (DR-0062 §6、P14) を「返信」のすぐ左に並べる。「返信」を
- * 持たない吹き出し (未送信のコメント、btw の質問、終わっていない btw の答え) は
- * 解決のボタンだけがここに立つ。2 つのボタンは折り返さない (組の最小幅をボタンの
- * 並びの幅にする): 文の短い吹き出しは行の幅まで広がり、「↓続きへ↓」と 1 行に並ぶ。
- * 吹き出しの最大幅に収まらない時は左の列が先に縮み、「↓続きへ↓」が左へ寄る。
- * 押して断られた時の文は 2 つのボタンの下の行に出し、組の幅には数えない
- * (contain で文の幅を 0 として扱う)。文が出ている間は組が行の幅いっぱいを使い
- * (「↓続きへ↓」があればその下の段に移る)、文は行の幅の中で折り返す。 */
+/* 右端の操作群: 解決ボタン (DR-0062 §6, P14) を「返信」の左に並べる (「返信」無し
+ * 吹き出しでは解決ボタンのみ)。2 ボタンは折り返さず、狭幅時は左列から縮んで
+ * 「↓続きへ↓」を左へ寄せる。エラー文はボタン下段に出しつつ contain で組の幅計算から
+ * 外し、エラー表示中のみ全幅で折り返す。 */
 .tl-comment-reply-row > .tl-comment-reply-end {
   grid-column: 3;
   justify-self: end;
@@ -13738,8 +13260,7 @@ button.tl-comment-label {
   white-space: pre-line;
 }
 
-/* 解決のボタン (DR-0062 §6、P14、kawaz 2026-11-24): 「✔️解決済み」/「✅解決済み」の
- * 文字付きで、見た目は「返信」と同じ (上)。解決済みの間は枠を accent にする。 */
+/* 解決ボタン (DR-0062 §6, P14): 「✔️解決済み」/「✅解決済み」。見た目は「返信」と同じで解決済み時は枠を accent にする。 */
 .tl-comment-resolve {
   white-space: nowrap;
 }
@@ -13756,9 +13277,9 @@ button.tl-comment-label {
   border-color: var(--accent);
 }
 
-/* 応答の既読のボタン (DR-0068 §6): 「✔️既読」/「✅既読」を StackedLabels で同じ升目に
- * 重ね、解決のボタンと同じ部品で既読の間は枠を accent にする。字は「返信」と同じく
- * CSS で出す (本文の選択とコピーに入れない)。 */
+/* 応答の既読ボタン (DR-0068 §6): 「✔️既読」/「✅既読」を StackedLabels で重ね、
+ * 解決ボタンと同スタイルで既読時は枠を accent にする。文字は「返信」と同様に
+ * CSS content で描画し、本文の選択・コピーへ混入させない。 */
 .tl-read-mark {
   white-space: nowrap;
 }
@@ -13775,14 +13296,11 @@ button.tl-comment-label {
   content: "✅既読";
 }
 
-/* コメントのフォーム (DR-0062 §3): TL の項目の並びに混ぜず、セッションの入力
- * (.session-input-panel) と同じ寸法・見た目で TL の上に浮かせる。出す所は開いた
- * 元 (押した「返信」、選んだ範囲) の近くで、最初の描画の前にスクリプトが left /
- * top で置く (usePlacedNear)。ここの right / bottom は置く前の既定で、置ける範囲の
- * 端の余白の基準になる。TL は見えたまま動かせ、ソフトウェアキーボードが出ている
- * 間は置き場の箱 (#app) が見える範囲に縮むので、キーボードの上に留まる
- * (visible-area.ts)。余白を掴んで動かせる (useDraggable、ハンドルの決まりは
- * isPanelDragHandle)。 */
+/* コメントフォーム (DR-0062 §3): TL 項目へ混ぜず .session-input-panel と同寸・同体裁で
+ * TL 上に浮かせる。初回描画前に usePlacedNear が起動元の近くへ left / top を設定し、
+ * ここの right / bottom は配置前の既定値かつ端余白の基準になる。キーボード表示中は
+ * #app が可視領域へ縮むためキーボード上に留まり (visible-area.ts)、余白ドラッグで
+ * 移動できる (useDraggable / isPanelDragHandle)。 */
 .tl-comment-float {
   position: fixed;
   right: max(var(--composer-panel-right), env(safe-area-inset-right));
@@ -13855,10 +13373,9 @@ button.tl-comment-label {
   content: none;
 }
 
-/* 範囲選択の 💬 と btw (SelectionToolbar、DR-0062 §3、kawaz 2026-11-23): 項目の
- * 右の「jsonl ☆」の帯の、選択範囲の縦の真ん中に、💬 の下に btw を縦に並べて
- * 置く (位置は JS が決める)。指で押せる 44px 角。文字は CSS で出す (返信と同じ
- * 理由)。TL の項目の組とツールバーより上、入力のパネルより下。 */
+/* 範囲選択の 💬 / btw ツールバー (SelectionToolbar、DR-0062 §3)。項目右の「jsonl ☆」帯で
+ * 選択範囲の縦中央に縦並び配置する (位置は JS 計算、44px 角)。文字は返信と同様に
+ * CSS content で描画し、z-index は項目操作・ツールバーより上、入力パネルより下。 */
 .tl-comment-choice-bar {
   position: fixed;
   display: flex;
@@ -13898,19 +13415,16 @@ button.tl-comment-label {
   content: "btw";
 }
 
-/* 範囲のハイライト (P31): 検索のハイライト (原色の地) と重なっても分かるよう、
- * 地は accent を半分だけ透かした色にし、下線でも示す。地の濃さは、light / dark
- * のどちらでも、応答の吹き出し・送ったコメントの吹き出し (緑の地) の上で見て
- * 分かる濃さ (kawaz 2026-11-24)。 */
+/* 範囲ハイライト (P31): 検索ハイライト (原色) と重なっても判別できるよう、
+ * accent 50% 透過の背景 + 下線で示す (light / dark 双方で応答・コメント吹き出し上で視認可能な濃さ)。 */
 ::highlight(ccmsg-comment) {
   background-color: color-mix(in srgb, var(--accent) 50%, transparent);
   text-decoration: underline 2px var(--accent);
   text-underline-offset: 0.15em;
 }
 
-/* 範囲の後ろの 💬 (P31): 本文の DOM に差し込まず、吹き出しの本文の上に重ねた
- * 層に置く。層は文字を持たず押せるのは 💬 だけ。置き場の基準にするため、層を
- * 持つ箱 (返信の行の親) を position: relative にする。 */
+/* 範囲末尾の 💬 (P31): 本文 DOM へ差し込まず、吹き出し本文上のオーバーレイ層に
+ * 配置する (押せるのは 💬 のみ)。配置基準として層を持つ親を position: relative にする。 */
 :has(> .tl-comment-quote-marks) {
   position: relative;
 }
@@ -14024,10 +13538,8 @@ button.tl-comment-label {
   margin-inline-end: auto;
 }
 
-/* 編集で開いた未送信のコメントの削除 (DR-0062 §3、kawaz 2026-12-02): 3 分割の
- * ボタンのすぐ左に単独で置く、赤い枠と字のボタン。高さと当たりは 3 分割の
- * ボタンの区画と同じ。行に入り切らない時は 3 分割のボタンと一緒に次の行へ
- * 折り返す (離れない)。 */
+/* 編集中の未送信コメント削除ボタン (DR-0062 §3)。3 分割送信ボタンのすぐ左に
+ * 赤枠・赤字で配置し、高さとヒット領域を揃える。折り返し時も 3 分割ボタンと離れない。 */
 .tl-comment-run {
   display: flex;
   align-items: center;

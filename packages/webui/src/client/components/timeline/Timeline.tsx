@@ -257,9 +257,8 @@ export function Timeline({
   active: boolean;
   /** Timeline タブが実際に画面に出ているか (`active` はセッション単位なので、
    * Files タブを見ている間も true のまま)。タブ往復では Timeline は unmount
-   * されず scroller の scrollTop が残るため、「Timeline タブをクリックした
-   * のに途中/一番上のまま」になる (kawaz r76 m47)。head 表示への遷移は
-   * 「最新を見たい」意図なので、可視化された瞬間に末尾へ寄せ直す。 */
+   * されず scroller の scrollTop が残るため、head 表示では可視化された瞬間に
+   * 末尾へ寄せ直す。 */
   visible: boolean;
   /** 横に居るエージェントのリストの要素の id。末尾の active agents の行
    * (DR-0054 §4) が開閉する先として `aria-controls` に書く。 */
@@ -323,8 +322,7 @@ export function Timeline({
   const pin = usePositionPin({ sid, currentPosition, currentFilter, agentActive });
 
   const translationAvailability = useTranslationAvailability();
-  // msg 時刻の相対時間表示 ("3h10m") 用の雑更新 tick (kawaz r17 mid=30):
-  // 3 分おきの再描画で十分。
+  // msg 時刻の相対時間表示 ("3h10m") 用の定期 tick (3 分おきで十分)。
   const now = useNow();
 
   // agentKey identifies *which* subagent this drilldown Timeline belongs to,
@@ -1507,9 +1505,9 @@ export function Timeline({
                   )
                 : false;
 
-  // 「更新」= tail の読み直しなので、完了後は末尾へ (kawaz r17 mid=26)。
-  // replace で end が同値のままだと追記の追従が発火しないため、ここで明示的に
-  // 飛ばし、更新直後に届く live tail への追従も続けさせる。
+  // 「更新」は tail の読み直しなので完了後は末尾へ戻す。replace で end が
+  // 同値のままだと追記追従が発火しないため明示的に飛ばし、直後の live tail
+  // への追従も再開させる。
   function refresh() {
     void loader.refresh()?.then(stick.resumeFollowing);
   }
@@ -1733,10 +1731,9 @@ export function Timeline({
     scrollHold.toBottom("user");
   }
 
-  // TL 下ミニパネル (DR-0020 §2.1、issue 2026-07-17 #1/#5 で拡張): 走行中
-  // 走行中 workflow の要約に加え、context 消費と活動中
-  // teammates の要約行も含む (miniSummaryLines 参照)。ゼロ件 (snapshot 未着
-  // 含む) ならパネル自体を出さない仕様 ("ゼロ件なら非表示")。
+  // TL 下ミニパネル (DR-0020 §2.1): 走行中 workflow・context 消費・活動中
+  // teammates 等の要約行を出す (miniSummaryLines 参照)。0 件 (snapshot 未着
+  // 含む) ならパネル自体を出さない。
   // The session's own peer row (its repository and workspace go to the mini
   // panel, its cwd to the filepath resolution below).
   const selfPeer = useMemo(() => peers.find((p) => p.sid === sid), [peers, sid]);
@@ -1781,12 +1778,9 @@ export function Timeline({
     [sessionStatus],
   );
 
-  // filepath 解決 ctx は「この pane が表示しているセッション自身」の cwd/
-  // repo_root を使う (kawaz r46m62、TL は自セッションの発言表示なので発言者
-  // = 自分)。peer 行がまだ届いていない (WS 接続直後などの短い間) は
-  // undefined になり、LinkedMarkdownView がプレーンな MarkdownView に degrade
-  // する — 同じ経路を ROOM 側 (filePathCtxForSender で送信者未解決時) も
-  // 使っているので挙動は揃う。
+  // filepath 解決 ctx にはこの pane のセッション自身の cwd/repo_root を使う。
+  // peer 行が未着の間は undefined になり LinkedMarkdownView がプレーン表示に
+  // フォールバックする (ROOM 側の filePathCtxForSender と同挙動)。
   // Keyed on the fields it is made of, not on the peer row: the peers list is
   // pushed again whenever a session's activity moves (DR-0053 §5), and a new
   // context value re-renders every bubble that reads it, past their memo.
@@ -1800,11 +1794,9 @@ export function Timeline({
         : undefined,
     [sid, selfCwd, selfRepoRoot, selfRepo],
   );
-  // r55 m14: peer 発 ccmsg は boundary から外れて fold group 内 (LineView →
-  // PeerCcmsgLineView) で CcmsgBubble を描画するため、boundary 側 (下の
-  // groups.map) と fold-group 側が **同一の可視 key 集合** (visibleCcmsgKeys、
-  // 上の分類フェーズで確定) を参照する。どちらの経路も読むだけなので、
-  // fold の開閉が何度起きても判定は変わらない。
+  // peer 発 ccmsg は fold group 内 (LineView → PeerCcmsgLineView) で描画する
+  // ため、boundary 側と同一の可視 key 集合 (visibleCcmsgKeys) を共有して読む
+  // だけに留める (fold の開閉で判定が変わらない)。
   // Memoized because a context value is the one prop `memo` can't intercept:
   // a new object here re-renders every ccmsg bubble in the transcript, past
   // the memoized fold groups that would otherwise have been skipped.
@@ -2528,9 +2520,8 @@ export function Timeline({
                                   </div>
                                 </div>
                                 <div class="tl-bottom-controls">
-                                  {/* 非対話 (kawaz r135m37): FAB と重なる位置にあり、
-                                   * ボタンだと誤クリックで Status タブへ飛ぶ事故が多い。
-                                   * 表示はそのまま残し、クリック導線だけ塞ぐ。 */}
+                                  {/* 非対話: FAB と重なる位置にあり、ボタンだと誤クリックで
+                                   * Status タブへ飛ぶ事故が多いため表示だけ残す。 */}
                                   {miniLines.length > 0 ? (
                                     <div class="tl-status-mini">
                                       {miniLines.map((line) =>

@@ -30,11 +30,9 @@ import { useCanGoBack, useCanGoForward } from "../useNavigationHistory.ts";
 import { scrollBehaviorFor } from "../scroll-motion.ts";
 import { useVisibleAreaFit } from "../visible-area.ts";
 
-/** topbar のタイトル — アプリ名 "ccmsg" の固定表示をやめ、選択中の
- * SESSION (repo ▸ ws) / ROOM (title) を出す (kawaz r17 mid=1、2026-07-14):
+/** topbar のタイトル — 固定アプリ名ではなく選択中の SESSION (repo ▸ ws) / ROOM (title) を表示する。
  * スマホでは topbar が常に最前面に見えるため、固定 "ccmsg" だと他リポの
- * セッションを見ながら「ccmsg リポにいる」と勘違いして会話する事故の温床
- * になる。何も選択していない初期状態だけアプリ名を出す。 */
+ * セッションを見ながら ccmsg リポと取り違えやすい。未選択の初期状態だけアプリ名を出す。 */
 function TopbarTitle() {
   const { store } = useApp();
   const title = useStoreState(store, topbarTitle, shallowEqual);
@@ -79,11 +77,9 @@ function topbarTitle(state: AppState): TopbarTitleModel {
   if (state.view === "session" || state.view === "timeline") {
     const sid = state.currentSid;
     if (sid !== null) {
-      // repo ▸ ws の 2 段構成 (kawaz r17 mid=29): repo だけだと同一リポの
-      // 複数 worktree セッションが区別できない。kawaz r38 mid=9: 生きた peer が
-      // 無い bookmarked/agent-only 経路でも ws を復元できるよう resolveSessionTopbar
-      // を経由 (それまでは peer の ws が "" になった瞬間 sid short まで落ちて
-      // worktree 名が完全に消えていた)。
+      // repo ▸ ws の 2 段構成: repo だけでは同一リポの複数 worktree セッションを
+      // 区別できない。生きた peer が無い bookmarked / agent-only 経路でも ws を
+      // 復元できるよう resolveSessionTopbar を経由する。
       const { repo, ws, cwd } = resolveSessionTopbar(state, sid);
       const label =
         repo && ws
@@ -136,7 +132,7 @@ function UnknownPathView({ pathname }: { pathname: string }) {
 /** A URL naming a session or room that is gone. This is a 404 like any other —
  * the address resolved to nothing — so it says so in the same words and the
  * same shape as the rest, rather than reporting itself as a generic navigation
- * failure (kawaz r76 m76). The recovery differs only because the URL was never
+ * failure. The recovery differs only because the URL was never
  * committed to: there is a previous screen to return to. */
 function MissingTargetView({
   target,
@@ -217,9 +213,9 @@ export function App() {
     initialSnapRef.current = true;
     layout.scrollLeft = opensOnMain(parseUrl(location.pathname, location.search)) ? max : 0;
   });
-  // Tab title tracks the selected session/room (kawaz r99 mid=39): opening
-  // several sessions in separate tabs otherwise leaves every tab reading the
-  // fixed "ccmsg" title, indistinguishable until clicked.
+  // Tab title tracks the selected session/room: opening several sessions in
+  // separate tabs otherwise leaves every tab reading the fixed "ccmsg" title,
+  // indistinguishable until clicked.
   useEffect(() => {
     document.title = frame.documentTitle;
   }, [frame.documentTitle]);
@@ -230,12 +226,11 @@ export function App() {
         {/* 幅を問わず常に出すが、意味は Layout が横に並べきれるかで変わる
          * (layout-mode.ts):
          *
-         * - **並べきれる幅**: サイドバーを消す / 出す (kawaz r273 m42: 画面
-         *   共有で特定のセッションだけ見せたいときに消せることが目的)。
-         * - **並べきれない幅**: サイドバーは出しっぱなしで、どちら側を見るかを
-         *   切り替える (kawaz r273 m63)。消す方式だと、本文側へスワイプした
-         *   状態で押したときサイドバーが画面外で消えるだけになり、何も起きて
-         *   いないように見える。 */}
+         * - **並べきれる幅**: サイドバーを表示 / 非表示切替 (画面共有で特定の
+         *   セッションだけ見せたいときに隠せるようにする)。
+         * - **並べきれない幅**: サイドバーは出しっぱなしで、表示側を切り替える。
+         *   非表示切替だと、本文側へスワイプした状態で押したとき画面外で消える
+         *   だけになり、反応が無いように見える。 */}
         <button
           id="menu-toggle"
           type="button"
@@ -312,20 +307,17 @@ export function App() {
             &#8594;
           </button>
         </div>
-        {/* SPA 内リロードボタン (kawaz 2026-07-14、RLD-Q1=a): iOS ホーム画面
-         * 追加 (standalone display mode = PWA 起動) 時にブラウザのリロードが
-         * 画面上に現れないため、topbar に置いてどの起動形態でも常時アクセス可
-         * にする。desktop でも同じ位置に置くことで統一 (Sidebar は折り畳み可)。
-         * window.location.reload() で bundle + subscribe を完全に再起動する
-         * — soft な reconnect でなく hard reload なのは「壊れた state を全捨て
-         * したい」用途 (fresh reload 経路の過去ログ復元と組合わさる)。 */}
+        {/* SPA 内リロードボタン: iOS ホーム画面追加 (standalone PWA 起動) では
+         * ブラウザのリロードボタンが出ないため topbar に常設し、desktop でも統一する。
+         * 壊れた state を破棄して bundle + subscribe を完全にやり直すため、
+         * soft reconnect ではなく window.location.reload() を使う。 */}
         <button
           id="app-reload"
           type="button"
           aria-label="reload"
-          // 不一致は専用のボックスを増やさず、このボタンの見た目だけで伝える
-          // (kawaz r273 m27)。色だけを変えるのでレイアウトは動かない。版の
-          // 違いは青、protocol の major の違い (このタブの要求が通らない) は赤。
+          // 不一致は専用のボックスを増やさず、このボタンの色だけで伝える
+          // (レイアウトが動かない)。版の不一致は青、protocol の major 不一致
+          // (このタブの要求が通らない) は赤。
           class={reloadButtonClass(versionMismatch)}
           title={reloadButtonTitle(versionMismatch)}
           onClick={() => {

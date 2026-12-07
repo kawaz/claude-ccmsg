@@ -122,23 +122,17 @@ function SessionModelEffort({ info }: { info: ModelEffortInfo | null }) {
 /** One row of the Sessions list: stacked elements — `repo@ws` (with the avatar
  * and the 🔔🔐 badges inline at its head), the title, the first 8 characters
  * of the session UUID, and (only for a row with neither repo nor ws) the
- * project path. Every line starts at the row's left edge. Only the first line is strong; the others are
- * dim (r135m18), so a scan down the list reads as a list of workspaces, with
- * each row's detail available without competing for attention. Within the
- * first line `@ws` is coloured as one unit including the `@`: rows of the same
- * repo differ only in their worktree, so that is the part worth finding.
+ * project path. Every line starts at the row's left edge. Only the first line
+ * is strong; the others are dim, so a scan down the list reads as a list of
+ * workspaces, with each row's detail available without competing for
+ * attention. Within the first line `@ws` is coloured as one unit including
+ * the `@`: rows of the same repo differ only in their worktree, so that is
+ * the part worth finding.
  *
- * The path line is truncated from the LEFT so the leaf directory
- * stays on screen. `row` is a merged
- * SessionRow (see utils.ts's toSessionRow/offlineAgentRows) — either a
- * connected peer (optionally agent-enriched) or an agent-only "ccmsg 未起動"
- * row.
- *
- * kawaz 2026-07-12: the row's former "▷" sibling-workspace expansion was
- * removed — the request behind it ("三角押したら wt/ws が下に開いてそっちの
- * ファイルも見れるように") turned out to be a Files-tree concern, not a
- * SESSIONS-list concern, so it now lives as FileTree's ws-rooted top level
- * instead (see workspaceRootEntries in utils.ts). */
+ * The path line is truncated from the LEFT so the leaf directory stays on
+ * screen. `row` is a merged SessionRow (see utils.ts's
+ * toSessionRow/offlineAgentRows) — either a connected peer (optionally
+ * agent-enriched) or an agent-only "ccmsg 未起動" row. */
 function SessionRowItem({
   row,
   currentSid,
@@ -164,24 +158,19 @@ function SessionRowItem({
   /** この sid の最後の LLM リクエスト — アイコンに巻く prompt cache リングの
    * 素材 (時刻はすべて epoch ミリ秒)。null = 直近のキャッシュ窓が既に閉じて
    * いる、または daemon が gateway の event stream を購読していない (どちらも
-   * リング非表示)。kawaz r99m29: 行に要素は足さず、既存アイコンのボーダーで
-   * 示す。 */
+   * リング非表示)。行に要素は足さず、既存アイコンのボーダーで示す。 */
   cacheRequest: LlmRequestInfo | null;
-  /** 未読の say 件数 (kawaz r244 m5-m6)。0 = マーカーを出さない。
-   * 複数セッションが並走している時に「今喋ったのはどれか」を行から辿れる
-   * ようにするためのもので、既読はセッションの TL の 🔔 バブル側で付ける。 */
+  /** 未読の say 件数。0 = マーカーを出さない。複数セッション並走時に
+   * 発話のあったセッションを行から辿れるようにする (既読は TL の 🔔 バブル側で付ける)。 */
   sayUnread: number;
   /** 未読の許可依頼の件数 (DR-0040)。0 = マーカーを出さない。 */
   permitUnread: number;
-  /** daemon の protocol の版 (ping の `protocol`)。行の client の版と
-   * minor が違えば黄色の印を出す (DR-0002 §4)。undefined = まだ知らない。 */
 }) {
   const ring = useCacheRing(cacheRequest);
   const title = sessionRowTitle(row);
-  // Straight from the row: a session that announced no repo/ws shows neither
-  // (kawaz r135m16: 欠けたら欠けたなり). No substitute is invented here — the
-  // one that used to exist borrowed the agent's name, which the title line
-  // already shows.
+  // Straight from the row: a session that announced no repo/ws shows neither.
+  // No substitute is invented here — borrowing the agent's name would only
+  // duplicate what the title line already shows.
   // What the headings above the row already say is not repeated (DR-0043
   // §10, RowPlaceLabel). The quick filter still reads the whole `owner/name`
   // (session-filter.ts).
@@ -192,9 +181,8 @@ function SessionRowItem({
   // metadata; a row of a repo group without a ws has only the repo, and the
   // one row of a repo group has both, which its heading already says) would
   // otherwise strand the avatar on a blank first line above the title — so for
-  // those rows the title takes the first line's place. It keeps the dim
-  // styling r135m18 asks for; what moves is only WHERE it sits, never what it
-  // says.
+  // those rows the title takes the first line's place. It keeps its dim
+  // styling; what moves is only WHERE it sits, never what it says.
   const hasRepoWs = Boolean(repo || wsLabel);
   // The path line stands in for a location the row does not have. A row of a
   // repo group has one (its heading), so it is not given the path.
@@ -242,18 +230,17 @@ function SessionRowItem({
           href={sessionHref(row.sid)}
           class={row.connected ? "session-main-link" : "session-main-link session-disconnected"}
         >
-          {/* 1 行目は repo@ws (kawaz r135m17 で title と入れ替え)。行の中で
-           * 唯一の強い文字で、`@ws` は @ ごと別色 (r135m18) — worktree 名は
-           * 同じ repo の行同士を見分ける唯一の手掛かりなので、repo 名の反復に
-           * 埋もれさせない。どちらか欠けたら欠けたまま出す。 */}
+          {/* 1 行目は repo@ws (行の中で唯一の強い文字)。`@ws` は @ ごと別色にして、
+           * 同じ repo の worktree 同士を repo 名の反復に埋もれず見分けられるようにする。
+           * どちらか欠けたら欠けたまま出す。 */}
           {repo ? <span class="session-line1-repo">{repo}</span> : null}
           {wsLabel ? <span class="session-line1-ws">{repo ? `@${wsLabel}` : wsLabel}</span> : null}
           {hasRepoWs ? null : titleCell}
         </a>
-        {/* U3: busy/idle/done/offline no longer render per-row (kawaz: "busy
-         * 表示邪魔") — that status now only shows via the row's section
-         * heading (see SessionList's <Fold>). "bg" is a separate axis
-         * (kind, not status) and stays on the row itself. */}
+        {/* busy/idle/done/offline are not rendered per-row to avoid visual
+         * noise — that status shows via the row's section heading (see
+         * SessionList's <Fold>). "bg" is a separate axis (kind, not status)
+         * and stays on the row itself. */}
         {badges
           .filter((b) => b === "bg")
           .map((b) => (
@@ -269,10 +256,8 @@ function SessionRowItem({
        * 1 行に truncate。1 行目の badge 群とは
        * 別の行に置いて statusBadge の並びを崩さない。 */}
       {row.api_error ? <div class="session-error-text">{row.api_error.text}</div> : null}
-      {/* 2 行目: セッション自身のタイトル (= /rename が設定し Claude Code が
-       * name として返す文字列)。r135m17 で 1 行目から降り、以下 3 行は弱い
-       * 文字 (r135m18)。repo/ws が無い行では上の 1 行目がこの内容を引き取って
-       * いるので、ここは出さない。 */}
+      {/* 2 行目: セッションのタイトル (/rename 等で付いた名前)。2 行目以下は
+       * 弱い文字にする。repo/ws が無い行では 1 行目に載せるためここは省略する。 */}
       {hasRepoWs ? <div class="session-line2">{titleCell}</div> : null}
       {/* 3 行目: 左から live dot と経過時間、model/effort、セッション UUID の
        * 先頭 8 文字。dot と経過時間は「いつから何の状態か」で 1 組なので、
@@ -501,8 +486,7 @@ type RowPlaceLabel = "slug" | "name" | "ws" | "none";
 
 /** Extra class of a row whose status needs the reader (DR-0043 §12), the
  * same wherever the row is (the Errors / Waiting sections, the tree):
- * - `waiting`: ユーザ対応を促す跳ねアニメーション (composer-fab-draft と同系。
- *   kawaz r46 mid=42)
+ * - `waiting`: ユーザ対応を促す跳ねアニメーション (composer-fab-draft と同系)
  * - `error`: harness API エラーで停止中。跳ねは付けない — 同時に出た時
  *   waiting と見分けが付かなくなるため。行は停止理由の文 (danger 色) を出す。 */
 const SESSION_ROW_STATUS_CLASS: Partial<Record<SessionStatus, string>> = {
@@ -539,11 +523,10 @@ function SessionStatusSection({
   );
 }
 
-/** 行の 🔔🔐 (DR-0050 §7)。アイコンと repo 名の間 (kawaz r244m13: 行末の弱い
- * badge 位置では絶対気づかない。1 行目の視線の起点に割り込ませて、鳴ったこと
- * を見逃させない)。出すのは未読が 1 以上の種類だけ (TL のヘッダは常に両方)。
- * 押すとそのセッションの TL をその種類のフィルタで開く。行の link の中に link は入れられないので、
- * 行の link の兄弟に置く。 */
+/** 行の 🔔🔐 (DR-0050 §7)。行末の弱い badge 位置では見逃しやすいため、
+ * アイコンと repo 名の間 (1 行目の視線の起点) に置く。未読が 1 以上の種類だけ
+ * 出し (TL のヘッダは常に両方)、押すとそのセッションの TL を該当フィルタで開く。
+ * link の入れ子を避けるため、行の link の兄弟として配置する。 */
 function SessionRowBadges({
   sid,
   sayUnread,
@@ -747,8 +730,8 @@ function SessionTree({
 
 /** A group's heading and how its rows print their place (RowPlaceLabel). A
  * repository's group of one session with a ws says `name @ws`, with `@ws` as
- * a row's first line shows it, and its row says neither (kawaz 2026-11-21:
- * otherwise most rows' first line reads `main`). */
+ * a row's first line shows it, and its row says neither (otherwise most rows'
+ * first line would just read `main`). */
 function groupHeading(group: SessionGroupNode): {
   summary: ComponentChildren;
   placeLabel: RowPlaceLabel;
@@ -897,8 +880,8 @@ export function SessionList({
         : bookmarked,
     [bookmarked, filter, peersBySid, agentsBySid],
   );
-  // A bookmarked session is in the tree too (kawaz r259m64): Bookmarks is a
-  // fixed place, the tree the row's place in the sort order.
+  // A bookmarked session is in the tree too: Bookmarks is a fixed place, the
+  // tree is the row's place in the sort order.
   const shownRows = useMemo(
     () =>
       filter

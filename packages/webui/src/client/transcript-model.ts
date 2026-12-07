@@ -75,7 +75,7 @@ import {
  * Claude Code writes for it. Measured over the local session corpus
  * (2026-07-30, 254 Read results): 235 text, 15 image, 4 error — no fourth
  * shape, and every one of those 19 non-text results used to leave the Read
- * card claiming "読み取り結果は現在の読み込み範囲外です" (kawaz r76 m90).
+ * card claiming "読み取り結果は現在の読み込み範囲外です".
  *
  * - `text`: `toolUseResult.file.content` — the file's decoded text.
  * - `image`: reading an image file. `toolUseResult` carries no `content`;
@@ -346,11 +346,10 @@ function toolUseSegment(block: ToolUseBlock): Segment {
       };
     }
     case "Agent":
-      // Agent tool の identity は explicit な `name` を最優先。
-      // 無ければ `subagent_type` (worker preset 名) にフォールバックする。
-      // `description` は「起動理由」であって identity ではないため、
-      // 名前欄には流し込まない (kawaz r44 mid=5: 🤖→ の後ろには
-      // spawn 先の名前を出すのが自然、description は従属表示)。
+      // Agent tool の identity は explicit な `name` を最優先し、
+      // 無ければ `subagent_type` にフォールバックする。
+      // `description` は起動理由であって identity ではないため名前欄には流し込まない
+      // (🤖→ の後ろには spawn 先の名前を出し、description は従属表示とする)。
       return {
         kind: "agent-spawn",
         name: call.input.name ?? call.input.subagent_type ?? "agent",
@@ -491,8 +490,8 @@ export interface AttachmentDetail {
   /** Rows rendered above the raw JSON when the fold is open. Empty for types
    * whose payload the raw JSON already shows adequately. */
   fields: SystemMessageField[];
-  /** File body carried by the attachment itself, for the types that embed one
-   * (kawaz r99 m35: read these like a Read card rather than as raw JSON).
+  /** File body carried by the attachment itself, for types that embed one
+   * (rendered like a Read card rather than as raw JSON).
    * Absent when the payload has no text body — an image `file` attachment, or
    * any type this module has no file shape for. */
   file?: AttachmentFile;
@@ -950,9 +949,8 @@ export interface RawTranscriptRow {
 
 /**
  * Pairs each cached raw jsonl line with its absolute byte offset and, when the
- * cache starts at the file's start, its line number — the model behind Timeline's raw view
- * (kawaz r55 m68: 「生の JSONL も切り替えて見られるように」). Deliberately
- * does no parsing, folding or de-duplication: the rich view's grouping can
+ * cache starts at the file's start, its line number — the model behind Timeline's raw view.
+ * Deliberately does no parsing, folding or de-duplication: the rich view's grouping can
  * collapse several lines into one fold, split one line into several ccmsg
  * bubbles, or demote a row to meta, whereas here every cached line appears
  * exactly once, in file order, verbatim — that verbatim 1:1 mapping is the
@@ -987,21 +985,18 @@ export function rawTranscriptRowsFrom(
 
 /**
  * For every line the timeline actually renders, the jsonl lines that item was
- * built from — the model behind the per-item raw toggle (kawaz r55 m89:
- * 「個別に raw モードトグルが欲しい。そのアイテムが raw jsonl 用ビュー
- * コンポーネントとトグルされるイメージ」). Keyed and valued by absolute byte
+ * built from — the model behind the per-item raw toggle. Keyed and valued by absolute byte
  * offset (`lineByteOffsets`), so a rendered item and its source lines line up
  * with the whole-transcript raw view's coordinates.
  *
  * Usually 1:1, with one exception: a line pair that `resolveToolResults`
  * merged into a single card renders as one item, so the owning line's entry
- * lists *both* offsets in file order (kawaz r55 m69: 「両方の行を見せる」).
+ * lists *both* offsets in file order.
  * `groupTimelineLines` drops those consumed lines (`isConsumedToolResult`)
  * from the rendered groups entirely, so without this pairing their raw text
  * would be unreachable from the timeline. Both merge shapes go through here:
  * a tool_use/tool_result pair, correlated by `toolUseId`, and a `! <cmd>`
- * invocation/output pair, correlated by adjacency (kawaz r76 m87: bash カードの
- * jsonl が入力行しか出せていなかった).
+ * invocation/output pair, correlated by adjacency.
  *
  * The reverse — one line rendering as several items (a ccmsg line carrying
  * several messages) — needs nothing special here: every bubble shares the
@@ -1080,10 +1075,9 @@ export function itemRawSourceOffsets(
  * matches) from counting as a real utterance.
  *
  * Shared by the chat-bubble styling (components/timeline/bubbles.tsx) and
- * `isBoundaryLine` below — so a turn can't count toward one and not the
- * other: kawaz's U2 spec ties both to the same "本物のユーザ発話
- * (tool_result・システム由来メッセージは除く)" definition (kawaz:
- * "システムメッセージも tool や thinking と同じで folding しといて").
+ * `isBoundaryLine` below — both tie to the same definition of a real human
+ * utterance (excluding `tool_result` and system-origin messages, which fold
+ * along with tools and thinking).
  */
 export function isUserTextTurn(line: ParsedLine): boolean {
   if (line.kind !== "turn" || line.role !== "user") return false;
@@ -1092,9 +1086,9 @@ export function isUserTextTurn(line: ParsedLine): boolean {
   return line.segments.some((s) => s.kind === "text");
 }
 
-/** ユーザの発話の行: 人間のユーザプロンプトに加えて、ccmsg 経由の kawaz 発
- * メッセージ (from:"u1") も含める (1on1 運用では指示が ccmsg で届くため、
- * prompt だけでは実質のユーザ発話を拾えない)。TL の auto open の U の対象。 */
+/** ユーザの発話の行: 人間のユーザプロンプトに加え、ccmsg 経由の admin (from:"u1") 発
+ * メッセージも含める (1on1 運用では指示が ccmsg で届くため、prompt だけでは実質の
+ * ユーザ発話を拾えない)。TL の auto open の U の対象。 */
 export function isUserUtterance(line: ParsedLine): boolean {
   if (isUserTextTurn(line)) return true;
   return extractCcmsgMessages(line).some((m) => m.from === "u1");
@@ -1182,10 +1176,9 @@ export function segmentSearchText(segment: Segment): string {
   }
 }
 
-/** The three checkboxes SearchBar's TL-only target toggles expose (kawaz r26
- * mid=97 spec): whether a real human utterance, an assistant text/thinking
- * response, and a ccmsg room message respectively count as in-view search
- * units. */
+/** The three checkboxes SearchBar's TL-only target toggles expose: whether
+ * a real human utterance, an assistant text/thinking response, and a ccmsg
+ * room message respectively count as in-view search units. */
 export interface SearchTargets {
   user: boolean;
   ai: boolean;
@@ -1199,10 +1192,9 @@ export interface SearchTargets {
  * apply) counts as an in-view search unit given TL's target toggles.
  *
  * `tool-use`/`tool-result`/`unknown-segment` are excluded unconditionally,
- * regardless of `targets` — kawaz r26 mid=97 bug report: TL search was
- * matching a `Bash` tool_use's raw command JSON, which the spec says must
- * never be a search target (only 👤 human text / 🤖 assistant text+thinking /
- * 💬 ccmsg messages are). `thinking` has no `role` field (it's always an
+ * regardless of `targets`, so TL search never matches raw tool-call JSON
+ * (only 👤 human text / 🤖 assistant text+thinking / 💬 ccmsg messages are
+ * searchable). `thinking` has no `role` field (it's always an
  * assistant artifact) so it follows `targets.ai` alone; `text` splits on its
  * own `role` since a user-prompt turn's text segment and an assistant turn's
  * text segment share the same Segment variant.
@@ -1250,7 +1242,7 @@ export interface TimelineEntry {
  * to key the group by. */
 export type FoldEntries = readonly [TimelineEntry, ...TimelineEntry[]];
 
-/** The Timeline's render unit (components/timeline/) after tools-folding (kawaz spec): either a
+/** The Timeline's render unit (components/timeline/) after tools-folding: either a
  * boundary line rendered directly (a real user prompt, or the assistant's
  * next user-facing final response), or a run of everything in between
  * (thinking / tool_use / tool_result / meta lines / broken lines) collapsed
@@ -1282,8 +1274,7 @@ export function ccmsgUnitKey(offset: number, messageIndex: number): string {
 
 /**
  * Every ccmsg bubble the Timeline mounts, in document order, with duplicates
- * (`ccmsgDedupKey`) already dropped — the single source of truth for the
- * dedup decision (kawaz r15 mid=21 の 2 重表示回避).
+ * (`ccmsgDedupKey`) already dropped — the single source of truth for dedup.
  *
  * The decision has to live here, in a phase the caller can memoize on
  * `groups`, rather than in the renderer: the two render paths (boundary側と
@@ -1291,7 +1282,7 @@ export function ccmsgUnitKey(offset: number, messageIndex: number): string {
  * context and mutated while rendering only holds "first wins" as long as every
  * pass starts from an empty Set. `FoldGroup` の開閉 (子局所 `setOpen`) は
  * Timeline 本体を再実行しないので、その前提が破れて前 pass の残留 key で
- * バブルが消える (docs/issue/2026-07-29-fold-toggle-drops-peer-ccmsg-bubble)。
+ * バブルが消えてしまう。
  *
  * Document order also settles which copy of a cross-path duplicate survives:
  * the first one in the transcript, regardless of the fact that Preact renders
@@ -1334,8 +1325,7 @@ export function ccmsgRenderTargets(groups: readonly TimelineGroup[]): CcmsgRende
   return targets;
 }
 
-/** Which of the three chat-bubble kinds (webui Timeline display unification
- * task, kawaz spec) a boundary line renders as — `null` for every non-boundary
+/** Which boundary bubble kind a line renders as — `null` for every non-boundary
  * line (folds instead). The single source of truth both `isBoundaryLine`
  * (groupTimelineLines' fold/no-fold split) and components/timeline/Timeline.tsx (which bubble
  * component + alignment to render) key off of, so the two can never disagree
@@ -1353,8 +1343,8 @@ export type BoundaryKind =
   | { kind: "comment-reply"; toolUseId: string; cid: string; replyTo: string; body: string };
 
 /**
- * Classifies a boundary line (kawaz spec order, first match wins): a real
- * user utterance (`isUserTextTurn`, which — U2 — already excludes
+ * Classifies a boundary line (first match wins): a real
+ * user utterance (`isUserTextTurn`, which already excludes
  * system-origin "type:user" messages such as teammate-message/
  * task-notification/slash-command plumbing, so those fold like any other
  * intermediate entry instead of standing alone) is `"user-prompt"`; an
@@ -1369,9 +1359,9 @@ export type BoundaryKind =
  * answers, or only says it has nothing to tell the person
  * (`isNothingToReplyLine`, DR-0062 §12), which folds as an item too
  * (`foldedAssistantReplyLabel`); a system-origin "type:user" line that itself
- * carries at least one **u1 (ADMIN)-発** ccmsg room message (kawaz r55 m14
- * 裁定: u1 発 ccmsg は本物のユーザ発話と同格の主役表示なので boundary
- * 維持、peer 発 ccmsg は thinking/agent と同様に fold group 内へ) is
+ * carries at least one **u1 (ADMIN)-発** ccmsg room message (treated as
+ * primary user speech like a real prompt, whereas peer-発 ccmsg folds into
+ * the surrounding fold group like thinking/agent items) is
  * `"ccmsg"`. Anything else — including an assistant turn with only thinking/
  * tool_use segments (no text yet), and system-origin lines that carry only
  * peer-発 ccmsg (which fold into the surrounding fold group where CcmsgBubble
@@ -1381,9 +1371,8 @@ export type BoundaryKind =
 export function classifyBoundaryLine(line: ParsedLine): BoundaryKind | null {
   if (isUserTextTurn(line)) return { kind: "user-prompt" };
   if (isApiErrorLine(line)) return { kind: "api-error" };
-  // A TUI `! <cmd>` run (kawaz r76m20 裁定): unlike the other system-origin
-  // "type:user" shapes this module catalogs, this one *is* something the user
-  // demonstrably typed, so it belongs on the user side of the conversation
+  // A TUI `! <cmd>` run: unlike the other system-origin "type:user" shapes
+  // this module catalogs, this one *is* something the user demonstrably typed, so it belongs on the user side of the conversation
   // rather than folded away with harness plumbing — just drawn as a terminal
   // execution rather than as speech. An output row still paired with its
   // command never reaches here (`isConsumedToolResult` drops it); one that
@@ -1410,10 +1399,9 @@ export function classifyBoundaryLine(line: ParsedLine): BoundaryKind | null {
   if (reply !== null) return { kind: "comment-reply", ...reply };
   const ccmsgMessages = extractCcmsgMessages(line);
   if (ccmsgMessages.length === 0) return null;
-  // r55 m14: peer 発 ccmsg のみの line は boundary にせず fold group へ流す。
-  // u1 発を 1 件でも含む line は boundary として standalone。
-  // "u1" は protocol の ADMIN_ID。この module は pure で外部 import なし
-  // (unit-test 容易性のため) — 文字列リテラルで揃える。
+  // peer 発 ccmsg のみの line は boundary にせず fold group へ流す。
+  // u1 発を 1 件でも含む line は boundary として standalone にする。
+  // "u1" は protocol の ADMIN_ID。この module は pure で外部 import を持たないためリテラルで揃える。
   const hasU1 = ccmsgMessages.some((m) => m.from === "u1");
   return hasU1 ? { kind: "ccmsg", messages: ccmsgMessages } : null;
 }
@@ -1457,7 +1445,7 @@ function agyNoteIdOf(line: ParsedLine): string | null {
  * Groups the run of entries strictly between one boundary line and the next
  * into `{kind:"fold"}` groups, leaving boundary lines (user prompts, and the
  * assistant's user-facing final responses) as standalone `{kind:"entry"}`
- * groups in their original order (kawaz spec: "tools folding"). A trailing
+ * groups in their original order ("tools folding"). A trailing
  * run with no closing boundary yet (an in-progress turn) still folds — there
  * is simply no following boundary entry after it.
  *
@@ -1569,7 +1557,7 @@ export function isCacheKeepaliveReplyLine(line: ParsedLine): boolean {
   return !text.includes("\n") && CACHE_KEEPALIVE_REPLY.test(text);
 }
 
-/** Closed-summary label for a folded keepalive reply (kawaz r259 m60/m61)。
+/** Closed-summary label for a folded keepalive reply.
  * 他の fold item と同じ「▶ 時刻 ラベル」の 1 行に揃えるためのラベルで、
  * トークン本体は開いてから見る。
  *
@@ -1613,8 +1601,7 @@ export function foldedAssistantReplyLabel(line: ParsedLine): string | null {
 }
 
 /** Agent transcript 先頭の spawn prompt (親からの指示書) も agent 間
- * コミュニケーションの一種 (kawaz r55 m35: AUTO OPEN の A で開いておいて
- * ほしい対象)。 */
+ * コミュニケーションの一種として扱う (AUTO OPEN の A 対象)。 */
 export function isSpawnPromptLine(line: ParsedLine): boolean {
   return line.kind === "turn" && line.userMessageKind === "spawn-prompt";
 }
@@ -1655,7 +1642,7 @@ export function agentCommunicationCount(entry: TimelineEntry): number {
  * than folded, but the count is exposed here so the fold-group summary and
  * `isDirectFoldEntry` can treat them symmetrically with thinking / agent
  * communication if a future grouping change places one inside a fold group
- * (kawaz r55 m11: 「Nthinking+Nccmsg+Nagentmessages+Nitems」)。 */
+ * (matching the "N thinking + N ccmsg + N agent messages + N items" label). */
 export function ccmsgMessageCount(entry: TimelineEntry): number {
   const { line } = entry;
   if (line.kind !== "turn") return 0;
@@ -1744,8 +1731,7 @@ export function classifyAssistantMessage(row: AssistantRow): AssistantMessageKin
 }
 
 /** One ccmsg room message recovered from inside a `teammate-message`/
- * `task-notification` system line (webui Timeline chat-bubble task, kawaz
- * spec) — a trimmed-down `MsgEvent` (`@ccmsg/protocol`): `room` is that
+ * `task-notification` system line — a trimmed-down `MsgEvent` (`@ccmsg/protocol`): `room` is that
  * event's `r` field (room id), renamed here since this module has no
  * dependency on `@ccmsg/protocol`'s wire types and `extractCcmsgMessages`
  * only needs the fields the bubble UI renders. */
@@ -1790,7 +1776,7 @@ export type CcmsgDirect =
       command: string;
     };
 
-/** Dedup key for a `CcmsgMessage` (kawaz r15 mid=21: the same room event can
+/** Dedup key for a `CcmsgMessage` (the same room event can
  * be extracted twice from one transcript — a `queue-operation` enqueue line
  * and its `task-notification` Monitor tool_result echo both carry it,
  * DR-0027 §2.2 extends this to also cover the sender-side echo: an AI post/
@@ -1856,10 +1842,10 @@ const CcmsgMsgEventSchema = v.pipe(
 );
 
 /** Reverses the entity escaping Claude Code's harness applies to text it
- * embeds in a tag body — a `<task-notification><event>` block (kawaz r26
- * mid=30: a literal ">" in a room message showed as "&gt;" in Timeline) and a
- * `<bash-stdout>`/`<bash-stderr>` body (kawaz r76 m84: `! <cmd>` output showed
- * "&lt;"). The daemon's stored jsonl carries the raw text — the escaping exists
+ * embeds in a tag body — a `<task-notification><event>` block (so a literal
+ * `>` in a room message doesn't show as `&gt;`) and a
+ * `<bash-stdout>`/`<bash-stderr>` body (so `! <cmd>` output doesn't show
+ * `&lt;`). The daemon's stored jsonl carries the raw text — the escaping exists
  * only inside the transcript copy — so unescaping here restores the original.
  *
  * The escape set is `&`, `<`, `>` — the XML *text-content* minimum, not the
@@ -2157,17 +2143,13 @@ export function rowUuidIn(raws: readonly string[], uuid: string): string | null 
   return null;
 }
 
-// --- rich|raw タブの rich 側パース (U2 kawaz spec: 「分類済みシステム
-// メッセージの details 展開時の本文に rich | raw のタブ切替を追加、ccmsg
-// 吹き出しの msg/raw タブと同じ UI 流儀」) ---
+// --- rich|raw タブの rich 側パース ---
 //
-// 対象は components/timeline/folds.tsx の LineView が `sysKind` (= role:"user" かつ
-// userMessageKind !== "user-prompt") と判定した全 fold — task-notification /
-// peer-message / slash-command-invocation / slash-command-stdout / それ以外
-// すべて。「壊れた入力は raw fallback」(throw しない) という要件を満たすため、
-// 認識できないタグ形状は常に `{display:"text", text: rawText}` に degrade する
-// — raw タブ (LineView が今までどおり描画する segments) と同じ生テキストを
-// 保持するので、rich タブが空振りしても情報は失われない。
+// 分類済みシステムメッセージの details 展開時の本文に rich | raw タブを出す (ccmsg 吹き出しの
+// msg/raw タブと同じ流儀)。対象は `components/timeline/folds.tsx` の LineView が `sysKind`
+// (`role:"user"` かつ `userMessageKind !== "user-prompt"`) と判定した全 fold。
+// 認識できないタグ形状は throw せず `{display:"text", text: rawText}` へフォールバックし、
+// 情報を失わないようにする。
 
 /** One name/value pair recovered from an XML-ish `<tag>...</tag>` child (or
  * an opening tag's attribute) inside a system-origin line's raw text. `value`
@@ -2183,8 +2165,7 @@ export interface SystemMessageField {
  * universal fallback for a kind with no dedicated layout (system-caveat,
  * tool-retry-hint, user-interrupt-marker, unknown-meta, unknown-array,
  * skill-invocation-preamble, tool-result, and any unmatched/malformed input)
- * — kawaz spec bullet 5: 「定型文はそのまま <pre> (rich と raw が同じでも
- * タブは出して構造統一)」. */
+ * so boilerplate renders as `<pre>` while keeping the rich/raw tab structure uniform. */
 export type PeerMessageCategory = "message" | "idle" | "task-assignment" | "lifecycle" | "unknown";
 
 /** Which transport carried a relay. `"teammate"` is the in-process Task-tool
@@ -2295,8 +2276,8 @@ function parseXmlAttrs(attrString: string): SystemMessageField[] {
 
 // ANSI CSI escape sequences (color codes, cursor movement, DEC private modes
 // like cursor hide/show, ...) — a `<local-command-stdout>` body can carry these
-// verbatim when the local command's own stdout was terminal-color-coded (kawaz
-// spec: 「ANSI エスケープ除去」). Matches the full ECMA-48 CSI shape: `ESC [`,
+// verbatim when the local command's own stdout was terminal-color-coded.
+// Matches the full ECMA-48 CSI shape: `ESC [`,
 // then parameter bytes 0x30-0x3F (digits/`;`/`?`/`<`/`=`/`>` — `?` covers the
 // DEC private mode prefix spinner-style CLIs use for `\x1b[?25l`/`\x1b[?25h`
 // cursor hide/show), then intermediate bytes 0x20-0x2F, then a final byte
@@ -2353,8 +2334,8 @@ function decodeBashBody(body: string): string {
 /** Parses one `<bash-stdout>…</bash-stdout><bash-stderr>…</bash-stderr>` line
  * (the observed single-line shape) into the display model. Returns `null`
  * only when neither tag is present — a malformed body the caller renders raw.
- * Empty sides become `null` so the renderer can omit them (kawaz spec:
- * 「stderr は空なら出さない」). Shared by `resolveToolResults`' pairing pass
+ * Empty sides become `null` so the renderer can omit them (e.g. skip empty
+ * stderr). Shared by `resolveToolResults`' pairing pass
  * and `parseSystemMessageFields` so the two can't drift. */
 export function parseBashOutputText(rawText: string): BashCommandOutput | null {
   const stdout = unwrapOuterTag(rawText, "bash-stdout");
@@ -2480,29 +2461,22 @@ function parsePeerRelay(tagName: string, attrString: string, rawTagBody: string)
 }
 
 /**
- * Rich-display parsing for a `sysKind` fold's "rich" tab (U2 kawaz spec:
- * task-notification / teammate-message / system-caveat / slash-command-
- * invocation / slash-command-stdout / skill-invocation-preamble 等の details
- * 展開時の本文に rich | raw のタブ切替、デフォルト rich). Given the line's
- * `userMessageKind` (LineView's `sysKind` in components/timeline/folds.tsx — any classified kind other
- * than `"user-prompt"`) and the line's raw text (joined text segments, same
- * input `extractCcmsgMessages` reads), returns one of the three
- * `SystemMessageRich` shapes. Never throws — any tag this doesn't recognize,
- * or a kind with no dedicated layout, degrades to `{display:"text", text:
- * rawText}` (see the module-level comment above this section).
+ * Rich-display parsing for a `sysKind` fold's "rich" tab (task-notification /
+ * peer-message / system-caveat / slash-command-invocation /
+ * slash-command-stdout / skill-invocation-preamble, etc., defaulting to rich).
+ * Given the line's `userMessageKind` (LineView's `sysKind` in
+ * components/timeline/folds.tsx — any classified kind other than `"user-prompt"`)
+ * and the line's raw text (joined text segments, same input
+ * `extractCcmsgMessages` reads), returns a `SystemMessageRich` shape. Never
+ * throws — any unrecognized tag or kind with no dedicated layout degrades to
+ * `{display:"text", text: rawText}`.
  *
- * Delegation-note mismatch (reported per policy, not silently resolved): the
- * U2 spec names one target kind "teammate-message", but this module's
- * `UserMessageKind` union (`classifyUserMessage`) has no such value — the
- * kind that actually carries a `<teammate-message>`-wrapped body is
- * `"peer-message"` (Claude Code's Task-tool relay, "Another Claude session
- * sent a message:" prefix, see `classifyUserMessage`'s doc comment). This
- * function's `"peer-message"` case is what the spec's "teammate-message"
- * bullet describes; `type:"msg"` ccmsg events inside it never reach here at
- * all — `classifyBoundaryLine` promotes those lines to a standalone `"ccmsg"`
- * boundary (`CcmsgBubble`) before the fold path (components/timeline/folds.tsx) ever runs, so the
- * peer-message case here only ever sees the non-ccmsg bodies (idle
- * notifications, plain relayed text, ...).
+ * Note on `"peer-message"`: lines carrying `<teammate-message>` relays arrive
+ * under `UserMessageKind === "peer-message"`. `type:"msg"` ccmsg events inside
+ * them never reach here — `classifyBoundaryLine` promotes those lines to a
+ * standalone `"ccmsg"` boundary (`CcmsgBubble`) before the fold path runs, so
+ * this branch only sees non-ccmsg relays (idle notifications, plain relayed
+ * text, etc.).
  */
 export function parseSystemMessageFields(
   kind: UserMessageKind | undefined,
@@ -2523,8 +2497,8 @@ export function parseSystemMessageFields(
       return parsePeerMessage(rawText) ?? { display: "text", text: rawText };
     case "cross-session-notice":
       // Same shape an idle relay takes, so the notice reuses the compact row
-      // idle notifications already get (operational noise, kawaz r46m6
-      // 「でしゃばらせるな」) instead of growing a second one-line layout.
+      // idle notifications already get (operational noise, kept unobtrusive)
+      // instead of growing a second one-line layout.
       return {
         display: "peer",
         relays: [
@@ -2538,18 +2512,14 @@ export function parseSystemMessageFields(
         ],
       };
     case "spawn-prompt":
-      // spawn prompt は「親から渡された指示書」= 実質 agent message なので、
-      // agent message の見た目 (AgentCard) を当てる (kawaz r55m155/156:
-      // 「ただの json 展開しかできない item 扱いなのでエージェントメッセージの
-      // 見た目を当ててやりましょう」)。カテゴリ分け自体は維持する (同 m156)。
+      // spawn prompt は親からの指示書であり実質 agent message なので、
+      // `AgentCard` の見た目を当てる (カテゴリ分け自体は維持)。
       //
-      // team-lead 経由の spawn は本文が <teammate-message ...>...</...> で来る
-      // ので parsePeerMessage が from/summary を拾えるが、通常の Agent tool
-      // 呼び出しは plain text で wrapper が無い。後者も peer 形へ落として
-      // 同じカードに載せる — 送り主は wire 上に無いが、agent 転写の先頭行は
-      // 定義上「親セッションからの指示書」なので SPAWN_PROMPT_FROM が唯一の
-      // 正しい送り主であり、推測ではない (classifyUserMessage の
-      // isSidechain === true && parentUuid === null 判定がこの前提を保証している)。
+      // team-lead 経由の spawn は `<teammate-message ...>` で包まれて届くため
+      // `parsePeerMessage` で from/summary を拾えるが、通常の Agent tool 呼び出しは
+      // plain text のみ。後者も peer 形式に落として同じカードで描画する
+      // (`isSidechain === true && parentUuid === null` により先頭行は定義上親からの指示書なので、
+      // 送り主は `SPAWN_PROMPT_FROM` と確定できる)。
       return (
         parsePeerMessage(rawText) ?? {
           display: "peer",

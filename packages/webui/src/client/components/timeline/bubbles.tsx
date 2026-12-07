@@ -91,8 +91,7 @@ export function UserPromptBubble({
           ))
         )}
       </div>
-      {/* 右寄せの吹き出しは時刻を右端に置く (kawaz: 「ユーザメッセージは右に
-       * あるのに時刻が左」)。 */}
+      {/* 右寄せの吹き出しに合わせて時刻を右端に揃える。 */}
       <BubbleFooter
         translation={{ availability: translationAvailability, tab, onSelect: selectTab }}
         ts={line.ts}
@@ -113,9 +112,9 @@ export function UserPromptBubble({
 /** assistant バブルのハンバーガーから開く「重い操作」一式に必要なもの。
  *
  * dump は URL の選択位置 (`position`) に紐づく操作のままで、バブルの
- * ツールバーは**その置き場所**を増やすだけ (kawaz 裁定: 不可逆・重い操作は
- * 明示選択のまま、hover だけで発火させない)。ハンバーガーを開く操作自体が
- * その明示選択に当たるので、開いた項目をその場で選択位置にする。 */
+ * ツールバーはその導線を増やすだけ (不可逆・重い操作は明示選択に留め、
+ * hover だけで発火させない)。ハンバーガーを開く操作自体がその明示選択に
+ * 当たるため、開いた項目をその場で選択位置にする。 */
 export interface BubbleActions {
   sid: string;
   /** 現在の選択位置 (URL の position、無選択なら "head")。 */

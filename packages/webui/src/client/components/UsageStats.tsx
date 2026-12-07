@@ -233,8 +233,8 @@ function StatsWindow({ period, fetchDays }: { period: StatsPeriod; fetchDays: nu
   const { ws } = useApp();
   const [stats, setStats] = useState<LlmStatsResponse | null>(null);
   const [error, setError] = useState<ErrorResponse["error"] | null>(null);
-  // Not persisted and not in the URL (kawaz r99m31): a filter is a glance at a
-  // slice, not a place you return to, so a reload starts from everything.
+  // Not persisted and not in the URL: a filter is a glance at a slice, not a
+  // place you return to, so a reload starts from everything.
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {

@@ -1,18 +1,17 @@
 // SessionView Timeline-tab body: AgentTreePanel + resizable Splitter + Timeline.
-// Mirrors FilesPanes.tsx's structure (kawaz r46m5: 「Files を参考に」— セッション
-// ツリーは Timeline タブ内の左ペインに置き、スコープをそのセッションに揃える)。
+// Mirrors FilesPanes.tsx's structure (セッションツリーを Timeline タブ内の左ペイン
+// に置き、スコープをそのセッションに揃える)。
 // レイアウト用 CSS class (.session-panes / .session-pane / .session-splitter) は
 // FilesPanes と共有 — 見た目・drag 挙動 (幅に依らず左右の並び) を一本の CSS で
 // 維持するため。ratio 永続キーは Timeline 用に別で
 // 持つ (Files タブの split とは独立に記憶される)。
 //
-// 左ペインは agent_tree の有無に関わらず常に出す (kawaz 2026-11-22: agent を
-// 1 回でも使うと現れる、という出方の違いをやめる)。agent_tree が無い間は
-// 先頭の main の行だけになる。消す / 出すのはセッションのヘッダの ☰
-// (SessionPaneToggle) と TL の末尾の active agents の行 (DR-0054 §4)、消すのは
-// 一覧の下の隠すボタン (PaneHideButton) と、スマホの幅で sessions が隠れている時の
-// 左スワイプ (.session-panes の横スクロール、DR-0069) で、消すのは hidden だけで要素は残す — サイドバーの .off と同じく、出し
-// 直した時にスクロール位置や開いた群がそのままであるように。
+// 左ペインは agent_tree の有無に関わらず常に出す (agent を 1 回使った時点で
+// 急に現れる挙動を避ける)。agent_tree が無い間は先頭の main の行だけになる。
+// 消す / 出すのはセッションのヘッダの ☰ (SessionPaneToggle) と TL 末尾の
+// active agents 行 (DR-0054 §4)、消すのは一覧下の隠すボタン (PaneHideButton) と
+// スマホ幅で sessions が隠れている時の左スワイプ (.session-panes の横スクロール、
+// DR-0069)。非表示は hidden のみで DOM を残し、再表示時にスクロール位置や展開状態を保つ。
 import { useId, useRef, useState } from "preact/hooks";
 import { useApp } from "../context.ts";
 import { useStoreState } from "../useStore.ts";

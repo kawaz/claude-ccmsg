@@ -1,4 +1,4 @@
-// The words a person keeps for a filter box (DR-0043 §9, kawaz 2026-11-24),
+// The words a person keeps for a filter box (DR-0043 §9),
 // each list in the order the words were saved. The SESSIONS quick filter has
 // one list. The Files pane's name search has one per project: the session's
 // repository (`host/owner/name`, so the workspaces and sessions of one
@@ -50,7 +50,7 @@ export function savedFilterWord(text: string): string {
   return text.trim();
 }
 
-/** How many characters of a kept word its pill shows (kawaz 2026-11-24). */
+/** How many characters of a kept word its pill shows. */
 export const SAVED_FILTER_LABEL_LENGTH = 5;
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });

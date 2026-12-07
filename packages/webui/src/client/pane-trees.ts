@@ -1,16 +1,13 @@
-// セッションの 2 つのタブの左ペイン (Timeline のエージェントのリスト、Files の
-// ツリー) が在るか。サイドバーの在り / 無し (store.ts の sidebarOpen) と同じ
-// 扱いにする: 既定は「在る」、切り替え口はセッションのヘッダの ☰ (SessionPaneToggle)
-// と、Timeline の末尾の active agents の行 (DR-0054 §4、☰ と同じ操作)、消す口は
-// ペインの下の隠すボタン (PaneHideButton)、覚えるのはその窓の中だけ (sessionStorage、storage.ts の表の「窓ごとの状態」)。
-// 1 つの窓で消したことが別の窓や次に開くタブに伝染しない。
+// セッション内の 2 つの左ペイン (Timeline のエージェント一覧、Files のツリー) の開閉状態。
+// サイドバー (`store.ts` の `sidebarOpen`) と同じく既定は「開」、セッションヘッダの ☰
+// (`SessionPaneToggle`) と Timeline 末尾の active agents 行 (DR-0054 §4) で切り替え、
+// ペイン下部のボタン (`PaneHideButton`) で閉じる。保存先は `sessionStorage` (`storage.ts` の
+// 「窓ごとの状態」) とし、他ウィンドウや新規タブへは波及させない。
 //
-// Timeline のエージェントのリストは、開いた時の幅がスマホの幅 (layoutNarrow)
-// なら既定を「無い」にする (DR-0025、kawaz 2026-11-24)。既定が効くのは覚えた
-// 値が無い時だけで、決めるのは開いた時の 1 度 (後で幅が変わっても切り替えない)。
+// Timeline のエージェント一覧は、開いた時点で狭幅 (`layoutNarrow`) なら既定を「閉」にする
+// (DR-0025)。既定が効くのは保存値が無い初回のみで、以後のリサイズでは自動切替しない。
 //
-// どのセッションを見ていても同じ値を使う。消す目的 (本文を広く見る) は
-// セッションごとに変わらない。
+// 目的 (本文を広く表示する) はセッションに依らないため、全セッション共通の値を使う。
 import { parseWith } from "@ccmsg/protocol";
 import * as v from "valibot";
 import { flagText, readSessionStorage, writeSessionStorage } from "./storage.ts";

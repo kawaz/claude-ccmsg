@@ -1,12 +1,11 @@
 /** @jsxImportSource preact */
 import type { JSX } from "preact";
 
-// Per-node icons for FileTree (kawaz 2026-07-16 ask): inline SVG, stroke/fill
-// currentColor so they follow the row's own text color (and therefore the
-// light/dark theme + .tree-selected accent color) without any icon-specific
-// theming. No emoji, no external icon library/CDN — every glyph here is
-// hand-drawn feather-style line art (viewBox 0 0 24 24, stroke width 2,
-// round caps/joins), matching the "16px 級のシンプルな線画" ask.
+// Per-node icons for FileTree: inline SVG using stroke/fill `currentColor` so
+// glyphs inherit each row's text color (light/dark theme + `.tree-selected`
+// accent) without icon-specific theming. Hand-drawn 16px-scale feather-style
+// line art (viewBox 0 0 24 24, stroke width 2, round caps/joins) with no
+// external icon library or CDN.
 
 /** The full icon vocabulary a tree row can render. `dir-closed`/`dir-open`
  * track DirNode's own expand state (same source of truth as its ▸/▾ caret);

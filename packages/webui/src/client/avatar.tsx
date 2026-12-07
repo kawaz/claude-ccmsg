@@ -1,18 +1,11 @@
 /** @jsxImportSource preact */
 // 決定論的アバター生成 (identicon 系)。
 import type { ComponentChildren } from "preact";
+// 外部ライブラリ (minidenticons / jdenticon / boring-avatars) は入れず自前実装にした。
+// 文字列 → 疑似乱数 → 図形/色 の数十行で自己完結し、依存ゼロのまま JSX で SVG を組める。
 //
-// ライブラリ選定メモ (2026-07-11):
-// minidenticons / jdenticon / boring-avatars を検討したが、いずれも
-// 「文字列 → 疑似乱数 → 図形/色」という中身は数十行程度の自己完結ロジックで、
-// 外部 npm 依存を増やすメリット (見た目の作り込み) がこのアプリのニーズ
-// (セッション/メンバーを一目で区別できれば十分) に対して割に合わない。
-// 依存ゼロで bundle サイズへの影響が皆無、preact の JSX でそのまま SVG を
-// 組み立てられる自前実装を採用した。
-//
-// アルゴリズム: FNV-1a で seed 文字列を 32bit ハッシュ化 → mulberry32 で
-// 疑似乱数列に展開 → 色相 (hue) と 5x5 グリッド (左右対称、GitHub identicon
-// と同じ発想) の塗りセルを決定する。同じ seed からは常に同じ見た目になる。
+// FNV-1a (32bit) → mulberry32 PRNG で色相 (hue) と左右対称な 5x5 グリッドを決定する。
+// 同じ seed からは常に同じ見た目になる。
 
 const GRID_SIZE = 5;
 const GRID_COLS_HALF = 3; // 中央列 + 左右対称の半分 = ceil(5/2)
@@ -44,10 +37,8 @@ interface IdenticonSpec {
 }
 
 /** seed 文字列から identicon の基調色相 (0-359) を導出する。
- * buildSpec と同じ導出式 (mulberry32 の第 1 出力) を使うので、Avatar の
- * 前景/背景色と一致する。TimelineItem がメッセージカードを送信者ごとに
- * 色分けする用途 (kawaz 2026-07-20: 「アイコンカラーをベースに彩度とか
- * 調整して色付けして下さい」) に export している。 */
+ * buildSpec と同じ導出式 (mulberry32 の第 1 出力) を使うため Avatar の色と一致する。
+ * TimelineItem でメッセージカードを送信者ごとにアイコン色ベースで色分けするために export している。 */
 export function hueForSeed(seed: string): number {
   return Math.floor(mulberry32(fnv1a(seed))() * 360);
 }
@@ -126,13 +117,10 @@ export function UserAvatar({ size = 20 }: { size?: number }) {
   );
 }
 
-/** アイコン + 名前ラベルの一体コンポーネント (kawaz 指示 2026-07-15):
- * 「avatar と名前」は 1 つの識別子なので、両者の間隔は外側レイアウトの
- * gap や名前側の padding に左右されず常にここ (.avatar-label の gap) だけで
- * 決まる。Avatar/UserAvatar 自身は margin を持たない (持たせると使用側の
- * flex gap と二重加算され、打ち消しの margin-right:0 !important ハックが
- * 増殖していく — 本コンポーネント導入前の実状)。inline-flex なので文中に
- * 置いても行として自然に並び、途中改行で icon と名前が泣き別れしない。 */
+/** アイコン + 名前ラベルの一体コンポーネント。
+ * 両者の間隔は外側レイアウトに左右されず `.avatar-label` の gap だけで決まる。
+ * Avatar / UserAvatar 自身に margin を持たせると呼び出し側の flex gap と二重加算されるため、
+ * 間隔はこのラッパに集約する。inline-flex により文中でもアイコンと名前が改行で分断されない。 */
 export function AvatarLabel({
   seed,
   size = 16,

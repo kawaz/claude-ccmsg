@@ -1,8 +1,7 @@
-// 開きっぱなしのタブが古い bundle のまま新しい daemon と喋り続けるのを防ぐ
-// (issue 2026-09-03)。webui の bundle は daemon プロセスが serve 時に 1 度だけ
-// build して持つので、daemon が新 version で再起動した瞬間、既に開いている
-// タブの JS だけが古いまま取り残される。v0.136.0 の request_id 必須化のように
-// wire protocol が動くと、そのタブは全要求が bad_request になって沈黙する。
+// 開きっぱなしのタブが古い bundle のまま新しい daemon と通信し続けるのを防ぐ。
+// webui の bundle は daemon プロセスが serve 時に 1 度だけ build して保持するため、
+// daemon が新バージョンで再起動すると既存タブの JS だけが古いまま残る。
+// wire protocol が変わった場合、古いタブは全リクエストが `bad_request` になって沈黙する。
 //
 // 判定材料は hello 応答の `version` と、bundle に焼き込まれた VERSION
 // (@ccmsg/protocol、build 時の package.json 由来)。hello が断られた時は ping
@@ -42,9 +41,8 @@ export function mismatchOf(
   return outcome === "manual" ? { daemonVersion, protocolChanged: false } : null;
 }
 
-/** topbar のリロードボタンの title。不一致は専用のボックスを増やさず、常設の
- *  リロードボタンの見た目 (色 + 控えめな動き) と、この文言だけで伝える
- *  (kawaz r273 m27: 見出しの上に箱が出てレイアウトが変わるのが邪魔)。 */
+/** topbar のリロードボタンの title。
+ * バナー追加によるレイアウト変化を避けるため、不一致は常設のリロードボタンの見た目とこの文言で伝える。 */
 export function reloadButtonTitle(mismatch: VersionMismatch | null): string {
   if (mismatch === null) return "ページを再読み込み";
   if (mismatch.protocolChanged) {

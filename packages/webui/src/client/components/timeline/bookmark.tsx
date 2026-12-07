@@ -18,7 +18,7 @@ import { useItemFold } from "./ItemFolded.tsx";
  * above it between two threads, whether it is of the agent's side
  * (`data-comment-agent`) and whether its thread is open (`data-thread-open`):
  * the filter's CSS shows the agent's side and a btw's answer only in an open
- * thread), and whether it folds away and back as its thread is resolved or
+ * thread, and whether it folds away and back as its thread is resolved or
  * not (`data-thread-motion`). The filter's own: its CSS reads them only under
  * the 💬 filter. */
 export function threadPlaceAttributes(place: ThreadPlace | undefined): {
@@ -86,9 +86,8 @@ export function clickIsOnControl(event: MouseEvent): boolean {
   return target.closest("a, button, input, textarea, select, summary") !== null;
 }
 
-/** A press of an item of the 💬 filter on a person's comment (DR-0062 §13,
- * kawaz 2026-11-24): it selects that comment (`place.selects`), which opens
- * its thread (the agent's side shown), and on the first comment of a thread
+/** A press of an item of the 💬 filter on a person's comment (DR-0062 §13):
+ * it selects that comment (`place.selects`), which opens its thread (the agent's side shown), and on the first comment of a thread
  * open, closes it (threadPressKey). The item pressed keeps its place on the
  * screen (TimelineComments.press). Null where a press does neither: another
  * filter, the agent's side, a FAB's draft. A press that makes or leaves a text

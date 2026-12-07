@@ -61,11 +61,11 @@ function SearchResultRow({
   /** A bookmark belongs to the session's cwd (DR-0021 §2.4), so a hit whose cwd
    * Session Search could not restore has nothing to bookmark and shows no button. */
   bookmarkable: boolean;
-  /** This hit's sid is the sidebar's current selection (kawaz r99m2 相当: 検索
-   * 結果をクリックして Timeline を開いた後、マウスが離れてもどれを見ているか
-   * 分かるように) — same source of truth SessionList/RoomList use
-   * (`selectedSid`, see store.ts's doc comment), so a hit stays marked as long
-   * as its Timeline is what's open, and moves the moment another row is. */
+  /** This hit's sid is the sidebar's current selection (keeps the opened hit
+   * highlighted after clicking through to its Timeline) — same source of truth
+   * SessionList/RoomList use (`selectedSid`, see store.ts's doc comment), so a
+   * hit stays marked as long as its Timeline is what's open, and moves the
+   * moment another row is. */
   active: boolean;
   words: SearchWord[];
   onSelect: () => void;
@@ -218,11 +218,8 @@ export function SessionSearchPanel({
   );
 
   // config_dir トグルの候補 (DR-0021 §2.1: 複数検出時のみ表示) — daemon の
-  // agents 応答 (agentConfigDirsOf、agents の行由来) が検出済
-  // みの config_dir と、直近の検索結果が実際に返した config_dir の和集合。
-  // 前者だけだと「今動いている agent が無い config_dir 配下の過去セッション」
-  // を検索した結果が反映されない (kawaz 指示の「無理なら Phase 1 応答から」の
-  // フォールバック)。
+  // agents 応答で検出済みの config_dir と、直近の検索結果が返した config_dir の
+  // 和集合。稼働中の agent が無い config_dir 配下の過去セッションも選択肢に含める。
   const configDirOptions = useMemo(() => {
     const set = new Set<string>();
     for (const dir of agentConfigDirs) set.add(dir);

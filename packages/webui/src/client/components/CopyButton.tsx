@@ -10,8 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 const COPIED_MARK_MS = 1500;
 
 /** クリップボードへ書き、成功した時だけ `copied` を COPIED_MARK_MS の間 true
- * にする。コピーを提供するボタン (このファイルの CopyButton と、コードの
- * コードに添える CodeCopyFrame) が成功の見え方を揃えるための共通部分。 */
+ * にする。CopyButton とコードに添える CodeCopyFrame の成功表示を揃えるための共通フック。 */
 export function useClipboardCopy(): {
   copied: boolean;
   /** 書けたかを返す (押した場所側の印を出すかの判断に使う)。 */
@@ -58,10 +57,9 @@ export function CopyButton({
         void copy(value);
       }}
     >
-      {/* 2 枚の紙の絵は成功時も置いたまま (見えなくするだけ) で、✓ はその上に
-       * 重ねる — 中身を差し替えるとボタンの寸法が動き、隣の値や行まで動く
-       * (kawaz r259m4「押した瞬間に画面が崩れる」)。ボタンが読み上げる内容は
-       * aria-label 側が持っているので、絵の出し入れは AT には影響しない。 */}
+      {/* アイコン SVG は成功時も DOM に残したまま不可視にし、✓ を重ねて表示する。
+       * 中身を差し替えるとボタン寸法が変わって押下時にレイアウトが崩れるため。
+       * 読み上げ内容は aria-label が持つのでアイコンの切り替えは AT に影響しない。 */}
       <svg
         class="status-meta-copy-icon"
         viewBox="0 0 16 16"

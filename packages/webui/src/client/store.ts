@@ -153,8 +153,8 @@ export interface FileViewState {
   /** The daemon's error code, when it sent one. Only `not_found` is acted on:
    * it is the one failure that means "this address names nothing", which the
    * viewer presents as a 404 rather than as a generic error — markdown links
-   * resolve without checking existence (kawaz r55 m129), so landing on a
-   * missing file is now an ordinary, expected outcome. */
+   * resolve without checking existence, so landing on a
+   * missing file is an ordinary, expected outcome. */
   errorCode?: string;
 }
 
@@ -221,7 +221,7 @@ export interface SessionTreeState {
   selectedLineRange: { start: number; end: number } | null;
   /** Document a markdown link was followed from (`?from=` in the locator), if
    * this selection came from one. Consulted only when the target 404s, to
-   * offer alternate readings of the link (kawaz r55 m152). */
+   * offer alternate readings of the link. */
   selectedFrom: string | null;
   /** The Files section this selection was picked in (`?section=` in the
    * locator), or null for one to reveal in the ワークスペース tree. */
@@ -319,12 +319,10 @@ export interface AppState {
    * が来て、`<url>/health` が 200 を返した時だけ非 null (到達できない
    * サーバのタブは出さない)。接続のたびに null へ戻してから確かめ直す。 */
   plamoTranslateUrl: string | null;
-  /** Web gateway (hyoui) の base URL。hello response の
-   * `terminal_gateway_url` を保持し、SessionView の Terminal タブは
-   * この値が非 null で、agent の hyoui_session_id が解決済みか、端末が無い
-   * 理由を daemon の input_readiness が言っている時に表示する
-   * (issue 2026-07-21-webui-terminal-tab-embed)。daemon の
-   * `<configDir>/config.json` の `terminal_gateway_url` 未設定なら null。 */
+  /** Web gateway (hyoui) の base URL。hello response の `terminal_gateway_url` を保持する。
+   * SessionView の Terminal タブは、この値が非 null かつ agent の `hyoui_session_id` が
+   * 解決済み (または端末が無い理由を daemon の `input_readiness` が返している) 場合にのみ表示する。
+   * daemon の `<configDir>/config.json` で未設定なら null。 */
   terminalGatewayUrl: string | null;
   /** hello response の `llm_usage_available`。daemon が LLM gateway の usage
    * URL を設定している時だけ true になり、topbar の Usage ボタンと /usage
@@ -365,7 +363,7 @@ export interface AppState {
    * フォームに渡された初期値。2 つは排他 (sidebar-url.ts)。
    *
    * URL の `sb.*` から導出した値で、ここが書き変わる経路は
-   * `locator/changed` だけ = URL が正本 (kawaz r259 m47-m53)。パネルの開閉
+   * `locator/changed` だけ (= URL が正本)。パネルの開閉
    * 自体が遷移 (`pushSidebarState`) なので、リロードでも戻るでも共有された
    * リンクでも同じフォームが同じ値で開く。
    *
@@ -527,8 +525,8 @@ export interface AppState {
    * section shows. Replaced whole on every push. */
   permitRuleSets: readonly PermitRuleSet[];
   /** The intents and commands the person took the ✅ off, by permitItemKey:
-   * every item starts picked for まとめて許可 to copy (DR-0040 §8, kawaz
-   * 2026-11-26), and the rest are. The tab's own: another tab, or this one
+   * every item starts picked for まとめて許可 to copy (DR-0040 §8),
+   * and the rest are. The tab's own: another tab, or this one
    * reloaded, has every item picked. */
   permitUnpicked: ReadonlySet<string>;
   /** The 「! で実行」 of the permission bubbles that are running or have
@@ -559,10 +557,9 @@ export interface AppState {
    * as transcript capability evidence rather than treating every bookmark as one. */
   sessionBookmarks: Map<string, SessionBookmark>;
   connStatus: ConnStatus;
-  /** サイドバーが在るか。既定は「在る」で、ハンバーガーが唯一の切り替え口
-   * (kawaz r273 m42: 画面共有で特定のセッションだけ見せたい時に消す)。
-   * 窓ごとの状態なので sessionStorage にだけ残す — 1 つの窓で消したことが
-   * 別の窓や次に開くタブに伝染しない (storage.ts の表)。 */
+  /** サイドバーの表示状態。既定は表示、ハンバーガーが唯一の切り替え口
+   * (画面共有で特定セッションだけ見せたいとき等に隠す)。
+   * ウィンドウごとの状態なので sessionStorage のみに保存し、他ウィンドウや新規タブへ波及させない (`storage.ts`)。 */
   sidebarOpen: boolean;
   /** セッションのタブの左ペイン (Timeline のエージェントのリスト、Files の
    * ツリー) が在るか。サイドバーと同じく窓ごとの状態 (pane-trees.ts)。 */
@@ -897,19 +894,15 @@ export type Action =
   | { type: "session-bookmarks/removed"; key: string }
   | { type: "session-bookmarks/toggled"; bookmark: SessionBookmark };
 
-/** Which room the sidebar's RoomList should highlight as "active" (kawaz
- * 2026-07-12: ROOM を選択した後も SESSIONS 側のハイライトが残ったままで、
- * 「元の SESSION クリックしても遷移しない」ように見えていた). Root cause:
- * `currentRoomId`/`currentSid` are two independently-updated fields —
+/** Which room the sidebar's RoomList should highlight as "active".
+ * `currentRoomId`/`currentSid` are independently-updated fields —
  * `applyLocatorChanged`'s room branch never clears `currentSid`, and its
  * session/timeline branch never clears `currentRoomId` — deliberately, since
  * each still backs its own per-view state (SessionTreeState caching, the
- * room-mid anchor-scroll effect, etc.) across a view switch. But the
- * sidebar's "which row is highlighted" question only has one right answer:
- * whichever the locator (`state.view`) currently points at. These two
- * selectors are the single source of truth for that — RoomList/SessionList
- * must read active-ness through them, never through `currentRoomId`/
- * `currentSid` directly. */
+ * room-mid anchor-scroll effect, etc.) across a view switch. Because both can
+ * remain non-null simultaneously, the sidebar's active highlight must follow
+ * `state.view` via `selectedRoomId`/`selectedSid` rather than reading
+ * `currentRoomId`/`currentSid` directly. */
 export function selectedRoomId(state: AppState): string | null {
   return state.view === "room" ? state.currentRoomId : null;
 }

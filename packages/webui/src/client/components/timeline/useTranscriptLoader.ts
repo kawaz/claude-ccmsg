@@ -164,17 +164,14 @@ export function useTranscriptLoader({
     void appendTranscriptIntoStore(store, ws, sid, resyncEnd(), agentOpts);
   }, [active, sid, timeline.needsResync, connStatus, store, ws, agentOpts]);
 
-  // Auto-refresh on Timeline visit (TLR-Q1=b裁定, issue
-  // 2026-07-14-session-tl-refresh-on-revisit): SessionTreeState's timeline
-  // cache is intentionally preserved across tab/session switches (store.ts's
+  // Auto-refresh on Timeline visit: SessionTreeState's timeline cache is
+  // intentionally preserved across tab/session switches (store.ts's
   // newSessionTree — clicking Files/Rooms and returning must not discard
   // what's already loaded), but the transcript_subscribe is torn down
   // alongside the Timeline's unmount. Any live-tail updates that landed
   // while the Timeline was unmounted never reached the cache, so a revisit
-  // sees an `end` byte frozen at unmount time — the symptom kawaz observed
-  // (SessionView Timeline "空だったり", r12 mid=12 2026-07-14). This effect
-  // re-reads the tail once per "arrival at a Timeline to look at" so the
-  // stale cache is caught up before the user sees it.
+  // would otherwise see an `end` byte frozen at unmount time. This effect
+  // catches up the stale cache once per arrival at a Timeline.
   //
   // - Skipped when status is "idle" (initial-load effect above owns first
   //   visit) or "loading" (a fetch is already in flight; overlapping it

@@ -1,5 +1,5 @@
 // URL policy for markdown link/image targets (DR-0010 scheme allowlist +
-// kawaz r55 m116/m117 in-app path routing).
+// in-app path routing).
 //
 // A markdown body written by an agent routinely cites repository files as
 // ordinary links: `[literal-child](fixtures/seq-parse/literal.json)` or

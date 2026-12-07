@@ -72,18 +72,16 @@ export function makeFilePathLinker(
 }
 
 /** Build the resolver MarkdownView calls for every markdown *link* whose
- * target is a filesystem path (kawaz r55 m116/m117, reworked in m129).
+ * target is a filesystem path.
  *
  * Unlike `makeFilePathLinker` this asks the daemon nothing and always
  * resolves. The two differ because they answer different questions: inline
  * code is a *guess* that a token might be a path, so linking one that doesn't
  * exist would be a false positive, and the existence probe is what keeps that
  * rate down. A markdown link is not a guess — `[text](path)` is the author
- * declaring the target — so the only thing a probe added was latency and a
- * dead-link state that, in practice, read as an ordinary in-app link and left
- * documents unclickable until the batch came back (kawaz: 「そもそも先読みして
- * リンクしない動作自体が不要」). A target that names nothing now lands on the
- * viewer's not-found view, which says so and keeps the sidebar.
+ * declaring the target — so probing up front only adds latency and leaves
+ * links unclickable until the batch returns. A target that names nothing lands
+ * on the viewer's not-found view, which says so and keeps the sidebar.
  *
  * Returns `null` only when no absolute path can be formed at all (no anchor in
  * `ctx`), where there is nothing to link *to* — still inert, never an
@@ -252,7 +250,7 @@ export function LinkedMarkdownView({
   probeSource?: string | undefined;
   highlightWords?: readonly SearchWord[];
   onMatchClick?: () => void;
-  /** kawaz r55 m12: forward MarkdownView's restricted mode. In restricted
+  /** Forward MarkdownView's restricted mode. In restricted
    * mode we skip filepath probing entirely — user-authored inline code isn't
    * a session-scoped path reference (that channel is agent-only per DR-0028
    * / TimelineItem's existing pattern), and the linker's cache would be

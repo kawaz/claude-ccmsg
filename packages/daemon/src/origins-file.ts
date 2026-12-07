@@ -1,4 +1,4 @@
-// Persisted extra allowed Origins (docs/issue/2026-07-12-webui-403-behind-caddy).
+// Persisted extra allowed Origins (docs/issue/archive/2026-07-12-caddy-origin-allow-persistence.md).
 //
 // `CCMSG_HTTP_ALLOW_ORIGIN` (env) is lost whenever a client respawns the daemon
 // without it, and the tailscale-serve auto-allow only covers proxies tailscale

@@ -345,9 +345,8 @@ function CommentFormOn({
  * twice from the form. A click outside does not close it (the person reads
  * and scrolls the Timeline while writing). ⌘+Enter with no text closes it.
  *
- * Opened by an unsent comment's 編集 (DR-0062 §3, §13, kawaz 2026-12-02), the
- * same form changes that comment: its text and attachments in the box, 後で
- * chosen, and the kept one changed (`comment_update`, its cid kept): 後で keeps
+ * Opened by an unsent comment's 編集 (DR-0062 §3, §13), the same form changes
+ * that comment: its text and attachments in the box, 後で chosen, and the kept one changed (`comment_update`, its cid kept): 後で keeps
  * it unsent (a btw stays a btw), 送る sends it last after everything stocked
  * as a new one's 送る does, btw asks it of a fork now. 削除, left of the split
  * button, takes it back once `window.confirm` says so, as ⌘+Enter with no
@@ -400,7 +399,7 @@ function CommentForm({
   );
   // btw (DR-0062 §14) asks a fork now, not the session; 後で keeps the
   // comment unsent (it waits in the 💬 filter). A new btw is never kept
-  // unsent. A comment being changed opens with 後で (kawaz 2026-12-02).
+  // unsent. A comment being changed opens with 後で.
   const [mode, setMode] = useState<SendMode>(() =>
     "comment" in target ? "later" : target.btw === true ? "btw" : "now",
   );
@@ -574,9 +573,9 @@ function CommentForm({
       setBusy(false);
     }
   }
-  /** ⌘+Enter (Ctrl+Enter) in the text (kawaz 2026-12-02): with no text, a
-   * comment being changed is taken back as 削除 does, and a new one, with
-   * nothing to take back, closes; otherwise the chosen side runs. */
+  /** ⌘+Enter (Ctrl+Enter) in the text: with no text, a comment being changed
+   * is taken back as 削除 does, and a new one, with nothing to take back,
+   * closes; otherwise the chosen side runs. */
   function run() {
     if (busy) return;
     if (!empty) void submit();
@@ -940,8 +939,7 @@ function ReadMarkToggle({ sid, uuid }: { sid: string; uuid: string }) {
 
 /** The buttons of a person's comment drawn from its record (DR-0062 §11,
  * §13): one not sent is opened in the comment form to change, send or take
- * back (編集, kawaz 2026-12-02); one not known to have arrived is made unsent
- * again or taken as sent (下書きに戻す / 送った扱いにする). Buttons only: the
+ * back (編集); one not known to have arrived is made unsent again or taken as sent (下書きに戻す / 送った扱いにする). Buttons only: the
  * bubble says nothing of its state. A refusal says why and keeps the
  * comment. */
 function CommentActions({ comment }: { comment: UserComment }) {
@@ -1078,7 +1076,7 @@ export function CommentBubble({
         {comment === undefined ? null : repliableComment(comment) ? (
           <CommentReplyRow resolve={cid} />
         ) : comment.status === "draft" ? null : (
-          // Not sent (a draft): nothing to resolve yet (kawaz 2026-12-02).
+          // Not sent (a draft): nothing to resolve yet.
           <ThreadResolveRow cid={cid} />
         )}
       </div>

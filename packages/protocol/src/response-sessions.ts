@@ -27,13 +27,11 @@ export const HelloResponseSchema = v.object({
    * the client's own; the minor is what a client's minor is compared with
    * (DR-0002 §4). */
   protocol: ProtocolVersionSchema,
-  /** DR-0018 拡張 (issue 2026-07-21-webui-terminal-tab-embed): user role の
-   * hello に対してのみ、`<configDir>/config.json` の `terminal_gateway_url`
-   * トップレベルキー (http:// / https:// のみ、末尾スラッシュの有無問わず)
-   * をエコーバックする。未設定 / スキーム不正 / role="session" の場合は
-   * 省略。webui はこれを iframe embed の base URL として使い、未設定なら
-   * Terminal タブ自体を出さない (= 設定していないユーザには存在しない機能
-   * に倒す)。 */
+  /** DR-0018 拡張 (docs/issue/archive/2026-07-21-webui-terminal-tab-embed.md):
+   * user role の hello にのみ `<configDir>/config.json` の `terminal_gateway_url`
+   * (`http://` / `https://` のみ、末尾スラッシュ有無は不問) を返す。
+   * 未設定・スキーム不正・role="session" では省略し、webui は未設定なら
+   * Terminal タブ自体を出さない。 */
   terminal_gateway_url: v.optional(v.string()),
   /** True when the daemon has a usable `llm_usage_url` configured, echoed to
    * user-role hellos only (same posture as terminal_gateway_url). The URL

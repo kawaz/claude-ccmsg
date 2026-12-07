@@ -2,19 +2,13 @@ import type { ErrorResponse, TranslateResponse } from "@ccmsg/protocol";
 import { withoutAttachmentLinks } from "./attachment-path.ts";
 import { setBounded } from "./bounded-map.ts";
 
-// TL 本文 (thinking ブロック / assistant 応答) の原文 -> 日本語訳を提供する
-// 薄いレイヤ (Timeline の翻訳タブ)。Chrome built-in Translator API
-// (https://developer.chrome.com/docs/ai/translator-api) をグローバル
-// `Translator.create(...)` 経由で使う — バンドルされた翻訳ライブラリではなく
-// ブラウザ内蔵モデルを使うので、対応していないブラウザ/OS では
-// `hasTranslatorApi()` が false を返し、Timeline の訳タブ (components/timeline/translation.ts の translationTabItems) はタブ自体を出さない
-// (レイアウト変化なし、kawaz spec)。
+// TL 本文 (thinking / assistant 応答) の原文 → 日本語訳を提供する薄いレイヤ。
+// Chrome built-in Translator API (`Translator.create(...)`) を使うため、
+// 非対応ブラウザ / OS では `hasTranslatorApi()` が false を返し、訳タブ自体を出さない。
 //
-// Design rationale: 翻訳ロジックは kawaz 提供ロジック準拠 — 段落 (\n\n) 単位
-// に分割し、ひらがな/カタカナ/漢字を含む段落は「既に日本語」とみなして
-// 翻訳をスキップする (Translator API に日本語を渡すと意味不明な結果になる
-// ケースがあるため、事前フィルタで防ぐ)。失敗した段落は原文へ fallback する
-// ので、一部の翻訳が失敗しても全体が壊れない。
+// 段落 (`\n\n`) 単位で分割し、既に日本語主体の段落は翻訳をスキップする
+// (Translator API に日本語を渡すと崩れることがあるため)。失敗した段落は原文へ
+// fallback し、一部失敗で全体が壊れないようにする。
 
 /** Chrome の Translator API はまだ TypeScript の lib.dom.d.ts に型定義が
  * 無い実験的グローバルなので、必要な形だけここで宣言する。 */
@@ -34,17 +28,13 @@ declare global {
 const JAPANESE_CHAR_RE = /\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Han}/gu;
 const LATIN_ALNUM_RE = /[A-Za-z0-9]/g;
 
-/** 段落を「既に日本語」とみなす日本語文字の比率のしきい値。
+/** 段落を「既に日本語」とみなす日本語文字比率のしきい値。
  *
- * 「日本語を 1 文字でも含めば skip」だと、英文 thinking の中に日本語の短い
- * 引用 (例: kawaz の発言 "作り直したほうが良い?") が混ざっただけで段落全体が
- * 翻訳対象から外れてしまう (kawaz r135m21)。日本語文字と英数文字の比率で
- * 判定し、日本語が僅かなら「日本語引用を含む英文」として翻訳に回す。
- * 0.1 は kawaz 裁定 (r135m22): 想定ケースは「英文中心 + kawaz の言葉が一言
- * 引用される」形で、実例の比率は 0.06。逆側の日本語技術文は英単語の方が
- * 1 語あたりの文字数が多い性質を踏まえても、骨格の かな が効いて 0.1 を
- * 上回る (識別子 4 連の実例で 0.19)。識別子が極端に支配的な日本語 1 文は
- * なお誤訳側に落ち得るが、その場合も原文タブは無傷で残る。 */
+ * 「日本語を 1 文字でも含めばスキップ」だと、英文 thinking に日本語の短い引用が
+ * 混ざっただけで段落全体が翻訳対象から外れてしまう。日本語文字と英数文字の比率で
+ * 判定し、0.1 以下なら日本語引用を含む英文として翻訳に回す
+ * (英文中心＋日本語一言の引用は実例で ~0.06、日本語技術文は英単語混じりでも ~0.19 以上)。
+ * 識別子が極端に多い日本語 1 文は翻訳に回り得るが、その場合も原文タブは無傷で残る。 */
 const JAPANESE_RATIO_THRESHOLD = 0.1;
 
 export function shouldSkipParagraph(paragraph: string): boolean {
@@ -157,9 +147,8 @@ function getTranslator(): Promise<TranslatorLike> {
   return translatorPromise;
 }
 
-/** 段落 (原文) -> 訳文のメモリキャッシュ。thinking ブロックはセッション中に
- * 何度も再訪されうる (タブ切替、fold 開閉) ので、同じ段落を毎回 API に
- * 投げ直さない — kawaz spec の「結果は segment 単位でメモリキャッシュ」。 */
+/** 段落 (原文) → 訳文のメモリキャッシュ。タブ切替や fold 開閉で同じ thinking ブロックを
+ * 再訪しても毎回 API を叩き直さないよう段落単位で保持する。 */
 const paragraphCache = new Map<string, string>();
 
 /** 段落キャッシュ (browser / host 共通) の保持上限。キーは段落の原文そのもの
@@ -169,9 +158,7 @@ const paragraphCache = new Map<string, string>();
  * (host 経路なら daemon へ 1 op) されるだけで、表示は壊れない。 */
 const PARAGRAPH_CACHE_MAX_ENTRIES = 512;
 
-/** 1 段落を翻訳する。既に日本語を含む段落・空段落は原文のまま、API 呼び出し
- * が失敗した段落も原文へ fallback する (kawaz spec: 「失敗段落は原文
- * fallback」) — 一部失敗が全体の結果を壊さない。 */
+/** 1 段落を翻訳する。既に日本語主体の段落・空段落・API 失敗時は原文のまま返す。 */
 async function translateParagraph(paragraph: string): Promise<string> {
   if (shouldSkipParagraph(paragraph)) return paragraph;
   const cached = paragraphCache.get(paragraph);
@@ -192,14 +179,11 @@ async function translateParagraph(paragraph: string): Promise<string> {
  * (段落境界は原文と同じなので markdown 構造も崩れない)。 */
 export type PartialTextListener = (partialText: string) => void;
 
-/** 段落ごとの Promise を、resolve した順に results へ書き戻しながら待つ。
+/** 段落ごとの Promise を resolve した順に `results` へ反映しながら待つ。
  *
- * Design rationale: `Promise.all` の結果だけを返すと、1 テキスト内の全段落が
- * 揃うまで表示が原文のまま固まる (15 段落 thinking で数分)。段落は互いに
- * 独立に訳せるので、届いたものから順に onPartial へ流して部分的に訳文へ
- * 差し替えられるようにする (kawaz 裁定: 小出し優先)。翻訳不要な段落と失敗
- * 段落は原文が入った初期値のままなので、初期状態から「確定した原文」として
- * 扱われる。最終戻り値は従来どおり全段落結合後の完成訳文。 */
+ * 全段落の完了を待つと長い thinking で表示が原文のまま固まるため、
+ * 届いた段落から順次 `onPartial` へ流して段階的に訳文へ差し替える。
+ * 翻訳不要・失敗の段落は初期値の原文がそのまま残る。 */
 export async function joinProgressively(
   paragraphs: string[],
   translateOne: (paragraph: string) => Promise<string>,
@@ -219,10 +203,9 @@ export async function joinProgressively(
   return results.join("\n\n");
 }
 
-/** TL 本文 (thinking / assistant 応答) を日本語へ翻訳する。`\n\n` で段落分割して
- * 段落ごとに translateParagraph を呼び、`\n\n` で再結合する (kawaz spec:
- * 「段落 (\n\n) 分割」) — 段落境界を保つことで markdown 構造 (箇条書き等)
- * を崩さない。`onPartial` を渡すと、段落の訳が届くたびに途中経過を受け取る。 */
+/** TL 本文 (thinking / assistant 応答) を日本語へ翻訳する。`\n\n` 単位で段落分割して
+ * 翻訳・再結合することで markdown 構造 (箇条書き等) を崩さない。
+ * `onPartial` を渡すと、段落の訳が届くたびに途中経過を受け取る。 */
 export async function translateTextInBrowser(
   text: string,
   onPartial?: PartialTextListener,
@@ -302,10 +285,9 @@ export type HostTranslateRequest = (texts: string[]) => Promise<TranslateRespons
  * daemon への op が 1 回余分に出るだけで、結果は同じ。 */
 const hostTextCache = new Map<string, Promise<string>>();
 
-// 未完了の host 段落リクエスト数。daemon は helper を直列で回すため、この
-// カウンタは 「投げてまだ結果が返っていない段落」 = 待ちキュー長の近似として
-// UI に露出する (kawaz r38 m94,95: 翻訳中表示が固まっているのか妥当な待ちか
-// の判断材料)。段落キャッシュヒットは request しないので counter を増やさない。
+// 未完了の host 段落リクエスト数。daemon は helper を直列処理するため、
+// 「翻訳中表示が固まっているのか妥当な待ちか」の判断材料として待ちキュー長の近似を UI に露出する。
+// キャッシュヒットは request しないため加算しない。
 let pendingHostCount = 0;
 const pendingListeners = new Set<() => void>();
 function notifyPendingChange(): void {
@@ -330,15 +312,12 @@ export function hasCachedHostText(text: string): boolean {
     .every((paragraph) => shouldSkipParagraph(paragraph) || hostTextCache.has(paragraph));
 }
 
-/** host で 1 段落を翻訳する。日本語を含む段落・空段落は daemon へ送らず、
- * request/daemon/helper のどの失敗もその段落の原文へ fallback する。
+/** host で 1 段落を翻訳する。日本語主体の段落・空段落は daemon へ送らず、
+ * request / daemon / helper のどの失敗もその段落の原文へ fallback する。
  *
- * Design rationale: 1 op = 1 段落。daemon の translate op は `texts: string[]` を
- * 受け取れるが、ここでは常に 1 要素で送る。daemon 側 helper は translate op を
- * 厳密直列で処理するため、複数段落を 1 op に束ねるとその op が終わるまで 1 段落も
- * 表示できない (短文数個の後ろに長文が並ぶと全部が長文待ちになる)。段落ごとに
- * 独立した op を投げれば helper は 1 つずつ処理して段落単位で順次返すので、
- * 総時間が多少増えても訳が小出しに出る (kawaz 裁定 r99: UX は小出し優先)。 */
+ * daemon の translate op は `texts: string[]` を受け取れるが、常に 1 段落 1 op で送る。
+ * helper は直列処理のため複数段落を束ねると末尾の長文が終わるまで 1 段落も表示できない。
+ * 段落ごとに独立 op を投げることで、総時間が多少増えても訳を段階的に表示できる。 */
 function translateParagraphOnHost(
   paragraph: string,
   request: HostTranslateRequest,

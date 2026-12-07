@@ -48,7 +48,7 @@ export interface SessionKillDeps {
    * string). Rejects when it cannot be read, which includes "no such pid". */
   readArgv0(pid: number): Promise<string>;
   /** process.kill(pid, sig) — throws when the pid is gone. SIGKILL is only
-   * dispatched from the force path (DR-0028 addendum r38 mid=6); the default
+   * dispatched from the force path (DR-0028 addendum); the default
    * two-shot sequence remains SIGTERM-only so the "never irreversibly kill
    * without opt-in" invariant lives at the type level. */
   sendSignal(pid: number, sig: "SIGTERM" | "SIGKILL"): void;
@@ -201,7 +201,7 @@ export async function killSession(
   return { terminated: !deps.isAlive(pid) };
 }
 
-/** DR-0028 addendum (r38 mid=6): opt-in SIGKILL escalation. Runs the same
+/** DR-0028 addendum: opt-in SIGKILL escalation. Runs the same
  * sid→pid resolution and pid verification as the SIGTERM path (pid-reuse
  * guard must never be bypassed), sends exactly one SIGKILL, then polls for
  * the process to disappear within the same grace window as the two-shot
@@ -231,7 +231,7 @@ export async function killSessionForce(
 /** Full request flow used by server.ts's dispatch: resolve → verify → kill.
  * `found: false` covers both "no state file names this sid" and "pid failed
  * the verification" (findVerifiedProcess) — DR-0028 treats the latter as
- * "already gone". `force` routes to SIGKILL (DR-0028 addendum r38 mid=6)
+ * "already gone". `force` routes to SIGKILL (DR-0028 addendum)
  * while keeping the same verification prelude — force never bypasses the
  * pid-reuse guard. */
 export async function sessionKill(

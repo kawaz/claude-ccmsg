@@ -63,9 +63,8 @@ function ThinkingSegment({
   text,
   ts,
   translationAvailability,
-  // fold グループ (FoldGroup の <details>) が開いているか — 表示形式統一
-  // タスクの kawaz spec: 「fold を開いた時、中の thinking は details open +
-  // 利用可能な ja タブ選択がデフォルト」。fold 外からは false で渡る。
+  // 親 FoldGroup の <details> が開いているか (fold 外からは false)。
+  // fold 展開時は中の thinking も開いた状態 + 利用可能な ja タブを既定にする。
   foldGroupOpen,
   mdSearch,
   onDisplayChange,
@@ -158,9 +157,8 @@ interface BubbleBodyView {
 
 /** 吹き出しの本文の markdown (応答・ユーザ発話・未送信の下書き・人のコメントで
  * 同じ描画、DR-0010 §6)。
- * session の filepath linker を繋ぐ (kawaz r46m62)。useContext の呼び場所を
- * 固定するための薄い wrapper (`SegmentView` の IIFE の中の JSX は component の
- * 境界にならない)。
+ * session の filepath linker を繋ぐ。useContext の呼び場所を固定するための
+ * 薄い wrapper (`SegmentView` の IIFE 内の JSX は component の境界にならない)。
  *
  * `view` が無い呼び出し (吹き出し外の assistant text) は原文の markdown 表示。
  * `commentText` は範囲選択でコメントを付けられる本文か (DR-0062 §2: 応答は
@@ -281,8 +279,7 @@ export function SegmentView({
 }: {
   segment: Segment;
   translationAvailability: TranslationAvailability;
-  // 親 TurnLine の ts (Segment 自体は持たない) — 表示形式統一タスクの
-  // 「fold 対象アイテムは全て時刻を持つ」を満たすため各 fold summary に渡す。
+  // 親 TurnLine の ts (Segment 自体は持たないため各 fold summary に渡す)。
   ts: string | null;
   foldGroupOpen: boolean;
   // In-view search (DR-0022 §3): this segment's own unit key + the shared

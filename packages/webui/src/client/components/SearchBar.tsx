@@ -43,11 +43,11 @@ export function SearchModeToggles({
   );
 }
 
-/** TL's search-target checkboxes (kawaz r26 mid=97 spec: "検索対象のチェック
- * ボックス: ユーザメッセージ / AI 応答 / ccmsg 経由のメッセージ") — FileViewer
- * has no notion of these (a file has no "who wrote this" axis), so this is a
- * separate optional group SearchBar only renders when the host passes it,
- * rather than baked into the always-present SearchModeToggles above. */
+/** TL's search-target checkboxes (user messages / AI responses / ccmsg
+ * messages) — FileViewer has no notion of these (a file has no "who wrote
+ * this" axis), so this is a separate optional group SearchBar only renders
+ * when the host passes it, rather than baked into the always-present
+ * SearchModeToggles above. */
 export function SearchTargetToggles({
   user,
   onToggleUser,
@@ -96,11 +96,11 @@ export function SearchTargetToggles({
   );
 }
 
-/** TL's fold-scope toggle (kawaz r76m73: "閉じた fold 内を検索対象にしたく
- * ない" 時と、畳んだまま全文を数えたい時が両方ある) — like the target
- * toggles this is TL-only, since FileViewer renders a flat file with nothing
- * foldable. Separate from SearchTargetToggles because it selects a *region*
- * of the transcript rather than an author. */
+/** TL's fold-scope toggle (lets the user choose between searching visible
+ * items only or including closed folds) — like the target toggles this is
+ * TL-only, since FileViewer renders a flat file with nothing foldable.
+ * Separate from SearchTargetToggles because it selects a *region* of the
+ * transcript rather than an author. */
 export function SearchFoldScopeToggle({
   searchClosedFolds,
   onToggle,

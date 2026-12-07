@@ -266,7 +266,7 @@ export function loopPrevIndex(current: number, max: number): number {
 }
 
 /** localStorage key for the Timeline search's "search inside closed folds"
- * toggle (kawaz r76m73). Global rather than per-session, for the same reason
+ * toggle. Global rather than per-session, for the same reason
  * as FileTree's `.gitignore` toggle: it states a reading habit ("I want the
  * count to cover the whole transcript" / "I only want what I can see"), not a
  * property of any one session. */

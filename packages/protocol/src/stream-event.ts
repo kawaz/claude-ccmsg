@@ -158,7 +158,7 @@ export type AgentsStreamEvent = Output<typeof AgentsStreamEventSchema>;
  * same shape the `peers` op returns). Emitted whenever a session registers
  * (hello), fully disconnects, or updates its hello metadata — so the webui's
  * member-connectivity display (chip greying) and session list stay live
- * without manual refresh (issue 2026-07-12-peers-live-update-protocol). */
+ * without manual refresh (docs/issue/archive/2026-07-12-peers-live-update-protocol.md). */
 export const PeersStreamEventSchema = v.object({
   ev: v.literal("peers"),
   peers: v.array(PeerInfoSchema),

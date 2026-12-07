@@ -42,8 +42,7 @@ function hasGraphemes(text: string, min: number): boolean {
 }
 
 /**
- * Splits a path query into include/exclude groups (kawaz r55m127, and the OR
- * of kawaz 2026-11-24).
+ * Splits a path query into include/exclude groups.
  *
  * Grammar, per group (groups are whitespace-separated; the blanks around a
  * `|` are dropped first, so `a | b` is the group `a|b`):
@@ -70,9 +69,9 @@ function hasGraphemes(text: string, min: number): boolean {
  * one more character a user cannot search for literally without an escape.
  *
  * A query of fewer than 2 characters (the whole query after trimming, counted
- * in graphemes, however short its words) is no query at all: the filter starts from the second character (kawaz
- * 2026-11-22). A single character (`/`, `a`) matches nearly every path, so
- * filtering on it costs a walk and narrows nothing.
+ * in graphemes, however short its words) is no query at all: the filter starts
+ * from the second character. A single character (`/`, `a`) matches nearly every
+ * path, so filtering on it costs a walk and narrows nothing.
  */
 export function parseFileSearchQuery(query: string): ParsedFileSearchQuery {
   const include: FileSearchGroup[] = [];
@@ -111,8 +110,8 @@ export function groupMatches(haystack: string, group: FileSearchGroup): boolean 
  * A relative path is matched as if it began with `/` (the path shown is
  * unchanged), so that `/ho` means "a component whose name starts with ho" at
  * every depth, the top one included, and `main/` means "under a directory
- * whose name ends with main" (kawaz 2026-11-22, as kawaz/dirview's quick
- * filter does). An absolute path already begins with `/`.
+ * whose name ends with main" (same as kawaz/dirview's quick filter). An
+ * absolute path already begins with `/`.
  *
  * Case-insensitive rather than dir_tree's case-sensitive `matchesAllTokens`:
  * this query is typed against half-remembered file names ("filetree",

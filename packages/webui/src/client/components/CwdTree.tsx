@@ -1,17 +1,15 @@
 // Session-launcher cwd picker (DR-0018 §2.2/§3.2): directory-only tree over
-// the configured root_dirs, with LN-Q3's "initial bounded fetch + lazy
-// expansion past the boundary" split and a substring search filter. Modeled
+// the configured root_dirs, using an initial bounded fetch with lazy expansion
+// past the depth boundary and a substring search filter. Modeled
 // after FileTree.tsx's DirNode/Nodes split (same expand/collapse row shape),
 // but simpler — no favorites, no file leaves, and selection is a distinct
 // action from expand/collapse (a directory the user is only browsing through
 // on the way to a deeper one must stay expandable without becoming `cwd`).
 //
-// issue 2026-07-17-session-creator-cwd-picker-unify: the filter input used to
-// live inside this component (a second text box next to SessionCreator's own
-// cwd field). It's now unified into a single input owned by SessionCreator —
-// `filterInput` arrives as a prop instead of local state, and this component
-// no longer renders its own `<input>`. The debounce stays here since it's
-// this component's dir_tree request that the debounce protects.
+// `filterInput` is owned by SessionCreator's unified cwd input and passed down
+// as a prop so the same value drives both tree filtering and direct-entry
+// commit. Debouncing stays here since it guards this component's dir_tree
+// requests.
 import { useEffect, useReducer, useState } from "preact/hooks";
 import type { DirTreeEntry } from "@ccmsg/protocol";
 import { useApp } from "../context.ts";
@@ -119,9 +117,8 @@ export function CwdTree({
   roots: readonly string[];
   /** the form's current cwd value, so the matching row shows "✓ 選択中". */
   selected: string;
-  /** Raw (undebounced) filter text — SessionCreator's unified cwd input,
-   * owned by the parent so the same value can also drive direct-entry commit
-   * (issue 2026-07-17-session-creator-cwd-picker-unify). */
+  /** Raw (undebounced) filter text from SessionCreator's unified cwd input,
+   * owned by the parent so the same value also drives direct-entry commit. */
   filterInput: string;
   onSelect: (path: string) => void;
 }) {
@@ -135,7 +132,7 @@ export function CwdTree({
     return () => clearTimeout(id);
   }, [filterInput]);
 
-  // Initial bounded fetch (LN-Q3): re-runs whenever `roots` or the debounced
+  // Initial bounded fetch: re-runs whenever `roots` or the debounced
   // `filter` changes. A fresh fetch always replaces the whole tree — a
   // filter change can shuffle which nodes exist at all, so partial reuse of
   // the previous expand/lazy state would show stale rows next to fresh ones
@@ -154,14 +151,12 @@ export function CwdTree({
       .dirTree(rootList, filter ? { filter } : {})
       .then((res) => {
         // Auto-expand every node whose children came pre-loaded in this
-        // initial bounded fetch (kawaz r38 m8): configured
-        // `dir_tree_depth: 2` over a root like
-        // `~/.local/share/repos/github.com/<owner>/` returns
-        // repo → wt/ws in one round trip, so seeding `expanded` with those
-        // paths surfaces the wt/ws layer without a per-repo click. Boundary
-        // entries are excluded (see collectPathsWithPreloadedChildren) so
-        // this doesn't fan out into lazy-fetch requests behind the user's
-        // back.
+        // initial bounded fetch: configured `dir_tree_depth: 2` over a root
+        // like `~/.local/share/repos/github.com/<owner>/` returns repo → wt/ws
+        // in one round trip, so seeding `expanded` with those paths surfaces
+        // the wt/ws layer without a per-repo click. Boundary entries are
+        // excluded (see collectPathsWithPreloadedChildren) so this doesn't
+        // fan out into lazy-fetch requests behind the user's back.
         if (res.ok) dispatch({ type: "fetched", generation, entries: res.entries });
         else dispatch({ type: "fetch-failed", generation, error: res.error.msg });
       })

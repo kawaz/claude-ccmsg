@@ -83,10 +83,9 @@ function groupRowsByModel<T>(
   });
 }
 
-/** 一覧の model の見出しの語。claude の model は `shortModel` の綴り
- * (`opus-5-5`)。gpt の model (`gpt-6-sol`) は agy の系列名と同じく、提供元の語
- * と版の語を外した名前 (`sol`。kawaz 2026-11-30「何で sol じゃねーの？」)。
- * それ以外 (`astra-2`、alias の `haiku`) はそのまま。 */
+/** 一覧の model 見出しに使う短縮名。claude 系は `shortModel` (`opus-5-5`)、
+ * gpt 系 (`gpt-6-sol`) は agy の系列名と同様に提供元・バージョンを除いた名前 (`sol`)、
+ * それ以外 (`astra-2` や alias の `haiku`) はそのまま返す。 */
 export function listModelName(model: string): string {
   if (!model.startsWith("gpt-")) return shortModel(model);
   const name = model
@@ -144,20 +143,18 @@ function* allAgentNodes(tree: AgentTreeGroups): Generator<AgentTreeNode> {
 // agent の数に使う)。idle (仕事待ちの teammate) と完了系は含めない。
 const WORKING_STATES = new Set(["active", "running", "progress"]);
 
-/** 区画分けと数え方で active と同じに扱う state。spawned は起動の指令で動いて
- * いる teammate で、2 度目以降の指令で動いている active との違いはそれだけ
- * (kawaz 2026-11-24「区別する意味はほとんどない」)。daemon の state の値は
- * そのまま。 */
+/** 区画分けと集計で active 扱いに正規化する。spawned は初回指示で動作中の
+ * teammate であり、2 回目以降で動作中の active と表示上区別する意味がない。
+ * daemon の state 自体は変更しない。 */
 function groupedState(state: string): string {
   return state === "spawned" ? "active" : state || "unknown";
 }
 
-/** グループ分類に使う実効 state (spawned は active)。自分は idle 等でも子孫に
- * active/running/progress/spawned がいれば、その働いている state に昇格させる (kawaz r55 m44:
- * サブサブエージェントが active なのに親が idle でグループが idle タブに
- * 沈み、普段閉じているタブのせいで「仕事していない」ように見える)。
- * 行単位の state 表示 (dot / state note) は node.state のまま — 昇格は
- * どのサブグループに入れるかの分類だけに効かせる。 */
+/** グループ分類に使う実効 state (spawned は active 扱い)。自身が idle 等でも
+ * 子孫に動作中 (active/running/progress/spawned) がいれば、その state に昇格させる
+ * (親が idle のままだと普段閉じている idle グループに沈み、稼働中に見えなくなるため)。
+ * 行単位の state 表示 (dot / state note) は node.state のままにし、昇格は
+ * サブグループ分類にだけ効かせる。 */
 export function effectiveState(node: AgentTreeNode): string {
   const own = groupedState(node.state);
   if (WORKING_STATES.has(own)) return own;
@@ -343,8 +340,8 @@ export function isErrorState(state: string): boolean {
  * drillLookup を閉じ込めた resolver を渡す (行表示側と同じ優先順位)。 */
 export type NodeStateResolver = (node: AgentTreeNode) => string;
 
-/** 子孫を含む error 数。祖先行 (phase / run / セクション見出し) に「畳んだ
- * ままでも異常が分かる」表示を出すための集計 (kawaz r99 m34)。 */
+/** 子孫を含む error 数。畳んだ祖先行 (phase / run / セクション見出し) でも
+ * 異常が分かるよう集計する。 */
 export function countNodeErrors(
   nodes: readonly AgentTreeNode[],
   resolveState: NodeStateResolver,
@@ -383,11 +380,9 @@ export function countRunsErrors(
 
 /** run 行の dot。
  *
- * Design rationale: 走行状態 (live/完了) と異常有無は直交する軸なので、error を
- * dot 色で塗り潰すと「走っているのか止まったのか」が読めなくなる。完了 run は
- * 走行状態の情報量が無いので danger 色に倒し、live run は live 色を保ったまま
- * danger の halo を重ねて両方読めるようにする (kawaz r99 m34 の受け入れ条件
- *「畳んだ状態で異常が分かる」を満たしつつ live 表示を壊さない)。 */
+ * 走行状態 (live / 完了) と異常有無は直交する軸のため、error で dot 色を塗り潰すと
+ * 稼働中か停止済みかが読めなくなる。完了 run は danger 色にし、live run は
+ * live 色を保ったまま danger halo を重ねて畳んだ状態でも異常と稼働の両方を読めるようにする。 */
 export function runDotProps(
   run: AgentTreeWorkflowGroup,
   errorCount: number,

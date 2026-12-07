@@ -510,10 +510,11 @@ export interface Daemon {
   sessionSearches: SessionSearchRuns<Conn>;
   /** Persistent macOS Translation.framework helper (DR-0023). */
   translator: TranslateService;
-  /** peersCompareKey() as of the last `ev:"peers"` broadcast (issue 2026-07-12-
-   * peers-live-update-protocol) — lets maybeBroadcastPeers skip a push when a
-   * hello re-send (or any other registerSession/removeConn call) didn't actually
-   * change the peers list. "" before the first push. */
+  /** peersCompareKey() as of the last `ev:"peers"` broadcast
+   * (docs/issue/archive/2026-07-12-peers-live-update-protocol.md) — lets
+   * maybeBroadcastPeers skip a push when a hello re-send (or any other
+   * registerSession/removeConn call) didn't actually change the peers list.
+   * "" before the first push. */
   peersSnapshot: string;
   /** peersActivityKey() as of the last `ev:"peers"` broadcast: the sessions' `last_activity_at` as the tabs hold them (maybeBroadcastPeers). */
   peersActivitySnapshot: string;
@@ -1588,8 +1589,8 @@ function registerSession(daemon: Daemon, id: SessionIdentity, client: ClientBuil
   // Push ev:"peers" on: new sid registration (entry was just created above) or a
   // hello that actually changed cwd/vcs/transcript_path/repo_root (entry.meta
   // reassigned above). maybeBroadcastPeers itself no-ops a same-content re-hello via
-  // its JSON snapshot compare (issue 2026-07-12-peers-live-update-protocol) — this
-  // call site doesn't need to distinguish "new" from "updated" from "unchanged".
+  // its JSON snapshot compare (docs/issue/archive/2026-07-12-peers-live-update-protocol.md)
+  // — this call site doesn't need to distinguish "new" from "updated" from "unchanged".
   maybeBroadcastPeers(daemon);
 }
 
@@ -2762,7 +2763,7 @@ export const PEERS_ACTIVITY_PUSH_MS = 5_000;
 
 /** Push ev:"peers" (user-role subscribers only, DR-0009-agents' precedent for webui-only push events) to every subscriber, when what the tabs hold differs from the daemon's. Called on the events that can change it (a registration or a hello's change, a session forgotten, a name, a fold or the transcript read or the module's facts moving a value, a session's activity), so it stays event-driven, unlike the agents poller: the one timer it sets is armed by an activity and fires once.
  *
- * A change of peersCompareKey is pushed at once; a hello re-send with an unchanged location/transcript_path pushes nothing (issue 2026-07-12-peers-live-update-protocol). A change of `last_activity_at` alone (peersActivityKey) is pushed when the window (`afterActivityWindow`) that the first such change opened has passed, together with all that came in between, unless `activity` is "now" (the transcript read landing: the values the reader waits for). Any push carries every row as it is then, so it also takes the activities waiting (DR-0053 §5). */
+ * A change of peersCompareKey is pushed at once; a hello re-send with an unchanged location/transcript_path pushes nothing (docs/issue/archive/2026-07-12-peers-live-update-protocol.md). A change of `last_activity_at` alone (peersActivityKey) is pushed when the window (`afterActivityWindow`) that the first such change opened has passed, together with all that came in between, unless `activity` is "now" (the transcript read landing: the values the reader waits for). Any push carries every row as it is then, so it also takes the activities waiting (DR-0053 §5). */
 function maybeBroadcastPeers(daemon: Daemon, activity: "now" | "batched" = "batched"): void {
   const key = peersCompareKey(daemon);
   const activityKey = peersActivityKey(daemon);
@@ -3341,9 +3342,10 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         const slow = slowHelloText(newId.sid, performance.now() - helloStarted, took);
         if (slow !== undefined) daemon.log.warn(slow);
       }
-      // user role の hello にだけ terminal_gateway_url を返す (issue
-      // 2026-07-21): session role は Terminal タブを持たないので不要。
-      // config.json 未設定なら省略 → webui は Terminal タブを出さない。
+      // user role の hello にだけ terminal_gateway_url を返す
+      // (docs/issue/archive/2026-07-21-webui-terminal-tab-embed.md):
+      // session role は Terminal タブを持たないので不要。未設定なら省略し、
+      // webui は Terminal タブを出さない。
       const terminalGatewayUrl =
         newId.role === "user" ? daemon.config.terminal_gateway_url : undefined;
       // 同じ理由で llm_usage_url の「設定済みか」だけを user role に返す。URL
@@ -4839,8 +4841,8 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       });
       // Written as text, not jsonl: this file is meant to be picked up and
       // read directly by whatever session inherits it, not parsed as
-      // structured data (kawaz: jsonl invites over-clever reads that burn
-      // context or half-read the handoff).
+      // structured data (jsonl invites over-clever reads that burn context or
+      // half-read the handoff).
       const dumpFile = writeSessionDumpFile(dump, { dir: daemon.paths.dumps }, "text");
       send(conn, {
         ok: true,

@@ -1,9 +1,7 @@
 /** @jsxImportSource preact */
-// kawaz r26 mid=49: 添付画像プレビューを target="_blank" で新タブに開くと、
-// standalone PWA (webui をホーム画面に置いた SPA 起動) では戻る/閉じる/
-// アドレスバーが無く画像から脱出できずアプリ強制終了しか無くなる。
-// → in-app の lightbox overlay に置き換える。閉じる経路は 3 つ:
-//   背景タップ / × ボタン / Esc キー。
+// 添付画像プレビュー用の in-app lightbox overlay。target="_blank" で新タブに
+// 開くと standalone PWA (ホーム画面起動) では戻る / 閉じる UI が無く画像から
+// 抜け出せなくなるためアプリ内で表示する。閉じる経路は背景タップ / × / Esc の 3 つ。
 //
 // モーダルはブラウザに持たせる (ModalDialog と同じ): `showModal()` で top layer
 // に置き、下の画面は inert、フォーカスは中に入る。Esc はフォーカスのある

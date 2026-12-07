@@ -359,8 +359,7 @@ export function agyTimelineLines(
       case "USER_INPUT":
         // What the session that called the tool agy asked, not a person's
         // prompt: no person writes into a conversation the tool started, so
-        // it is drawn as an agent's spawn prompt is, a message from the
-        // parent (kawaz 2026-11-30).
+        // it is drawn as an agent's spawn prompt is, a message from the parent.
         push(base, {
           kind: "turn",
           ts,

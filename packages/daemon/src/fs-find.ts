@@ -131,11 +131,9 @@ async function walkFind(
       if (respectGitignore && shouldSkip(abs, dirent.name, type === "dir", effectiveLayers)) {
         continue;
       }
-      // ディレクトリはヒットに含めない (kawaz r55m76): FileViewer で開けない
-      // ので結果に出ても選べず、件数上限だけを消費する邪魔な行になる。走査
-      // 対象としては引き続き queue に積む (配下のファイルを探すため)。
-      // ディレクトリを指す symlink も同じ扱いでヒットに含めない (降りもしない)。
-      // file を指すもの・壊れたものはヒットに含める。
+      // ディレクトリ (およびディレクトリを指す symlink) は FileViewer で開けず
+      // 件数上限を消費するだけなのでヒットに含めない。実ディレクトリは配下を
+      // 探すため queue に積む。ファイルを指す symlink と壊れた symlink は含める。
       if (
         type !== "dir" &&
         matchesFileSearchQuery(toDisplay(abs), parsed) &&

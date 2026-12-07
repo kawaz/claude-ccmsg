@@ -151,10 +151,9 @@ export function formatClockTime(iso: string | null): string {
   return d.toTimeString().slice(0, 8);
 }
 
-/** msg 時刻の完全形 "2026-07-15 10:46:59 · 3h10m" (kawaz r17 mid=30、
- * 2026-07-15): 時刻だけだと日を跨いだ msg の古さが読めない — 年月日 +
- * 相対時間 (formatDuration の 2 単位形) を併記する。`now` は再描画の
- * 起点 (呼び出し側が数分おきの雑更新 tick で渡す)。 */
+/** msg 時刻の完全形 "2026-07-15 10:46:59 · 3h10m"。
+ * 時刻だけでは日を跨いだ msg の古さが読めないため、年月日と相対時間 (`formatDuration` の 2 単位形) を
+ * 併記する。`now` は呼び出し側が数分おきの粗更新 tick で渡す。 */
 export function formatMsgTime(iso: string | null, now: number = Date.now()): string {
   if (!iso) return "";
   const d = new Date(iso);
@@ -165,12 +164,10 @@ export function formatMsgTime(iso: string | null, now: number = Date.now()): str
   return `${ymd} ${hms} · ${formatDuration(now - d.getTime())}`;
 }
 
-/** ROOM 内メンバー表示ラベル (Sidebar Sessions リストの `sessionLabel` とは別軸:
- * ROOM 内では repo の owner/org 部分 (`kawaz/`) を落とし `repo/ws` の短い形で示す
- * — 同じ owner 配下のメンバーが並ぶ chip 一覧で owner の反復はノイズなので、
- * kawaz 指示 (2026-07-11) により意図的に非対称。SESSIONS リスト側の owner 込み
- * 表示は変更しない。`m.repo` が空 (未アナウンス) なセッションは従来通り sid 先頭
- * 8 桁にフォールバックする。 */
+/** ROOM 内メンバー表示ラベル。
+ * Sidebar の `sessionLabel` と異なり、ROOM 内では owner/org 部分 (`owner/`) を落として
+ * `repo/ws` の短い形で示す (同一 owner 配下のメンバーが並ぶ chip 一覧での反復を避けるため)。
+ * `m.repo` が空なら sid 先頭 8 桁にフォールバックする。 */
 export function memberLabel(id: string, room: RoomState | undefined): string {
   if (id === ADMIN_ID) return "User";
   const m = room?.membersById.get(id);
@@ -204,7 +201,7 @@ export function splitRoomsByArchived(rooms: RoomState[]): {
 /** Further splits a non-archived room list (the `active` bucket from
  * `splitRoomsByArchived`) into 1on1 rooms and everything else, keeping each
  * bucket's relative order — same one-pass-single-decision shape as
- * `splitRoomsByArchived` (mid=61: 1on1 rooms get folded into a collapsed
+ * `splitRoomsByArchived` (1on1 rooms get folded into a collapsed
  * "1on1 (N)" `<details>`, mirroring the "アーカイブ (N)" group). Run this
  * *after* `splitRoomsByArchived` so an archived 1on1 room lands in the
  * archived group, not duplicated into both. */
@@ -267,10 +264,9 @@ export function sessionLabel(peer: PeerInfo): string {
 
 export type { PeerSortKey };
 
-// Cycle order matches the button-label progression kawaz asked for
-// (name -> created -> recent -> name), which happens to differ from the
-// PeerSortKey union's own declaration order above. "prompt" leads: it is the
-// default, so the cycle starts where a fresh tab already is.
+// Cycle order matches the button-label progression
+// (prompt -> name -> created -> recent -> prompt), which differs from
+// PeerSortKey's union order. "prompt" leads because it is the default.
 const NEXT_PEER_SORT_KEY = {
   prompt: "name",
   name: "connected",
@@ -279,11 +275,9 @@ const NEXT_PEER_SORT_KEY = {
 } as const satisfies Record<PeerSortKey, PeerSortKey>;
 
 /** Short label for the sort-toggle button, so its current mode is visible
- * without hovering for the title attribute. kawaz 2026-07-16: "わかりづらい。
- * name/created/recent にして" — the prior abc/idle/new labels didn't map
- * cleanly onto what each key actually sorts by; these names describe the
- * *result* (a list ordered by name, by creation/connect time, or by recency
- * of activity) rather than the internal `PeerSortKey` value. */
+ * without hovering for the title attribute. The labels describe the *result*
+ * (ordered by prompt, name, creation/connect time, or recency of activity)
+ * rather than the internal `PeerSortKey` value. */
 export function peerSortButtonLabel(key: PeerSortKey): string {
   switch (key) {
     case "idle":
@@ -368,7 +362,7 @@ export function sortPeers(peers: readonly PeerInfo[], key: PeerSortKey): PeerInf
  * DR-0008 §7) — the space every fs_list/fs_read/fs_find path key already
  * lives in, so this doubles as the tree's root `tree.dirs` key.
  *
- * kawaz r55 m97: the tree shows the directory the session is actually working
+ * The tree shows the directory the session is actually working
  * in, not the repo container above it. With a jj worktree layout (cwd
  * `<repo>/main`, repo_root `<repo>`) a container-rooted tree made every path
  * start at a `main/` node the user has to open first, which reads as "the tree
@@ -636,7 +630,7 @@ export function offlineAgentRows(
       // repo/ws and say so. They used to borrow `a.name` for `ws` to keep the
       // old single-label first line non-blank; the row now leads with that
       // name in its own right (sessionRowTitle), and a `ws` holding a session
-      // title would print the title twice under kawaz r135m16's layout.
+      // title would print the title twice in the two-line row layout.
       repo: "",
       ws: "",
       cwd: a.cwd,
@@ -675,8 +669,8 @@ export function hasSessionTranscript(
  * only path that ever exercises the fallback in practice, but a peers row
  * with an empty repo/ws (session announced neither) takes the same
  * fallback rather than rendering a blank first line. */
-/** Resolve `{repo, ws, cwd}` for the topbar title of a session sid (kawaz
- * r38 mid=9). Four sources, first non-empty wins — same fallback chain
+/** Resolve `{repo, ws, cwd}` for the topbar title of a session sid.
+ * Four sources, first non-empty wins — same fallback chain
  * `sessionRowTitle` uses for the sidebar, so the topbar can't disagree with
  * SessionList about what one session's repo/ws pair is:
  *
@@ -721,7 +715,7 @@ export function resolveSessionTopbar(
   };
 }
 
-/** The Sessions-list row's headline (kawaz r135m16 §1): the session's own
+/** The Sessions-list row's headline: the session's own
  * title — what `/rename` sets and Claude Code records as `name`
  * (e.g. "claude-ccmsg@main 20260812T0215", or whatever the user renamed it
  * to). That name is the only human-chosen identifier a session has, which is
@@ -806,8 +800,8 @@ export function sessionBadges(row: SessionRow): string[] {
 /** Two words naming the device behind a webui connection —
  * `<platform>/<browser>`, e.g. `iPad/Safari` — for the daemon log's hello line.
  *
- * Deliberately coarse: the question it answers is "which of kawaz's devices is
- * this connection", so a fixed vocabulary of platforms and browsers is enough
+ * Deliberately coarse: the question it answers is "which device is this
+ * connection from", so a fixed vocabulary of platforms and browsers is enough
  * and the raw user agent never leaves the page. Order matters — Edge and Chrome
  * both claim Safari's token, and Chrome on iPadOS claims Safari's platform, so
  * the more specific claim is tested first. Anything unrecognized reads
@@ -911,7 +905,7 @@ export function badgeLabel(kind: string): string {
  * session directory — FileTree.tsx passes `peer.cwd` as `root`, so every
  * session/tab working in the same directory shares one favorites list while
  * two directories never do, including two workspaces/worktrees of one repo
- * (kawaz: worktrees of one repo often serve different roles, so their
+ * (worktrees of one repo often serve different roles, so their
  * favorites are kept apart; the same key the sidebar's bookmarks use, DR-0021
  * §2.4). Kept as a plain string-formatting function (not reading `peer`
  * itself) so it stays testable without a PeerInfo fixture, mirroring
@@ -1400,7 +1394,7 @@ export function editorLineCount(value: string): number {
  * address bar, no back button). That rescue works — the app boots and the
  * sidebar is usable — but it also means a wrong URL looks exactly like the
  * home screen, so nothing tells the user they are somewhere that doesn't
- * exist (kawaz r55 m130).
+ * exist.
  *
  * Deliberately a pathname test only: routing lives entirely in the hash, and a
  * hash locator always resolves to *some* view (an unknown room or session id

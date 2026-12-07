@@ -271,7 +271,7 @@ function useLauncherProbe(): LauncherProbe {
 
 /** What the session runs as, as the daemon reads it (`session_runs_as`): read
  * once as a form opens, so the form holds it while open and starts from it
- * anew each time it opens (kawaz 2026-11-17). */
+ * anew each time it opens. */
 type RunsAsRead =
   | { status: "loading" }
   | { status: "error"; message: string }
@@ -591,9 +591,8 @@ interface ResumeFormProps {
   result: JSX.Element | null;
 }
 
-/** A form that resumes the session `sid` — 再起動, or fork, a resume with
- * `fork_session` (kawaz 2026-11-18) — once the daemon says what the session
- * runs as: the resumed session's first prompt, and its model and effort,
+/** A form that resumes the session `sid` — 再起動, or fork (a resume with
+ * `fork_session`) — once the daemon says what the session runs as: the resumed session's first prompt, and its model and effort,
  * which open on what the daemon would fill a resume left as it opened with
  * (`RunsAsPicks` over `namedRunsAs` of `session_runs_as`). What the form
  * shows goes with the send (`shownRunsAs`), so the session is resumed on what

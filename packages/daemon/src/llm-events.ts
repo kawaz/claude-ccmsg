@@ -262,7 +262,7 @@ export class LlmRequestCache {
     // most recent one anyway. The sharing rule has a blind spot — two sessions
     // opened on the same cwd of the same repo produce the same leading system
     // block, so their real main series share a prefix and disqualify each
-    // other, which would leave both rings dark forever (kawaz r99m32). A
+    // other, which would leave both rings dark forever. A
     // countdown from the session's latest request is more use than none, and
     // the strict series separation is only given up in this degenerate case,
     // where there is nothing left to separate.

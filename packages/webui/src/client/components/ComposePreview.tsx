@@ -1,8 +1,7 @@
 /** @jsxImportSource preact */
-// 本文を書く欄 (textarea) の md | source の切り替え (DR-0010 §15、kawaz
-// 2026-11-25)。source は書く側 (textarea、既定)、md は今の本文を応答の吹き出しと
-// 同じ markdown の描画で見る側。切り替えの部品は吹き出しの足元と同じ
-// BodyViewTabs。
+// 本文を書く欄 (textarea) の md | source の切り替え (DR-0010 §15)。
+// source は編集側 (textarea、既定)、md は応答の吹き出しと同じ markdown 描画で
+// 確認する側。切り替え部品は吹き出しの足元と同じ BodyViewTabs を使う。
 //
 // md の間、textarea は作り直さず見えなくするだけで (visibility: hidden。箱の
 // 大きさは残る)、その上に同じ大きさの箱を重ねて描く。textarea の中身・カーソル・

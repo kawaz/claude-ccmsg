@@ -70,11 +70,11 @@ function saveFavorites(root: string, favorites: string[]): void {
   writeStorage(favoritesStorageKey(root), JSON.stringify(favorites));
 }
 
-/** localStorage key for the search box's `.gitignore` toggle (kawaz r55m127).
- * Global rather than per-session/per-project: it expresses a habit ("I search
- * vendored code" / "I don't"), not a property of any one repo, and a
- * per-project key would silently reset it every time the user opens a session
- * on a project they haven't searched before. */
+/** localStorage key for the search box's `.gitignore` toggle. Global rather
+ * than per-session/per-project: it expresses a habit ("I search vendored code"
+ * / "I don't"), not a property of any one repo, and a per-project key would
+ * silently reset it every time the user opens a session on a project they
+ * haven't searched before. */
 const GITIGNORE_PREF_KEY = "ccmsg.fileSearch.respectGitignore";
 
 /** Defaults to true on anything but an explicit "0" — see FsFindRequest's
@@ -96,10 +96,10 @@ function saveRespectGitignore(value: boolean): void {
  * inside a `<button>`, or inside an `<a>`, is invalid HTML and would also
  * complicate click-target separation) so its own onClick never needs to
  * fight the row's toggle/navigate handler; stopPropagation is still added
- * defensively per the task's explicit ask. `null` `onToggle` (rather than
- * omitting the button) is intentionally never used — FileTree simply doesn't
- * render the tree at all when favorites are disabled (see its `favorites ===
- * null` check), so every row that mounts always has a real handler. */
+ * defensively. `null` `onToggle` (rather than omitting the button) is
+ * intentionally never used — FileTree simply doesn't render the tree at all
+ * when favorites are disabled (see its `favorites === null` check), so every
+ * row that mounts always has a real handler. */
 export function FavoriteToggle({
   path,
   favorited,
@@ -113,8 +113,7 @@ export function FavoriteToggle({
     <button
       type="button"
       class="tree-fav-toggle"
-      // 32px-ish hit target on touch (padding, not visual size — the glyph
-      // itself stays small per the task's "視覚は小さく" ask) via CSS.
+      // ~32px touch hit target via CSS padding while keeping the glyph compact.
       onClick={(e) => {
         e.stopPropagation();
         onToggle(path);
@@ -157,13 +156,12 @@ interface CreateContext {
 }
 
 /** Threaded down to every FileNode so it can render its own delete button
- * (visible only when the row is selected — the affordance is meant to be
- * discoverable but not always-on, mirroring the "select then act" pattern
- * kawaz asked for at r46 m25). External files (transcript-observed absolute
- * paths outside the containment surfaces fs_delete supports) get a null
- * context and no button. Confirmation lives in the callback (window.confirm
- * with the target path), never in the daemon — the daemon has no
- * confirmation channel. */
+ * (visible only when the row is selected — discoverable "select then act"
+ * affordance without cluttering every row). External files (transcript-observed
+ * absolute paths outside the containment surfaces fs_delete supports) get a
+ * null context and no button. Confirmation lives in the callback
+ * (window.confirm with the target path), never in the daemon — the daemon has
+ * no confirmation channel. */
 interface DeleteContext {
   onDelete: (filePath: string) => void;
 }
@@ -469,8 +467,7 @@ function FileNode({
           href={fileHref(sid, path, { section })}
         >
           {/* Empty same-width spacer so file names line up with dir names,
-           * which have a real ▸/▾ caret occupying this space (kawaz ask:
-           * "caret 幅と整合させる"). */}
+           * which have a real ▸/▾ caret occupying this space. */}
           <span class="tree-caret" aria-hidden="true" />
           <FileTypeIcon kind={fileIconKind(name, symlink ? "symlink" : "file")} />
           {name}
@@ -656,8 +653,7 @@ function PathGroup({
   create: CreateContext | null;
   del: DeleteContext | null;
 }) {
-  // 触ったファイルの見出しは閉じた状態で、お気に入りの見出しは開いた状態で
-  // 始まる (kawaz 2026-11-26)。
+  // 触ったファイルの見出しは閉じた状態で、お気に入りの見出しは開いた状態で始まる。
   const [open, setOpen] = useState(section !== "touched");
   const depth = heading ? 1 : 0;
   const rows = (
@@ -746,25 +742,25 @@ export function FileTree({
     fileSavedFiltersId(peer?.repository, resolveSessionTopbar(s, sid).cwd),
   );
   const workspaceFolders = layout.routed;
-  // Browsing origin is the session's own cwd (kawaz r55 m97), expressed in the
+  // Browsing origin is the session's own cwd, expressed in the
   // containment-root-relative space every fs path key uses — see treeRootPath.
   // Until the peer row arrives the layout names the containment root ("")
   // instead; it self-corrects to the cwd root once `peer` arrives.
   const rootPath = layout.folders.find((folder) => folder.isCwd)?.key ?? "";
 
-  // Favorites (U-fav): keyed on peer.cwd (kawaz), so every session/tab working
-  // in the same directory shares one favorites list, and sibling worktrees of
-  // one repo keep their own. `peer`
-  // undefined means the daemon hasn't told us this sid's cwd yet at all — the
-  // key would be undefined too, so favorites stay off (`favRoot === null`)
-  // rather than briefly keying on nothing and losing/overwriting the real
-  // list once `peer` arrives. State lives here (useState + localStorage), not
-  // the reducer, per DR-0005 §1. The stored list is read once, as the initial
-  // state, and written by the toggle that changes it — nothing is written
-  // just because the component rendered, so a mount cannot overwrite the
-  // stored list with an empty one. An instance serves one root: FilesPanes
-  // keys FileTree by it, so a root change is a fresh mount that reads the new
-  // root's list rather than carrying the old one over.
+  // Favorites: keyed on peer.cwd, so every session/tab working in the same
+  // directory shares one favorites list, and sibling worktrees of one repo
+  // keep their own. `peer` undefined means the daemon hasn't told us this
+  // sid's cwd yet at all — the key would be undefined too, so favorites stay
+  // off (`favRoot === null`) rather than briefly keying on nothing and
+  // losing/overwriting the real list once `peer` arrives. State lives here
+  // (useState + localStorage), not the reducer, per DR-0005 §1. The stored
+  // list is read once, as the initial state, and written by the toggle that
+  // changes it — nothing is written just because the component rendered, so a
+  // mount cannot overwrite the stored list with an empty one. An instance
+  // serves one root: FilesPanes keys FileTree by it, so a root change is a
+  // fresh mount that reads the new root's list rather than carrying the old
+  // one over.
   //
   // A favorite is its normalized full path: one file is one favorite however
   // its row was reached, and a change to the workspace file regroups the list
@@ -818,18 +814,16 @@ export function FileTree({
   const favoriteGroups = groupByFolder(favoriteFulls, layout, isDirKey);
   const touchedGroups = touchedFileGroups(touchedFiles, layout, isDirKey);
 
-  // New-file creation state (kawaz r46 mid=24): kept here so at most one
-  // DirNode hosts the inline input at a time — sharing a single `activePath`
-  // slot across all rows means a user starting a create somewhere else
-  // implicitly exits any prior one. Pure component state (no reducer) since
-  // it's ephemeral UI that dies with the session tab (same posture as
-  // FilesPanes' memoEditorOpen). Kind is captured at onStart time so submit
+  // New-file creation state: kept here so at most one DirNode hosts the
+  // inline input at a time — sharing a single `activePath` slot across all
+  // rows means a user starting a create somewhere else implicitly exits any
+  // prior one. Pure component state (no reducer) since it's ephemeral UI that
+  // dies with the session tab. Kind is captured at onStart time so submit
   // doesn't have to re-derive it from the path (workspace vs contained).
-  // Name search (kawaz r55 m67). The box lives in this header and its
-  // emptiness is what decides between the tree body and the results panel, so
-  // the query string is owned here; the request/result cycle belongs to
-  // FileSearchPanel. Ephemeral like the create/memo modes — a query does not
-  // survive a session switch (reset below alongside the create state).
+  // Name search: the box lives in this header and its emptiness decides
+  // between the tree body and the results panel, so the query string is owned
+  // here; the request/result cycle belongs to FileSearchPanel. Ephemeral — a
+  // query does not survive a session switch (reset below alongside create state).
   const [searchQuery, setSearchQuery] = useState("");
   const searching = searchQuery.trim() !== "";
   // Unlike the query, this one *does* survive a session switch (it is loaded
@@ -912,16 +906,16 @@ export function FileTree({
     },
   };
 
-  // File delete (kawaz r46 m25): confirm() gate on the client, fs_delete on
-  // the daemon. Success → refresh the containing dir listing so the row
-  // disappears; the currently-shown FileViewer keeps its stale content (an
-  // fs_read follow-up would fail with not_found, which the viewer handles as
-  // any read error). External paths (path.startsWith("/") and NOT under a
-  // workspace folder) get no delete button (deleteCtx passed as null for that
-  // section) since fs_delete's kind union doesn't cover them.
+  // File delete: confirm() gate on the client, fs_delete on the daemon.
+  // Success → refresh the containing dir listing so the row disappears; the
+  // currently-shown FileViewer keeps its stale content (an fs_read follow-up
+  // would fail with not_found, which the viewer handles as any read error).
+  // External paths (path.startsWith("/") and NOT under a workspace folder)
+  // get no delete button (deleteCtx passed as null for that section) since
+  // fs_delete's kind union doesn't cover them.
   const deleteCtx: DeleteContext = {
     onDelete: (filePath: string) => {
-      // eslint-disable-next-line no-alert -- kawaz r46 m25 explicitly asked for confirm() gate; a modal would be nicer UI but is not in scope for this task.
+      // eslint-disable-next-line no-alert -- intentional confirm() gate for file deletion.
       const ok = window.confirm(`このファイルを削除しますか?\n\n${filePath}`);
       if (!ok) return;
       const kind: "contained" | "workspace" = isWorkspaceFilePath(filePath, workspaceFolders)
@@ -932,7 +926,7 @@ export function FileTree({
       ws.fsDelete(sid, filePath, kind)
         .then(async (res) => {
           if (!res.ok) {
-            // eslint-disable-next-line no-alert -- surface daemon reject reasons to the user; a status toast would be better but out of scope here.
+            // eslint-disable-next-line no-alert -- surface daemon reject reasons to the user.
             window.alert(`削除に失敗しました: ${res.error.msg}`);
             return;
           }
@@ -944,10 +938,10 @@ export function FileTree({
     },
   };
 
-  // Reveal the selected file (kawaz r76 m85): open every ancestor directory of
-  // `selectedPath` and fetch the listings the newly-opened nodes need, so a
-  // file opened from outside the tree (timeline link, markdown link, direct
-  // URL) doesn't land on a viewer whose tree still shows a collapsed root.
+  // Reveal the selected file: open every ancestor directory of `selectedPath`
+  // and fetch the listings the newly-opened nodes need, so a file opened from
+  // outside the tree (timeline link, markdown link, direct URL) doesn't land
+  // on a viewer whose tree still shows a collapsed root.
   // The listings are independent fs_list calls keyed by path — nothing forces
   // us to walk the chain one level at a time, so they all go out at once and
   // the rows appear as replies arrive.
@@ -1056,11 +1050,11 @@ export function FileTree({
 
   return (
     <div class="file-tree" ref={treeRef}>
-      {/* Name search (kawaz r55 m67). Sits at the top of the pane so it reads
-       * as belonging to the whole pane rather than to any one section —
-       * it searches every browsable root at once (containment root, each
-       * workspace folder, plus the external-file list), which is exactly the
-       * set of sections rendered below it. */}
+      {/* Name search. Sits at the top of the pane so it reads as belonging to
+       * the whole pane rather than to any one section — it searches every
+       * browsable root at once (containment root, each workspace folder, plus
+       * the external-file list), which is exactly the set of sections rendered
+       * below it. */}
       <div class="tree-search">
         {/* The words kept for this box are the project's (saved-filters.ts),
          * though the query itself is per session. */}
@@ -1073,10 +1067,8 @@ export function FileTree({
           label="ファイル名検索 (空白区切りで AND、-語 で除外)"
           verb="で検索する"
         />
-        {/* .gitignore トグル (kawaz r55m127)。検索中だけ出す — 空のボックスの
-         * 下に検索の設定だけが残っていても操作対象が無い。チェックボックス
-         * なのは 2 状態の設定そのものだから (ボタンだと現在どちらなのかを
-         * ラベル文言で表現し分ける必要が出る)。 */}
+        {/* .gitignore トグル。検索中だけ表示する (空のボックスの下に設定だけ残っても
+         * 操作対象が無いため)。2 状態の設定なのでチェックボックスを使う。 */}
         {searching ? (
           <label class="tree-search-option">
             <input
@@ -1110,7 +1102,7 @@ export function FileTree({
         />
       ) : (
         <>
-          {/* Favorites section (U-fav): only shown once ≥1 path is favorited —
+          {/* Favorites section: only shown once ≥1 path is favorited —
            * an empty section would just be two separator lines with nothing
            * between them. Favorites are grouped by the workspace folder holding
            * them and labelled by their path inside it (see PathGroup); each row

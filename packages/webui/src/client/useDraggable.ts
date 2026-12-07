@@ -1,34 +1,27 @@
-// Floating element の D&D 移動 (kawaz r46 m44、2026-07-23): SessionInputComposer /
-// RoomComposerFab の FAB とパネルを自由配置できるようにする。位置は
-// **永続化しない** (kawaz 明言「リロードしたら初期位置に戻ってくれて良い」)。
+// Floating element (SessionInputComposer / RoomComposerFab の FAB とパネル) の D&D 移動。
+// 位置は永続化しない (リロードで初期位置に戻る)。
 //
 // クリック vs ドラッグ判別:
 //   - pointerdown から総移動量が DRAG_THRESHOLD_PX 未満で pointerup したら
 //     クリック扱い (element の onClick はそのまま発火)
 //   - 閾値を超えて動いたら drag モードに入り、pointerup 後の click イベントを
-//     capture-phase で 1 度だけ抑止 (FAB の場合 open/close トグル暴発防止)
+//     capture-phase で 1 度だけ抑止 (FAB の open/close トグル暴発防止)
 //
 // clamp:
-//   - 要素の置き場 (position: fixed の基準の箱 = #app、ソフトウェアキーボードが
-//     出ている間は見える範囲に縮む。visible-area.ts) の中に収まるよう
-//     [0, 箱の幅 - w] / [0, 箱の高さ - h] に clamp。size 0 や箱より大きい要素
-//     でも下限 0 に丸まって安全。
+//   - position: fixed の基準箱 (#app、ソフトキーボード表示中は可視領域に縮む。visible-area.ts)
+//     の中に収まるよう [0, 箱の幅 - w] / [0, 箱の高さ - h] に clamp。
+//     要素が箱より大きくても下限 0 に丸まる。
 //
 // ハンドル領域:
-//   - `handleFilter` を渡すと、pointerdown target が該当条件を満たさない時
-//     dragging を開始しない。パネル側は textarea / button / input などの
-//     form control 上からのドラッグを禁止するのに使う (input 選択・text選択
-//     ジェスチャと衝突しないため)。
+//   - `handleFilter` が false を返した pointerdown では drag を開始しない
+//     (パネル内の textarea / button / input 等の操作と衝突させないため)。
 //
-// iframe 対策 (kawaz r46m45、2026-07-23):
-//   - Terminal タブの iframe 上を pointer が横切ると、pointer events が iframe
-//     内 document に持っていかれて親 window の pointermove/up が途切れる。
-//     setPointerCapture(pointerId) で pointerdown した element に pointer を
-//     固定すると、iframe 越しでも pointermove / pointerup が届き続ける。
-//     touch drag でも同じ問題 (Safari の implicit capture は要素境界で外れる
-//     ことがある) なので明示 capture が確実。listener は element に直接張る
-//     (window listener は capture 中の event 経路にも入るが、element 経由の
-//     方が capture の意味が明確)。
+// iframe 対策:
+//   - Terminal タブの iframe 上を pointer が横切ると、pointer events が iframe 内
+//     document に奪われて親側の pointermove/up が途切れる。
+//     `setPointerCapture(pointerId)` で pointerdown した要素に固定することで、
+//     iframe 越しや touch drag (Safari の implicit capture 脱落) でもイベントを逃さない。
+//     listener は capture 対象である要素自身に直接張る。
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useEffectEvent } from "./useEffectEvent.ts";
 
@@ -135,9 +128,9 @@ export interface UseDraggableResult {
   /** 人がドラッグで動かしたか (mount してから)。外から置いた位置 (setPosition)
    * では立たない。 */
   dragged: boolean;
-  /** 外部から位置を差し込む (FAB ↔ パネル間の位置連動同期用、r46m51)。
-   * null を渡すと未移動状態に戻す (CSS 初期配置)。呼び出し側で clamp 済み
-   * の値を渡す責務は呼び出し側にあるが、drag 中は onMove の clamp が優先。 */
+  /** 外部から位置を差し込む (FAB ↔ パネル間の位置連動同期用)。
+   * null を渡すと未移動状態 (CSS 初期配置) に戻す。clamp は呼び出し側の責務だが、
+   * drag 中は onMove 側の clamp が優先される。 */
   setPosition: (p: Position | null) => void;
   /** position を inline style に変換したもの。null の間は undefined で、
    * CSS の right/bottom による初期配置がそのまま生きる。移動後は
@@ -226,10 +219,9 @@ export function useDraggable(options: UseDraggableOptions = {}): UseDraggableRes
     const pointerId = e.pointerId;
     let dragging = false;
 
-    // Terminal タブの iframe 上を pointer が通っても move/up が途切れないよう
-    // 明示 capture (kawaz r46m45)。pointerdown 時点で即掴む — 閾値未満で終わる
-    // 通常 click でも capture は click 発火を妨げない (releasePointerCapture
-    // は pointerup 時に自動発火するが、safety のため onUp でも明示解放)。
+    // Terminal タブの iframe 上を pointer が通っても move/up が途切れないよう明示 capture。
+    // 閾値未満の通常 click でも capture は click 発火を妨げない
+    // (pointerup 時に自動解放されるが、念のため onUp でも明示解放する)。
     try {
       el.setPointerCapture(pointerId);
     } catch {
@@ -306,12 +298,9 @@ export function useDraggable(options: UseDraggableOptions = {}): UseDraggableRes
   return { setElement, onPointerDown, position, dragged, setPosition, style };
 }
 
-/** anchor 要素の bottom-right 角に target の bottom-right 角を合わせるように
- * target の top-left 位置を計算する (viewport 内 clamp 付き)。FAB とパネルは
- * どちらも CSS 初期配置が右下寄せ (right/bottom) なので、bottom-right 角を
- * 揃えると「同じアンカー点にいる」感が最も自然に出る。r46m51:
- * FAB → パネル (パネルを FAB の近傍に開く) / パネル → FAB (パネルを閉じたら
- * 直前位置の近傍に FAB を戻す) の両方向で使う。 */
+/** anchor 要素と target の右下角を揃えるように target の左上位置を計算する (viewport 内 clamp 付き)。
+ * FAB とパネルはどちらも CSS 初期配置が右下寄せなので、右下角を揃えるとアンカー感が自然に出る。
+ * FAB → パネル (開く時) / パネル → FAB (閉じる時) の両方向で使う。 */
 export interface AlignInput {
   anchor: { x: number; y: number; w: number; h: number };
   target: { w: number; h: number };
@@ -334,15 +323,10 @@ export function alignBottomRight(input: AlignInput): Position {
   });
 }
 
-/** 開いた元 (`anchor`) の近くに浮かせる要素 (`target`) の左上 (DR-0062 §3、
- * kawaz 2026-11-24)。縦は `cover` で決まる。`cover` なら開いた元に重ね、要素の
- * 上端を開いた元の上端に揃え、下に入り切らなければ要素の下端を開いた元の下端に
- * 揃える。`cover` でなければ開いた元の外に接し、要素の上端を開いた元の下端に
- * 揃え、下に入り切らなければ要素の下端を開いた元の上端に揃える。どちらにも
- * 入り切らなければ広い側に置いて範囲の中へ寄せる。横は開いた元と `align` の側の
- * 端を揃え (`right`: 右端どうし、`left`: 左端どうし)、範囲の中へ寄せる。範囲
- * (`viewport`) より幅のある要素は範囲の左端に置く (範囲を要素の幅に合わせれば、
- * その幅いっぱいに置かれる)。 */
+/** 開いた元 (`anchor`) の近くに浮かせる要素 (`target`) の左上位置を計算する (DR-0062 §3)。
+ * 縦は `cover` で決まる: true なら anchor に重ねて上端揃え (下に入り切らなければ下端揃え)、
+ * false なら anchor の外に接して下側 (入り切らなければ上側) に置く。どちらにも入り切らなければ
+ * 余白が広い側を選んで範囲内へ clamp する。横は `align` 側の端を揃えて範囲内へ clamp する。 */
 export interface NearInput extends AlignInput {
   cover: boolean;
   align: "left" | "right";
@@ -405,24 +389,16 @@ export function nearViewport(input: {
   return { vx, vy: top, vw: right - vx, vh: Math.max(0, bottom - top) };
 }
 
-/** 浮かせる要素を、開いた元の近くに出す (DR-0062 §3、kawaz 2026-11-24)。
- * `near` は開いた元の client rect (押した時に測ったもの)。最初の描画の前に
- * 置き、その後はスクロールに付いて行かない (置き場の箱の中の同じ位置に
- * 留まる)。置き場の箱 (#app。ソフトウェアキーボードが出ると見える範囲に縮む)
- * か要素の大きさが変わったら、開いた元の近くに置き直す。人がドラッグで
- * 動かした後は置き直さない (動かした位置を保つ。箱の外へ出ないようにするのは
- * useDraggable の寄せ直し)。
+/** 浮かせる要素を開いた元 (`near`) の近くに配置する (DR-0062 §3)。
+ * 初回描画前に配置し、以後はスクロールに追従しない。置き場の箱 (#app。ソフトキーボードで縮む)
+ * や要素サイズが変われば再配置するが、ユーザがドラッグした後は動かした位置を保つ。
  *
- * 置ける範囲は置き場の箱から、要素が CSS の既定 (右下) で置かれた時の右と
- * 下の余白 (FAB の余白と safe area) を除いたもの。上は箱の padding (safe area)
- * と下の余白の大きい方、左は右の余白と同じだけ空ける。`within` の枠があれば
- * その中に絞る (nearViewport)。狭い画面で要素が範囲より広い時は、横は範囲の
- * 右端に揃えた位置 (ほぼ全幅) に置き、縦だけ合わせる。
+ * 配置可能範囲は置き場の箱から CSS 既定余白 (FAB 余白と safe area) を除いた領域
+ * (`within` 指定時はさらにその内側に絞る、`nearViewport`)。狭幅で要素が範囲より広い場合は
+ * 横を右端揃えにし縦だけ合わせる。
  *
- * Design rationale: CSS の anchor positioning で置かない。開いた元に付いて
- * スクロールする置き方で、出た後は画面の同じ位置に留まる・ドラッグで
- * 動かせるという決まりと合わない。範囲選択から開く時の開いた元は要素でなく
- * Range で、anchor にできない。 */
+ * CSS anchor positioning を使わない理由: スクロール追従の仕様が「表示後は固定・ドラッグ可能」と
+ * 合わず、範囲選択 (Range) を anchor にもできないため。 */
 export function usePlacedNear(args: {
   drag: UseDraggableResult;
   near: Edges;
@@ -524,17 +500,12 @@ export function usePlacedNear(args: {
 /** 置ける範囲を枠 (`within`) の内側にとる時の、枠との間。 */
 const NEAR_INSET = 4;
 
-/** FAB とパネルの位置連動 (kawaz r46m51、2026-07-23): FAB を動かした後に
- * パネルを開くと FAB の近傍に、パネルを動かして閉じるとその近傍に FAB が
- * 戻る。両者の bottom-right 角を揃える (alignBottomRight) — CSS 初期配置が
- * 右下寄せなので視覚的アンカーとして自然。
+/** FAB とパネルの位置連動: FAB を動かした後にパネルを開くと FAB の近傍に、
+ * パネルを動かして閉じるとその近傍に FAB が戻る (両者の右下角を `alignBottomRight` で揃える)。
  *
- * 「移動済み (position !== null)」時のみ相手を導出。未移動なら CSS 初期
- * 配置に任せる (同期しない)。従って初回開閉では何も起きない。
- *
- * サイズ計測は ref 経由 (`onFabRef` / `onPanelRef`)。RoomComposerFab では
- * パネルが常時 mount (display: none) で hidden 中は rect が 0 になるため、
- * 開閉遷移時に **再測定** する。 */
+ * 移動済み (`position !== null`) の場合のみ同期し、未移動時は CSS 初期配置に任せる。
+ * RoomComposerFab のようにパネル常時 mount (`display: none`) で非表示時に rect が 0 になる
+ * ケースがあるため、開閉遷移時にサイズを再測定する。 */
 export interface UseFabPanelPositionLinkArgs {
   open: boolean;
   fabDrag: UseDraggableResult;

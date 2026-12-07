@@ -1,4 +1,4 @@
-// Pure display-derivations for the Status tab's ENV panel (kawaz r55m132).
+// Pure display-derivations for the Status tab's ENV panel.
 // Kept out of the component for the same reason as session-status-view.ts:
 // the query semantics are the interesting part and deserve to be exercised
 // without a DOM.
@@ -8,8 +8,8 @@ export interface EnvRow {
   value: string;
 }
 
-/** Whitespace-separated AND terms, matched case-insensitively against the
- * name and the value alike ("名前と値の両対象", kawaz r55m132). Every term
+/** Whitespace-separated AND terms, matched case-insensitively against both
+ * name and value. Every term
  * must hit at least one of the two fields — terms may match different fields,
  * so `path bin` finds PATH-with-bin-in-its-value as well as a variable whose
  * name carries one term and value the other.
@@ -48,8 +48,7 @@ export function filterEnvRows(rows: EnvRow[], query: string): EnvRow[] {
   return rows.filter((row) => matchesEnvQuery(row, terms));
 }
 
-/** PATH-style values read far better one entry per line ("値のコロン区切りを
- * 改行に見立てて表示するスイッチ", kawaz r55m132). Applied only when the
+/** Split colon-delimited PATH-style values one entry per line. Applied only when the
  * switch is on; a value with no colon is returned unchanged, so the toggle is
  * harmless for variables it doesn't apply to.
  *
@@ -61,9 +60,8 @@ export function splitColonValue(value: string): string[] {
   return value.split(":");
 }
 
-/** Name substrings that mark a value as sensitive (kawaz r55m134: 「環境変数名
- * で機微パターンを広めにマスク」). Deliberately WIDE — matched as substrings,
- * case-insensitively, so `GITHUB_TOKEN`, `npm_config_authtoken` and
+/** Name substrings that mark a value as sensitive. Deliberately WIDE — matched
+ * as substrings, case-insensitively, so `GITHUB_TOKEN`, `npm_config_authtoken` and
  * `AWS_SECRET_ACCESS_KEY` all hit without enumerating them. Over-matching is
  * the safe direction here: a wrongly-masked variable costs one click to
  * reveal, while a wrongly-exposed one is already on screen.
@@ -89,7 +87,7 @@ const SENSITIVE_NAME_PATTERNS = [
 ] as const;
 
 /** Whether a variable's VALUE should start masked, decided from its NAME
- * alone (r55m134). Name-based rather than value-shaped: a value-entropy
+ * alone. Name-based rather than value-shaped: a value-entropy
  * heuristic would both miss short secrets and mask innocent hashes, while the
  * name is what the author already told us about the variable's role. */
 export function isSensitiveEnvName(name: string): boolean {

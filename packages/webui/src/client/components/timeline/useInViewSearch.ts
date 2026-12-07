@@ -205,19 +205,16 @@ export function useInViewSearch({
     [store, sid, search],
   );
 
-  // Search target toggles (kawaz r26 mid=97 spec: "検索対象のチェックボックス:
-  // ユーザメッセージ / AI 応答 / ccmsg 経由のメッセージ", 👤/🤖/💬 in SearchBar).
-  // Default all-on. Kept as TL-local state (not in TimelineState / not
-  // persisted with the query) — the task's spec explicitly scopes Session
-  // Search's query-continuation (DR-0021, v0.44.0) to queryText/caseSensitive/
-  // regex only, not these toggles.
+  // Search target toggles (👤 user / 🤖 AI / 💬 ccmsg in SearchBar), all on
+  // by default. Kept as TL-local state rather than persisted in TimelineState:
+  // Session Search handoff (DR-0021) intentionally carries only
+  // queryText/caseSensitive/regex.
   const [targetUser, setTargetUser] = useState(true);
   const [targetAI, setTargetAI] = useState(true);
   const [targetCcmsg, setTargetCcmsg] = useState(true);
 
-  // Fold scope (📁, kawaz r76m73). Unlike the target toggles this one *is*
-  // persisted (loaded once at mount, never reset on session switch): it is a
-  // standing preference about how the reader wants "[N/M]" to relate to what
+  // Fold scope (📁). Unlike the target toggles this one *is* persisted
+  // (loaded once at mount, never reset on session switch): it is a standing preference about how the reader wants "[N/M]" to relate to what
   // is on screen, not part of any single query — same posture as FileTree's
   // `.gitignore` toggle.
   const [searchClosedFolds, setSearchClosedFolds] = useState(() =>
@@ -261,9 +258,8 @@ export function useInViewSearch({
   }, [searchClosedFolds, searchIsLive]);
 
   // Flat, document-order list of every search "unit" currently loaded — a
-  // human/assistant Segment gated through `isSearchableSegment` (DR-0022 §3,
-  // narrowed by kawaz r26 mid=97: tool-use/tool-result/unknown-segment are
-  // never units regardless of toggles), plus one unit per deduped ccmsg
+  // human/assistant Segment gated through `isSearchableSegment` (DR-0022 §3:
+  // tool-use/tool-result/unknown-segment are never units regardless of toggles), plus one unit per deduped ccmsg
   // message when the 💬 toggle is on. System-origin non-ccmsg user messages
   // (LineView's `sysKind` — tool-result echo, task-notification, ...) stay
   // excluded entirely: they render through SystemMessageBody's rich|raw tabs

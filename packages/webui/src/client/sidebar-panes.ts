@@ -41,15 +41,12 @@ export const DRAWER_DEFAULT_RATIO = 0.85;
 export const DRAWER_DEFAULT_MAX_PX = 400;
 
 export const SIDEBAR_LIST_HEIGHT_KEY = "ccmsg.sidebarListHeight";
-/** 縦積みのときの一覧側の既定の高さ。フォームが上・一覧が下なので
- * (kawaz r273 m26)、一覧は「今どのセッションを見ながら入力しているか」が
- * 分かる最小限だけ残す = 行が 2〜3 本見える高さ。
+/** 縦積み時の一覧側の既定高。フォームが上・一覧が下の配置なので、
+ * 一覧は「今どのセッションを見ながら入力しているか」が分かる最小限 (2〜3 行) だけ残す。
  *
- * 実測 (390x844、DR-0043 の区画の列): 一覧の上端から 1 行目までに 71px
- * (padding + SESSIONS 見出し + セクション見出し)、行のピッチが 59px、
- * SESSIONS の本体の下に ROOMS と GLOBALS の見出しと段の余白で 80px。292px
- * なら 2 行が収まり、3 行目が途中まで覗く (= まだ下に続くことも見える)。
- * 足りなければスプリッターを下げれば広がるし、邪魔なら潰しきれる。 */
+ * 実測 (390x844、DR-0043 の区画列): 上端から 1 行目まで 71px
+ * (padding + SESSIONS 見出し + セクション見出し)、行ピッチ 59px、
+ * SESSIONS 下の ROOMS / GLOBALS 見出しと余白で 80px。292px で 2 行収まり 3 行目が覗く。 */
 export const SIDEBAR_LIST_DEFAULT_PX = 292;
 
 /** 幅はどれも px 直値 (比率でないのは、フォームの必要幅がウィンドウ幅ではなく

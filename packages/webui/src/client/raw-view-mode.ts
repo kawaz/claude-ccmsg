@@ -1,11 +1,9 @@
-// Timeline の raw JSONL 表示 (全体 raw ビュー / 項目ごとの jsonl トグル) が
-// 共有する表示モードの model (kawaz r76 m91: 「jsonl 自体は raw 状態だが
-// pretty & コード装飾表示モードにも切り替え出来ると嬉しい」)。
+// Timeline の raw JSONL 表示 (全体 raw ビュー / 項目ごとの jsonl トグル) で共有する
+// 表示モードモデル (生の 1 行そのまま / pretty 整形＋シンタックスハイライト)。
 //
-// raw = 生の 1 行そのまま (ファイル上のバイト列と 1:1)、pretty = その行を
-// JSON として整形した複数行。整形は「読むための投影」であって元データでは
-// ないので、raw 側の verbatim 保証 (rawTranscriptRows のドクコメント) は
-// そのまま残し、pretty はいつでも raw に戻せる派生表示として扱う。
+// raw = 生の 1 行そのまま (ファイル上のバイト列と 1:1)、pretty = JSON 整形した複数行。
+// 整形は閲覧用の派生表示に過ぎないため、raw 側の verbatim 保証 (`rawTranscriptRows`) は
+// そのまま維持し、いつでも raw に戻せるようにする。
 import { JsonValueSchema, jsonText, parseWith } from "@ccmsg/protocol";
 import * as v from "valibot";
 import { flagText, readStorage, writeStorage } from "./storage.ts";

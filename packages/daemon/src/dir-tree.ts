@@ -17,8 +17,8 @@ const MAX_DIR_TREE_DEPTH = 5;
 /** Splits a filter string into non-empty, trimmed tokens on whitespace runs
  * (half-width and full-width `　` alike — JS `\s` covers both). An
  * empty/whitespace-only filter yields zero tokens, which `matchesAllTokens`
- * treats as "match everything" (kawaz r46m31: cwd search should stay a no-op
- * filter until the user types something). */
+ * treats as "match everything" (cwd search stays a no-op filter until the
+ * user types something). */
 export function tokenizeFilter(filter: string): string[] {
   return filter
     .trim()

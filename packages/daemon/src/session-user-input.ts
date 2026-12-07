@@ -1,6 +1,6 @@
 // When each connected session last received input *from the user* — the
-// ordering the sidebar's Sessions list is sorted by (kawaz 2026-08-31: "TL 上で
-// 最後にユーザ入力した時間の新しい順").
+// ordering the sidebar's Sessions list is sorted by ("TL 上で最後にユーザ入力
+// した時間の新しい順").
 //
 // "From the user" is deliberately narrower than `PeerInfo.last_activity_at`, which every row going into the session's conversation and every ccmsg tool its agent uses moves, and therefore tracks how busy the *agent* is, not when kawaz last said something. Two row kinds count, and nothing else:
 //
@@ -125,7 +125,7 @@ export function classifyUserInputRow(row: TranscriptRow): string | undefined {
 
   if (row.origin?.kind === "human") return timestamp;
 
-  // A slash command the user typed with arguments (kawaz r244m18: a /clear
+  // A slash command the user typed with arguments (e.g. a /clear
   // whose <command-args> carries the next task's actual prompt). These rows
   // are command plumbing — no origin, no promptSource — but a non-empty args
   // body is text the user wrote, so it counts. A bare command (<command-args>
