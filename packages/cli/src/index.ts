@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 // ccmsg CLI. Subcommand style, long options, no-args prints help (per kawaz CLI
 // conventions). These go through ensure-daemon, which starts the daemon when
-// none runs: `peers`, `agents`, `notify`, `stop`, `daemon start` / `restart`,
-// `sidecar begin` and `sidecar permit`. `status`, `daemon stop`, `secret` and
-// `sidecar pipe` only reach a running one, and `dump`, `origins`,
+// none runs: `peers`, `agents`, `notify`, `stop`, `daemon start` / `restart`
+// and `sidecar begin`. `status`, `daemon stop`, `secret` and `sidecar pipe`
+// only reach a running one, and `dump`, `origins`,
 // `launch-context` and `version` do not reach the daemon (DR-0002 §2).
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -21,7 +21,6 @@ import {
   type Identity,
   type ReplyOf,
   type RequestInput,
-  PermitInputTextSchema,
   type SessionStateFile,
 } from "@ccmsg/protocol";
 import { runDaemon } from "@ccmsg/daemon/run";
@@ -277,22 +276,18 @@ async function runNotify(identity: Identity, req: RequestInput & { op: "notify" 
 // --- sidecar ---------------------------------------------------------------
 
 const SIDECAR_HELP = `ccmsg sidecar — what the ccmsg hooks module runs for its session: its
-start, its connection to the daemon, and its permit tool. Not for direct use.
+start, and its connection to the daemon. Not for direct use.
 `;
 
-/** `ccmsg sidecar begin` (DR-0039 §2), `ccmsg sidecar pipe` (DR-0071) and
- * `ccmsg sidecar permit` (DR-0040). All are the hooks module's: it runs the
- * first when the session starts or changes its id, keeps the second open as
- * its connection to the daemon, and runs the last for its `permit` tool.
- * The help says no more than that on purpose (DR-0035 §4). */
+/** `ccmsg sidecar begin` (DR-0039 §2) and `ccmsg sidecar pipe` (DR-0071).
+ * Both are the hooks module's: it runs the first when the session starts or
+ * changes its id, and keeps the second open as its connection to the daemon,
+ * which carries everything else between them (its tools' requests among
+ * them). The help says no more than that on purpose (DR-0035 §4). */
 async function runSidecarCommand(args: string[]): Promise<void> {
   const { positionals, opts } = parseArgs(args);
   if (opts.help === true) {
     process.stdout.write(SIDECAR_HELP);
-    return;
-  }
-  if (positionals[0] === "permit") {
-    await runSidecarPermit(opts);
     return;
   }
   if (positionals[0] === "begin") {
@@ -305,7 +300,7 @@ async function runSidecarCommand(args: string[]): Promise<void> {
   }
   const given = positionals[0] === undefined ? "no subcommand" : `'${positionals[0]}'`;
   process.stderr.write(
-    `ccmsg sidecar: ${given}: the subcommands are begin, pipe and permit (see ccmsg sidecar --help)\n`,
+    `ccmsg sidecar: ${given}: the subcommands are begin and pipe (see ccmsg sidecar --help)\n`,
   );
   process.exit(2);
 }
@@ -369,7 +364,7 @@ async function runSidecarBegin(opts: Record<string, string | boolean>): Promise<
     updated_at: new Date().toISOString(),
   });
   pruneOldSessionFiles(paths.stateDir);
-  // The hello is the session's, from the file just written: the sidecar
+  // The hello is the session's, from the file just written: the module's pipe
   // starts beside this command, not after it, and may have named the run
   // before the file said where the session is (a new session's first start
   // has no file of its sid yet).
@@ -381,34 +376,6 @@ async function runSidecarBegin(opts: Record<string, string | boolean>): Promise<
     process.exit(1);
   }
   process.exit(0);
-}
-
-/** `ccmsg sidecar permit --sid <sid> < permit.json` (DR-0040): ask the
- * person, as session `<sid>`, for the permission the input on standard input
- * describes. The daemon takes the request and keeps nothing of it: the
- * `permit` call's row is the request, which the daemon speaks of as the
- * module pushes it (DR-0040 §6) and the session's Timeline shows once the
- * module answers it (§4). Prints the daemon's
- * permit_request reply, exiting 0. The input comes on standard input: its
- * commands may be long, and an argument is bounded in size and shown to every
- * user by `ps`.
- *
- * Exits 3, nothing asked, when no daemon can be had; exits 1 with the
- * daemon's refusal on standard error when it did not take the request. */
-async function runSidecarPermit(opts: Record<string, string | boolean>): Promise<never> {
-  const usage = "ccmsg sidecar permit --sid <sid> < permit.json";
-  const read = parseWith(PermitInputTextSchema, await Bun.stdin.text());
-  if (!read.ok) {
-    throw new Error(
-      `standard input must be one request for permission as JSON: ${read.failure.summary}\n  usage: ${usage}`,
-    );
-  }
-  const identity = resolveSessionIdentity(opts, "sidecar");
-  if (identity === null) refuseWriteWithoutSid("sidecar permit");
-  const client = await daemonOrExit(identity, "sidecar permit");
-  const res = await client.request({ op: "permit_request", permit: read.value });
-  client.close();
-  process.exit(output(res));
 }
 
 /** The daemon, started if none runs; exit 3 with why when none can be had. */
@@ -653,8 +620,8 @@ Commands:
                                after a graceful stop reported
                                terminated:false)
   sidecar                      What the ccmsg hooks module runs for its session:
-                               its start, its connection to the daemon, and its
-                               permit tool. Not for direct use
+                               its start, and its connection to the daemon. Not
+                               for direct use
   origins [list]               List persisted extra allowed Origins (webui reverse proxy)
   origins add <origin>         Allow an Origin (e.g. "https://ccmsg.example.com"), effective immediately
   origins remove <origin>      Remove a persisted Origin
