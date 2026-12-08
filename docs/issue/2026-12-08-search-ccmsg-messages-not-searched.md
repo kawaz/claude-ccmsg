@@ -16,6 +16,13 @@ created: 2026-12-08
 
 ツールの実行中にユーザが入力したプロンプトを検索の対象にする修正 (`2026-12-08-queued-human-prompt-not-in-search-or-last-input.md`) の作業中に判明した。その修正では、peer の行を「検索しない」と固定するテストを追加していない。
 
+## 確認できている事実 (2026-12-08 のレビュー)
+
+- ユーザから直接送信した封筒 (`ccmsg-from="user"`) は、待機中に配送した行 (`type:"user"`、`isMeta:true`) と作業中に配送した行 (`queued_command`、`origin.kind:"peer"`) のどちらも、`strictMatch` で一致しない。一方、サイドバーの並び順 (`classifyUserInputRow`) は両方を数える
+- [DR-0027](../decisions/DR-0027-tl-ccmsg-canonical-lookup.md) と [DR-0076](../decisions/DR-0076-remove-room-code.md) は、この行を Timeline の右寄せのユーザの吹き出しとして表示すると定めている (Timeline のコードでの確認は未実施)
+- 実データでの該当は 21 行 (`type:"user"` が 16 行、attachment が 5 行)。上の修正による退行ではなく、既存の欠落である
+- 対象にする場合は、封筒のタグを除いた本文を検索するかを決める必要がある
+
 ## 未確認
 
 - DR-0021 の「ccmsg 経由」が、上の 2 つの形の行を指しているか (DR の起草時点の transcript の形)
