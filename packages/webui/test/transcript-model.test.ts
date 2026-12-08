@@ -1340,6 +1340,113 @@ describe("parseTranscriptLines / queued-vs-delivered pairing", () => {
     expect(queued.kind === "turn" ? queued.queuedContent : null).toBe("/model fable");
   });
 
+  const dequeue = () => jsonl(queueOperationRow({ operation: "dequeue", timestamp: "t" }));
+  const command = (name: string, args: string) =>
+    delivered(
+      `<command-name>${name}</command-name>\n            <command-message>${name.slice(1)}</command-message>\n            <command-args>${args}</command-args>`,
+    );
+  const kinds = (lines: ParsedLine[]) => lines.map((l) => l.kind);
+
+  // 普通の文章の照合と slash command の照合は別の種類として扱う。文章がどのような
+  // 文字列でも、command 行と組になって畳まれることはない。
+  test("a queued text never pairs with a command row, whatever its characters", () => {
+    const text = "\u0000slash-command\u0000/compact";
+    const lines = parseTranscriptLines([enqueue(text), dequeue(), command("/compact", "")]);
+    expect(kinds(lines)).toEqual(["turn", "meta", "turn"]);
+    const queued = defined(lines[0], "the queued text");
+    expect(queued.kind === "turn" ? queued.queuedContent : null).toBe(text);
+  });
+
+  test("a queued command never pairs with a prompt whose text looks like a key", () => {
+    const lines = parseTranscriptLines([
+      enqueue("/compact"),
+      dequeue(),
+      delivered("\u0000slash-command\u0000/compact", {
+        promptSource: "queued",
+        origin: { kind: "human" },
+      }),
+    ]);
+    expect(kinds(lines)).toEqual(["turn", "meta", "turn"]);
+  });
+
+  // queue の行は自分がどの配送行になったかを持たない。配送されなかった写しの後に
+  // 同じ command を改めて入力した場合と区別できないため、dequeue を挟まない
+  // command 行とは組にせず、写しを残す。
+  test("a queued command with no dequeue before the command row keeps its copy", () => {
+    const lines = parseTranscriptLines([enqueue("/compact"), command("/compact", "")]);
+    expect(kinds(lines)).toEqual(["turn", "turn"]);
+  });
+
+  // 写しと command 行の間に別のユーザの入力が配送された場合は、その command 行を
+  // 後から改めて入力した可能性があるため、組にしない。
+  test("a queued command keeps its copy when another input is delivered before the command row", () => {
+    const lines = parseTranscriptLines([
+      enqueue("/compact"),
+      dequeue(),
+      delivered("別の入力", { promptSource: "typed", origin: { kind: "human" } }),
+      command("/compact", ""),
+    ]);
+    expect(kinds(lines)).toEqual(["turn", "meta", "turn", "turn"]);
+    const queued = defined(lines[0], "the queued /compact");
+    expect(queued.kind === "turn" ? queued.queuedContent : null).toBe("/compact");
+  });
+
+  // 同じ command の写しが 2 つで配送が 1 つの場合は、先の写しのみ組になる。
+  test("two queued copies of one command and one delivery pair the first copy only", () => {
+    const lines = parseTranscriptLines([
+      enqueue("/compact"),
+      enqueue("/compact"),
+      dequeue(),
+      command("/compact", ""),
+    ]);
+    expect(kinds(lines)).toEqual(["meta", "turn", "meta", "turn"]);
+    const second = defined(lines[1], "the second queued /compact");
+    expect(second.kind === "turn" ? second.queuedContent : null).toBe("/compact");
+  });
+
+  // 写しが 1 つで配送が 2 つの場合は、写しを先の配送と組にし、配送行は両方残す。
+  test("one queued copy and two deliveries pair the copy with the first one", () => {
+    const lines = parseTranscriptLines([
+      enqueue("/compact 要点を残す"),
+      dequeue(),
+      command("/compact", "要点を残す"),
+      command("/compact", "要点を残す"),
+    ]);
+    expect(kinds(lines)).toEqual(["meta", "meta", "turn", "turn"]);
+    expect(lines.filter(isUserTextTurn)).toHaveLength(2);
+  });
+
+  // 先に積まれた写しと組になった配送行を飛ばして、次の配送行と照合する。
+  test("queued commands delivered in order pair one to one", () => {
+    const lines = parseTranscriptLines([
+      enqueue("/reload-plugins"),
+      enqueue("/reload-skills"),
+      dequeue(),
+      command("/reload-plugins", ""),
+      dequeue(),
+      command("/reload-skills", ""),
+    ]);
+    expect(kinds(lines)).toEqual(["meta", "meta", "meta", "turn", "meta", "turn"]);
+  });
+
+  // `/` で始まる普通の文章 (ファイルのパスなど) の写しは本文で照合し、command
+  // の写しは command 行と照合する。両者が並んでも、吹き出しは文章の 1 つになる。
+  test("a queued prompt starting with a slash and a queued command pair with their own rows", () => {
+    const prompt = "/tmp/a.png を見て";
+    const lines = parseTranscriptLines([
+      enqueue(prompt),
+      enqueue("/compact"),
+      dequeue(),
+      delivered(prompt, { promptSource: "queued", origin: { kind: "human" } }),
+      dequeue(),
+      command("/compact", ""),
+    ]);
+    expect(kinds(lines)).toEqual(["meta", "meta", "meta", "turn", "meta", "turn"]);
+    const bubbles = lines.filter(isUserTextTurn);
+    expect(bubbles).toHaveLength(1);
+    expect(bubbles[0]).toBe(lines[3]);
+  });
+
   // Index alignment is load-bearing: the Timeline components key every entry by the
   // matching `lineByteOffsets` index, so a paired row is demoted to meta
   // rather than removed from the array.

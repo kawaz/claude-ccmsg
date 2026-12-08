@@ -2685,43 +2685,81 @@ function queuePairingKey(text: string): string {
     .join("\u0000\u0000");
 }
 
-/** A slash command as the command line a person types (`/compact`, or
- * `/compact <args>`), the shape its queued copy records. Its delivered row
- * spells it in tags instead (`<command-name>/compact</command-name>` ...
- * `<command-args>…</command-args>`), so the two are compared as this key.
- * Marked apart from the keys of other text, so a prompt never pairs with a
- * command row on its arguments alone. */
-function slashCommandPairingKey(command: string, args: string): string {
-  return `\u0000slash-command\u0000${args === "" ? command : `${command} ${args}`}`;
+/** A slash command as a command name and its arguments (trimmed, empty for a
+ * bare command): what a queued copy of a command and its delivered row are
+ * compared as. The copy records the line typed (`/compact`, `/compact <args>`)
+ * and the delivered row spells it in tags (`<command-name>/compact</command-name>`
+ * ... `<command-args>…</command-args>`). */
+interface SlashCommandLine {
+  command: string;
+  args: string;
 }
 
 /** A queued text read as a slash command's command line: its first word, a
  * `/`-word, is the command and the rest, trimmed, its arguments. */
 const QUEUED_SLASH_COMMAND_RE = /^(\/\S+)(?:\s+([\s\S]*))?$/;
 
-function queuedSlashCommandKey(text: string): string | null {
+function queuedSlashCommand(text: string): SlashCommandLine | null {
   const match = QUEUED_SLASH_COMMAND_RE.exec(text);
   const command = match?.[1];
   if (command === undefined) return null;
-  return slashCommandPairingKey(command, (match?.[2] ?? "").trim());
+  return { command, args: (match?.[2] ?? "").trim() };
 }
 
-/** The slash command key of a delivered command row: the command and the
- * arguments of a command with arguments (`slash-command-prompt`, drawn as the
- * person's bubble), or of a bare one (`slash-command-invocation`, folded). */
-function deliveredSlashCommandKey(line: TurnLine, text: string): string | null {
+/** The slash command a delivered command row carries: a command with
+ * arguments (`slash-command-prompt`, drawn as the person's bubble) or a bare
+ * one (`slash-command-invocation`, folded). Null for any other row. */
+function deliveredSlashCommand(line: TurnLine): SlashCommandLine | null {
+  const text = turnText(line);
   if (line.userMessageKind === "slash-command-prompt") {
     const prefix = line.segments.find(
       (s): s is Extract<Segment, { kind: "slash-command-prefix" }> =>
         s.kind === "slash-command-prefix",
     );
-    return prefix === undefined ? null : slashCommandPairingKey(prefix.command, text.trim());
+    return prefix === undefined ? null : { command: prefix.command, args: text.trim() };
   }
-  if (line.userMessageKind === "slash-command-invocation") {
-    const parsed = parseSlashCommand(text);
-    return parsed === null ? null : slashCommandPairingKey(parsed.command, parsed.args);
-  }
+  if (line.userMessageKind === "slash-command-invocation") return parseSlashCommand(text);
   return null;
+}
+
+/** The kinds of a delivered user row that are a person's input. */
+const PERSON_INPUT_KINDS: ReadonlySet<UserMessageKind> = new Set<UserMessageKind>([
+  "user-prompt",
+  "slash-command-prompt",
+  "slash-command-invocation",
+  "bash-command-invocation",
+]);
+
+function isPersonInputDelivery(line: ParsedLine): line is TurnLine {
+  return (
+    line.kind === "turn" &&
+    line.role === "user" &&
+    line.queuedContent === undefined &&
+    line.userMessageKind !== undefined &&
+    PERSON_INPUT_KINDS.has(line.userMessageKind)
+  );
+}
+
+/** A `queue-operation` row that took a queued input out of the queue to
+ * deliver it. */
+const DequeueLineSchema = jsonText(
+  v.looseObject({ type: v.literal("queue-operation"), operation: v.literal("dequeue") }),
+);
+
+function isDequeueLine(line: ParsedLine): boolean {
+  return (
+    line.kind === "meta" &&
+    line.type === "queue-operation" &&
+    parseWith(DequeueLineSchema, line.raw).ok
+  );
+}
+
+/** The text segments of a turn, joined. */
+function turnText(line: TurnLine): string {
+  return line.segments
+    .filter((s): s is Extract<Segment, { kind: "text" }> => s.kind === "text")
+    .map((s) => s.text)
+    .join("\n");
 }
 
 /**
@@ -2766,38 +2804,64 @@ export function pairQueuedTurns(
   // the message arrives, the user row when it is dequeued), and N queued
   // copies of one text can only cancel N deliveries (a prompt genuinely sent
   // twice keeps both copies).
-  // A slash command's delivered row is listed under its command line as well
-  // (`slashCommandPairingKey`): a command entered while a turn ran is queued
-  // as the line typed and delivered as tags, and with a queued copy left
-  // standing it is drawn twice (as two bubbles when it has arguments), or as
-  // the person's bubble for a bare command, which is no utterance (DR-0058
-  // §11).
   const delivered = new Map<string, number[]>();
-  const add = (key: string, index: number) => {
+  lines.forEach((line, index) => {
+    if (line.kind !== "turn" || line.role !== "user" || line.queuedContent !== undefined) return;
+    const text = turnText(line);
+    if (text === "") return;
+    const key = queuePairingKey(text);
     const indices = delivered.get(key);
     if (indices) indices.push(index);
     else delivered.set(key, [index]);
-  };
-  lines.forEach((line, index) => {
-    if (line.kind !== "turn" || line.role !== "user" || line.queuedContent !== undefined) return;
-    const text = line.segments
-      .filter((s): s is Extract<Segment, { kind: "text" }> => s.kind === "text")
-      .map((s) => s.text)
-      .join("\n");
-    if (text === "") return;
-    add(queuePairingKey(text), index);
-    const slashKey = deliveredSlashCommandKey(line, text);
-    if (slashKey !== null) add(slashKey, index);
   });
-  if (delivered.size === 0) return lines.slice();
   const consumed = new Set<number>();
-  const deliveryAfter = (key: string | null, index: number): number | undefined =>
-    key === null ? undefined : delivered.get(key)?.find((at) => at > index && !consumed.has(at));
+  // A slash command entered while a turn ran is queued as the line typed and
+  // delivered as tags, so its body never pairs; left standing, its copy draws
+  // the command twice (two bubbles when it has arguments), or as the person's
+  // bubble for a bare command, which is no utterance (DR-0058 §11). The copy
+  // pairs with a command row only on what places it as that copy's delivery,
+  // stricter than the body pairing above, since the same command is entered
+  // again with the same words (`/reload-plugins`, `/model`, seen in real
+  // transcripts minutes to days after a copy that was not delivered):
+  //
+  // - the row is the first person's input delivered after the copy (a prompt,
+  //   a command, a `!` command) that no earlier copy has paired with: an
+  //   input delivered in between means the queue did not deliver the copy
+  //   next, and the command row may be a later, separate entry
+  // - a `dequeue` comes between the copy and the row: a queue emptied
+  //   without one (`popAll` puts the queued text back into the composer) did
+  //   not deliver it, and what the person then sends is their own entry
+  // - the command name and the arguments (trimmed) are the copy's
+  //
+  // What none of this tells apart is a copy the queue never delivered, a
+  // `dequeue` of another input after it, and the same command entered again
+  // as the next input: no field of the queue row names the row it became.
+  // Every other case keeps the copy (a bubble too many rather than one lost).
+  const slashDeliveryAfter = (index: number, queued: SlashCommandLine): number | undefined => {
+    let dequeued = false;
+    for (let at = index + 1; at < lines.length; at++) {
+      const line = lines[at];
+      if (line === undefined) return undefined;
+      if (isDequeueLine(line)) dequeued = true;
+      if (!isPersonInputDelivery(line) || consumed.has(at)) continue;
+      const command = deliveredSlashCommand(line);
+      return dequeued &&
+        command !== null &&
+        command.command === queued.command &&
+        command.args === queued.args
+        ? at
+        : undefined;
+    }
+    return undefined;
+  };
   return lines.map((line, index) => {
     if (line.kind !== "turn" || line.queuedContent === undefined) return line;
+    const byBody = delivered
+      .get(queuePairingKey(line.queuedContent))
+      ?.find((at) => at > index && !consumed.has(at));
+    const queuedCommand = queuedSlashCommand(line.queuedContent);
     const match =
-      deliveryAfter(queuePairingKey(line.queuedContent), index) ??
-      deliveryAfter(queuedSlashCommandKey(line.queuedContent), index);
+      byBody ?? (queuedCommand === null ? undefined : slashDeliveryAfter(index, queuedCommand));
     const raw = raws[index];
     if (match === undefined || raw === undefined) return line;
     consumed.add(match);
