@@ -18,7 +18,6 @@ describe("resolvePaths (DR-0002 §1)", () => {
     expect(p.lock).toBe("/s/daemon.lock");
     expect(p.pid).toBe("/s/daemon.pid");
     expect(p.log).toBe("/s/daemon.log");
-    expect(p.roomsDir).toBe("/d/rooms");
     // Hand-edited daemon configuration belongs in config/, beside the persisted
     // allowed-origins configuration — not under state/ or data/.
     expect(p.config).toBe("/c/config.json");

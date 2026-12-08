@@ -21,7 +21,6 @@ import {
   sessionConn,
   userConn,
 } from "./helpers.ts";
-import { memberRow, msgRow, roomLog } from "../../protocol/test/transcript-rows.ts";
 import { tryAcquireLock } from "../src/flock.ts";
 import {
   PROTOCOL_VERSION,
@@ -342,21 +341,15 @@ describe("HTTP/WS transport (DR-0004)", () => {
     }
   });
 
-  test("WS round trip: hello -> rooms -> subscribe -> a push arrives, same shape as UDS", async () => {
+  test("WS round trip: hello -> userscript_read -> subscribe -> a push arrives, same shape as UDS", async () => {
     const ctx = await startHttpDaemon();
     try {
-      fs.mkdirSync(ctx.roomsDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(ctx.roomsDir, "r1.jsonl"),
-        roomLog([memberRow("a1", S), msgRow(1, "a1", "left on disk")]),
-      );
-
       const ws = await connectWs(ctx);
       const helloRes = await ws.hello({ role: "user" });
       expect(helloRes.ok).toBe(true);
 
-      const rooms = await ws.requestOk({ op: "rooms" });
-      expect(rooms.rooms.map((r) => [r.id, r.last_mid])).toEqual([["r1", 1]]);
+      const userscript = await ws.requestOk({ op: "userscript_read" });
+      expect(userscript.source).toBeUndefined();
 
       const sub = await ws.requestOk({ op: "subscribe" });
       expect(sub.subscribed).toBe(true);
@@ -387,7 +380,7 @@ describe("HTTP/WS transport (DR-0004)", () => {
       expect(helloRes.ok).toBe(true);
 
       // served as the user: a user-role op answers, a session-role op is refused
-      expect((await ws.requestOk({ op: "rooms" })).rooms).toEqual([]);
+      expect((await ws.requestOk({ op: "userscript_read" })).ok).toBe(true);
       expect(
         await ws.request({
           op: "permit_request",

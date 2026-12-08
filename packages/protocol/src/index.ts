@@ -51,7 +51,6 @@ export * from "./request-override.ts";
 export * from "./login-identity.ts";
 export * from "./event-samples.ts";
 export * from "./request.ts";
-export * from "./storage-event.ts";
 export * from "./session-status.ts";
 export * from "./response.ts";
 export * from "./stream-event.ts";
@@ -59,10 +58,6 @@ export * from "./frame.ts";
 export * from "./attachment-upload.ts";
 import type { LlmRequestInfo } from "./stream-event.ts";
 import type { SessionRepository, SessionVcs } from "./response-sessions.ts";
-
-/** The id the room logs give the User (kawaz), admin role: an implicit
- * member of every room, with no member row. */
-export const ADMIN_ID = "u1";
 
 /** Default HTTP/WS bind for `/ws` (DR-0004 §3).
  *  `CCMSG_HTTP_BIND=off` disables it. Loopback only — a browser's Same-Origin
@@ -251,7 +246,6 @@ export const ErrorCode = {
   // one its request names.
   unknown_peer: "unknown_peer",
   hello_required: "hello_required",
-  room_not_found: "room_not_found",
   invalid_args: "invalid_args",
   // Workspace file access (DR-0008)
   session_not_found: "session_not_found",

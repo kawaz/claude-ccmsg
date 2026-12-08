@@ -591,7 +591,6 @@ async function startShortDaemon(extraEnv: Record<string, string> = {}): Promise<
     stateDir,
     configDir: testConfigDir(dataDir),
     dataDir,
-    roomsDir: path.join(dataDir, "rooms"),
     sock,
     proc,
     env: extraEnv,

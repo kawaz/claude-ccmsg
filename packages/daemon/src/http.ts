@@ -42,9 +42,8 @@ interface WsData {
    *  will be sent, so re-queuing it would double-send. `flushPending` below is the
    *  retry for actually-dropped lines, driven by both the writer and the socket's own
    *  `drain` event — the WS-side counterpart to the UDS pending queue in server.ts
-   *  (`UdsConnState.pending` / `flushPending`), closing the gap where a large `join`
-   *  backlog (server.ts sendBacklog, now uncapped for user-role subscribers) could
-   *  silently drop lines past 16MB with no retry. */
+   *  (`UdsConnState.pending` / `flushPending`), closing the gap where a burst of
+   *  lines could silently drop past 16MB with no retry. */
   pending: string[];
 }
 

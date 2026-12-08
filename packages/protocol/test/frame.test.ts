@@ -17,32 +17,32 @@ function replyFrame(text: string): ReplyFrame {
 
 describe("readDaemonFrame: replies", () => {
   test("a line with ok is a reply, named by its request id", () => {
-    const frame = replyFrame(line({ ok: true, room: "r1", msgs: [], request_id: "q7" }));
+    const frame = replyFrame(line({ ok: true, results: [], request_id: "q7" }));
     expect(frame.requestId).toBe("q7");
   });
 
   test("read as its op's answer, the reply leaves out the envelope", () => {
-    const frame = replyFrame(line({ ok: true, room: "r1", msgs: [], request_id: "q7" }));
-    expect(frame.reply("read")).toEqual({ ok: true, value: { ok: true, room: "r1", msgs: [] } });
+    const frame = replyFrame(line({ ok: true, results: [], request_id: "q7" }));
+    expect(frame.reply("translate")).toEqual({ ok: true, value: { ok: true, results: [] } });
   });
 
   test("an ok:false reply reads as the error, whatever the op", () => {
     const error: ErrorResponse = {
       ok: false,
-      error: { code: "room_not_found", msg: "no such room: r9" },
+      error: { code: "session_not_found", msg: "no such session: s9" },
     };
     const frame = replyFrame(line({ ...error, request_id: "q8" }));
-    expect(frame.reply("read")).toEqual({ ok: true, value: error });
+    expect(frame.reply("translate")).toEqual({ ok: true, value: error });
     expect(frame.reply("session_status")).toEqual({ ok: true, value: error });
   });
 
   test("a reply that is not the op's answer is a failure", () => {
     const frame = replyFrame(line({ ok: true, subscribed: true, request_id: "q1" }));
     expect(frame.reply("subscribe").ok).toBe(true);
-    const asRead = frame.reply("read");
-    expect(asRead.ok).toBe(false);
-    if (asRead.ok) return;
-    expect(asRead.failure.issues.map((i) => i.path)).toEqual(["room", "msgs"]);
+    const asTranslate = frame.reply("translate");
+    expect(asTranslate.ok).toBe(false);
+    if (asTranslate.ok) return;
+    expect(asTranslate.failure.issues.map((i) => i.path)).toEqual(["results"]);
   });
 
   test("an error reply without its error is a failure", () => {
@@ -81,7 +81,7 @@ describe("readDaemonFrame: a line that is neither", () => {
   const shapes: readonly (object | number | string | null)[] = [
     { ev: "new_thing" },
     { type: "new_thing", r: "r1" },
-    // a room's event, which the stream does not carry (DR-0036 §2)
+    // a room log's event, which the stream does not carry
     { type: "title", r: "r1", title: "t", ts: "t", seq: 4 },
     { ok: "yes" },
     { ok: true, request_id: 1 },

@@ -367,7 +367,6 @@ import { parseAllowList, type Cidr } from "./ip-allowlist.ts";
 import { createOriginsFile } from "./origins-file.ts";
 import { fetchTailscaleServeOrigins, resolveStatusTimeoutMs } from "./tailscale-origin.ts";
 import { createTranslateService, type TranslateService } from "./translate-helper.ts";
-import { createRoomReader, readMsgs, type RoomReader, roomSummary } from "./room-reader.ts";
 
 /**
  * A connection abstracted over its transport. UDS and HTTP/WS conns both boil down
@@ -441,9 +440,6 @@ export interface Daemon {
   config: ResolvedCcmsgConfig;
   version: string;
   startTime: number;
-  /** The room logs left on disk, read on request (room-reader.ts,
-   * DR-0036 §2). */
-  rooms: RoomReader;
   connections: Set<Conn>;
   sessions: Map<string, SessionEntry>;
   subscribers: Set<Conn>;
@@ -740,7 +736,6 @@ export function createDaemon(host: DaemonHost): Daemon {
     config,
     version: VERSION,
     startTime: Date.now(),
-    rooms: createRoomReader(paths.roomsDir, (line) => log.warn(line)),
     connections: new Set(),
     sessions: new Map(),
     subscribers: new Set(),
@@ -2978,9 +2973,6 @@ const IDENTITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
   "permit_dismiss",
   "permit_grant",
   "subscribe",
-  "rooms",
-  "room_history",
-  "read",
   "notify",
   "dir_tree",
   "session_launch",
@@ -3992,46 +3984,6 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       return;
     }
 
-    // The room logs are the webui's to read (DR-0036 §3), so the three ops
-    // that read them answer the user role only.
-    case "read": {
-      if (conn.identity?.role !== "user") {
-        sendErr(conn, ErrorCode.bad_request, "op 'read' requires user role");
-        return;
-      }
-      const room = await daemon.rooms.room(req.room);
-      if (!room) {
-        sendErr(conn, ErrorCode.room_not_found, `no such room: ${req.room}`);
-        return;
-      }
-      send(conn, { ok: true, room: room.id, msgs: readMsgs(room, req.mids) });
-      return;
-    }
-
-    case "room_history": {
-      if (conn.identity?.role !== "user") {
-        sendErr(conn, ErrorCode.bad_request, "op 'room_history' requires user role");
-        return;
-      }
-      const room = await daemon.rooms.room(req.room);
-      if (!room) {
-        sendErr(conn, ErrorCode.room_not_found, `no such room: ${req.room}`);
-        return;
-      }
-      send(conn, { ok: true, room: room.id, events: [...room.events] });
-      return;
-    }
-
-    case "rooms": {
-      if (conn.identity?.role !== "user") {
-        sendErr(conn, ErrorCode.bad_request, "op 'rooms' requires user role");
-        return;
-      }
-      const rooms = await daemon.rooms.list();
-      send(conn, { ok: true, rooms: rooms.map(roomSummary) });
-      return;
-    }
-
     case "peers": {
       // Same settled-answer contract as `session_errors`: a session that
       // became live moments ago may still be catching up, and a peers list
@@ -4924,8 +4876,6 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       // it, so this is slow. The destination is the daemon's own dumps/ —
       // nothing here is client-named.
       const dump = await dumpSession(req.sid, {
-        dataDir: daemon.paths.dataDir,
-        rooms: daemon.rooms,
         transcriptFile: dumpTarget.file,
         ...(req.since !== undefined ? { since: req.since } : {}),
         ...(req.until !== undefined ? { until: req.until } : {}),

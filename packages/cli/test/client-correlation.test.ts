@@ -46,15 +46,15 @@ test("a reply is paired by request_id, not by arrival order", async () => {
     const [first, second] = held;
     if (first === undefined || second === undefined) return [];
     return [
-      { ok: true, room: "r2", events: [], request_id: second.request_id },
-      { ok: true, room: "r1", events: [], request_id: first.request_id },
+      { ok: true, source: "second", request_id: second.request_id },
+      { ok: true, source: "first", request_id: first.request_id },
     ];
   });
   const client = await Client.connect(sock);
-  const a = client.request({ op: "room_history", room: "r1" });
-  const b = client.request({ op: "room_history", room: "r2" });
-  expect(await a).toEqual({ ok: true, room: "r1", events: [] });
-  expect(await b).toEqual({ ok: true, room: "r2", events: [] });
+  const a = client.request({ op: "userscript_read" });
+  const b = client.request({ op: "userscript_read" });
+  expect(await a).toEqual({ ok: true, source: "first" });
+  expect(await b).toEqual({ ok: true, source: "second" });
   client.close();
 });
 
@@ -106,12 +106,12 @@ test("a ping reply naming no protocol is read, so a daemon of major 1 can still 
 test("a reply that is not its op's answer fails the request", async () => {
   const sock = peer((req) => [{ ok: true, request_id: req.request_id }]);
   const client = await Client.connect(sock);
-  const failure = await client.request({ op: "room_history", room: "r1" }).then(
+  const failure = await client.request({ op: "translate", texts: ["a"] }).then(
     () => "answered",
     (e: Error) => e.message,
   );
   expect(failure).toBe(
-    'the daemon\'s reply to room_history is not its answer: room: Invalid key: Expected "room" but received undefined; events: Invalid key: Expected "events" but received undefined',
+    'the daemon\'s reply to translate is not its answer: results: Invalid key: Expected "results" but received undefined',
   );
   client.close();
 });

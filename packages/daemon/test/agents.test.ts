@@ -138,7 +138,6 @@ async function startAgentsTestDaemon(
     stateDir,
     configDir: testConfigDir(dataDir),
     dataDir,
-    roomsDir: path.join(dataDir, "rooms"),
     sock,
     proc,
     env,

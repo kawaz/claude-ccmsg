@@ -290,7 +290,6 @@ describe("ccmsg CLI end-to-end", () => {
       expect(help.out).toContain("--no-thinking");
       expect(help.out).toContain("--no-agent");
       expect(help.out).toContain("--agent <id|name>");
-      expect(help.out).toContain("Rooms are read-only");
       // A session sends with the plugin's tools (DR-0039 §4): no command
       // sends to a session, and agents are not taught another way.
       expect(help.out).toContain("ccmsg plugin's tools (send / say / peers)");
@@ -306,12 +305,6 @@ describe("ccmsg CLI end-to-end", () => {
       expect(help.out).toContain("Global Options:");
       expect(help.out).toContain("Environment Variables:");
       expect(help.out).toContain("CCMSG_STATE_DIR");
-      // u1 is implicitly delivered; advertising it as a --to value invites a
-      // redundant rail departure, so even the full reference must not teach it.
-      expect(help.out).not.toContain("u1,a2");
-      expect(help.out).not.toContain("--to u1");
-      expect(help.out).not.toContain("must include u1");
-      expect(help.out).not.toContain("from + to + u1");
     } finally {
       cleanup();
     }
@@ -366,7 +359,6 @@ describe("ccmsg CLI end-to-end", () => {
         workflows: [],
         background: [],
         schedules: [],
-        rooms: [],
       });
       expect(jsonLines.slice(2)).toMatchObject([
         { t: 0, kind: "user", from: "user", to: "self", text: "hello" },
@@ -434,7 +426,7 @@ describe("ccmsg CLI end-to-end", () => {
 
   // 何を保証するか (docs/issue/archive/2026-07-12-prevent-u1-masquerade-on-missing-sid.md):
   // write 系 op は session identity が取れなければ error で exit 非零。
-  // 旧挙動 (identity 無しで u1 名義に暗黙 fallback して post) を明示的に禁止
+  // identity 無しで User 名義に暗黙 fallback して送る挙動を明示的に禁止
   // する回帰 test。stderr のエラーメッセージには sid の env 名も明示される。
   test("write 系 op は identity 無しで exit 非零 + stderr にエラーメッセージ", async () => {
     const { env, cleanup } = makeEnv();
@@ -1100,7 +1092,7 @@ describe("ccmsg CLI --version / version (DR-0007 §3)", () => {
     }
   });
 
-  // 何を保証するか (DR-0036 §2): room を作る・読む・抜けるサブコマンドは無い。
+  // 何を保証するか (DR-0076): room を作る・読む・抜けるサブコマンドは無い。
   // 他の未知コマンドと同じく unknown command として exit 非零になる。
   test("room のサブコマンドは unknown command になる", async () => {
     const { env, cleanup } = makeEnv();

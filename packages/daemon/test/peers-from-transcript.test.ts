@@ -426,7 +426,6 @@ describe("a daemon started again", () => {
       stateDir,
       configDir: testConfigDir(dataDir),
       dataDir,
-      roomsDir: path.join(dataDir, "rooms"),
       sock,
       proc,
       env,

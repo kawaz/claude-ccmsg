@@ -43,7 +43,11 @@ describe("request correlation", () => {
       expect(await c.readEvent()).toMatchObject({ ok: true, pong: true, request_id: "p1" });
 
       // Errors are correlated too, or a failing op would hang its caller.
-      c.write({ op: "read", room: "r-nope", mids: "all", request_id: "e1" });
+      c.write({
+        op: "session_kill",
+        session_id: "00000000-0000-4000-8000-000000000000",
+        request_id: "e1",
+      });
       expect(await c.readEvent()).toMatchObject({ ok: false, request_id: "e1" });
       c.close();
     });

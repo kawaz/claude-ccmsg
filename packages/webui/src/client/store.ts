@@ -512,9 +512,8 @@ export interface AppState {
    * `peers/loaded` / `agents/loaded` that repairs a stale record's repo/ws /
    * title, see refreshSessionBookmarksFromPeers and refreshSessionBookmarksFromAgents — replaces the
    * Map
-   * (subscribe-driven effect, mirrors ws.ts's since_seq
-   * save-on-change; the reducer itself never touches localStorage, DR-0005
-   * §1). Search-origin bookmarks carry their jsonl `file`; arbitrary SessionView
+   * (subscribe-driven effect; the reducer itself never touches localStorage,
+   * DR-0005 §1). Search-origin bookmarks carry their jsonl `file`; arbitrary SessionView
    * bookmarks may not have a transcript, so SessionView uses the stored file only
    * as transcript capability evidence rather than treating every bookmark as one. */
   sessionBookmarks: Map<string, SessionBookmark>;

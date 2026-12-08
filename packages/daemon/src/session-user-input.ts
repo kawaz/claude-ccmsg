@@ -5,9 +5,7 @@
 // "From the user" is deliberately narrower than `PeerInfo.last_activity_at`, which every row going into the session's conversation and every ccmsg tool its agent uses moves, and therefore tracks how busy the *agent* is, not when kawaz last said something. Two row kinds count, and nothing else:
 //
 //   1. a prompt the human typed into that session (`origin.kind === "human"`),
-//   2. a ccmsg room message authored by the User admin (`from: "u1"`) arriving
-//      through the session's `ccmsg subscribe` Monitor,
-//   3. a standalone-ccmsg envelope from a person (`ccmsg-from="user"`), see
+//   2. a standalone-ccmsg envelope from a person (`ccmsg-from="user"`), see
 //      @ccmsg/protocol's ccmsg-direct-transcript.
 //
 // Structurally this is session-errors.ts' twin: the same one-pattern fold over
@@ -28,29 +26,6 @@ import {
 } from "@ccmsg/protocol";
 import type { LineFold } from "./transcript-relay.ts";
 
-/** A ccmsg `type:"msg"` subscribe event authored by the User admin, as it
- * appears *inside* the `<event>` body of a `<task-notification>` row — so the
- * whole event JSON is a string value within the transcript row's own JSON and
- * every quote reaches us backslash-escaped. `[^{}]*` keeps the match inside a
- * single flat object: `from` precedes `msg` in the daemon's subscribe wire
- * order (`type,mid,from,ts,to?,r,seq,reply_via?,msg`), and every field before
- * it is a scalar, so no nested object can be crossed on the way.
- *
- * Matching the escaped form directly (rather than parsing the row, pulling the
- * `<event>` body out and JSON.parse-ing each line of it) is what keeps this
- * fold to one regex test per candidate line, the budget session-errors.ts
- * works to. A false positive would need a transcript row that quotes a ccmsg
- * msg event verbatim without it having been delivered — the sender-side
- * `ccmsg read` echo does exactly that, which is why classifyUserInputRow
- * requires the row to be a system-injected delivery as well. */
-const U1_MSG_EVENT_RE = /\{\\"type\\":\\"msg\\"[^{}]*?\\"from\\":\\"u1\\"/;
-
-/** Same event shape in a row whose content was *not* re-escaped — the form a
- * hand-written fixture (and any future non-string delivery wrapper) carries.
- * Kept separate from the escaped pattern rather than folded into one
- * alternation so each stays a plain literal-anchored scan. */
-const U1_MSG_EVENT_RAW_RE = /\{"type":"msg"[^{}]*?"from":"u1"/;
-
 /** `<command-args>` whose body holds at least one non-whitespace character —
  * the "the user actually wrote something" half of the slash-command rule in
  * classifyUserInputRow. The body is matched lazily rather than as "no `<`
@@ -65,14 +40,13 @@ function hasNonEmptyCommandArgs(content: string): boolean {
 }
 
 /** Cheap string prefilter before JSON.parse, mirroring isApiErrorCandidate's
- * role: only rows that could carry one of the two counted kinds are worth
- * parsing. `"kind":"human"` is the typed-prompt marker and `"u1"` admits the
- * ccmsg deliveries (plus the `ccmsg read` echoes the classifier then rejects —
- * a prefilter is allowed to be generous, only cheap). */
+ * role: only rows that could carry one of the counted kinds are worth
+ * parsing. `"kind":"human"` is the typed-prompt marker; the others admit a
+ * slash command's arguments and the ccmsg envelopes (a prefilter is allowed
+ * to be generous, only cheap). */
 export function isUserInputCandidate(line: string): boolean {
   return (
     line.includes('"kind":"human"') ||
-    line.includes("u1") ||
     line.includes("<command-args>") ||
     mayContainDirectDelivery(line)
   );
@@ -81,7 +55,7 @@ export function isUserInputCandidate(line: string): boolean {
 /** The timestamp to credit `row` with as user input, or undefined when the row
  * is not user input at all.
  *
- * The two accepted kinds are recognized by wire fields, never by a catalog of
+ * The accepted kinds are recognized by wire fields, never by a catalog of
  * system-injection text prefixes (the approach webui's `classifyUserMessage`
  * needs because it must name *every* kind): asking only "is this the user
  * talking?" has an inclusion answer, and an inclusion rule cannot rot the way
@@ -93,10 +67,6 @@ export function isUserInputCandidate(line: string): boolean {
  *     200 most recently written transcripts: every genuine prompt has it, and
  *     nothing else does (interrupt markers, `! <cmd>` rows, slash-command
  *     plumbing, teammate relays and tool_result echoes all lack `origin`).
- *   - a `from:"u1"` ccmsg msg event in a system-injected delivery covers kawaz
- *     speaking through the web UI. `promptSource === "system"` is required so
- *     the session's own `ccmsg read` tool_result — which quotes the very same
- *     event JSON — is not counted a second time as fresh input.
  *   - a standalone-ccmsg envelope with `ccmsg-from="user"` in a
  *     system-injected row is a person speaking through that route. The
  *     queue-operation copy of the same envelope is not a `type:"user"` row, so
@@ -109,10 +79,9 @@ export function isUserInputCandidate(line: string): boolean {
  * and a session old enough to predate the field is not one whose ordering is
  * being watched. Sessions with no value sort last (see webui's cmpByTsDesc).
  *
- * The row's own `timestamp` is credited, not the ccmsg event's `ts`: the
- * question is when the message landed in *this* session's timeline, which is
- * what the reader is ordering by. The two differ by the subscribe delivery
- * latency (~200ms in practice). */
+ * The row's own `timestamp` is credited: the question is when the message
+ * landed in *this* session's timeline, which is what the reader is ordering
+ * by. */
 export function classifyUserInputRow(row: TranscriptRow): string | undefined {
   if (!isKnownTranscriptRow(row)) return undefined;
   if (row.type !== "user" && row.type !== "attachment") return undefined;
@@ -136,7 +105,6 @@ export function classifyUserInputRow(row: TranscriptRow): string | undefined {
   if (content.includes("<command-name>") && hasNonEmptyCommandArgs(content)) return timestamp;
 
   if (row.promptSource !== "system") return undefined;
-  if (U1_MSG_EVENT_RE.test(content) || U1_MSG_EVENT_RAW_RE.test(content)) return timestamp;
   return isFromUser(content) ? timestamp : undefined;
 }
 

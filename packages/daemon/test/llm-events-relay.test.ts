@@ -56,7 +56,6 @@ async function startWebhookDaemon(options: { configured?: boolean } = {}): Promi
     stateDir,
     configDir: testConfigDir(dataDir),
     dataDir,
-    roomsDir: path.join(dataDir, "rooms"),
     sock,
     proc,
     env: {

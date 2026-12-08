@@ -11,11 +11,11 @@ import pkg from "../../../package.json";
 // override is applied at module load, so a fresh subprocess picks it up from
 // its own env while the parent test process (which doesn't set it) still
 // reports the real version. Kept as an env var to match the existing
-// CCMSG_STATE_DIR / CCMSG_DATA_DIR / CCMSG_DEDUP_WINDOW_MS pattern instead of
+// CCMSG_STATE_DIR / CCMSG_DATA_DIR pattern instead of
 // threading a version parameter through startDaemon (which would leak a
 // test-only knob into the public API).
 // `typeof process` guard: this module is part of the browser bundle too (the
-// webui imports protocol constants as values, e.g. FS_READ_MAX_BYTES / ADMIN_ID),
+// webui imports protocol constants as values, e.g. FS_READ_MAX_BYTES),
 // and browsers have no `process` global — an unguarded access at module load
 // crashes the whole app before render.
 const versionOverride =

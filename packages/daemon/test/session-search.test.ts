@@ -403,106 +403,48 @@ describe("session_search three-stage filtering", () => {
     ).toBeUndefined();
   });
 
-  // Guarantees the observed queue-operation shape: only enqueue is searchable,
-  // u1 is normalized to user, and every other ccmsg member id to agent.
-  test("ccmsg enqueue messages normalize role from event.from", async () => {
+  // Guarantees a delivery of a room message — its enqueue, and the
+  // task-notification landing in a user row — is no message to search, as the
+  // user or as the agent (DR-0076).
+  test("a room message delivery is not searched", async () => {
     const config = configDir();
-    writeSession(config, sid(1), [
-      ccmsg("u1", "ccmsg role needle user"),
-      ccmsg("a1", "ccmsg role needle agent"),
-      ccmsg("u1", "ccmsg role needle duplicate", "dequeue"),
-      ccmsg("a1", "ccmsg role needle duplicate", "remove"),
-    ]);
-
-    const result = await search(config, { query: "ccmsg role needle" });
-    expect(result.hits[0]?.matches.map((match) => match.role)).toEqual(["agent", "user"]);
-  });
-
-  // Guarantees the real Monitor-delivery shape: the <event> body is a JSONL
-  // batch rather than a single JSON object, and role toggles select which msg
-  // line inside one batch is reported.
-  test("ccmsg multi-line event bodies match their msg line", () => {
-    const body = [
-      JSON.stringify({ type: "kind", kind: "1on1" }),
-      JSON.stringify({ type: "member", id: "a1", sid: "s" }),
-      JSON.stringify({
-        type: "msg",
-        mid: 1,
-        from: "u1",
-        ts: "2026-07-16T02:00:00.000Z",
-        msg: "batch needle from user",
-      }),
-      JSON.stringify({
-        type: "msg",
-        mid: 2,
-        from: "a1",
-        ts: "2026-07-16T02:00:01.000Z",
-        msg: "batch needle from agent",
-      }),
-    ].join("\n");
-    const enqueued = line(
-      queueOperationRow({
-        operation: "enqueue",
-        content: `<task-notification>\n<summary>Monitor event</summary>\n<event>${body}</event>\n</task-notification>`,
-        timestamp: "2026-07-16T02:00:02.000Z",
-      }),
-    );
-
-    const userHit = strictMatch(enqueued, {
-      queryWords: ["batch", "needle"],
-      targetUser: true,
-      targetAgent: false,
-    });
-    expect(userHit).toMatchObject({ role: "user", timestamp: "2026-07-16T02:00:00.000Z" });
-
-    const agentHit = strictMatch(enqueued, {
-      queryWords: ["batch", "needle"],
-      targetUser: false,
-      targetAgent: true,
-    });
-    expect(agentHit).toMatchObject({ role: "agent", timestamp: "2026-07-16T02:00:01.000Z" });
-  });
-
-  // Guarantees a consumed ccmsg delivery (the task-notification body landing in
-  // a user row after dequeue) keeps its true author: an agent-authored post is
-  // reported as agent, not as "the user typed this", and the duplicate pair
-  // (enqueue row + consumed user row) collapses into one summary entry.
-  test("task-notification user rows classify by ccmsg author and dedupe", async () => {
-    const config = configDir();
-    const delivery = ccmsg("a1", "consumed needle from agent");
+    const delivery = ccmsg("u1", "delivery needle");
     writeSession(config, sid(1), [
       delivery,
+      ccmsg("a1", "delivery needle from agent"),
       {
         ...user("ignored"),
         message: { role: "user", content: defined(delivery.content, "the delivery's content") },
       },
     ]);
 
-    const asUser = await search(config, {
-      query: "consumed needle",
-      target_user: true,
-      target_agent: false,
-    });
-    expect(asUser.hits).toHaveLength(0);
-
-    const asAgent = await search(config, {
-      query: "consumed needle",
-      target_user: false,
-      target_agent: true,
-    });
-    expect(asAgent.hits[0]?.matches).toHaveLength(1);
-    expect(asAgent.hits[0]?.matches[0]?.role).toBe("agent");
+    const result = await search(config, { query: "delivery needle" });
+    expect(result.hits).toHaveLength(0);
   });
 
-  // Guarantees literal-mode prefilter finds escape-bearing needles inside
-  // ccmsg deliveries. The event JSON gets serialized into the outer row's
-  // `content` string, so a tab / `"` / `\` in the message reaches the raw
-  // JSONL line double-escaped. A single-escape-only needle would miss it.
-  test("literal query with escape-bearing chars matches ccmsg double-escaped payload", async () => {
+  // Guarantees a row a migration rewrote from such a delivery into the
+  // person's plain prompt (typed, human origin) is searched as the user's.
+  test("a delivery rewritten as a plain prompt is searched as the user's", async () => {
     const config = configDir();
     writeSession(config, sid(1), [
-      ccmsg("u1", "tabbed col1\tcol2 value"),
-      ccmsg("u1", "path C:\\Users\\me\\file"),
+      {
+        ...user("rewritten needle prompt"),
+        promptSource: "typed",
+        origin: { kind: "human" },
+      },
+    ]);
+
+    const result = await search(config, { query: "rewritten needle" });
+    expect(result.hits[0]?.matches.map((match) => match.role)).toEqual(["user"]);
+  });
+
+  // Guarantees literal-mode prefilter finds escape-bearing needles: a tab /
+  // `"` / `\` in the message reaches the raw JSONL line JSON-escaped.
+  test("literal query with escape-bearing chars matches the escaped payload", async () => {
+    const config = configDir();
+    writeSession(config, sid(1), [
+      user("tabbed col1\tcol2 value"),
+      user("path C:\\Users\\me\\file"),
     ]);
     writeSession(config, sid(2), [user("unrelated transcript")]);
 

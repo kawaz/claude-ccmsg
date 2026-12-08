@@ -4,7 +4,7 @@
 // other topics' replies, by the op each answers.
 //
 // Fields the client does not know are left out rather than refused
-// (`v.object`): see response-rooms.ts.
+// (`v.object`): see response.ts.
 import * as v from "valibot";
 import type { Output } from "./parse.ts";
 

@@ -5,7 +5,7 @@
 // answers.
 //
 // Fields the client does not know are left out rather than refused
-// (`v.object`): see response-rooms.ts.
+// (`v.object`): see response.ts.
 import * as v from "valibot";
 import { CurrentLoginSchema, LoginIdentitySchema } from "./login-identity.ts";
 import type { Output } from "./parse.ts";

@@ -43,17 +43,6 @@ const QUEUED_DRAFT = {
 /** As it travels: what the daemon's JSON.stringify writes, decoded. */
 const wire = <T>(value: T): unknown => JSON.parse(JSON.stringify(value));
 
-const MEMBER = {
-  type: "member",
-  id: "a1",
-  sid: SID,
-  repo: "kawaz/x",
-  ws: "main",
-  cwd: "/w",
-  joined_at: "2026-10-09T00:00:00.000Z",
-  seq: 1,
-} as const;
-
 const PEER = {
   sid: SID,
   name: "n",
@@ -340,46 +329,6 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
   permit_dismiss: [{ ok: true }],
   permit_grant: [{ ok: true }],
   subscribe: [{ ok: true, subscribed: true }],
-  read: [
-    {
-      ok: true,
-      room: "r1",
-      msgs: [
-        { type: "msg", mid: 1, from: "u1", ts: "t", msg: "hi", seq: 2 },
-        { type: "msg", mid: 2, from: "a1", to: ["u1"], ts: "t", msg: "yo", reply_to: "r1m1" },
-      ],
-    },
-  ],
-  room_history: [
-    { ok: true, room: "r1", events: [] },
-    {
-      ok: true,
-      room: "r1",
-      events: [
-        { type: "title", title: "t", ts: "t", seq: 1 },
-        MEMBER,
-        { type: "msg", mid: 1, from: "a1", ts: "t", msg: "hi", seq: 3 },
-        { type: "leave", id: "a1", ts: "t", seq: 4 },
-      ],
-    },
-  ],
-  rooms: [
-    {
-      ok: true,
-      rooms: [
-        {
-          id: "r1",
-          title: "t",
-          members: [MEMBER, { ...MEMBER, id: "u2", role: "guest" }],
-          last_mid: 2,
-          last_ts: "2026-10-09T00:00:00.000Z",
-          archived: true,
-          kind: "1on1",
-        },
-        { id: "r2", members: [], last_mid: 0, last_ts: null },
-      ],
-    },
-  ],
   peers: [{ ok: true, peers: [PEER, { sid: SID, cwd: "" }] }],
   notify: [
     { ok: true, result: { sid: SID, outcome: "delivered" } },
@@ -929,7 +878,7 @@ describe("a reply that is not the op's", () => {
   };
 
   test("a field of another type names the field", () => {
-    expect(failure("read", { ok: true, room: 1, msgs: [] })).toStartWith("room: ");
+    expect(failure("translate", { ok: true, results: 1 })).toStartWith("results: ");
     expect(failure("ping", { ...SAMPLES.ping[0], network: "flaky" })).toStartWith("network: ");
     expect(
       failure("ping", { ...SAMPLES.ping[0], claude_version: { version: "2.1.312" } }),
@@ -939,14 +888,12 @@ describe("a reply that is not the op's", () => {
     expect(failure("claude_update", { ok: true, version: "2.1.312", exit_code: 1 })).toStartWith(
       "exit_code",
     );
-    expect(failure("room_history", { ok: true, room: "r1" })).toStartWith("events: ");
-    expect(
-      failure("room_history", { ok: true, room: "r1", events: [{ type: "link", ts: "t" }] }),
-    ).toStartWith("events.0");
+    expect(failure("translate", { ok: true })).toStartWith("results: ");
+    expect(failure("translate", { ok: true, results: [{ ok: "maybe" }] })).toStartWith("results.0");
   });
 
   test("an ErrorResponse is not a success reply", () => {
-    expect(failure("read", { ok: false, error: { code: "room_not_found", msg: "m" } })).toContain(
+    expect(failure("ping", { ok: false, error: { code: "bad_request", msg: "m" } })).toContain(
       "ok",
     );
   });
@@ -977,7 +924,7 @@ describe("ErrorResponseSchema", () => {
   test("reads the error a daemon sends for any op", () => {
     const error: ErrorResponse = {
       ok: false,
-      error: { code: "invalid_args", msg: "op 'read': room: ..." },
+      error: { code: "invalid_args", msg: "op 'translate': texts: ..." },
     };
     expect(parseWith(ErrorResponseSchema, wire(error))).toEqual({ ok: true, value: error });
   });

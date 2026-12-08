@@ -48,7 +48,6 @@ export interface DaemonCtx {
   stateDir: string;
   configDir: string;
   dataDir: string;
-  roomsDir: string;
   sock: string;
   proc: Bun.Subprocess;
   /** What a CLI or sidecar run against this daemon puts over this process's
@@ -238,7 +237,6 @@ export async function startTestDaemon(extraEnv: Record<string, string> = {}): Pr
       stateDir,
       configDir: testConfigDir(dataDir),
       dataDir,
-      roomsDir: path.join(dataDir, "rooms"),
       sock,
       proc,
       env,

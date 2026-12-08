@@ -4,7 +4,7 @@
 // The wake is deliberately the smallest thing that works: one line put into
 // the session's conversation as a notice (DR-0039 §9), which starts its next
 // turn — the mechanical equivalent of typing one character into the stalled
-// window. No room, no stored message, no reply expected.
+// window. No stored message, no reply expected.
 //
 // Everything here is a pure fold over the api-error list session-errors.ts
 // already maintains, so the delivery side (server.ts) stays a loop over the

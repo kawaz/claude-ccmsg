@@ -1,4 +1,4 @@
-// Configuration files used to live in data/ (rooms/dumps' dir). They are
+// Configuration files used to live in data/ (dumps' dir). They are
 // declarative and hand-edited, so they belong under XDG_CONFIG_HOME; this moves
 // what an existing install left behind, once, at startup.
 import * as fs from "node:fs";

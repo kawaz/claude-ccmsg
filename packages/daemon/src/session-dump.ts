@@ -1,14 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as v from "valibot";
-import type {
-  MemberEvent,
-  MsgEvent,
-  RoomKind,
-  SessionApiError,
-  SessionTodo,
-  SessionWorkflowStatus,
-} from "@ccmsg/protocol";
+import type { SessionApiError, SessionTodo, SessionWorkflowStatus } from "@ccmsg/protocol";
 import {
   AgentMetaTextSchema,
   ccmsgSendCall,
@@ -18,7 +11,6 @@ import {
   isKnownToolResultContentBlock,
   isKnownToolUse,
   isKnownTranscriptRow,
-  jsonText,
   JsonTextSchema,
   parseCcmsgSendCommand,
   parseDirectDeliveries,
@@ -37,7 +29,6 @@ import {
   type UserRow,
 } from "@ccmsg/protocol";
 import { AGENT_ID_RE, realSessionDir, sessionSubdirOrUndefined } from "./agent-transcripts.ts";
-import { createRoomReader, type RoomLog, type RoomReader, roomSummary } from "./room-reader.ts";
 import { createSessionStatusState, foldRow, snapshot } from "./session-status.ts";
 import { resolveVirtualTranscript } from "./virtual-sessions.ts";
 
@@ -54,8 +45,8 @@ export type SessionDumpKind =
   | "assistant"
   | "thinking";
 
-/** What an entry says about where it came from (the room and mid, the tool
- * call, the transcript line, ...), field by field. */
+/** What an entry says about where it came from (the mid, the tool call, the
+ * transcript line, ...), field by field. */
 export type SessionDumpMeta = Readonly<Record<string, string | number | boolean | null>>;
 
 interface RawSessionDumpEntry {
@@ -98,14 +89,6 @@ export interface SessionContextAgentBrief {
   description?: string;
 }
 
-export interface SessionContextRoom {
-  room: string;
-  title?: string;
-  kind: RoomKind;
-  last_mid: number;
-  members: readonly MemberEvent[];
-}
-
 export interface SessionContextBackground {
   task_id: string;
   kind: "monitor" | "bash";
@@ -143,7 +126,6 @@ export interface SessionDumpContext {
   workflows?: readonly SessionWorkflowStatus[];
   background: SessionContextBackground[];
   schedules: SessionContextSchedule[];
-  rooms: SessionContextRoom[];
   /** Present iff the session's last main-context turn ended on a harness API
    * error ("Prompt is too long", a 500, a usage limit) instead of a completed
    * turn. That is why the transcript stops where it does — worth stating
@@ -175,17 +157,13 @@ export interface SessionDumpSettings {
   since?: string;
   /** Inclusive upper bound, in the same two forms as `since`. */
   until?: string;
-  dataDir: string;
-  /** The room logs. A reader of `<dataDir>/rooms` when absent; the daemon
-   * passes its own so the parses it already holds are reused. */
-  rooms?: RoomReader;
   /** Drop assistant thinking blocks. Recovering a session needs the conclusions
    * that already reached the transcript; thinking is bulk. Journal generation
    * wants the opposite, so the default keeps them. */
   noThinking?: boolean;
   /** Drop the in-process agent machinery: the `agents`/`workflows` context and
    * the `agent-spawn` / `agent-send` / `peer-message` entries. Cross-session
-   * ccmsg traffic and rooms stay — those are correspondence, not machinery. */
+   * ccmsg traffic stays — that is correspondence, not machinery. */
   noAgent?: boolean;
   /** Expand one agent instead of the whole session: keep only the entries that
    * involve it (its spawn prompt, the SendMessage bodies addressed to it, its
@@ -229,10 +207,6 @@ interface DumpRow {
   ts: string;
 }
 
-interface CanonicalMessage extends MsgEvent {
-  room: string;
-}
-
 /** A Bash call, which may be a ccmsg send. */
 interface BashUse {
   id: string;
@@ -257,9 +231,7 @@ const RECORD_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 const ZONED_ISO_RE =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 const TEAMMATE_MESSAGE_RE = /<(teammate-message|agent-message)([^>]*)>([\s\S]*?)<\/\1>/g;
-const EVENT_TAG_RE = /<event>([\s\S]*?)<\/event>/g;
 const XML_ATTR_RE = /([\w-]+)="([^"]*)"/g;
-const CCMSG_COMMAND_RE = /(?:^|[\s;&|])(?:[^\s;&|]*\/)?ccmsg\s+(post|reply)\b/;
 const SESSION_CONTEXT_NOTE =
   "IDs and possibly-alive tasks are best-effort hints. They are usable only when rewind or context clearing preserved the original session process; after a process restart they may already be unreachable.";
 
@@ -387,96 +359,21 @@ function parseTranscript(file: string): DumpRow[] {
   return rows;
 }
 
-/** Every msg of the room logs, by `<room>|<mid>`. */
-function canonicalMessages(logs: readonly RoomLog[]): Map<string, CanonicalMessage> {
-  const messages = new Map<string, CanonicalMessage>();
-  for (const log of logs) {
-    for (const event of log.events) {
-      if (event.type === "msg") messages.set(`${log.id}|${event.mid}`, { ...event, room: log.id });
-    }
-  }
-  return messages;
-}
-
-/** The room CLI's answer to a post: the room and the mid it got. */
-const RoomPostAnswerLineSchema = jsonText(
-  v.looseObject({ ok: v.literal(true), room: v.string(), mid: v.number() }),
-);
-
-function parseResponse(text: string): { room: string; mid: number } | null {
-  const read = parseWith(RoomPostAnswerLineSchema, text.trim());
-  return read.ok ? { room: read.value.room, mid: read.value.mid } : null;
-}
-
-function canonicalEntry(
-  session: string,
-  kind: "ccmsg-received" | "ccmsg-sent",
-  fallbackTs: string,
-  message: CanonicalMessage,
-  meta: SessionDumpMeta,
-): RawSessionDumpEntry {
-  return {
-    ts: message.ts || fallbackTs,
-    session,
-    kind,
-    from: message.from,
-    to: message.to ?? null,
-    text: message.msg,
-    meta: {
-      room: message.room,
-      mid: message.mid,
-      ...(message.reply_to ? { reply_to: message.reply_to } : {}),
-      ...meta,
-    },
-  };
-}
-
 function parseXmlAttrs(raw: string): Map<string, string> {
   const attrs = new Map<string, string>();
   for (const [, name = "", value = ""] of raw.matchAll(XML_ATTR_RE)) attrs.set(name, value);
   return attrs;
 }
 
-/** A room message as a peer relay or a subscribe event carries it: the room
- * (`r`) and the mid. */
-const CcmsgFragmentLineSchema = jsonText(
-  v.looseObject({ type: v.literal("msg"), r: v.string(), mid: v.number() }),
-);
-
-function parseCcmsgFragment(fragment: string): { room: string; mid: number } | null {
-  const read = parseWith(CcmsgFragmentLineSchema, fragment.trim());
-  return read.ok ? { room: read.value.r, mid: read.value.mid } : null;
-}
-
 function peerEntries(
   session: string,
   ts: string,
   text: string,
-  canonical: Map<string, CanonicalMessage>,
-  sentRefs: ReadonlySet<string>,
   sourceIndex: number,
 ): RawSessionDumpEntry[] {
   const out: RawSessionDumpEntry[] = [];
-  const consumed = new Set<string>();
   for (const [, wrapper = "", rawAttrs = "", body = ""] of text.matchAll(TEAMMATE_MESSAGE_RE)) {
     const fragment = body.trim();
-    const ref = parseCcmsgFragment(fragment);
-    if (ref) {
-      const key = `${ref.room}|${ref.mid}`;
-      consumed.add(key);
-      if (!sentRefs.has(key)) {
-        const message = canonical.get(key);
-        if (message) {
-          out.push(
-            canonicalEntry(session, "ccmsg-received", ts, message, {
-              source: "peer-message",
-              transcript_line: sourceIndex + 1,
-            }),
-          );
-        }
-      }
-      continue;
-    }
     const attrs = parseXmlAttrs(rawAttrs);
     const summary = attrs.get("summary");
     out.push({
@@ -492,24 +389,6 @@ function peerEntries(
         transcript_line: sourceIndex + 1,
       },
     });
-  }
-  for (const [, events = ""] of text.matchAll(EVENT_TAG_RE)) {
-    for (const line of events.split("\n")) {
-      const ref = parseCcmsgFragment(line);
-      if (!ref) continue;
-      const key = `${ref.room}|${ref.mid}`;
-      if (consumed.has(key) || sentRefs.has(key)) continue;
-      consumed.add(key);
-      const message = canonical.get(key);
-      if (message) {
-        out.push(
-          canonicalEntry(session, "ccmsg-received", ts, message, {
-            source: "subscribe",
-            transcript_line: sourceIndex + 1,
-          }),
-        );
-      }
-    }
   }
   return out;
 }
@@ -826,8 +705,8 @@ function resolveAgentSelector(
 }
 
 /** The tokens by which one dump entry names the agent it concerns. Only the
- * three agent machinery kinds are consulted: ccmsg endpoints are room member
- * ids belonging to other sessions, not agents of this one. */
+ * three agent machinery kinds are consulted: ccmsg endpoints are other
+ * sessions, not agents of this one. */
 function entryAgentTokens(entry: RawSessionDumpEntry): string[] {
   if (!AGENT_ENTRY_KINDS.has(entry.kind)) return [];
   const values: (SessionDumpMeta[string] | undefined)[] = [
@@ -840,23 +719,6 @@ function entryAgentTokens(entry: RawSessionDumpEntry): string[] {
   if (entry.meta.name !== entry.meta.description) values.push(entry.meta.name);
   values.push(entry.meta.tool_use_id);
   return values.filter((value): value is string => typeof value === "string" && value !== "");
-}
-
-/** The rooms `session` is a present member of, in room number order. */
-function contextRooms(logs: readonly RoomLog[], session: string): SessionContextRoom[] {
-  return logs.flatMap((log) => {
-    const summary = roomSummary(log);
-    if (!summary.members.some((member) => member.sid === session)) return [];
-    return [
-      {
-        room: summary.id,
-        ...(summary.title ? { title: summary.title } : {}),
-        kind: summary.kind ?? "normal",
-        last_mid: summary.last_mid,
-        members: summary.members,
-      },
-    ];
-  });
 }
 
 interface SessionStatusBundle {
@@ -882,7 +744,6 @@ async function loadStatusBundle(transcriptFile: string): Promise<SessionStatusBu
 
 function loadSessionContext(
   transcriptFile: string,
-  rooms: SessionContextRoom[],
   noAgent: boolean,
   bundle: SessionStatusBundle,
   /** Tokens naming the agents the dumped entries actually involve. Agents
@@ -921,7 +782,6 @@ function loadSessionContext(
         started_at: task.started_at,
       })),
     schedules: loadContextSchedules(transcriptFile, notificationStates),
-    rooms,
     ...(status.api_error ? { api_error: status.api_error } : {}),
   };
 }
@@ -957,14 +817,9 @@ export async function dumpSession(
     options.agent === undefined
       ? undefined
       : new Set(resolveAgentSelector(options.agent, bundle.agents).flatMap(({ tokens }) => tokens));
-  const roomLogs = await (
-    options.rooms ?? createRoomReader(path.join(options.dataDir, "rooms"))
-  ).list();
-  const canonical = canonicalMessages(roomLogs);
   const bashUses = new Map<string, BashUse>();
   const sendUses = new Map<string, SendToolUse>();
   const sentEntries: RawSessionDumpEntry[] = [];
-  const sentRefs = new Set<string>();
 
   for (const item of rows) {
     const row = item.row;
@@ -1002,29 +857,8 @@ export async function dumpSession(
       }
       const use = bashUses.get(block.tool_use_id);
       if (!use) continue;
-      const command = use.command;
       const direct = directSentEntry(session, use, block);
-      if (direct) {
-        sentEntries.push(direct);
-        continue;
-      }
-      const op = command.match(CCMSG_COMMAND_RE)?.[1];
-      if (op === undefined) continue;
-      const response = parseResponse(toolResultText(block));
-      if (!response) continue;
-      const key = `${response.room}|${response.mid}`;
-      const message = canonical.get(key);
-      if (!message) continue;
-      sentRefs.add(key);
-      sentEntries.push(
-        canonicalEntry(session, "ccmsg-sent", use.ts, message, {
-          source: "bash",
-          op,
-          tool_use_id: use.id,
-          command,
-          transcript_line: use.index + 1,
-        }),
-      );
+      if (direct) sentEntries.push(direct);
     }
   }
 
@@ -1144,7 +978,7 @@ export async function dumpSession(
     if (row.type !== "user" && row.type !== "queue-operation") continue;
     const text = row.type === "queue-operation" ? row.content : textContent(row);
     if (text === undefined) continue;
-    for (const entry of peerEntries(session, item.ts, text, canonical, sentRefs, item.index)) {
+    for (const entry of peerEntries(session, item.ts, text, item.index)) {
       entries.push({ ...entry, _index: item.index });
     }
     // The queue-operation row repeats the envelope of the user (or
@@ -1197,18 +1031,14 @@ export async function dumpSession(
     })
     .filter((entry) => {
       const key =
-        (entry.kind === "ccmsg-received" || entry.kind === "ccmsg-sent") &&
-        typeof entry.meta.room === "string" &&
-        typeof entry.meta.mid === "number"
-          ? `${entry.kind}|${entry.meta.room}|${entry.meta.mid}`
-          : entry.kind === "peer-message"
-            ? `${entry.kind}|${entry.from ?? ""}|${entry.text}`
-            : // Two tool_use blocks are two distinct actions even when their
-              // texts coincide (several spawns in one assistant turn, all with
-              // an empty prompt), so the tool_use_id keys them apart.
-              typeof entry.meta.tool_use_id === "string"
-              ? `${entry.kind}|${entry.meta.tool_use_id}`
-              : `${entry.kind}|${entry._index}|${entry.text}`;
+        entry.kind === "peer-message"
+          ? `${entry.kind}|${entry.from ?? ""}|${entry.text}`
+          : // Two tool_use blocks are two distinct actions even when their
+            // texts coincide (several spawns in one assistant turn, all with
+            // an empty prompt), so the tool_use_id keys them apart.
+            typeof entry.meta.tool_use_id === "string"
+            ? `${entry.kind}|${entry.meta.tool_use_id}`
+            : `${entry.kind}|${entry._index}|${entry.text}`;
       if (dedup.has(key)) return false;
       dedup.add(key);
       return true;
@@ -1221,7 +1051,6 @@ export async function dumpSession(
   for (const entry of filtered) for (const token of entryAgentTokens(entry)) rangeTokens.add(token);
   const context = loadSessionContext(
     file,
-    contextRooms(roomLogs, session),
     options.noAgent === true,
     bundle,
     rangeTokens,

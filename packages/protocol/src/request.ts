@@ -61,11 +61,6 @@ import {
   UserscriptReadRequestSchema,
   UserscriptWriteRequestSchema,
 } from "./userscript.ts";
-import {
-  ReadRequestSchema,
-  RoomHistoryRequestSchema,
-  RoomsRequestSchema,
-} from "./request-rooms.ts";
 import { BookmarkRowsRequestSchema, BookmarkSetRequestSchema } from "./bookmarks.ts";
 import { PromptRowsRequestSchema } from "./prompt-rows.ts";
 import {
@@ -142,7 +137,6 @@ import {
 } from "./request-host.ts";
 import { EventSamplesRequestSchema } from "./event-samples.ts";
 
-export * from "./request-rooms.ts";
 export * from "./request-sessions.ts";
 export * from "./request-files.ts";
 export * from "./request-transcripts.ts";
@@ -185,9 +179,6 @@ const OP_REQUEST_SCHEMAS = [
   PermitDismissRequestSchema,
   PermitGrantRequestSchema,
   SubscribeRequestSchema,
-  ReadRequestSchema,
-  RoomHistoryRequestSchema,
-  RoomsRequestSchema,
   PeersRequestSchema,
   NotifyRequestSchema,
   DirTreeRequestSchema,

@@ -3,7 +3,6 @@ import * as path from "node:path";
 import { turnSlice, yieldToEventLoop } from "./event-loop.ts";
 import * as v from "valibot";
 import {
-  ADMIN_ID,
   AssistantMessageSchema,
   AssistantRowSchema,
   CustomTitleRowSchema,
@@ -11,7 +10,6 @@ import {
   isKnownContentBlock,
   isKnownTranscriptRow,
   jsonText,
-  MsgEventSchema,
   parseWith,
   RowHeadEntries,
   TranscriptRowLineSchema,
@@ -84,12 +82,9 @@ interface CompiledQueryPattern {
   matcher: RegExp;
   /** Serialized-line substrings, any of which every strict match must contain.
    * null means this pattern cannot safely participate in the JSONL prefilter.
-   * Literal-mode patterns carry both the singly-JSON-escaped and doubly-escaped
-   * spellings: ccmsg deliveries land as a JSON-encoded event body inside an
-   * outer row's `content` string, so their escape-bearing characters (tab,
-   * `"`, `\`, ...) appear double-escaped in the raw line and would miss a
-   * single-escape needle. Any-match semantics keep the strict decoder as the
-   * final authority. */
+   * A literal-mode pattern carries its JSON-escaped spelling, the form its
+   * escape-bearing characters (tab, `"`, `\`, ...) take in the raw line. The
+   * strict decoder stays the final authority. */
   prefilters: readonly string[] | null;
 }
 
@@ -165,21 +160,14 @@ function jsonEscape(source: string): string {
   return JSON.stringify(source).slice(1, -1);
 }
 
-/** Literal-mode prefilter spellings. A ccmsg delivery serializes its inner
- * event JSON into the outer row's `content` string, so escape-bearing
- * characters (tab, `"`, `\`, ...) reach the raw JSONL line as the
- * doubly-escaped form and would slip past a needle that only spells the
- * single-escape form. Words with no escape-bearing characters collapse to a
- * single unique spelling. */
+/** Literal-mode prefilter spelling: the word as the raw JSONL line spells it,
+ * escape-bearing characters (tab, `"`, `\`, ...) JSON-escaped. */
 function literalListFromPlain(word: string): readonly string[] | null {
-  const single = jsonEscape(word);
-  const double = jsonEscape(single);
-  return single === double ? [single] : [single, double];
+  return [jsonEscape(word)];
 }
 
 /** Regex prefilter runs are extracted from a top-level ASCII-alphanumeric
- * run, so no escape-bearing character is ever present — the double-escape
- * alternative would be identical and adds no coverage. */
+ * run, so no escape-bearing character is ever present. */
 function literalListFromRegex(literal: string | null): readonly string[] | null {
   return literal === null ? null : [literal];
 }
@@ -501,9 +489,9 @@ async function scanCandidateFile(
           text: snippet(text, matchingPatterns),
           ...(timestamp ? { timestamp } : {}),
         };
-        // A ccmsg delivery can be written twice (its enqueue row and the user
-        // row that consumed it). Only the kept messages reach the response, so
-        // only they are checked for the same message.
+        // A message written twice (the same role, time and text) counts once.
+        // Only the kept messages reach the response, so only they are checked
+        // for the same message.
         const key = `${match.role}\0${match.timestamp ?? ""}\0${match.text}`;
         if (recent.some((kept) => kept.key === key)) return;
         recent.push({ match, key });
@@ -595,15 +583,6 @@ interface CompiledStrictMatchParams {
   targetAgent: boolean;
 }
 
-function tagBody(content: string, tag: string): string | undefined {
-  const open = `<${tag}>`;
-  const close = `</${tag}>`;
-  const start = content.indexOf(open);
-  const end = content.lastIndexOf(close);
-  if (start < 0 || end < start + open.length) return undefined;
-  return content.slice(start + open.length, end);
-}
-
 function snippet(text: string, patterns: readonly CompiledQueryPattern[]): string {
   const source = text.trim();
   let index = -1;
@@ -633,47 +612,10 @@ function userText(row: UserRow): string | undefined {
   return texts.length > 0 ? texts.join("\n") : undefined;
 }
 
-/** A ccmsg message event, as one line of a task notification's `<event>`
- * body carries it (the subscribe stream's form of a room's msg event). Only
- * the fields a search reads. */
-const CcmsgMsgEventLineSchema = jsonText(
-  v.looseObject({
-    type: MsgEventSchema.entries.type,
-    msg: MsgEventSchema.entries.msg,
-    from: v.optional(MsgEventSchema.entries.from),
-    ts: v.optional(MsgEventSchema.entries.ts),
-  }),
-);
-
-/** Visit searchable ccmsg deliveries inside a task-notification body. The
- * observed <event> body is a small JSONL batch (kind/title/member/msg stream
- * lines plus non-JSON reply-hint trailer text), not always a single JSON
- * object. `from:"u1"` normalizes to user and every other member id to agent. */
-function forEachCcmsgMessage(
-  content: string,
-  targetUser: boolean,
-  targetAgent: boolean,
-  visit: (role: "user" | "agent", text: string, timestamp: string | undefined) => void,
-): void {
-  const eventBody = tagBody(content, "event");
-  if (!eventBody) return;
-  for (const eventLine of eventBody.split("\n")) {
-    const read = parseWith(CcmsgMsgEventLineSchema, eventLine);
-    if (!read.ok) continue;
-    const event = read.value;
-    const role = event.from === ADMIN_ID ? "user" : "agent";
-    if (role === "user" ? !targetUser : !targetAgent) continue;
-    visit(role, event.msg, event.ts);
-  }
-}
-
-/** Strict-stage field extraction. queue-operation events and user rows that
- * carry a consumed task-notification both route their ccmsg payload through
- * forEachCcmsgMessage — a task-notification landing in a user row is a harness
- * delivery, not something the user typed, so treating its whole body as a
- * user message would misclassify agent-authored ccmsg posts. dequeue/remove
- * queue rows are intentionally ignored (the enqueue row already carries the
- * same payload). */
+/** Strict-stage field extraction: the text a person typed and the agent's
+ * text answers. A task-notification landing in a user row is a harness
+ * delivery, not something the user typed, so it is not read as a user
+ * message. */
 function forEachSearchableMessage(
   line: string,
   targetUser: boolean,
@@ -687,12 +629,8 @@ function forEachSearchableMessage(
 
   if (row.type === "user") {
     const text = userText(row);
-    if (text === undefined) return;
-    if (text.startsWith("<task-notification>")) {
-      forEachCcmsgMessage(text, targetUser, targetAgent, visit);
-    } else if (targetUser) {
-      visit("user", text, row.timestamp);
-    }
+    if (text === undefined || text.startsWith("<task-notification>")) return;
+    if (targetUser) visit("user", text, row.timestamp);
     return;
   }
   if (row.type === "assistant") {
@@ -701,12 +639,6 @@ function forEachSearchableMessage(
       isKnownContentBlock(block) && block.type === "text" ? [block.text] : [],
     );
     if (texts.length > 0) visit("agent", texts.join("\n"), row.timestamp);
-    return;
-  }
-  if (row.type === "queue-operation" && row.operation === "enqueue") {
-    if (row.content !== undefined) {
-      forEachCcmsgMessage(row.content, targetUser, targetAgent, visit);
-    }
   }
 }
 

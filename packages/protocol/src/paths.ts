@@ -21,8 +21,9 @@
 //             userscript.ts (the webui's userscript as written, DR-0057 §2)
 //             project-auto-mode.json (each project's autoMode, DR-0063 §2)
 //   data:   ${CCMSG_DATA_DIR:-${XDG_DATA_HOME:-~/.local/share}/ccmsg}
-//             rooms/<room-id>.jsonl
 //             dumps/<sid>-<YYYYMMDD-HHmmss>.{txt,jsonl}
+//             rooms/ is not the daemon's: it neither reads nor writes it
+//             (DR-0076)
 //
 // CCMSG_STATE_DIR / CCMSG_CONFIG_DIR / CCMSG_DATA_DIR are direct overrides
 // (tests depend on them).
@@ -37,7 +38,6 @@ export interface Paths {
   stateDir: string;
   configDir: string;
   dataDir: string;
-  roomsDir: string;
   sock: string;
   /** Where the daemon answers a hooks module's `POST /op` (DR-0046). */
   httpSock: string;
@@ -177,7 +177,6 @@ export function resolvePaths(env: NodeJS.ProcessEnv = process.env): Paths {
     stateDir,
     configDir,
     dataDir,
-    roomsDir: path.join(dataDir, "rooms"),
     sock: path.join(stateDir, DAEMON_SOCKET),
     httpSock: path.join(stateDir, OP_HTTP_SOCKET),
     lock: path.join(stateDir, "daemon.lock"),

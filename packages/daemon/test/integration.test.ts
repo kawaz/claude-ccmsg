@@ -13,7 +13,6 @@ import {
   sessionConn,
   userConn,
 } from "./helpers.ts";
-import { memberRow, roomLog } from "../../protocol/test/transcript-rows.ts";
 
 // Session ids must be UUID-shaped (the daemon rejects anything else at hello).
 const A = "aaaaaaaa-0000-4000-8000-000000000000";
@@ -94,21 +93,9 @@ describe("wire protocol integration", () => {
 });
 
 describe("error handling & boundaries", () => {
-  test("an unknown room and bad input error cleanly; a request before hello is hello_required", async () => {
+  test("bad input errors cleanly; a request before hello is hello_required", async () => {
     const ctx = await startTestDaemon();
     try {
-      fs.mkdirSync(ctx.roomsDir, { recursive: true });
-      fs.writeFileSync(path.join(ctx.roomsDir, "r1.jsonl"), roomLog([memberRow("a1", A)]));
-      const u = await userConn(ctx);
-
-      // a room with no msgs: valid, just zero messages
-      const empty = await u.requestOk({ op: "read", room: "r1", mids: "1-5" });
-      expect(empty.msgs).toEqual([]);
-
-      // unknown room
-      const readMiss = await u.requestError({ op: "read", room: "r-nope", mids: "1" });
-      expect(readMiss.error.code).toBe("room_not_found");
-
       // malformed request line -> bad_request (not a crash)
       const c = await connect(ctx.sock);
       c.writeRaw("this is not json\n");
@@ -120,7 +107,7 @@ describe("error handling & boundaries", () => {
 
       // identity-bearing op before hello -> hello_required
       const d = await connect(ctx.sock);
-      const early = await d.requestError({ op: "rooms" });
+      const early = await d.requestError({ op: "subscribe" });
       expect(early.error.code).toBe("hello_required");
       d.close();
     } finally {
@@ -128,9 +115,9 @@ describe("error handling & boundaries", () => {
     }
   });
 
-  // Rooms are read-only (DR-0036 §2): nothing on the wire writes one, so an
-  // op that would is not an op the daemon reads, for either role.
-  test("an op that writes a room is refused as unknown, and nothing is written", async () => {
+  // The room ops are gone (DR-0076): an op that reads or writes a room is not
+  // an op the daemon reads, for either role.
+  test("a room op is refused as unknown, and nothing is written", async () => {
     const ctx = await startTestDaemon();
     try {
       const u = await userConn(ctx);
@@ -145,6 +132,9 @@ describe("error handling & boundaries", () => {
         { op: "kick", room: "r1", id: "a1" },
         { op: "leave", room: "r1" },
         { op: "invite", room: "r1", sid: A },
+        { op: "rooms" },
+        { op: "room_history", room: "r1" },
+        { op: "read", room: "r1", mids: "1" },
       ];
       for (const c of [u, s]) {
         for (const write of writes) {
@@ -156,7 +146,27 @@ describe("error handling & boundaries", () => {
           });
         }
       }
-      expect(fs.existsSync(ctx.roomsDir)).toBe(false);
+      expect(fs.existsSync(path.join(ctx.dataDir, "rooms"))).toBe(false);
+    } finally {
+      await stopTestDaemon(ctx);
+    }
+  });
+
+  // `<dataDir>/rooms/` is not the daemon's (DR-0076): a log left there stays
+  // as it is through the daemon's work and its stop.
+  test("a room log left in the data dir is left as it is", async () => {
+    const ctx = await startTestDaemon();
+    const file = path.join(ctx.dataDir, "rooms", "r1.jsonl");
+    const log = `${JSON.stringify({ type: "msg", mid: 1, from: "u1", ts: "2026-08-01T00:00:00.000Z", msg: "left" })}\n`;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, log);
+      const u = await userConn(ctx);
+      await u.requestOk({ op: "peers" });
+      const shutdown = await connect(ctx.sock);
+      await shutdown.request({ op: "shutdown", reason: "test" });
+      expect(await ctx.proc.exited).toBe(0);
+      expect(fs.readFileSync(file, "utf8")).toBe(log);
     } finally {
       await stopTestDaemon(ctx);
     }

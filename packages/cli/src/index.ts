@@ -70,9 +70,8 @@ const BOOL_FLAGS = new Set([
 ]);
 
 /** Write ops require a session identity; without one the CLI refuses to run
- * rather than silently posting as u1 (the User admin), which would forge
- * user-authored msgs (see docs/decisions/DR-0003 §3,
- * docs/issue/archive/2026-07-12-prevent-u1-masquerade-on-missing-sid.md).
+ * rather than silently acting as the User, which would forge the person's
+ * words (docs/issue/archive/2026-07-12-prevent-u1-masquerade-on-missing-sid.md).
  * peers/status stay available identity-less because they only observe. */
 const WRITE_OPS = new Set(["notify"]);
 
@@ -154,9 +153,9 @@ function strField(v: string | undefined): string | undefined {
 
 /** Resolve a session identity from flags + env, or null when no sid is
  * available. The CLI intentionally does NOT fall back to `{ role: "user" }`
- * (u1, admin) for a missing sid — that fallback is what forged u1-authored
- * msgs when a Monitor subprocess inherited an env without CCMSG_SID (DR-0003
- * §3 revision, docs/issue/archive/2026-07-12-prevent-u1-masquerade-on-missing-sid.md).
+ * for a missing sid — that fallback forges the User's words when a subprocess
+ * inherits an env without CCMSG_SID
+ * (docs/issue/archive/2026-07-12-prevent-u1-masquerade-on-missing-sid.md).
  * Callers of write ops turn this null into a hard error; observe-only ops
  * (peers/status) treat null as user role. */
 function resolveSessionIdentity(
@@ -245,7 +244,7 @@ function resolveSessionIdentity(
  * message names every env var and flag a caller might expect to work. */
 function refuseWriteWithoutSid(cmd: string): never {
   process.stderr.write(
-    `ccmsg: '${cmd}' requires a session identity; refusing to post as u1 (User).\n` +
+    `ccmsg: '${cmd}' requires a session identity; refusing to act as the User.\n` +
       "  Set one of:\n" +
       "    CLAUDE_CODE_SESSION_ID=<sid>  (Claude Code's own env; auto-detected when exported)\n" +
       "    CCMSG_SID=<sid>            (explicit override, manual invocation / tests)\n" +
@@ -664,7 +663,7 @@ Usage:
   ccmsg <command> [args] [options]
 
 Commands:
-  dump <session-id>            Export session handoff context (todos, agents, rooms) +
+  dump <session-id>            Export session handoff context (todos, agents) +
                                conversation entries as compact jsonl (default) or readable
                                text (--format text). --since/--until accept a
                                timezone-qualified ISO 8601 timestamp or a transcript
@@ -791,11 +790,9 @@ Global Options:
 Notes:
   Write ops (notify) require a session
   identity (CCMSG_SID / CLAUDE_CODE_SESSION_ID / --as-session). Without one the
-  CLI exits with a non-zero status rather than posting as the User (u1). The
-  User admin identity is issued by the webui backend only; the CLI cannot act
-  as u1 for write ops.
-  Rooms are read-only: the webui shows the past rooms, and no command writes
-  to one.
+  CLI exits with a non-zero status rather than acting as the User. The User
+  identity is issued by the webui backend only; the CLI cannot act as the User
+  for write ops.
   No command sends to the person: their input reaches a session from the
   webui. A session sends to another session, and tells the person something,
   with the ccmsg plugin's tools (send / say / peers); its skill ccmsg says how.
@@ -808,8 +805,7 @@ Environment Variables:
                                for permission with, /usr/bin/say when left
                                out — allowed-origins.json, say-dictionary.tsv:
                                the daemon's reading dictionary)
-  CCMSG_DATA_DIR               Override data dir (rooms/<id>.jsonl read-only,
-                               dumps/*.jsonl)
+  CCMSG_DATA_DIR               Override data dir (dumps/*.jsonl)
   CCMSG_SID / CLAUDE_CODE_SESSION_ID  Session id for identity auto-detection.
                                CLAUDE_CODE_SESSION_ID is normally already set
                                inside a Claude Code session; CCMSG_SID is an
@@ -921,8 +917,8 @@ async function main(): Promise<void> {
   }
 
   const sessionIdentity = resolveSessionIdentity(opts, cmd);
-  // Write ops refuse to run without a sid — silently degrading to u1 was the
-  // masquerade bug (docs/issue/archive/2026-07-12-prevent-u1-masquerade-on-missing-sid.md).
+  // Write ops refuse to run without a sid — silently degrading to the User is
+  // the masquerade bug (docs/issue/archive/2026-07-12-prevent-u1-masquerade-on-missing-sid.md).
   if (sessionIdentity === null && WRITE_OPS.has(cmd)) refuseWriteWithoutSid(cmd);
   // Observe ops fall back to user role: peers/status don't need identity, but
   // hello with role=user is harmless and uniform.
@@ -950,7 +946,6 @@ async function main(): Promise<void> {
       }
       const paths = resolvePaths();
       const dump = await dumpSession(sid, {
-        dataDir: paths.dataDir,
         // Looked up in the `.claude*` dirs of this process's own HOME.
         configDirs: detectConfigDirs(os.homedir()),
         ...(str(opts, "since") ? { since: str(opts, "since") } : {}),

@@ -98,7 +98,6 @@ export async function startWebui(
     stateDir,
     configDir: testConfigDir(dataDir),
     dataDir,
-    roomsDir: path.join(dataDir, "rooms"),
     sock: path.join(stateDir, "daemon.sock"),
     proc: spawnDaemonProc(stateDir, dataDir, env),
     env,

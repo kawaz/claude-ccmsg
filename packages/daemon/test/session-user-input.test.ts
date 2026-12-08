@@ -16,7 +16,6 @@ import {
   line,
   queueOperationRow,
   textBlock,
-  toolResultBlock,
   userContentRow,
 } from "../../protocol/test/transcript-rows.ts";
 import {
@@ -51,36 +50,16 @@ function typedPromptLine(text: string, timestamp: string): string {
   return `${line(typedPromptRow(text, timestamp))}\n`;
 }
 
-/** A ccmsg room message delivered through the session's `ccmsg subscribe`
- * Monitor. Copied field-for-field from an observed delivery (transcript
- * `.../claude-rules-personal-main/704b44eb-….jsonl`, 2026-08-20): the harness
- * wraps it as a `task-notification` with `promptSource:"system"`, and the
- * event JSON sits inside the row's content string. */
-function ccmsgDeliveryLine(from: string, msg: string, timestamp: string): string {
-  const event = JSON.stringify({
-    type: "msg",
-    r: "r144",
-    mid: 2,
-    from,
-    seq: 5,
-    msg,
-    reply_via: "Reply in your normal assistant response",
-    ts: timestamp,
-  });
+/** A room message delivered through the session's `ccmsg subscribe`
+ * Monitor, as the harness wrapped it: a `task-notification` with
+ * `promptSource:"system"`, the event JSON inside the row's content string. */
+function roomDeliveryLine(from: string, msg: string, timestamp: string): string {
+  const event = JSON.stringify({ type: "msg", r: "r144", mid: 2, from, msg, ts: timestamp });
   return `${line(
     userContentRow(
-      `<task-notification>\n<task-id>b2l67o1na</task-id>\n<summary>Monitor event: "ccmsg 新着メッセージ"</summary>\n<event>${event}</event>\n</task-notification>`,
+      `<task-notification>\n<task-id>t1</task-id>\n<summary>Monitor event</summary>\n<event>${event}</event>\n</task-notification>`,
       { promptSource: "system", origin: { kind: "task-notification" }, timestamp },
     ),
-  )}\n`;
-}
-
-/** The session's own `ccmsg read` result — quotes the same event JSON, but is
- * the agent pulling history rather than the user speaking. */
-function ccmsgReadResultLine(from: string, timestamp: string): string {
-  const event = JSON.stringify({ type: "msg", r: "r144", mid: 2, from, msg: "hi", ts: timestamp });
-  return `${line(
-    userContentRow([toolResultBlock(event, { tool_use_id: "toolu_1" })], { timestamp }),
   )}\n`;
 }
 
@@ -115,8 +94,8 @@ function inputAt(peers: readonly PeerInfo[], sid: string): string | undefined {
 }
 
 describe("classifyUserInputRow", () => {
-  // カウント対象の 2 種 (2026-08-31: 通常のプロンプト + ccmsg の
-  // from:"u1")。判定は wire field で行い、prefix カタログには依存しない。
+  // カウント対象は通常のプロンプトと、人から届いた ccmsg の封筒。判定は
+  // wire field で行い、prefix カタログには依存しない。
   // 引数付き slash command (/clear に次タスクの本文を渡した形)
   // はユーザが書いたテキストなので数える。素の command (args 空/無し) は数えない。
   test("引数付き slash command はユーザ入力", () => {
@@ -163,20 +142,17 @@ describe("classifyUserInputRow", () => {
     expect(classifyUserInputRow(pasted)).toBe(T1);
   });
 
-  test('a ccmsg delivery from:"u1" counts', () => {
-    expect(classifyUserInputRow(row(ccmsgDeliveryLine("u1", "ソート順変えて", T2)))).toBe(T2);
+  // room のメッセージの配送の行は、送り手が誰でも数えない (DR-0076)。
+  test("a room message delivery does not count, whoever sent it", () => {
+    for (const from of ["u1", "a3"]) {
+      expect(classifyUserInputRow(row(roomDeliveryLine(from, "並び順", T2)))).toBeUndefined();
+    }
   });
 
-  test("a ccmsg delivery from another agent does not count", () => {
-    expect(
-      classifyUserInputRow(row(ccmsgDeliveryLine("a3", "実装できました", T2))),
-    ).toBeUndefined();
-  });
-
-  // 同じ event JSON を含むが、これはエージェントが自分で読みに行った結果。
-  // 新しい入力として二重計上してはいけない。
-  test("a `ccmsg read` tool_result quoting a u1 event does not count", () => {
-    expect(classifyUserInputRow(row(ccmsgReadResultLine("u1", T2)))).toBeUndefined();
+  // 移行で配送の行を人のプロンプトに書き換えた行 (typed・human) は数える。
+  test("a delivery rewritten as a plain prompt counts", () => {
+    const rewritten = rowOf(typedPromptRow("並び順を変えて", T2));
+    expect(classifyUserInputRow(rewritten)).toBe(T2);
   });
 
   test("a teammate relay does not count", () => {
@@ -248,10 +224,11 @@ describe("standalone ccmsg envelopes", () => {
   });
 });
 
-// Real row (Claude Code, 2026-09-28): a standalone-ccmsg message that arrived
-// while the session was mid-turn, reduced to the fields read here.
-const QUEUED_PROMPT =
-  '<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="r349m12" ccmsg-from="user">\n両方publishしたよ。\noidcでリリースするやつはworkflowファイル名を設定する必要があったと思うが同じでOK？\n\nReply in your normal assistant response.\n</cross-session-message>';
+// The row shape of a standalone-ccmsg message that arrived while the session
+// was mid-turn (Claude Code, 2026-09-28), reduced to the fields read here;
+// the text is made up.
+const QUEUED_MID = "0123456789abcdef0123456789abcdef/3";
+const QUEUED_PROMPT = `<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="${QUEUED_MID}" ccmsg-from="user">\n両方 publish した。\n\nReply with: ccmsg reply ${QUEUED_MID} <text>\n</cross-session-message>`;
 const queuedAttachmentRow = line(
   attachmentRow(
     {
@@ -287,7 +264,7 @@ describe("isUserInputCandidate", () => {
   // プレフィルタは「取りこぼさない」ことだけが要件 (通し過ぎは classify が弾く)。
   test("admits both counted kinds", () => {
     expect(isUserInputCandidate(typedPromptLine("やって", T1))).toBe(true);
-    expect(isUserInputCandidate(ccmsgDeliveryLine("u1", "hi", T2))).toBe(true);
+    expect(isUserInputCandidate(directDeliveryLine("user", T2))).toBe(true);
   });
 
   test("rejects a plain assistant row", () => {
@@ -320,7 +297,7 @@ describe("last_user_input_at on peers", () => {
     }
   });
 
-  test('ccmsg の from:"u1" 着信もユーザ入力として時刻を進める', async () => {
+  test("ccmsg で人から届いたメッセージもユーザ入力として時刻を進める", async () => {
     const ctx = await startInProcessDaemon();
     const dir = fixtureDir("session-user-input");
     try {
@@ -332,7 +309,7 @@ describe("last_user_input_at on peers", () => {
       expect(inputAt((await user.requestOk({ op: "peers" })).peers, A)).toBe(T1);
 
       // push 駆動 (ポーリングではない): module が行を送った瞬間に ev:"peers" が飛ぶ。
-      await appendPushed(session, file, ccmsgDeliveryLine("u1", "ソート順変えて", T2));
+      await appendPushed(session, file, `${directDeliveryLine("user", T2)}\n`);
       const pushed = await user.readEventUntil("peers", (event) => inputAt(event.peers, A) === T2);
       expect(inputAt(pushed.ev.peers, A)).toBe(T2);
     } finally {
@@ -358,7 +335,7 @@ describe("last_user_input_at on peers", () => {
       await appendPushed(
         session,
         file,
-        assistantLine(T2) + teammateRelayLine(T2) + ccmsgDeliveryLine("a3", "できました", T3),
+        assistantLine(T2) + teammateRelayLine(T2) + roomDeliveryLine("a3", "できました", T3),
       );
       // 変化が無いことの確認なので、push を待つのではなく往復 1 回で確定させる。
       expect(inputAt((await user.requestOk({ op: "peers" })).peers, A)).toBe(T1);

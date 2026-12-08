@@ -60,8 +60,7 @@ store.subscribe(() => {
 // sync on every later add/remove. The reducer itself never touches
 // localStorage (DR-0005 §1: effects stay outside the pure state-transition
 // path), so this small store.subscribe listener is the effect layer for this
-// one slice of state, same role ws.ts's since_seq save-on-change plays for
-// the subscribe cursor. Reference-equality check (not deep-equal) is enough:
+// one slice of state. Reference-equality check (not deep-equal) is enough:
 // every `session-bookmarks/*` reducer branch either returns the SAME Map (no-op, e.g.
 // removing a sid that was never bookmarked) or a freshly-constructed one — see
 // store.ts's copy-on-write convention used throughout.

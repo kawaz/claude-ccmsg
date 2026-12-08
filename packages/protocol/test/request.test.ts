@@ -318,18 +318,6 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
     bad: [{ op: "permit_read" }, { op: "permit_read", ids: [] }, { op: "permit_read", ids: [1] }],
   },
   subscribe: { ok: { op: "subscribe" }, bad: [] },
-  read: {
-    ok: { op: "read", room: "r1", mids: [1, 2] },
-    bad: [
-      { op: "read", room: "r1" },
-      { op: "read", room: "r1", mids: ["1"] },
-    ],
-  },
-  room_history: {
-    ok: { op: "room_history", room: "r1" },
-    bad: [{ op: "room_history" }],
-  },
-  rooms: { ok: { op: "rooms" }, bad: [] },
   peers: { ok: { op: "peers" }, bad: [] },
   notify: {
     ok: { op: "notify", sid: SID, text: "n" },
@@ -1151,7 +1139,7 @@ describe("readRequest: a line that is not a request is a failure", () => {
     });
   }
 
-  // Rooms are read-only (DR-0036 §2): no op writes one.
+  // The room ops are gone (DR-0076): no op reads or writes a room.
   for (const value of [
     { op: "post", room: "r1", msg: "hi" },
     { op: "reply", room: "r1", mid: 3, msg: "re" },
@@ -1162,8 +1150,11 @@ describe("readRequest: a line that is not a request is a failure", () => {
     { op: "kick", room: "r1", id: "a2" },
     { op: "leave", room: "r1" },
     { op: "invite", room: "r1", sid: SID },
+    { op: "rooms" },
+    { op: "room_history", room: "r1" },
+    { op: "read", room: "r1", mids: [1, 2] },
   ]) {
-    test(`no op writes a room: ${value.op}`, () => {
+    test(`no room op: ${value.op}`, () => {
       expect(readRequest(line({ ...value, request_id: "q1" }))).toMatchObject({
         kind: "invalid_request",
         frame: { op: value.op, request_id: "q1" },
@@ -1275,8 +1266,8 @@ describe("readRequest: the frame and the request are read in turn", () => {
 describe("readRequest: the forms beside each op's type", () => {
   // A field the op does not name is left out rather than refused (request.ts):
   // the replay cursors a client of another generation sends with subscribe
-  // ask for nothing (DR-0036 §2).
-  test("subscribe leaves out the room replay fields", () => {
+  // ask for nothing.
+  test("subscribe leaves out the replay fields", () => {
     expect(
       read({ op: "subscribe", since: { r1: 3 }, since_seq: { r1: 9 }, backlog: true }),
     ).toEqual({ ok: true, value: { op: "subscribe", request_id: "q1" } });

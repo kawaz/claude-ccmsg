@@ -5,6 +5,10 @@
 // response-*.ts file beside this one, by topic) or an ErrorResponse
 // (`ok: false`). This file joins them by op, so a client that knows which op
 // it asked reads the reply with that op's schema (frame.ts).
+//
+// Fields the client does not know are left out rather than refused
+// (`v.object`): ccmsg owns both ends of the wire, and a daemon of the same
+// generation may add one.
 import * as v from "valibot";
 import {
   AgyAbortResponseSchema,
@@ -37,11 +41,6 @@ import {
   ShutdownResponseSchema,
   TranslateResponseSchema,
 } from "./response-host.ts";
-import {
-  ReadResponseSchema,
-  RoomHistoryResponseSchema,
-  RoomsResponseSchema,
-} from "./response-rooms.ts";
 import { LaunchToolResponseSchema, SessionLaunchResponseSchema } from "./launch.ts";
 import { PeerListResponseSchema, SendMessageResponseSchema } from "./peer-tools.ts";
 import {
@@ -127,7 +126,6 @@ import {
 } from "./response-transcripts.ts";
 import { EventSamplesResponseSchema } from "./event-samples.ts";
 
-export * from "./response-rooms.ts";
 export * from "./response-sessions.ts";
 export * from "./response-files.ts";
 export * from "./response-transcripts.ts";
@@ -156,9 +154,6 @@ export const RESPONSE_SCHEMAS = {
   permit_dismiss: PermitDismissResponseSchema,
   permit_grant: PermitGrantResponseSchema,
   subscribe: SubscribeAckSchema,
-  read: ReadResponseSchema,
-  room_history: RoomHistoryResponseSchema,
-  rooms: RoomsResponseSchema,
   peers: PeersResponseSchema,
   notify: NotifyResponseSchema,
   dir_tree: DirTreeResponseSchema,
