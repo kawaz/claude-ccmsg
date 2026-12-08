@@ -6,7 +6,6 @@
 | 2026-07-10 | design | idea | [webrtc-datachannel-transport](./2026-07-10-webrtc-datachannel-transport.md) | WebRTC DataChannel transport 構想 |  |
 | 2026-07-10 | design | idea | [webui-bun-fullstack-serving](./2026-07-10-webui-bun-fullstack-serving.md) | Bun 1.3 fullstack 機能への webui 配信経路置換検討 |  |
 | 2026-12-08 | task | open | [agent-tree-row-redesign](./2026-12-08-agent-tree-row-redesign.md) | エージェントツリーの行のデザインの変更 (model / effort / 状態 / 開閉を 1 つのラベルにまとめる) |  |
-| 2026-12-08 | bug | open | [agy-earlier-daemon-process-test-intermittent-failure](./2026-12-08-agy-earlier-daemon-process-test-intermittent-failure.md) | agy.test.ts の「前の daemon のプロセスの終了を定期確認で検出する」テストが 1 回失敗した |  |
 | 2026-12-08 | bug | open | [agy-old-daemon-writes-after-successor-load](./2026-12-08-agy-old-daemon-writes-after-successor-load.md) | daemon の入れ替わりで、旧 daemon の agy の記録の書き込みが後継の daemon の load の後に起きうる |  |
 | 2026-12-08 | bug | open | [queued-human-prompt-not-in-search-or-last-input](./2026-12-08-queued-human-prompt-not-in-search-or-last-input.md) | ツールの実行中に入力したユーザのプロンプト (queued_command の attachment) が、セッション内の検索とサイドバーの並び順の対象にならない |  |
 | 2026-12-08 | task | open | [seek-missing-position-repeat-test-does-not-catch-regression](./2026-12-08-seek-missing-position-repeat-test-does-not-catch-regression.md) | seek=true の位置が見つからないエントリでの末尾への移動の繰り返しを固定するテストが、修正前のコードでも通過する |  |
