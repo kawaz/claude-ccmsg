@@ -288,7 +288,7 @@ A を推す理由: `http.sock` を分けた DR-0046 §1 の理由が当てはま
 | `send_message`・`peer_list`・`launch_tool`・`permit_request`・`comment_reply`・`agy_run`・`agy_status`・`agy_abort` | 9 秒 | daemon の 8 秒期限 + 1 秒。hook の 10 秒予算内に module 側の「返事が無い」文を返せる |
 | `agy_models` | 20 秒 | 一覧取得が `agy models` (15 秒) を待つ場合があり、+5 秒を確保。hook は待たない (名乗り後に登録し、turn 開始時は非同期で再登録) |
 | `ping` | 3 秒 | prompt をブロックして待つため daemon 都合によらず 3 秒 (DR-0046 §6) |
-| `transcript_push`・`sidecar_reply`・`session_facts`・`event_samples`・`agy_wake` | 10 秒 | hook は待たず、daemon も即時応答する (`agy_wake` は peer socket への書き込みの順番を待機してから応答する) |
+| `transcript_push`・`sidecar_reply`・`session_facts`・`agy_wake` | 10 秒 | hook は待たず、daemon も即時応答する (`agy_wake` は peer socket への書き込みの順番を待機してから応答する) |
 
 - 上限超過リクエストは `unanswered` とし、遅延到着した応答は破棄する。事実送信や行 push は直列実行のため、上限が無いと応答の無い 1 件が後続を永久に詰まらせる
 - 案内用 `ping` は先に run の名乗り完了を待つ (`namedWithin`、最長 3 秒。daemon socket 不在時は待たない)。初回 prompt 付き起動 (`launch` の `prompt` 等) では名乗り完了前に最初の prompt が走るため、待たないと `ccmsg_url` 行が欠落する。合計待ちは `prompt.submit` hook 内で最長 6 秒となり予算内に収まる
@@ -313,7 +313,7 @@ A を推す理由: `http.sock` を分けた DR-0046 §1 の理由が当てはま
 - セッションあたりの常駐子プロセス数は 1 つのまま (サイドカーが中継プロセスへ置換)。`permit` 呼び出しごとの CLI プロセス起動は段 5 で消滅した
 - 段 5 以降、tool `permit` は daemon を起動しない。daemon 不在時は許可依頼を出していない旨を返す (`send` / `peers` と同じ、DR-0046 §6)。daemon の起動契機は `ccmsg sidecar begin` とユーザの CLI に統一される
 - hello と依頼元照合の頻度がリクエストごとから接続ごと (および Q3 の名乗り直し時) に減る
-- プロセス終了際の `POST /op` は `sessions/<pid>.json` が先に消えているため照合失敗していた (issue `2026-12-01-event-samples-exit-not-taken`)。接続時照合ならリクエストごとの再照合は不要になるが、終了際に中継プロセス自体が先に閉じられないかを含め到達可否は未確認
+- プロセスの終了時の `session.end` では、module は daemon に依頼を送れない。Claude Code がその約 100 ms 前に中継プロセスを中断し、`session.end` の中では `$.process.open` が拒否され、`sessions/<pid>.json` も既に削除されているため (Claude Code 2.1.339 で実測、issue `2026-12-01-event-samples-exit-not-taken`)。`$.process.run` は通るため、終了時に保存が必要な event 見本は module が自ら保存する ([DR-0070](./DR-0070-mods-event-samples.md) §5)
 - daemon 不在時、module は再起動バックオフのたびに CLI プロセスを 1 つ起動する (Q5)
 - daemon 再起動後、セッションが再名乗りするまでの待ち時間は module の再起動間隔に依存する (Q5)
 - `-p` セッションは daemon へ事実も transcript 行も送らなくなる。daemon / webui には登録簿 (DR-0034 §5) 由来の行として残るが、module 事実 (model・context window・応答中状態)・Timeline の live 更新・event 見本は持たない (transcript 全体読み込み由来の値 ([DR-0053](./DR-0053-session-row-values-from-transcript.md)) と履歴閲覧は維持)

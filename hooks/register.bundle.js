@@ -968,6 +968,55 @@ function string(message$1) {
     }
   });
 }
+function tuple(items, message$1) {
+  return _standardSchema({
+    kind: "schema",
+    type: "tuple",
+    reference: tuple,
+    expects: "Array",
+    async: false,
+    items,
+    message: message$1,
+    "~run"(dataset, config$1) {
+      const input = dataset.value;
+      if (Array.isArray(input)) {
+        dataset.typed = true;
+        dataset.value = [];
+        for (let key = 0;key < this.items.length; key++) {
+          const value$1 = input[key];
+          const itemDataset = this.items[key]["~run"]({ value: value$1 }, config$1);
+          if (itemDataset.issues) {
+            const pathItem = {
+              type: "array",
+              origin: "value",
+              input,
+              key,
+              value: value$1
+            };
+            for (const issue of itemDataset.issues) {
+              if (issue.path)
+                issue.path.unshift(pathItem);
+              else
+                issue.path = [pathItem];
+              dataset.issues?.push(issue);
+            }
+            if (!dataset.issues)
+              dataset.issues = itemDataset.issues;
+            if (config$1.abortEarly) {
+              dataset.typed = false;
+              break;
+            }
+          }
+          if (!itemDataset.typed)
+            dataset.typed = false;
+          dataset.value.push(itemDataset.value);
+        }
+      } else
+        _addIssue(this, "type", dataset, config$1);
+      return dataset;
+    }
+  });
+}
 function _subIssues(datasets) {
   let issues;
   if (datasets)
@@ -1793,7 +1842,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 38 };
+var PROTOCOL_VERSION = { major: 2, minor: 39 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -2712,7 +2761,6 @@ var PIPE_REPLY_WAIT_MS = {
   transcript_push: 1e4,
   sidecar_reply: 1e4,
   session_facts: 1e4,
-  event_samples: 1e4,
   send_message: TOOL_OP_WAIT_MS,
   peer_list: TOOL_OP_WAIT_MS,
   launch_tool: TOOL_OP_WAIT_MS,
@@ -4863,6 +4911,13 @@ var EventSampleSchema = object({
   received_at: pipe(string(), isoTimestamp()),
   event: JsonValueSchema
 });
+var EventSampleLineSchema = object({
+  kind: string(),
+  claude_code_version: optional(string()),
+  received_at: pipe(string(), isoTimestamp()),
+  truncated: optional(record(string(), number())),
+  event: JsonValueSchema
+});
 function keptSamples(newestFirst, bytesOf) {
   const kept = [];
   let total = 0;
@@ -4876,39 +4931,101 @@ function keptSamples(newestFirst, bytesOf) {
   }
   return kept;
 }
+function utf8CharAt(text, i) {
+  const code = text.charCodeAt(i);
+  if (code < 128)
+    return { bytes: 1, units: 1 };
+  if (code < 2048)
+    return { bytes: 2, units: 1 };
+  if (code >= 55296 && code <= 56319 && i + 1 < text.length) {
+    const low = text.charCodeAt(i + 1);
+    if (low >= 56320 && low <= 57343)
+      return { bytes: 4, units: 2 };
+  }
+  return { bytes: 3, units: 1 };
+}
 function utf8ByteLength(text) {
   let bytes = 0;
-  for (let i = 0;i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code < 128)
-      bytes += 1;
-    else if (code < 2048)
-      bytes += 2;
-    else if (code >= 55296 && code <= 56319 && i + 1 < text.length) {
-      const low = text.charCodeAt(i + 1);
-      if (low >= 56320 && low <= 57343) {
-        bytes += 4;
-        i++;
-      } else
-        bytes += 3;
-    } else
-      bytes += 3;
+  for (let i = 0;i < text.length; ) {
+    const char = utf8CharAt(text, i);
+    bytes += char.bytes;
+    i += char.units;
   }
   return bytes;
 }
-function eventSampleText(claudeCodeVersion, receivedAt, eventText) {
-  const version = claudeCodeVersion === undefined ? "" : `"claude_code_version":${JSON.stringify(claudeCodeVersion)},`;
-  return `{${version}"received_at":${JSON.stringify(receivedAt)},"event":${eventText}}`;
-}
-function eventSamplesFileText(kinds) {
-  const parts = [];
-  for (const [kind, samples] of kinds) {
-    parts.push(`${JSON.stringify(kind)}:[${samples.join(",")}]`);
+function utf8Head(text, maxBytes) {
+  let bytes = 0;
+  let i = 0;
+  while (i < text.length) {
+    const char = utf8CharAt(text, i);
+    if (bytes + char.bytes > maxBytes)
+      break;
+    bytes += char.bytes;
+    i += char.units;
   }
-  return `{"kinds":{${parts.join(",")}}}`;
+  return text.slice(0, i);
 }
-function eventSamplesTempName(sid) {
-  return `ccmsg-event-samples-${sid}.json`;
+function eventSamplesDirName(sid) {
+  return `${sid}.event-samples`;
+}
+function eventSamplesKindFile(kind) {
+  return `${kind.replace(/[^A-Za-z0-9._-]/gu, "_")}.jsonl`;
+}
+var CUT_EVENT_KIND = "http.fetch";
+var EVENT_SAMPLE_BODY_MAX_BYTES = 4 * 1024;
+var EVENT_SAMPLE_HIDDEN_HEADERS = new Set([
+  "authorization",
+  "proxy-authorization",
+  "x-api-key",
+  "cookie",
+  "set-cookie"
+]);
+var HIDDEN_HEADER_VALUE = "<redacted>";
+var HttpFetchEventSchema = looseObject({
+  init: looseObject({
+    body: optional(unknown()),
+    headers: optional(unknown())
+  })
+});
+var HeaderTableSchema = record(string(), unknown());
+var HeaderPairsSchema = array(tuple([string(), unknown()]));
+function hiddenHeader(name) {
+  return EVENT_SAMPLE_HIDDEN_HEADERS.has(name.toLowerCase());
+}
+function cutHttpFetch(e) {
+  const { body, headers } = e.init;
+  let init = e.init;
+  let truncated;
+  if (typeof body === "string" && body.length * 3 > EVENT_SAMPLE_BODY_MAX_BYTES) {
+    const bytes = utf8ByteLength(body);
+    if (bytes > EVENT_SAMPLE_BODY_MAX_BYTES) {
+      init = { ...init, body: utf8Head(body, EVENT_SAMPLE_BODY_MAX_BYTES) };
+      truncated = { "init.body": bytes };
+    }
+  }
+  if (headers !== undefined) {
+    const pairs = parseWith(HeaderPairsSchema, headers);
+    const table = parseWith(HeaderTableSchema, headers);
+    const hidden = pairs.ok ? pairs.value.map(([name, value]) => [name, hiddenHeader(name) ? HIDDEN_HEADER_VALUE : value]) : table.ok ? Object.fromEntries(Object.entries(table.value).map(([name, value]) => [
+      name,
+      hiddenHeader(name) ? HIDDEN_HEADER_VALUE : value
+    ])) : HIDDEN_HEADER_VALUE;
+    init = { ...init, headers: hidden };
+  }
+  return { event: init === e.init ? e : { ...e, init }, truncated };
+}
+function eventSampleLineText(kind, claudeCodeVersion, receivedAt, truncated, eventText) {
+  const version = claudeCodeVersion === undefined ? "" : `"claude_code_version":${JSON.stringify(claudeCodeVersion)},`;
+  const cut = truncated === undefined ? "" : `"truncated":${JSON.stringify(truncated)},`;
+  return `{"kind":${JSON.stringify(kind)},${version}"received_at":${JSON.stringify(receivedAt)},${cut}"event":${eventText}}`;
+}
+function kindFileWrite(held, unfinished, added) {
+  const newestFirst = [...held, ...added].reverse();
+  const kept = keptSamples(newestFirst, (bytes) => bytes).length;
+  const keptAdded = Math.min(kept, added.length);
+  const keep = kept - keptAdded;
+  const skip = held.length - keep;
+  return skip === 0 && !unfinished ? { kind: "append", added: keptAdded } : { kind: "rewrite", skip, keep, added: keptAdded };
 }
 var EventSamplesRequestSchema = object({
   op: literal("event_samples"),
@@ -4923,7 +5040,6 @@ function newEventSamplesState(now = Date.now()) {
       kinds: new Map,
       writtenAt: now,
       writing: undefined,
-      writingTo: undefined,
       engineVersion: undefined
     }
   };
@@ -4984,9 +5100,66 @@ function kindOf(event, e) {
 }
 var ProcessRunArgsSchema = object({ argv: array(string()) });
 var SessionEndIdSchema = object({ sessionId: string() });
-var TakenTextSchema3 = jsonText(looseObject({ ok: literal(true) }));
-function writeArgv(file) {
-  return ["/bin/sh", "-c", 'umask 077 && cat > "$1"', "sh", file];
+var MEASURE_SCRIPT = `cd "$1" 2>/dev/null || exit 0
+shift
+n=$#
+for f in "$@"; do
+  [ -f "$f" ] && set -- "$@" "./$f"
+done
+shift "$n"
+[ "$#" -gt 0 ] || exit 0
+LC_ALL=C awk 'FNR == 1 { print "F " FILENAME } { print length($0) }' "$@" && LC_ALL=C wc -c "$@"`;
+var WRITE_SCRIPT = `umask 077
+mkdir -p "$1" && cd "$1" || exit 1
+t=".tmp-$$"
+rm -rf "$t" && mkdir "$t" || exit 1
+res=$(LC_ALL=C awk -v t="$t" '
+function fail(msg) { print msg > "/dev/stderr"; exit 2 }
+{
+  if (split($0, h, "\\t") != 5) fail("not a header: " substr($0, 1, 80))
+  name = h[1]; mode = h[2]; skip = h[3] + 0; keep = h[4] + 0; count = h[5] + 0
+  if (mode == "r") {
+    out = t "/" name
+    printf "" > out
+    split("", seen)
+    k = 0
+    while (k < skip + keep && (getline line < ("./" name)) > 0) {
+      k++
+      if (k > skip) { print line > out; seen[line] = 1 }
+    }
+    close("./" name)
+  } else out = "./" name
+  for (i = 0; i < count; i++) {
+    if ((getline line) <= 0) fail("the lines of " name " end early")
+    if (mode == "a") print line >> out
+    else if (!(line in seen)) print line > out
+  }
+  close(out)
+  print mode " " name
+}')
+st=$?
+staged=
+while read -r m n; do
+  case "$m" in
+    a) printf '%s\\n' "$n" ;;
+    r) staged="$staged $n" ;;
+  esac
+done <<EOF
+$res
+EOF
+if [ -n "$staged" ]; then
+  set --
+  for n in $staged; do set -- "$@" "$t/$n"; done
+  mv -f "$@" . || st=3
+  for n in $staged; do [ -e "$t/$n" ] || printf '%s\\n' "$n"; done
+fi
+rm -rf "$t"
+exit "$st"`;
+function measureArgv(dir, names) {
+  return ["/bin/sh", "-c", MEASURE_SCRIPT, "sh", dir, ...names];
+}
+function writeArgv(dir) {
+  return ["/bin/sh", "-c", WRITE_SCRIPT, "sh", dir];
 }
 function registerEventSamples(on, state, isOwnTalk = () => false) {
   on("*", ($, e, next) => {
@@ -5005,7 +5178,7 @@ function eventSeen($, state, event, e) {
     return;
   }
   const now = Date.now();
-  if (!isOwnWrite(state, event, e))
+  if (!isOwnWrite(event, e))
     remember(state, kindOf(event, e), e, now);
   if (event === "session.end") {
     const read = parseWith(SessionEndIdSchema, e);
@@ -5031,12 +5204,14 @@ async function writeAtEnd($, state, before, sid) {
   state.eventSamples.writtenAt = Date.now();
   await writeSamples($, state, sid);
 }
-function isOwnWrite(state, event, e) {
-  const to = state.eventSamples.writingTo;
-  if (to === undefined || event !== "process.run")
+function isOwnWrite(event, e) {
+  if (event !== "process.run")
     return false;
   const read = parseWith(ProcessRunArgsSchema, e);
-  return read.ok && read.value.argv.includes(to);
+  if (!read.ok)
+    return false;
+  const [shell, flag, script] = read.value.argv;
+  return shell === "/bin/sh" && flag === "-c" && (script === MEASURE_SCRIPT || script === WRITE_SCRIPT);
 }
 function remember(state, kind, event, at) {
   const received = { event, at };
@@ -5049,17 +5224,13 @@ function remember(state, kind, event, at) {
   if (list.length > EVENT_SAMPLES_MAX_COUNT)
     list.length = EVENT_SAMPLES_MAX_COUNT;
 }
-function samplesText(state, engineVersion) {
+function samplesToWrite(state, engineVersion) {
   const kinds = state.eventSamples.kinds;
-  const out = [];
-  for (const kind of [...kinds.keys()].sort()) {
-    const list = kinds.get(kind) ?? [];
+  const byFile = new Map;
+  for (const [kind, list] of kinds) {
     const texts = list.flatMap((received) => {
-      const eventText = jsonOf(received.event);
-      if (eventText === undefined)
-        return [];
-      const text = eventSampleText(engineVersion, new Date(received.at).toISOString(), eventText);
-      return [{ received, text, bytes: utf8ByteLength(text) }];
+      const text = lineOf(kind, received, engineVersion);
+      return text === undefined ? [] : [{ received, text, bytes: utf8ByteLength(text) }];
     });
     const kept = keptSamples(texts, (t) => t.bytes);
     if (kept.length === 0) {
@@ -5067,9 +5238,26 @@ function samplesText(state, engineVersion) {
       continue;
     }
     kinds.set(kind, kept.map((t) => t.received));
-    out.push([kind, kept.map((t) => t.text)]);
+    const name = eventSamplesKindFile(kind);
+    byFile.set(name, [...byFile.get(name) ?? [], ...kept.reverse()]);
   }
-  return eventSamplesFileText(out);
+  const out = new Map;
+  for (const name of [...byFile.keys()].sort()) {
+    const samples = (byFile.get(name) ?? []).sort((a, b) => a.received.at - b.received.at);
+    out.set(name, {
+      received: samples.map((s) => s.received),
+      lines: samples.map((s) => s.text)
+    });
+  }
+  return out;
+}
+function lineOf(kind, received, engineVersion) {
+  const read = kind === CUT_EVENT_KIND ? parseWith(HttpFetchEventSchema, received.event) : undefined;
+  const cut = read?.ok === true ? cutHttpFetch(read.value) : undefined;
+  const eventText = jsonOf(cut === undefined ? received.event : cut.event);
+  if (eventText === undefined)
+    return;
+  return eventSampleLineText(kind, engineVersion, new Date(received.at).toISOString(), cut?.truncated, eventText);
 }
 function jsonOf(event) {
   try {
@@ -5079,35 +5267,92 @@ function jsonOf(event) {
     return;
   }
 }
+var MEASURED_FILE = /^F \.\/([A-Za-z0-9._-]+)$/u;
+var MEASURED_LINE = /^(\d+)$/u;
+var MEASURED_SIZE = /^\s*(\d+) \.\/([A-Za-z0-9._-]+)$/u;
+var MEASURED_TOTAL = /^\s*\d+ total$/u;
+function measuredFiles(stdout) {
+  const lines = new Map;
+  const sizes = new Map;
+  let current;
+  for (const line of stdout.split(`
+`)) {
+    if (line === "" || MEASURED_TOTAL.test(line))
+      continue;
+    const file = MEASURED_FILE.exec(line)?.[1];
+    const length = MEASURED_LINE.exec(line)?.[1];
+    const size = MEASURED_SIZE.exec(line);
+    if (file !== undefined) {
+      current = [];
+      lines.set(file, current);
+    } else if (length !== undefined && current !== undefined) {
+      current.push(Number(length));
+    } else if (size?.[1] !== undefined && size[2] !== undefined) {
+      current = undefined;
+      sizes.set(size[2], Number(size[1]));
+    } else
+      return;
+  }
+  const out = new Map;
+  for (const [name, size] of sizes) {
+    const held = lines.get(name) ?? [];
+    const whole = held.reduce((sum, bytes) => sum + bytes + 1, 0);
+    out.set(name, size === whole ? { held, unfinished: false } : { held: held.slice(0, -1), unfinished: true });
+  }
+  return out;
+}
+function writeInput(files, measured) {
+  const parts = [];
+  for (const [name, { lines }] of files) {
+    const file = measured.get(name) ?? { held: [], unfinished: false };
+    const write = kindFileWrite(file.held, file.unfinished, lines.map(utf8ByteLength));
+    const newest = lines.slice(lines.length - write.added);
+    const how = write.kind === "append" ? "a\t0\t0" : `r	${String(write.skip)}	${String(write.keep)}`;
+    parts.push(`${name}	${how}	${String(newest.length)}
+`, ...newest.map((l) => `${l}
+`));
+  }
+  return parts.join("");
+}
 async function writeSamples($, state, sid) {
   const s = state.eventSamples;
   try {
-    const [id, tmpdir] = await Promise.all([sid ?? $.session.id(), $.env.get("TMPDIR")]);
-    if (tmpdir === undefined || tmpdir === "") {
-      $.ui.log("ccmsg: event samples not written: no TMPDIR", { to: "debug" });
-      return;
-    }
+    const [id, stateDir] = await Promise.all([sid ?? $.session.id(), moduleStateDir($)]);
     s.engineVersion ??= await engineVersion($);
-    const file = `${tmpdir.replace(/\/+$/, "")}/${eventSamplesTempName(id)}`;
-    const text = samplesText(state, s.engineVersion);
-    s.writingTo = file;
-    const ran = await $.process.run(writeArgv(file), { stdin: text });
-    if (ran.exitCode !== 0) {
-      $.ui.log(`ccmsg: event samples not written to ${file}: exit ${String(ran.exitCode)}: ${ran.stderr}`, { to: "debug" });
+    const files = samplesToWrite(state, s.engineVersion);
+    if (files.size === 0)
+      return;
+    const dir = `${stateDir}/sessions/${eventSamplesDirName(id)}`;
+    const measure = await $.process.run(measureArgv(dir, [...files.keys()]));
+    const measured = measure.exitCode === 0 ? measuredFiles(measure.stdout) : undefined;
+    if (measured === undefined) {
+      $.ui.log(`ccmsg: event samples not written to ${dir}: not measured: exit ${String(measure.exitCode)}: ${measure.stderr}`, { to: "debug" });
       return;
     }
-    const asked = await pipeOp($, state, { op: "event_samples", path: file }, { asSession: id });
-    if (asked.kind !== "answered") {
-      $.ui.log(`ccmsg: event_samples not delivered (${asked.kind})`, { to: "debug" });
-    } else if (!parseWith(TakenTextSchema3, asked.text).ok) {
-      $.ui.log(`ccmsg: event_samples refused: ${asked.text}`, { to: "debug" });
+    const ran = await $.process.run(writeArgv(dir), { stdin: writeInput(files, measured) });
+    const written = new Set(ran.stdout.split(`
+`));
+    for (const [name, { received }] of files) {
+      if (written.has(name))
+        forget(state, received);
+    }
+    if (ran.exitCode !== 0) {
+      $.ui.log(`ccmsg: event samples not all written to ${dir}: exit ${String(ran.exitCode)}: ${ran.stderr}`, { to: "debug" });
     }
   } catch (error) {
     try {
       $.ui.log(`ccmsg: event samples not written: ${errorText(error)}`, { to: "debug" });
     } catch {}
-  } finally {
-    s.writingTo = undefined;
+  }
+}
+function forget(state, received) {
+  const gone = new Set(received);
+  for (const [kind, list] of state.eventSamples.kinds) {
+    const left = list.filter((r) => !gone.has(r));
+    if (left.length === 0)
+      state.eventSamples.kinds.delete(kind);
+    else
+      state.eventSamples.kinds.set(kind, left);
   }
 }
 async function engineVersion($) {

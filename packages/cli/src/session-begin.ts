@@ -207,15 +207,17 @@ export function writeSessionFile(stateDir: string, sid: string, data: SessionSta
 
 const SESSION_FILE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
-/** Best-effort GC for every file of `<stateDir>/sessions/` (the state file,
- *  and the daemon's per-session files: comments, queue, event samples of
- *  DR-0070): nothing removes a session's file when the session ends (a process
- *  that dies says nothing), so left unchecked they'd accumulate forever. Age
- *  is judged by mtime (the file's last write), not by whether the session is
- *  still alive, so a stale entry survives at most ~30 days past its last
- *  begin. Missing sessions/ dir, unreadable dir, or a single file's
- *  stat/unlink failing are all swallowed — this must never be the thing that
- *  breaks a session start. */
+/** Best-effort GC for every entry of `<stateDir>/sessions/` (the state file,
+ *  and the daemon's per-session files: comments, queue; and the directory of
+ *  the event samples of DR-0070): nothing removes a session's file when the
+ *  session ends (a process that dies says nothing), so left unchecked they'd
+ *  accumulate forever. Age is judged by mtime (the last write), not by
+ *  whether the session is still alive, so a stale entry survives at most ~30
+ *  days past its last begin. A directory's last write is the newest of its
+ *  own and its files' (a line appended to a file leaves the directory's
+ *  mtime as it was), and it goes whole. Missing sessions/ dir, unreadable
+ *  dir, or a single entry's stat/removal failing are all swallowed — this
+ *  must never be the thing that breaks a session start. */
 export function pruneOldSessionFiles(stateDir: string, now: number = Date.now()): void {
   const dir = path.join(stateDir, "sessions");
   let names: string[];
@@ -226,10 +228,22 @@ export function pruneOldSessionFiles(stateDir: string, now: number = Date.now())
   }
   for (const name of names) {
     try {
-      const file = path.join(dir, name);
-      if (now - fs.statSync(file).mtimeMs > SESSION_FILE_MAX_AGE_MS) fs.unlinkSync(file);
+      const entry = path.join(dir, name);
+      const stat = fs.statSync(entry);
+      if (!stat.isDirectory()) {
+        if (now - stat.mtimeMs > SESSION_FILE_MAX_AGE_MS) fs.unlinkSync(entry);
+        continue;
+      }
+      const written = fs
+        .readdirSync(entry)
+        .reduce(
+          (newest, inner) => Math.max(newest, fs.statSync(path.join(entry, inner)).mtimeMs),
+          stat.mtimeMs,
+        );
+      if (now - written > SESSION_FILE_MAX_AGE_MS)
+        fs.rmSync(entry, { recursive: true, force: true });
     } catch {
-      // best-effort per-file
+      // best-effort per-entry
     }
   }
 }

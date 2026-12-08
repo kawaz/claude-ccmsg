@@ -140,7 +140,7 @@ import {
 import { createNetworkWatch, fileNetworkSource, type NetworkWatch } from "./network-watch.ts";
 import { holdTestLifeline, type TestLifeline } from "./test-lifeline.ts";
 import { createKeyedSerial, createSerial, type KeyedSerial, type Serial } from "./serial.ts";
-import { takeEventSamples } from "./event-samples.ts";
+import { moveOldEventSamples, takeEventSamples } from "./event-samples.ts";
 import {
   createSessionWakeState,
   forgetWoken,
@@ -618,8 +618,8 @@ export interface Daemon {
   /** The applies of project permissions, one at a time per settings file
    * (project-permissions.ts, DR-0040 §12). */
   settingsQueue: <T>(file: string, task: () => Promise<T>) => Promise<T>;
-  /** The files of event samples taken in, one at a time per session
-   * (event-samples.ts, DR-0070). */
+  /** The writes into a session's directory of event samples, one at a time
+   * per session (event-samples.ts, DR-0070 §6). */
   eventSamplesQueue: KeyedSerial<string>;
   /** Tells a session what the person's presses did to its settings file,
    * once per burst (DR-0040 §12). */
@@ -5508,8 +5508,9 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       return;
     }
 
-    // The samples of the engine's events the caller's hooks module wrote
-    // (DR-0070), folded into the session's. One file at a time per session.
+    // The samples of the engine's events the caller's hooks module wrote, a
+    // module of an older version (DR-0070 §6), written into the session's
+    // directory. One file at a time per session.
     case "event_samples": {
       if (conn.identity?.role !== "session") {
         sendErr(conn, ErrorCode.bad_request, "op 'event_samples' requires session role");
@@ -5517,7 +5518,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       }
       const sid = conn.identity.sid;
       const taken = await daemon.eventSamplesQueue(sid, () =>
-        takeEventSamples(daemon.paths.stateDir, sid, req.path, daemon.log),
+        takeEventSamples(daemon.paths.stateDir, sid, req.path),
       );
       if (taken.ok) {
         send(conn, { ok: true });
@@ -6194,6 +6195,14 @@ export async function startDaemon(opts: StartOptions = {}): Promise<void> {
   }
   daemon.opHttp = listenOpHttp(daemon);
   log.info(`op http listening on ${paths.httpSock}`);
+  // The event samples of the form the daemon kept before go into the
+  // sessions' directories, in the background (DR-0070 §6).
+  void moveOldEventSamples(
+    paths.stateDir,
+    daemon.eventSamplesQueue,
+    log,
+    () => daemon.shuttingDown,
+  );
 
   const httpAllowOrigin = resolveHttpAllowOrigin(env);
   // Persisted extra origins (`ccmsg origins add`, origins-file.ts) — read

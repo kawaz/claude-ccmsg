@@ -314,20 +314,27 @@ describe("pruneOldSessionFiles", () => {
     expect(fs.existsSync(sessionFilePath(dir, "fresh"))).toBe(true);
   });
 
-  // daemon がセッションごとに残すイベントの見本 (DR-0070) も同じタイミングで消える。
-  test("セッションのイベントの見本のファイルも 30 日超で削除し、30 日以内は残す", () => {
-    const samples = (sid: string): string =>
-      path.join(dir, "sessions", `${sid}.event-samples.json`);
-    fs.mkdirSync(path.join(dir, "sessions"), { recursive: true });
-    for (const [sid, age] of [
-      ["old", 31 * DAY_MS],
-      ["fresh", 29 * DAY_MS],
-    ] as const) {
-      fs.writeFileSync(samples(sid), '{"kinds":{}}');
-      fs.utimesSync(samples(sid), new Date(NOW - age), new Date(NOW - age));
+  // セッションごとのイベントの見本のディレクトリ (DR-0070) も同じタイミングでディレクトリごと消える。
+  // 最終更新は、ディレクトリ自体と中のファイルのうち最も新しい mtime で判定する
+  // (ファイルへの行の追記ではディレクトリの mtime は変わらないため)。
+  test("イベントの見本のディレクトリは、中のファイルを含めた最終更新が 30 日超ならディレクトリごと削除する", () => {
+    const samples = (sid: string): string => path.join(dir, "sessions", `${sid}.event-samples`);
+    const age = (p: string, ageMs: number): void =>
+      fs.utimesSync(p, new Date(NOW - ageMs), new Date(NOW - ageMs));
+    for (const sid of ["old", "appended", "fresh"]) {
+      fs.mkdirSync(samples(sid), { recursive: true });
+      fs.writeFileSync(path.join(samples(sid), "turn.start.jsonl"), "{}\n");
     }
+    age(path.join(samples("old"), "turn.start.jsonl"), 31 * DAY_MS);
+    age(samples("old"), 31 * DAY_MS);
+    // ディレクトリの mtime は古いが、中のファイルは 29 日前に追記された。
+    age(path.join(samples("appended"), "turn.start.jsonl"), 29 * DAY_MS);
+    age(samples("appended"), 31 * DAY_MS);
+    age(path.join(samples("fresh"), "turn.start.jsonl"), 29 * DAY_MS);
+    age(samples("fresh"), 29 * DAY_MS);
     pruneOldSessionFiles(dir, NOW);
     expect(fs.existsSync(samples("old"))).toBe(false);
+    expect(fs.existsSync(samples("appended"))).toBe(true);
     expect(fs.existsSync(samples("fresh"))).toBe(true);
   });
 

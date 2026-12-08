@@ -6,13 +6,13 @@
 | 2026-09-19 | idea | idea | [replace-chat-refs-with-quotes](./2026-09-19-replace-chat-refs-with-quotes.md) | ccmsg room/メッセージ参照を引用形式に置き換える |  |
 | 2026-07-10 | design | idea | [webrtc-datachannel-transport](./2026-07-10-webrtc-datachannel-transport.md) | WebRTC DataChannel transport 構想 |  |
 | 2026-07-10 | design | idea | [webui-bun-fullstack-serving](./2026-07-10-webui-bun-fullstack-serving.md) | Bun 1.3 fullstack 機能への webui 配信経路置換検討 |  |
+| 2026-12-09 | task | open | [remove-event-samples-op](./2026-12-09-remove-event-samples-op.md) | 古い版の module のための op event_samples の受け口を、古い版のセッションが居なくなったことを確認してから削除する |  |
 | 2026-12-08 | bug | open | [nested-subagent-stopped-by-mtime](./2026-12-08-nested-subagent-stopped-by-mtime.md) | 深さ 1 以上の subagent は、transcript の更新が 2 分無いと stopped (終了) と判定され、エージェントツリーで灰色に表示される |  |
 | 2026-12-08 | bug | open | [search-ccmsg-messages-not-searched](./2026-12-08-search-ccmsg-messages-not-searched.md) | セッション内の検索が、ccmsg 経由で届いたメッセージを対象にしていない (DR-0021 の検索対象の記述と実装の不一致) |  |
 | 2026-12-08 | design | open | [watch-tool-command-output-to-context](./2026-12-08-watch-tool-command-output-to-context.md) | コマンドの出力の変化をセッションのコンテキストに追加する tool の設計 |  |
 | 2026-12-07 | task | open | [dr0071-stage6-remove-old-ports](./2026-12-07-dr0071-stage6-remove-old-ports.md) | DR-0071 段 6 — 古い版の module のための口を、古い版のセッションが居なくなったのを確かめてから消す |  |
 | 2026-12-02 | bug | open | [compose-keys-e2e-fails-first-in-full-run](./2026-12-02-compose-keys-e2e-fails-first-in-full-run.md) | just e2e 全体の先頭で compose-keys.e2e.ts の FAB の Tab の試験が 1 回落ちた (単独では通る、原因未特定) |  |
 | 2026-12-01 | task | open | [claude-code-2-1-333](./2026-12-01-claude-code-2-1-333.md) | Claude Code 2.1.333 の変化 (/compact の行が session.append に届く、session.state と prompt.submit の wait false) への対応 |  |
-| 2026-12-01 | bug | open | [event-samples-exit-not-taken](./2026-12-01-event-samples-exit-not-taken.md) | プロセスが終わる時の session.end で、イベントの見本の知らせ (event_samples) が daemon に断られる |  |
 | 2026-11-30 | idea | open | [say-permit-nothing-to-reply](./2026-11-30-say-permit-nothing-to-reply.md) | say と permit の後に、本文で「声をかけた」「許可を求めた」と言い直させない |  |
 | 2026-11-29 | request | open | [agy-in-timeline](./2026-11-29-agy-in-timeline.md) | agy の会話を webui の Timeline とエージェントの一覧で読めるようにする |  |
 | 2026-11-27 | task | open | [http-op-peer-pid-reuse](./2026-11-27-http-op-peer-pid-reuse.md) | http.sock の頼み手の決め方を、pid の再利用で取り違えない形にするか決める |  |

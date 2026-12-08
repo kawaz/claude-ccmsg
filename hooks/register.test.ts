@@ -6582,9 +6582,10 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
 
   // DR-0071 §6 stage 3: every request the module asks of the daemon goes on
   // the pipe, as the session the run is named as: the facts, the tools'
-  // requests, the guidance's URL, the agy tool's list and the event
-  // samples. The engine the module is given has no `$.http`: nothing goes
-  // by `POST /op`.
+  // requests, the guidance's URL and the agy tool's list (the event samples
+  // are written by the module itself, DR-0070 §5, and ask nothing of the
+  // daemon). The engine the module is given has no `$.http`: nothing goes by
+  // `POST /op`.
   test("every request goes on the pipe as the session the run is named as", async () => {
     const fake = fakeEngine({
       env: { HOME: "/home/k", TMPDIR: "/tmp/s" },
@@ -6626,7 +6627,6 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
         "agy_models",
         "agy_status",
         "comment_reply",
-        "event_samples",
         "launch_tool",
         "module_hello",
         "peer_list",

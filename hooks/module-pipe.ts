@@ -21,8 +21,8 @@
 //   (askOverPipe). A pipe that ends settles what is still waiting as
 //   unanswered (Q6). Every request the module asks of the daemon is asked as
 //   the run (pipeOp): the rows that went into the conversation, the
-//   session's facts, the tools' requests (`permit` among them), the
-//   guidance's URL and the event samples (DR-0071 §6, stages 2, 3 and 5). One goes out only once the daemon
+//   session's facts, the tools' requests (`permit` among them) and the
+//   guidance's URL (DR-0071 §6, stages 2, 3 and 5). One goes out only once the daemon
 //   took the name, waits for its reply as long as its op's bound
 //   (PIPE_REPLY_WAIT_MS, Q12), and is not sent again: what does not arrive is
 //   the daemon's to find again, or the caller's to say (Q6).
@@ -115,7 +115,6 @@ export const PIPE_REPLY_WAIT_MS = {
   transcript_push: 10_000,
   sidecar_reply: 10_000,
   session_facts: 10_000,
-  event_samples: 10_000,
   send_message: TOOL_OP_WAIT_MS,
   peer_list: TOOL_OP_WAIT_MS,
   launch_tool: TOOL_OP_WAIT_MS,
