@@ -1,8 +1,9 @@
 ---
 title: "end-agents.e2e.ts の WebKit の「行のどこを押しても Timeline へ移動する」テストが、行の位置を取得できずに失敗することがある"
-status: open
+status: resolved
 category: bug
 created: 2026-12-08
+close_reason: implemented
 ---
 
 # end-agents.e2e.ts の WebKit の「行のどこを押しても Timeline へ移動する」テストが、行の位置を取得できずに失敗することがある
