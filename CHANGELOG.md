@@ -2,6 +2,15 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.488.0 <a id="v0.488.0"></a>
+
+2026-12-08
+
+- macOS で、各セッションと daemon が属するログイン (`bootsessionuuid` と `asid`) を保持するようにした。CLI の `ccmsg peers` に各セッションの `login`、`ccmsg status` に daemon の `login` と現在の GUI のログイン (`current_login`) を出力する。エージェント向けの tool `peers` の出力には含めない
+- `ccmsg service register` / `unregister` / `status` を追加した。登録すると、macOS へのログイン時に launchd が daemon を起動する (常駐の監視は行わない)。daemon の環境変数は、ログインシェルを介して取得する
+- 現在のログインで実行した CLI が、別のログインで起動された daemon を、現在のログインで起動し直すようにした (CLI の版が daemon の版以上の場合のみ)
+- `agy` の前の daemon のプロセスのテストが、負荷の下で失敗することがある不具合を修正した
+
 ## v0.487.0 <a id="v0.487.0"></a>
 
 2026-12-08
