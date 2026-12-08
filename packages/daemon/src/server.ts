@@ -3403,6 +3403,21 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
     case "hello": {
       // A hello of another major never reaches here: it is answered before
       // its fields are read (refuseOtherMajor).
+      if (daemon.shuttingDown) {
+        // A client that sent this daemon a shutdown reconnects once the
+        // socket stops answering, but stops waiting for that after a few
+        // seconds while a shutdown can wait far longer (launches, agy runs):
+        // refused, it waits for this daemon to exit instead of using it
+        // (DR-0002 §4).
+        const who = req.role === "user" ? "user" : req.sid;
+        daemon.log.info(`hello from ${who} refused: the daemon is shutting down`);
+        sendErr(
+          conn,
+          ErrorCode.daemon_shutting_down,
+          "the daemon is shutting down; run the command again once it has exited",
+        );
+        return;
+      }
       const client = readClientBuild(req);
       // Served, so whatever this sid was flagged for is over. registerSession's
       // own push below carries the cleared warning out.

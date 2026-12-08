@@ -246,6 +246,10 @@ export const ErrorCode = {
   // one its request names.
   unknown_peer: "unknown_peer",
   hello_required: "hello_required",
+  // hello (DR-0002 §4): the daemon is shutting down (a version upgrade, a
+  // change of login, a restart or a stop) and takes no new client; the
+  // client waits for it to exit and connects to the daemon that follows.
+  daemon_shutting_down: "daemon_shutting_down",
   invalid_args: "invalid_args",
   // Workspace file access (DR-0008)
   session_not_found: "session_not_found",

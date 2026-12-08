@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 import type { Socket } from "bun";
 import {
   compareVersions,
+  ErrorCode,
   PROTOCOL_VERSION,
   readDaemonFrame,
   sameLogin,
@@ -344,6 +345,75 @@ async function connectWithSpawn(paths: Paths, env: NodeJS.ProcessEnv): Promise<C
   throw new Error("ccmsg: daemon did not become reachable after spawn");
 }
 
+/** How long a client waits for a daemon that refused its hello as shutting
+ * down to exit, from the first refusal (DR-0002 §4).
+ *
+ * The shutdown waits for what the daemon took before it began, one after
+ * another: the launches (together, each up to LAUNCH_TIMEOUT_SECONDS_MAX,
+ * its kill grace twice and the wait for its output, 51.5 s), then agy's runs
+ * and aborts (the conversations together, the one taken on each up to 35 s:
+ * a run's model list, init and `ps`; an abort's `ps` and wait to see the
+ * process stop take 10 s), the reply being delivered (5 s) and the `ps`
+ * under way (5 s) (DR-0066 §10). Those add up to under 100 s; the rest (the
+ * runs and aborts queued on one conversation, a request agy does not read,
+ * the tellings of the tools' requests) has no bound, and a client that
+ * waits longer than this is told so. */
+export const DAEMON_SHUTDOWN_WAIT_MS = 120_000;
+
+/** Why the client gave up on a daemon still shutting down, and what to do. */
+function shutdownTooLongText(paths: Paths, waitMs: number): string {
+  return (
+    `ccmsg: the daemon is still shutting down after ${String(Math.round(waitMs / 1000))} s: ` +
+    `it waits for the session launches and agy runs it took before the shutdown to end (see ${paths.log}). ` +
+    "Run the command again once it has exited; if it does not exit, `ccmsg status` shows its pid to stop."
+  );
+}
+
+/** Resolves true once `client`'s connection closes, false once `ms` pass
+ * first. A shutting-down daemon's connections close as its process exits. */
+async function closedWithin(client: Client, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), Math.max(0, ms));
+  });
+  const closed = (async (): Promise<true> => {
+    // The lines a shutting-down daemon still writes (its `restarting`) are
+    // nothing to this client.
+    while ((await client.readLine()) !== null) {
+      // drain
+    }
+    return true;
+  })();
+  try {
+    return await Promise.race([closed, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Connect (spawning the daemon when none answers) and say hello. A daemon
+ * that refuses the hello as shutting down is waited for: the connection is
+ * held until the daemon's exit closes it, then the next daemon is connected
+ * to (started when none answers), up to `waitMs` from the first refusal.
+ * Exported for tests, which pass a shorter wait. */
+export async function connectAndHello(
+  paths: Paths,
+  env: NodeJS.ProcessEnv,
+  identity: Identity,
+  waitMs: number = DAEMON_SHUTDOWN_WAIT_MS,
+): Promise<{ readonly client: Client; readonly hello: ReplyOf<"hello"> }> {
+  let deadline: number | undefined;
+  for (;;) {
+    const client = await connectWithSpawn(paths, env);
+    const hello = await client.request(helloRequest(identity));
+    if (hello.ok || hello.error.code !== ErrorCode.daemon_shutting_down) return { client, hello };
+    deadline ??= Date.now() + waitMs;
+    const exited = await closedWithin(client, deadline - Date.now());
+    client.close();
+    if (!exited) throw new Error(shutdownTooLongText(paths, waitMs));
+  }
+}
+
 async function waitDaemonGone(sockPath: string): Promise<void> {
   for (const delay of [10, 25, 50, 100, 200, 400, 800, 1500, 3000]) {
     const c = await tryConnect(sockPath);
@@ -351,7 +421,9 @@ async function waitDaemonGone(sockPath: string): Promise<void> {
     c.close();
     await sleep(delay);
   }
-  // give up waiting; the re-spawn below will unlink a stale socket anyway
+  // give up waiting: a daemon still shutting down refuses the hello that
+  // follows and is waited for there (connectAndHello), and a stale socket is
+  // unlinked by the daemon spawned next
 }
 
 /** What every hello says about the process sending it, regardless of role: the
@@ -399,8 +471,7 @@ export async function ensureDaemon(
    * the one `ccmsg service run` read from the login shell. */
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<Client> {
-  let client = await connectWithSpawn(paths, env);
-  let hello = await client.request(helloRequest(identity));
+  let { client, hello } = await connectAndHello(paths, env, identity);
   const daemonVersion = await daemonVersionOf(client, hello);
   if (daemonVersion !== undefined && compareVersions(VERSION, daemonVersion) > 0) {
     // we are strictly newer than the running daemon: shut it down and spawn ours.
@@ -412,8 +483,7 @@ export async function ensureDaemon(
     }
     client.close();
     await waitDaemonGone(paths.sock);
-    client = await connectWithSpawn(paths, env);
-    hello = await client.request(helloRequest(identity));
+    ({ client, hello } = await connectAndHello(paths, env, identity));
   }
   if (hello.ok && (await replacesForLogin(hello))) {
     // The daemon runs in another login than this process, which runs in the
@@ -427,8 +497,7 @@ export async function ensureDaemon(
     }
     client.close();
     await waitDaemonGone(paths.sock);
-    client = await connectWithSpawn(paths, env);
-    hello = await client.request(helloRequest(identity));
+    ({ client, hello } = await connectAndHello(paths, env, identity));
   }
   if (!hello.ok) throw new Error(`ccmsg: hello handshake failed: ${hello.error.msg}`);
   return client;

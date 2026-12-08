@@ -15,7 +15,7 @@ flowchart TD
   CONN -->|"成功"| VER["version 比較 (hello 失敗時は ping)"]
   VER -->|"client が厳密に新しい"| UP["shutdown (reason: upgrade) 送信"]
   VER -->|"同じ or daemon が新しい"| USE["既存 daemon をそのまま利用"]
-  UP --> WAIT["旧 daemon 終了待ち (UDS 切断)"]
+  UP --> WAIT["旧 daemon 終了待ち (UDS 切断。終了の処理中の hello の拒否はプロセスの終了まで待機)"]
   WAIT --> SPAWN["daemon を detached spawn"]
   CONN -->|"失敗"| SPAWN
   SPAWN --> LOCK{"daemon.lock 排他ロック"}
@@ -63,6 +63,11 @@ flowchart TD
 - **ログインの入れ替え**: 版の比較の後に、クライアントは daemon の macOS のログイン (`hello` 応答の `login`) と自身のログインを比較し、異なり、かつ自身が現在のログインに属する場合に `{op:"shutdown", reason:"login"}` で入れ替える ([DR-0074](./DR-0074-macos-login-identity.md) §10 の経路 A)
 - **major 変更時の version 取得**: daemon の version は通常 `hello` 応答から読むが、`hello` が拒否された場合 (protocol の major が異なる旧 daemon) は `hello` 不要の `ping` 応答から読む。protocol major を上げた plugin へ更新した直後は旧 daemon が新クライアントの `hello` をすべて拒否するため、`ping` で読まないと入れ替えられない
 - **graceful stop の手順**: 新規受付停止 → 接続中クライアントへ `{ev:"restarting"}` 送信 → 後継 daemon と競合する全資源 (listen port、pid file、lock 等) の解放 → UDS listener 停止 → exit。UDS 接続不能が旧 daemon 停止完了の唯一の境界であるため、UDS close は競合資源の解放の最後に行う。socket pathname の削除はロックを獲得した後継 daemon の起動時 cleanup に委ねる。module は中継プロセスを開き直し、後継 daemon へ名乗り直す ([DR-0071](./DR-0071-module-pipe-connection.md) §3)
+- **終了の処理中の `hello` の拒否と待機** [統括 2026-12-08]: 終了の処理を開始した daemon は `hello` を `daemon_shutting_down` で拒否し、`daemon.log` に記録する (`ping` と、終了の処理の開始の前に `hello` を済ませた接続には応答を続ける)。クライアント (`ensureDaemon`) は拒否を「まだ退去していない」として扱い、拒否された接続を保持して daemon のプロセスの終了 (接続の切断) を待機し、その後に接続 (応答が無ければ起動) をやり直す。後継の起動の境界は従来どおり UDS への接続の失敗である
+  - **理由**: クライアントの退去待ち (`waitDaemonGone`、約 6 秒の接続の試行) は、終了の処理 (launch の待機、受付済みの agy の `run` と `abort` の待機。[DR-0066](./DR-0066-agy-conversation-tool.md) §10) より短い。拒否が無い場合、退去待ちを打ち切ったクライアントは終了の処理中の旧 daemon と `hello` を交わし、その接続の request は旧 daemon の終了で失敗し、新しい daemon も次の接続まで起動しない ([issue 2026-12-08-daemon-handover-longer-than-client-wait](../issue/archive/2026-12-08-daemon-handover-longer-than-client-wait.md))
+  - **待機の上限**: 最初の拒否から 120 秒 (`DAEMON_SHUTDOWN_WAIT_MS`)。終了の処理のうち上限を持つ要素の合計 (launch の待機 51.5 秒 = `LAUNCH_TIMEOUT_SECONDS_MAX` と kill の猶予 2 回と出力の待機、agy の `run` 1 件 35 秒 = モデルの一覧の読み込みと `init` の待機と `ps`、配送 5 秒、`ps` 5 秒) は 100 秒未満であり、余裕を加えた値とする。上限を持たない要素 (同じ会話の順番待ちの件数、`agy` が読まない依頼の書き込み、tool の待機を超えた request の結果の通知) がこれを超えた場合、クライアントは終了の処理中であること・`daemon.log` の場所・終了後の再実行・終了しない場合に `ccmsg status` で pid を確認できることを示すエラーで終わる
+  - **版の組み合わせ**: 拒否するのは本決定を実装した daemon である。それより前の daemon からの入れ替わりでは、クライアントは従来どおり終了の処理中の旧 daemon と `hello` を交わしうる。それより前のクライアントは拒否を `hello` の失敗として扱い、拒否の文言 (終了後の再実行の案内) を含むエラーで終わる (終了の処理中の daemon を使わない)
+  - **protocol の版**: `hello` を送るのは CLI (plugin と同時に入れ替わる) と webui (daemon が配信する) であり、エラーの種類の追加で hooks の bundle は変わらないため、`PROTOCOL_VERSION` は上げない (下記の表と CI ガード)。module の中継プロセスの名乗りは `module_hello` であり、終了の処理中も受け付け、daemon の終了による切断の後に後継へ名乗り直す ([DR-0071](./DR-0071-module-pipe-connection.md) §3)
 - **plugin 更新後の反映タイミング**: 新 CLI と旧常駐 daemon の差は、新版の CLI が次に daemon へ接触した時点 (次のセッション開始時の `sidecar begin`、またはユーザの CLI 実行) で解消される。module の中継プロセスは daemon を置き換えない (§2) ため、それまでは旧 daemon が動き続ける。即座に揃えたい場合はユーザが `ccmsg daemon restart` を実行する
 
 #### protocol の版 (major.minor) [kawaz 2026-11-08]
