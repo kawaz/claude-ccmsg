@@ -7,6 +7,7 @@
 | 2026-07-10 | design | idea | [webui-bun-fullstack-serving](./2026-07-10-webui-bun-fullstack-serving.md) | Bun 1.3 fullstack 機能への webui 配信経路置換検討 |  |
 | 2026-12-08 | bug | open | [agy-earlier-daemon-process-test-intermittent-failure](./2026-12-08-agy-earlier-daemon-process-test-intermittent-failure.md) | agy.test.ts の「前の daemon のプロセスの終了を定期確認で検出する」テストが 1 回失敗した |  |
 | 2026-12-08 | bug | open | [agy-old-daemon-writes-after-successor-load](./2026-12-08-agy-old-daemon-writes-after-successor-load.md) | daemon の入れ替わりで、旧 daemon の agy の記録の書き込みが後継の daemon の load の後に起きうる |  |
+| 2026-12-08 | task | open | [seek-missing-position-repeat-test-does-not-catch-regression](./2026-12-08-seek-missing-position-repeat-test-does-not-catch-regression.md) | seek=true の位置が見つからないエントリでの末尾への移動の繰り返しを固定するテストが、修正前のコードでも通過する |  |
 | 2026-12-07 | task | open | [dr0071-stage6-remove-old-ports](./2026-12-07-dr0071-stage6-remove-old-ports.md) | DR-0071 段 6 — 古い版の module のための口を、古い版のセッションが居なくなったのを確かめてから消す |  |
 | 2026-12-02 | bug | open | [compose-keys-e2e-fails-first-in-full-run](./2026-12-02-compose-keys-e2e-fails-first-in-full-run.md) | just e2e 全体の先頭で compose-keys.e2e.ts の FAB の Tab の試験が 1 回落ちた (単独では通る、原因未特定) |  |
 | 2026-12-01 | task | open | [claude-code-2-1-333](./2026-12-01-claude-code-2-1-333.md) | Claude Code 2.1.333 の変化 (/compact の行が session.append に届く、session.state と prompt.submit の wait false) への対応 |  |
