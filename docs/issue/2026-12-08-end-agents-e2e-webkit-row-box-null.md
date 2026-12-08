@@ -116,16 +116,45 @@ v0.488.0 の webui のコードには変更が無い。daemon が、利用者の
 - 検索の hit で特定した transcript と、peer が示す `transcript_path` とルートが同じ場合は、`statusSource` の変化として扱わず再購読しない。異なる場合のみ再購読する
 - テストの側は、製品の修正の後に、待機と位置の取得の間に再描画が入らないことを前提にしてよいかを改めて確認する。待機条件の変更は製品の修正の代わりにしない
 
+## 修正
+
+修正の方向の候補の 1 つ目 (同じ sid の張り直しでは状態を削除せず、新しい応答で置き換える) を採用した。
+
+- `SessionView.tsx` の購読の effect の cleanup から `session-status/cleared` の dispatch を外し、状態の保持の期間を表す effect (依存は `followsStatus` と `sid` のみ、cleanup で `session-status/cleared` を dispatch する) に移した。`followsStatus` は購読の条件 (表示中・Files / Status / Timeline のタブ・transcript の手掛かりがある・接続中) である。`statusSource` の変化による購読の張り直しでは状態を削除せず、新しい応答の `session-status/loaded` が置き換える。状態を削除するのは、購読の終了 (タブの切り替え・別のセッションへの移動・接続の切断・unmount) の場合のみである
+- 張り直した購読を daemon が拒否した場合は、daemon がその接続をその sid の購読から外すため、応答の処理で `session-status/cleared` を dispatch する。`sessionStatuses` の「無い = 購読していない」の約束は維持する
+- 購読の effect は従来どおり、cleanup で unsubscribe し、再実行で subscribe する。`ws.ts` の `orderSubscriptions` が同じ sid の unsubscribe と直後の subscribe を subscribe 1 回にまとめるため、daemon の購読は途切れない。状態を保持する期間は store の側の effect が決めるため、購読の方法を変更しても保持は成立する
+- 2 つ目の候補 (検索の hit と peer の transcript が同じ場合は再購読しない) は採用しなかった。表示の問題は、購読の張り直しのたびに状態を削除することにあり、再購読を減らしても `transcript_path` やルートが実際に変化した場合の張り直しでは同じ削除が起きる。また、hit はルート (`repo_root`) を持たず、hit の `file` と peer の `transcript_path` の表記の一致の判定に依存する
+- DR-0020 の Addendum 2026-11-09 に、同じセッションの購読を張り直す間は保持している状態を表示したまま置き換えることを追記した
+
+追加した DOM テスト (`packages/webui/test/session-view-status-resubscribe.dom.test.ts`)。
+
+- `keeps the agent list's rows, their open state and the end's mark as the same elements`: `peers` の応答の前に購読し、その後 `peers` で `statusSource` が確定する順序で、2 回目の応答を待つ間と応答の後に、エージェントツリーの行の要素の同一性、利用者が閉じた行の開閉の状態、Timeline の末尾の印 (`.tl-elapsed` と active agents の行) の同一性を確認する。修正前のコードでは失敗する (待つ間に `sessionStatuses` の状態が無く、行と末尾の印が DOM に無い。応答の後は別の要素で、閉じた行が開いた状態に戻る)
+- `a re-subscribe the daemon refuses drops the state kept from the first`: 張り直した購読が拒否された場合に状態を削除する
+- `going to another session shows none of the state the left one had`: 別のセッションへ移動した場合に状態を削除し、移動先と、応答の前に戻った元のセッションに古い状態を表示しない
+
+## 修正後の検証
+
+このファイルのみを、版ごとの再現率と同じコマンドで実行した。
+
+| 条件 | 実行回数 | 失敗した実行 |
+|---|---|---|
+| 修正後 | 30 | 0 |
+| 修正後、daemon に `session_status_subscribe` の受信の記録を追加 (commit しない) | 15 | 0 |
+
+- 記録を追加した 15 回 (120 件のページの読み込み) の `session_status_subscribe` の受信の回数は、接続ごとに 2 回が 92 件、1 回が 28 件だった。2 回目の受信は 1 回目の 16〜91 ms 後 (中央値 55 ms) である。この修正は購読の張り直しの回数を変えず、張り直しの間の状態の削除のみを無くす
+- `caffeinate -d just e2e` の全体 (45 ファイル、376 件) を 1 回実行し、失敗は 0 件だった
+- 区切りの件数が 0 になる失敗と、`::after`・`animationName` が `""` になる失敗も、修正後の 45 回で発生しなかった。修正前は 15 回中 0〜2 回の頻度であり、同じ経路であることと整合するが、失敗の時点の記録による確認ではない
+
 ## 未特定
 
-- WebKit で `subscribe` または `peers` の応答が 17〜37 ms かかる場合がある理由。テストのプロセス側の時刻のみで計測したため、daemon の処理の時間、Playwright の WebSocket の中継の遅れ、ページの処理の遅れを区別できていない
+- WebKit で `subscribe` または `peers` の応答が 17〜37 ms かかる場合がある理由。テストのプロセス側の時刻のみで計測したため、daemon の処理の時間、Playwright の WebSocket の中継の遅れ、ページの処理の遅れを区別できていない。修正後の実行では計測していない
 - 区切りの件数が 0 になる失敗と、`::after`・`animationName` が `""` になる失敗が同じ経路によることは、失敗の時点の記録では確認していない。末尾の印と点が同じ時刻に削除されることは観測しており、削除された要素の `getComputedStyle` が空の値を返すことと整合する
-- 実際のユーザの環境で、状態の削除と再作成が目に見える長さで起きるか (実物の daemon とセッションでは計測していない)
+- 2 回目の `session_status_subscribe` の daemon の費用。daemon は購読のたびに transcript を解決し直し、live の fold が同じ transcript とルートを示す場合は fold を再利用して snapshot のみを作るが、live の fold が無いセッションでは transcript を 1 回走査する (`getSessionStatus`)。peer が判明した後の再購読が不要な場合に送信しないかは、この修正の範囲外として扱った
+- 実際のユーザの環境で、修正前の状態の削除と再作成が目に見える長さで起きていたか (実物の daemon とセッションでは計測していない)。修正後の実物の環境での表示も確認していない
 
 ## 次に確認すること
 
 - daemon の側の時刻 (受信と応答の送信) を記録し、WebKit の `subscribe` と `peers` の応答の遅れがどこで生じるかを特定する
 - 区切りの件数と `::after` の失敗の時点で、同じ計測 (MutationObserver と WebSocket の記録) を行い、2 回目の購読と重なることを確認する
-- 修正の後に、このファイルのみを v0.488.0 以降と同じ回数で実行し、失敗が 0 件になることと、ページの読み込みの直後の `session_status_subscribe` の回数を確認する
 
 原因を製品の側で修正するまで、テストの期待値・待機時間は変更しない。
