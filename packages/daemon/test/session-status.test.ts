@@ -1492,6 +1492,8 @@ describe("agent tree from meta.json", () => {
     // より前の記録) は、toolUseId の Agent の tool_use を持つ transcript から親を決める。
     // 自分の transcript は候補から除き、セッション自身、fork でない agent、fork の順に
     // 優先する (複製を持つのは fork の transcript のみ)。
+    // daemon は subagents/ を agent id の順に読むため、fork (aa-sib・af) の id を親 (as) より
+    // 前の順にして、fork でない agent を優先する処理が無ければ fork を親とする配置にしている。
     test("parentAgentId の無い agent は、自分を除き、fork でない agent の transcript を fork の transcript より優先して親とする", async () => {
       const dir = fixtureDir("session-status");
       try {
@@ -1521,6 +1523,137 @@ describe("agent tree from meta.json", () => {
             ag: [],
           },
         });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(`${dir}.jsonl`, { force: true });
+      }
+    });
+
+    // 何を保証するか (DR-0025 §2): parentAgentId がある場合は toolUseId の突き合わせより
+    // 優先する (セッション自身の transcript に tool_use があっても)。parentAgentId が
+    // 自分、存在しない agent、btw の fork (木に入れない) を指す場合は、本当の親が木に
+    // 無いため、突き合わせに進まず最上段に置く (残る候補は fork の複製のみ)。
+    // btw の fork の transcript は親の候補にしないため、そこにのみ tool_use がある agent も
+    // 最上段に置く。
+    test("parentAgentId が木の別の agent を指さない場合は最上段に置き、指す場合はセッション自身の tool_use より優先する", async () => {
+      const dir = fixtureDir("session-status");
+      try {
+        const rootFile = `${dir}.jsonl`;
+        fs.writeFileSync(
+          rootFile,
+          [agentUse("t-s"), agentUse("t-x"), agentUse("t-copy")].join("\n") + "\n",
+        );
+        writeMeta(dir, "as", { agentType: "general-purpose", toolUseId: "t-s", spawnDepth: 0 });
+        writeTranscript(dir, "as", [agentUse("t-self"), agentUse("t-x")]);
+        // セッション自身の transcript にも tool_use があるが、parentAgentId は as
+        writeMeta(dir, "ax", { agentType: "Explore", toolUseId: "t-x", parentAgentId: "as" });
+        // 自分を指す parentAgentId
+        writeMeta(dir, "aself", { ...FORK, toolUseId: "t-self", parentAgentId: "aself" });
+        writeTranscript(dir, "aself", [agentUse("t-self")]);
+        // 存在しない agent を指す parentAgentId。起動の tool_use は fork の複製にのみある
+        writeMeta(dir, "amissing", { ...FORK, toolUseId: "t-missing", parentAgentId: "agone" });
+        writeMeta(dir, "aa-copy", { ...FORK, toolUseId: "t-copy" });
+        writeTranscript(dir, "aa-copy", [agentUse("t-copy"), agentUse("t-missing")]);
+        // btw の fork を指す parentAgentId と、btw の fork の transcript にのみある tool_use
+        writeMeta(dir, "abtw", {
+          ...FORK,
+          description: "ccmsg btw",
+          pluginSteered: true,
+          toolUseId: "toolu_plug_b",
+        });
+        writeTranscript(dir, "abtw", [
+          agentUse("toolu_plug_b"),
+          agentUse("t-btwchild"),
+          agentUse("t-onlybtw"),
+        ]);
+        writeMeta(dir, "abtwchild", {
+          agentType: "Explore",
+          toolUseId: "t-btwchild",
+          parentAgentId: "abtw",
+        });
+        writeMeta(dir, "aonlybtw", { agentType: "Explore", toolUseId: "t-onlybtw" });
+
+        const tree = await readAgentTree(dir, rootFile, createSessionStatusState());
+        expect(shape(tree)).toEqual({
+          roots: ["aa-copy", "abtwchild", "amissing", "aonlybtw", "as", "aself"],
+          children: {
+            as: ["ax"],
+            ax: [],
+            "aa-copy": [],
+            abtwchild: [],
+            amissing: [],
+            aonlybtw: [],
+            aself: [],
+          },
+        });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(`${dir}.jsonl`, { force: true });
+      }
+    });
+
+    // 何を保証するか (DR-0025 §2 の「親が見つからないノードは消さずに最上段」):
+    // 親をたどると循環する agent は根から到達できないため、循環の上の agent を最上段に
+    // 置く。循環の外の子は親の下に残す。循環は、parentAgentId の無い fork 同士 (親が木に
+    // 無い fork A が fork B を起動すると、A の起動の tool_use は B の複製にのみある) と、
+    // parentAgentId 同士の両方で起こりうる。
+    test("親をたどると循環する agent は最上段に置き、木から消さない", async () => {
+      const dir = fixtureDir("session-status");
+      try {
+        const rootFile = `${dir}.jsonl`;
+        fs.writeFileSync(rootFile, "");
+        writeMeta(dir, "aa", { ...FORK, toolUseId: "t-a" });
+        writeTranscript(dir, "aa", [agentUse("t-a"), agentUse("t-b")]);
+        writeMeta(dir, "ab", { ...FORK, toolUseId: "t-b" });
+        writeTranscript(dir, "ab", [agentUse("t-a"), agentUse("t-b")]);
+        writeMeta(dir, "ax", { agentType: "Explore", toolUseId: "t-x", parentAgentId: "ay" });
+        writeMeta(dir, "ay", { agentType: "Explore", toolUseId: "t-y", parentAgentId: "ax" });
+        writeMeta(dir, "az", { agentType: "Explore", toolUseId: "t-z", parentAgentId: "ax" });
+
+        const tree = await readAgentTree(dir, rootFile, createSessionStatusState());
+        expect(shape(tree)).toEqual({
+          roots: ["aa", "ab", "ax", "ay"],
+          children: { aa: [], ab: [], ax: ["az"], ay: [], az: [] },
+        });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(`${dir}.jsonl`, { force: true });
+      }
+    });
+
+    // 何を保証するか (DR-0025 §2): fork の transcript は親の会話にある Workflow の結果も
+    // 複製するため、run の親も fork でない agent の transcript を fork の transcript より
+    // 優先して決める。fork (af) の id を親 (as) より前の順にしている (上のテストと同じ理由)。
+    test("run の親は、fork の transcript にある Workflow の結果の複製より fork でない agent を優先する", async () => {
+      const dir = fixtureDir("session-status");
+      try {
+        const runId = "wf_00000003-ccc";
+        const workflowResult = [
+          toolUse("w1", "Workflow", { script: "" }),
+          toolResult("w1", {
+            status: "async_launched",
+            taskId: "w1",
+            workflowName: "flow",
+            runId,
+            summary: "s",
+          }),
+        ];
+        fs.writeFileSync(`${dir}.jsonl`, `${agentUse("t-s")}\n`);
+        writeMeta(dir, "as", { agentType: "general-purpose", toolUseId: "t-s" });
+        writeTranscript(dir, "as", [...workflowResult, agentUse("t-f")]);
+        writeMeta(dir, "af", { ...FORK, toolUseId: "t-f", parentAgentId: "as" });
+        writeTranscript(dir, "af", [...workflowResult, agentUse("t-f")]);
+        const runDir = path.join(dir, "subagents", "workflows", runId);
+        fs.mkdirSync(runDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(runDir, "agent-a0000000030.meta.json"),
+          JSON.stringify({ agentType: "workflow-subagent", spawnDepth: 1 }),
+        );
+
+        const tree = await readAgentTree(dir, `${dir}.jsonl`, createSessionStatusState());
+        expect(tree?.workflows.map((w) => [w.workflow_id, w.parent_agent_id])).toEqual([
+          [runId, "as"],
+        ]);
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
         fs.rmSync(`${dir}.jsonl`, { force: true });

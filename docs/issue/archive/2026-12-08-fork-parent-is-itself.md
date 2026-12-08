@@ -20,7 +20,7 @@ daemon の `readAgentTree` (`packages/daemon/src/session-status.ts`) の `findPa
 
 ## 親の決め方の根拠の調査 (2026-12-08)
 
-Claude Code の transcript の実データ (3 つの設定ディレクトリの `subagents/` 直下の meta.json 10,847 件、うち fork 65 件) を読み取りのみで調査した。
+Claude Code の transcript の実データ (`subagents/` を持つ 2 つの設定ディレクトリの、`subagents/` 直下の meta.json 10,847 件、うち fork 65 件) を読み取りのみで調査した。
 
 ### 複製の行に印は無い
 
@@ -49,12 +49,21 @@ plugin が起動した btw 以外の fork のうち 16 件は、起動の tool_u
 
 `readAgentTree` の親の決め方を次の順にした ([DR-0025](../../decisions/DR-0025-workflow-drilldown.md) §2 に追記)。
 
-1. meta.json の `parentAgentId` が `subagents/` 直下の agent (自分以外) を指す場合は、その agent
-2. `toolUseId` の `Agent` の tool_use を持つ transcript のうち、自分の transcript を除き、セッション自身、fork でない agent、fork の順に優先する
+1. meta.json に `parentAgentId` がある場合は、それが木の agent (自分以外) を指せばその agent、それ以外 (自分、存在しない agent、btw の fork を指す場合) は最上段。本当の親が木に無いため、突き合わせで残る候補は fork の複製のみになる
+2. `parentAgentId` が無い場合は、`toolUseId` の `Agent` の tool_use を持つ transcript のうち、自分の transcript を除き、セッション自身、fork でない agent、fork の順に優先する。fork が複数ある場合は agent id の順で最初の fork とする (`subagents/` を agent id の順に読み、readdir の順に依存させない)
 3. 見つからない場合は最上段
+4. 親をたどると循環する agent は、循環の上の agent を最上段に置く。`parentAgentId` の無い記録で、親が木に無い fork が fork を起動すると、互いを親と判定するため
+
+run の親 (`parent_agent_id`) も同じ原因で fork の transcript の `Workflow` の結果の複製を親としうるため、fork でない agent を fork より優先する (実データでは未発現)。`toolUseId` の無い agent は、`parentAgentId` があっても最上段に置く扱いのままとした ([issue](../2026-12-08-agent-without-tooluseid-at-top.md))。
 
 `parentAgentId` を読むため、`AgentMetaSchema` (`packages/protocol/src/agent-meta.ts`) に欄を追加した。hooks の bundle は変わらないため、`PROTOCOL_VERSION` は変更していない (DR-0002 §4)。
 
-テストは `packages/daemon/test/session-status.test.ts` の「fork の親」に、`parentAgentId` のある経路 (深さ 0 と 1 以上の fork、fork の fork、btw の fork、plugin が起動した fork) と、`parentAgentId` の無い経路 (fork でない agent と fork の複製の両方に tool_use がある agent、fork の fork) の 2 件を追加した。
+テストは `packages/daemon/test/session-status.test.ts` の「fork の親」に次の 5 件を追加した。
 
-修正後の `readAgentTree` を実データで読み取りのみで実行し、subagent が起動した fork 30 件 (8 セッション) のすべてが木に現れることを確認した。btw の fork 以外の agent の meta.json を `subagents/` 直下に持つ 1,145 セッションでは、その 10,834 件のうち 10,825 件 (fork は 52 件のすべて) が木に現れる。現れない 9 件は、深さが 6 以上で、深さの上限 (DR-0025 §2) により落とすものである。
+- `parentAgentId` のある経路 (深さ 0 と 1 以上の fork、fork の fork、btw の fork、plugin が起動した fork)
+- `parentAgentId` の無い経路 (fork でない agent と fork の複製の両方に tool_use がある agent、fork の fork)
+- `parentAgentId` が自分・存在しない agent・btw の fork を指す場合、セッション自身の transcript に tool_use があっても `parentAgentId` を優先する場合、btw の fork の transcript にのみ tool_use がある場合
+- 親の循環 (`parentAgentId` の無い fork 同士、`parentAgentId` 同士)
+- run の親と fork の transcript の `Workflow` の結果の複製
+
+修正後の `readAgentTree` を実データで読み取りのみで実行し、subagent が起動した fork 30 件 (8 セッション) のすべてが木に現れることを確認した。btw の fork 以外の agent の meta.json を `subagents/` 直下に持つ 1,145 セッションでは、その 10,837 件のうち 10,828 件 (fork は 52 件のすべて) が木に現れる。現れない 9 件は、深さが 6 以上で、深さの上限 (DR-0025 §2) により落とすものである。循環の処理と run の親の修正の前後で、agent と run (196 件) の親は 1 件も変わらなかった。
