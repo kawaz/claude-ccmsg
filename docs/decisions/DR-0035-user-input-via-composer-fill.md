@@ -60,7 +60,7 @@ sequenceDiagram
 ### 2. 1on1 room を廃止する
 
 - `create_room` の `kind:"1on1"`、webui の 1on1 room 自動作成、1on1 向け `reply_via` 分岐 (`Reply in your normal assistant response`)、session 発 1on1 post の `reply_via_tl` 拒否を削除する
-- 既存の 1on1 room は新規作成しない。room ログのファイルは残すが閲覧の UI は持たず、過去の 1on1 のユーザの発言は transcript の通常のプロンプトの行に置換した ([DR-0076](./DR-0076-remove-room-code.md))
+- 1on1 room は作成しない。既存の 1on1 room のログのファイルは残すが、daemon は読み書きせず閲覧の UI も持たない。過去の 1on1 のユーザの発言は、transcript の通常のプロンプトの行になっている ([DR-0076](./DR-0076-remove-room-code.md))
 - 通常 room / broadcast room も廃止してセッション間通信を p2p 化する方針だが (kawaz 2026-10-06)、範囲が大きいため別 DR ([DR-0036](./DR-0036-retire-rooms-for-p2p.md)) で扱う。本 DR はユーザ入力経路と 1on1 廃止に限定する
 
 ### 3. 中継プロセスの接続と hooks module

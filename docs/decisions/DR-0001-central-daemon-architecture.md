@@ -1,6 +1,6 @@
 # DR-0001: Central daemon + room messaging architecture
 
-- **Status**: Accepted (2026-07-03)。§3〜§6 の room の作成・追記・配送は [DR-0036](./DR-0036-retire-rooms-for-p2p.md) §2 で置き換わった (room のログは読み取り専用で、webui で閲覧する)
+- **Status**: Accepted (2026-07-03)。§3〜§6 の room の作成・追記・配送は [DR-0036](./DR-0036-retire-rooms-for-p2p.md) §2 で置き換わり、room のログの閲覧と op は [DR-0076](./DR-0076-remove-room-code.md) で削除した (room のログのファイルは残すが、daemon は読み書きしない)
 - **Date**: 2026-07-03
 - **Author**: kawaz (整理: AI agent)
 - **Origin**: rewrite from [kawaz/claude-cmux-msg](https://github.com/kawaz/claude-cmux-msg) (p2p)

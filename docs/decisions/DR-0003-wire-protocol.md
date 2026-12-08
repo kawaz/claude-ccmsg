@@ -1,6 +1,6 @@
 # DR-0003: Wire protocol & room semantics
 
-- **Status**: Accepted (2026-07-03)。§4・§5 の room の開設・配送は [DR-0036](./DR-0036-retire-rooms-for-p2p.md) §2 で置き換わり、§2 の storage event は既存の room のログの形として、§6 の `read` / `rooms` は webui の読み取り専用の閲覧として残る
+- **Status**: Accepted (2026-07-03)。§4・§5 の room の開設・配送は [DR-0036](./DR-0036-retire-rooms-for-p2p.md) §2 で置き換わり、§2 の storage event と §6 の `read` / `rooms` は [DR-0076](./DR-0076-remove-room-code.md) で削除した (room のログのファイルは残すが、daemon は読み書きしない)
 - **Date**: 2026-07-03
 - **前提**: [DR-0001](./DR-0001-central-daemon-architecture.md) の room model を実装可能な粒度に確定する。一次資料は DR-0001 と同じ
 - **記述規約**: DR-0001 と同じ ([kawaz] / [提案] / [保留])
@@ -48,7 +48,7 @@ sequenceDiagram
 {"type":"title","title":"…","ts":"…"}
 ```
 
-- フィールド名は `type` を採用する [kawaz 2026-07-03] (`t` は `ts` と紛らわしいため)。**`id` は room 内参加者 id** (型付き文字列 `u1` / `a1`…。room とともに [DR-0076](./DR-0076-remove-room-code.md) で削除した) であり、Unix の UID とは別物である (threat model 等で Unix 側を指す時は「UID (Unix)」と書き分ける)
+- フィールド名は `type` を採用する [kawaz 2026-07-03] (`t` は `ts` と紛らわしいため)。**`id` は room 内参加者 id** (型付き文字列 `u1` / `a1`…) であり、Unix の UID とは別物である (threat model 等で Unix 側を指す時は「UID (Unix)」と書き分ける)
 - `u1` は **User (kawaz) の予約 id** [kawaz]。member 行は不要で **全 room に暗黙参加** しており、user はどの room にも post / read できる [提案]
 - `from` / `to` は member id を指す。`to` は省略可 (全員宛) / 単一 / **配列による複数指定可** [保留→本 DR で確定] で、msg を宛てた member を記録する
 - `mid` は `msg` 行のみの room 内連番 (daemon 採番)。イベント全体の順序はファイル行順を正とする

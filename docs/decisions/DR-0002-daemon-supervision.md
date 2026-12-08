@@ -94,9 +94,9 @@ daemon とクライアント間の契約 (`packages/protocol` のスキーマ) �
 - **crash loop 対策 (クライアント側)**: spawn 後の接続確立を backoff 付きでリトライする (`SPAWN_RETRY_DELAYS_MS`: 25ms から 3s まで 12 回、累計約 10 秒。通常は数百 ms で応答するため前半を細かく刻み、後半は起動が遅い環境への保険とする)。すべて失敗したら `throw` して呼び出し元へ伝播する。spawn した daemon が応答前に非 0 で終了した場合は、その間に `daemon.log` へ書かれた行をエラーへ添える
 - **エラー通知の簡素化**: 呼び出し元に「warn-once + 以降沈黙」のような専用状態管理は置かない。`sidecar begin` は失敗時に exit 1 と標準エラーを返し、module はそれをデバッグログへ 1 行残す (`hooks/session-lifecycle.ts`)。追加の通知状態を持つ複雑さに見合う実益がないためである
 
-### 6. JSONL 耐久性と torn tail 回復 [提案]
+### 6. JSONL 耐久性
 
-- 書き込みは `O_APPEND` の行単位追記とする。**fsync はレコード単位で行わず**、100ms debounce + idle flush とする。個人スケールでは ≤100ms の喪失窓を許容し、書き込みの単純性を優先する
+- daemon は room のログを書かない ([DR-0076](./DR-0076-remove-room-code.md))。daemon が追記する JSONL (コメント・送信待ちのプロンプト・trace) の書き込みと耐久性は、それぞれの機能が定める
 
 ### 7. Health / observability [提案]
 
