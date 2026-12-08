@@ -246,6 +246,9 @@ export function usePositionLanding({
 }): void {
   // seek で過去分を読んでいる位置 (同じ位置で 2 度読み始めない)。
   const seekingRef = useRef("");
+  // head に戻した窓に無い位置。URL が head に替わる前に、既定で開く fold の本文が
+  // 描かれる等でこの effect が再び動いても、同じ位置で 2 度戻さない。
+  const sentBackRef = useRef("");
   // 窓に無い位置は head に戻し、末尾へ移動する (位置の行が無い時に先頭に
   // 残さない)。位置の復元の続きなので、機械的な移動として即時 (DR-0056)。
   const backToHead = useCallback(() => {
@@ -254,9 +257,17 @@ export function usePositionLanding({
     scrollHold.toBottom("machine");
   }, [sid, agent, currentFilter, scrollHold]);
   useEffect(() => {
-    if (currentPosition === "head") tracker.backToHead();
+    if (currentPosition === "head") {
+      tracker.backToHead();
+      sentBackRef.current = "";
+    }
     if (timelineStatus !== "loaded" || currentPosition === "head") return;
     const key = positionLandingKey(landingScope(sid, agent), currentPosition);
+    const sendBack = () => {
+      if (sentBackRef.current === key) return;
+      sentBackRef.current = key;
+      backToHead();
+    };
     const target = scrollRef.current?.querySelector<HTMLElement>(
       `[data-timeline-uuid="${CSS.escape(currentPosition)}"]`,
     );
@@ -281,7 +292,7 @@ export function usePositionLanding({
         });
         return;
       }
-      backToHead();
+      sendBack();
       return;
     }
     rememberPosition(sid, agent, currentPosition);

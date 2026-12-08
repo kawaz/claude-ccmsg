@@ -3,6 +3,7 @@ import * as v from "valibot";
 import {
   agentCommunicationCount,
   ccmsgMessageCount,
+  isSpawnPromptLine,
   isUserUtterance,
   type ParsedLine,
   type Segment,
@@ -32,7 +33,8 @@ export type TimelineAutoOpenSettings = Output<ReturnType<typeof timelineAutoOpen
  * エージェントの TL (subagent / teammate / workflow の agent、agy の会話) は
  * T・C・A・E のどれも既定で開かない (DR-0073 §5・§9): 1 つの fold に項目が
  * 多数たまりやすく、開いた項目の描画で重くなるため。外側の fold の群 (items)
- * の既定は開いたまま。 */
+ * の既定は開いたまま。ただし TL への依頼文は A とは別に既定で開く (DR-0073
+ * §12、foldGroupShouldAutoOpen と context.ts の useAgentRequestOpen)。 */
 export function defaultTimelineAutoOpen(agentTimeline: boolean): TimelineAutoOpenSettings {
   return agentTimeline
     ? { thinking: false, ccmsg: false, agent: false, edit: false, items: true }
@@ -124,12 +126,17 @@ export function autoOpenCategoriesForLine(line: ParsedLine): ReadonlySet<Timelin
   return categories;
 }
 
+/** Whether a fold group opens by default: while `items` is on, a group with
+ * an item of a category that opens by default, or with the request of an
+ * agent's Timeline (its spawn prompt, an agy conversation's `USER_INPUT`),
+ * which opens apart from the A category (DR-0073 §12). */
 export function foldGroupShouldAutoOpen(
   entries: readonly TimelineEntry[],
   settings: TimelineAutoOpenSettings,
 ): boolean {
   if (!settings.items) return false;
   return entries.some(({ line }) => {
+    if (isSpawnPromptLine(line)) return true;
     const categories = autoOpenCategoriesForLine(line);
     return (
       (settings.thinking && categories.has("T")) ||

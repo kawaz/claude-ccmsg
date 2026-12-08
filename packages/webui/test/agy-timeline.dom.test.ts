@@ -75,8 +75,9 @@ describe("AgyTimeline", () => {
       "agy: agyid:0f1e2d3c (gemini-4-neon-high)",
     );
     // The request: the agent card from the parent, in the fold group. An agent's
-    // Timeline opens no agent communication by default (DR-0073 §5・§9), so the
-    // group and the card start closed.
+    // Timeline opens no agent communication by default (DR-0073 §5・§9), but its
+    // request opens by default (§12), so the group and the request's card
+    // start open.
     expect(root.querySelector(".tl-bubble-right")).toBeNull();
     expect(root.querySelector(".tl-bubble-assistant")?.textContent).toContain(
       "README を書き換えた",
@@ -84,13 +85,12 @@ describe("AgyTimeline", () => {
     const group = root.querySelector("details.tl-fold-group");
     expect(group).not.toBeNull();
     if (!(group instanceof HTMLDetailsElement)) throw new Error("expected the fold group");
-    expect(group.open).toBe(false);
-    await act(() => {
-      group.open = true;
-      group.dispatchEvent(new Event("toggle"));
-    });
+    expect(group.open).toBe(true);
     const fold = root.querySelector(".tl-fold-group-body .tl-agent-fold");
-    expect(fold?.hasAttribute("open")).toBe(false);
+    expect(fold?.hasAttribute("open")).toBe(true);
+    expect(fold?.querySelector(".tl-bubble-agent-inbound")?.textContent).toContain(
+      "README を添削して",
+    );
     await openAll(root);
     expect(fold?.querySelector(".tl-fold-label")?.textContent).toBe("spawn prompt ← 親");
     const card = fold?.querySelector(".tl-bubble-agent-inbound");

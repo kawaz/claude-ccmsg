@@ -357,4 +357,24 @@ describe("foldGroupShouldAutoOpen", () => {
     expect(foldGroupShouldAutoOpen([edit], { ...settings, edit: false })).toBe(false);
     expect(foldGroupShouldAutoOpen([edit], { ...settings, items: false })).toBe(false);
   });
+
+  // エージェントの TL への依頼文 (spawn prompt) は A とは別に既定で開く (DR-0073
+  // §12): A が閉じた既定でも、依頼文を含む外側の fold は開く。N items のゲートは
+  // 同じく効く。
+  test("an agent's request opens its outer FoldGroup apart from A, gated by N items", () => {
+    const request = parsedEntry(
+      3,
+      userContentRow("調べて報告して", {
+        isSidechain: true,
+        agentId: "a0123456789abcdef",
+        parentUuid: null,
+      }),
+    );
+    expect(request.line.kind === "turn" && request.line.userMessageKind).toBe("spawn-prompt");
+    const agentDefaults = defaultTimelineAutoOpen(true);
+    expect(agentDefaults.agent).toBe(false);
+    expect(foldGroupShouldAutoOpen([request, edit], agentDefaults)).toBe(true);
+    expect(foldGroupShouldAutoOpen([agent, edit], agentDefaults)).toBe(false);
+    expect(foldGroupShouldAutoOpen([request], { ...agentDefaults, items: false })).toBe(false);
+  });
 });

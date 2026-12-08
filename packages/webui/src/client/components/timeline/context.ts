@@ -133,3 +133,12 @@ export function useCategoryOpen(
   // 自動展開の設定が変わる (revision が進む) たびに、その設定の既定値へ戻す。
   return useResettableState([revision], () => settings[category]);
 }
+
+/** エージェントの TL への依頼文 (subagent の TL の親からの依頼、agy の TL の
+ * `USER_INPUT`) の fold の開閉。agent との通信 (A) の既定とは別に、既定で開く
+ * (DR-0073 §12): TL を開いた時に何を依頼されたかを読める状態にするため。
+ * 自動展開の設定が変わるたびに、A の項目と同じく既定 (開く) へ戻す。 */
+export function useAgentRequestOpen(): [boolean, (open: boolean) => void] {
+  const { revision } = useContext(TimelineAutoOpenContext);
+  return useResettableState([revision], () => true);
+}

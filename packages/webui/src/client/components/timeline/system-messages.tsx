@@ -13,7 +13,7 @@ import { type FoldSummaryDecoration } from "../../timeline-summary.ts";
 import { peerChannelLabel, peerMessagePresentation } from "../../agent-communication-view.ts";
 import { Tabs } from "../Tabs.tsx";
 import { CopyablePreText } from "../CodeCopyFrame.tsx";
-import { useCategoryOpen } from "./context.ts";
+import { useAgentRequestOpen, useCategoryOpen } from "./context.ts";
 import { FoldGuide, FoldSummary } from "./folds.tsx";
 import { BashRunCard } from "./tools.tsx";
 import { AgentCard } from "./agents.tsx";
@@ -223,6 +223,7 @@ export function SystemMessageFold({
 }) {
   const [manualOpen, setManualOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useCategoryOpen("agent");
+  const [requestOpen, setRequestOpen] = useAgentRequestOpen();
   const segments = line.segments;
   const rich = useMemo(
     () => parseSystemMessageFields(kind, systemMessageRawText(segments)),
@@ -246,9 +247,12 @@ export function SystemMessageFold({
   // peer 形に分類されたものが agent カテゴリ (auto-open の A チェック対象)。
   // spawn prompt も wrapper の有無に関わらず peer 形に正規化されるため、
   // ここで kind を個別に見る必要はない。
+  // ただしエージェントの TL への依頼文 (spawn prompt) は、A の既定とは別に既定で
+  // 開く (DR-0073 §12)。
   const isAgentCategory = peer !== null;
-  const open = isAgentCategory ? agentOpen : manualOpen;
-  const setOpen = isAgentCategory ? setAgentOpen : setManualOpen;
+  const isRequest = kind === "spawn-prompt";
+  const open = isRequest ? requestOpen : isAgentCategory ? agentOpen : manualOpen;
+  const setOpen = isRequest ? setRequestOpen : isAgentCategory ? setAgentOpen : setManualOpen;
   const taskSummary =
     kind === "task-notification" && rich.display === "fields" ? rich.heading : null;
   // kind 文字列は internal enum なので UI に出す時だけ人間可読形へ (現状

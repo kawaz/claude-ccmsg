@@ -281,34 +281,59 @@ describe("a position that is not there", () => {
   });
 });
 
-describe("an agent Timeline's folds (DR-0073 §5・§9)", () => {
-  // The fold group holds the parent's prompt (A) and an Edit (E): the agent
-  // Timeline's default opens neither, so the group stays closed (its items
-  // are open by default only for a category that is open).
-  test("a fold group of the parent's prompt and an Edit starts closed", async () => {
-    const edit = [
-      jsonl(
-        assistantContentRow(
-          [
-            toolUseBlock(
-              "Edit",
-              { file_path: "src/a.ts", old_string: "alpha", new_string: "beta" },
-              "tu_edit",
-            ),
-          ],
-          SIDECHAIN,
-        ),
+describe("an agent Timeline's folds (DR-0073 §5・§9・§12)", () => {
+  const edit = [
+    jsonl(
+      assistantContentRow(
+        [
+          toolUseBlock(
+            "Edit",
+            { file_path: "src/a.ts", old_string: "alpha", new_string: "beta" },
+            "tu_edit",
+          ),
+        ],
+        SIDECHAIN,
       ),
-      jsonl(userContentRow([toolResultBlock("updated", { tool_use_id: "tu_edit" })], SIDECHAIN)),
-    ];
+    ),
+    jsonl(userContentRow([toolResultBlock("updated", { tool_use_id: "tu_edit" })], SIDECHAIN)),
+  ];
+  function foldGroups(root: HTMLElement): HTMLDetailsElement[] {
+    return [...root.querySelectorAll(".tl-fold-group")].map((group) =>
+      instanceOf(group, HTMLDetailsElement, "fold group"),
+    );
+  }
+
+  // The fold group holds the parent's prompt (the agent's request) and an
+  // Edit (E): the request opens by default apart from A (§12), so the group
+  // opens with the request open; the Edit stays closed (§5・§9).
+  test("a fold group of the parent's prompt and an Edit opens with the prompt open and the Edit closed", async () => {
     const lines = answers(1);
     const root = await openAgent([...lines.slice(0, 1), ...edit, ...lines.slice(1)]);
-    const group = instanceOf(
-      defined(root.querySelector(".tl-fold-group"), "fold group"),
+    const [group] = foldGroups(root);
+    const opened = defined(group, "fold group");
+    expect(opened.querySelector("summary")?.textContent).toContain("agent");
+    expect(opened.open).toBe(true);
+    const request = instanceOf(
+      defined(opened.querySelector("details.tl-agent-fold"), "the parent's prompt"),
       HTMLDetailsElement,
-      "fold group",
+      "the parent's prompt",
     );
-    expect(group.querySelector("summary")?.textContent).toContain("agent");
-    expect(group.open).toBe(false);
+    expect(request.open).toBe(true);
+    expect(request.textContent).toContain("調べて報告して");
+    const editFold = defined(
+      [...opened.querySelectorAll("details")].find((d) => d.textContent?.includes("src/a.ts")),
+      "the Edit",
+    );
+    expect(editFold.open).toBe(false);
+  });
+
+  // A fold group without the request (an Edit after the first answer) stays
+  // closed (§5・§9).
+  test("a fold group of an Edit alone starts closed", async () => {
+    const lines = answers(2);
+    const root = await openAgent([...lines.slice(0, 2), ...edit, ...lines.slice(2)]);
+    const groups = foldGroups(root);
+    expect(groups.map((group) => group.open)).toEqual([true, false]);
+    expect(groups[0]?.textContent).toContain("調べて報告して");
   });
 });
