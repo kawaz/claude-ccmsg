@@ -29,7 +29,7 @@ origin: "kawaz 2026-11-29: 「agy ツールについて今は tl に何も出な
 
 - **v0.440.0**: 段階 1・2 および段階 3 の初版を実装 (開いた時点で transcript を 1 度読み込み、`run_command` / `read_file` / `write_file` / `edit_file` を Bash / Read / Write / Edit カードへ、その他を汎用カードへ対応付け)。
 - **切り詰め出力の全文表示**: transcript が `steps/<n>/output.txt` へ逃がしたツール出力を daemon op `agy_step_output_read` で取得して全文表示 (取得前は preview、失敗時は preview と理由を表示)。
-- **実行中会話のリアルタイム追従**: agy 会話 TL を開いている間 `agy_transcript_subscribe` で購読し、daemon が agy の出力行を読むたびに増分を配信 (Claude Code TL の `transcript_push` による再読み込み方式に揃えた)。
+- **実行中会話のリアルタイム追従**: agy 会話 TL を開いている間 `transcript_subscribe` に `agyid` を付けて購読し、daemon が agy の出力行を読むたびに増分を `ev:"transcript"` で配信 (読み込みは `transcript_read` に `agyid` を付け、本体の TL と同じく末尾の範囲のみ読み込み、過去分はボタンで読み込む、DR-0073 §11) (Claude Code TL の `transcript_push` による再読み込み方式に揃えた)。
 - **ツールカードの拡充**: 実データ (192 会話・7316 呼び出し) のうち未対応で頻度の高かった `invoke_subagent` を Agent カード (名前は Role、種類は TypeName)、`send_message` を SendMessage カード (宛先は `agyid:` + 先頭 8 文字) に対応させ、結果を直後に表示。
 
 ## 残タスク
