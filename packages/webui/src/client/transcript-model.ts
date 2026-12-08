@@ -1249,7 +1249,14 @@ export type FoldEntries = readonly [TimelineEntry, ...TimelineEntry[]];
  * into one foldable group. */
 export type TimelineGroup =
   | { kind: "entry"; offset: number; line: ParsedLine }
-  | { kind: "fold"; entries: FoldEntries };
+  | {
+      kind: "fold";
+      entries: FoldEntries;
+      /** The offset the group is keyed by, when not its first entry's: the
+       * first entry of a group read before that older lines were joined in
+       * front of (fold-tree.ts's anchorFoldGroups). */
+      anchor?: number;
+    };
 
 /** One ccmsg bubble the Timeline mounts, identified by the line it came from
  * (`offset`) and its index within that line's `extractCcmsgMessages` output.

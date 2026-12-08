@@ -37,6 +37,9 @@ export function useLiveTailSubscription({
   // subscribe waits for.
   const peer = useStoreState(store, (s) => s.peers.find((p) => p.sid === sid), sameJson);
   const [attempt, setAttempt] = useState(0);
+  // The size the subscribe's events start from, until the cache it is
+  // compared with is loaded (the first read may answer after the subscribe).
+  const [subscribedAt, setSubscribedAt] = useState<number | null>(null);
   const refusedWith = useRef<{ peer: PeerInfo | undefined } | null>(null);
   const peerNow = useEffectEvent(() => peer);
   // A row that moved while the refused subscribe was out is already the
@@ -80,7 +83,9 @@ export function useLiveTailSubscription({
     void ws
       .transcriptSubscribe(sid, fields)
       .then((reply) => {
-        if (current && !reply.ok) noteRefused(asked);
+        if (!current) return;
+        if (!reply.ok) noteRefused(asked);
+        else setSubscribedAt(reply.size);
       })
       .catch(() => {});
     return () => {
@@ -89,6 +94,25 @@ export function useLiveTailSubscription({
       void ws.transcriptUnsubscribe(sid, fields).catch(() => {});
     };
   }, [active, sid, connStatus, agentId, agentRunId, agentTeammate, agyid, ws, attempt]);
+
+  // What was written between the cache's read and the subscribe comes in no
+  // event: a cache that ends before the size the events start from reads on
+  // from its end (DR-0009 addendum, DR-0073 §11). Once per reply: a size in
+  // the middle of a line being written stays ahead of the cache's end, which
+  // is a line's end, until that line is pushed.
+  const agentRef = useEffectEvent(() => agent);
+  useEffect(() => {
+    if (subscribedAt === null || timeline.status !== "loaded") return;
+    setSubscribedAt(null);
+    if (subscribedAt <= timeline.end) return;
+    const ref = agentRef();
+    store.dispatch({
+      type: "timeline/subscribed",
+      sid,
+      ...(ref !== null ? { agent: ref } : {}),
+      size: subscribedAt,
+    });
+  }, [subscribedAt, timeline.status, timeline.end, sid, store]);
 
   // Closes the latency trace started in ws.ts: useLayoutEffect runs once the
   // appended rows are in the document, which is the boundary the trace names

@@ -45,37 +45,30 @@ function* allAgentNodes(tree: AgentTreeGroups): Generator<AgentTreeNode> {
   }
 }
 
-// 「動いている」とみなす state (働いている agent の数に使う)。idle (仕事待ちの
-// teammate) と完了系は含めない。
-const WORKING_STATES = new Set(["active", "running", "progress"]);
+/** 動いている state。spawned は起動の指令で動いている teammate で、2 回目
+ * 以降の指令で動いている active と区別しない。idle (仕事待ちの teammate) と
+ * 終わったものは含めない。エージェントツリーの行 (agent-tree-rows.ts) と
+ * 働いている agent の数が使う。 */
+export const WORKING_STATES: ReadonlySet<string> = new Set([
+  "active",
+  "running",
+  "progress",
+  "spawned",
+]);
 
-/** 集計で active 扱いに正規化する。spawned は初回指示で動作中の teammate であり、
- * 2 回目以降で動作中の active と区別する意味がない。daemon の state 自体は変更
- * しない。 */
-function groupedState(state: string): string {
-  return state === "spawned" ? "active" : state || "unknown";
-}
-
-/** 集計に使う実効 state (spawned は active 扱い)。自身が idle 等でも子孫に動作中
- * (active/running/progress/spawned) がいれば、その state に昇格させる。 */
-export function effectiveState(node: AgentTreeNode): string {
-  const own = groupedState(node.state);
-  if (WORKING_STATES.has(own)) return own;
-  for (const child of node.children) {
-    const eff = effectiveState(child);
-    if (WORKING_STATES.has(eff)) return eff;
-  }
-  return own;
+/** agent 自身か子孫が動いているか。 */
+function isWorking(node: AgentTreeNode): boolean {
+  return WORKING_STATES.has(node.state) || node.children.some(isWorking);
 }
 
 /** セッションの agent・workflow の run のうち、今動いているものの数 (DR-0054
  * §4 の末尾の active agent の数): 最上位の agent のうち、自身か子孫が動いて
- * いるもの (`effectiveState`) と、終わっていない run (`isRunLive`) を 1 つ 1 と
+ * いるもの (`isWorking`) と、終わっていない run (`isRunLive`) を 1 つ 1 と
  * 数える。子の agent は親の行に、run の中の agent は run に含めて別に数えない。
  * 仕事待ち (idle) と完了したものは数えない。 */
 export function workingAgentCount(tree: AgentTreeGroups | undefined): number {
   if (tree === undefined) return 0;
-  const agents = tree.agents.filter((node) => WORKING_STATES.has(effectiveState(node))).length;
+  const agents = tree.agents.filter(isWorking).length;
   return agents + tree.workflows.filter(isRunLive).length;
 }
 

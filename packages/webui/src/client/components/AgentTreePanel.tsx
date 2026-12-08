@@ -12,7 +12,7 @@
 //   の idle の判定もこの tick で行う
 import type { SessionStatusSnapshot } from "@ccmsg/protocol";
 import { createContext } from "preact";
-import { useContext, useId, useState } from "preact/hooks";
+import { useContext, useId, useMemo, useState } from "preact/hooks";
 import type { AgentRef } from "../locator.ts";
 import { useSecondTick } from "../useSecondTick.ts";
 import { formatCoarseDuration } from "../utils.ts";
@@ -21,6 +21,7 @@ import {
   buildAgentTree,
   countRows,
   engineText,
+  inactiveKeys,
   isShown,
   type PhaseRowView,
   type RunRowView,
@@ -28,12 +29,13 @@ import {
   type TreeRowView,
 } from "./agent-tree-rows.ts";
 
-/** 描画の時刻と、inactive の行を表示するか。行ごとに interval を張らず、
- * パネルが 1 本の秒 tick を配る。 */
-const ViewContext = createContext<{ now: number; showInactive: boolean }>({
-  now: 0,
-  showInactive: false,
-});
+/** 描画の時刻、その時刻で inactive な行の key、inactive の行を表示するか。行
+ * ごとに interval を張らず、パネルが 1 本の秒 tick を配る。 */
+const ViewContext = createContext<{
+  now: number;
+  inactive: ReadonlySet<string>;
+  showInactive: boolean;
+}>({ now: 0, inactive: new Set(), showInactive: false });
 
 function Elapsed({ at }: { at: number | undefined }) {
   const { now } = useContext(ViewContext);
@@ -71,8 +73,8 @@ function EmptyCaret() {
 
 /** 表示する子の行。表示しない行は、その子孫も表示しない。 */
 function Children({ rows }: { rows: readonly TreeRowView[] }) {
-  const { now, showInactive } = useContext(ViewContext);
-  const shown = rows.filter((row) => isShown(row, now, showInactive));
+  const { inactive, showInactive } = useContext(ViewContext);
+  const shown = rows.filter((row) => isShown(row, inactive, showInactive));
   if (shown.length === 0) return null;
   return (
     <ul class="agent-tree-children">
@@ -198,16 +200,31 @@ export function AgentTreePanel({
   // 開くたびに off から始める (DR-0072 §18)。
   const [showInactive, setShowInactive] = useState(false);
   const checkboxId = useId();
-  const main = buildAgentTree({
-    sid,
-    status: sessionStatus,
-    ...(lastActivityAt !== undefined ? { lastActivityAt } : {}),
-    current: currentAgent ?? null,
-  });
-  const rows = sortTree(main.children, now);
-  const count = countRows(rows, now);
+  // 木の構築・並び・数は、入力か inactive の行が変わった時のみ計算する。秒の
+  // tick に依存するのは inactive の判定のみ。
+  const agentRef = currentAgent ?? null;
+  const main = useMemo(
+    () =>
+      buildAgentTree({
+        sid,
+        status: sessionStatus,
+        ...(lastActivityAt !== undefined ? { lastActivityAt } : {}),
+        current: agentRef,
+      }),
+    [sid, sessionStatus, lastActivityAt, agentRef],
+  );
+  const inactiveNow = inactiveKeys(main.children, now);
+  const inactiveKey = [...inactiveNow].join("\n");
+  // 同じ inactive の行の間は、同じ集合を使い続ける (並びと数を計算し直さない)。
+  const inactive = useMemo(
+    () => new Set(inactiveKey === "" ? [] : inactiveKey.split("\n")),
+    [inactiveKey],
+  );
+  const rows = useMemo(() => sortTree(main.children, inactive), [main, inactive]);
+  const count = useMemo(() => countRows(rows, inactive), [rows, inactive]);
+  const view = useMemo(() => ({ now, inactive, showInactive }), [now, inactive, showInactive]);
   return (
-    <ViewContext.Provider value={{ now, showInactive }}>
+    <ViewContext.Provider value={view}>
       <div class="agent-tree-panel">
         {count.total > 0 ? (
           <div class="agent-tree-header">

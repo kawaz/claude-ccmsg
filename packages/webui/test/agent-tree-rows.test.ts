@@ -14,6 +14,7 @@ import {
   countRows,
   engineText,
   IDLE_INACTIVE_MS,
+  inactiveKeys,
   isInactive,
   isShown,
   MODEL_FAMILIES,
@@ -326,7 +327,7 @@ describe("各層の並び (DR-0072 §4・§11)", () => {
       rowOf({ name: "alpha", model: "alpha-1" }),
       ...MODEL_FAMILIES.toReversed().map((family) => rowOf({ name: family, model: family })),
     ];
-    expect(sortLayer(rows, NOW).map(nameOf)).toEqual([
+    expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
       "mythos",
       "fable",
       "carbon",
@@ -348,7 +349,7 @@ describe("各層の並び (DR-0072 §4・§11)", () => {
     const rows = ["low", undefined, "max", "medium", "xhigh", "high"].map((effort) =>
       rowOf({ name: effort ?? "none", model: "opus", effort }),
     );
-    expect(sortLayer(rows, NOW).map(nameOf)).toEqual([
+    expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
       "max",
       "xhigh",
       "high",
@@ -365,7 +366,7 @@ describe("各層の並び (DR-0072 §4・§11)", () => {
       rowOf({ name: "working-new", model: "opus", activity: "working", at: NOW - 1_000 }),
       rowOf({ name: "idle-stale", model: "opus", activity: "idle", at: NOW - IDLE_INACTIVE_MS }),
     ];
-    expect(sortLayer(rows, NOW).map(nameOf)).toEqual([
+    expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
       "working-new",
       "working-old",
       "ended-new",
@@ -388,7 +389,7 @@ describe("各層の並び (DR-0072 §4・§11)", () => {
         agy_conversations: [conversation({ description: "agy" })],
       }),
     );
-    expect(sortTree(main.children, NOW).map(nameOf)).toEqual([
+    expect(sortTree(main.children, inactiveKeys(main.children, NOW)).map(nameOf)).toEqual([
       "agy",
       "agent",
       "wf_00000002-bbb",
@@ -528,9 +529,84 @@ describe("inactive の判定 (DR-0072 §5・§14・§15)", () => {
     const p = agentRow(main.children, "parent-done");
     const q = agentRow(main.children, "parent-done-2");
     expect(isInactive(p, NOW)).toBe(true);
-    expect(isShown(p, NOW, false)).toBe(true);
-    expect(isShown(q, NOW, false)).toBe(false);
-    expect(isShown(q, NOW, true)).toBe(true);
+    expect(isShown(p, inactiveKeys([p], NOW), false)).toBe(true);
+    expect(isShown(q, inactiveKeys([q], NOW), false)).toBe(false);
+    expect(isShown(q, inactiveKeys([q], NOW), true)).toBe(true);
+  });
+
+  // inactive でない子孫を持つ行は表示する: 完了した subagent が開始した、プロセスの残る
+  // agy の会話 (30 分未満の idle) は、その subagent の行の下に表示され、数にも入る。
+  test("inactive でない子孫を持つ行は、自分が inactive でも表示する", () => {
+    const main = tree(
+      status({
+        agent_tree: {
+          agents: [node({ agent_id: "p", description: "parent-done", state: "completed" })],
+          workflows: [],
+        },
+        agy_conversations: [
+          conversation({
+            description: "agy-idle",
+            agent_id: "p",
+            last_at: "2026-12-08T11:55:00.000Z",
+          }),
+        ],
+      }),
+    );
+    const p = agentRow(main.children, "parent-done");
+    const inactive = inactiveKeys(main.children, NOW);
+    expect(inactive.has(p.key)).toBe(true);
+    expect(isShown(p, inactive, false)).toBe(true);
+    expect(countRows(main.children, inactive)).toEqual({ live: 1, total: 2 });
+  });
+
+  test("選択中の TL の行とその祖先は、inactive でも表示する", () => {
+    const main = buildAgentTree({
+      sid: "s1",
+      status: status({
+        agent_tree: {
+          agents: [
+            node({
+              agent_id: "p",
+              description: "parent-done",
+              state: "completed",
+              children: [node({ agent_id: "c", description: "child-done", state: "completed" })],
+            }),
+          ],
+          workflows: [],
+        },
+      }),
+      current: { agentId: "c" },
+    });
+    const p = agentRow(main.children, "parent-done");
+    const c = agentRow(main.children, "child-done");
+    const inactive = inactiveKeys(main.children, NOW);
+    expect(inactive.has(c.key)).toBe(true);
+    expect(isShown(p, inactive, false)).toBe(true);
+    expect(isShown(c, inactive, false)).toBe(true);
+  });
+
+  test("動作中の run の phase は、未開始でも表示する。終了した run の phase は inactive", () => {
+    const phases = [
+      { index: 1, title: "済み", done: 1, total: 1, members: [] },
+      { index: 2, title: "未開始", done: 0, total: 0, members: [] },
+    ];
+    const live = tree(
+      status({ agent_tree: { agents: [], workflows: [run({ done: 1, total: 2, phases })] } }),
+    );
+    const ended = tree(
+      status({ agent_tree: { agents: [], workflows: [run({ done: 1, total: 1, phases })] } }),
+    );
+    const phaseRows = (main: AgentRowView) => main.children[0]?.children ?? [];
+    for (const phase of phaseRows(live)) {
+      expect(isShown(phase, inactiveKeys(live.children, NOW), false)).toBe(true);
+    }
+    expect(phaseRows(live).map((p) => (p.kind === "phase" ? p.empty : null))).toEqual([
+      false,
+      true,
+    ]);
+    for (const phase of phaseRows(ended)) {
+      expect(isInactive(phase, NOW)).toBe(true);
+    }
   });
 
   test("終了した run は inactive、動作中の run は表示する", () => {
@@ -546,8 +622,8 @@ describe("inactive の判定 (DR-0072 §5・§14・§15)", () => {
       }),
     );
     const [ended, live] = main.children;
-    expect(ended !== undefined && isShown(ended, NOW, false)).toBe(false);
-    expect(live !== undefined && isShown(live, NOW, false)).toBe(true);
+    expect(ended !== undefined && isShown(ended, inactiveKeys([ended], NOW), false)).toBe(false);
+    expect(live !== undefined && isShown(live, inactiveKeys([live], NOW), false)).toBe(true);
   });
 });
 
@@ -574,6 +650,9 @@ describe("見出しの数 (DR-0072 §9)", () => {
       }),
     );
     // live: a, m (active)。inactive: f (completed)、agy の会話 (プロセス無し)、子 (時刻無しの idle)。
-    expect(countRows(main.children, NOW)).toEqual({ live: 2, total: 5 });
+    expect(countRows(main.children, inactiveKeys(main.children, NOW))).toEqual({
+      live: 2,
+      total: 5,
+    });
   });
 });

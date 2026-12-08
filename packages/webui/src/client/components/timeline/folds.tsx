@@ -292,10 +292,14 @@ const MemoLineView = memo(LineView);
 // ThinkingSegment (auto-opening thinking + defaulting to ja when expanded).
 function FoldGroup({
   entries,
+  anchor,
   translationAvailability,
   searchCtx,
 }: {
   entries: FoldEntries;
+  /** The offset the group is keyed by when not its first entry's
+   * (fold-tree.ts's anchorFoldGroups). */
+  anchor?: number;
   translationAvailability: TranslationAvailability;
   searchCtx: TLSearchCtx | undefined;
 }) {
@@ -304,7 +308,7 @@ function FoldGroup({
   // The auto-open settings are this group's *default*; Timeline drops every
   // stored override when their revision changes, so a settings edit lands here
   // without the store having to know what any group's default is.
-  const { open, mountBody, setOpen } = useFoldOpen(foldGroupKey(entries), groupAutoOpen);
+  const { open, mountBody, setOpen } = useFoldOpen(foldGroupKey(entries, anchor), groupAutoOpen);
   const thinkingCount = useMemo(
     () =>
       entries.filter(

@@ -23,10 +23,11 @@
 //   is near the bottom (useStickToBottom); the toolbar's ⤒ ⤓ and the
 //   ↓先頭に移動↓ below the view are ScrollButtons'.
 import type { AgyConversationSummary } from "@ccmsg/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useApp } from "../../context.ts";
 import { agyName } from "../../agy-note.ts";
 import { agyTimelineLines, type StepOutput, truncatedOutputSteps } from "../../agy-transcript.ts";
+import { anchorFoldGroups, anchorOf } from "../../fold-tree.ts";
 import { timelineHref, type AgentRef } from "../../locator.ts";
 import type { TimelineState } from "../../store.ts";
 import { useScrollHold } from "../../useScrollHold.ts";
@@ -160,7 +161,14 @@ export function AgyTimeline({
       raw: rawLookup(raws, start, offsets, sources),
     };
   }, [raws, start, agyid, outputs]);
-  const groups = model.groups;
+  // The fold groups keep the keys they were drawn with when older lines join
+  // them in front (DR-0073 §11): their open state and the scroll's anchor
+  // stay. The keys of the last render are what the groups are kept at.
+  const drawnFolds = useRef<ReadonlySet<number>>(new Set());
+  const groups = useMemo(() => anchorFoldGroups(model.groups, drawnFolds.current), [model.groups]);
+  useLayoutEffect(() => {
+    drawnFolds.current = new Set(groups.flatMap((g) => (g.kind === "fold" ? [anchorOf(g)] : [])));
+  }, [groups]);
   // A result step's position is landed on, and shown selected, at the card
   // of its call (DR-0073 §7). A click writes the call's step.
   const shownPosition = model.drawnAt.get(urlPosition) ?? urlPosition;
@@ -281,8 +289,11 @@ export function AgyTimeline({
                               if (group.kind === "fold") {
                                 return (
                                   <MemoFoldGroup
-                                    key={group.entries[0].offset}
+                                    key={anchorOf(group)}
                                     entries={group.entries}
+                                    {...(group.anchor !== undefined
+                                      ? { anchor: group.anchor }
+                                      : {})}
                                     translationAvailability={translationAvailability}
                                     searchCtx={undefined}
                                   />

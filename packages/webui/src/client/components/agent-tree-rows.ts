@@ -16,6 +16,7 @@ import { agyName } from "../agy-note.ts";
 import { agentTimelineHref, timelineHref, type AgentRef } from "../locator.ts";
 import { buildWorkflowDrilldown, dedupeWorkflowRunsByRunId } from "../session-status-view.ts";
 import {
+  WORKING_STATES,
   agentNodeHref,
   countNodeErrors,
   countPhaseErrors,
@@ -127,14 +128,14 @@ export interface PhaseRowView {
   errorCount: number;
   /** 宣言済みで、まだ member も数も無い phase。 */
   empty: boolean;
+  /** phase の run が終了している。 */
+  runEnded: boolean;
   at: number | undefined;
   children: TreeRowView[];
 }
 
 export type TreeRowView = AgentRowView | RunRowView | PhaseRowView;
 
-/** 動いている state (spawned は起動の指令で動いている teammate)。 */
-const WORKING_STATES = new Set(["active", "running", "progress", "spawned"]);
 /** idle として 30 分の規則に掛ける state。pending はまだ始まっていない
  * workflow の member。 */
 const IDLE_STATES = new Set(["idle", "pending"]);
@@ -147,13 +148,13 @@ function activityOf(state: string): Activity {
 
 /** 行が inactive か (DR-0072 §5): 終わったもの・分からない state・最後に動いて
  * から 30 分以上たった idle・時刻の無い idle。run は終了したもの、phase は
- * 配下の行がすべて inactive のもの。 */
+ * 終了した run のもの (動作中の run の phase は、未開始でも inactive でない)。 */
 export function isInactive(row: TreeRowView, now: number): boolean {
   switch (row.kind) {
     case "run":
       return row.ended;
     case "phase":
-      return row.children.every((child) => isInactive(child, now));
+      return row.runEnded;
     default:
       if (row.activity === "working") return false;
       if (row.activity === "ended") return true;
@@ -161,38 +162,61 @@ export function isInactive(row: TreeRowView, now: number): boolean {
   }
 }
 
-/** 子孫に動いている行があるか。 */
-export function hasWorkingDescendant(row: TreeRowView): boolean {
+/** 木の行のうち、時刻 `now` で inactive な行の key。inactive の判定のみが
+ * 時刻に依存し、並びと表示と数はこの集合から決める。 */
+export function inactiveKeys(rows: readonly TreeRowView[], now: number): Set<string> {
+  const keys = new Set<string>();
+  const walk = (list: readonly TreeRowView[]): void => {
+    for (const row of list) {
+      if (isInactive(row, now)) keys.add(row.key);
+      walk(row.children);
+    }
+  };
+  walk(rows);
+  return keys;
+}
+
+/** 子孫に inactive でない行があるか。 */
+function hasLiveDescendant(row: TreeRowView, inactive: ReadonlySet<string>): boolean {
   return row.children.some(
-    (child) =>
-      (child.kind === "run"
-        ? !child.ended
-        : child.kind !== "phase" && child.activity === "working") || hasWorkingDescendant(child),
+    (child) => !inactive.has(child.key) || hasLiveDescendant(child, inactive),
   );
 }
 
-/** 行を表示するか: inactive を表示する時、inactive でない時、動いている子孫を
- * 持つ時 (DR-0072 §5)。表示しない行の子孫も表示しない。 */
-export function isShown(row: TreeRowView, now: number, showInactive: boolean): boolean {
-  return showInactive || !isInactive(row, now) || hasWorkingDescendant(row);
+/** 行か子孫が選択中の TL の行か。 */
+function holdsCurrent(row: TreeRowView): boolean {
+  return (
+    (row.kind !== "run" && row.kind !== "phase" && row.current) || row.children.some(holdsCurrent)
+  );
 }
 
-/** 見出しの数 (DR-0072 §9): main 以外の agent・agy の会話・agy の子孫の行の
- * うち、inactive でないもの (live) と全部 (total)。run と phase の行は数えない。 */
+/** 行を表示するか: inactive を表示する時、inactive でない時、inactive でない
+ * 子孫を持つ時 (DR-0072 §5)、選択中の TL の行かその祖先の時。表示しない行の
+ * 子孫も表示しない。 */
+export function isShown(
+  row: TreeRowView,
+  inactive: ReadonlySet<string>,
+  showInactive: boolean,
+): boolean {
+  return (
+    showInactive || !inactive.has(row.key) || hasLiveDescendant(row, inactive) || holdsCurrent(row)
+  );
+}
+
+/** 見出しの数 (DR-0072 §9): agent の形の行 (agent・fork・member・agy の会話・
+ * agy の子孫) のうち、inactive でないもの (live) と全部 (total)。run と phase
+ * の行は数えない。 */
 export function countRows(
   rows: readonly TreeRowView[],
-  now: number,
-): {
-  live: number;
-  total: number;
-} {
+  inactive: ReadonlySet<string>,
+): { live: number; total: number } {
   let live = 0;
   let total = 0;
   const walk = (list: readonly TreeRowView[]): void => {
     for (const row of list) {
       if (row.kind !== "run" && row.kind !== "phase") {
         total++;
-        if (!isInactive(row, now)) live++;
+        if (!inactive.has(row.key)) live++;
       }
       walk(row.children);
     }
@@ -205,7 +229,10 @@ export function countRows(
  * → inactive でないもの → 最後に動いた時刻の新しい順で並べ、その後に run と
  * phase の行を最後に動いた時刻の新しい順で並べる (追加の決定 1)。同じ順位は
  * 渡された順 (daemon の並び) のまま。 */
-export function sortLayer(rows: readonly TreeRowView[], now: number): TreeRowView[] {
+export function sortLayer(
+  rows: readonly TreeRowView[],
+  inactive: ReadonlySet<string>,
+): TreeRowView[] {
   const agentRows = rows.filter(
     (row): row is AgentRowView => row.kind !== "run" && row.kind !== "phase",
   );
@@ -227,7 +254,7 @@ export function sortLayer(rows: readonly TreeRowView[], now: number): TreeRowVie
     if (byModel !== 0) return byModel;
     const byEffort = effortRank(a.effort) - effortRank(b.effort);
     if (byEffort !== 0) return byEffort;
-    const byInactive = Number(isInactive(a, now)) - Number(isInactive(b, now));
+    const byInactive = Number(inactive.has(a.key)) - Number(inactive.has(b.key));
     if (byInactive !== 0) return byInactive;
     return byTime(a, b);
   });
@@ -235,8 +262,14 @@ export function sortLayer(rows: readonly TreeRowView[], now: number): TreeRowVie
 }
 
 /** 木の全部の層を並べ直したもの。 */
-export function sortTree(rows: readonly TreeRowView[], now: number): TreeRowView[] {
-  return sortLayer(rows, now).map((row) => ({ ...row, children: sortTree(row.children, now) }));
+export function sortTree(
+  rows: readonly TreeRowView[],
+  inactive: ReadonlySet<string>,
+): TreeRowView[] {
+  return sortLayer(rows, inactive).map((row) => ({
+    ...row,
+    children: sortTree(row.children, inactive),
+  }));
 }
 
 /** agent の名前 (DR-0025 §6): teammate の名前、無ければ description、無ければ
@@ -380,6 +413,7 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
         total: members.length,
         errorCount: countNodeErrors(members, resolveState),
         empty: false,
+        runEnded: !isRunLive(run),
         at: at,
         children,
       };
@@ -393,6 +427,7 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
       total: phase.total,
       errorCount: countPhaseErrors(phase, resolveState),
       empty: phase.members.length === 0 && phase.total === 0,
+      runEnded: !isRunLive(run),
       at: at,
       children,
     };

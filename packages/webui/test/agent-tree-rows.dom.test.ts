@@ -250,6 +250,43 @@ describe("inactive を表示 (DR-0072 §5・§9・§18)", () => {
     expect(labels(root)).toEqual(["main", "parent-done", "child-active"]);
   });
 
+  test("完了した agent の下の、プロセスの残る agy の会話は、agent の行ごと表示し数に入る", async () => {
+    const root = await mount(
+      withAgents([sub({ agent_id: "p", description: "parent-done", state: "completed" })], {
+        agy_conversations: [
+          {
+            agyid: "c1",
+            description: "agy-idle",
+            agent_id: "p",
+            created_at: "2026-12-08T11:00:00.000Z",
+            last_at: new Date(NOW - 5 * 60_000).toISOString(),
+            model: "gemini-4-neon-high",
+            process: "running",
+            pending: 0,
+          },
+        ],
+      }),
+    );
+    expect(labels(root)).toEqual(["main", "parent-done", "agy-idle"]);
+    expect(root.querySelector(".agent-tree-count")?.textContent).toBe("(1 live / 2)");
+  });
+
+  test("選択中の TL の行とその祖先は、inactive でも既定で表示する", async () => {
+    const root = await mount(
+      withAgents([
+        sub({
+          agent_id: "p",
+          description: "parent-done",
+          state: "completed",
+          children: [sub({ agent_id: "c", description: "child-done", state: "completed" })],
+        }),
+        sub({ agent_id: "q", description: "other-done", state: "completed" }),
+      ]),
+      { currentAgent: { agentId: "c" } },
+    );
+    expect(labels(root)).toEqual(["main", "parent-done", "child-done"]);
+  });
+
   test("チェックボックスの状態は保持しない: 開き直すと off", async () => {
     const first = await mount(MIXED);
     await act(() => checkbox(first).click());
@@ -315,6 +352,35 @@ describe("workflow の run と phase (DR-0072 の追加の決定 1)", () => {
     expect(member?.querySelector(".agent-tree-engine")?.textContent).toBe("[sonnet/medium]");
     expect(member?.querySelector("a")?.getAttribute("href")).toBe(
       "/s/s1/timeline/agent/wf/wf_00000001-aaa/m1",
+    );
+  });
+
+  test("動作中の run の未開始の phase は、off でも淡色で表示する", async () => {
+    const root = await mount(
+      status({
+        agent_tree: {
+          agents: [],
+          workflows: [
+            {
+              workflow_id: "wf_00000001-aaa",
+              done: 1,
+              total: 2,
+              phases: [
+                { index: 1, title: "済み", done: 1, total: 1, members: [] },
+                { index: 2, title: "未開始", done: 0, total: 0, members: [] },
+              ],
+              unassigned: [],
+            },
+          ],
+        },
+      }),
+    );
+    const run = root.querySelector(".agent-tree-workflow-run-row");
+    await act(() => run?.querySelector<HTMLButtonElement>(".agent-tree-caret")?.click());
+    const titles = [...root.querySelectorAll(".agent-tree-phase-title")].map((e) => e.textContent);
+    expect(titles).toEqual(["済み", "未開始"]);
+    expect(root.querySelector(".agent-tree-phase-empty .agent-tree-phase-title")?.textContent).toBe(
+      "未開始",
     );
   });
 

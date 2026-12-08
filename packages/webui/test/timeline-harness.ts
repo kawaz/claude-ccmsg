@@ -51,6 +51,8 @@ export class FakeTranscriptWs {
   /** How many of the next transcript_subscribe the daemon refuses
    * (`session_not_found`, as before the session registered). */
   refuseSubscribes = 0;
+  /** The size transcript_subscribe answers, where its events start. */
+  subscribeSize = 0;
   readonly forkOrigins: string[] = [];
   /** agy_response_read の要求 (送られた順)。 */
   readonly agyResponseReads: Array<{ agyid: string; seq: number }> = [];
@@ -113,7 +115,7 @@ export class FakeTranscriptWs {
             error: { code: "session_not_found", msg: `unknown session: ${sid}` },
           });
         }
-        return Promise.resolve({ ok: true, sid, size: 0 });
+        return Promise.resolve({ ok: true, sid, size: this.subscribeSize });
       },
       transcriptUnsubscribe: (sid, agent) => {
         if (agent !== undefined) this.agentUnsubscribes.push({ sid, agent });

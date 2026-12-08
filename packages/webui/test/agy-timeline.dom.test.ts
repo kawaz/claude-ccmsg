@@ -332,4 +332,30 @@ describe("AgyTimeline's older pages (DR-0073 §11)", () => {
     expect(same).toBe(group);
     expect(group.open).toBe(true);
   });
+
+  // DR-0073 §11: 過去分の末尾が fold の行で、窓の先頭の fold の群と結合する場合も、群は
+  // 描画済みの key のまま残り、読み手の開閉が保持される。
+  test("a fold group that the older page's fold lines join in front keeps its state", async () => {
+    const thinking = (index: number, text: string) =>
+      JSON.stringify({ step_index: index, type: "PLANNER_RESPONSE", thinking: text });
+    const older = [
+      JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "見て" }),
+      thinking(1, "前の考え"),
+    ];
+    const tail = [thinking(2, "後の考え"), step(3, "答え 3")];
+    const { root, ws } = await open(tail, { start: endOf(older, 0) });
+    const group = root.querySelector("details.tl-fold-group");
+    if (!(group instanceof HTMLDetailsElement)) throw new Error("expected the fold group");
+    const opened = !group.open;
+    await act(() => {
+      group.open = opened;
+      group.dispatchEvent(new Event("toggle"));
+    });
+    await act(() => olderButtons(root)[0]?.click());
+    await ws.lastRead().answer(page(older, 0));
+    const groups = [...root.querySelectorAll("details.tl-fold-group")];
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toBe(group);
+    expect(group.open).toBe(opened);
+  });
 });

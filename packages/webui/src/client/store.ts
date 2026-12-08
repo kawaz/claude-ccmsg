@@ -840,6 +840,17 @@ export type Action =
       end: number;
       size: number;
     }
+  // A subscribe's reply (transcript_subscribe): the size its events start
+  // from. A cache that ends before it missed what was written between its read
+  // and the subscribe, which no event will carry: see applyTimelineBehind.
+  | {
+      type: "timeline/subscribed";
+      sid: string;
+      /** The agent whose transcript was subscribed (DR-0025 §4); absent for
+       * the session's own. */
+      agent?: AgentRef;
+      size: number;
+    }
   // Drops the cached transcript of sessions whose SessionView has been
   // evicted from App's LRU (see session-view-cache.ts's
   // evictedSessionViewSids for why the transcript specifically, and why the
@@ -1264,6 +1275,26 @@ function applyTimelineTail(
     size: action.size,
   };
   sessionTrees.set(action.sid, { ...tree, timeline });
+  return { ...state, sessionTrees };
+}
+
+/** A subscribe answered with the size its events start from: a cache of the
+ * same transcript that is loaded and ends before it is behind by what was
+ * written between its read and the subscribe, which no event carries, so it
+ * is flagged `needsResync` (the loader reads on from its `end`, as for a
+ * push that does not line up). */
+function applyTimelineSubscribed(
+  state: AppState,
+  action: Extract<Action, { type: "timeline/subscribed" }>,
+): AppState {
+  const cached = action.sid === state.currentSid ? state.currentAgent : null;
+  if (agentRefKey(action.agent ?? null) !== agentRefKey(cached)) return state;
+  const tree = state.sessionTrees.get(action.sid);
+  const prev = tree?.timeline;
+  if (tree === undefined || prev === undefined) return state;
+  if (prev.status !== "loaded" || prev.needsResync || action.size <= prev.end) return state;
+  const sessionTrees = new Map(state.sessionTrees);
+  sessionTrees.set(action.sid, { ...tree, timeline: { ...prev, needsResync: true } });
   return { ...state, sessionTrees };
 }
 
@@ -1713,6 +1744,8 @@ export function reducer(state: AppState, action: Action): AppState {
       return applyTimelineLoaded(state, action);
     case "timeline/tail":
       return applyTimelineTail(state, action);
+    case "timeline/subscribed":
+      return applyTimelineSubscribed(state, action);
     case "session-status/loaded": {
       const sessionStatuses = new Map(state.sessionStatuses);
       sessionStatuses.set(action.sid, action.snapshot);
