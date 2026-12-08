@@ -29,6 +29,10 @@ export const AgentMetaSchema = v.looseObject({
   /** The id of the Agent tool call that spawned a subagent, in its parent's
    * transcript. */
   toolUseId: v.optional(v.string()),
+  /** The agent id of the subagent whose Agent call spawned it. Claude Code
+   * records it for an agent a subagent spawned, not for one the session
+   * itself spawned. */
+  parentAgentId: v.optional(v.string()),
   /** Whether a plugin's `$.agent.spawn` started it. */
   pluginSteered: v.optional(v.boolean()),
 });

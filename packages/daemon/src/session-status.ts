@@ -1475,10 +1475,11 @@ async function readAgentToolUseIds(file: string, out: StartedIds): Promise<void>
  * Approach:
  *
  * 1. Enumerate `agent-*.meta.json` under `subagents/`.
- * 2. For each meta with `toolUseId`, locate its parent transcript by
- *    scanning the root `<rootSid>.jsonl` and each subagent `.jsonl` for a
- *    matching `Agent` tool_use id. Meta files without a `toolUseId` (agent-
- *    teams teammates) attach directly under the root session.
+ * 2. For each meta with `toolUseId`, take its `parentAgentId`, or else
+ *    locate its parent transcript by scanning the root `<rootSid>.jsonl` and
+ *    each subagent `.jsonl` for a matching `Agent` tool_use id (findParent).
+ *    Meta files without a `toolUseId` (agent-teams teammates) attach directly
+ *    under the root session.
  * 3. Assemble the tree, drop nodes exceeding `MAX_AGENT_TREE_DEPTH`, and
  *    orphan-fallback (attach to root) for nodes whose parent transcript
  *    couldn't be located — parent likely rotated or was never captured.
@@ -1578,12 +1579,33 @@ export async function readAgentTree(
     subagentIdMaps.set(m.agentId, ids);
   }
 
-  function findParent(toolUseId: string): string | null | undefined {
-    if (rootAgentIds.ids.has(toolUseId)) return null; // root is parent
-    for (const [parentAgentId, started] of subagentIdMaps) {
-      if (started.ids.has(toolUseId)) return parentAgentId;
+  const forkIds = new Set(metas.filter((m) => isFork(m.meta)).map((m) => m.agentId));
+
+  /** The parent of agent `m`: null for the session itself, undefined when no
+   * transcript names it (orphan). DR-0025 §2: a meta.json's `parentAgentId`
+   * names it when it is one of the agents read here. Otherwise it is the
+   * transcript holding the `Agent` tool_use of the meta.json's `toolUseId`,
+   * leaving out the agent's own and preferring the session's, then a non-fork
+   * agent's, then a fork's — a fork's transcript copies its parent's
+   * conversation, its own spawning tool_use included, so only a fork's
+   * transcript holds a copy. */
+  function findParent(m: AgentMetaFile, toolUseId: string): string | null | undefined {
+    const { parentAgentId } = m.meta;
+    if (
+      parentAgentId !== undefined &&
+      parentAgentId !== m.agentId &&
+      subagentIdMaps.has(parentAgentId)
+    ) {
+      return parentAgentId;
     }
-    return undefined; // orphan
+    if (rootAgentIds.ids.has(toolUseId)) return null; // root is parent
+    let forkParent: string | undefined;
+    for (const [agentId, started] of subagentIdMaps) {
+      if (agentId === m.agentId || !started.ids.has(toolUseId)) continue;
+      if (!forkIds.has(agentId)) return agentId;
+      forkParent ??= agentId;
+    }
+    return forkParent; // undefined = orphan
   }
 
   /** The agent whose transcript has the Workflow result of run `runId`, or
@@ -1609,7 +1631,7 @@ export async function readAgentTree(
     if (isTeammate || toolUseId === undefined) {
       parentAgentId = null;
     } else {
-      const found = findParent(toolUseId);
+      const found = findParent(m, toolUseId);
       parentAgentId = found === undefined ? null : found;
     }
 
@@ -1774,14 +1796,16 @@ function regularFileNames(entries: readonly fs.Dirent[]): ReadonlySet<string> {
   return new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
 }
 
+/** Whether an agent was started as a fork of its parent's conversation
+ * (DR-0072, "確かめたこと"). */
+function isFork(meta: AgentMeta): boolean {
+  return meta.agentType === "fork";
+}
+
 /** Whether an agent is a btw's fork, which the web UI shows as its btw
  * (DR-0060 §2): a fork a plugin started under the module's FORK_DESCRIPTION. */
 function isBtwFork(meta: AgentMeta): boolean {
-  return (
-    meta.agentType === "fork" &&
-    meta.description === FORK_DESCRIPTION &&
-    meta.pluginSteered === true
-  );
+  return isFork(meta) && meta.description === FORK_DESCRIPTION && meta.pluginSteered === true;
 }
 
 /** `subagents/` や `subagents/workflows/<runId>/` から `agent-<agentId>.meta.json` を

@@ -1397,6 +1397,137 @@ describe("agent tree from meta.json", () => {
     }
   });
 
+  describe("fork の親", () => {
+    // fork の meta.json の形 (DR-0072 の「確かめたこと」)。
+    const FORK = { agentType: "fork", isFork: true, model: "inherit" };
+
+    /** 木の各ノードの子の agent id (並びは last_activity_ms の順なので集合で見る)
+     * と、最上段の agent id。木に現れない agent はどちらにも出ない。 */
+    function shape(tree: Awaited<ReturnType<typeof readAgentTree>>): {
+      roots: string[];
+      children: Record<string, string[]>;
+    } {
+      const children: Record<string, string[]> = {};
+      type Node = NonNullable<typeof tree>["agents"][number];
+      const walk = (nodes: readonly Node[]): void => {
+        for (const n of nodes) {
+          children[n.agent_id] = n.children.map((c) => c.agent_id).toSorted();
+          walk(n.children);
+        }
+      };
+      walk(tree?.agents ?? []);
+      return { roots: (tree?.agents ?? []).map((n) => n.agent_id).toSorted(), children };
+    }
+
+    // 何を保証するか (DR-0025 §2): fork の transcript は親の会話の複製を持ち、自分を
+    // 起動した Agent の tool_use と、それより前に親が起動した agent の tool_use も含む。
+    // meta.json に parentAgentId がある agent (subagent が起動した agent) は、その値を
+    // 親とし、fork 自身や同じ会話を複製した別の fork を親としない。
+    // セッション自身が起動した fork (parentAgentId なし) はセッションの直下に置く。
+    // plugin が起動した fork で、起動の tool_use が自分の transcript にのみあるものは、
+    // 親が見つからないノードとして最上段に置く。btw の fork (DR-0060) は木に入れず、
+    // その transcript の複製は他の agent の親の決定に影響しない。
+    test("parentAgentId のある agent は、その値の agent を親とする (深さ 0 と 1 以上の fork、fork の fork、btw の fork)", async () => {
+      const dir = fixtureDir("session-status");
+      try {
+        const rootFile = `${dir}.jsonl`;
+        fs.writeFileSync(rootFile, [agentUse("t-s"), agentUse("t-f0")].join("\n") + "\n");
+        // セッション自身が起動した subagent。子を 1 つと fork を 2 つ起動した
+        writeMeta(dir, "as", { agentType: "general-purpose", toolUseId: "t-s", spawnDepth: 0 });
+        writeTranscript(dir, "as", [agentUse("t-c"), agentUse("t-f1"), agentUse("t-f2")]);
+        writeMeta(dir, "ac", {
+          agentType: "Explore",
+          toolUseId: "t-c",
+          parentAgentId: "as",
+          spawnDepth: 1,
+        });
+        // セッション自身が起動した fork: セッションの会話の複製を持つ
+        writeMeta(dir, "af0", { ...FORK, toolUseId: "t-f0", spawnDepth: 1 });
+        writeTranscript(dir, "af0", [agentUse("t-s"), agentUse("t-f0")]);
+        // subagent が起動した fork: 親の会話の複製と、自分が起動した fork の tool_use を持つ
+        writeMeta(dir, "af1", { ...FORK, toolUseId: "t-f1", parentAgentId: "as", spawnDepth: 1 });
+        writeTranscript(dir, "af1", [agentUse("t-c"), agentUse("t-f1"), agentUse("t-f11")]);
+        // fork の fork
+        writeMeta(dir, "af11", {
+          ...FORK,
+          toolUseId: "t-f11",
+          parentAgentId: "af1",
+          spawnDepth: 2,
+        });
+        writeTranscript(dir, "af11", [agentUse("t-c"), agentUse("t-f1"), agentUse("t-f11")]);
+        // af1 の後に起動した fork: af1 の起動の tool_use の複製も持つ
+        writeMeta(dir, "af2", { ...FORK, toolUseId: "t-f2", parentAgentId: "as", spawnDepth: 1 });
+        writeTranscript(dir, "af2", [agentUse("t-c"), agentUse("t-f1"), agentUse("t-f2")]);
+        // btw の fork と、plugin が起動した別の fork
+        const plugin = { ...FORK, pluginSteered: true, spawnDepth: 1 };
+        writeMeta(dir, "abtw", { ...plugin, description: "ccmsg btw", toolUseId: "toolu_plug_b" });
+        writeTranscript(dir, "abtw", [agentUse("t-s"), agentUse("t-f0"), agentUse("toolu_plug_b")]);
+        writeMeta(dir, "aprobe", { ...plugin, description: "probe", toolUseId: "toolu_plug_p" });
+        writeTranscript(dir, "aprobe", [
+          agentUse("t-s"),
+          agentUse("t-f0"),
+          agentUse("toolu_plug_p"),
+        ]);
+
+        const tree = await readAgentTree(dir, rootFile, createSessionStatusState());
+        expect(shape(tree)).toEqual({
+          roots: ["af0", "aprobe", "as"],
+          children: {
+            as: ["ac", "af1", "af2"],
+            ac: [],
+            af1: ["af11"],
+            af11: [],
+            af2: [],
+            af0: [],
+            aprobe: [],
+          },
+        });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(`${dir}.jsonl`, { force: true });
+      }
+    });
+
+    // 何を保証するか (DR-0025 §2): parentAgentId の無い meta.json (Claude Code 2.1.202
+    // より前の記録) は、toolUseId の Agent の tool_use を持つ transcript から親を決める。
+    // 自分の transcript は候補から除き、セッション自身、fork でない agent、fork の順に
+    // 優先する (複製を持つのは fork の transcript のみ)。
+    test("parentAgentId の無い agent は、自分を除き、fork でない agent の transcript を fork の transcript より優先して親とする", async () => {
+      const dir = fixtureDir("session-status");
+      try {
+        const rootFile = `${dir}.jsonl`;
+        fs.writeFileSync(rootFile, `${agentUse("t-s")}\n`);
+        writeMeta(dir, "as", { agentType: "general-purpose", toolUseId: "t-s", spawnDepth: 0 });
+        writeTranscript(dir, "as", [agentUse("t-c"), agentUse("t-f"), agentUse("t-sib")]);
+        writeMeta(dir, "ac", { agentType: "Explore", toolUseId: "t-c", spawnDepth: 1 });
+        // as が起動した fork。自分が起動した fork (ag) の tool_use を持つ
+        writeMeta(dir, "af", { ...FORK, toolUseId: "t-f", spawnDepth: 1 });
+        writeTranscript(dir, "af", [agentUse("t-c"), agentUse("t-f"), agentUse("t-g")]);
+        // fork の fork
+        writeMeta(dir, "ag", { ...FORK, toolUseId: "t-g", spawnDepth: 2 });
+        writeTranscript(dir, "ag", [agentUse("t-c"), agentUse("t-f"), agentUse("t-g")]);
+        // af の後に as が起動した fork: ac と af の起動の tool_use の複製を持つ
+        writeMeta(dir, "aa-sib", { ...FORK, toolUseId: "t-sib", spawnDepth: 1 });
+        writeTranscript(dir, "aa-sib", [agentUse("t-c"), agentUse("t-f"), agentUse("t-sib")]);
+
+        const tree = await readAgentTree(dir, rootFile, createSessionStatusState());
+        expect(shape(tree)).toEqual({
+          roots: ["as"],
+          children: {
+            as: ["aa-sib", "ac", "af"],
+            "aa-sib": [],
+            ac: [],
+            af: ["ag"],
+            ag: [],
+          },
+        });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(`${dir}.jsonl`, { force: true });
+      }
+    });
+  });
+
   test("depth cap は MAX_AGENT_TREE_DEPTH (5) を超える子孫を切り捨てる", async () => {
     // depth 0..6 の直列に並べて、depth ≤ 5 だけが tree に残ることを確認する。
     const dir = fixtureDir("session-status");

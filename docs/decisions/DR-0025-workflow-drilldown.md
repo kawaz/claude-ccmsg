@@ -77,6 +77,8 @@ flowchart LR
   - **`agents`** (`subagents/` 直下のノード):
     - `meta.json` の `taskKind` が `in_process_teammate` のものは `kind: "teammate"` とし、`teammate_name` に `meta.json` の `name` を入れて最上段に置く
     - それ以外は `kind: "subagent"` とする。`meta.json` の `toolUseId` を、セッション自身および `subagents/` 直下の全ノード (teammate 含む) の transcript 内の `Agent` tool_use id と突き合わせて親を決定し、親の `children` に入れる (workflow member の transcript は親探索の対象外)。親が見つからないノードは消さずに最上段に置く
+      - 突き合わせの前に、`meta.json` の `parentAgentId` が `subagents/` 直下のノード (自分以外) を指す場合は、そのノードを親とする。Claude Code は subagent が起動した agent の `meta.json` に `parentAgentId` を記録し、セッション自身が起動した agent には記録しない (2026-12-08 の確認: `toolUseId` を持つ agent のうち、2.1.202 以降に subagent が起動した 505 件 (fork 30 件を含む) のすべてにあり、指す agent の transcript に起動の `Agent` tool_use があった。セッション自身が起動した 2,035 件にはない)
+      - 突き合わせでは、ノード自身の transcript を候補から除き、セッション自身、fork でないノード、fork のノード ([DR-0072](./DR-0072-agent-tree-one-tree.md) の「確かめたこと」の見分け方) の順に優先する。fork の transcript は親の会話の複製を持ち、自分を起動した `Agent` tool_use と、それより前に親が起動した agent の tool_use も含むため (2026-12-08 の確認: 複製の行は元の行と同じキーと `timestamp` を持ち、`agentId` は複製先の id で、行の側に複製の印は無い。複製を持つのは fork の transcript のみ)
     - 深さは最上段を 0 として最大 5 まで (それより深い子は落とす)。各段は種別を問わず `last_activity_ms` の新しい順に並べる
   - **`workflows`** (run ごとの群): `workflow_id`、run 全体の `done` / `total`、`phases` (`index` / `title` / `done` / `total` / `members`)、`unassigned`、`last_activity_ms` を持つ
     - phase の `index` は §1 の元の index (宣言順または `workflow_phase` の index) を維持し、並び順で振り直さない。`title` と `done` / `total` も §1 と同じ
