@@ -52,7 +52,7 @@ agy の会話の TL の URL は `/s/<sid>/timeline/agent/agy/<conversationId>`�
 - 子を辿る時、子の id が daemon の会話の記録 (`<state dir>/agy/<id>/conversation.json`) を持ち、その `created_by` がリクエストの `sid` でない会話は、子として辿らない (別のセッションの会話を、自分の会話の子として読ませない)
 - 残る経路: daemon の記録を持たない brain の会話は、自分の会話の `subagents/` に偽の記録を配置すれば、子として読める。親子関係は brain の内容だけでは裏付けられない
 - 読み取りは symlink を辿る ([DR-0008](./DR-0008-workspace-file-access.md)、§13): 会話のディレクトリ・`.system_generated`・`logs`・`subagents`・`steps`・transcript・`subagents/` の中の記録のファイル・`steps/<n>/output.txt` が symlink でも、要求のパスの字面で範囲内かを判定して読む
-- 範囲の確認は、daemon がセッションの状態として保持している子孫の木を参照し、リクエストのたびに記録を走査しない。木にまだ無い子 (作成直後) へのリクエストでは、その時点で 1 回のみ記録を確認して木に取り込む ([DR-0072](./DR-0072-agent-tree-one-tree.md) の追加の決定 2)。探索の件数・深さの上限は設けない
+- 範囲の確認は、daemon がセッションの状態として保持している子孫の木を参照し、リクエストのたびに記録を走査しない。木に無い agyid へのリクエストでは、読み直し中の木の読み込みのみ待つ ([DR-0072](./DR-0072-agent-tree-one-tree.md) の追加の決定 2)。探索の件数・深さの上限は設けない
 
 ### 2. メッセージごとのリンク
 
@@ -131,9 +131,13 @@ kawaz 2026-12-08: 「現状の main と同じ挙動と ui 方が当然良い」�
 - **claude の agent の TL (確認した結果)**: 本体と同じ `Timeline.tsx` で表示し、同じ `useTranscriptLoader.ts` が `transcript_read` に `agent_id` / `run_id` / `teammate` を付けて読み込む。初回は末尾の 1 MB (`TRANSCRIPT_READ_MAX_BYTES`)、過去分は `before` 付きで 5 MB (`TRANSCRIPT_READ_OLDER_MAX_BYTES`)。「↑過去分を上に読み込む↑」「↓過去分を下に読み込む↓」も本体と同じ条件で表示する。変更は無い
 - **agy の会話の TL (子孫を含む)**: claude の agent の TL と同じ仕組みで読み込む
   - `transcript_read` / `transcript_subscribe` / `transcript_unsubscribe` と `ev:"transcript"` に `agyid` を追加する (`agent_id` / `run_id` / `teammate` とは併用できない)。daemon は §1 の範囲を確認した後、本体と同じ byte offset のページング (`transcript.ts` の `transcriptReadFile`) で agy の `transcript_full.jsonl` を読む。agy がまだ transcript を作成していない会話は空として応答する
-  - 購読の応答は、その時点の transcript のサイズ (`size`) を返し、以降に追記された行を `agyid` を付けた `ev:"transcript"` で配信する。webui は本体と同じく、配信の `start` が読み込み済みの末尾と一致しない場合は `after` で読み直す。追記を検知する契機 (agy の出力の行、子孫は §10 のファイルの変更の通知) は変更しない
+  - 購読の応答は、その時点の transcript の完成した行の次の byte offset (`size`、`transcriptReadFile` と同じ行の境界) を返し、以降に追記された行を `agyid` を付けた `ev:"transcript"` で配信する。書きかけの行は、完成した時点で行全体を配信する。webui は本体と同じく、配信の `start` が読み込み済みの末尾と一致しない場合は `after` で読み直す。追記を検知する契機 (agy の出力の行、子孫は §10 のファイルの変更の通知) は変更しない。購読の開始中 (サイズの取得の後、追従の開始の前) に届いた契機は破棄されるため、根の会話でも子孫でも、追従の開始後に 1 回読み込む
+  - 初回の読み込みと購読の開始の間に追記された行は、どの配信にも含まれない。webui は購読の応答の `size` が読み込み済みの末尾より大きい場合に、末尾から `after` で読み直す (`useLiveTailSubscription.ts`、`store.ts` の `timeline/subscribed`)。本体の TL と claude の agent の TL も同じ処理を使用する
   - webui は `AgyTimeline.tsx` で、本体の TL と同じ `useTranscriptLoader` / `useLiveTailSubscription` を `agyid` で使い、セッションの TL のキャッシュ (store の `sessionTrees` の `timeline`) に読み込む。過去分のボタンと読み込み後のスクロール位置の保持は、本体の TL から `LoadOlder.tsx` に切り出して共有する
-  - 項目の key は、本体の TL と同じく行の byte offset から作る (`agy-transcript.ts` の `agyTimelineLines`)。過去分を前に追加しても、読み込み済みの項目の key と fold の開閉は変わらない
+  - 項目の key は、本体の TL と同じく行の byte offset から作る (`agy-transcript.ts` の `agyTimelineLines`)。過去分を前に追加しても、読み込み済みの項目の key と fold の開閉は変わらない。そのために次の 2 つを行う (統括 2026-12-08)
+    - 過去分の末尾が fold の行で、窓の先頭の fold の群と結合する場合: 結合後の群は、描画済みの群の key (その群の先頭の行の byte offset) を引き継ぐ (`fold-tree.ts` の `anchorFoldGroups`)。群の開閉と、過去分を上に読み込む時のスクロール位置の保持の対象 (先頭の行の要素) が維持される
+    - 範囲の先頭が tool の結果 (`GENERIC`) の行の場合: 結果は呼び出しのカードに描画されるため、呼び出しが前のページにあると、過去分の追加で独立した項目が消える。daemon は、末尾の範囲と過去分 (`before`) の範囲が tool の結果の行で始まる場合に、結果でない行 (呼び出しの行) まで範囲を前方に拡張して応答する (`agy-view.ts` の `withCallsOfResults`)。このため応答の行は `max_bytes` を超えることがある
+  - 更新前から開いている webui のタブは、削除した op (`agy_transcript_subscribe` / `agy_transcript_unsubscribe`) を送信し、daemon は形に合わないリクエストとして拒否する (daemon.log に記録する)。そのタブの agy の会話の TL は、リロードするまで追記を受け取らない。daemon の更新後の再接続で、hello の応答の版と bundle の版が異なるため、topbar のリロードボタンが「新しい版」の色と title になる (`version-guard.ts` の `manual`。protocol の major は変わらないため、赤の表示にはならない)。自動ではリロードしない。拒否された後に古いタブの TL がどう表示されるかは確認していない
   - 削除する op: `agy_transcript_subscribe` / `agy_transcript_unsubscribe` と `ev:"agy_transcript"`。hooks の bundle は変わらないため、`PROTOCOL_VERSION` は更新しない ([DR-0002](./DR-0002-daemon-supervision.md) §4、`just check-protocol-bumped` で確認)
 - **位置付きの URL**: 位置の step が読み込み済みの範囲に無い場合は、本体の TL で `seek=true` の無い位置と同じく、位置の無い URL に置き換えて末尾へ移動する (§7)。エージェントの TL は `seek=true` を持たないため (§8)、過去分を読み込んで探すことはしない
 
