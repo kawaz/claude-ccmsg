@@ -4936,7 +4936,11 @@ describe("the ccmsg tools", () => {
 // 発火する (C10、findings 2026-11-26) ため、追加後に受け取った turn.step の request が
 // 応答を含むかは確認できず、その後の (index が進んだ) turn.step か、追加後に受け取った
 // tool 結果の後の turn.step で初めて含まれたと確認できる。いずれも無いまま turn が
-// 終了したら送信する (入れ違いで取りこぼさない側に倒す)。
+// 終了したら送信する (入れ違いで取りこぼさない側に倒す)。ただし turn がユーザの中断
+// (`reason` が `aborted`) で終了した場合は送信しない (次にユーザが入力した turn の最初の
+// request に含まれる)。起床メッセージを送信してから、その loop の turn の開始を受け取る
+// までに到達した応答では送信せず、送信の失敗が分かった場合と、期限までに turn が開始
+// しなかった場合は再度送信する。
 describe("notice.append", () => {
   const RUNNING = "r1r2r3r4r5r6r7r8r";
   const WAITING = "w1w2w3w4w5w6w7w8w";
@@ -5216,16 +5220,168 @@ describe("notice.append", () => {
     expect(mainWakes(fake)).toHaveLength(1);
   });
 
-  // ユーザの Esc などで終了した turn も、含まれたと確認できなければ送信する (取りこぼさない側)。
-  test("a turn ended by an abort wakes the loop as any end does", async () => {
+  const turnAborted = async (fake: Fake, agentId?: string) => {
+    await fire(
+      fake,
+      "turn.complete",
+      { reason: "aborted", turnId: "t1", ...(agentId !== undefined ? { agentId } : {}) },
+      async () => ({ text: "" }),
+    );
+    await settle();
+  };
+
+  // ユーザの中断 (Esc、kill などの abort) で終了した turn では送信しない: 送信すると、
+  // ユーザが停止させた本体を再開し、kill された subagent を resume する。5 分の期限による
+  // 送信も行わない。
+  test("a turn the person aborted wakes nothing, then or at the deadline", async () => {
     const fake = await started();
     await turnStart(fake);
-    await append(fake, { mark: MARK, text: "{}" });
-    await fire(fake, "turn.complete", { reason: "aborted", turnId: "t1" }, async () => ({
-      text: "",
-    }));
-    await settle();
+    await step(fake, 0);
+    await append(fake, { mark: MARK, text: "a" });
+    await turnStart(fake, RUNNING);
+    await append(fake, { agentId: RUNNING, mark: MARK, text: "b" });
+    await turnAborted(fake);
+    await turnAborted(fake, RUNNING);
+    expect(mainWakes(fake)).toEqual([]);
+    expect(fake.agentSends).toEqual([]);
+    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS && !t.cancelled)).toEqual([]);
+  });
+
+  // 中断の後: 追加済みの応答は会話に残り (module は削除も再追加もしない)、次にユーザが
+  // 入力した turn の最初の request に含まれる (C10)。module はその turn で起床
+  // メッセージを送信しない。中断した turn の後に到達した応答は、従来どおり扱う。
+  test("after an abort the response is left to the turn the person starts next", async () => {
+    const fake = await started();
+    await turnStart(fake);
+    await append(fake, { mark: MARK, text: "a" });
+    await turnAborted(fake);
+    expect(fake.appended).toEqual(["agyid:c1 から:\na"]);
+    await turnStart(fake);
+    await step(fake, 0);
+    await turnComplete(fake);
+    expect(mainWakes(fake)).toEqual([]);
+    expect(fake.appended).toEqual(["agyid:c1 から:\na"]);
+    // 中断の影響はその turn の応答のみ: 次の turn で読まれないまま停止すれば送信する。
+    await turnStart(fake);
+    await append(fake, { mark: MARK, text: "b" });
+    await turnComplete(fake);
     expect(mainWakes(fake)).toHaveLength(1);
+  });
+
+  // error / refusal で終了した turn は、従来どおり含まれたと確認できなければ送信する。
+  for (const reason of ["error", "refusal"]) {
+    test(`a turn ended by ${reason} wakes the loop as an answer does`, async () => {
+      const fake = await started();
+      await turnStart(fake);
+      await append(fake, { mark: MARK, text: "{}" });
+      await fire(fake, "turn.complete", { reason, turnId: "t1" }, async () => ({ text: "" }));
+      await settle();
+      expect(mainWakes(fake)).toHaveLength(1);
+    });
+  }
+
+  // 起床待ち: 起床メッセージを送信してから、その loop の turn の開始を受け取るまでに
+  // 到達した応答では送信しない。起床で開始する turn の最初の request が、追加済みの
+  // 応答を全て含む (C10)。
+  test("responses reaching a stopped main loop already woken wake it once", async () => {
+    const fake = await started();
+    await append(fake, { mark: MARK, text: "a" });
+    await append(fake, { mark: MARK, text: "b" });
+    await append(fake, { mark: MARK, text: "c" });
+    expect(mainWakes(fake)).toHaveLength(1);
+    // 起床で開始した turn: 1 回の request で終了しても、送信しない。
+    await turnStart(fake);
+    await step(fake, 0);
+    await turnComplete(fake);
+    expect(mainWakes(fake)).toHaveLength(1);
+    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS && !t.cancelled)).toEqual([]);
+    // 起床待ちは turn の開始で解除される: 次に停止中に到達した応答では送信する。
+    await append(fake, { mark: MARK, text: "d" });
+    expect(mainWakes(fake)).toHaveLength(2);
+  });
+
+  test("responses kept for a waiting agent already woken wake it once (K15)", async () => {
+    const fake = await started();
+    await append(fake, { agentId: WAITING, mark: MARK, text: "a" });
+    await append(fake, { agentId: WAITING, mark: MARK, text: "b" });
+    expect(fake.agentSends).toEqual([{ agentId: WAITING, text: "." }]);
+    for (const agent of fake.agents) if (agent.id === WAITING) agent.status = "running";
+    await fire(fake, "turn.start", { text: ".", turnId: "t1", agentId: WAITING }, async () => ({}));
+    expect(fake.agentAppends).toEqual([
+      { agentId: WAITING, text: "agyid:c1 から:\na" },
+      { agentId: WAITING, text: "agyid:c1 から:\nb" },
+    ]);
+    await turnComplete(fake, WAITING);
+    expect(fake.agentSends).toHaveLength(1);
+    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS && !t.cancelled)).toEqual([]);
+  });
+
+  // 起床メッセージの送信の失敗が分かった場合は、起床待ちにしない: 後続の応答が改めて
+  // 送信する。
+  test("a main wake that failed leaves the next response to wake the loop", async () => {
+    const fake = fakeEngine({ daemon: async () => ({ ok: true, woken: false }) });
+    await startedSession(fake);
+    await append(fake, { mark: MARK, text: "a" });
+    await append(fake, { mark: MARK, text: "b" });
+    expect(mainWakes(fake)).toHaveLength(2);
+  });
+
+  test("an agent's wake not delivered leaves the next response to wake the agent", async () => {
+    const fake = await started();
+    let isRefused = true;
+    fake.$.session = {
+      ...fake.$.session,
+      send: async ({ to, text }) => {
+        if (isRefused) {
+          isRefused = false;
+          return { isDelivered: false, reason: "busy" };
+        }
+        fake.agentSends.push({ agentId: to.agentId, text });
+        return { isDelivered: true };
+      },
+    };
+    await append(fake, { agentId: WAITING, mark: MARK, text: "a" });
+    expect(fake.agentSends).toEqual([]);
+    await append(fake, { agentId: WAITING, mark: MARK, text: "b" });
+    expect(fake.agentSends).toEqual([{ agentId: WAITING, text: "." }]);
+  });
+
+  // 送信は成功したが turn が開始しなかった (セッション側が受け付けなかった): 起床待ちの
+  // 間に到達した応答の期限で、起床メッセージを再送する。
+  test("a wake that started no turn is sent again at a later response's deadline", async () => {
+    const fake = await started();
+    await append(fake, { mark: MARK, text: "a" });
+    await append(fake, { mark: MARK, text: "b" });
+    expect(mainWakes(fake)).toHaveLength(1);
+    deadlineOf(fake).fn();
+    await settle();
+    expect(mainWakes(fake)).toHaveLength(2);
+  });
+
+  test("an agent's wake that started no turn is sent again at a later response's deadline", async () => {
+    const fake = await started();
+    await append(fake, { agentId: WAITING, mark: MARK, text: "a" });
+    await append(fake, { agentId: WAITING, mark: MARK, text: "b" });
+    expect(fake.agentSends).toHaveLength(1);
+    deadlineOf(fake).fn();
+    await settle();
+    expect(fake.agentSends).toHaveLength(2);
+  });
+
+  // 起床待ちの間に、turn の開始を受け取らないまま loop が turn 内になった (agent の
+  // turn.start を受け取れなかった): 期限では送信せず、その turn の終了に任せる。
+  test("a later response's deadline leaves an agent already in a turn to its turn's end", async () => {
+    const fake = await started();
+    await turnStart(fake, RUNNING);
+    await turnComplete(fake, RUNNING);
+    await append(fake, { agentId: RUNNING, mark: MARK, text: "a" });
+    await append(fake, { agentId: RUNNING, mark: MARK, text: "b" });
+    expect(fake.agentSends).toHaveLength(1);
+    deadlineOf(fake).fn();
+    await settle();
+    expect(fake.agentSends).toHaveLength(1);
+    await turnComplete(fake, RUNNING);
+    expect(fake.agentSends).toHaveLength(2);
   });
 
   // turn.complete の next が失敗しても、判定は event の前に完了している。

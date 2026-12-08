@@ -44,10 +44,11 @@ import {
   AgyLoopInputSchema,
   AgyRowInputSchema,
   AgyStepInputSchema,
+  AgyTurnEndInputSchema,
   type AgyWakeState,
-  agentTurnStarted,
   loopStepped,
   loopTurnEnded,
+  loopTurnStarted,
   toolResultHeard,
 } from "./agy-wake.ts";
 import {
@@ -390,11 +391,10 @@ export function registerBus(on: On, state: BusState): void {
         when: subagent,
         before: (input) => subagentTurnStarted($, state, input),
       }),
-      // An agent's turn: an agy response appended into it now is watched,
-      // not woken (DR-0066 K16, agy-wake.ts).
+      // loop の turn: この後に追加する agy の応答は起床させずに監視する。起床待ちを
+      // 解除する (起床待ちの間に追加した応答はこの turn が読む。DR-0066 K16、agy-wake.ts)。
       concern("agy-wake", AgyLoopInputSchema, {
-        when: subagent,
-        before: (input) => agentTurnStarted(state, input),
+        before: (input) => loopTurnStarted(state, input),
       }),
       // Ahead of the turn, awaited: an agy response kept for this agent goes
       // into the turn's first request, ahead of the wake (DR-0066 K15).
@@ -435,11 +435,10 @@ export function registerBus(on: On, state: BusState): void {
         when: subagent,
         before: (input) => forkTurnEnded(state, input),
       }),
-      // Ahead of the event, so a `next` that fails does not keep it from
-      // running: a loop that stopped without a request carrying an agy
-      // response appended into it is woken (DR-0066 K16); the turn does not
-      // wait.
-      concern("agy-wake", AgyLoopInputSchema, {
+      // `next` が失敗しても判定するよう event の前に置く: 追加した agy の応答を含む
+      // request を送信しないまま停止した loop を起床させる (DR-0066 K16)。ユーザの
+      // 中断 (abort) で終了した loop は起床させない。turn はこれを待機しない。
+      concern("agy-wake", AgyTurnEndInputSchema, {
         before: (input) => loopTurnEnded($, state, input),
       }),
     ]),

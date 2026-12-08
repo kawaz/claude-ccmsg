@@ -31,7 +31,7 @@ import {
 import { errorText, type Output, parseWith } from "@ccmsg/protocol/parse";
 import { RefusalTextSchema } from "@ccmsg/protocol/peer-tools";
 import type { NoticeAppendArgs, NoticeAppendResult } from "@ccmsg/protocol/sidecar";
-import { type AgyWakeState, responseAppended, wakeLoop } from "./agy-wake.ts";
+import { type AgyWakeState, responseAppended, responseHeld } from "./agy-wake.ts";
 import type { Engine } from "./engine.ts";
 import { type ForkState, isBtwFork } from "./fork-ask.ts";
 import { type PipeOpOutcome, type PipeState, pipeOp } from "./module-pipe.ts";
@@ -165,7 +165,7 @@ export async function appendNotice(
     if (agentId !== undefined && why.includes(NO_RUNNING_LOOP)) {
       const held = state.agyHeld.get(agentId) ?? [];
       state.agyHeld.set(agentId, [...held, text]);
-      void wakeLoop($, state, { sid, agentId });
+      responseHeld($, state, { sid, agentId });
       return { outcome: "not_delivered", reason: "not_running" };
     }
     $.ui.log(`ccmsg: notice.append refused: ${why}`, { to: "debug" });
