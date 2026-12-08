@@ -99,18 +99,34 @@ error: expect(received).toEqual(expected)
 
 実装 (`packages/daemon/src/agy.ts`):
 
-- `beforeShutdown(act)`: 終了の処理の開始後は `act` を実行しない。開始したものは `recording` に保持する
-- `watchExit` のプロセスの終了の後の処理 (出力の残りの読み取り・`ended`) と `dropGone` (前の daemon のプロセスの確認と終了の記録) を `beforeShutdown` で実行する
-- `shutdown()`: 全プロセスの stdin を閉じた後、読み取り中の tail と `recording` の完了を待機し、その後に稼働中のプロセスを持つ会話の記録を保存する。tail の定期の読み取りは従来どおり停止する
+- `runTrackedUnlessShuttingDown(act)`: 終了の処理中でなければ `act` を実行し、完了まで `recording` に保持する。終了の処理の開始後は `act` を実行しない
+- `watchExit` のプロセスの終了の後の処理 (出力の残りの読み取り・`ended`) と `dropGone` (前の daemon のプロセスの確認と終了の記録) を `runTrackedUnlessShuttingDown` で実行する
+- `shutdown()`: `shuttingDown` の設定と同じ同期区間で全会話の tail の定期の読み取りを停止し、全プロセスの stdin を閉じた後、読み取り中の tail と `recording` の完了を待機し、その後に稼働中のプロセスを持つ会話の記録を保存する
+- `livePids()`: 終了済みのプロセスを除外する (終了の処理の後に終了したプロセスの `Live` は会話に残るため)
 - `writeFile`・`load` のコメントを、旧 daemon が終了を記録する前提を含まない記述に修正した
 
 DR-0066 §10 に、終了の処理の開始の後は読み取り・記録・配送を新たに開始しないこと、開始済みのものの完了を待機してから lock を解放することを追記し、終了コードの制約に「終了側 daemon の終了の処理の開始後に終了したプロセス」を追加した。
 
 既存のテスト `a request recorded but not known to be written ends as unconfirmed, neither done nor not done` は、準備の段階で、`first` が `shutdown()` の後に記録した `ended_runs` から run の名前を取得していた。修正により `first` は終了を記録しないため、run の名前を `first` の記録の `process.run` から取得するように準備を変更した。検証 (配送の本文に「agy に書けたか確かめられなかった」を含むこと) は変更していない。
 
+レビューの後に、次のテストを追加・変更した。
+
+- 追加 `the end of a process that ended before the shutdown, being delivered, is recorded before the shutdown ends: ...`: abort で 2 件目の依頼を未着手のまま残してプロセスを終了させ、2 件目の終了の配送を保留した状態で `shutdown()` を開始する。保留の解除の前に `shutdown()` が完了していないこと、完了の時点で `request-2.json` の `end` が `aborted_unstarted`・`delivered` が `yes` であり、会話の記録が `process` を持たないことを検証する
+- 追加 `after its shutdown, a status asked of a daemon records nothing, even when the earlier daemon's process is seen gone`: 前の daemon のプロセスを読み継ぐインスタンスを `shutdown()` した後に `status` を呼び、生存確認が gone を返しても記録が保存されず、`process: "running"` を返すことを検証する
+- `a turn under way at shutdown goes on, ...`・`is read on while it runs, ...`・`abort: the recorded process's group gets SIGINT, ...` から、`first` の `deliver` の差し替え (配送先の分離) を削除し、`first` と後継の両方の完了を待機した後の配送の件数を検証に追加した (終了の処理の後に `first` が配送しないことの固定)
+
+変異の注入で、各テストが修正の構成要素を固定していることを確認した。
+
+| 変異 | 失敗したテスト |
+|---|---|
+| `shutdown()` の `recording` の待機を削除 | `the end of a process that ended before the shutdown, being delivered, ...` (会話の記録に `process` が残る) |
+| `dropGone` を `runTrackedUnlessShuttingDown` を経由せずに実行 | `after its shutdown, a status asked of a daemon records nothing, ...` (`process: "none"`) |
+
+保留の解除の前の「`shutdown()` が未完了」の検証は、`recording` の待機を削除した変異でも通過した (変異でも、その時点では `shutdown()` の非同期の処理が完了していない)。変異の検出は、完了の時点の記録の検証が担う。
+
 ## 修正後の検証
 
-- `just test`: 7860 pass、5 skip、0 fail
+- `just test`: 7860 pass、5 skip、0 fail (レビューの後の変更を含めた実行では 7862 pass、5 skip、0 fail)
 - 追加した 2 件と準備を変更した 1 件を、1 回ごとに別プロセスで、`yes` を負荷に実行した (10 CPU のマシン)
 
 | 条件 | 各テストの回数 | 失敗 |
@@ -118,6 +134,8 @@ DR-0066 §10 に、終了の処理の開始の後は読み取り・記録・配�
 | `yes` 8 本 + 4 並列 | 100 | 0 |
 | `yes` 12 本 + 4 並列 | 200 | 0 |
 
+- レビューの後に追加・変更した 5 件 (追加 2 件、`deliver` の差し替えを削除した 3 件) を、同じ方法で `yes` 8 本 + 4 並列で各 100 回実行し、失敗は 0 件
+
 ## 未対応: 終了の処理の途中の `run`
 
-コードを読んだ範囲で、同じ種類の重なりがもう 1 つ残っている (テストでは未確認)。`run` は受付の時点でのみ終了の処理中かを確認し、`init` の待機 (最大 15 秒) の後の会話の記録の保存・依頼の書き込みでは確認しない。`server.ts` の `shutdownDaemon` は、終了の処理の開始の時点で tool の待機 (8 秒) を超えている `run` (`toolNotices`) のみ完了を待機するため、それ以外の処理中の `run` は、lock の解放の後に記録を書きうる。また、その `run` が起動したプロセスは `shutdown()` の後に `c.live` に入るため、stdin が閉じられない (daemon のプロセスの終了時に OS が閉じる)。本 issue の範囲 (プロセスの出力と終了の記録) の外のため、別 issue で扱う。
+受付済みの `run` の経路 (`init` の待機・依頼の書き込み・その後の読み取り) は本 issue の修正の対象外とし、`2026-12-08-agy-run-during-shutdown-writes-after-lock-release.md` で扱う。

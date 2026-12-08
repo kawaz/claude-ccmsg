@@ -303,7 +303,8 @@ interface Live {
   exited: Promise<number | null>;
   /** The process has exited, its end maybe not yet recorded. */
   gone: boolean;
-  /** Resolves once its end is recorded (watchExit). */
+  /** Resolves once its end is recorded, or once it is left to the next
+   * daemon to record, having ended after the shutdown began (watchExit, §10). */
   recorded?: Promise<void>;
 }
 
@@ -1242,12 +1243,13 @@ export class AgyConversations {
    * the shutdown (watchExit, dropGone): the shutdown waits for them (§10). */
   private readonly recording = new Set<Promise<void>>();
 
-  /** Read and record a process's output and end with `act`, unless the
-   * daemon is shutting down: from then on they are the next daemon's to read
-   * (§10), and a record of this daemon's could land after the next daemon's
-   * of the same conversation. One started before is kept for the shutdown to
-   * wait on, so it is on disk before the daemon lock is released. */
-  private async beforeShutdown(act: () => Promise<void>): Promise<void> {
+  /** Run `act` (a read and record of a process's output and end) unless the
+   * daemon is shutting down, and keep it while it runs for the shutdown to
+   * wait on, so its records are on disk before the daemon lock is released.
+   * Once the shutdown began none is run: the output and ends are the next
+   * daemon's to read (§10), and a record of this daemon's could land after
+   * the next daemon's of the same conversation. */
+  private async runTrackedUnlessShuttingDown(act: () => Promise<void>): Promise<void> {
     if (this.shuttingDown) return;
     const recording = act();
     this.recording.add(recording);
@@ -1265,7 +1267,7 @@ export class AgyConversations {
     this.exitWatched.add(live);
     const ending = live.exited
       .then((code) =>
-        this.beforeShutdown(async () => {
+        this.runTrackedUnlessShuttingDown(async () => {
           await c.tail?.read();
           c.tail?.stop();
           const stderr = await fs.promises
@@ -1560,7 +1562,7 @@ export class AgyConversations {
    * is read and the conversation is left without a process, so the next run
    * starts one (§10). */
   private dropGone(c: Conversation): Promise<void> {
-    return this.beforeShutdown(async () => {
+    return this.runTrackedUnlessShuttingDown(async () => {
       const record = c.record.process;
       if (record === undefined || c.live !== undefined) return;
       if ((await this.deps.processes.survivor(record)) !== "gone") return;
@@ -1723,8 +1725,10 @@ export class AgyConversations {
     this.shuttingDown = true;
     clearInterval(this.survivorTimer);
     this.survivorTimer = undefined;
+    // In the same turn as the flag, before the first await: no read starts
+    // from here.
+    for (const c of this.conversations.values()) c.tail?.stop();
     for (const c of this.conversations.values()) {
-      c.tail?.stop();
       const live = c.live;
       if (live === undefined) continue;
       try {
@@ -1733,9 +1737,10 @@ export class AgyConversations {
         // Already closed: the process ended.
       }
     }
-    // None starts from here (beforeShutdown); a read under way hands each
-    // line it read on, and is waited for, so the record's read point is past
-    // what was delivered.
+    // None of the reads and records starts from here (the tails stopped,
+    // runTrackedUnlessShuttingDown); a read under way hands each line it read
+    // on, and is waited for, so the record's read point is past what was
+    // delivered.
     await Promise.allSettled([
       ...[...this.conversations.values()].flatMap((c) =>
         c.tail !== undefined ? [c.tail.idle()] : [],
@@ -1746,12 +1751,13 @@ export class AgyConversations {
       if (c.live !== undefined) await this.saveConversation(c);
   }
 
-  /** The processes the daemon holds the standard input of (for tests and the
-   * log). */
+  /** The processes the daemon holds the standard input of and that have not
+   * exited (for tests and the log). One that exited after the shutdown began
+   * stays the conversation's, its end left to the next daemon (§10). */
   livePids(): number[] {
     const pids: number[] = [];
     for (const c of this.conversations.values())
-      if (c.live !== undefined) pids.push(c.live.proc.pid);
+      if (c.live !== undefined && !c.live.gone) pids.push(c.live.proc.pid);
     return pids;
   }
 }

@@ -49,7 +49,8 @@ async function daemon(
     const pids = ctx.daemon.agy.livePids();
     await stopInProcessDaemon(ctx, { keepBase: true });
     // agy outlives its daemon (DR-0066 §10): the test's are stopped here, and
-    // their ends recorded before the state dir goes.
+    // what the daemon still does is done before the state dir goes (a daemon
+    // shut down records no process's end).
     for (const pid of pids) {
       try {
         process.kill(-pid, "SIGKILL");
