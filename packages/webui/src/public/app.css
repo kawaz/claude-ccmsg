@@ -10532,12 +10532,16 @@ a.tl-attachment-file-path {
 }
 
 /* 子を持つ行のラベルは開閉の button。行全体を覆う名前のリンク (下の
- * .agent-tree-label::after) より上に置く。右に、カウンターの張り出し (桁数ごとの
- * 幅 + 位置 + 輪 + 隙間) と同じ余白を置き、カウンターから次の部品までを行の
- * 間隔にそろえる。 */
+ * .agent-tree-label::after) より上に置く。 */
 button.agent-tree-engine {
   z-index: 1;
   cursor: pointer;
+}
+
+/* カウンターを表示するラベルは、右に、カウンターの張り出し (桁数ごとの幅 + 位置 +
+ * 輪 + 隙間) と同じ余白を置き、カウンターから次の部品までを行の間隔にそろえる。
+ * カウンターを表示しない (数が 0 の) ラベルは、子の無い行のラベルと同じ間隔にする。 */
+button.agent-tree-engine:has(> .agent-tree-descendants) {
   margin-right: max(
     0px,
     calc(

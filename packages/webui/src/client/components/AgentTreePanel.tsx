@@ -182,7 +182,8 @@ function EngineLabel({ row, toggle }: { row: AgentRowView; toggle: LabelToggle |
       </span>
     );
   }
-  const count = String(toggle.count);
+  // 表示する数が 0 の場合はカウンターを表示せず、その分の余白も取らない (app.css)。
+  const count = toggle.count > 0 ? String(toggle.count) : undefined;
   return (
     <button
       type="button"
@@ -191,14 +192,20 @@ function EngineLabel({ row, toggle }: { row: AgentRowView; toggle: LabelToggle |
       aria-label={`${row.name} を${toggle.open ? "折りたたむ" : "展開する"}`}
       aria-expanded={toggle.open}
       onClick={toggle.onToggle}
-      style={{ "--agent-tree-count-digits": String(count.length) }}
+      style={
+        count !== undefined ? { "--agent-tree-count-digits": String(count.length) } : undefined
+      }
     >
       {parts}
-      <span
-        class={"agent-tree-descendants" + (toggle.dormant ? " agent-tree-descendants-dormant" : "")}
-      >
-        <span>{count}</span>
-      </span>
+      {count !== undefined ? (
+        <span
+          class={
+            "agent-tree-descendants" + (toggle.dormant ? " agent-tree-descendants-dormant" : "")
+          }
+        >
+          <span>{count}</span>
+        </span>
+      ) : null}
     </button>
   );
 }

@@ -513,6 +513,37 @@ describe("ラベル (DR-0072 §2)", () => {
     expect(counter?.classList.contains("agent-tree-descendants-dormant")).toBe(true);
   });
 
+  test("表示する数が 0 の行はカウンターを表示せず、カウンターの分の余白も取らない", async () => {
+    const root = await mount(
+      withAgents([
+        sub({
+          agent_id: "p",
+          description: "parent",
+          last_activity_ms: NOW,
+          children: [
+            sub({ agent_id: "c1", description: "c1", state: "completed" }),
+            sub({ agent_id: "c2", description: "c2", state: "completed" }),
+          ],
+        }),
+      ]),
+    );
+    const label = () => rowNamed(root, "parent").querySelector(":scope > .agent-tree-engine");
+    // inactive を表示しない間は、子がすべて inactive の行の数は 0。ラベルは開閉の
+    // button のまま、カウンターを表示しない。
+    expect(label()?.tagName).toBe("BUTTON");
+    expect(label()?.querySelector(".agent-tree-descendants")).toBeNull();
+    // カウンターの分の余白 (app.css の margin-right) は、カウンターの要素を持つ
+    // ラベルのみに付き、その幅は桁数の変数で決める。
+    expect(label()?.getAttribute("style") ?? "").not.toContain("--agent-tree-count-digits");
+    // 数が 1 以上の行は今のまま表示する。
+    expect(rowNamed(root, "main").querySelector(".agent-tree-descendants")?.textContent).toBe("1");
+    await act(() => checkbox(root).click());
+    expect(label()?.querySelector(".agent-tree-descendants")?.textContent).toBe("2");
+    expect(label()?.getAttribute("style")).toContain("--agent-tree-count-digits");
+    await act(() => checkbox(root).click());
+    expect(label()?.querySelector(".agent-tree-descendants")).toBeNull();
+  });
+
   test("色相の tier の class、effort の目盛りの点灯数、model の title", async () => {
     const root = await mount(FAMILY);
     await act(() => checkbox(root).click());
