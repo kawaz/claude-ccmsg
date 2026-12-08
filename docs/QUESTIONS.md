@@ -45,14 +45,6 @@
 - [ ] a: 更新が 2 分以内なら動作中、それ以外は終了の記録があれば終了、無ければ「不明」(灰色にしない)
 - [x] b: 今のまま (2 分で終了)
 
-### ES-Q1: プロセスの終了時に、イベントの見本 (event_samples) が daemon に届かない件の対処
-
-`/exit` や Ctrl+D の終了時は、Claude Code が `session.end` より先に中継プロセスを止め、開き直しも拒否するため、見本を daemon に送れない ([issue](issue/2026-12-01-event-samples-exit-not-taken.md))。諦める案は除外 (kawaz)。統括の推しは d (kawaz の提案。`session.end` の中でも `$.process.run` は通るため終了時も書き出せ、通知の往復と DR-0071 の例外が要らない。保存先の `<stateDir>/sessions/` は `sidecar begin` が既に書く場所で、サンドボックスで空ける場所は増えない)。
-
-- [ ] a: 終了時のみ CLI を起動して `daemon.sock` に送る (中継接続 1 本の例外になる)
-- [ ] b: 見本のファイルのパスを接続時に daemon に伝え、daemon がセッションの終了を知った後で読み込む (取り込みが定期の確認の間隔だけ遅れる)
-- [ ] d: mod が `<stateDir>/sessions/<sid>.event-samples.json` へのマージと保存まで行う (暇な時と終了時。daemon の保存処理と op `event_samples` は削除する。マージの処理はセッションのプロセスの中で行う)
-
 ## 確認待ち
 
 (なし)
