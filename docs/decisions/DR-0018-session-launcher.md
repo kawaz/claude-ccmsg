@@ -67,7 +67,7 @@ session_launcher: {
 起動そのものの設定は `launch_` 接頭辞で統一する (`launch_command` / `launch_timeout_seconds` / `launch_max_concurrency`)。`root_dirs` / `dir_tree_depth` は webui の cwd ツリー、`clean_env` / `keep_env` は起動コマンドの環境設定である。
 
 - **`launch_command`** (省略可、空でない文字列配列):
-  - 省略時は同梱の**組み込み起動コマンド** (`packages/daemon/src/default-launch-command.sh`) を `["zsh", "-f", <組み込みスクリプト>]` として実行する。stdin の JSON フィールドを claude オプションへ写し (`continue` は `ccmsg launch-context` で対象を先に選んで `--resume` 化し、未指定の model / effort もそのセッションから補完)、`hyoui run --detached -- claude <オプション>` (必要に応じ `direnv exec .` 経由) を実行する (`prompt` は claude の stdin へ書く)。model ごとの effort 既定・既定 prompt・環境掃除も内蔵する (詳細: [launch-command](../design/launch-command.md))
+  - 省略時は同梱の**組み込み起動コマンド** (`packages/daemon/src/default-launch-command.sh`) を `["zsh", "-f", <組み込みスクリプト>]` として実行する。stdin の JSON フィールドを claude オプションへ写し (`continue` は `ccmsg launch-context` で対象を先に選んで `--resume` 化し、未指定の model / effort もそのセッションから補完)、`hyoui run --detached -- claude <オプション>` (必要に応じ `direnv exec .` 経由) を実行する (`prompt` は claude の stdin へ書き、`prompt` が無ければ stdin を `/dev/null` にして prompt なしで起動する)。model ごとの effort 既定・環境掃除も内蔵する (詳細: [launch-command](../design/launch-command.md))
   - cwd 信頼判定・trust ダイアログ吸収・permission mode・セッション名既定・環境別 claude 切替が必要な場合は自前コマンドを指定する。自前コマンドで hyoui に載せる場合、webui 入力の Enter 送出条件 ([DR-0035](./DR-0035-user-input-via-composer-fill.md) §3) のため hyoui の直下の子プロセスが `claude` 本体になるよう `exec` する
   - shell を介さず実行する。先頭要素 (絶対パス、`~/` パス、または `PATH` 上の名前) は config 読み込み時に実行可能な絶対パスへ解決・固定し、未発見・実行不可・`~` 単体の場合は daemon 起動を停止する (起動後に `PATH` が変わっても別コマンドへすり替わらない)
 - **`root_dirs`** (必須、非空): webui の cwd ツリーの根 (絶対パスまたは `~/…`)。起動可能な cwd をこの配下に制限しない (信頼判定は起動コマンドの責務、§3.8)
@@ -219,6 +219,7 @@ session role (エージェント) からの `session_launch` を受理する。
   - 「新セッションを起動」は対象セッションと同じ cwd で開く短い modal dialog とし、FAB ([DR-0035](./DR-0035-user-input-via-composer-fill.md)) と同じ配置 (cwd 1 行・textarea・下に `[デフォルトに保存]` / `--model` / `--effort` / `[起動]`) で配色のみ変えて誤認を防ぐ。`--model` / `--effort` は `OverrideSelect` ([DR-0041](./DR-0041-request-model-effort-override.md) §6)、prompt 既定は「準備して待て」(localStorage 保存の prompt があれば優先、`[デフォルトに保存]` が保存するのは prompt のみ)。exit 0 で dialog を閉じ、結果はセッション操作一覧の下にも残す (cwd 不明時はボタン無効)
   - **初期値の取得** (kawaz 2026-11-17 / 2026-11-18): Status タブの起動・再起動・fork の `--model` / `--effort` は、フォームを開いた時に daemon の `session_runs_as` (§3.4) から取得した現在値 (通しの上書き含む、非稼働時は transcript 末尾) で初期化する (タブ手元のキャッシュ・localStorage・`sb.*` は見ず保存もしない)
   - **取得不能・写像不能時の扱い**: どこからも値が得られない場合、起動は新規既定 (`fable` + 表の値)、再起動・fork は「元の model」「元の effort」で始める。daemon が返した綴りが選択肢へ写せない場合、起動は未選択 (「model を選ぶ」「effort を選ぶ」) にして選択まで送信不可とし、再起動・fork は「元の model」「元の effort」にして該当欄を依頼から省く。再起動・fork はフォームに表示中の値をそのまま `session_restart` / `session_launch` へ送る (開いてから送る間にセッション値が変わっても人が見た値で実行する)
+  - **prompt は必須ではない** (kawaz 2026-12-08): 起動・再起動・fork のどのフォームも、textarea が空 (空白のみを含む) でも送信できる。空の場合は依頼に `prompt` を付けず、起動したセッションは prompt なしで入力を待つ (hooks module は起動時に名乗るため、SESSIONS に表示され、FAB から送信した prompt で Timeline が始まる)
 
 ## 4. 実装の段
 
@@ -251,6 +252,7 @@ session role (エージェント) からの `session_launch` を受理する。
 - **2026-11-18 (kawaz)**: 「forkてresumeにパラメータ一個足すだけだよね」。fork フォームも再起動と同じ値の取得・送信方式へ統一 — §3.9、[DR-0028](./DR-0028-session-kill.md)
 - **DENV-Q1 = (a)** (kawaz 2026-11-27): daemon 起動箇所で `CLAUDE*`・`ANTHROPIC_*`・`AI_AGENT` をパターン除外し `CLAUDE_CONFIG_DIR` のみ残す。`clean_env` / `keep_env` 既定も同じ形に統一 — §3.1、[DR-0002](./DR-0002-daemon-supervision.md) §2
 - **2026-12-01 (kawaz)**: 「フルモデル名を与えてもエラーとせずそのまま launch スクリプトに渡す」「値候補を schema に書くところは簡易名のみで良い」。起動入力の `model` は簡易名に加えてフルモデル名も受理しそのまま起動コマンドへ渡す (tool schema 候補・webui select・DR-0041 上書きは簡易名のまま) — §3.2、§3.7
+- **2026-12-08 (kawaz)**: 「現在の作りではプロンプトなしで起動しても、SESSIONSには登場するし、FABから何かプロンプト送ればそこからTLがちゃんと流れてくるようになったのでプロンプトの必須制限が不要になりました」。hooks module は起動時に名乗るため、起動に prompt を必須としない。組み込み起動コマンドは `prompt` が無ければ prompt なしで起動し (既定 prompt を持たない)、webui の再起動・fork のフォームは空の prompt でも送信でき、空なら `prompt` を付けない — §3.1、§3.9、[launch-command](../design/launch-command.md)、[DR-0028](./DR-0028-session-kill.md)
 
 ## 6. 不採用
 

@@ -174,6 +174,29 @@ describe("session_launch: what the launch command reads", () => {
     });
   });
 
+  // A prompt is not required (kawaz 2026-12-08): a new session, a resume and
+  // a fork without one are launched, and the command reads no prompt.
+  test("a launch without a prompt is launched, the command reading none", async () => {
+    const dir = tmp("ccmsg-launch-");
+    await withDaemon(launcherConfig([echoCommand(dir)], dir), async (ctx) => {
+      const client = await userConn(ctx);
+      for (const asked of [
+        { model: "opus", effort: "high" },
+        { resume: RESUME_SID, model: "opus", effort: "high" },
+        { resume: RESUME_SID, fork_session: true, model: "opus", effort: "high" },
+      ]) {
+        const reply = await launch(client, { cwd: dir, ...asked });
+        expect(reply.exit_code).toBe(0);
+        expect(commandInput(reply)).toEqual({
+          cwd: fs.realpathSync(dir),
+          ...asked,
+          ...(reply.session_id !== undefined ? { session_id: reply.session_id } : {}),
+        });
+        expect(Object.hasOwn(commandInput(reply), "prompt")).toBe(false);
+      }
+    });
+  });
+
   // The command reads one JSON text with no line break after it
   // (launch-command.md): a reader that keeps the last byte sees `}`.
   test("standard input is the JSON text with no trailing line break", async () => {

@@ -112,6 +112,28 @@ describe("launch_tool", () => {
     });
   });
 
+  // 何を保証するか: prompt の無い起動 (新規・resume・fork) も受け付け、起動コマンドの入力に
+  // prompt を付けない (kawaz 2026-12-08: hooks module は起動時に名乗るため、prompt は必須ではない)。
+  test("a launch without a prompt is taken, and the command reads no prompt", async () => {
+    const dir = fs.realpathSync(tmp("ccmsg-launch-tool-"));
+    const ctx = await daemon(launcherConfig(echoCommand(dir), dir));
+    const { c } = await liveSession(ctx);
+    const reply = await c.requestOk({
+      op: "launch_tool",
+      launch: { cwd: dir, model: "haiku", effort: "low" },
+    });
+    if (reply.outcome !== "done") throw new Error(`not done: ${JSON.stringify(reply)}`);
+    expect(reply.exit_code).toBe(0);
+    const read = parseWith(jsonText(LaunchCommandInputSchema), reply.stdout);
+    if (!read.ok) throw new Error(read.failure.summary);
+    expect(read.value).toEqual({
+      cwd: dir,
+      model: "haiku",
+      effort: "low",
+      session_id: reply.session_id ?? "missing",
+    });
+  });
+
   // 何を保証するか: 待機時間を超えた起動は running を返し、起動コマンド終了時に
   // 結果を呼び出し元セッションの会話へ daemon からの通知として送る。本文は
   // 同期時のツール結果と同じ JSON。

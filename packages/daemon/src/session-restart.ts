@@ -6,7 +6,6 @@
 import {
   ErrorCode,
   LaunchInputSchema,
-  RESTART_PROMPT,
   parseWith,
   type LaunchEffort,
   type LaunchInput,
@@ -46,8 +45,8 @@ export type SessionRestartOutcome =
   | { ok: false; code: ErrorCode; msg: string };
 
 /** What a restart was asked to resume the session with (the request's
- * fields): the first prompt, and the model / effort, each absent for the one
- * the session runs as. */
+ * fields): the first prompt, absent for none, and the model / effort, each
+ * absent for the one the session runs as. */
 export interface RestartAsk {
   prompt?: string;
   model?: LaunchModelName;
@@ -56,8 +55,10 @@ export interface RestartAsk {
 
 /** The launch that resumes `sessionId` where its process ran, with the model
  * and effort `ask` names and, for a field it leaves out, the one the session
- * runs as (carriedRunsAs), starting with `ask`'s prompt (RESTART_PROMPT when
- * it names none). A field neither names is left to the command, and logged. */
+ * runs as (carriedRunsAs), starting with `ask`'s prompt, or with none when it
+ * names none (the launch command then starts the session without a prompt,
+ * waiting for its first input). A field neither names is left to the command,
+ * and logged. */
 async function resumeLaunch(
   sessionId: string,
   ask: RestartAsk,
@@ -84,7 +85,7 @@ async function resumeLaunch(
     resume: sessionId,
     ...carried,
     ...(record.name !== undefined && record.name !== "" ? { name: record.name } : {}),
-    prompt: ask.prompt ?? RESTART_PROMPT,
+    ...(ask.prompt !== undefined ? { prompt: ask.prompt } : {}),
   });
   if (!read.ok) {
     return { ok: false, code: ErrorCode.invalid_args, msg: read.failure.summary };

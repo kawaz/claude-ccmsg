@@ -365,8 +365,8 @@ export const SessionKillRequestSchema = v.object({
 });
 export type SessionKillRequest = Output<typeof SessionKillRequestSchema>;
 
-/** The prompt a restarted session starts with when the request names none,
- * and the text the webui's restart form opens with (DR-0028 「restart」).
+/** The text the webui's restart form opens with (DR-0028 「restart」): the
+ * restarted session's first prompt unless the person changes or clears it.
  * Whether the session had cron / schedule jobs is not looked at; the line
  * asks the session to put back whatever it had. */
 export const RESTART_PROMPT =
@@ -375,8 +375,8 @@ export const RESTART_PROMPT =
 /** Restart a session (DR-0028 「restart」, user role only): stop its process as
  * session_kill does, and once it is observed gone, resume the same id through
  * the launch command (DR-0018), with the model / effort the request names
- * (each absent, what the session runs as), the name it runs as and a first
- * prompt. Every reason to refuse is checked before the process is stopped.
+ * (each absent, what the session runs as), the name it runs as and the first
+ * prompt it names, if any. Every reason to refuse is checked before the process is stopped.
  *
  * Slow reply like session_launch: up to the kill grace and the launch
  * command's wait. */
@@ -385,7 +385,8 @@ export const SessionRestartRequestSchema = v.object({
   /** The session to restart. No pid, for the reason session_kill takes none. */
   session_id: SessionIdSchema,
   /** The resumed session's first prompt, read as the launch's `prompt` (not
-   * empty). Absent for RESTART_PROMPT. */
+   * empty). Absent: the session is resumed without a prompt (kawaz
+   * 2026-12-08), waiting for its first input. */
   prompt: LaunchFieldsSchema.entries.prompt,
   /** The resumed session's model, read as the launch's `model`. Absent for
    * the model the session runs as. */

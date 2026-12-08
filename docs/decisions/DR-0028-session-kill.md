@@ -102,7 +102,7 @@ sequenceDiagram
 ### op `session_restart` (`user` role)
 
 - **request**: `{ op: "session_restart", session_id, prompt?, model?, effort? }`
-  - `prompt`: resume 後の初回プロンプト (空文字不可、`session_launch` の `prompt` と同規則)。省略時は後述の既定文を使う
+  - `prompt`: resume 後の初回プロンプト (空文字不可、`session_launch` の `prompt` と同規則)。省略時は prompt なしで resume し、セッションは最初の入力を待つ (kawaz 2026-12-08)
   - `model` / `effort`: resume 後の model / effort (`session_launch` と同じ picklist 値)。省略した欄は現在のセッション実行値を使う (手順 3)
 - **response**: `{ ok: true, restarted: true, session_id, exit_code, stdout, stderr }`。`exit_code` / `stdout` / `stderr` は `session_launch` と同一 (DR-0018 §3.4)。`exit_code !== 0` の場合、旧プロセスは停止済みだが resume 起動は失敗している
 - **error** (いずれもエラー時はプロセスを停止していない。`internal` のみ停止後の可能性あり):
@@ -124,7 +124,7 @@ sequenceDiagram
    - `resume`: 当該 `sid`
    - `model` / `effort`: request の指定値をそのまま採用する。未指定の欄は停止前に取得した現在値 (protocol の `launchRunsAs`: 通し上書き > hooks module の facts > transcript 末尾の main context assistant 行、[DR-0018](./DR-0018-session-launcher.md) §3.2) を起動入力の選択肢へマッピングする (`claude-fable-5[1m]` → `fable`)。通し上書きには module の facts 値を使うため、daemon 再起動後でも実際に走っていた model で resume できる。request の `model` が現在 model と異なる場合は未指定の `effort` を引き継がない (起動コマンドに委ねる)。マッピング不能または値なしの欄は省略し、`daemon.log` に `resume-runs-as:` 行を記録する
    - `name`: 手順 2 の record の `name` (無ければ省略)
-   - `prompt`: request の `prompt` (無ければ既定文)
+   - `prompt`: request の `prompt` (無ければ付けない)
 4. 2 連の SIGTERM で停止し、猶予 (3s) 内にプロセス消滅を確認するまで待つ (未検証: turn 実行中など停止に 3s 超かかる場合に `restart_timeout` になるか)。未確認なら `restart_timeout` を返して終了し、起動しない (旧・新プロセスが同一 transcript を同時オープンしないための順序であり、DR-0018 §2.3 の方針も守る)。SIGKILL への自動エスカレーションは行わない
 5. 消滅確認後、`session_kill` と同様に `sid` 登録を解除して `peers` を配信する (resume したセッションは hello または agents poll で復帰する)。また通し上書き ([DR-0041](./DR-0041-request-model-effort-override.md) §3) から手順 3 で起動入力へ入れた `model` / `effort` フィールドを削除する (resume したセッションは自身の値として引き継ぐため)
 6. DR-0018 §3.5 の手順 4〜11 で起動コマンドを実行する (依頼者は `user`。`daemon.log` には `session_launch: …` も記録される)
@@ -136,7 +136,7 @@ sequenceDiagram
 
 ### resume の prompt
 
-既定文 (protocol の `RESTART_PROMPT`。request に `prompt` が無い時に daemon が使い、webui 再起動フォームの初期値にも使う):
+既定文 (protocol の `RESTART_PROMPT`。webui 再起動フォームの初期値。daemon は request に `prompt` が無い時に既定文を補わない):
 
 ```
 プロセス再起動 (resume) しました。teammate/subagentはSendMessage(agentId)で再開可能。workflow等もIDで再開可能。backgroundやcron/scheduleがあれば貼り直し。
@@ -144,6 +144,7 @@ sequenceDiagram
 
 - 停止前に cron / schedule の有無を調べて文面を出し分けることはしない (kawaz 2026-10-25)。予定の再登録は resume 後のセッションに委ねる (resume 後の永続化観測は [findings 2026-10-25-cron-schedule-persistence](../findings/2026-10-25-cron-schedule-persistence.md))
 - 会話内容には触れず、コンテキストは継続する
+- daemon が既定文を補わないのは、フォームで文を空にしたユーザの意図 (prompt なしで resume する) を保つため (kawaz 2026-12-08 の「プロンプトの必須制限が不要」の適用)。既定文はフォームの初期値として表示されるため、送信前に確認・変更できる
 
 ### webui
 
@@ -157,7 +158,7 @@ sequenceDiagram
 #### 再起動・起動フォームの UI と動作
 
 - 確認ダイアログは出さず、再起動 dialog を直接開く (kawaz 2026-11-02)。構成は textarea 1 つ、その直下に composer と同じ操作行 (`.session-input-actions`: 左端に `[デフォルトに保存]`、右端に `--model` / `--effort` select と `[再起動]`)、その下に結果欄とする (kawaz 2026-11-11: prompt を書いて送るフォームのため FAB の見た目に揃える。狭幅全画面で入力欄と離れないよう下端固定バーにはしない)。起動フォームも同型で、textarea の上に cwd を 1 行表示する ([DR-0018](./DR-0018-session-launcher.md) §3.9)。FAB のドラッグ・添付・キャッシュリング・上端つまみは持たない
-- **textarea**: composer の `.session-input-textarea` を使い、高さを中身に自動追従させる (7rem〜画面の 6 割)。初期値は既定文 (全選択なし、caret は末尾)、空白のみなら `[再起動]` は disabled。placeholder に目的と送信キー (⌘+Enter) を記し、⌘+Enter (Ctrl+Enter) で送信できる (`shouldSendOnKeyDown` と同判定、kawaz 2026-11-06)。Escape / × / ← 戻る で閉じ、次回開くと初期値に戻る
+- **textarea**: composer の `.session-input-textarea` を使い、高さを中身に自動追従させる (7rem〜画面の 6 割)。初期値は既定文 (全選択なし、caret は末尾)。空白のみでも `[再起動]` で送信でき、その場合は request に `prompt` を付けない (kawaz 2026-12-08: hooks module は起動時に名乗るため、prompt は必須ではない)。placeholder に目的と送信キー (⌘+Enter) を記し、⌘+Enter (Ctrl+Enter) で送信できる (`shouldSendOnKeyDown` と同判定、kawaz 2026-11-06)。Escape / × / ← 戻る で閉じ、次回開くと初期値に戻る
 - **色の差別化**: FAB (無彩色枠 + `--accent` 塗り送信ボタン) との取り違えを防ぐため、textarea 枠・送信ボタン・起動の cwd 行には success 色 (`--success-surface` / `--success-border` / `--fg-success`) を使う (kawaz 2026-11-11)。危険ゾーンの赤は使わない
 - **`--model` / `--effort` select**: FAB の effort と同じ `OverrideSelect` ([DR-0041](./DR-0041-request-model-effort-override.md) §6) を使い、選択肢は picklist の値とする (kawaz 2026-11-11)
   - 初期値は dialog を開いた時に daemon の `session_runs_as` ([DR-0018](./DR-0018-session-launcher.md) §3.4) で取得した現在実行値 (DR-0041 通し上書き > hooks module 名乗り > transcript) とし、model 変更による thinking 欠落やキャッシュ全破棄を避ける (kawaz 2026-11-15)。タブ内キャッシュや保存値・設定既定値は見ない (kawaz 2026-11-17)
@@ -174,7 +175,7 @@ sequenceDiagram
 #### fork (kawaz 2026-11-15)
 
 - 「再起動」の下に配置する (名前「fork」、説明「このセッションを続けたまま、同じ履歴の新しいセッションを起動する」、ボタン「fork」)。押すと再起動と同型のフォーム (textarea、`[デフォルトに保存]`、`--model`、`--effort`、`[fork]`) を modal dialog で開く
-- 送信先は `session_launch` (`cwd`、`resume: <sid>`、`fork_session: true`、`prompt`、`name` (不明なら省略。fork 印と日時は起動コマンドが付与)、フォームの `model` / `effort`)。元セッションは停止しない (`session_restart` / `session_kill` は送らない)。`--model` / `--effort` の初期値・送信規則は再起動と同一 (kawaz 2026-11-18)
+- 送信先は `session_launch` (`cwd`、`resume: <sid>`、`fork_session: true`、`prompt` (空白のみなら省略)、`name` (不明なら省略。fork 印と日時は起動コマンドが付与)、フォームの `model` / `effort`)。元セッションは停止しない (`session_restart` / `session_kill` は送らない)。`--model` / `--effort` の初期値・送信規則は再起動と同一 (kawaz 2026-11-18)
 - 既定文 `FORK_PROMPT` (元セッションが継続稼働するため、teammate / subagent / workflow / background / cron / schedule の重複起動を防ぐ):
 
   ```
@@ -187,7 +188,7 @@ sequenceDiagram
 #### 終了済みセッションの再起動 (kawaz 2026-11-24)
 
 - 行名・ボタンは「再起動」のまま、説明を「同じ session_id で resume する」とする。dialog は再起動フォームから `--model` / `--effort` select を省いた形 (textarea、`[デフォルトに保存]`、`[再起動]`) とする
-- 送信先は `session_launch` (`cwd`、`resume: <sid>`、`prompt`、`name`)。停止処理は行わず、`continue` も使わない (同 cwd に他生存セッションがあると二重起動や別セッション再開になるため)。`model` / `effort` も送らない (起動コマンドが元セッションの値を使う)
+- 送信先は `session_launch` (`cwd`、`resume: <sid>`、`prompt` (空白のみなら省略)、`name`)。停止処理は行わず、`continue` も使わない (同 cwd に他生存セッションがあると二重起動や別セッション再開になるため)。`model` / `effort` も送らない (起動コマンドが元セッションの値を使う)
 - 押下条件は `launch_available` かつ `cwd` が判明している時 ([DR-0020](./DR-0020-session-status-tab.md) Addendum 2026-11-09 の sid 引き直し)。実行中・完了後の挙動は新セッション起動と同じで、復帰したセッションは同一 `sid` のため開いている Status / Timeline がそのまま生存表示に戻る。なお、生存中セッションの再起動処理中 (停止〜resume の間) は終了済みとして扱わない
 
 #### 結果表示

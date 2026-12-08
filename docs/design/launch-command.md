@@ -136,7 +136,7 @@ config に `launch_command` が無い場合、daemon は plugin 同梱の zsh �
 - **オプション変換**: 「claude の引数への写し方」に従って各フィールドをオプションへ展開する。`settings` はそのまま `--settings <path>` とする (組み込みは独自の `--settings` を付けないため統合不要)
 - **`continue` と `model` / `effort` の補完**: plugin 同梱の CLI (`bin/ccmsg launch-context`、bun で実行) に問い合わせる。claude と同一環境で照会するため、`direnv` があれば `direnv exec .` を通す。CLI が失敗した場合 (bun 不在等) は claude を起動せず exit 2 で終了する
 - **`effort` の既定値**: 補完後も `effort` が無い場合は model ごとに決める (`mythos` → `low`、`fable` → `low`、`opus` → `medium`、`sonnet` → `medium`、`haiku` → `low`)。`model` も無ければ `--model` / `--effort` ともに付けない
-- **`prompt`**: 未指定時は `.`。claude の stdin へ here-string (`<<<`) で渡す (通常のファイル扱いなので detach 後も欠損しない)。`jq -r` で末尾改行が落ち、here-string が改行を 1 つ足すため、claude へ届く prompt の末尾は改行 1 つになる
+- **`prompt`**: claude の stdin へ here-string (`<<<`) で渡す (通常のファイル扱いなので detach 後も欠損しない)。`jq -r` で末尾改行が落ち、here-string が改行を 1 つ足すため、claude へ届く prompt の末尾は改行 1 つになる。未指定時は stdin を `/dev/null` にし、claude は prompt なしで起動して最初の入力を待つ (kawaz 2026-12-08。hooks module は起動時に名乗るため、prompt なしで起動したセッションも webui と tool から扱える)
 - **環境変数の整理**: `CLAUDE_CONFIG_DIR` を除く `CLAUDE*`・`ANTHROPIC_*`・`HYOUI_*`・`CCMSG_*` を削除してから claude を起動する (daemon の `clean_env` を通過した変数も含め、別セッションや端末の変数を引き継がない)
 - **起動**: `hyoui run --detached -- claude <オプション>` を `exec` し、hyoui の stdout (端末 id) と終了コードをそのまま返す。`direnv` が `PATH` にあれば `direnv exec .` を経由し、cwd の `.envrc` (config dir、リポ所有者のアカウント鍵等) を claude に反映させる
 

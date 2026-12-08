@@ -627,10 +627,11 @@ function ResumeFormBody({
   const focusDraft = useFocusAtEnd();
   // prompt の md | source (ComposePreview.tsx)。送ったら source に戻す。
   const view = useComposeView();
-  const empty = draft.trim() === "";
 
+  // A blank text is sent too: the session starts without a prompt (kawaz
+  // 2026-12-08).
   function sendDraft(): void {
-    if (empty || blocked) return;
+    if (blocked) return;
     view.reset();
     const reasons = send(draft, runsAs === null ? {} : shownRunsAs(runsAs, chosen));
     setRefused(reasons);
@@ -691,7 +692,7 @@ function ResumeFormBody({
             type="submit"
             class="session-input-send"
             title={kind.sendTitle}
-            disabled={blocked || empty}
+            disabled={blocked}
           >
             {busy ? kind.sendingLabel : kind.sendLabel}
           </button>

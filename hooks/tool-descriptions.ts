@@ -63,7 +63,7 @@ export const LAUNCH_DESCRIPTION = [
   "フィールドの規約:",
   "",
   "- `model` は簡易名（`mythos` / `fable` / `opus` / `sonnet` / `haiku`）またはフルモデル名（`claude-opus-5-5`、`opus[1m]` 等）を指定そのまま起動コマンドへ渡す。`effort` は `low` / `medium` / `high` / `xhigh` / `max`",
-  "- `name` と `prompt` は全種別で任意指定できる（空文字不可）。省略時は起動コマンドの既定値を使う。`model` / `effort` も新規以外は任意",
+  "- `name` と `prompt` は全種別で任意指定できる（空文字不可）。省略時は起動コマンドの既定値を使う（組み込みの起動コマンドは `prompt` の省略時に prompt なしで起動し、起動先セッションは最初の入力を待つ）。`model` / `effort` も新規以外は任意",
   "- `resume`（`fork_session` 併用含む）で `model` / `effort` を省略すると、そのセッションの現在の値で継続する。別 `model` を指定して `effort` を省略した場合は起動コマンドがその model の既定値を決める",
   "- `continue` で `model` / `effort` を省略すると、対象セッションの最新記録から起動コマンドが補完する",
   "- `resume` は小文字 UUID 形式。`fork_session` は元の履歴を先端まで複製する",

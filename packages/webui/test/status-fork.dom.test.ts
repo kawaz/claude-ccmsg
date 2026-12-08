@@ -528,13 +528,17 @@ describe("Status の fork", () => {
     );
   });
 
-  test("an empty text cannot be sent", async () => {
-    const mounted = await mount({ runsAs: [OPUS_HIGH] });
+  // A prompt is not required (kawaz 2026-12-08): a blank text forks without
+  // one, the launch carrying no prompt.
+  test("an empty text forks without a prompt", async () => {
+    const mounted = await mount({ agent: { name: NAME }, runsAs: [OPUS_HIGH] });
     await openAction(mounted.root, FORK);
     await typeInto(formText(mounted.root), " \n");
-    expect(sendButton(mounted.root).disabled).toBe(true);
+    expect(sendButton(mounted.root).disabled).toBe(false);
     await act(() => forkForm(mounted.root)?.requestSubmit());
-    expect(mounted.launches).toEqual([]);
+    expect(mounted.launches).toEqual([
+      { cwd: CWD, resume: SID, fork_session: true, model: "opus", effort: "high", name: NAME },
+    ]);
   });
 
   test("⌘+Enter in the text forks like the button; a bare Enter does not", async () => {
@@ -650,6 +654,24 @@ describe("the 再起動 of a session that ended", () => {
         .querySelector(".status-session-actions > .status-restart-result")
         ?.getAttribute("data-tone"),
     ).toBe("ok");
+  });
+
+  // A prompt is not required (kawaz 2026-12-08): a blank text resumes the
+  // session without one.
+  test("an empty text resumes it without a prompt", async () => {
+    const mounted = await mount({ agent: null, runsAs: [OPUS_HIGH] });
+    await openAction(mounted.root, RESTART);
+    const dialog = instanceOf(restartDialog(mounted.root), HTMLDialogElement, "the dialog");
+    const form = instanceOf(dialog.querySelector(".status-restart-form"), HTMLFormElement, "form");
+    await typeInto(instanceOf(form.querySelector("textarea"), HTMLTextAreaElement, "text"), " \n");
+    const send = instanceOf(
+      form.querySelector("button.session-input-send"),
+      HTMLButtonElement,
+      "send",
+    );
+    expect(send.disabled).toBe(false);
+    await act(() => send.click());
+    expect(mounted.launches).toEqual([{ cwd: CWD, resume: SID }]);
   });
 
   test("without a cwd it cannot be pressed, and says so as 新セッションを起動 does", async () => {

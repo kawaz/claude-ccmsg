@@ -37,6 +37,9 @@ interface Mock {
   cfg: string;
   hyouiArgs: string;
   hyouiStdin: string;
+  /** `char` when hyoui's standard input is a character device (/dev/null),
+   * `file` when it is a regular file (a here-string). */
+  hyouiStdinKind: string;
   hyouiEnv: string;
   direnvArgs: string;
 }
@@ -65,7 +68,9 @@ function mockPath(
   writeMockBin(path.join(bin, "claude"), "#!/bin/sh\nexit 0\n");
   writeMockBin(
     path.join(bin, "hyoui"),
-    `#!/bin/sh\n${recordArgs("hyoui.args")}cat > ${JSON.stringify(file("hyoui.stdin"))}\n` +
+    `#!/bin/sh\n${recordArgs("hyoui.args")}` +
+      `if [ -c /dev/stdin ]; then echo char; else echo file; fi > ${JSON.stringify(file("hyoui.stdin-kind"))}\n` +
+      `cat > ${JSON.stringify(file("hyoui.stdin"))}\n` +
       `env | grep -E '^(CLAUDE|ANTHROPIC|CCMSG|HYOUI)' | sort > ${JSON.stringify(file("hyoui.env"))}\n` +
       `echo terminal-1\nexit ${String(options.hyouiExit ?? 0)}\n`,
   );
@@ -85,6 +90,7 @@ function mockPath(
     cfg,
     hyouiArgs: file("hyoui.args"),
     hyouiStdin: file("hyoui.stdin"),
+    hyouiStdinKind: file("hyoui.stdin-kind"),
     hyouiEnv: file("hyoui.env"),
     direnvArgs: file("direnv.args"),
   };
@@ -204,17 +210,24 @@ describe("the built-in launch command, run as the daemon runs it", () => {
       { PATH: mock.PATH, CLAUDE_CONFIG_DIR: mock.cfg },
     );
     expect(run.code).toBe(0);
+    expect(read(mock.hyouiStdinKind)).toBe("file\n");
     expect(read(mock.hyouiStdin)).toBe(`${prompt}\n`);
     expect(read(mock.hyouiArgs)).not.toContain("two lines");
   });
 
-  test("no prompt: the default one", async () => {
-    const mock = mockPath();
-    await runDefault(JSON.stringify({ cwd: mock.cwd, continue: true }), {
-      PATH: mock.PATH,
-      CLAUDE_CONFIG_DIR: mock.cfg,
-    });
-    expect(read(mock.hyouiStdin)).toBe(".\n");
+  // No prompt is no prompt (kawaz 2026-12-08): claude starts on /dev/null
+  // and waits for the first input, as a new session and as a continue.
+  test("no prompt: claude's standard input is /dev/null, with nothing to read", async () => {
+    for (const input of [{ model: "haiku", effort: "low", session_id: NEW_SID }, { continue: true }]) {
+      const mock = mockPath();
+      const run = await runDefault(JSON.stringify({ cwd: mock.cwd, ...input }), {
+        PATH: mock.PATH,
+        CLAUDE_CONFIG_DIR: mock.cfg,
+      });
+      expect(run.code).toBe(0);
+      expect(read(mock.hyouiStdinKind)).toBe("char\n");
+      expect(read(mock.hyouiStdin)).toBe("");
+    }
   });
 
   test("no effort: each model's default; no model: neither option", async () => {

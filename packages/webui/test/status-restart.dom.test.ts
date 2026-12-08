@@ -633,13 +633,16 @@ describe("Status の再起動", () => {
     expect(pickText(restartForm(mounted.root), "--effort").textContent).toBe("medium");
   });
 
-  test("an empty text cannot be sent", async () => {
+  // A prompt is not required (kawaz 2026-12-08): a blank text restarts the
+  // session without one, the request carrying no prompt (the daemon adds
+  // none, and the resumed session waits for its first input).
+  test("an empty text restarts without a prompt", async () => {
     const mounted = await mount({});
     await openRestart(mounted.root);
     await typeInto(formText(mounted.root), " \n");
-    expect(sendButton(mounted.root).disabled).toBe(true);
+    expect(sendButton(mounted.root).disabled).toBe(false);
     await act(() => restartForm(mounted.root)?.requestSubmit());
-    expect(mounted.restarts()).toEqual([]);
+    expect(mounted.asks()).toEqual([{}]);
   });
 
   test("⌘+Enter in the form's text sends the restart like 再起動; a bare Enter does not", async () => {

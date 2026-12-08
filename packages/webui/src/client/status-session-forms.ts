@@ -96,14 +96,23 @@ export function shownRunsAs(runsAs: RunsAs, chosen: RunsAs): RunsAs {
   return { ...runsAs, ...chosen };
 }
 
-/** The restart asked for: the prompt, and the model and effort the form
- * shows (`shownRunsAs`), so the session is resumed on what the person saw,
- * whatever moves between the form's opening and the send. A field the form
- * cannot name (元の model / 元の effort) is left out, for the daemon to fill
- * with what the session runs as at the restart (DR-0028 step 3), which names
- * none of it either and leaves it to the launch command. */
+/** A form's prompt as the request carries it: the text as written, or none
+ * when it is blank (only whitespace). A prompt is not required (kawaz
+ * 2026-12-08): the session then starts without one, waiting for its first
+ * input. */
+function promptField(prompt: string): { prompt?: string } {
+  return prompt.trim() !== "" ? { prompt } : {};
+}
+
+/** The restart asked for: the prompt (none when blank, `promptField`), and
+ * the model and effort the form shows (`shownRunsAs`), so the session is
+ * resumed on what the person saw, whatever moves between the form's opening
+ * and the send. A field the form cannot name (元の model / 元の effort) is
+ * left out, for the daemon to fill with what the session runs as at the
+ * restart (DR-0028 step 3), which names none of it either and leaves it to
+ * the launch command. */
 export function restartAsk(prompt: string, shown: RunsAs): SessionRestartAsk {
-  return { prompt, ...shown };
+  return { ...promptField(prompt), ...shown };
 }
 
 /** The fork's launch: `session_launch` resuming `sid` with `fork_session`, in
@@ -111,7 +120,8 @@ export function restartAsk(prompt: string, shown: RunsAs): SessionRestartAsk {
  * the model and effort the form shows (`shownRunsAs`), as a restart's
  * (`restartAsk`): a fork is a restart's resume with `fork_session`, so it goes
  * on on what the person saw. A field the form cannot name (元の model /
- * 元の effort) is left out, for the daemon to fill (DR-0018 §3.2). */
+ * 元の effort) is left out, for the daemon to fill (DR-0018 §3.2), and so is
+ * a blank prompt (`promptField`). */
 export function forkLaunch(fork: {
   sid: string;
   cwd: string;
@@ -126,13 +136,13 @@ export function forkLaunch(fork: {
     fork_session: true,
     ...fork.shown,
     ...(name !== "" ? { name } : {}),
-    prompt: fork.prompt,
+    ...promptField(fork.prompt),
   });
 }
 
 /** The 再起動 of a session that ended (DR-0028 restart): the
  * launch that resumes `sid` where it ran (`cwd`) under its `name` with the
- * form's `prompt`, as `session_launch` — there is no process to stop, so not
+ * form's `prompt` (none when blank, `promptField`), as `session_launch` — there is no process to stop, so not
  * `session_restart`. `resume` names the session itself rather than
  * `continue`, which would take whichever session is the cwd's last (another
  * one, or a live one woken twice). No model nor effort: the resumed session
@@ -148,7 +158,7 @@ export function endedRestartLaunch(restart: {
     cwd: restart.cwd,
     resume: restart.sid,
     ...(name !== "" ? { name } : {}),
-    prompt: restart.prompt,
+    ...promptField(restart.prompt),
   });
 }
 

@@ -1,7 +1,7 @@
 // session_restart (DR-0028 「restart」): stop a session's process as
 // session_kill does and, once it is seen gone, resume the same id through the
 // launch command — with where it ran, what it runs as, its name and the
-// request's prompt or RESTART_PROMPT. Every reason to refuse is checked before the stop; a
+// request's prompt, none when the request names none. Every reason to refuse is checked before the stop; a
 // process not seen gone is not resumed; a session in a config dir the launch
 // command does not start claude in is not stopped.
 import { describe, expect, test } from "bun:test";
@@ -9,7 +9,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   LaunchCommandInputSchema,
-  RESTART_PROMPT,
   jsonText,
   namedRunsAs,
   parseWith,
@@ -164,7 +163,7 @@ function restartLogLines(ctx: InProcessDaemon): string[] {
 }
 
 describe("session_restart over the wire", () => {
-  test("stops the process, then resumes the same id where it ran, as what it runs as, with the restart prompt", async () => {
+  test("stops the process, then resumes the same id where it ran, as what it runs as, with no prompt when the request names none", async () => {
     const proc = fakeClaude();
     try {
       const cwd = fs.realpathSync(tmp("restart-cwd-"));
@@ -192,7 +191,6 @@ describe("session_restart over the wire", () => {
           model: "opus",
           effort: "high",
           name: "🤖restart-test",
-          prompt: RESTART_PROMPT,
         });
         await proc.exited;
         const logged = restartLogLines(ctx);
@@ -303,7 +301,6 @@ describe("session_restart over the wire", () => {
             cwd,
             resume: SID,
             ...expected,
-            prompt: RESTART_PROMPT,
           });
           await proc.exited;
           session.close();
@@ -372,7 +369,7 @@ describe("session_restart over the wire", () => {
         expect(reply.exit_code).toBe(2);
         expect(reply.session_id).toBe(SID);
         expect(commandInput(reply.stdout).name).toBeUndefined();
-        // The request's prompt, in place of RESTART_PROMPT.
+        // The request's prompt, as it is.
         expect(commandInput(reply.stdout).prompt).toBe("再起動した。続きを");
         await proc.exited;
         session.close();
@@ -659,7 +656,6 @@ describe("session_runs_as and the restart it stands for", () => {
               cwd,
               resume: SID,
               ...c.launched,
-              prompt: RESTART_PROMPT,
             });
             await proc.exited;
             session.close();
@@ -893,7 +889,7 @@ describe("restartSession", () => {
     const outcome = await restartSession(SID, { model: "opus", effort: "max" }, deps);
     expect(outcome.ok).toBe(true);
     expect(calls.launches).toEqual([
-      { cwd: "/w", resume: SID, model: "opus", effort: "max", name: "n", prompt: RESTART_PROMPT },
+      { cwd: "/w", resume: SID, model: "opus", effort: "max", name: "n" },
     ]);
     // Both named: what the session runs as is not needed.
     expect(runsAsAsked).toBe(0);
@@ -918,7 +914,7 @@ describe("restartSession", () => {
     const calls: { launches: LaunchInput[]; stopped: number } = { launches: [], stopped: 0 };
     await restartSession(SID, { model: "haiku" }, restartDeps(fakeKill(false, []), calls));
     expect(calls.launches).toEqual([
-      { cwd: "/w", resume: SID, model: "haiku", name: "n", prompt: RESTART_PROMPT },
+      { cwd: "/w", resume: SID, model: "haiku", name: "n" },
     ]);
   });
 
@@ -934,22 +930,23 @@ describe("restartSession", () => {
       };
       await restartSession(SID, { model }, deps);
       expect(calls.launches).toEqual([
-        { cwd: "/w", resume: SID, model, name: "n", prompt: RESTART_PROMPT },
+        { cwd: "/w", resume: SID, model, name: "n" },
       ]);
     }
   });
 
-  test("without a prompt in the request the resume carries RESTART_PROMPT", async () => {
+  // A restart without a prompt is resumed without one (kawaz 2026-12-08): the
+  // daemon adds no prompt of its own, and the launch command starts the
+  // session waiting for its first input. The webui's form opens on
+  // RESTART_PROMPT and sends it unless the person clears it.
+  test("without a prompt in the request the resume carries none", async () => {
     const calls: { launches: LaunchInput[]; stopped: number } = { launches: [], stopped: 0 };
     const outcome = await restartSession(SID, {}, restartDeps(fakeKill(false, []), calls));
     expect(outcome.ok).toBe(true);
     expect(calls.stopped).toBe(1);
     expect(calls.launches).toEqual([
-      { cwd: "/w", resume: SID, model: "sonnet", effort: "low", name: "n", prompt: RESTART_PROMPT },
+      { cwd: "/w", resume: SID, model: "sonnet", effort: "low", name: "n" },
     ]);
-    expect(RESTART_PROMPT).toBe(
-      "プロセス再起動 (resume) しました。teammate/subagentはSendMessage(agentId)で再開可能。workflow等もIDで再開可能。backgroundやcron/scheduleがあれば貼り直し。",
-    );
   });
 
   // Both are not_found (DR-0028); the msg says whether no record names the
@@ -1049,7 +1046,7 @@ describe("restartSession", () => {
       log: { info: (msg: string) => logged.push(msg) },
     };
     await restartSession(SID, {}, deps);
-    expect(calls.launches).toEqual([{ cwd: "/w", resume: SID, name: "n", prompt: RESTART_PROMPT }]);
+    expect(calls.launches).toEqual([{ cwd: "/w", resume: SID, name: "n" }]);
     expect(logged).toContain(
       `resume-runs-as: ${SID} runs as no model or effort that a launch can name; left to the launch command`,
     );

@@ -3,7 +3,8 @@
 # `zsh <this file>`, when the config names no `launch_command`. It reads the
 # launch command's input on standard input (docs/design/launch-command.md) and
 # starts claude in a detached hyoui terminal with the prompt on claude's
-# standard input, ending with hyoui's exit code.
+# standard input (none when the input names none), ending with hyoui's exit
+# code.
 #
 # A continue starts as the `--resume` of the session `claude --continue` would
 # carry on, chosen beforehand by this plugin's `ccmsg launch-context` (or stays
@@ -107,7 +108,10 @@ opts=()
 # command gives claude no other --settings, so the file goes as it is.
 [[ -n $settings ]] && opts+=(--settings "$settings")
 
-[[ -z $prompt ]] && prompt="."
+# No prompt: claude starts on /dev/null and waits for the first input. The
+# session's hooks module names itself at the start without one, and the
+# transcript comes with the first prompt sent to it.
+[[ -z $prompt ]] && exec "${run[@]}" hyoui run --detached -- claude "${opts[@]}" < /dev/null
 
 # The prompt on claude's standard input, not in its argv (out of ps, clear of
 # the argument length limit, never read as an option). A here-string is a

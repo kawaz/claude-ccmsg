@@ -12,6 +12,7 @@ import {
   type RequestInput,
   type RequestOp,
 } from "../src/request.ts";
+import { RESTART_PROMPT } from "../src/request-sessions.ts";
 import { USERSCRIPT_MAX_LENGTH } from "../src/userscript.ts";
 import { AUTO_MODE_ENTRY_MAX_LENGTH } from "../src/project-auto-mode.ts";
 import { PROTOCOL_VERSION, UNANNOUNCED_PROTOCOL_MAJOR } from "../src/version.ts";
@@ -1300,12 +1301,20 @@ describe("readRequest: the forms beside each op's type", () => {
   });
 
   // The prompt of a restart is the person's choice; without one the daemon
-  // starts the resumed session with RESTART_PROMPT (DR-0028 「restart」).
+  // resumes the session without a prompt (DR-0028 「restart」, kawaz
+  // 2026-12-08).
   test("session_restart reads without a prompt", () => {
     expect(read({ op: "session_restart", session_id: SID })).toEqual({
       ok: true,
       value: { op: "session_restart", session_id: SID, request_id: "q1" },
     });
+  });
+
+  // The text the webui's restart form opens with (DR-0028 「resume の prompt」).
+  test("RESTART_PROMPT is the restart form's text as DR-0028 writes it", () => {
+    expect(RESTART_PROMPT).toBe(
+      "プロセス再起動 (resume) しました。teammate/subagentはSendMessage(agentId)で再開可能。workflow等もIDで再開可能。backgroundやcron/scheduleがあれば貼り直し。",
+    );
   });
 
   // 何を保証するか: 再起動の model も launch と同じく、簡易名でなくてもそのまま受理する (2026-12-01)。
