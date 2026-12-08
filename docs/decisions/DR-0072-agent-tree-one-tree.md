@@ -1,9 +1,9 @@
-# DR-0072: エージェントツリーを main を根とした 1 本の木にし、行を `{statusdot} [{model}/{effort}] {dur} {name}` の 1 つの形にする
+# DR-0072: エージェントツリーを main を根とした 1 本の木にし、行を `{ラベル} {dur} {name}` の 1 つの形にする
 
-- Status: Accepted (2026-12-07、kawaz) — ✅ 実装済み (木の構築・行・並び・inactive は webui の `agent-tree-rows.ts`、描画は `AgentTreePanel.tsx`。agy の子孫の木と範囲の確認は daemon の `agy-tree.ts` の `AgyTrees`、workflow の run を開始した agent は `session-status.ts` の `readAgentTree`、agy の `description` は protocol の `agy.ts` と daemon の `agy.ts`)
+- Status: Accepted (2026-12-07、kawaz。行の形と並びは 2026-12-08、kawaz) — ✅ 実装済み (木の構築・並び・inactive・ラベルの部品 (提供元・tier・effort の目盛り・カウンター・ラベルの幅) は webui の `agent-tree-rows.ts`、描画は `AgentTreePanel.tsx`、寸法と色は `app.css` の `.agent-tree-*`。agy の子孫の木と範囲の確認は daemon の `agy-tree.ts` の `AgyTrees`、workflow の run を開始した agent は `session-status.ts` の `readAgentTree`、agy の `description` は protocol の `agy.ts` と daemon の `agy.ts`)
 - Date: 2026-12-08
 
-「Decision」は kawaz 2026-12-07 の決定をそのまま書いたもの。「Decision の細部 (統括 2026-12-08)」は、kawaz の決定で決まっていなかった点を統括が決めたもの。「追加の決定」は、実装の時に統括が決めたもの。[DR-0020](./DR-0020-session-status-tab.md) の「Addendum 2026-11-06: agent tree パネルの行」を置き換える。「確かめたこと」は起草の時に記録と実装を読んで確かめた事実で、決定ではない。
+「Decision」は kawaz 2026-12-07 の決定をそのまま書いたもの (§2 の行の形と §4 の並びは kawaz 2026-12-08 の決定)。「Decision の細部 (統括 2026-12-08)」は、kawaz の決定で決まっていなかった点を統括が決めたもの。「追加の決定」は、実装の時に統括が決めたもの。[DR-0020](./DR-0020-session-status-tab.md) の「Addendum 2026-11-06: agent tree パネルの行」を置き換える。「確かめたこと」は起草の時に記録と実装を読んで確かめた事実で、決定ではない。
 
 ## Context
 
@@ -57,10 +57,23 @@ model ごとの見出しによる区分けをやめる。state ごとの区画 (
 
 ### 2. 行の形
 
-行はどれも `{statusdot} [{model}/{effort}] {dur} {name}` の 1 つの形にする。最上段と配下で形を変えない。agy の会話も同じ形で、同じ木に入れる (別の節にしない) (kawaz 2026-12-07)。
+agent の形の行 (agent・fork・workflow の member・agy の会話・agy の子孫・根の main) はどれも `{ラベル} {dur} {fork の印} {name}` の 1 つの形にする。最上段と配下で形を変えない。agy の会話も同じ形で、同じ木に入れる (別の節にしない) (kawaz 2026-12-07)。ラベルの部品・色・開閉・カウンターは kawaz 2026-12-08 の決定 (確定したモックと [issue](../issue/2026-12-08-agent-tree-row-redesign.md)) による。
 
-- `{model}` は系統の名前だけ (`opus`・`fable`・`carbon`・`sol` など) にする。提供元の接頭辞・版の番号・`[1m]` は出さない。agy 経由の claude (`claude-opus-5-5-high` 等) も `opus` (kawaz 2026-12-07「フルモデル名が出てるのがまず間違い、各社フルモデルではなく簡略表示に」)
-- model が分からない間は `[?]`
+- ラベルは model と effort をまとめた 1 つの部品で、先頭に提供元 (claude・gemini・codex) のアイコン、続けて model の名前を置く。開閉の三角と状態の点は置かない
+- model の名前は系統の名前だけ (`opus`・`fable`・`carbon`・`sol` など) にする。提供元の接頭辞・版の番号・`[1m]` は出さない。agy 経由の claude (`claude-opus-5-5-high` 等) も `opus` (kawaz 2026-12-07「フルモデル名が出てるのがまず間違い、各社フルモデルではなく簡略表示に」)。`hydrogen` はラベルに `hydro` と表示し、title に完全な名前を出す
+- model が分からない間は、ラベルに `?` を中央寄せで表示し、色は中立にする。提供元のアイコンは表示する。系統を読み取れない id (§12) は id をそのまま表示し、色は中立にする
+- ラベルの色相は model の tier (金 > 紫 > 青 > 緑灰)。tier は §4 の表の 1〜4
+- effort は、ラベルの上辺の枠線に重ねた 5 つの目盛りの点灯数で表す (low 1・medium 2・high 3・xhigh 4・max 5)。点灯していない目盛りは枠線のままにする。effort が分からない行は目盛りを表示しない
+- 提供元のアイコンの色は提供元ごとの固定の色で、tier・effort・状態によって変えない。提供元は model の id の先頭の語 (`claude`・`gemini`・`gpt` は codex) で決め、無ければ §4 の表の系統の提供元で決める。それでも決まらない行は、Claude Code の agent と main は claude、fork は親の行、agy の子は親の会話、agy の会話は gemini とする
+- 動作中と待機中は区別しない (kawaz「謎のドットがうざい」「明滅がうざい」)
+- 終了した行 (§5 の終わったもの、プロセスの無い agy の会話、kill された agy の子) のラベルは、tier と effort によらず灰色にする
+- error / failed の行は、ラベルの model の名前と行の名前の文字色を赤にする。ラベルの枠線は終了した行と同じ灰色。提供元のアイコンを ❌ / ⚠️ に差し替えるかは未決 (issue)
+- inactive (§5) の行は名前を薄くし、ラベルの枠線を tier の色を薄めたものにする。inactive でない行の枠線は tier の色そのもの
+- 子を持つ行は、ラベルを押すと子を開閉する (button として操作でき、`aria-expanded` を持つ)。子を閉じたラベルの後ろには重なりの影を付ける
+- 子を持つ行は、ラベルの右の辺に子孫 (子・孫…) の総数のカウンターを重ねる。数えるのは agent の形の行。`[ ] inactive を表示` が off の間は表示する行のみを数える。on の間、子孫がすべて inactive なら、カウンターの地をラベルの地の色、数を弱い文字色にする
+- ラベルの幅は、表示中の行 (開いている行の子のうち表示する行) のラベルに表示する model の名前のうち、最長の文字数に合わせる (model ごとに幅を変えない)
+- `{dur}` (経過時間) はラベルの横に置く
+- 寸法は名前の文字の大きさを基準にした単位で指定する。1px の線 (枠線・目盛り・カウンターの輪) とカウンターの輪の太さと位置は px で指定する
 - 名前の省略や折り返しには手を入れない (今の行の扱いのまま)
 - Timeline の 🤖 の吹き出しの `(model/effort)` の綴り (`agentEngineLabel`) は今回変えない
 
@@ -70,34 +83,37 @@ model ごとの見出しによる区分けをやめる。state ごとの区画 (
 
 ### 4. 並び
 
-各層の並びは、次の順で比べる (kawaz 2026-12-07)。
+各層の並びは、強さの順として次の順で比べる (kawaz 2026-12-08、[issue](../issue/2026-12-08-agent-tree-row-redesign.md))。
 
-1. model の tier (下の表の順)
-2. effort の高い順
-3. inactive (§5) でないものが先
-4. 最後に動いた時刻 (`last_activity_ms`) の新しい順 (今と同じ、daemon の並び)
+1. inactive (§5) でないものが先
+2. model の tier (下の表)
+3. effort の高い順。effort が分からないものは同じ tier の最後
+4. model の系統の順 (下の表の順)
+5. 最後に動いた時刻 (`last_activity_ms`) の新しい順 (daemon の並び)
 
-model の順は、tier ごとに claude → gemini → codex:
+同じ tier の中では、effort を系統より先に比べる。
 
-| 順 | 系統 |
-|---|---|
-| 1 | mythos |
-| 2 | fable |
-| 3 | carbon |
-| 4 | astra |
-| 5 | opus |
-| 6 | neon |
-| 7 | sol |
-| 8 | sonnet |
-| 9 | hydrogen |
-| 10 | luna |
-| 11 | haiku |
-| 12 | 系統を読み取れない id (id をそのまま出し、名前の順) |
-| 13 | `[?]` |
+model の系統の順と tier は次のとおり (tier ごとに claude → gemini → codex):
+
+| 順 | 系統 | tier | 提供元 |
+|---|---|---|---|
+| 1 | mythos | 1 | claude |
+| 2 | fable | 1 | claude |
+| 3 | carbon | 1 | gemini |
+| 4 | astra | 1 | codex |
+| 5 | opus | 2 | claude |
+| 6 | neon | 2 | gemini |
+| 7 | sol | 2 | codex |
+| 8 | sonnet | 3 | claude |
+| 9 | hydrogen | 3 | gemini |
+| 10 | luna | 3 | codex |
+| 11 | haiku | 4 | claude |
+| 12 | 系統を読み取れない id (id をそのまま出し、名前の順) | tier の後ろ | |
+| 13 | model が分からないもの (`?`) | tier の後ろ | |
 
 新しい model が出るたびにこの表を更新する。
 
-status は「inactive かどうか」の 2 値だけを並びに使う。失敗・停止などの違いは点の色で示す (今の色のまま) (kawaz 2026-12-07「inactiveかどうかの2値にまとめて良いです。雰囲気の違いはdotの色で分かるので十分」)。
+status は「inactive かどうか」の 2 値だけを並びに使う (kawaz 2026-12-07)。終了・失敗の違いはラベルの色 (終了した行は灰色) と error / failed の行の文字色 (§2) で示す。
 
 ### 5. inactive を表示するかのチェックボックス
 
@@ -150,7 +166,6 @@ kawaz の決定 (上の Decision) で決まっていなかった点を、統括�
 
 ### 10. 根の main の行
 
-- 点はセッションの state
 - model と effort は、状態行の ctx 行 (DR-0020 Addendum 2026-10-25) と同じ出どころ
 - dur はセッションの最後の活動からの経過
 - `{name}` は `main`
@@ -158,8 +173,8 @@ kawaz の決定 (上の Decision) で決まっていなかった点を、統括�
 
 ### 11. effort が分からない時
 
-- 行は `[opus]` のように model だけを出す
-- 並びでは、同じ model の中で effort の分かるものの後に置く
+- ラベルに effort の目盛りを表示しない
+- 並びでは、同じ tier の中で effort の分かるものの後に置く (§4)
 
 ### 12. 系統の読み取り方
 
@@ -170,9 +185,9 @@ kawaz の決定 (上の Decision) で決まっていなかった点を、統括�
 ### 13. model の読み元
 
 - 読み元の順は今のまま: ノードの `running_model`、無ければ meta.json の `model`
-- fork の行で、自分の transcript に assistant 行がまだ無い間は、親の行の model と effort を出す。fork の model と effort は、親と全件で一致していた (「確かめたこと」)。親も分からなければ `[?]`
+- fork の行で、自分の transcript に assistant 行がまだ無い間は、親の行の model と effort を出す。fork の model と effort は、親と全件で一致していた (「確かめたこと」)。親も分からなければ model が分からない行 (`?`)
 
-### 14. agy の会話の点と inactive
+### 14. agy の会話の動作と inactive
 
 - 結果の無い依頼がある会話は、動いているもの
 - プロセスだけが居る会話は idle として、§5 の 30 分の規則に掛ける。時刻は会話の記録の `last_at`
@@ -226,7 +241,7 @@ kawaz 2026-12-08 は判断を統括に委任した。
 
 - Workflows の節は廃止し、workflow の run を main の直下、または run を開始した agent の行の下のノードとする。その下に phase、その下に member (agent) を配置する
 - run を開始した agent は、その run の `Workflow` の結果 (`toolUseResult.runId`) を transcript に持つ subagent / teammate とする。daemon が `agent_tree` の run に `parent_agent_id` として付ける ([DR-0025](./DR-0025-workflow-drilldown.md) §2)。main の transcript にある run と、どの transcript にも無い run は main の直下
-- member の行は他の agent と同じ形 `{statusdot} [{model}/{effort}] {dur} {name}`。run と phase の行は agent ではないため `[{model}/{effort}]` を持たず、run は点・run 名・進行状況、phase は index・title・進行状況を表示する (Workflows の節が表示していた情報を維持する)。run と phase は既定で閉じる
+- member の行は他の agent と同じ形 (§2)。run と phase の行は agent ではないためラベルを持たず、run は開閉の三角・点・run 名・進行状況、phase は開閉の三角・index・title・進行状況を表示する (Workflows の節が表示していた情報を維持する)。run と phase は既定で閉じる。run と phase の行は §2 の行の形に合わせない (kawaz 2026-12-08「workflow 自体、ユーザの指示がない限り使われない。対応不要」)
 - 並び: run と phase は、同じ層の agent の行の後に配置し、その中では最後に動作した時刻の新しい順とする (phase の時刻は配下の member の最も新しい時刻)
 - `[ ] inactive を表示` が off の場合、終了した run (`done < total` でも `total === 0` でもない run) は表示しない。動作中の member を持つ run は表示する
 
@@ -253,10 +268,19 @@ DR に記載の無い点で、実装の時に次のとおりにした。
 - §5 の「動いている子孫を持つ行は表示する」を、「inactive でない子孫を持つ行は表示する」とする。完了した subagent が開始し、プロセスの残る agy の会話 (30 分未満の idle) のように、inactive でない行の親が inactive の場合に、行が数 (`N live`) に入るのに表示されないことを避けるため。表示しない行の子孫も表示しない
 - 選択中の TL の行とその祖先は、inactive でも常に表示する
 - `[ ] inactive を表示` と `(N live / M)` の行は、main 以外の行が 1 つも無い間は配置しない
-- 根の main の行の点は、セッションの turn が応答中なら動いている色、待機中なら idle の色、hooks module の無いセッションでは分からない色。dur はセッションの一覧の行と同じ `last_activity_at` からの経過
+- 根の main の行の dur は、セッションの一覧の行と同じ `last_activity_at` からの経過
 - workflow の member の行には、Workflows の節が表示していた tokens と state の注記を表示しない (§2 の行の形にそろえる)
 - `role` を持たない agy の子の名前は `agyid:<先頭 8 字>`
 - 同じ親の agy の子は、daemon が id の順に並べて配信する (webui は §4 の規則で並べ直す)
+
+## 実装で仮に決めた点 (2026-12-08、kawaz の確認待ち)
+
+§2・§4 の実装の時に、モックと issue で決まっていなかった点を次のとおりにした。
+
+- カウンターが数える子孫は agent の形の行 (§9 の数と同じ単位) で、workflow の run と phase の行は数えない。子が run の行のみで member の無い行のカウンターは 0
+- 分からない state の行は、終了した行 (灰色) にしない (§5 の inactive には入る)
+- agy の会話の model の id から提供元が決まらない場合は gemini。`agy models` の一覧と、agy の会話・子の記録の model の id は、どれも `gemini-` か `claude-` で始まる (2026-12-08 の確認)。agy の子の model が無い場合は親の会話の提供元とした。記録の 90 件の子は、どれも親と同じ提供元だった
+- 系統を読み取れない id と `?` は、tier の後ろで同じ順位として effort を比べ、その後に §4 の表の 12・13 の順で比べる
 
 ## 影響を受ける既存の記述
 
