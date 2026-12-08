@@ -26,6 +26,7 @@ import {
   defined,
   jsonObjectOf,
   refusedReply,
+  sessionConn,
   testHomeEnv,
 } from "../../daemon/test/helpers.ts";
 import { fakeHarness, parseEnvelope } from "../../daemon/test/peer-harness.ts";
@@ -585,6 +586,52 @@ describe("ccmsg CLI end-to-end", () => {
       expect(rows.map((p) => p.sid)).toContain(asSession.CCMSG_SID);
       expect(plain.out).not.toContain("ccmsg:");
     } finally {
+      await runCli(["daemon", "stop"], env).catch(() => {});
+      cleanup();
+    }
+  }, 30000);
+
+  // 何を保証するか: `ccmsg peers` の行は、hooks module の run が hyoui の端末を
+  // 名乗ったセッションではその HYOUI_SESSION_ID を hyoui_session_id として持ち、
+  // 端末を名乗らない run のセッションと run の無いセッションでは持たない。
+  test("peers の行は run が名乗った hyoui の端末を hyoui_session_id として持つ", async () => {
+    const { env, cleanup } = makeEnv();
+    const inHyoui = "50000004-0000-4000-8000-000000000000";
+    const outside = "50000005-0000-4000-8000-000000000000";
+    const noModule = "50000006-0000-4000-8000-000000000000";
+    const opened: { close(): void }[] = [];
+    try {
+      expect((await runCli(["daemon", "start"], env)).code).toBe(0);
+      const sock = resolvePaths(env).sock;
+      const named = await sessionConn({ sock }, inHyoui);
+      opened.push(named);
+      await named.requestOk({
+        op: "sidecar_hello",
+        run_id: "runhyoui",
+        started_at: Date.now(),
+        hyoui_session_id: "hy-cli-1",
+      });
+      const unnamed = await sessionConn({ sock }, outside);
+      opened.push(unnamed);
+      await unnamed.requestOk({ op: "sidecar_hello", run_id: "runout", started_at: Date.now() });
+      const bare = await sessionConn({ sock }, noModule);
+      opened.push(bare);
+
+      const run = await runCli(["peers"], { ...env, CCMSG_SID: "", CLAUDE_CODE_SESSION_ID: "" });
+      expect(run.err).toBe("");
+      const rows = served("peers", run.out).peers;
+      const terminalOf = (sid: string): string | undefined =>
+        defined(
+          rows.find((p) => p.sid === sid),
+          `the peer ${sid}`,
+        ).hyoui_session_id;
+      expect([terminalOf(inHyoui), terminalOf(outside), terminalOf(noModule)]).toEqual([
+        "hy-cli-1",
+        undefined,
+        undefined,
+      ]);
+    } finally {
+      for (const c of opened) c.close();
       await runCli(["daemon", "stop"], env).catch(() => {});
       cleanup();
     }

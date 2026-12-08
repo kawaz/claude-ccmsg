@@ -200,6 +200,15 @@ export const PeerInfoSchema = v.object({
    * with no transcript yet, or seen only on its Terminal tab). Absent until
    * the daemon has judged it once. */
   input_readiness: v.optional(SessionInputReadinessSchema),
+  /** The `HYOUI_SESSION_ID` a live run of the session named (module_hello,
+   * or an earlier module's sidecar_hello, DR-0035 §3): the terminal its hooks
+   * module presses Enter on, the same value `AgentInfo.hyoui_session_id`
+   * carries per process. With several live runs naming one, the run that
+   * started last. Absent while no live run names a terminal (no hooks module,
+   * its module has not named the run yet, or the session runs outside
+   * hyoui). For the person's `ccmsg peers`; the agent's `peers` tool reads
+   * `peer_list`, which does not carry it. */
+  hyoui_session_id: v.optional(v.string()),
 });
 export type PeerInfo = Output<typeof PeerInfoSchema>;
 

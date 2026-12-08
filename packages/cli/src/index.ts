@@ -582,7 +582,10 @@ Commands:
                                jsonl to a file and prints only its path (bare --out
                                auto-names it under <data>/dumps/)
   peers [<cwd>]                List connected sessions; positional <cwd> filters
-                               by substring match on each session's cwd
+                               by substring match on each session's cwd. Prints
+                               the daemon's reply as JSON; a session whose
+                               hooks module runs in a hyoui terminal carries
+                               its HYOUI_SESSION_ID as hyoui_session_id
   agents                       List the live Claude Code sessions in the config
                                dirs the daemon serves: session id, Claude Code's
                                status (idle / busy / waiting / shell), whether

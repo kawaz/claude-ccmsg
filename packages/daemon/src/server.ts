@@ -2167,7 +2167,20 @@ function peerInfoOf(daemon: Daemon, s: SessionEntry): PeerInfo {
     ...withProcessState(daemon, s.meta.sid),
     ...clientBuildFields(daemon, s),
     ...withReadiness(daemon, s.meta.sid),
+    ...withTerminal(daemon, s.meta.sid),
   };
+}
+
+/** `hyoui_session_id` for one sid: the terminal its live run that started
+ * last among those naming one named (DR-0035 §3), the value
+ * agentsWithModule gives the row of that run's process. In peersCompareKey:
+ * it moves only when a run is named or goes, and refreshReadiness re-enters
+ * maybeBroadcastPeers at both. */
+function withTerminal(daemon: Daemon, sid: string): Pick<PeerInfo, "hyoui_session_id"> {
+  const terminal = daemon.sidecarRuns
+    .liveOf(sid)
+    .findLast((run) => run.hyouiSessionId !== undefined)?.hyouiSessionId;
+  return terminal !== undefined ? { hyoui_session_id: terminal } : {};
 }
 
 /** `context_used` for one sid: `tokens / window` of its hooks module's facts, to 2 decimals. Not in peersCompareKey: it moves with every reply, and a push of the whole list for it would follow every turn of every session; a `peers` reply reads it as of now, and any push carries it as of then. */
@@ -2415,6 +2428,7 @@ function peersCompareKey(daemon: Daemon): string {
         ...withUserInput(daemon, s.meta.sid),
         ...withModelEffort(daemon, s.meta.sid),
         ...withReadiness(daemon, s.meta.sid),
+        ...withTerminal(daemon, s.meta.sid),
         ...build,
         ...(stale ? { stale_client: { version: stale.version, protocol: stale.protocol } } : {}),
       };

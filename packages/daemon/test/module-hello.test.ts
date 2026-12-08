@@ -17,6 +17,8 @@ import {
   JsonObjectSchema,
   parseWith,
   ModuleRequestEventSchema,
+  PeerListResponseSchema,
+  peersText,
   PROTOCOL_VERSION,
   type SidecarReply,
   type SidecarRequest,
@@ -159,6 +161,35 @@ describe("module_hello on a pipe", () => {
       expect((await pipe.ask({ op: "peer_list" })).ok).toBe(true);
     } finally {
       await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // 何を保証するか: run が名乗った hyoui の端末は、人の `peers` の行には
+  // hyoui_session_id として載り、エージェントの `peers` tool が読む
+  // peer_list の応答とその tool の文には載らない。run が去れば行からも消える。
+  test("the terminal a run names is on the person's peers row, not in peer_list", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    const user = await userConn(ctx);
+    try {
+      expect((await pipe.ask(nameOf(SID, configDir))).ok).toBe(true);
+      const row = (await user.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID);
+      expect(row?.hyoui_session_id).toBe("hy-1");
+
+      const listed = parseWith(PeerListResponseSchema, await pipe.ask({ op: "peer_list" }));
+      if (!listed.ok) throw new Error(listed.failure.summary);
+      expect(listed.value.peers.map((p) => p.sid)).toContain(SID);
+      expect(JSON.stringify(listed.value)).not.toContain("hy-1");
+      expect(peersText(listed.value.peers)).not.toContain("hy-1");
+
+      await pipe.close();
+      await until(() => ctx.daemon.sidecarRuns.liveOf(SID).length === 0);
+      const gone = (await user.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID);
+      expect(gone?.hyoui_session_id).toBeUndefined();
+    } finally {
+      user.close();
+      pipe.proc.kill();
       await stopInProcessDaemon(ctx);
     }
   });
