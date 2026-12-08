@@ -974,7 +974,9 @@ describe("abort (§9)", () => {
 
 describe("the daemon's end and the next daemon (§10)", () => {
   test("a turn under way at shutdown goes on, and the next daemon delivers its response", async () => {
-    const first = conversations();
+    // The first daemon, which in this test's process outlives its shutdown,
+    // delivers nowhere: what is delivered is the second's.
+    const first = conversations({ deliver: async () => ({ delivered: true }) });
     const taken = await newRun(first, "sleep:400:a");
     await first.shutdown();
     expect(deliveries.got).toHaveLength(0);
@@ -1071,7 +1073,9 @@ describe("the daemon's end and the next daemon (§10)", () => {
 // line, looked at every survivorCheckMs for their ends.
 describe("an earlier daemon's process, on the host's process list (§9, §10)", () => {
   test("is read on while it runs, and its end is seen by the periodic look without a run or status", async () => {
-    const first = conversations();
+    // The first daemon, which in this test's process outlives its shutdown,
+    // delivers nowhere, and its writes of the same record are awaited too.
+    const first = conversations({ deliver: async () => ({ delivered: true }) });
     const taken = await newRun(first, "sleep:300:a");
     await first.shutdown();
     const log = new Log();
@@ -1082,6 +1086,7 @@ describe("an earlier daemon's process, on the host's process list (§9, §10)", 
     await log.until(`${taken.agyid} pid`);
     expect(log.lines.join("\n")).toContain("started by an earlier daemon, ended");
     await second.endsRecorded();
+    await first.endsRecorded();
     const record = fs.readFileSync(
       path.join(root, "state", "agy", taken.agyid, "conversation.json"),
       "utf8",
