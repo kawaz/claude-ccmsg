@@ -11,7 +11,7 @@ created: 2026-12-08
 
 daemon の `packages/daemon/src/session-status.ts` (`readAgentTree` の state の決定) は、親を持つ subagent (深さ 1 以上) の state を、transcript のファイルの更新時刻のみで決める。更新から `AGENT_LIVE_MTIME_WINDOW_MS` (2 分) 以内なら `active`、それ以外は `stopped` とする。
 
-そのため、時間のかかる tool (テストの実行、ビルド、長い Bash など) を実行中の孫の agent は、2 分後に `stopped` になる。エージェントツリーの行のデザインの変更 ([issue](2026-12-08-agent-tree-row-redesign.md)) で、終了した行はラベルを灰色にするため、点の色のみで示していた時より誤りが目立つ。
+そのため、時間のかかる tool (テストの実行、ビルド、長い Bash など) を実行中の孫の agent は、2 分後に `stopped` になる。エージェントツリーの行のデザインの変更 ([issue](archive/2026-12-08-agent-tree-row-redesign.md)) で、終了した行はラベルを灰色にするため、点の色のみで示していた時より誤りが目立つ。
 
 深さ 0 の subagent は、fold の背景タスクの状態か、記録が無い場合は `unknown` (灰色にしない) になる。
 

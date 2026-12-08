@@ -1,15 +1,16 @@
 ---
 title: "エージェントツリーの行のデザインの変更 (model / effort / 状態 / 開閉を 1 つのラベルにまとめる)"
-status: open
+status: resolved
 category: task
 created: 2026-12-08
+close_reason: implemented
 ---
 
 # エージェントツリーの行のデザインの変更 (model / effort / 状態 / 開閉を 1 つのラベルにまとめる)
 
 ## 背景
 
-現在の行は `{開閉の三角} {状態の点} [{model}/{effort}] {経過時間} {名前}` を横に並べており ([DR-0072](../decisions/DR-0072-agent-tree-one-tree.md) §2)、名前の表示に使用できる幅が小さい (kawaz 2026-12-08)。
+現在の行は `{開閉の三角} {状態の点} [{model}/{effort}] {経過時間} {名前}` を横に並べており ([DR-0072](../../decisions/DR-0072-agent-tree-one-tree.md) §2)、名前の表示に使用できる幅が小さい (kawaz 2026-12-08)。
 
 ## モック
 
@@ -45,11 +46,8 @@ created: 2026-12-08
 - 終了した行は inactive の一種として扱い (`inactive を表示` が off なら隠れる)、ラベルの model 名と行の名前に打ち消し線を付けて、終了していない inactive の行と見分けられるようにする
 - 並びの最初のキーを 3 段階にする: 動いている行 (inactive でない) → inactive で終了していない行 → 終了した行。その後は tier → effort の高い順 → model の系統の順 → 最後に動いた時刻の新しい順
 
-## 次に行うこと
-
-- DR-0072 の「実装で仮に決めた点」を kawaz が確認する
-
 ## 対応
 
-- 2026-12-08: モックの案 C (クラス `C Cc` のカード) のとおりに agent の行を実装した (webui の `agent-tree-rows.ts`・`AgentTreePanel.tsx`・`app.css` の `.agent-tree-*`)。[DR-0072](../decisions/DR-0072-agent-tree-one-tree.md) の §2 (行の形) と §4 (並び) を書き換えた。モックと issue で決まっていなかった点は DR-0072 の「実装で仮に決めた点」に記載した
-- 2026-12-08: 「実装の後に決定した事項」の終了した行の打ち消し線と並びの 3 段階を実装した。終了した行は、ラベルの model の名前と行の名前 (リンクの中の `.agent-tree-name`) に文字色の打ち消し線を付ける (fork の印と経過時間には付けない)。各層の並びの最初のキーを、動いている行 → inactive で終了していない行 → 終了した行にした (`agent-tree-rows.ts` の `sortLayer`)。[DR-0072](../decisions/DR-0072-agent-tree-one-tree.md) の §2 と §4 を書き換え、分からない state の行の段と `?` の打ち消し線を「実装で仮に決めた点」に記載した。表示する子孫が 0 の行のカウンターは変更していない
+- 2026-12-08: モックの案 C (クラス `C Cc` のカード) のとおりに agent の行を実装した (webui の `agent-tree-rows.ts`・`AgentTreePanel.tsx`・`app.css` の `.agent-tree-*`)。[DR-0072](../../decisions/DR-0072-agent-tree-one-tree.md) の §2 (行の形) と §4 (並び) を書き換えた。モックと issue で決まっていなかった点は DR-0072 の「§2・§4 の実装で決めた点」に記載した
+- 2026-12-08: 「実装の後に決定した事項」の終了した行の打ち消し線と並びの 3 段階を実装した。終了した行は、ラベルの model の名前と行の名前 (リンクの中の `.agent-tree-name`) に文字色の打ち消し線を付ける (fork の印と経過時間には付けない)。各層の並びの最初のキーを、動いている行 → inactive で終了していない行 → 終了した行にした (`agent-tree-rows.ts` の `sortLayer`)。[DR-0072](../../decisions/DR-0072-agent-tree-one-tree.md) の §2 と §4 を書き換え、分からない state の行の段と `?` の打ち消し線を「§2・§4 の実装で決めた点」に記載した。表示する子孫が 0 の行のカウンターは変更していない
+- 2026-12-08: DR-0072 の「§2・§4 の実装で決めた点」を確定とした (kawaz 2026-12-08)。model が分からない終了した行の `?` の打ち消し線と、選択中の終了した行のリンクの下線と打ち消し線の重なり (文字色) を確認する E2E (`end-agents.e2e.ts`) を追加した

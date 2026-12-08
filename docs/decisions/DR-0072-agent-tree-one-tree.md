@@ -57,7 +57,7 @@ model ごとの見出しによる区分けをやめる。state ごとの区画 (
 
 ### 2. 行の形
 
-agent の形の行 (agent・fork・workflow の member・agy の会話・agy の子孫・根の main) はどれも `{ラベル} {dur} {fork の印} {name}` の 1 つの形にする。最上段と配下で形を変えない。agy の会話も同じ形で、同じ木に入れる (別の節にしない) (kawaz 2026-12-07)。ラベルの部品・色・開閉・カウンターは kawaz 2026-12-08 の決定 (確定したモックと [issue](../issue/2026-12-08-agent-tree-row-redesign.md)) による。
+agent の形の行 (agent・fork・workflow の member・agy の会話・agy の子孫・根の main) はどれも `{ラベル} {dur} {fork の印} {name}` の 1 つの形にする。最上段と配下で形を変えない。agy の会話も同じ形で、同じ木に入れる (別の節にしない) (kawaz 2026-12-07)。ラベルの部品・色・開閉・カウンターは kawaz 2026-12-08 の決定 (確定したモックと [issue](../issue/archive/2026-12-08-agent-tree-row-redesign.md)) による。
 
 - ラベルは model と effort をまとめた 1 つの部品で、先頭に提供元 (claude・gemini・codex) のアイコン、続けて model の名前を置く。開閉の三角と状態の点は置かない
 - model の名前は系統の名前だけ (`opus`・`fable`・`carbon`・`sol` など) にする。提供元の接頭辞・版の番号・`[1m]` は出さない。agy 経由の claude (`claude-opus-5-5-high` 等) も `opus` (kawaz 2026-12-07「フルモデル名が出てるのがまず間違い、各社フルモデルではなく簡略表示に」)。`hydrogen` はラベルに `hydro` と表示する
@@ -67,7 +67,7 @@ agent の形の行 (agent・fork・workflow の member・agy の会話・agy の
 - 提供元のアイコンの色は提供元ごとの固定の色で、tier・effort・状態によって変えない
 - 動作中と待機中は区別しない (kawaz「謎のドットがうざい」「明滅がうざい」)
 - 終了した行 (§5 の終わったもの、プロセスの無い agy の会話、kill された agy の子) のラベルは、tier と effort によらず灰色にする
-- 終了した行は inactive の一種として扱う (`[ ] inactive を表示` が off の間は表示しない、§5)。そのうえで、ラベルの model の名前と行の名前に打ち消し線を付け、終了していない inactive の行 (30 分以上の idle など) と見分けられるようにする。線の色は文字色 (error / failed の行は赤)。fork の印と経過時間には付けない。根の main の行がセッションの終了で終了した行になる場合も同じ (kawaz 2026-12-08、[issue](../issue/2026-12-08-agent-tree-row-redesign.md) の「実装の後に決定した事項」)
+- 終了した行は inactive の一種として扱う (`[ ] inactive を表示` が off の間は表示しない、§5)。そのうえで、ラベルの model の名前と行の名前に打ち消し線を付け、終了していない inactive の行 (30 分以上の idle など) と見分けられるようにする。線の色は文字色 (error / failed の行は赤)。fork の印と経過時間には付けない。根の main の行がセッションの終了で終了した行になる場合も同じ (kawaz 2026-12-08、[issue](../issue/archive/2026-12-08-agent-tree-row-redesign.md) の「実装の後に決定した事項」)
 - error / failed の行は、ラベルの model の名前と行の名前の文字色を赤にする。ラベルの枠線は終了した行と同じ灰色。提供元のアイコンは差し替えない (kawaz 2026-12-08)
 - inactive (§5) の行は名前を薄くし、ラベルの枠線を tier の色を薄めたものにする。inactive でない行の枠線は tier の色そのもの
 - 子を持つ行は、ラベルを押すと子を開閉する (button として操作でき、`aria-expanded` を持つ)。子を閉じたラベルの後ろには重なりの影を付ける
@@ -84,9 +84,9 @@ agent の形の行 (agent・fork・workflow の member・agy の会話・agy の
 
 ### 4. 並び
 
-各層の並びは、強さの順として次の順で比べる (kawaz 2026-12-08、[issue](../issue/2026-12-08-agent-tree-row-redesign.md))。
+各層の並びは、強さの順として次の順で比べる (kawaz 2026-12-08、[issue](../issue/archive/2026-12-08-agent-tree-row-redesign.md))。
 
-1. 動いている行 (inactive (§5) でないもの) → inactive で終了していない行 → 終了した行 (§2) の 3 段階 (kawaz 2026-12-08、[issue](../issue/2026-12-08-agent-tree-row-redesign.md) の「実装の後に決定した事項」)
+1. 動いている行 (inactive (§5) でないもの) → inactive で終了していない行 → 終了した行 (§2) の 3 段階 (kawaz 2026-12-08、[issue](../issue/archive/2026-12-08-agent-tree-row-redesign.md) の「実装の後に決定した事項」)
 2. model の tier (下の表)
 3. effort の高い順。effort が分からないものは同じ tier の最後
 4. model の系統の順 (下の表の順)
@@ -274,7 +274,7 @@ DR に記載の無い点で、実装の時に次のとおりにした。
 - `role` を持たない agy の子の名前は `agyid:<先頭 8 字>`
 - 同じ親の agy の子は、daemon が id の順に並べて配信する (webui は §4 の規則で並べ直す)
 
-## 実装で仮に決めた点 (2026-12-08、kawaz の確認待ち)
+## §2・§4 の実装で決めた点 (統括 2026-12-08 承認)
 
 §2・§4 の実装の時に、モックと issue で決まっていなかった点を次のとおりにした。
 

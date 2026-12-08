@@ -554,6 +554,102 @@ for (const engine of BROWSERS) {
         E2E_TIMEOUT_MS,
       );
 
+      // model が分からない終了した行は、ラベルの `?` にも打ち消し線を付ける。選択中の
+      // 終了した行は、リンクの下線 (選択中の行) と名前の打ち消し線を重ねて表示し、
+      // どちらの線も文字色 (failed の行は赤) にする (DR-0072 の「§2・§4 の実装で
+      // 決めた点」)。
+      test(
+        "an ended row with no model strikes through its ?, and the selected ended row has its underline and its line in the colour of its text",
+        async () => {
+          await page.goto(`${webui.url}s/${SID}/timeline/head`);
+          await page.getByText("走らせた。結果を待っている。").waitFor({ timeout: SETTLE_MS });
+          const now = Date.now();
+          await status.set({
+            ...IDLE,
+            agent_tree: {
+              agents: [
+                {
+                  ...agentNode("w2", "active"),
+                  running_model: "claude-haiku-5-5",
+                  effort: "low",
+                  description: "at-work-2",
+                  last_activity_ms: now,
+                },
+                {
+                  ...agentNode("u1", "completed"),
+                  description: "no-model-ended",
+                  last_activity_ms: now - 60_000,
+                },
+                {
+                  ...agentNode("c1", "failed"),
+                  running_model: "claude-opus-5-5",
+                  effort: "high",
+                  description: "selected-failed",
+                  last_activity_ms: now - 120_000,
+                },
+              ],
+              workflows: [],
+            },
+          });
+          await listRow("at-work-2").waitFor({ timeout: SETTLE_MS });
+          await page.locator(".agent-tree-header input[type='checkbox']").check();
+          await listRow("no-model-ended").waitFor({ timeout: SETTLE_MS });
+
+          /** 行の部品の計算後の線・線の色・文字色。 */
+          const look = (name: string, sel: string) =>
+            listRow(name)
+              .locator(sel)
+              .evaluate((el) => {
+                const style = getComputedStyle(el);
+                return {
+                  line: style.textDecorationLine,
+                  lineColour: style.textDecorationColor,
+                  colour: style.color,
+                };
+              });
+          const danger = await page.evaluate(() => {
+            const probe = document.createElement("span");
+            probe.style.color = "var(--danger)";
+            document.body.append(probe);
+            const color = getComputedStyle(probe).color;
+            probe.remove();
+            return color;
+          });
+
+          await page.mouse.move(0, 0);
+          const model = ":scope > .agent-tree-engine > .agent-tree-model";
+          expect(await listRow("no-model-ended").locator(model).textContent()).toBe("?");
+          const unknown = await look("no-model-ended", model);
+          expect(unknown.line).toBe("line-through");
+          expect(unknown.lineColour).toBe(unknown.colour);
+
+          // 名前のリンクを押して、その行の TL を選択中にする。
+          const href = await listRow("selected-failed")
+            .locator(":scope > .agent-tree-label")
+            .getAttribute("href");
+          expect(href).toBe(`/s/${SID}/timeline/agent/sub/c1`);
+          await listRow("selected-failed").locator(":scope > .agent-tree-label").click();
+          await page.waitForURL((url) => url.pathname === href, { timeout: SETTLE_MS });
+          const selected = page.locator(".agent-tree-row.agent-tree-row-current", {
+            has: page.locator(":scope > .agent-tree-label", { hasText: "selected-failed" }),
+          });
+          await selected.waitFor({ timeout: SETTLE_MS });
+          expect(await selected.getAttribute("class")).toContain("agent-tree-row-ended");
+          // 行に hover しない状態で、選択中の行の下線を確認する。
+          await page.mouse.move(0, 0);
+          const link = await look("selected-failed", ":scope > .agent-tree-label");
+          const name = await look(
+            "selected-failed",
+            ":scope > .agent-tree-label > .agent-tree-name",
+          );
+          const failedModel = await look("selected-failed", model);
+          expect(link).toEqual({ line: "underline", lineColour: danger, colour: danger });
+          expect(name).toEqual({ line: "line-through", lineColour: danger, colour: danger });
+          expect(failedModel).toEqual({ line: "line-through", lineColour: danger, colour: danger });
+        },
+        E2E_TIMEOUT_MS,
+      );
+
       // The line opens and closes the agent list as the ☰ does (DR-0054 §4).
       // It is a button of the accessibility tree, named by its words, beside
       // the end's separator (the time), which a separator's presentational

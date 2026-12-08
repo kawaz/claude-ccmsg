@@ -646,7 +646,7 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
 }
 
 /** agy の会話の model の id から提供元が決まらない場合の提供元 (DR-0072 の
- * 「実装で仮に決めた点」)。 */
+ * 「§2・§4 の実装で決めた点」)。 */
 const AGY_DEFAULT_VENDOR: Vendor = "gemini";
 
 /** agy の会話の行 (DR-0072 §7・§14): 結果の無い依頼があれば動いている、
