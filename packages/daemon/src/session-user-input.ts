@@ -21,6 +21,7 @@ import {
   parseDirectDeliveries,
   parseWith,
   queuedCommandPrompt,
+  queuedPersonPrompt,
   TranscriptRowLineSchema,
   type TranscriptRow,
 } from "@ccmsg/protocol";
@@ -88,6 +89,12 @@ export function classifyUserInputRow(row: TranscriptRow): string | undefined {
   if (row.isSidechain) return undefined;
   const timestamp = row.timestamp;
   if (timestamp === "") return undefined;
+  // ツールの実行中にユーザが入力したプロンプトは `type:"user"` の行を持たず、
+  // `queued_command` の attachment の行としてのみ記録される (DR-0035 §5)。
+  // Timeline がユーザの吹き出しとして表示する行と同じ判定
+  // (`queuedPersonPrompt`) で、通常のプロンプトと同じく数える。行の
+  // timestamp はキューへの投入の時刻 (DR-0062) で、ユーザが入力した時刻に当たる。
+  if (queuedPersonPrompt(row) !== null) return timestamp;
   const queued = queuedCommandPrompt(row);
   if (queued !== null) return isFromUser(queued) ? timestamp : undefined;
   if (row.type !== "user") return undefined;

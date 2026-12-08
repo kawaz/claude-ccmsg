@@ -272,6 +272,80 @@ describe("standalone ccmsg delivered mid-turn", () => {
   });
 });
 
+// ツールの実行中にユーザが入力したプロンプトの行 (Claude Code 2.1.x の実物の
+// 行の形から、ここで読むフィールドのみに絞った。本文は作成したもの)。
+// `type:"user"` の行は記録されず、この attachment の行のみが残る (DR-0035 §5)。
+function queuedHumanPromptRow(
+  prompt: string | JsonObject[],
+  timestamp: string,
+  fields: JsonObject = {},
+): JsonObject {
+  return attachmentRow(
+    { type: "queued_command", prompt, commandMode: "prompt", origin: { kind: "human" } },
+    { timestamp, ...fields },
+  );
+}
+
+describe("a prompt the user entered while a tool ran", () => {
+  // Timeline がユーザの吹き出しとして表示する行 (queuedPersonPrompt) を、
+  // 並び順でも通常のプロンプトと同じく数える。
+  test("its queued_command attachment counts, crediting the row's timestamp", () => {
+    const queued = line(queuedHumanPromptRow("ツールの実行中に入力した", T2));
+    expect(isUserInputCandidate(queued)).toBe(true);
+    expect(classifyUserInputRow(row(queued))).toBe(T2);
+  });
+
+  test("a prompt carrying an image counts too", () => {
+    const queued = rowOf(queuedHumanPromptRow([textBlock("これ見て"), imageBlock()], T2));
+    expect(classifyUserInputRow(queued)).toBe(T2);
+  });
+
+  // 通常のプロンプトの行と同じく、サブエージェントの行と時刻の無い行は数えない。
+  test("a sidechain row or a row without a timestamp does not count", () => {
+    expect(
+      classifyUserInputRow(rowOf(queuedHumanPromptRow("調べて", T2, { isSidechain: true }))),
+    ).toBeUndefined();
+    expect(classifyUserInputRow(rowOf(queuedHumanPromptRow("調べて", "")))).toBeUndefined();
+  });
+
+  // ユーザの入力でない queued_command (タスクの完了の通知) は数えない。
+  test("a queued task notification does not count", () => {
+    const notification = rowOf(
+      attachmentRow(
+        {
+          type: "queued_command",
+          prompt: "<task-notification>\n<task-id>t1</task-id>\n</task-notification>",
+          commandMode: "task-notification",
+          origin: { kind: "task-notification" },
+        },
+        { timestamp: T2 },
+      ),
+    );
+    expect(classifyUserInputRow(notification)).toBeUndefined();
+  });
+
+  test("the session's last user input is the queued prompt when it is the newest", async () => {
+    const ctx = await startInProcessDaemon();
+    const dir = fixtureDir("session-user-input-queued");
+    try {
+      const user = await userConn(ctx);
+      await user.request({ op: "subscribe" });
+      const file = path.join(dir, `${A}.jsonl`);
+      fs.writeFileSync(
+        file,
+        typedPromptLine("やって", T1) +
+          `${line(queuedHumanPromptRow("ついでにこれも", T2))}\n` +
+          assistantLine(T3),
+      );
+      await liveSessionConn(ctx, A, { transcript_path: file });
+      expect(inputAt((await user.requestOk({ op: "peers" })).peers, A)).toBe(T2);
+    } finally {
+      await stopInProcessDaemon(ctx);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("isUserInputCandidate", () => {
   // プレフィルタは「取りこぼさない」ことだけが要件 (通し過ぎは classify が弾く)。
   test("admits both counted kinds", () => {

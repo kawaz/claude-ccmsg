@@ -18,6 +18,7 @@ import {
   SESSION_SEARCH_TIMEOUT_DEFAULT_MS,
   clampSessionSearchTimeout,
   parseSearchQueryPatterns,
+  queuedPersonPrompt,
   type ErrorCode as ErrorCodeType,
   type SearchQueryPattern,
   type SessionSearchHit,
@@ -631,6 +632,15 @@ function forEachSearchableMessage(
     const text = userText(row);
     if (text === undefined || text.startsWith("<task-notification>")) return;
     if (targetUser) visit("user", text, row.timestamp);
+    return;
+  }
+  // ツールの実行中にユーザが入力したプロンプトは `type:"user"` の行を持たず、
+  // `queued_command` の attachment の行としてのみ記録される (DR-0035 §5)。
+  // Timeline がユーザの吹き出しとして表示する行と同じ判定
+  // (`queuedPersonPrompt`) で、ユーザのメッセージとして検索する。
+  if (row.type === "attachment") {
+    const text = queuedPersonPrompt(row);
+    if (text !== null && targetUser) visit("user", text, row.timestamp);
     return;
   }
   if (row.type === "assistant") {

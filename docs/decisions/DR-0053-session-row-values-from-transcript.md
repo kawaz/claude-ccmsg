@@ -67,7 +67,7 @@ daemon が未読の sid を知り `transcript_path` が確定した時点で 1 �
 
 - **最後の活動時刻**: `timestamp` を持つ全行の最大値。末尾には `timestamp` 無しの metadata 行 (`custom-title`、`agent-name`、`last-prompt`、`cost-state` 等) が並ぶことが多く、また resume / fork で古い turn が後ろに入ることもあるため「最終行」ではなく「`timestamp` 最大値」を採る
 - **最終時点の model / effort**: sidechain でも `<synthetic>` でもない最後の `type: "assistant"` 行から、Session Search と共通の `launchContextFromRow` で `message.model` と行直下 `effort` の組を取る (`effort` 無し行に前行の `effort` を混ぜない)
-- **最終プロンプト時刻**: live fold と同一関数 (`session-user-input.ts` の `userInputAtOfLine` / `classifyUserInputRow`) でユーザ入力と判定された行の `timestamp` 最大値 (task-notification・peer 中継・`tool_result` を除外)
+- **最終プロンプト時刻**: live fold と同一関数 (`session-user-input.ts` の `userInputAtOfLine` / `classifyUserInputRow`) でユーザ入力と判定された行の `timestamp` 最大値 (task-notification・peer 中継・`tool_result` を除外)。ツールの実行中にユーザが入力したプロンプトの `queued_command` の attachment の行 (`origin.kind:"human"`) は、Timeline がユーザの吹き出しとして表示する判定 (protocol の `queuedPersonPrompt`) と同じ判定で含め、行の `timestamp` (キューへの投入の時刻) を使う
 
 `last_activity_at` の供給元は通読値と次の活動リクエスト (`ACTIVITY_OPS`) の 2 つとし、現在値より新しい場合のみ更新する (別端末の時計進み等による逆行を防ぐ):
 

@@ -18,6 +18,7 @@ import {
 import {
   assistantContentRow,
   assistantMessage,
+  attachmentRow,
   customTitleRow,
   imageBlock,
   line,
@@ -61,6 +62,18 @@ function user(content: string, cwd = "/workspace/repos/github.com/owner/project/
 
 function agent(content: string, cwd = "/workspace/repos/github.com/owner/project/main") {
   return assistantContentRow([textBlock(content)], { timestamp: "2026-07-16T01:02:04.000Z", cwd });
+}
+
+/** ツールの実行中にユーザが入力したプロンプトの行 (Claude Code 2.1.x の実物の
+ * 行の形から、ここで読むフィールドのみに絞った)。 */
+function queuedHumanPrompt(prompt: string | JsonObject[]): JsonObject {
+  return attachmentRow(
+    { type: "queued_command", prompt, commandMode: "prompt", origin: { kind: "human" } },
+    {
+      timestamp: "2026-07-16T01:02:05.000Z",
+      cwd: "/workspace/repos/github.com/owner/project/main",
+    },
+  );
 }
 
 function ccmsg(from: string, msg: string, operation = "enqueue") {
@@ -436,6 +449,59 @@ describe("session_search three-stage filtering", () => {
 
     const result = await search(config, { query: "rewritten needle" });
     expect(result.hits[0]?.matches.map((match) => match.role)).toEqual(["user"]);
+  });
+
+  // ツールの実行中にユーザが入力したプロンプトは `type:"user"` の行を持たず、
+  // `queued_command` の attachment の行 (origin.kind が human) としてのみ
+  // 記録される (DR-0035 §5)。Timeline がユーザの吹き出しとして表示するこの行を、
+  // 通常のプロンプトと同じくユーザのメッセージとして検索することを保証する。
+  // 同じ本文の queue-operation の enqueue の行は検索の対象にしない。
+  test("a prompt the user entered while a tool ran is searched as the user's", async () => {
+    const config = configDir();
+    writeSession(config, sid(1), [
+      queueOperationRow({
+        content: "queued needle prompt",
+        timestamp: "2026-07-16T01:02:05.000Z",
+      }),
+      queuedHumanPrompt("queued needle prompt"),
+    ]);
+
+    const result = await search(config, { query: "queued needle" });
+    expect(result.hits[0]?.matches).toEqual([
+      { role: "user", text: "queued needle prompt", timestamp: "2026-07-16T01:02:05.000Z" },
+    ]);
+    const agentOnly = await search(config, {
+      query: "queued needle",
+      target_user: false,
+      target_agent: true,
+    });
+    expect(agentOnly.hits).toHaveLength(0);
+  });
+
+  test("a queued prompt carrying an image matches via its text blocks", () => {
+    const queued = line(queuedHumanPrompt([textBlock("queued image needle"), imageBlock()]));
+    expect(
+      strictMatch(queued, { queryWords: ["image", "needle"], targetUser: true, targetAgent: true }),
+    ).toMatchObject({ role: "user" });
+  });
+
+  // タスクの完了の通知の queued_command はユーザの入力でないため、user の行に
+  // 届いた task-notification と同じくユーザのメッセージとして検索しない。
+  test("a queued task notification is not searched", () => {
+    const queued = line(
+      attachmentRow(
+        {
+          type: "queued_command",
+          prompt: "<task-notification>\nqueued other needle\n</task-notification>",
+          commandMode: "task-notification",
+          origin: { kind: "task-notification" },
+        },
+        { timestamp: "2026-07-16T01:02:05.000Z" },
+      ),
+    );
+    expect(
+      strictMatch(queued, { queryWords: ["other", "needle"], targetUser: true, targetAgent: true }),
+    ).toBeUndefined();
   });
 
   // Guarantees literal-mode prefilter finds escape-bearing needles: a tab /

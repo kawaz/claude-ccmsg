@@ -26,3 +26,9 @@ Timeline では、同じ行がユーザの吹き出しとして表示される�
 
 - `queued_command` の attachment のうち、ユーザが入力したもの (`origin.kind` が `human`) を、検索と並び順の両方で通常のユーザのプロンプトと同じ扱いにする
 - Timeline の分類 (`packages/webui/src/client/transcript-model.ts` の `queuedPersonPrompt`) と判定の条件を揃える
+
+## 対応
+
+- 原因: 共有の判定 (protocol の `ccmsg-direct-transcript.ts` の `queuedPersonPrompt`) は既にあり、Timeline・コメントの到達確定・dump・ブックマークはこれを使っていた。セッション内の検索 (`forEachSearchableMessage`) は `type:"user"` と `type:"assistant"` の行のみを読み、attachment の行を読まなかった。並び順 (`classifyUserInputRow`) は attachment の行を `queuedCommandPrompt` (`origin` が無いか `peer` の場合のみ) で読み、`origin.kind:"human"` の行を対象にしていなかった
+- 修正: 検索と並び順の両方で `queuedPersonPrompt` を使い、Timeline と同じ判定で通常のユーザのプロンプトと同じ扱いにした。検索はユーザのメッセージ (`role:"user"`、行の `timestamp`) として扱い、並び順は行の `timestamp` (キューへの投入の時刻) を数える。同じ本文の `queue-operation` の enqueue の行は、どちらも対象にしない
+- ツールの実行中に届いた送信でも並び順の値 (`last_user_input_at`) が進むため、DR-0035 §5 の未確認の送信の自動消去が、`last_user_input_at` が比較時刻以降になった契機 (`SessionInputComposer` の `prompt_rows` の呼び出し) でも動作する
