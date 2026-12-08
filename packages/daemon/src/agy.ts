@@ -536,8 +536,8 @@ export class AgyConversations {
   /** Replace `file` with `text` whole (through a temporary file and a
    * rename), after the writes of the same file asked before: a record saved
    * twice at once ends as the later save. The temporary file's name is the
-   * write's own, so a write of another instance (the next daemon reading on
-   * while this one records an end) never renames it away. */
+   * write's own, so a write of another instance (a daemon that still runs
+   * after the next one started) never renames it away. */
   private writeFile(file: string, text: string): Promise<void> {
     const write = async (): Promise<void> => {
       // Beside the conversations rather than in one: a conversation's
@@ -606,8 +606,8 @@ export class AgyConversations {
     let names: string[];
     // What a start left before its init named the conversation, and the
     // writes a daemon that fell left unrenamed. A write of a daemon that still
-    // runs (the one this one takes over from, recording an end) is its own to
-    // rename, so only the writes of processes gone are removed.
+    // runs (the one this one takes over from) is its own to rename, so only
+    // the writes of processes gone are removed.
     await fs.promises.rm(path.join(this.deps.dir, ".starting"), { recursive: true, force: true });
     await this.removeLeftWrites();
     try {
@@ -1199,8 +1199,6 @@ export class AgyConversations {
 
   private exitWatched = new WeakSet<Live>();
 
-  /** Once the process the daemon started ends: read the rest, and end the
-   * requests left without a result (§7). */
   /** What a failure in reading or recording a conversation's output says,
    * in the daemon's log: the work goes on in the background, with no asker
    * to answer. */
@@ -1240,22 +1238,46 @@ export class AgyConversations {
     }
   }
 
+  /** The reads and records of the processes' output and ends started before
+   * the shutdown (watchExit, dropGone): the shutdown waits for them (§10). */
+  private readonly recording = new Set<Promise<void>>();
+
+  /** Read and record a process's output and end with `act`, unless the
+   * daemon is shutting down: from then on they are the next daemon's to read
+   * (§10), and a record of this daemon's could land after the next daemon's
+   * of the same conversation. One started before is kept for the shutdown to
+   * wait on, so it is on disk before the daemon lock is released. */
+  private async beforeShutdown(act: () => Promise<void>): Promise<void> {
+    if (this.shuttingDown) return;
+    const recording = act();
+    this.recording.add(recording);
+    try {
+      await recording;
+    } finally {
+      this.recording.delete(recording);
+    }
+  }
+
+  /** Once the process the daemon started ends: read the rest, and end the
+   * requests left without a result (§7). */
   private watchExit(c: Conversation, live: Live, runName: string): void {
     if (this.exitWatched.has(live)) return;
     this.exitWatched.add(live);
     const ending = live.exited
-      .then(async (code) => {
-        await c.tail?.read();
-        c.tail?.stop();
-        const stderr = await fs.promises
-          .readFile(path.join(this.convDir(c.record.agyid), runName, "stderr"), "utf8")
-          .catch(() => "");
-        await this.ended(c, code, stderr);
-        if (c.live === live) c.live = undefined;
-        this.deps.log.info(
-          `agy: ${c.record.agyid} pid ${String(live.proc.pid)} exited ${String(code)} (${String(this.liveCount())} live)`,
-        );
-      })
+      .then((code) =>
+        this.beforeShutdown(async () => {
+          await c.tail?.read();
+          c.tail?.stop();
+          const stderr = await fs.promises
+            .readFile(path.join(this.convDir(c.record.agyid), runName, "stderr"), "utf8")
+            .catch(() => "");
+          await this.ended(c, code, stderr);
+          if (c.live === live) c.live = undefined;
+          this.deps.log.info(
+            `agy: ${c.record.agyid} pid ${String(live.proc.pid)} exited ${String(code)} (${String(this.liveCount())} live)`,
+          );
+        }),
+      )
       .catch(this.reportError(c));
     live.recorded = ending;
     this.ending.add(ending);
@@ -1537,25 +1559,27 @@ export class AgyConversations {
   /** An earlier daemon's process looked at: when it is gone, what it wrote
    * is read and the conversation is left without a process, so the next run
    * starts one (§10). */
-  private async dropGone(c: Conversation): Promise<void> {
-    const record = c.record.process;
-    if (record === undefined || c.live !== undefined) return;
-    if ((await this.deps.processes.survivor(record)) !== "gone") return;
-    // Another look may have ended it while this one asked.
-    if (c.record.process !== record) return;
-    const tail = c.tail;
-    if (tail !== undefined) {
-      tail.stop();
-      await tail.read();
-    }
-    const stderr = await fs.promises
-      .readFile(path.join(this.convDir(c.record.agyid), record.run, "stderr"), "utf8")
-      .catch(() => "");
-    await this.ended(c, undefined, stderr);
-    c.tail = undefined;
-    this.deps.log.info(
-      `agy: ${c.record.agyid} pid ${String(record.pid)}, started by an earlier daemon, ended (${String(this.liveCount())} live)`,
-    );
+  private dropGone(c: Conversation): Promise<void> {
+    return this.beforeShutdown(async () => {
+      const record = c.record.process;
+      if (record === undefined || c.live !== undefined) return;
+      if ((await this.deps.processes.survivor(record)) !== "gone") return;
+      // Another look may have ended it while this one asked.
+      if (c.record.process !== record) return;
+      const tail = c.tail;
+      if (tail !== undefined) {
+        tail.stop();
+        await tail.read();
+      }
+      const stderr = await fs.promises
+        .readFile(path.join(this.convDir(c.record.agyid), record.run, "stderr"), "utf8")
+        .catch(() => "");
+      await this.ended(c, undefined, stderr);
+      c.tail = undefined;
+      this.deps.log.info(
+        `agy: ${c.record.agyid} pid ${String(record.pid)}, started by an earlier daemon, ended (${String(this.liveCount())} live)`,
+      );
+    });
   }
 
   // --- status (§8) ------------------------------------------------------------------
@@ -1689,7 +1713,12 @@ export class AgyConversations {
 
   /** Refuse new runs and aborts, and close every process's standard input:
    * a turn under way goes on to its end, and the next daemon reads it. No
-   * signal, no wait. */
+   * signal, no wait for a process's end. From here on the processes' output
+   * and ends are the next daemon's to read and record, this one's none, so
+   * the two never record the same conversation at once; the reads and
+   * records already under way are waited for, and the conversations' records
+   * are on disk when this resolves, before the daemon lock is released
+   * (§10). */
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
     clearInterval(this.survivorTimer);
@@ -1703,8 +1732,18 @@ export class AgyConversations {
       } catch {
         // Already closed: the process ended.
       }
-      await this.saveConversation(c);
     }
+    // None starts from here (beforeShutdown); a read under way hands each
+    // line it read on, and is waited for, so the record's read point is past
+    // what was delivered.
+    await Promise.allSettled([
+      ...[...this.conversations.values()].flatMap((c) =>
+        c.tail !== undefined ? [c.tail.idle()] : [],
+      ),
+      ...this.recording,
+    ]);
+    for (const c of this.conversations.values())
+      if (c.live !== undefined) await this.saveConversation(c);
   }
 
   /** The processes the daemon holds the standard input of (for tests and the

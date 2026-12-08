@@ -94,7 +94,10 @@ const KeptSchema = v.pipe(
 const RecordSchema = v.pipe(
   v.string(),
   v.parseJson(),
-  v.looseObject({ ended_runs: v.optional(v.record(v.string(), v.string())) }),
+  v.looseObject({
+    ended_runs: v.optional(v.record(v.string(), v.string())),
+    process: v.optional(v.looseObject({ run: v.string() })),
+  }),
 );
 
 let root: string;
@@ -134,8 +137,9 @@ afterEach(async () => {
       }
     }
   }
-  // The ends of the processes stopped above are recorded before the state
-  // dir goes, so nothing is written into it after.
+  // What is still under way in them is done before the state dir goes (a
+  // daemon shut down records no process's end, §10), so nothing is written
+  // into it after.
   for (const conversations of left) await conversations.endsRecorded();
   fs.rmSync(root, { recursive: true, force: true });
 });
@@ -989,6 +993,98 @@ describe("the daemon's end and the next daemon (§10)", () => {
     expect(deliveries.got[0]?.mark).toBe(`agyid:${taken.agyid} から:`);
   });
 
+  test("after its shutdown, a daemon neither delivers nor records its processes' output and ends: the record of the next daemon, which reads on, stays the file's", async () => {
+    // The first daemon, which in this test's process outlives its shutdown:
+    // a delivery it made would be held until the second's record of the same
+    // result is on disk, so what the first recorded after it would be the
+    // file's last.
+    const held = Promise.withResolvers<void>();
+    const firstDelivered: string[] = [];
+    const firstSaved: boolean[] = [];
+    const first = conversations({
+      deliver: async (_to, _mark, text) => {
+        firstDelivered.push(text);
+        await held.promise;
+        return { delivered: true };
+      },
+      recorded: (_agyid, _createdBy, running) => {
+        firstSaved.push(running);
+      },
+    });
+    const taken = await newRun(first, "sleep:300:a");
+    await first.shutdown();
+    const savedByShutdown = firstSaved.length;
+    const second = conversations({
+      processes: { ...hostProcessView(), survivor: async () => "alive" },
+    });
+    await second.load();
+    await deliveries.until(1);
+    // The second's record of the result (the process kept, read past the
+    // result) is on disk.
+    await second.endsRecorded();
+    await waitGone(starts()[0]?.pid ?? 0);
+    held.resolve();
+    // What the first does on the process's output and end, if anything.
+    await first.endsRecorded();
+    expect(firstDelivered).toEqual([]);
+    expect(firstSaved.slice(savedByShutdown)).toEqual([]);
+    expect(deliveries.got).toHaveLength(1);
+    const record = v.parse(
+      v.pipe(
+        v.string(),
+        v.parseJson(),
+        v.looseObject({ process: v.optional(v.looseObject({ run: v.string() })) }),
+      ),
+      fs.readFileSync(path.join(root, "state", "agy", taken.agyid, "conversation.json"), "utf8"),
+    );
+    expect(record.process).toBeDefined();
+  });
+
+  test("a response being delivered at shutdown is recorded, and the read past it, before the shutdown ends (§10: the records written before the lock goes)", async () => {
+    const held = Promise.withResolvers<void>();
+    const delivering = Promise.withResolvers<void>();
+    const first = conversations({
+      deliver: async (to, mark, text) => {
+        delivering.resolve();
+        await held.promise;
+        return await deliveries.deliver(to, mark, text);
+      },
+    });
+    const taken = await newRun(first, "a");
+    await delivering.promise;
+    const shut = first.shutdown();
+    // Its standard input closed by the shutdown, the waiting process ends.
+    await waitGone(starts()[0]?.pid ?? 0);
+    held.resolve();
+    await shut;
+    const dir = path.join(root, "state", "agy", taken.agyid);
+    const request = v.parse(
+      v.pipe(
+        v.string(),
+        v.parseJson(),
+        v.looseObject({ delivered: v.optional(v.union([v.literal("yes"), v.looseObject({})])) }),
+      ),
+      fs.readFileSync(path.join(dir, "request-1.json"), "utf8"),
+    );
+    expect(request.delivered).toBe("yes");
+    const record = v.parse(
+      v.pipe(
+        v.string(),
+        v.parseJson(),
+        v.looseObject({
+          process: v.optional(v.looseObject({ run: v.string(), offset: v.number() })),
+        }),
+      ),
+      fs.readFileSync(path.join(dir, "conversation.json"), "utf8"),
+    );
+    const output = fs.readFileSync(
+      path.join(dir, record.process?.run ?? "", "stdout.jsonl"),
+      "utf8",
+    );
+    const resultEnd = output.indexOf("\n", output.indexOf('"event":"result"')) + 1;
+    expect(record.process?.offset).toBe(Buffer.byteLength(output.slice(0, resultEnd)));
+  });
+
   test("a conversation recorded on a series the tool no longer offers does not go on (kawaz 2026-11-30)", async () => {
     const first = conversations();
     const taken = await newRun(first, "a");
@@ -1055,7 +1151,9 @@ describe("the daemon's end and the next daemon (§10)", () => {
       RecordSchema,
       fs.readFileSync(path.join(dir, "conversation.json"), "utf8"),
     );
-    const run = Object.keys(record.ended_runs ?? {})[0] ?? "";
+    // The first daemon records no end after its shutdown: its record names
+    // the process's run as the shutdown left it (§10).
+    const run = record.process?.run ?? "";
     const offset = fs.statSync(path.join(dir, run, "stdout.jsonl")).size;
     fs.writeFileSync(
       path.join(dir, "conversation.json"),
