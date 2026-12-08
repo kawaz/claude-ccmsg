@@ -2,6 +2,14 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.500.0 <a id="v0.500.0"></a>
+
+2026-12-09
+
+- セッションの開始時の `sidecar begin` の timeout を 25 秒から 10 分にした。daemon の入れ替わりで begin が終了の処理中の旧 daemon を待つ間に打ち切られ、後継の daemon が起動しない (起動したばかりの daemon も一緒に終了させられる) ことがなくなる
+- `ccmsg daemon stop` は、daemon の終了を確認した場合のみ `stopped: true` を出力する。終了の処理中の daemon は終了まで待ち (最大 120 秒)、上限を超えた場合は `ok: false` で次の行動を案内する
+- `ccmsg daemon start` は、終了の処理中の daemon を `running` と報告せず、終了を待って後継を起動する
+
 ## v0.499.0 <a id="v0.499.0"></a>
 
 2026-12-09
