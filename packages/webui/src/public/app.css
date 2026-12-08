@@ -10829,68 +10829,40 @@ a.tl-attachment-file-path {
   text-decoration: underline;
 }
 
-/* Teammates / Agents / Workflows の 3 グループ + 完了折りたたみ + workflow フェーズ。
- * ヘッダ 1 行 + 内側 ul は .agent-tree-root のスタイルを流用する。 */
+/* 木の上の `[ ] inactive を表示` と `(N live / M)` の行、その下の main を根とした
+ * 木 (DR-0072)。 */
 .agent-tree-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--space-11);
+  gap: var(--space-5);
 }
 
-/* セッション自身の行 (ツリー先頭)。グループヘッダを持たない単独行なので、
- * 続く Agents グループとの間に同じ間隔を空ける。 */
-.agent-tree-self {
-  margin-bottom: var(--space-8);
-}
-
-.agent-tree-group-header {
+.agent-tree-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   font-size: var(--font-size-sm);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--fg-muted);
-  margin: 0 0 var(--space-3) 0;
-  padding: 0;
-}
-
-.agent-tree-group-count {
-  font-weight: 400;
-  text-transform: none;
-  letter-spacing: 0;
-}
-
-.agent-tree-completed {
-  margin-top: var(--space-2);
-}
-
-.agent-tree-completed-toggle {
-  background: none;
-  border: 0;
-  padding: var(--space-1) 0;
-  color: var(--fg-muted);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-}
-
-.agent-tree-completed-list {
-  opacity: 0.75;
-}
-
-/* 区画の中の model の見出し (開閉しない小見出し) と、その下の行の `[effort]`。
- * 見出しは区画の開閉ボタンと同じ左端に置き、その下の行は字下げしない: 行の頭の
- * caret の枠が見出しとの段差になる。 */
-.agent-tree-model-heading {
-  font-size: var(--font-size-xs);
-  color: var(--fg-muted);
-  padding: var(--space-1) 0 0 0;
   white-space: nowrap;
 }
 
-.agent-tree-effort {
+.agent-tree-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 行の `[model/effort]`。 */
+.agent-tree-engine {
   font-size: var(--font-size-xs);
   color: var(--fg-muted);
   flex: 0 0 auto;
   white-space: nowrap;
+}
+
+/* fork で起こした agent の印 (DR-0072 §6)。目立たない薄い 1 字。 */
+.agent-tree-fork {
+  flex: 0 0 auto;
+  color: var(--fg-muted);
+  opacity: 0.6;
 }
 
 .agent-tree-workflow-run-row,
@@ -10911,7 +10883,7 @@ a.tl-attachment-file-path {
   flex: 1 1 auto;
 }
 
-/* 子孫の error を畳んだ祖先行に伝える表示 (phase 行 / run 行 / セクション見出し)。
+/* 子孫の error を畳んだ祖先行に伝える表示 (phase 行 / run 行)。
  * 色だけに頼らず ⚠ + 件数を出す。 */
 .agent-tree-error-badge {
   flex: 0 0 auto;
@@ -10977,25 +10949,14 @@ a.tl-attachment-file-path {
   text-decoration: underline;
 }
 
-/* workflow member 行のモデル名・トークン数・state 注記。ラベル本文と区別できるよう
- * 控えめなサイズ・淡色にし、ハイフン折り返しで行が縦に膨れないよう nowrap とする
- * (全文はツリーの横スクロールで参照)。 */
-.agent-tree-model,
-.agent-tree-tokens,
-.agent-tree-elapsed,
-.agent-tree-state-note {
+/* 行の最後に動いてからの経過時間。ラベル本文と区別できるよう控えめなサイズ・淡色に
+ * し、nowrap とする (全文はツリーの横スクロールで参照)。 */
+.agent-tree-elapsed {
   font-size: var(--font-size-xs);
   color: var(--fg-muted);
   flex: 0 0 auto;
   white-space: nowrap;
-}
-.agent-tree-tokens,
-.agent-tree-elapsed {
   font-variant-numeric: tabular-nums;
-}
-
-.agent-tree-state-note {
-  font-style: italic;
 }
 
 /* AgentTreePanel は Timeline タブ左ペイン (TimelinePanes) に配置する。

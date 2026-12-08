@@ -422,10 +422,12 @@ export function SessionView({
                   <EditDraftContext.Provider value={editDraft}>
                     <TimelinePanes
                       sid={sid}
-                      agentTree={sessionStatus?.agent_tree}
                       timeline={tree.timeline}
                       search={tree.timelineSearch}
                       sessionStatus={sessionStatus}
+                      {...(peer?.last_activity_at !== undefined
+                        ? { lastActivityAt: peer.last_activity_at }
+                        : {})}
                       agent={agent}
                       active={active}
                       visible={active && tab === "timeline"}

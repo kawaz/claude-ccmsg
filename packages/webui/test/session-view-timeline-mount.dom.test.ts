@@ -63,8 +63,8 @@ describe("SessionView Timeline tab", () => {
     expect(fake.reads).toHaveLength(1);
     expect(fake.subscribes).toEqual([SID]);
     const tree = defined(root.querySelector(".timeline-pane-tree"), "the agent list");
-    expect(tree.querySelector(".agent-tree-self")?.textContent).toBe("main");
-    expect(tree.querySelector(".agent-tree-group")).toBeNull();
+    expect(tree.querySelector(".agent-tree-row .agent-tree-label")?.textContent).toBe("main");
+    expect(tree.querySelector(".agent-tree-header")).toBeNull();
 
     await act(() =>
       store.dispatch({
@@ -74,10 +74,10 @@ describe("SessionView Timeline tab", () => {
       }),
     );
     expect(root.querySelector(".timeline-pane-tree")).toBe(tree);
-    expect(tree.querySelector(".agent-tree-group")).not.toBeNull();
+    expect(tree.querySelector(".agent-tree-header")).not.toBeNull();
     await act(() => store.dispatch({ type: "session-status/cleared", sid: SID }));
     expect(root.querySelector(".timeline-pane-tree")).toBe(tree);
-    expect(tree.querySelector(".agent-tree-group")).toBeNull();
+    expect(tree.querySelector(".agent-tree-header")).toBeNull();
 
     expect(fake.reads).toHaveLength(1);
     expect(fake.subscribes).toEqual([SID]);

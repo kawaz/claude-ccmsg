@@ -2,7 +2,7 @@
 // while the main thread answers no turn, a line above the dotted seam of the
 // mark of the time since the last turn says how many of the session's agents
 // work (`● 2 active agents`, `● 1 active agent`; a teammate on the prompt it
-// was started with, `spawned`, among them, in the list's active group), and
+// was started with, `spawned`, among them, counted live in the list), and
 // there is no line at 0. The dot is the agent list's dot of an agent at work:
 // the same colour and pulse as the list's working row beside it. The line
 // makes the end a line taller while it is there; a reader at the end stays at
@@ -303,13 +303,10 @@ for (const engine of BROWSERS) {
           const list = await listDot();
           expect(list.animation).toBe("status-teammate-pulse");
           expect(two.dot).toEqual(list);
-          // The spawned teammate is in the list's active group with the active
-          // subagent, with no group of its own (DR-0020).
-          const groups = await page
-            .locator(".agent-tree-completed-toggle")
-            .evaluateAll((toggles) => toggles.map((t) => t.textContent?.trim() ?? ""));
-          expect(groups).toContain("▽ active (2)");
-          expect(groups.some((g) => g.includes("spawned"))).toBe(false);
+          // The spawned teammate is counted live with the active subagent; the
+          // idle teammate with no time and the completed subagent are inactive
+          // (DR-0072 §5・§9).
+          expect(await page.locator(".agent-tree-count").textContent()).toBe("(2 live / 4)");
 
           await status.set({ ...IDLE, agent_tree: treeWith(1) });
           const one = await markOnce("1 active agent");

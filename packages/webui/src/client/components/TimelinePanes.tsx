@@ -6,8 +6,8 @@
 // 維持するため。ratio 永続キーは Timeline 用に別で
 // 持つ (Files タブの split とは独立に記憶される)。
 //
-// 左ペインは agent_tree の有無に関わらず常に出す (agent を 1 回使った時点で
-// 急に現れる挙動を避ける)。agent_tree が無い間は先頭の main の行だけになる。
+// 左ペインはエージェントの有無に関わらず常に出す (agent を 1 回使った時点で
+// 急に現れる挙動を避ける)。エージェントが無い間は根の main の行だけになる。
 // 消す / 出すのはセッションのヘッダの ☰ (SessionPaneToggle) と TL 末尾の
 // active agents 行 (DR-0054 §4)、消すのは一覧下の隠すボタン (PaneHideButton) と
 // スマホ幅で sessions が隠れている時の左スワイプ (.session-panes の横スクロール、
@@ -15,7 +15,7 @@
 import { useId, useRef, useState } from "preact/hooks";
 import { useApp } from "../context.ts";
 import { useStoreState } from "../useStore.ts";
-import type { AgentTreeGroups, SessionStatusSnapshot } from "@ccmsg/protocol";
+import type { SessionStatusSnapshot } from "@ccmsg/protocol";
 import type { AgentRef } from "../locator.ts";
 import type { TimelineState } from "../store.ts";
 import { paneRatioFromPointer, parsePaneRatio } from "../utils.ts";
@@ -25,9 +25,6 @@ import { PaneHideButton, usePaneHideOnScrollEnd } from "./PaneTreeToggle.tsx";
 import { AgyTimeline } from "./timeline/AgyTimeline.tsx";
 import { Timeline } from "./timeline/Timeline.tsx";
 import { readLayoutStorage, writeLayoutStorage } from "../storage.ts";
-
-/** agent_tree がまだ届いていない・無いセッションの木: main の行だけになる。 */
-const NO_AGENT_TREE: AgentTreeGroups = { agents: [], workflows: [] };
 
 // Files タブの ccmsg.sessionPaneRatio とは別に持つ — Timeline 側の split を Files
 // 側に引きずられないため。default は共有 (0.28)。
@@ -43,21 +40,22 @@ function savePaneRatio(ratio: number): void {
 
 export function TimelinePanes({
   sid,
-  agentTree,
   timeline,
   search,
   sessionStatus,
+  lastActivityAt,
   agent,
   active,
   visible,
 }: {
   sid: string;
-  /** 2 つのグループ (agents / workflows)。
-   * undefined なら群の無い木 (main の行だけ) を描く。 */
-  agentTree: AgentTreeGroups | undefined;
   timeline: TimelineState;
   search: { queryText: string; caseSensitive: boolean; regex: boolean };
+  /** セッションの状態。エージェントツリーと Timeline が読む。まだ届いていなければ
+   * エージェントツリーは main の行のみ。 */
   sessionStatus: SessionStatusSnapshot | undefined;
+  /** セッションの最後の活動 (ISO): エージェントツリーの main の行の経過時間。 */
+  lastActivityAt?: string;
   agent?: AgentRef | null;
   active: boolean;
   /** Timeline タブの可視状態 — そのまま Timeline へ渡すだけ。 */
@@ -94,9 +92,8 @@ export function TimelinePanes({
         <div class="timeline-pane-tree-scroll">
           <AgentTreePanel
             sid={sid}
-            tree={agentTree ?? NO_AGENT_TREE}
-            workflows={sessionStatus?.workflows}
-            agyConversations={sessionStatus?.agy_conversations}
+            sessionStatus={sessionStatus}
+            {...(lastActivityAt !== undefined ? { lastActivityAt } : {})}
             currentAgent={agent}
           />
         </div>

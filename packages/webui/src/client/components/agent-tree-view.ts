@@ -9,7 +9,6 @@ import type {
   AgentTreeWorkflowPhase,
   SessionStatusSnapshot,
 } from "@ccmsg/protocol";
-import { agyModelView } from "@ccmsg/protocol";
 import { agyName } from "../agy-note.ts";
 import { agentTimelineHref, type AgentRef } from "../locator.ts";
 import { dedupeWorkflowRunsByRunId, shortModel } from "../session-status-view.ts";
@@ -24,99 +23,6 @@ export function agentEngineLabel(node: AgentTreeNode): string | undefined {
   if (model === undefined) return undefined;
   const effort = node.running_model !== undefined ? node.effort : undefined;
   return `(${shortModel(model)}${effort !== undefined ? `/${effort}` : ""})`;
-}
-
-/** model の見出しの下の 1 行: 行の元 (agent tree のノード、agy の会話) と、行に
- * 出す effort (分からなければ無し)。 */
-export interface ModelRow<T> {
-  item: T;
-  effort?: string;
-}
-
-/** 区画の中の model の見出し 1 つ分。`model` は見出しの語、分からないものの
- * 見出しは無し。 */
-export interface ModelGroup<T> {
-  model?: string;
-  rows: ModelRow<T>[];
-}
-
-// 見出しの並びの上位の model の系統。これ以外の model はこの後に名前の順。
-const MODEL_FAMILY_ORDER = ["mythos", "fable", "opus", "sonnet", "haiku"];
-const EFFORT_ORDER = ["max", "xhigh", "high", "medium", "low"];
-
-function modelRank(model: string): number {
-  const rank = MODEL_FAMILY_ORDER.findIndex((f) => model === f || model.startsWith(`${f}-`));
-  return rank === -1 ? MODEL_FAMILY_ORDER.length : rank;
-}
-
-function effortRank(effort: string | undefined): number {
-  const rank = effort === undefined ? -1 : EFFORT_ORDER.indexOf(effort);
-  return rank === -1 ? EFFORT_ORDER.length : rank;
-}
-
-/** 行を model の見出しで分ける (DR-0020 Addendum 2026-11-06)。`read` が行ごとの
- * 見出しの語と effort を返す。見出しは mythos・fable・opus・sonnet・haiku の順、
- * それ以外を名前の順、最後に model の分からないもの。見出しの中は effort の高い
- * 順、同じ effort の中は渡された順。 */
-function groupRowsByModel<T>(
-  items: readonly T[],
-  read: (item: T) => { model?: string; effort?: string },
-): ModelGroup<T>[] {
-  const byModel = new Map<string | undefined, ModelRow<T>[]>();
-  for (const item of items) {
-    const { model, effort } = read(item);
-    const row: ModelRow<T> = effort === undefined ? { item } : { item, effort };
-    const rows = byModel.get(model);
-    if (rows) rows.push(row);
-    else byModel.set(model, [row]);
-  }
-  const groups = [...byModel].map(([model, rows]): ModelGroup<T> => {
-    const sorted = rows.toSorted((a, b) => effortRank(a.effort) - effortRank(b.effort));
-    return model === undefined ? { rows: sorted } : { model, rows: sorted };
-  });
-  return groups.toSorted((a, b) => {
-    if (a.model === undefined || b.model === undefined) {
-      return (a.model === undefined ? 1 : 0) - (b.model === undefined ? 1 : 0);
-    }
-    const byName = a.model < b.model ? -1 : a.model > b.model ? 1 : 0;
-    return modelRank(a.model) - modelRank(b.model) || byName;
-  });
-}
-
-/** 一覧の model 見出しに使う短縮名。claude 系は `shortModel` (`opus-5-5`)、
- * gpt 系 (`gpt-6-sol`) は agy の系列名と同様に提供元・バージョンを除いた名前 (`sol`)、
- * それ以外 (`astra-2` や alias の `haiku`) はそのまま返す。 */
-export function listModelName(model: string): string {
-  if (!model.startsWith("gpt-")) return shortModel(model);
-  const name = model
-    .split("-")
-    .slice(1)
-    .filter((w) => !/^[0-9][0-9.]*$/.test(w))
-    .join("-");
-  return name === "" ? model : name;
-}
-
-/** Agents の区画の行を model の見出しで分ける。model は `agentEngineLabel` と
- * 同じく running_model、無ければ meta.json の model で、見出しの語は
- * `listModelName` の綴り。effort は running_model と同じ行の値。 */
-export function groupByModel(nodes: readonly AgentTreeNode[]): ModelGroup<AgentTreeNode>[] {
-  return groupRowsByModel(nodes, (node) => {
-    const raw = node.running_model ?? node.model;
-    const effort = node.running_model !== undefined ? node.effort : undefined;
-    return {
-      ...(raw !== undefined ? { model: listModelName(raw) } : {}),
-      ...(effort !== undefined ? { effort } : {}),
-    };
-  });
-}
-
-/** agy の会話を model の見出しで分ける。見出しは agy に渡した model id の系列名
- * (`gemini-4-neon-high` の `neon`)、effort は id の末尾の強さ、id に無ければ
- * 記録の effort (`agyModelView`、agy の tool の status と同じ読み方)。 */
-export function groupAgyByModel(
-  conversations: readonly AgyConversationSummary[],
-): ModelGroup<AgyConversationSummary>[] {
-  return groupRowsByModel(conversations, (c) => agyModelView(c.model, c.effort));
 }
 
 /** spawn の Agent call が渡した model (preset の alias) を同じ綴りにする。
@@ -139,22 +45,19 @@ function* allAgentNodes(tree: AgentTreeGroups): Generator<AgentTreeNode> {
   }
 }
 
-// 「動いている」とみなす state (グループ分類の active 昇格判定と、働いている
-// agent の数に使う)。idle (仕事待ちの teammate) と完了系は含めない。
+// 「動いている」とみなす state (働いている agent の数に使う)。idle (仕事待ちの
+// teammate) と完了系は含めない。
 const WORKING_STATES = new Set(["active", "running", "progress"]);
 
-/** 区画分けと集計で active 扱いに正規化する。spawned は初回指示で動作中の
- * teammate であり、2 回目以降で動作中の active と表示上区別する意味がない。
- * daemon の state 自体は変更しない。 */
+/** 集計で active 扱いに正規化する。spawned は初回指示で動作中の teammate であり、
+ * 2 回目以降で動作中の active と区別する意味がない。daemon の state 自体は変更
+ * しない。 */
 function groupedState(state: string): string {
   return state === "spawned" ? "active" : state || "unknown";
 }
 
-/** グループ分類に使う実効 state (spawned は active 扱い)。自身が idle 等でも
- * 子孫に動作中 (active/running/progress/spawned) がいれば、その state に昇格させる
- * (親が idle のままだと普段閉じている idle グループに沈み、稼働中に見えなくなるため)。
- * 行単位の state 表示 (dot / state note) は node.state のままにし、昇格は
- * サブグループ分類にだけ効かせる。 */
+/** 集計に使う実効 state (spawned は active 扱い)。自身が idle 等でも子孫に動作中
+ * (active/running/progress/spawned) がいれば、その state に昇格させる。 */
 export function effectiveState(node: AgentTreeNode): string {
   const own = groupedState(node.state);
   if (WORKING_STATES.has(own)) return own;
@@ -165,34 +68,14 @@ export function effectiveState(node: AgentTreeNode): string {
   return own;
 }
 
-/** エージェントのリストの Agents の節の区画 (DR-0020 Addendum 2026-11-06)。
- * 上から active / idle / completed / unknown の順に並ぶ。 */
-export type AgentListSection = "active" | "idle" | "completed" | "unknown";
-
-/** 終わった state。失敗したもの (failed / error) もここに入り、点の色だけが
- * 失敗を示す。 */
-const ENDED_STATES = new Set(["completed", "done", "stopped", "killed", "failed", "error"]);
-
-/** 行が入る区画。実効 state (`effectiveState`) で決める: 働いている state
- * (active / running / progress、spawned は active) は active、idle は idle、
- * 終わった state は completed、そのどれでもないものは unknown。 */
-export function agentListSection(node: AgentTreeNode): AgentListSection {
-  const state = effectiveState(node);
-  if (WORKING_STATES.has(state)) return "active";
-  if (state === "idle") return "idle";
-  if (ENDED_STATES.has(state)) return "completed";
-  return "unknown";
-}
-
 /** セッションの agent・workflow の run のうち、今動いているものの数 (DR-0054
- * §4 の末尾の active agent の数)。エージェントのリストと同じ分け方で数える:
- * Agents の節は最上位の行のうち active の区画 (`agentListSection`) に入る行、
- * Workflows の節は live の側に入る run (`isRunLive`) を 1 つ 1 と数える。子の
- * agent は親の行に、run の中の agent は run に含めて別に数えない。仕事待ち
- * (idle) と完了したものは数えない。 */
+ * §4 の末尾の active agent の数): 最上位の agent のうち、自身か子孫が動いて
+ * いるもの (`effectiveState`) と、終わっていない run (`isRunLive`) を 1 つ 1 と
+ * 数える。子の agent は親の行に、run の中の agent は run に含めて別に数えない。
+ * 仕事待ち (idle) と完了したものは数えない。 */
 export function workingAgentCount(tree: AgentTreeGroups | undefined): number {
   if (tree === undefined) return 0;
-  const agents = tree.agents.filter((node) => agentListSection(node) === "active").length;
+  const agents = tree.agents.filter((node) => WORKING_STATES.has(effectiveState(node))).length;
   return agents + tree.workflows.filter(isRunLive).length;
 }
 
@@ -201,13 +84,6 @@ export function workingAgentCount(tree: AgentTreeGroups | undefined): number {
 export function agyEngineLabel(conversation: AgyConversationSummary): string {
   const effort = conversation.effort !== undefined ? `/${conversation.effort}` : "";
   return `(${conversation.model}${effort})`;
-}
-
-/** agy の会話の行が入る区画: 答えを待っている依頼があれば active、
- * プロセスが居れば idle、どちらも無ければ completed (次の依頼で起こし直す)。 */
-export function agySection(conversation: AgyConversationSummary): AgentListSection {
-  if (conversation.pending > 0) return "active";
-  return conversation.process === "running" ? "idle" : "completed";
 }
 
 /** agy の会話の名前 (`agyName`) → `agyEngineLabel`。TL の agy の吹き出しが
@@ -369,13 +245,6 @@ export function countRunErrors(
   let n = countNodeErrors(run.unassigned, resolveState);
   for (const phase of run.phases) n += countPhaseErrors(phase, resolveState);
   return n;
-}
-
-export function countRunsErrors(
-  runs: readonly AgentTreeWorkflowGroup[],
-  resolveState: NodeStateResolver,
-): number {
-  return runs.reduce((n, run) => n + countRunErrors(run, resolveState), 0);
 }
 
 /** run 行の dot。

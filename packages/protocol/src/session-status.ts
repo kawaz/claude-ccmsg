@@ -433,8 +433,8 @@ export const SessionStatusSnapshotSchema = v.object({
   /** セッションが起点となるエージェントツリー (agent と workflow の run)。
    * `subagents/` が無い、または両方空のセッションでは省略される。
    * ノードは `AgentTreeNode` (深さ上限つきの再帰木) が並ぶ。
-   * state ごとの区画分けは UI 側で行い、daemon は state を保持して
-   * そのまま返す。 */
+   * main を根とした 1 本の木への配置と並びは UI 側で行い (DR-0072)、daemon は
+   * state を保持してそのまま返す。 */
   agent_tree: v.optional(AgentTreeGroupsSchema),
   /** The agy conversations the session started (DR-0066), newest first.
    * Left out when it started none. */

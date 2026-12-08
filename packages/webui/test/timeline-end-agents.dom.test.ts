@@ -309,7 +309,6 @@ describe("pressing the active agents at the end of the Timeline", () => {
       h(SessionPaneToggle, { tab: "timeline" }),
       h(TimelinePanes, {
         sid: SID,
-        agentTree: status.agent_tree,
         timeline: sessionTree.timeline,
         search: sessionTree.timelineSearch,
         sessionStatus: status,
