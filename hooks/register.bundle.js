@@ -2675,7 +2675,7 @@ function changesSessionId(command) {
 function beginArgv(root, sid, cwd) {
   return [`${root}/bin/ccmsg`, "sidecar", "begin", "--sid", sid, "--cwd", cwd];
 }
-var BEGIN_TIMEOUT_MS = 25000;
+var BEGIN_TIMEOUT_MS = 600000;
 async function sessionBegin($, state) {
   try {
     if (!await hasComposer($, state))

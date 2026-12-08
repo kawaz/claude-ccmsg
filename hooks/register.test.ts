@@ -76,6 +76,12 @@ import { RENAME_WAIT_MS } from "./session-rename.ts";
 import { FORK_TURN_WAIT_MS, forksForPlugins } from "./fork-ask.ts";
 import { AGY_WAKE_DEADLINE_MS } from "./agy-wake.ts";
 import { agentMessage } from "./subagents.ts";
+import {
+  DAEMON_GONE_POLL_DELAYS_MS,
+  DAEMON_SHUTDOWN_WAIT_MS,
+  SPAWN_RETRY_DELAYS_MS,
+} from "../packages/cli/src/client.ts";
+import { VCS_LOOKUP_TIMEOUT_MS } from "../packages/cli/src/session-begin.ts";
 
 const START = { cwd: "/w", isInteractive: true, surface: "terminal" };
 /** A command.run as the engine raises it for `/<command>`. */
@@ -1388,6 +1394,46 @@ describe("ccmsg sidecar begin", () => {
     });
     await settle();
     expect(fake.logs).toContain("ccmsg: begin exited 1: no daemon");
+  });
+
+  // Past its timeoutMs the engine stops the child and every process under
+  // it, the daemon it spawned detached included, and the call rejects;
+  // timeoutMs is 1 to 600000 (measured on Claude Code 2.1.339). A begin cut
+  // in its wait for a daemon shutting down starts no daemon after it, and
+  // one cut in its connect retries takes the daemon it spawned with it: the
+  // timeout is to cover the longest the begin waits under the limits of its
+  // own (ensureDaemon): the VCS lookup, a connect and hello that may wait
+  // out a daemon shutting down, and, for each replacement (an older build,
+  // another login), the wait for the daemon told to shut down to be gone and
+  // a connect and hello again.
+  test("the begin's timeout covers the longest wait of the begin for a daemon shutting down", async () => {
+    const sum = (ms: readonly number[]): number => ms.reduce((a, b) => a + b, 0);
+    const connectAndHelloMs = 2 * sum(SPAWN_RETRY_DELAYS_MS) + DAEMON_SHUTDOWN_WAIT_MS;
+    const beginMs =
+      VCS_LOOKUP_TIMEOUT_MS + 3 * connectAndHelloMs + 2 * sum(DAEMON_GONE_POLL_DELAYS_MS);
+    const fake = fakeEngine();
+    const process = fake.$.process;
+    const timeouts: (number | undefined)[] = [];
+    fake.$.process = {
+      ...process,
+      run: async (argv, init) => {
+        if (argv[2] !== "begin") return process.run(argv, init);
+        const timeoutMs = init?.timeoutMs ?? 30_000;
+        timeouts.push(init?.timeoutMs);
+        if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000) {
+          throw new Error("process.run: init.timeoutMs is a whole number of ms, 1 to 600000");
+        }
+        if (timeoutMs < beginMs) {
+          throw new Error(`$.process.run(ccmsg) aborted: still running after ${timeoutMs}ms`);
+        }
+        return { exitCode: 0, stdout: "", stderr: "" };
+      },
+    };
+    registerOn(fake);
+    await fire(fake, "session.start", START, async () => ({}));
+    await settle();
+    expect(timeouts).toHaveLength(1);
+    expect(fake.logs.filter((line) => line.startsWith("ccmsg: begin"))).toEqual([]);
   });
 });
 

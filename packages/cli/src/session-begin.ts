@@ -115,6 +115,10 @@ async function raceExit(
   return result;
 }
 
+/** How long getVcsLocation runs by default: one deadline shared by its
+ *  calls. */
+export const VCS_LOOKUP_TIMEOUT_MS = 1000;
+
 /** Best-effort: runs `bump-semver vcs get <key>` (backend, root,
  *  worktree-name, current-branch) in `cwd` and folds them into the repo
  *  container (`deriveRepoRoot`) and the branch / bookmark checked out. The
@@ -142,7 +146,7 @@ export async function getVcsLocation(
   opts: VcsLocationOptions = {},
 ): Promise<{ repoRoot: string; branch: string }> {
   const bin = opts.bin ?? "bump-semver";
-  const deadline = Date.now() + (opts.timeoutMs ?? 1000);
+  const deadline = Date.now() + (opts.timeoutMs ?? VCS_LOOKUP_TIMEOUT_MS);
 
   const runGet = async (key: string): Promise<string | undefined> => {
     const remainingMs = deadline - Date.now();

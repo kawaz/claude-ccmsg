@@ -441,8 +441,12 @@ export async function connectAndHello(
   }
 }
 
+/** The waits between the connects that look for a daemon told to shut down
+ * to be gone (waitDaemonGone): about 6 s in all. */
+export const DAEMON_GONE_POLL_DELAYS_MS = [10, 25, 50, 100, 200, 400, 800, 1500, 3000];
+
 async function waitDaemonGone(sockPath: string): Promise<void> {
-  for (const delay of [10, 25, 50, 100, 200, 400, 800, 1500, 3000]) {
+  for (const delay of DAEMON_GONE_POLL_DELAYS_MS) {
     const c = await tryConnect(sockPath);
     if (!c) return; // connect refused => daemon gone
     c.close();

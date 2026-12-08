@@ -85,11 +85,17 @@ export function beginArgv(root: string, sid: string, cwd: string): string[] {
   return [`${root}/bin/ccmsg`, "sidecar", "begin", "--sid", sid, "--cwd", cwd];
 }
 
-/** `ccmsg sidecar begin` budget: the VCS lookup (1 s at most) and the daemon's
- * start, whose wait for the new daemon to listen is about 10 s at most and
- * twice that when a running daemon of another version is replaced. The
- * daemon itself is detached, so a begin cut short leaves it starting. */
-export const BEGIN_TIMEOUT_MS = 25_000;
+/** `ccmsg sidecar begin` budget: the longest the engine takes (ten minutes).
+ * Past the timeout the engine stops the begin and every process under it,
+ * the daemon it spawned detached included: a begin cut while it waits for a
+ * daemon shutting down (up to 120 s from the first refusal, DR-0002 §4)
+ * starts no daemon after it, and the module's pipe starts none (DR-0002 §2).
+ * The begin's own waits each have a limit of their own (the VCS lookup, the
+ * connect retries after a spawn, the wait for a replaced daemon to be gone
+ * and for one shutting down to exit), which add up to well under this. The
+ * timeout is only for a begin that hangs past them: the begin runs without
+ * being awaited, so even that holds nothing up. */
+export const BEGIN_TIMEOUT_MS = 600_000;
 
 /** The session began under the id it has now (its start, /clear, /resume):
  * write its state file and bring the daemon up (DR-0039 §2), unless it has no
