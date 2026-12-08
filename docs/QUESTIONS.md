@@ -94,7 +94,7 @@
 
 統括推しは **a** (解釈できない出力は「不明」として扱い、再起動しない)。旧ログインの daemon から動作するかは LG-C1 で確認する。
 
-- [ ] a: `launchctl print user/<uid>` の `gui asid`
+- [x] a: `launchctl print user/<uid>` の `gui asid`
 - [ ] b: `scutil` の `State:/Users/ConsoleUser` の `kCGSSessionAuditIDKey`
 - [ ] c: `auditon(A_GETSINFO_ADDR)` で `asid` を走査する
 
@@ -124,7 +124,7 @@
 
 a の場合、警告の文「以前のログインで起動しています」は遠隔接続のセッションでは事実と異なるため、両方で成立する文に変更する。
 
-- [ ] a: 警告の対象とする
+- [x] a: 警告の対象とする
 - [ ] b: 警告を表示しない (session の `flags` で遠隔接続を判定する)
 
 ### RM-Q1〜RM-Q3 room の機能の削除の範囲 (過去のセッションの表示への影響)
@@ -135,14 +135,14 @@ room の閲覧の UI (ROOMS 区画・room の画面・`/r/…` の URL) と、�
 
 Timeline は、transcript 内で切り詰められた room のメッセージの本文を、daemon の op `read` で room ログから取得して差し替えている (DR-0027 §4)。統括推しは **a** (b は room ログを読むコードと op が残り、「コードを削除する」と両立しない)。
 
-- [ ] a: 削除する (過去の room のメッセージは、transcript 内の切り詰められた本文のまま表示する)
+- [x] a: 削除する (過去の room のメッセージは、transcript 内の切り詰められた本文のまま表示する)
 - [ ] b: 残す (op `read` と room ログを読むコードを残す)
 
 #### RM-Q2 dump での過去の room のメッセージの復元
 
 `ccmsg dump` は、過去の room のメッセージを room ログの本文で復元して出力している。統括推しは **a**。a の場合、room を使用していた時期のセッションの dump から room のメッセージが欠落する (transcript 内の断片への切り替えは現在の実装に無い)。
 
-- [ ] a: 削除する (dump の context の `rooms` 欄も削除する)
+- [x] a: 削除する (dump の context の `rooms` 欄も削除する)
 - [ ] b: 残す (room ログを読むコードを残す)
 - [ ] c: 削除し、transcript 内の断片を出力する処理を追加する
 
@@ -151,7 +151,9 @@ Timeline は、transcript 内で切り詰められた room のメッセージの
 サイドバーの並び順 (最後のユーザの入力)・セッション内の検索・Timeline の区切り・直送の判定は、transcript 内の room のメッセージを「ユーザの発話」などとして解釈している。room ログのファイルと op には依存せず、transcript のみを読む。統括推しは **a** (transcript の描画であり、削除すると過去のセッションの Timeline の区切りと検索結果が変化する)。
 
 - [ ] a: 残す (過去の transcript の描画として扱う)
-- [ ] b: 削除する
+- [x] b: 削除する
+
+裁定 (kawaz 2026-12-08、未実装): 削除の範囲は「全部」。RM-Q1 = a、RM-Q2 = a、RM-Q3 = b として適用する。
 
 ## 確認待ち
 
