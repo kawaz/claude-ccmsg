@@ -79,7 +79,7 @@
 
 統括推しは **a** (値がカーネルから得られ、hooks module の変更が不要で、旧版の module のセッションも対象になる)。
 
-- [ ] a: daemon が run の接続の相手から `LOCAL_PEERTOKEN` で読み取る
+- [x] a: daemon が run の接続の相手から `LOCAL_PEERTOKEN` で読み取る
 - [ ] b: hooks module が `/usr/bin/id -A` と `sysctl` を実行し、`module_hello` に追加する
 
 #### LG-Q2 「現在のログイン」の定義
@@ -88,7 +88,7 @@
 
 - [ ] a: daemon の起動時の値
 - [ ] b: 最後に接続したクライアントの値
-- [ ] c: daemon と同じユーザの GUI のログイン (launchd の `gui/<uid>`)
+- [x] c: daemon と同じユーザの GUI のログイン (launchd の `gui/<uid>`)
 
 #### LG-Q3 「現在のログイン」の読み取り手段
 
@@ -126,6 +126,32 @@ a の場合、警告の文「以前のログインで起動しています」は
 
 - [ ] a: 警告の対象とする
 - [ ] b: 警告を表示しない (session の `flags` で遠隔接続を判定する)
+
+### RM-Q1〜RM-Q3 room の機能の削除の範囲 (過去のセッションの表示への影響)
+
+room の閲覧の UI (ROOMS 区画・room の画面・`/r/…` の URL) と、それ専用の op・コードは裁定 (kawaz 2026-12-08) どおり削除する。下の 3 点は、room の画面ではなく「room を使用していた時期のセッション」の Timeline・dump・検索が room のコードを使用している箇所であり、削除すると過去のセッションの表示が変化する。調査は [findings 2026-12-08-room-removal-dependency-audit](./findings/2026-12-08-room-removal-dependency-audit.md)。room ログのファイル (396 件、30 日以内の更新は 0 件) はいずれの案でも残る。
+
+#### RM-Q1 過去のセッションの Timeline に現れる room のメッセージの全文の取得
+
+Timeline は、transcript 内で切り詰められた room のメッセージの本文を、daemon の op `read` で room ログから取得して差し替えている (DR-0027 §4)。統括推しは **a** (b は room ログを読むコードと op が残り、「コードを削除する」と両立しない)。
+
+- [ ] a: 削除する (過去の room のメッセージは、transcript 内の切り詰められた本文のまま表示する)
+- [ ] b: 残す (op `read` と room ログを読むコードを残す)
+
+#### RM-Q2 dump での過去の room のメッセージの復元
+
+`ccmsg dump` は、過去の room のメッセージを room ログの本文で復元して出力している。統括推しは **a**。a の場合、room を使用していた時期のセッションの dump から room のメッセージが欠落する (transcript 内の断片への切り替えは現在の実装に無い)。
+
+- [ ] a: 削除する (dump の context の `rooms` 欄も削除する)
+- [ ] b: 残す (room ログを読むコードを残す)
+- [ ] c: 削除し、transcript 内の断片を出力する処理を追加する
+
+#### RM-Q3 過去の transcript 内の room のメッセージの解釈
+
+サイドバーの並び順 (最後のユーザの入力)・セッション内の検索・Timeline の区切り・直送の判定は、transcript 内の room のメッセージを「ユーザの発話」などとして解釈している。room ログのファイルと op には依存せず、transcript のみを読む。統括推しは **a** (transcript の描画であり、削除すると過去のセッションの Timeline の区切りと検索結果が変化する)。
+
+- [ ] a: 残す (過去の transcript の描画として扱う)
+- [ ] b: 削除する
 
 ## 確認待ち
 
