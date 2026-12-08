@@ -1324,26 +1324,48 @@ const AssistantContentLineSchema = jsonText(
   }),
 );
 
-/** Collect every `id` from `tool_use` blocks whose `name` is `"Agent"` in one
- * transcript line. */
-function collectAgentToolUseIds(line: string, out: Set<string>): void {
-  // Cheap prefilter: only lines that mention both a tool_use id and the
-  // literal `"name":"Agent"` need JSON parsing.
+/** A `Workflow` call's result row, read for the run it started: the row's
+ * `toolUseResult` names the workflow and its run id (DR-0025 §1). */
+const WorkflowResultLineSchema = jsonText(
+  v.looseObject({
+    type: v.literal("user"),
+    toolUseResult: v.looseObject({ workflowName: v.string(), runId: v.string() }),
+  }),
+);
+
+/** What one transcript says of the agents and runs it started: the `id` of
+ * each `Agent` tool_use block, and the run id of each `Workflow` result. */
+interface StartedIds {
+  ids: Set<string>;
+  runIds: Set<string>;
+}
+
+/** Collect into `out` what one transcript line says of the agents and runs
+ * it started (StartedIds). */
+function collectAgentToolUseIds(line: string, out: StartedIds): void {
+  // Cheap prefilter: only lines that name a workflow's run, or mention both
+  // a tool_use id and the literal `"name":"Agent"`, need JSON parsing.
+  if (line.includes('"runId":"wf_')) {
+    const read = parseWith(WorkflowResultLineSchema, line);
+    if (read.ok && RUN_ID_RE.test(read.value.toolUseResult.runId)) {
+      out.runIds.add(read.value.toolUseResult.runId);
+    }
+  }
   if (!line.includes('"name":"Agent"')) return;
   if (!line.includes('"type":"tool_use"')) return;
   const read = parseWith(AssistantContentLineSchema, line);
   if (!read.ok) return;
   for (const block of read.value.message.content) {
     if (isKnownContentBlock(block) && block.type === "tool_use" && block.name === "Agent") {
-      out.add(block.id);
+      out.ids.add(block.id);
     }
   }
 }
 
 /** Per-file incremental scan state for {@link readAgentToolUseIds}. Retains
- * only the extracted Agent tool_use ids and the offset up to the last
- * COMPLETE line consumed, so memory is proportional to the number of agents
- * a session spawned, not to transcript size. File identity is tracked the
+ * only the extracted Agent tool_use ids and Workflow run ids and the offset up
+ * to the last COMPLETE line consumed, so memory is proportional to the number
+ * of agents and runs a session started, not to transcript size. File identity is tracked the
  * same way transcript.ts's Watch does (ino + birthtime), because an
  * unlink+recreate can reuse the inode. */
 interface AgentToolUseIdScan {
@@ -1352,6 +1374,7 @@ interface AgentToolUseIdScan {
   /** Bytes consumed; always sits on a newline boundary. */
   offset: number;
   ids: Set<string>;
+  runIds: Set<string>;
 }
 
 /** Cap on cached transcripts. Entries are refreshed on access, so eviction
@@ -1390,7 +1413,7 @@ async function scanAgentToolUseIdsFrom(
       for (;;) {
         const newline = data.indexOf(0x0a, start);
         if (newline < 0) break;
-        collectAgentToolUseIds(data.toString("utf-8", start, newline), scan.ids);
+        collectAgentToolUseIds(data.toString("utf-8", start, newline), scan);
         start = newline + 1;
       }
       scan.offset = offset - (data.length - start);
@@ -1399,18 +1422,20 @@ async function scanAgentToolUseIdsFrom(
   } finally {
     await fd.close();
   }
-  if (carry.length > 0) collectAgentToolUseIds(carry.toString("utf-8"), scan.ids);
+  if (carry.length > 0) collectAgentToolUseIds(carry.toString("utf-8"), scan);
 }
 
-/** Union into `out` every `id` of an `Agent` tool_use block recorded in a
- * .jsonl transcript. Used to reverse-map a child meta's `toolUseId` back to
- * its parent transcript (= the file where the Agent tool_use was emitted).
+/** Union into `out` every `id` of an `Agent` tool_use block and every run id
+ * of a `Workflow` result recorded in a .jsonl transcript. Used to reverse-map
+ * a child meta's `toolUseId`, and a workflow run, back to its parent
+ * transcript (= the file where the Agent tool_use was emitted, or the
+ * Workflow call returned).
  *
  * Called once per transcript per status push, so it reads incrementally: the
  * ids found so far are cached per path and only bytes appended since the last
  * call are parsed. Truncation and file replacement reset the cache (ino /
  * birthtime / size-shrink checks, mirroring transcript.ts's Watch). */
-async function readAgentToolUseIds(file: string, out: Set<string>): Promise<void> {
+async function readAgentToolUseIds(file: string, out: StartedIds): Promise<void> {
   let stat: fs.Stats;
   try {
     stat = await fs.promises.stat(file);
@@ -1427,7 +1452,13 @@ async function readAgentToolUseIds(file: string, out: Set<string>): Promise<void
     else agentToolUseIdScans.delete(file); // re-inserted below to refresh recency
   }
   if (!scan) {
-    scan = { ino: stat.ino, birthtimeMs: stat.birthtimeMs, offset: 0, ids: new Set() };
+    scan = {
+      ino: stat.ino,
+      birthtimeMs: stat.birthtimeMs,
+      offset: 0,
+      ids: new Set(),
+      runIds: new Set(),
+    };
     if (agentToolUseIdScans.size >= AGENT_TOOL_USE_ID_CACHE_MAX_FILES) {
       const oldest = agentToolUseIdScans.keys().next();
       if (!oldest.done) agentToolUseIdScans.delete(oldest.value);
@@ -1435,7 +1466,8 @@ async function readAgentToolUseIds(file: string, out: Set<string>): Promise<void
   }
   agentToolUseIdScans.set(file, scan);
   if (stat.size > scan.offset) await scanAgentToolUseIdsFrom(file, scan, stat.size);
-  for (const id of scan.ids) out.add(id);
+  for (const id of scan.ids) out.ids.add(id);
+  for (const runId of scan.runIds) out.runIds.add(runId);
 }
 
 /** Build a `SessionStatusSnapshot.agent_tree` from `<sidDir>/subagents/`.
@@ -1537,21 +1569,31 @@ export async function readAgentTree(
   // populated for meta entries that carry a toolUseId (the sync/async
   // subagent case). agent-teams teammates carry no toolUseId and attach
   // directly to root via the else-branch below.
-  const rootAgentIds = new Set<string>();
+  const rootAgentIds: StartedIds = { ids: new Set(), runIds: new Set() };
   await readAgentToolUseIds(rootTranscriptPath, rootAgentIds);
-  const subagentIdMaps = new Map<string, Set<string>>();
+  const subagentIdMaps = new Map<string, StartedIds>();
   for (const m of metas) {
-    const ids = new Set<string>();
+    const ids: StartedIds = { ids: new Set(), runIds: new Set() };
     if (m.transcriptPath !== undefined) await readAgentToolUseIds(m.transcriptPath, ids);
     subagentIdMaps.set(m.agentId, ids);
   }
 
   function findParent(toolUseId: string): string | null | undefined {
-    if (rootAgentIds.has(toolUseId)) return null; // root is parent
-    for (const [parentAgentId, ids] of subagentIdMaps) {
-      if (ids.has(toolUseId)) return parentAgentId;
+    if (rootAgentIds.ids.has(toolUseId)) return null; // root is parent
+    for (const [parentAgentId, started] of subagentIdMaps) {
+      if (started.ids.has(toolUseId)) return parentAgentId;
     }
     return undefined; // orphan
+  }
+
+  /** The agent whose transcript has the Workflow result of run `runId`, or
+   * undefined for the session itself (and a run no transcript names). */
+  function runParent(runId: string): string | undefined {
+    if (rootAgentIds.runIds.has(runId)) return undefined;
+    for (const [parentAgentId, started] of subagentIdMaps) {
+      if (started.runIds.has(runId)) return parentAgentId;
+    }
+    return undefined;
   }
 
   interface WorkingNode {
@@ -1697,6 +1739,7 @@ export async function readAgentTree(
       }
     }
 
+    const parentAgentId = runParent(runId);
     workflowGroups.push({
       workflow_id: runId,
       done: doneTotal,
@@ -1704,6 +1747,7 @@ export async function readAgentTree(
       phases,
       unassigned,
       ...(latest > 0 ? { last_activity_ms: latest } : {}),
+      ...(parentAgentId !== undefined ? { parent_agent_id: parentAgentId } : {}),
     });
   }
   workflowGroups.sort((a, b) => (b.last_activity_ms ?? 0) - (a.last_activity_ms ?? 0));
@@ -1869,8 +1913,9 @@ export interface SessionStatusSnapshotSources {
   /** What the session's hooks module last said of it (session-facts.ts),
    * laid over the transcript's fold (withFacts). */
   facts?: (sid: string) => SessionFacts | undefined;
-  /** The agy conversations `sid` started (DR-0066), read anew for each
-   * snapshot: the daemon writes their records outside the transcript. */
+  /** The agy conversations `sid` started (DR-0066), with their descendants
+   * as the daemon keeps them (DR-0072 §8): the daemon writes their records
+   * outside the transcript, read anew for each snapshot. */
   agyConversations?: (sid: string) => Promise<AgyConversationSummary[]>;
   /** What also reads `sid`'s transcript when its status is a one-shot read
    * (a session that is not live, or whose fold has not landed). */
@@ -2163,9 +2208,10 @@ export function refreshInputReadiness(
   }
 }
 
-/** Push `sid`'s status to its subscribers, for what its hooks module said of
- * it: the facts are not a transcript line, so nothing else would. */
-export function refreshSessionFacts(
+/** Push `sid`'s status to its subscribers, for what is not a transcript line
+ * and so moves nothing else: what its hooks module said of it, and the agy
+ * conversations it started (their records and their descendants). */
+export function refreshSessionStatus(
   store: SessionStatusStore,
   sessions: SessionStatusLookup,
   sid: string,
@@ -2176,7 +2222,8 @@ export function refreshSessionFacts(
 
 /** Publish `sid`'s status to every subscriber of it.
  *
- * Callers are the relay's reads and the facts and readiness changes, none of
+ * Callers are the relay's reads, the facts and readiness changes and the agy
+ * conversations' records, none of
  * which can await: they must return before the snapshot's filesystem reads
  * finish. Each push is therefore queued behind the previous one for the same
  * session, so two lines arriving back to back can never have their writes

@@ -132,7 +132,7 @@ describe("the wait of a tool's request", () => {
     expect(
       await c.requestOk({
         op: "agy_run",
-        run: { prompt: "hello", model: "carbon", cwd: work },
+        run: { prompt: "hello", description: "d", model: "carbon", cwd: work },
         tmpdir: sessionTmpdir,
       }),
     ).toEqual({ ok: true, outcome: "running" });
@@ -172,7 +172,7 @@ describe("the wait of a tool's request", () => {
     expect(
       await c.requestOk({
         op: "agy_run",
-        run: { prompt: "hello", model: "carbon", cwd: work },
+        run: { prompt: "hello", description: "d", model: "carbon", cwd: work },
         tmpdir: sessionTmpdir,
       }),
     ).toEqual({ ok: true, outcome: "running" });

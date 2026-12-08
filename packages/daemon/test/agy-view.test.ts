@@ -136,6 +136,32 @@ describe("listAgyConversations", () => {
     ]);
   });
 
+  // DR-0072 §7・§16: 会話の名前 (description) と、会話を開始した agent (最初の依頼の届け先)。
+  test("the conversation's name, and the agent its first request goes to", async () => {
+    const dir = tmpDir("ccmsg-agy-list-");
+    const files: Record<string, string> = {
+      "c1/conversation.json": record("c1", { description: "設計の確認" }),
+      "c1/request-1.json": JSON.stringify({
+        seq: 1,
+        to: { sid: "s1", agent_id: "a1" },
+        written: "yes",
+        result: { at: "t" },
+      }),
+      "c1/request-2.json": JSON.stringify({ seq: 2, to: { sid: "s1" }, written: "yes" }),
+      "c2/conversation.json": record("c2"),
+      "c2/request-1.json": JSON.stringify({ seq: 1, to: { sid: "s1" }, written: "yes" }),
+    };
+    for (const [name, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+      fs.writeFileSync(path.join(dir, name), text);
+    }
+    const listed = await listAgyConversations(dir, "s1");
+    expect(listed.map((c) => [c.agyid, c.description ?? null, c.agent_id ?? null])).toEqual([
+      ["c1", "設計の確認", "a1"],
+      ["c2", null, null],
+    ]);
+  });
+
   test("no agy directory is no conversations", async () => {
     expect(await listAgyConversations(path.join(tmpDir("ccmsg-agy-none-"), "agy"), "s1")).toEqual(
       [],
@@ -161,6 +187,56 @@ describe("agy_conversations on session_status", () => {
       session.close();
     } finally {
       await stopTestDaemon(ctx);
+    }
+  });
+
+  // DR-0072 §8: daemon が保持している子孫の木を、会話ごとに session status に含める。
+  test("each conversation carries its descendants", async () => {
+    const ctx = await startInProcessDaemon();
+    const sid = "11111111-2222-4333-8444-555555555555";
+    const transcript = path.join(ctx.base, `${sid}.jsonl`);
+    fs.writeFileSync(transcript, "");
+    const write = (file: string, text: string) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+    };
+    write(
+      path.join(ctx.daemon.paths.stateDir, "agy", "c1", "conversation.json"),
+      record("c1", { created_by: sid }),
+    );
+    const brain = path.join(ctx.daemon.home, ".gemini", "antigravity-cli", "brain");
+    write(
+      path.join(brain, "c1", ".system_generated", "subagents", "k1.json"),
+      JSON.stringify({
+        conversationId: "k1",
+        subagentDescriptor: { typeName: "self", role: "調査" },
+        state: "SUBAGENT_STATE_ALIVE",
+      }),
+    );
+    write(
+      path.join(brain, "k1", ".system_generated", "logs", "transcript_full.jsonl"),
+      `${JSON.stringify({ type: "PLANNER_RESPONSE", created_at: "2026-12-08T00:00:00Z", model: "gemini-4-neon-high" })}\n`,
+    );
+    try {
+      const session = await sessionConn(ctx, sid, { transcript_path: transcript });
+      const user = await userConn(ctx);
+      const status = await user.requestOk({ op: "session_status", sid });
+      expect(status.agy_conversations?.[0]?.descendants).toEqual([
+        {
+          agyid: "k1",
+          role: "調査",
+          type_name: "self",
+          state: "SUBAGENT_STATE_ALIVE",
+          model: "gemini-4-neon-high",
+          last_at: "2026-12-08T00:00:00Z",
+          in_turn: false,
+          children: [],
+        },
+      ]);
+      user.close();
+      session.close();
+    } finally {
+      await stopInProcessDaemon(ctx);
     }
   });
 });
@@ -528,22 +604,21 @@ describe("following a descendant's transcript", () => {
     }
   });
 
-  // DR-0073 §10 と範囲の確認の再利用: 購読中は、同じ接続・同じセッションの
-  // agy_step_output_read に確認済みの会話のディレクトリを使う。
-  test("a step's output is read with the scope its connection's subscription checked", async () => {
+  // DR-0072 の追加の決定 2: 範囲の確認は daemon が保持している木を参照し、
+  // リクエストのたびに記録を走査し直さない。木は会話のプロセスの出力などの
+  // イベントで読み直す。
+  test("the scope is the tree the daemon keeps, read again on an event rather than at each request", async () => {
     const { ctx, subagentRecord } = await daemonWithChild();
     try {
       const user = await userConn(ctx);
-      const other = await userConn(ctx);
-      await user.requestOk({ op: "transcript_subscribe", sid: "s1", agyid: "k1" });
-      // 親の記録を削除すると、範囲を確認し直すリクエストは拒否される。
-      fs.rmSync(subagentRecord);
       const read = { op: "agy_step_output_read" as const, sid: "s1", agyid: "k1", step: 2 };
       expect(await user.requestOk(read)).toEqual({ ok: true, text: "子の出力" });
-      const refused = await other.request(read);
+      fs.rmSync(subagentRecord);
+      expect(await user.requestOk(read)).toEqual({ ok: true, text: "子の出力" });
+      await ctx.daemon.agyTrees.wrote("c1");
+      const refused = await user.request(read);
       expect(refused.ok).toBe(false);
       user.close();
-      other.close();
     } finally {
       await stopInProcessDaemon(ctx);
     }

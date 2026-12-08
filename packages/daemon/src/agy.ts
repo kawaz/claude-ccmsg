@@ -80,6 +80,9 @@ const ConversationRecordSchema = v.object({
   agyid: v.string(),
   created_at: v.string(),
   created_by: v.string(),
+  /** The name the run that started it gave (DR-0072 §17). A conversation
+   * started before runs gave one has none. */
+  description: v.optional(v.string()),
   /** The model id agy was given (`--model`). */
   model: v.string(),
   /** The `--effort` it was given beside it: only records of runs that gave
@@ -267,8 +270,14 @@ export interface AgyDeps {
    * (§7). */
   deliver(to: AgyTo, mark: string, text: string): Promise<AgyDelivery>;
   /** agy wrote a line of conversation `agyid`'s output: what follows the
-   * conversation's transcript reads it on (agy-transcript-follow.ts). */
+   * conversation's transcript reads it on (agy-transcript-follow.ts), and the
+   * tree of its descendants is read again (agy-tree.ts). */
   wrote(agyid: string): void;
+  /** Conversation `agyid`'s record was saved, or read at the daemon's start:
+   * the session that started it, and whether it has a process now. The
+   * session's status shows the conversation, and the tree of its descendants
+   * is watched while it has a process (agy-tree.ts). */
+  recorded(agyid: string, createdBy: string, running: boolean): void;
   processes: AgyProcessView;
   /** agy's models: what a new run's series and effort go to agy as (K2). */
   models: AgyModels;
@@ -576,6 +585,11 @@ export class AgyConversations {
       path.join(this.convDir(c.record.agyid), "conversation.json"),
       JSON.stringify(c.record),
     );
+    this.told(c);
+  }
+
+  private told(c: Conversation): void {
+    this.deps.recorded(c.record.agyid, c.record.created_by, c.record.process !== undefined);
   }
 
   private async saveRequest(c: Conversation, r: RequestRecord): Promise<void> {
@@ -607,6 +621,7 @@ export class AgyConversations {
       if (await this.expired(c)) continue;
       this.conversations.set(c.record.agyid, c);
       if (c.record.process !== undefined) await this.followSurvivor(c, c.record.process);
+      this.told(c);
     }
   }
 
@@ -762,6 +777,7 @@ export class AgyConversations {
         agyid,
         created_at: now,
         created_by: asker.sid,
+        description: run.description,
         ...settings,
         last_at: now,
         process: processRecord(pid, identity, argv, runName, tail.offset),
@@ -1554,6 +1570,7 @@ export class AgyConversations {
         .slice(0, AGY_LIST_MAX)
         .map((c) => ({
           agyid: c.record.agyid,
+          ...(c.record.description !== undefined ? { description: c.record.description } : {}),
           created_at: c.record.created_at,
           pending: this.pending(c),
         }));
@@ -1578,6 +1595,7 @@ export class AgyConversations {
       value: {
         ok: true,
         agyid: record.agyid,
+        ...(record.description !== undefined ? { description: record.description } : {}),
         process: record.process !== undefined ? "running" : "none",
         pending: this.pending(c),
         undelivered: [...c.requests.values()]

@@ -165,7 +165,7 @@ export type WatchDirectory = (dir: string, listener: (name: string | null) => vo
  * once, 0 of 80 with one; docs/findings/2026-12-08-agy-child-transcript-watch.md).
  * A write in that window reaches the tab with the next write's notification,
  * since each read goes from where the last one ended. */
-function watchDirectory(log: { error(msg: string): void }): WatchDirectory {
+export function watchDirectory(log: { error(msg: string): void }): WatchDirectory {
   return (dir, listener) => {
     const watcher = fs.watch(dir, (_event, name) => listener(name));
     watcher.on("error", (error) => log.error(`agy: ${dir}: watch: ${errorText(error)}`));
@@ -173,25 +173,26 @@ function watchDirectory(log: { error(msg: string): void }): WatchDirectory {
   };
 }
 
-/** Watches for changes of the transcript of `target` (a write, or a file put
- * in its place), calling `changed` for each. The directory watched is the one
- * the transcript is in (`logs/`); while it is not created yet, the nearest
- * directory above it that exists, up to agy's brain root, and once a
- * directory below is created the watch moves down to it, calling `changed`
- * when it reaches `logs/` (the transcript may be there already). Null, with
- * why in the log, when no directory can be watched. */
-export function watchTranscript(
-  target: AgyTranscriptTarget,
+/** Watches directory `dir` for changes of the entries `accept` takes (the
+ * name, or null when the runtime does not say which), calling `changed` for
+ * each. While `dir` is not created yet, the nearest directory above it that
+ * exists, up to `top`, is watched, and once a directory below is created the
+ * watch moves down to it, calling `changed` when it reaches `dir` (what is
+ * watched for may be there already). Null, with why in the log, when no
+ * directory can be watched. */
+export function watchDirectoryBelow(
+  dir: string,
+  top: string,
+  accept: (name: string | null) => boolean,
   changed: () => void,
   log: { error(msg: string): void },
   watchDir: WatchDirectory = watchDirectory(log),
 ): FileWatch | null {
-  const name = path.basename(target.file);
-  // From the transcript's directory up to the brain root.
+  // From `dir` up to `top`.
   const levels: string[] = [];
-  for (let dir = path.dirname(target.file); ; dir = path.dirname(dir)) {
-    levels.push(dir);
-    if (dir === target.brainRoot || dir === path.dirname(dir)) break;
+  for (let at = dir; ; at = path.dirname(at)) {
+    levels.push(at);
+    if (at === top || at === path.dirname(at)) break;
   }
   let watch: FileWatch | null = null;
   let level = -1;
@@ -209,7 +210,7 @@ export function watchTranscript(
           // A watch replaced by a deeper one may still notify: not its turn.
           if (closed || deepest !== level) return;
           if (level === 0) {
-            if (changedName === null || changedName === name) changed();
+            if (accept(changedName)) changed();
             return;
           }
           if (attach() && level === 0) changed();
@@ -224,7 +225,7 @@ export function watchTranscript(
     }
   };
   if (!attach()) {
-    log.error(`agy: ${target.file}: no directory to watch`);
+    log.error(`agy: ${dir}: no directory to watch`);
     return null;
   }
   return {
@@ -233,6 +234,28 @@ export function watchTranscript(
       watch?.close();
     },
   };
+}
+
+/** Watches for changes of the transcript of `target` (a write, or a file put
+ * in its place), calling `changed` for each: the directory the transcript is
+ * in (`logs/`), or the nearest one above it that exists, up to agy's brain
+ * root (watchDirectoryBelow). Null, with why in the log, when no directory
+ * can be watched. */
+export function watchTranscript(
+  target: AgyTranscriptTarget,
+  changed: () => void,
+  log: { error(msg: string): void },
+  watchDir: WatchDirectory = watchDirectory(log),
+): FileWatch | null {
+  const name = path.basename(target.file);
+  return watchDirectoryBelow(
+    path.dirname(target.file),
+    target.brainRoot,
+    (changedName) => changedName === null || changedName === name,
+    changed,
+    log,
+    watchDir,
+  );
 }
 
 export class AgyTranscriptFollows<C> {
@@ -321,14 +344,6 @@ export class AgyTranscriptFollows<C> {
   /** Whether conversation `agyid` has a watch of its transcript. */
   watching(agyid: string): boolean {
     return this.watches.has(agyid);
-  }
-
-  /** The conversation's directory the scope check found for `conn`'s
-   * subscription of `agyid` for the Timeline of session `sid`, while it lasts
-   * (agy_step_output_read reads under it without checking again). */
-  checkedDir(sid: string, agyid: string, conn: C): string | undefined {
-    const subscription = this.subscriptions.get(agyid)?.get(conn);
-    return subscription?.sid === sid ? subscription.target?.dir : undefined;
   }
 
   private byConnOf(agyid: string): Map<C, Subscription<C>> {

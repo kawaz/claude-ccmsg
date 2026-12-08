@@ -89,7 +89,9 @@ import { launchOutcomeNotice, launchSession, type SessionLaunchOutcome } from ".
 import { pruneLaunchOutputs } from "./launch-output.ts";
 import { SESSION_ENV_CLEAN, SESSION_ENV_KEEP, withoutEnvPatterns } from "./env-patterns.ts";
 import { createForkOriginCache } from "./fork-origin.ts";
+import { AgyTrees } from "./agy-tree.ts";
 import {
+  type AgyScopeOf,
   agyTranscriptFile,
   listAgyConversations,
   readAgyResponse,
@@ -149,7 +151,7 @@ import {
   createSessionStatusStore,
   getSessionStatus,
   refreshInputReadiness,
-  refreshSessionFacts,
+  refreshSessionStatus,
   turnOf,
   sessionStatusFold,
   sessionStatusUnsubscribeAll,
@@ -463,6 +465,10 @@ export interface Daemon {
   /** The tabs that follow an agy conversation's Timeline (DR-0066 §12):
    * read on as `agy` reads the conversation's output. */
   agyTranscripts: AgyTranscriptFollows<Conn>;
+  /** The descendants of the agy conversations, kept as a part of the
+   * starting session's state (DR-0072 §8): what its status shows of them and
+   * what the Timeline's reads of a conversation are allowed by. */
+  agyTrees: AgyTrees;
   /** agy's models, the series and efforts the tool `agy` offers (DR-0066
    * §3), kept in `<stateDir>/agy-models.json`. */
   agyModels: AgyModels;
@@ -693,6 +699,13 @@ function agyHomeOf(daemon: Pick<Daemon, "config" | "env">): string | undefined {
   return env.HOME;
 }
 
+/** The scope of the Timeline of a session's reads of agy conversations: the
+ * conversations it started and their descendants, as the daemon keeps them
+ * (agy-tree.ts). */
+function agyScopeOf(daemon: Pick<Daemon, "agyTrees">): AgyScopeOf {
+  return (sid, agyid) => daemon.agyTrees.scope(sid, agyid);
+}
+
 /** A daemon's state before anything listens, polls or watches: what
  * startDaemon starts its transports and background work on. */
 export function createDaemon(host: DaemonHost): Daemon {
@@ -734,17 +747,30 @@ export function createDaemon(host: DaemonHost): Daemon {
       now: Date.now,
       log: { info: (msg) => log.info(msg), error: (msg) => log.error(msg) },
       deliver: (to, mark, text) => deliverAgyResponse(daemon, to, mark, text),
-      wrote: (agyid) => daemon.agyTranscripts.wrote(agyid),
+      wrote: (agyid) => {
+        daemon.agyTranscripts.wrote(agyid);
+        void daemon.agyTrees.wrote(agyid);
+      },
+      recorded: (agyid, createdBy, running) => {
+        daemon.agyTrees.recorded(agyid, createdBy, running);
+        refreshSessionStatus(daemon.sessionStatus, daemon.sessions, createdBy, log);
+      },
       processes: hostProcessView(),
       models: agyModels,
     }),
     agyTranscripts: new AgyTranscriptFollows<Conn>({
-      fileOf: (sid, agyid) => agyTranscriptFile(agyDirOf(daemon), agyHomeOf(daemon), sid, agyid),
+      fileOf: (sid, agyid) => agyTranscriptFile(agyScopeOf(daemon), sid, agyid),
       size: transcriptSize,
       read: readTranscriptFrom,
       watch: (target, changed) =>
         watchTranscript(target, changed, { error: (msg) => log.error(msg) }),
       push: (conn, sid, agyid, read) => send(conn, { ev: "transcript", sid, agyid, ...read }),
+      log: { error: (msg) => log.error(msg) },
+    }),
+    agyTrees: new AgyTrees({
+      agyDir: agyDirOf({ paths }),
+      agyHome: () => agyHomeOf(daemon),
+      changed: (sid) => refreshSessionStatus(daemon.sessionStatus, daemon.sessions, sid, log),
       log: { error: (msg) => log.error(msg) },
     }),
     agyModels,
@@ -765,7 +791,8 @@ export function createDaemon(host: DaemonHost): Daemon {
     sessionStatus: createSessionStatusStore(host.home, {
       inputReadiness: (sid) => readinessOf(daemon, sid),
       facts: (sid) => daemon.sessionFacts.get(sid),
-      agyConversations: (sid) => listAgyConversations(agyDirOf(daemon), sid),
+      agyConversations: async (sid) =>
+        daemon.agyTrees.withDescendants(sid, await listAgyConversations(agyDirOf(daemon), sid)),
       // A session that is not live has its says and its requests for
       // permission found on the read that answers its status, which a tab
       // opening it asks for (DR-0045 §7, DR-0040 §5).
@@ -1616,7 +1643,7 @@ function takeSessionFacts(daemon: Daemon, sid: string, facts: SessionFacts): voi
   }
   adoptSessionOverride(daemon, sid, facts);
   takeRequestOverrides(daemon, sid, facts);
-  refreshSessionFacts(daemon.sessionStatus, daemon.sessions, sid, daemon.log);
+  refreshSessionStatus(daemon.sessionStatus, daemon.sessions, sid, daemon.log);
   const { agents, polledAt } = daemon.agentsPoller.cache;
   maybeBroadcastAgents(daemon, agents, polledAt);
   // The peers row's model and effort are the facts' when they name a model (withModelEffort).
@@ -4767,14 +4794,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         sendErr(conn, ErrorCode.bad_request, "op 'agy_step_output_read' requires user role");
         return;
       }
-      const read = await readAgyStepOutput(
-        agyDirOf(daemon),
-        agyHomeOf(daemon),
-        req.sid,
-        req.agyid,
-        req.step,
-        daemon.agyTranscripts.checkedDir(req.sid, req.agyid, conn),
-      );
+      const read = await readAgyStepOutput(agyScopeOf(daemon), req.sid, req.agyid, req.step);
       if (!read.ok) sendErr(conn, read.code, read.msg);
       else send(conn, { ok: true, text: read.value });
       return;
@@ -5126,13 +5146,11 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
           );
           return;
         }
-        const read = await readAgyTranscript(
-          agyDirOf(daemon),
-          agyHomeOf(daemon),
-          req.sid,
-          req.agyid,
-          { before: req.before, after: req.after, maxBytes: req.max_bytes },
-        );
+        const read = await readAgyTranscript(agyScopeOf(daemon), req.sid, req.agyid, {
+          before: req.before,
+          after: req.after,
+          maxBytes: req.max_bytes,
+        });
         if (!read.ok) sendErr(conn, read.code, read.msg);
         else send(conn, { ok: true, ...read.value });
         return;
@@ -5715,6 +5733,7 @@ export async function shutdownDaemon(daemon: Daemon, reason?: string): Promise<v
   daemon.translator.stop();
   stopAllRelays(daemon.transcriptRelay);
   stopAllSessionStatus(daemon.sessionStatus);
+  daemon.agyTrees.close();
   if (daemon.peersActivityPush !== null) {
     daemon.peersActivityPush.cancel();
     daemon.peersActivityPush = null;

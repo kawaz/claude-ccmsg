@@ -20,10 +20,11 @@ function call(input: Record<string, unknown>) {
 }
 
 describe("readAgyCall: the rows of §3's table", () => {
-  test("a new run takes prompt and model, and effort, cwd, dirs and verbose besides", () => {
+  test("a new run takes prompt, description and model, and effort, cwd, dirs and verbose besides", () => {
     const read = call({
       op: "run",
       prompt: "p",
+      description: "読む",
       model: "flash",
       effort: "low",
       cwd: "/w",
@@ -36,6 +37,7 @@ describe("readAgyCall: the rows of §3's table", () => {
         op: "run",
         run: {
           prompt: "p",
+          description: "読む",
           model: "flash",
           effort: "low",
           cwd: "/w",
@@ -46,19 +48,34 @@ describe("readAgyCall: the rows of §3's table", () => {
     });
   });
 
+  // DR-0072 §17: 新しい会話の名前 (description) は必須で、空は不可。続きの run には書けない。
+  test("a new run without a description, or with an empty one, is refused", () => {
+    expect(call({ op: "run", prompt: "p", model: "m" }).ok).toBe(false);
+    expect(call({ op: "run", prompt: "p", description: "", model: "m" }).ok).toBe(false);
+    expect(
+      call({ op: "run", prompt: "p", description: "長い名前".repeat(100), model: "m" }).ok,
+    ).toBe(true);
+  });
+
+  test("a run that goes on refuses a description", () => {
+    expect(call({ op: "run", agyid: "c1", prompt: "p", description: "d" }).ok).toBe(false);
+  });
+
   test("a new run without model is refused (K2): effort is optional, model is not", () => {
     expect(call({ op: "run", prompt: "p" }).ok).toBe(false);
-    expect(call({ op: "run", prompt: "p", model: "m" }).ok).toBe(true);
+    expect(call({ op: "run", prompt: "p", description: "d", model: "m" }).ok).toBe(true);
   });
 
   // Which series agy has, which efforts each has and the effort of a run
   // without one are the daemon's list's (§3): the call keeps what it says.
   test("a new run's series and effort are read as written; an effort not written stays so", () => {
-    expect(call({ op: "run", prompt: "p", model: "carbon" })).toEqual({
+    expect(call({ op: "run", prompt: "p", description: "d", model: "carbon" })).toEqual({
       ok: true,
-      value: { op: "run", run: { prompt: "p", model: "carbon" } },
+      value: { op: "run", run: { prompt: "p", description: "d", model: "carbon" } },
     });
-    expect(call({ op: "run", prompt: "p", model: "carbon", effort: "huge" }).ok).toBe(false);
+    expect(
+      call({ op: "run", prompt: "p", description: "d", model: "carbon", effort: "huge" }).ok,
+    ).toBe(false);
   });
 
   test("a run that goes on refuses model, effort, cwd and dirs rather than drop them (K4)", () => {
@@ -99,15 +116,17 @@ describe("readAgyCall: the rows of §3's table", () => {
   });
 
   test("a prompt or model of no text, a relative cwd, a seq below 1 are refused", () => {
-    expect(call({ op: "run", prompt: "", model: "m" }).ok).toBe(false);
-    expect(call({ op: "run", prompt: "p", model: "" }).ok).toBe(false);
-    expect(call({ op: "run", prompt: "p", model: "m", cwd: "w" }).ok).toBe(false);
+    expect(call({ op: "run", prompt: "", description: "d", model: "m" }).ok).toBe(false);
+    expect(call({ op: "run", prompt: "p", description: "d", model: "" }).ok).toBe(false);
+    expect(call({ op: "run", prompt: "p", description: "d", model: "m", cwd: "w" }).ok).toBe(false);
     expect(call({ op: "status", agyid: "c1", seq: 0 }).ok).toBe(false);
     expect(call({ op: "status", agyid: "c1", seq: 1.5 }).ok).toBe(false);
   });
 
   test("dirs' write is required", () => {
-    expect(call({ op: "run", prompt: "p", model: "m", dirs: [{ path: "/d" }] }).ok).toBe(false);
+    expect(
+      call({ op: "run", prompt: "p", description: "d", model: "m", dirs: [{ path: "/d" }] }).ok,
+    ).toBe(false);
   });
 });
 

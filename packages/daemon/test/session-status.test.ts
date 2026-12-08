@@ -1918,6 +1918,48 @@ describe("agent tree from meta.json", () => {
     }
   });
 
+  // DR-0072 の追加の決定 1: run を開始した agent (その transcript に Workflow の
+  // 結果がある) の下に run を配置する。main が開始した run には付けない。
+  test("run を開始した subagent の agent id を run に付け、main が開始した run には付けない", async () => {
+    const dir = fixtureDir("session-status");
+    try {
+      const fromMain = "wf_00000001-aaa";
+      const fromAgent = "wf_00000002-bbb";
+      const workflowResult = (id: string, runId: string) => [
+        toolUse(id, "Workflow", { script: "" }),
+        toolResult(id, {
+          status: "async_launched",
+          taskId: id,
+          workflowName: "flow",
+          runId,
+          summary: "s",
+        }),
+      ];
+      fs.writeFileSync(
+        `${dir}.jsonl`,
+        [agentUse("toolu_a1"), ...workflowResult("w1", fromMain)].join("\n") + "\n",
+      );
+      writeMeta(dir, "as1", { agentType: "general-purpose", toolUseId: "toolu_a1" });
+      writeTranscript(dir, "as1", workflowResult("w2", fromAgent));
+      for (const runId of [fromMain, fromAgent]) {
+        const runDir = path.join(dir, "subagents", "workflows", runId);
+        fs.mkdirSync(runDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(runDir, "agent-a0000000020.meta.json"),
+          JSON.stringify({ agentType: "workflow-subagent", spawnDepth: 1 }),
+        );
+      }
+      const tree = await readAgentTree(dir, `${dir}.jsonl`, createSessionStatusState());
+      const parents = new Map(tree?.workflows.map((w) => [w.workflow_id, w.parent_agent_id]));
+      expect(parents.get(fromMain)).toBeUndefined();
+      expect(parents.get(fromAgent)).toBe("as1");
+      expect(parents.size).toBe(2);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(`${dir}.jsonl`, { force: true });
+    }
+  });
+
   test("subagents ディレクトリ不在では undefined を返す", async () => {
     // spawn 前 / 個人セッションで snapshot に agent_tree フィールドを載せない条件。
     const dir = fixtureDir("session-status");

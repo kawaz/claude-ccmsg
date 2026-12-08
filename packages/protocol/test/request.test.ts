@@ -361,6 +361,7 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
       op: "agy_run",
       run: {
         prompt: "p",
+        description: "d",
         model: "flash",
         effort: "low",
         cwd: "/w",
@@ -371,7 +372,7 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
     },
     bad: [
       { op: "agy_run" },
-      { op: "agy_run", run: { prompt: "p", model: "flash" }, tmpdir: "tmp/s" },
+      { op: "agy_run", run: { prompt: "p", description: "d", model: "flash" }, tmpdir: "tmp/s" },
       { op: "agy_run", run: { agyid: "c1", prompt: "p", model: "m" } },
       { op: "agy_run", run: { prompt: "p" } },
       { op: "agy_run", run: { agyid: "a/b", prompt: "p" } },

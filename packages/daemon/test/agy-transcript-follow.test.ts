@@ -265,7 +265,6 @@ describe("AgyTranscriptFollows の購読と監視の順序", () => {
     expect((await replied).ok).toBe(true);
     expect(open()).toBe(0);
     expect(f.watching("k1")).toBe(false);
-    expect(f.checkedDir("s1", "k1", "tab")).toBeUndefined();
     fs.appendFileSync(file, '{"step_index":2}\n');
     f.wrote("k1");
     expect(pushed).toEqual([]);
@@ -312,8 +311,6 @@ describe("AgyTranscriptFollows の購読と監視の順序", () => {
     await a.done;
     expect((await a.replied).ok).toBe(true);
     expect(open()).toBe(1);
-    expect(f.checkedDir("s1", "k1", "a")).toBe(path.dirname(file));
-    expect(f.checkedDir("s1", "k1", "b")).toBeUndefined();
   });
 
   test("拒否された購読は、同じ接続・同じ agyid の以前の購読を解除する", async () => {
@@ -333,10 +330,8 @@ describe("AgyTranscriptFollows の購読と監視の順序", () => {
       log: { error: () => {} },
     });
     await subscribe(g, "k1", "tab");
-    expect(g.checkedDir("s1", "k1", "tab")).toBe(path.dirname(file));
     refuse = true;
     expect((await subscribe(g, "k1", "tab")).ok).toBe(false);
-    expect(g.checkedDir("s1", "k1", "tab")).toBeUndefined();
     expect(g.watching("k1")).toBe(false);
   });
 
@@ -344,18 +339,6 @@ describe("AgyTranscriptFollows の購読と監視の順序", () => {
     const { f } = follows(transcript(), { watchable: false });
     const reply = await subscribe(f, "k1", "tab");
     expect(reply.ok).toBe(false);
-    expect(f.checkedDir("s1", "k1", "tab")).toBeUndefined();
-  });
-
-  test("確認済みの会話のディレクトリは、同じセッションの購読の間だけ取得できる", async () => {
-    const file = transcript();
-    const { f } = follows(file);
-    await subscribe(f, "k1", "tab");
-    expect(f.checkedDir("s1", "k1", "tab")).toBe(path.dirname(file));
-    expect(f.checkedDir("s2", "k1", "tab")).toBeUndefined();
-    expect(f.checkedDir("s1", "k1", "other")).toBeUndefined();
-    f.unsubscribe("k1", "tab");
-    expect(f.checkedDir("s1", "k1", "tab")).toBeUndefined();
   });
 });
 

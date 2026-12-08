@@ -287,6 +287,10 @@ export const AgentTreeWorkflowGroupSchema = v.object({
   unassigned: v.array(AgentTreeNodeSchema),
   /** run 内 member で最も新しい `last_activity_ms`。run 単位のソート用。 */
   last_activity_ms: v.optional(v.number()),
+  /** run を開始した subagent / teammate の agent id (その agent の transcript に
+   * この run の `Workflow` の結果がある)。main が開始した run、または開始した
+   * transcript が見つからない run では省略する (DR-0072 の追加の決定 1)。 */
+  parent_agent_id: v.optional(v.string()),
 });
 export type AgentTreeWorkflowGroup = Output<typeof AgentTreeWorkflowGroupSchema>;
 

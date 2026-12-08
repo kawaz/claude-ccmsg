@@ -95,8 +95,11 @@ export type AgyDir = Output<typeof AgyDirSchema>;
 const SeqSchema = v.pipe(v.number(), v.integer("seq は整数"), v.minValue(1, "seq は 1 から"));
 
 /** The tool's fields, each by its type: what the model is shown (§3).
- * `model` is a series of agy's models (`carbon`) and `effort` its strength;
- * the choices the model is shown are the daemon's list of agy's models, laid
+ * `description` is a new conversation's short name, the role the Agent
+ * tool's `description` plays (DR-0072 §7, §17): the agent tree's row of the
+ * conversation shows it. `model` is a series of agy's models (`carbon`) and
+ * `effort` its strength; the choices the model is shown are the daemon's list
+ * of agy's models, laid
  * over this shape when the tool is registered (`agyToolInputSchema`), and the
  * daemon makes the model name agy takes of the two (K2). */
 export const AgyFieldsSchema = v.object({
@@ -104,6 +107,7 @@ export const AgyFieldsSchema = v.object({
   agyid: v.optional(AgyIdSchema),
   seq: v.optional(SeqSchema),
   prompt: v.optional(NonEmptySchema),
+  description: v.optional(NonEmptySchema),
   model: v.optional(NonEmptySchema),
   effort: v.optional(AgyEffortSchema),
   cwd: v.optional(AbsolutePathSchema),
@@ -114,11 +118,13 @@ export const AgyFieldsSchema = v.object({
 /** A field this call takes none of, named in the refusal. */
 const NOT_FOR_THIS_CALL = "この呼び出しには書けない field";
 
-/** run, a new conversation: `prompt` and `model` (K2). Whether agy has the
- * series and the effort is the daemon's to read, from its list (§3). */
+/** run, a new conversation: `prompt`, `description` and `model` (K2,
+ * DR-0072 §17). Whether agy has the series and the effort is the daemon's to
+ * read, from its list (§3). */
 export const AgyRunNewSchema = v.strictObject(
   {
     prompt: NonEmptySchema,
+    description: NonEmptySchema,
     model: NonEmptySchema,
     effort: v.optional(AgyEffortSchema),
     cwd: v.optional(AbsolutePathSchema),
@@ -130,8 +136,8 @@ export const AgyRunNewSchema = v.strictObject(
 export type AgyRunNew = Output<typeof AgyRunNewSchema>;
 
 /** run, the conversation `agyid` goes on: what it started with is the
- * record's (K4), so `model` and the rest are refused rather than dropped
- * (§3). */
+ * record's (K4), so `description`, `model` and the rest are refused rather
+ * than dropped (§3). */
 export const AgyRunMoreSchema = v.strictObject(
   { agyid: AgyIdSchema, prompt: NonEmptySchema, verbose: v.optional(v.boolean()) },
   NOT_FOR_THIS_CALL,
@@ -289,10 +295,13 @@ export const AgyResultViewSchema = v.object({
 });
 export type AgyResultView = Output<typeof AgyResultViewSchema>;
 
-/** status of one conversation (§8). */
+/** status of one conversation (§8). `description` is the name the run that
+ * started it gave (DR-0072 §17), absent for a conversation started without
+ * one. */
 export const AgyStatusOneResponseSchema = v.object({
   ok: v.literal(true),
   agyid: AgyIdSchema,
+  description: v.optional(v.string()),
   process: v.picklist(["running", "none"]),
   pending: v.number(),
   undelivered: v.array(v.number()),
@@ -316,7 +325,12 @@ export const AGY_LIST_MAX = 10;
 export const AgyStatusListResponseSchema = v.object({
   ok: v.literal(true),
   conversations: v.array(
-    v.object({ agyid: AgyIdSchema, created_at: v.string(), pending: v.number() }),
+    v.object({
+      agyid: AgyIdSchema,
+      description: v.optional(v.string()),
+      created_at: v.string(),
+      pending: v.number(),
+    }),
   ),
 });
 export type AgyStatusListResponse = Output<typeof AgyStatusListResponseSchema>;

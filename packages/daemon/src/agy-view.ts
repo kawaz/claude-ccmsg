@@ -12,17 +12,11 @@ import * as v from "valibot";
 import type { AgyConversationSummary, TranscriptReadResponse } from "@ccmsg/protocol";
 import { JsonValueSchema } from "@ccmsg/protocol/json-value";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
+import { type AgyScope, conversationDir } from "./agy-tree.ts";
 import { transcriptReadFile, type TranscriptReadRange } from "./transcript.ts";
 
 /** A read answered, or refused with the wire's code and why. */
 export type AgyViewAnswer<T> = { ok: true; value: T } | { ok: false; code: string; msg: string };
-
-/** The directory of conversation `agyid` under `agyDir`, or null when the id
- * does not name one directory right under it. */
-function conversationDir(agyDir: string, agyid: string): string | null {
-  const dir = path.join(agyDir, agyid);
-  return path.dirname(dir) === path.resolve(agyDir) ? dir : null;
-}
 
 function isNotFound(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
@@ -55,6 +49,7 @@ const ConversationRecordTextSchema = jsonText(
     agyid: v.string(),
     created_at: v.string(),
     created_by: v.string(),
+    description: v.optional(v.string()),
     model: v.string(),
     effort: v.optional(v.string()),
     last_at: v.string(),
@@ -62,10 +57,13 @@ const ConversationRecordTextSchema = jsonText(
   }),
 );
 
-/** A request's record, read for whether it has an end yet: written whole and
- * with neither a result nor another end is a request agy is answering. */
+/** A request's record, read for whether it has an end yet (written whole and
+ * with neither a result nor another end is a request agy is answering) and
+ * for the subagent or teammate it goes to. */
 const RequestRecordTextSchema = jsonText(
   v.object({
+    seq: v.optional(v.number()),
+    to: v.optional(v.object({ agent_id: v.optional(v.string()) })),
     written: v.string(),
     result: v.optional(JsonValueSchema),
     end: v.optional(JsonValueSchema),
@@ -80,24 +78,32 @@ async function readText(file: string): Promise<string | null> {
   }
 }
 
-/** How many of a conversation's requests have no end yet. */
-async function pendingRequests(dir: string): Promise<number> {
+/** How many of a conversation's requests have no end yet, and the agent its
+ * first request goes to (the one whose run started it, DR-0072 §16). */
+async function readRequests(dir: string): Promise<{ pending: number; agentId?: string }> {
   let names: string[];
   try {
     names = await fs.promises.readdir(dir);
   } catch {
-    return 0;
+    return { pending: 0 };
   }
   let pending = 0;
+  let first: { seq: number; agentId?: string } | undefined;
   for (const name of names) {
-    if (!/^request-\d+\.json$/.test(name)) continue;
+    const seq = /^request-(\d+)\.json$/.exec(name)?.[1];
+    if (seq === undefined) continue;
     const text = await readText(path.join(dir, name));
     const read = text === null ? null : parseWith(RequestRecordTextSchema, text);
     if (!read?.ok) continue;
     const r = read.value;
     if (r.written === "yes" && r.result === undefined && r.end === undefined) pending++;
+    const n = r.seq ?? Number(seq);
+    if (first === undefined || n < first.seq) {
+      const agentId = r.to?.agent_id;
+      first = { seq: n, ...(agentId !== undefined ? { agentId } : {}) };
+    }
   }
-  return pending;
+  return { pending, ...(first?.agentId !== undefined ? { agentId: first.agentId } : {}) };
 }
 
 /** The agy conversations session `sid` started, newest first. A conversation
@@ -120,170 +126,52 @@ export async function listAgyConversations(
     const read = text === null ? null : parseWith(ConversationRecordTextSchema, text);
     if (!read?.ok || read.value.created_by !== sid || read.value.agyid !== name) continue;
     const record = read.value;
+    const requests = await readRequests(dir);
     found.push({
       agyid: record.agyid,
+      ...(record.description !== undefined ? { description: record.description } : {}),
+      ...(requests.agentId !== undefined ? { agent_id: requests.agentId } : {}),
       created_at: record.created_at,
       last_at: record.last_at,
       model: record.model,
       ...(record.effort !== undefined ? { effort: record.effort } : {}),
       process: record.process !== undefined ? "running" : "none",
-      pending: await pendingRequests(dir),
+      pending: requests.pending,
     });
   }
   return found.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
-/** Where agy keeps its own conversations under the HOME it runs with. */
-const AGY_BRAIN_DIR = [".gemini", "antigravity-cli", "brain"] as const;
-
-/** agy's record of a subagent a conversation started (`brain/<parent>/
- * .system_generated/subagents/<child>.json`, DR-0072 §8), read for the id of
- * the child it names. */
-const SubagentRecordTextSchema = jsonText(v.looseObject({ conversationId: v.string() }));
-
-/** The conversations session `sid` started, by the daemon's records. */
-async function conversationsStartedBy(agyDir: string, sid: string): Promise<string[]> {
-  let names: string[];
-  try {
-    names = await fs.promises.readdir(agyDir);
-  } catch {
-    return [];
-  }
-  const found: string[] = [];
-  for (const name of names) {
-    if (name.startsWith(".")) continue;
-    const text = await readText(path.join(agyDir, name, "conversation.json"));
-    const read = text === null ? null : parseWith(ConversationRecordTextSchema, text);
-    if (read?.ok && read.value.created_by === sid && read.value.agyid === name) found.push(name);
-  }
-  return found;
-}
-
-/** Whether the daemon has a record of conversation `id` that session `sid` did
- * not start (or one that does not read): such a conversation is another
- * session's, never a descendant of `sid`'s. */
-async function startedByAnother(agyDir: string, id: string, sid: string): Promise<boolean> {
-  if (conversationDir(agyDir, id) === null) return false;
-  const text = await readText(path.join(agyDir, id, "conversation.json"));
-  if (text === null) return false;
-  const read = parseWith(ConversationRecordTextSchema, text);
-  return !read.ok || read.value.created_by !== sid;
-}
-
-/** The subagents conversation `id` started, by agy's records of them under
- * `brainRoot`: each a file in `subagents/` named by the id of the child it
- * names, the id naming one directory right under `brainRoot`. A record that
- * is a symbolic link is read through, as every read of the brain is
- * (DR-0008: the path is judged as named). A child the daemon has a record of
- * as another session's is left out. */
-async function subagentsOf(
-  brainRoot: string,
-  id: string,
-  agyDir: string,
-  sid: string,
-): Promise<string[]> {
-  const dir = path.join(brainRoot, id, ".system_generated", "subagents");
-  let entries: fs.Dirent[];
-  try {
-    entries = await fs.promises.readdir(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const found: string[] = [];
-  for (const entry of entries) {
-    if (!(entry.isFile() || entry.isSymbolicLink()) || !entry.name.endsWith(".json")) continue;
-    const child = entry.name.slice(0, -".json".length);
-    if (child === "" || conversationDir(brainRoot, child) === null) continue;
-    const text = await readText(path.join(dir, entry.name));
-    const read = text === null ? null : parseWith(SubagentRecordTextSchema, text);
-    if (!read?.ok || read.value.conversationId !== child) continue;
-    if (await startedByAnother(agyDir, child, sid)) continue;
-    found.push(child);
-  }
-  return found;
-}
-
-/** A conversation's directory in agy's brain, agy's brain root, and whether
- * the conversation is a descendant of a conversation the daemon started
- * rather than one of those. */
-interface BrainDir {
-  dir: string;
-  brainRoot: string;
-  descendant: boolean;
-}
-
-/** The directory agy keeps conversation `agyid` in under `agyHome`, the HOME
- * agy runs with, for the Timeline of session `sid`: only for a conversation
- * `sid` started (the daemon's record under `agyDir` says so) or one of its
- * descendants, found by following agy's records of the subagents each
- * conversation started from the ones `sid` started (DR-0073 §1). The paths
- * are judged as named: a symbolic link on the way is read through (DR-0008). */
-async function brainDirOf(
-  agyDir: string,
-  agyHome: string | undefined,
-  sid: string,
-  agyid: string,
-): Promise<AgyViewAnswer<BrainDir>> {
-  if (conversationDir(agyDir, agyid) === null) {
-    return { ok: false, code: "bad_request", msg: `agyid ${agyid}` };
-  }
-  if (agyHome === undefined) {
-    return { ok: false, code: "not_found", msg: "agy に渡す HOME が無い" };
-  }
-  const brainRoot = path.join(agyHome, ...AGY_BRAIN_DIR);
-  const brain = conversationDir(brainRoot, agyid);
-  if (brain === null) return { ok: false, code: "bad_request", msg: `agyid ${agyid}` };
-  const seen = new Set<string>();
-  let level = await conversationsStartedBy(agyDir, sid);
-  for (let depth = 0; level.length > 0; depth++) {
-    const next: string[] = [];
-    for (const id of level) {
-      if (seen.has(id)) continue;
-      seen.add(id);
-      if (id === agyid) {
-        return { ok: true, value: { dir: brain, brainRoot, descendant: depth > 0 } };
-      }
-      next.push(...(await subagentsOf(brainRoot, id, agyDir, sid)));
-    }
-    level = next;
-  }
-  return {
-    ok: false,
-    code: "not_found",
-    msg: `agyid ${agyid} はセッション ${sid} が開始した会話でもその子孫でもない`,
-  };
-}
+/** The scope of the Timeline of session `sid`: conversation `agyid` when it
+ * is one `sid` started or one of its descendants (agy-tree.ts's
+ * AgyTrees.scope, DR-0073 §1). */
+export type AgyScopeOf = (sid: string, agyid: string) => Promise<AgyViewAnswer<AgyScope>>;
 
 /** The transcript file of a conversation, the conversation's directory and
  * agy's brain root, and whether the conversation is a descendant (its
  * transcript grows with no output the daemon reads,
  * agy-transcript-follow.ts). */
-export interface AgyTranscriptTarget {
+export interface AgyTranscriptTarget extends AgyScope {
   file: string;
-  dir: string;
-  brainRoot: string;
-  descendant: boolean;
 }
 
 /** The transcript agy itself keeps of conversation `agyid`, one step a line
  * (`.system_generated/logs/transcript_full.jsonl`, the whole text of every
- * step), in the brain directory under `agyHome`, the HOME agy runs with: for
- * a conversation session `sid` started or one of its descendants only
- * (brainDirOf). Read by readAgyTranscript and followed by
- * agy-transcript-follow.ts. */
+ * step), in its brain directory: for a conversation session `sid` started or
+ * one of its descendants only (`scopeOf`). Read by readAgyTranscript and
+ * followed by agy-transcript-follow.ts. */
 export async function agyTranscriptFile(
-  agyDir: string,
-  agyHome: string | undefined,
+  scopeOf: AgyScopeOf,
   sid: string,
   agyid: string,
 ): Promise<AgyViewAnswer<AgyTranscriptTarget>> {
-  const brain = await brainDirOf(agyDir, agyHome, sid, agyid);
-  if (!brain.ok) return brain;
+  const scope = await scopeOf(sid, agyid);
+  if (!scope.ok) return scope;
   return {
     ok: true,
     value: {
-      file: path.join(brain.value.dir, ".system_generated", "logs", "transcript_full.jsonl"),
-      ...brain.value,
+      file: path.join(scope.value.dir, ".system_generated", "logs", "transcript_full.jsonl"),
+      ...scope.value,
     },
   };
 }
@@ -295,13 +183,12 @@ export async function agyTranscriptFile(
  * written yet reads as empty, as one that grows from nothing (its
  * subscription follows it from 0). */
 export async function readAgyTranscript(
-  agyDir: string,
-  agyHome: string | undefined,
+  scopeOf: AgyScopeOf,
   sid: string,
   agyid: string,
   range: TranscriptReadRange,
 ): Promise<AgyViewAnswer<Omit<TranscriptReadResponse, "ok">>> {
-  const target = await agyTranscriptFile(agyDir, agyHome, sid, agyid);
+  const target = await agyTranscriptFile(scopeOf, sid, agyid);
   if (!target.ok) return target;
   const read = transcriptReadFile(target.value.file, sid, range);
   if (read.ok) return { ok: true, value: read.data };
@@ -313,26 +200,17 @@ export async function readAgyTranscript(
 
 /** The whole output of the tool call agy cut short in step `step` of
  * conversation `agyid` (`.system_generated/steps/<step>/output.txt`), for a
- * conversation session `sid` started or one of its descendants (brainDirOf,
- * DR-0073 §10). `checkedDir` is the conversation's directory a subscription of
- * the same connection already checked (AgyTranscriptFollows.checkedDir): the
- * scope is not checked again. A file whose real path leaves the
- * conversation's `steps/` (a link agy's tools could make) is not read. */
+ * conversation session `sid` started or one of its descendants (`scopeOf`,
+ * DR-0073 §10). */
 export async function readAgyStepOutput(
-  agyDir: string,
-  agyHome: string | undefined,
+  scopeOf: AgyScopeOf,
   sid: string,
   agyid: string,
   step: number,
-  checkedDir?: string,
 ): Promise<AgyViewAnswer<string>> {
-  let dir = checkedDir;
-  if (dir === undefined) {
-    const brain = await brainDirOf(agyDir, agyHome, sid, agyid);
-    if (!brain.ok) return brain;
-    dir = brain.value.dir;
-  }
-  const file = path.join(dir, ".system_generated", "steps", String(step), "output.txt");
+  const scope = await scopeOf(sid, agyid);
+  if (!scope.ok) return scope;
+  const file = path.join(scope.value.dir, ".system_generated", "steps", String(step), "output.txt");
   try {
     return { ok: true, value: await fs.promises.readFile(file, "utf8") };
   } catch (error) {
