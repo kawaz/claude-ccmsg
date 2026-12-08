@@ -5773,6 +5773,13 @@ export async function shutdownDaemon(daemon: Daemon, reason?: string): Promise<v
     daemon.log.info(`graceful shutdown: waiting for ${String(daemon.launches.size)} launches`);
     await Promise.allSettled(daemon.launches);
   }
+  // agy's processes are let finish their turns, for the next daemon to read
+  // (DR-0066 §10): the runs taken are answered, then their standard input
+  // closes, no signal goes. Before the tellings below: a run answered
+  // `running` while the shutdown waits for it is told among them.
+  await daemon.agy.shutdown();
+  // The tellings of what became of the tools' requests answered `running`:
+  // their work (a launch, an agy run) is done by now.
   if (daemon.toolNotices.size > 0) {
     await Promise.allSettled(daemon.toolNotices);
   }
@@ -5804,9 +5811,6 @@ export async function shutdownDaemon(daemon: Daemon, reason?: string): Promise<v
   // start, which comes once the lock is released below: the last change has
   // to be in the file by then.
   await daemon.permits.written;
-  // agy's processes are let finish their turns, for the next daemon to read
-  // (DR-0066 §10): their standard input closes, no signal goes.
-  await daemon.agy.shutdown();
 
   // Notify every connection — UDS and WS alike, `send` doesn't care which — before
   // tearing down either transport so both sides can receive the restarting frame.

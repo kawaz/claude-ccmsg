@@ -678,6 +678,12 @@ export class AgyConversations {
 
   // --- run (§6) --------------------------------------------------------------------
 
+  /** The runs taken and not yet answered (taken or refused): the shutdown
+   * waits for them before it closes the processes' standard input, so each
+   * request a run writes is in its process and on disk before the daemon
+   * lock is released (§10). */
+  private readonly taking = new Set<Promise<AgyAnswer<AgyRunResponse>>>();
+
   /** Take a run `asker` asked. */
   async run(
     asker: AgyAsker,
@@ -687,6 +693,20 @@ export class AgyConversations {
     if (config === undefined)
       return refused(AgyErrorCode.agy_not_configured, "config に agy の節が無い");
     if (this.shuttingDown) return refused(AgyErrorCode.agy_shutting_down, "daemon is stopping");
+    const taking = this.take(config, asker, run);
+    this.taking.add(taking);
+    try {
+      return await taking;
+    } finally {
+      this.taking.delete(taking);
+    }
+  }
+
+  private async take(
+    config: AgyConfig,
+    asker: AgyAsker,
+    run: AgyRunNewRequest | AgyRunMore,
+  ): Promise<AgyAnswer<AgyRunResponse>> {
     if (!("agyid" in run)) return await this.runNew(config, asker, run);
     const c = this.conversations.get(run.agyid);
     if (c === undefined) {
@@ -1192,7 +1212,9 @@ export class AgyConversations {
         (line, end) => this.onLine(c, line, end),
         this.reportError(c),
       );
-      c.tail.start();
+      // A run the shutdown waits for starts no read: the output is the next
+      // daemon's to read (§10).
+      if (!this.shuttingDown) c.tail.start();
     }
   }
 
@@ -1713,14 +1735,14 @@ export class AgyConversations {
 
   // --- the daemon's end (§10) ---------------------------------------------------------
 
-  /** Refuse new runs and aborts, and close every process's standard input:
-   * a turn under way goes on to its end, and the next daemon reads it. No
-   * signal, no wait for a process's end. From here on the processes' output
-   * and ends are the next daemon's to read and record, this one's none, so
-   * the two never record the same conversation at once; the reads and
-   * records already under way are waited for, and the conversations' records
-   * are on disk when this resolves, before the daemon lock is released
-   * (§10). */
+  /** Refuse new runs and aborts, wait for the runs taken before to be
+   * answered, and close every process's standard input: a turn under way
+   * goes on to its end, and the next daemon reads it. No signal, no wait for
+   * a process's end. From here on the processes' output and ends are the
+   * next daemon's to read and record, this one's none, so the two never
+   * record the same conversation at once; the reads and records already
+   * under way are waited for, and the conversations' records are on disk
+   * when this resolves, before the daemon lock is released (§10). */
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
     clearInterval(this.survivorTimer);
@@ -1728,6 +1750,11 @@ export class AgyConversations {
     // In the same turn as the flag, before the first await: no read starts
     // from here.
     for (const c of this.conversations.values()) c.tail?.stop();
+    // A run taken goes on to its answer: its process started, its request
+    // recorded and written. What it starts is a process and its writes alone,
+    // no read (adoptRunDir), and the standard input of a process it started
+    // is closed below with the others'.
+    await Promise.allSettled(this.taking);
     for (const c of this.conversations.values()) {
       const live = c.live;
       if (live === undefined) continue;

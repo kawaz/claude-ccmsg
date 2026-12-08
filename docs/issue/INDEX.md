@@ -7,7 +7,6 @@
 | 2026-07-10 | design | idea | [webrtc-datachannel-transport](./2026-07-10-webrtc-datachannel-transport.md) | WebRTC DataChannel transport 構想 |  |
 | 2026-07-10 | design | idea | [webui-bun-fullstack-serving](./2026-07-10-webui-bun-fullstack-serving.md) | Bun 1.3 fullstack 機能への webui 配信経路置換検討 |  |
 | 2026-12-08 | task | open | [agent-tree-row-redesign](./2026-12-08-agent-tree-row-redesign.md) | エージェントツリーの行のデザインの変更 (model / effort / 状態 / 開閉を 1 つのラベルにまとめる) |  |
-| 2026-12-08 | bug | open | [agy-run-during-shutdown-writes-after-lock-release](./2026-12-08-agy-run-during-shutdown-writes-after-lock-release.md) | agy の run の処理中に daemon の終了の処理が始まると、旧 daemon が lock の解放の後に記録・配送を行い、起動したプロセスの stdin を閉じない |  |
 | 2026-12-08 | bug | open | [nested-subagent-stopped-by-mtime](./2026-12-08-nested-subagent-stopped-by-mtime.md) | 深さ 1 以上の subagent は、transcript の更新が 2 分無いと stopped (終了) と判定され、エージェントツリーで灰色に表示される |  |
 | 2026-12-08 | bug | open | [search-ccmsg-messages-not-searched](./2026-12-08-search-ccmsg-messages-not-searched.md) | セッション内の検索が、ccmsg 経由で届いたメッセージを対象にしていない (DR-0021 の検索対象の記述と実装の不一致) |  |
 | 2026-12-08 | design | open | [watch-tool-command-output-to-context](./2026-12-08-watch-tool-command-output-to-context.md) | コマンドの出力の変化をセッションのコンテキストに追加する tool の設計 |  |

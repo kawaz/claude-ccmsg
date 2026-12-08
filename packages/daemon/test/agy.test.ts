@@ -1133,6 +1133,99 @@ describe("the daemon's end and the next daemon (§10)", () => {
     expect(record.process).toBeUndefined();
   });
 
+  test("a new conversation's run taken before the shutdown, still waiting for its init: the shutdown waits for its answer, then closes the standard input of the process it started, and records and delivers nothing after; the next daemon delivers the response", async () => {
+    // What the first daemon records and delivers, and when its shutdown
+    // ended: nothing of the first's comes after the shutdown, as nothing may
+    // after the daemon lock is released (§10).
+    const log = new Log();
+    const happened: string[] = [];
+    const first = conversations({
+      log,
+      env: { FAKE_AGY_INIT_DELAY_MS: "300" },
+      recorded: () => {
+        happened.push("saved");
+      },
+      deliver: async () => {
+        happened.push("delivered");
+        return { delivered: true };
+      },
+    });
+    let answered = false;
+    const running = first
+      .run(asker("sid-1"), { prompt: "a", description: "d", model: "flash" })
+      .finally(() => {
+        answered = true;
+      });
+    // Started, its init not yet written.
+    await log.until("agy: started pid");
+    await first.shutdown();
+    happened.push("shutdown ended");
+    expect(answered).toBe(true);
+    const taken = await running;
+    if (!taken.ok) throw new Error(`run refused: ${taken.code} ${taken.msg}`);
+    const dir = path.join(root, "state", "agy", taken.value.agyid);
+    const request = v.parse(
+      v.pipe(v.string(), v.parseJson(), v.looseObject({ written: v.string() })),
+      fs.readFileSync(path.join(dir, "request-1.json"), "utf8"),
+    );
+    expect(request.written).toBe("yes");
+    // Its standard input closed by the shutdown, the process answers the
+    // request written to it and ends.
+    await waitGone(starts()[0]?.pid ?? 0);
+    const second = conversations();
+    await second.load();
+    await deliveries.until(1);
+    await second.endsRecorded();
+    await first.endsRecorded();
+    expect(happened.slice(happened.indexOf("shutdown ended"))).toEqual(["shutdown ended"]);
+    expect(happened).not.toContain("delivered");
+    expect(deliveries.got).toHaveLength(1);
+    expect(body(deliveries.got[0])).toMatchObject({ seq: 1, response: "echo:a" });
+    expect(deliveries.got[0]?.mark).toBe(`agyid:${taken.value.agyid} から:`);
+  });
+
+  test("a run of a conversation without a process, taken before the shutdown, still waiting for its init: the shutdown waits for its answer, then closes the standard input of the process it started, and records and delivers nothing after; the next daemon delivers the response", async () => {
+    const log = new Log();
+    const happened: string[] = [];
+    const { taken, second } = await endedConversation({
+      log,
+      env: { FAKE_AGY_INIT_DELAY_MS: "300" },
+      recorded: () => {
+        happened.push("saved");
+      },
+      deliver: async () => {
+        happened.push("delivered");
+        return { delivered: true };
+      },
+    });
+    let answered = false;
+    const running = second.run(asker("sid-1"), { agyid: taken.agyid, prompt: "b" }).finally(() => {
+      answered = true;
+    });
+    await log.until("agy: started pid");
+    await second.shutdown();
+    happened.push("shutdown ended");
+    expect(answered).toBe(true);
+    const more = await running;
+    expect(more.ok ? more.value.seq : `${more.code} ${more.msg}`).toBe(2);
+    const dir = path.join(root, "state", "agy", taken.agyid);
+    const request = v.parse(
+      v.pipe(v.string(), v.parseJson(), v.looseObject({ written: v.string() })),
+      fs.readFileSync(path.join(dir, "request-2.json"), "utf8"),
+    );
+    expect(request.written).toBe("yes");
+    await waitGone(starts()[1]?.pid ?? 0);
+    const third = conversations();
+    await third.load();
+    await deliveries.until(2);
+    await third.endsRecorded();
+    await second.endsRecorded();
+    expect(happened.slice(happened.indexOf("shutdown ended"))).toEqual(["shutdown ended"]);
+    expect(happened).not.toContain("delivered");
+    expect(deliveries.got).toHaveLength(2);
+    expect(body(deliveries.got[1])).toMatchObject({ seq: 2, response: "echo:b" });
+  });
+
   test("after its shutdown, a status asked of a daemon records nothing, even when the earlier daemon's process is seen gone", async () => {
     const first = conversations();
     const taken = await newRun(first, "a");

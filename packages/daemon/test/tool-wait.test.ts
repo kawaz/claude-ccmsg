@@ -19,6 +19,7 @@ import { jsonText, parseWith } from "@ccmsg/protocol/parse";
 import { perTestLivePid } from "../../testkit/src/live-pid.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
 import type { CcmsgConfig } from "../src/config.ts";
+import { shutdownDaemon } from "../src/server.ts";
 import {
   startInProcessDaemon,
   stopInProcessDaemon,
@@ -157,6 +158,37 @@ describe("the wait of a tool's request", () => {
     ]);
     await untilLogged(ctx, new RegExp(`agy_run: told ${SENDER}: delivered`));
   });
+
+  // 何を保証するか: daemon の終了の処理の開始の時点で受理も拒否も確定していない agy_run
+  // は、終了の処理が受理の確定を待機する間に待機上限を超えても running で返し、終了の
+  // 処理の完了 (daemon lock の解放) の前に受理の結果を呼び出し元セッションの会話へ通知と
+  // して送る (DR-0066 §10)。
+  test("an agy run that outlasts the wait after the shutdown began is answered running, and told before the shutdown ends", async () => {
+    const work = fs.realpathSync(tmp("ccmsg-tool-wait-"));
+    const sessionTmpdir = fs.realpathSync(tmp("ccmsg-tool-wait-session-"));
+    const ctx = await daemon(
+      { agy: { command: [process.execPath, FAKE_AGY] } },
+      { FAKE_AGY_INIT_DELAY_MS: "1500" },
+    );
+    // Shorter than the init's delay: the run is answered running before it
+    // is taken.
+    ctx.daemon.toolWaitMs = 700;
+    const { h, c } = await liveSession(ctx, SENDER, LIVE_PID);
+    const answer = c.requestOk({
+      op: "agy_run",
+      run: { prompt: "hello", description: "d", model: "carbon", cwd: work },
+      tmpdir: sessionTmpdir,
+    });
+    // agy started, its init not yet written.
+    await untilLogged(ctx, /agy: started pid/);
+    await shutdownDaemon(ctx.daemon, "test");
+    expect(fs.readFileSync(ctx.daemon.paths.log, "utf8")).toMatch(
+      new RegExp(`agy_run: told ${SENDER}: delivered`),
+    );
+    expect(await answer).toEqual({ ok: true, outcome: "running" });
+    const { body } = parseEnvelope((await h.nextUser()).message.content);
+    expect(body).toContain("ccmsg の agy の run を受け付けた: ");
+  }, 15_000);
 
   // 何を保証するか: 待機上限を超えて拒否された agy_run (ここでは agy が init 前に
   // 終了、A23) は、拒否メッセージ (ツールが同期で返すのと同じ agyRefusalText) を
