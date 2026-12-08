@@ -35,7 +35,7 @@ flowchart LR
 
 ## Key Features
 
-- **Web UI** — Browse live and past sessions, Timeline (transcript viewer with Markdown / SVG / Mermaid / TeX rendering, translation, search, bookmarks, and read marks), Files (view & edit), and Status (runtime info, restart, `autoMode` overrides, and secret handoff).
+- **Web UI** — Browse live and past sessions, Timeline (transcript viewer with Markdown / SVG / Mermaid / TeX rendering, translation, search, bookmarks, read marks, and an agent tree with timelines for subagents and `agy` conversations), Files (view & edit), and Status (runtime info, restart, `autoMode` overrides, and secret handoff).
 - **Direct session input** — Send prompts from the web UI directly into a session's composer, ask side questions in `btw` mode, or attach inline review comments (`comment_reply`) to messages and files.
 - **Cross-session messaging (`send` / `peers`)** — Sessions message each other directly; the daemon delivers immediately via each recipient's peer messaging socket.
 - **Voice notifications (`say`) & permission prompts (`permit`)** — Spoken alerts via macOS speech synthesis (or a custom command) paired with unread badges (🔔 / 🔐) in the web UI.

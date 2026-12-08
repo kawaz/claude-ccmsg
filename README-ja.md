@@ -35,7 +35,7 @@ flowchart LR
 
 ## 主な機能
 
-- **Web UI** — 稼働中・過去のセッション一覧、Timeline（transcript 閲覧・Markdown / SVG / Mermaid / TeX 描画・翻訳・検索・ブックマーク・既読）、Files（閲覧・編集）、Status（状態・再起動・`autoMode` 調整・秘密値の受け渡し）を提供
+- **Web UI** — 稼働中・過去のセッション一覧、Timeline（transcript 閲覧・Markdown / SVG / Mermaid / TeX 描画・翻訳・検索・ブックマーク・既読、エージェントツリーと subagent・`agy` 会話の Timeline）、Files（閲覧・編集）、Status（状態・再起動・`autoMode` 調整・秘密値の受け渡し）を提供
 - **Web UI からのセッション操作** — 入力欄からセッションの composer へ直接入力して送信。`btw` モードや吹き出し・ファイルへのレビューコメント（`comment_reply`）にも対応
 - **セッション間通信 (`send` / `peers`)** — セッション同士が直接メッセージを送り合い、daemon が宛先の peer messaging socket へ即時配送
 - **音声通知 (`say`) と許可依頼 (`permit`)** — エージェントからの通知や auto mode の許可依頼を macOS の音声読み上げと Web UI のバッジ（🔔 / 🔐）で通知
