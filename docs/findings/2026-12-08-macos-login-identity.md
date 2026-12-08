@@ -163,24 +163,30 @@ flags=0x6030
 
 ### 13. ログイン時のジョブ (`ccmsg service`、DR-0074 §10) の隔離した観測
 
-実装した `ccmsg service run` を、本番と別のラベル (`com.github.kawaz.claude-ccmsg.verify-<pid>`)・別の状態ディレクトリ・`CCMSG_HTTP_BIND=off`・`CCMSG_AGENTS_POLL=off`・`CCMSG_NETWORK_WATCH=off` の plist で `launchctl bootstrap gui/<uid>` し、観測した (2026-12-08、1 回)。ジョブの実行ファイルは、作業コピーの CLI を実行する PATH ランチャーの形のスクリプト。
+実装した `ccmsg service run` を、本番と別のラベル (`com.github.kawaz.claude-ccmsg.verify-<pid>`)・別の状態ディレクトリ・`CCMSG_HTTP_BIND=off`・`CCMSG_AGENTS_POLL=off`・`CCMSG_NETWORK_WATCH=off` の plist で `launchctl bootstrap gui/<uid>` し、観測した (2026-12-08、レビューによる修正の前後に各 1 回。表は修正の後の観測、修正の前と異なる点は注記した)。ジョブの実行ファイルは、作業コピーの CLI を実行する PATH ランチャーの形のスクリプト。
 
 | 観測 | 結果 |
 |---|---|
 | ジョブの終了 | `launchctl print` で `runs = 1`・`last exit code = 0`・`state = not running` |
 | ジョブの終了後の daemon | 生存。ppid 1、pgid は自身の pid (`AbandonProcessGroup` を真とした plist) |
-| daemon の `asid` | 100023 (GUI のログイン)。daemon.log に `current login: asid 100023 (the daemon's own asid 100023)` |
+| ジョブの `bootout` の後の daemon | 生存 (`bootout` の後の `ccmsg daemon stop` が `{"ok":true,"stopped":true}`、2 回) |
+| daemon の `asid` | 100023 (GUI のログイン)。`ccmsg status` の `login`・`current_login` の `asid` がともに 100023 |
+| ジョブの記録 | `<state dir>/service.log` に `service run: the daemon's environment is the login shell /bin/zsh's` と結果の JSON。daemon.log に `service run` の行は無い (修正の前は daemon.log に書いていた) |
+| `ProcessType` | plist に `Interactive` を設定し、`plutil -lint` は `OK`。`launchctl print` の `spawn type = interactive (4)` |
 | daemon の環境 | ログインシェル (`zsh -lic`) の値 (設定ファイルが設定する `XDG_BIN_HOME`・`SSH_AUTH_SOCK`・`CLAUDE_CONFIG_DIR`)、plist の値 (`CCMSG_HTTP_BIND=off` など)、plist に固定した `CCMSG_STATE_DIR` 等、`TMPDIR` は `getconf DARWIN_USER_TEMP_DIR` の値 |
-| ジョブの再実行 (`launchctl kickstart`) | `runs = 2`。daemon の pid は変化しない (同じログイン・同じ版の daemon はそのまま) |
-| `zsh -lic` の所要時間 | 1.02 秒 (`env -i` に近い環境から実行、別に 0.79 秒) |
+| ジョブの再実行 (`launchctl kickstart`) | `runs = 2`・`last exit code = 0`。daemon の pid は変化しない。service.log に `runs in this login already; nothing to do` (ログインシェルを実行しない) |
+| 実行中のジョブの `launchctl print` | `state = running`・`pid = <n>`・`last exit code = 0` (`ccmsg service status` の `service` の読み取りで `{"loaded":true,"running":true,"pid":…,"last_exit":0}`) |
+| `zsh -lic` の所要時間 | 1.02 秒 (`env -i` に近い環境から実行、別に 0.79 秒)。終了の印から終了までは 0〜1 ms (3 回) |
 
 - 本番のラベル (`com.github.kawaz.claude-ccmsg.daemon`) では、何もしないランチャーの形のスクリプトで `ccmsg service register`・`status`・`unregister` を実行し、登録・読み込み・差分のある再登録の拒否・解除を確認した。解除の後、`~/Library/LaunchAgents` に plist は無く、`launchctl print gui/<uid>/<label>` は 113 (見つからない) を返した。稼働中の daemon の pid は変化しなかった
-- 未確認: 実際のログアウト・ログインでのジョブの実行と、ログアウトの時に launchd が旧ログインの daemon を終了させるか
+- ジョブの `ProcessType` を `Interactive` とした場合に、その設定がジョブから起動した daemon に継承されるかは観測していない (未確認の事項)
 
 ## 未確認の事項
 
 - 実際のログアウト・ログインで、(a) daemon とセッションのプロセスが生存するか (所有者の観測「ccmsg 起動中に mac のログアウト/ログインを行うと色々動作がおかしくなる」は生存を示唆する)、(b) 新しい GUI のログインが別の `asid` を取得するか、(c) 旧ログインの session の `flags` が変化するか、(d) 旧ログインのプロセスから `launchctl print`・`scutil`・`launchctl bootstrap gui/<uid>` が動作するか、(e) `State:/Users/ConsoleUser` の変化の通知が届くか
-- launchd に登録したジョブが起動したプロセスが、ジョブの終了や `bootout` の後も生存するか (`AbandonProcessGroup` の効果)
+- 実際のログアウト・ログインでのログイン時のジョブ (`ccmsg service`) の実行と、ログアウトの時に launchd が旧ログインの daemon を終了させるか
+- ジョブの `ProcessType` (`Interactive`) が、ジョブから起動した daemon に継承されるか
+- GUI のログインが無い状態の `launchctl print user/<uid>` の実際の出力 (`gui asid` の行が無い形は観測していない。DR-0074 §9 の「ログインなし」の判定は、観測した出力の構造から `gui asid` の行を除いた形を前提とする)
 - ファストユーザスイッチ (ログアウトせずに別のユーザの画面に切り替える macOS の機能) で別のユーザが画面を使用している間に、`State:/Users/ConsoleUser` と `gui/<uid>` が返す値
 
 ## 補足

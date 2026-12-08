@@ -415,10 +415,11 @@ export async function ensureDaemon(
     client = await connectWithSpawn(paths, env);
     hello = await client.request(helloRequest(identity));
   }
-  if (hello.ok && (await replacesForLogin(hello.login))) {
+  if (hello.ok && (await replacesForLogin(hello))) {
     // The daemon runs in another login than this process, which runs in the
-    // login the user is logged in at now: it is replaced by one this process
-    // starts, in that login (DR-0074 §10).
+    // login the user is logged in at now and is of the daemon's build or a
+    // newer one: it is replaced by one this process starts, in that login
+    // (DR-0074 §10).
     try {
       await client.request({ op: "shutdown", reason: "login" });
     } catch {
@@ -433,27 +434,44 @@ export async function ensureDaemon(
   return client;
 }
 
-/** Whether a client in login `own` replaces a daemon in login `daemon`
- * (DR-0074 §10): when the two differ and `own` is the login the user is
- * logged in at now (`current`, the GUI login's asid). A client left in an
- * earlier login, or one of a remote terminal, leaves the daemon as it is, so
- * that it never puts a daemon of the current login back into an earlier one.
- * A daemon that says no login (an OS other than macOS, a build before
- * DR-0074, which the version check replaces) is left as it is. */
+/** A build and the login it runs in, as a hello reply says them of the
+ * daemon and as this process knows them of itself. */
+export interface BuildLogin {
+  readonly version: string;
+  readonly login?: LoginIdentity | undefined;
+}
+
+/** Whether a client (`own`) replaces a daemon (`daemon`) for its login
+ * (DR-0074 §10): when the two logins differ, `own`'s is the login the user is
+ * logged in at now (`current`, the GUI login's asid), and the client's build
+ * is the daemon's or a newer one. A client left in an earlier login, or one
+ * of a remote terminal, leaves the daemon as it is, so that it never puts a
+ * daemon of the current login back into an earlier one; an older client
+ * leaves a newer daemon as it is, so that it never takes the daemon back to
+ * an older build (the version check, DR-0002 §4, would then replace it
+ * again, back and forth). A daemon that says no login (an OS other than
+ * macOS, a build before DR-0074, which the version check replaces) is left
+ * as it is. */
 export function replacesDaemonForLogin(
-  daemon: LoginIdentity | undefined,
-  own: LoginIdentity | undefined,
+  daemon: BuildLogin,
+  own: BuildLogin,
   current: GuiAsidRead,
 ): boolean {
-  if (daemon === undefined || own === undefined || sameLogin(daemon, own)) return false;
-  return current.state === "known" && current.asid === own.asid;
+  const theirs = daemon.login;
+  const mine = own.login;
+  if (theirs === undefined || mine === undefined || sameLogin(theirs, mine)) return false;
+  if (compareVersions(own.version, daemon.version) < 0) return false;
+  return current.state === "known" && current.asid === mine.asid;
 }
 
 /** replacesDaemonForLogin for this process, the GUI login read (launchctl)
  * only when the daemon's login is not this process's. */
-async function replacesForLogin(daemon: LoginIdentity | undefined): Promise<boolean> {
-  const own = ownLogin();
-  if (daemon === undefined || own === undefined || sameLogin(daemon, own)) return false;
+async function replacesForLogin(daemon: BuildLogin): Promise<boolean> {
+  const own: BuildLogin = { version: VERSION, login: ownLogin() };
+  const theirs = daemon.login;
+  if (theirs === undefined || own.login === undefined || sameLogin(theirs, own.login)) {
+    return false;
+  }
   return replacesDaemonForLogin(daemon, own, await readUsersGuiAsid());
 }
 

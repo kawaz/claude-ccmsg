@@ -76,12 +76,12 @@ Without this, the daemon starts when a session or a `ccmsg` command first needs 
 
 ```bash
 ccmsg service register           # write ~/Library/LaunchAgents/com.github.kawaz.claude-ccmsg.daemon.plist and load it
-ccmsg service status             # {registered, loaded}
+ccmsg service status             # {registered, service: {loaded, running, pid, last_exit}}
 ccmsg service unregister         # unload the job and remove the plist
 ```
 
-- At each login the job reads your login shell's environment once (`$SHELL -lic`, given up after 10 seconds) and starts the daemon in it. It is not kept alive (`KeepAlive` is not set): a daemon that stops is started again by the next client, and newer builds replace older daemons as usual.
-- The plist keeps the registering shell's `CLAUDE_CONFIG_DIR` and the variables that decide where the daemon's files are (`CCMSG_STATE_DIR`, `CCMSG_CONFIG_DIR`, `CCMSG_DATA_DIR`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`). Registering again from a shell with other values is refused with the difference; `--force` replaces the plist.
+- At each login, unless a daemon of this login and of the job's build or a newer one is running, the job reads your login shell's environment once (`$SHELL -lic`) and starts the daemon in it, replacing one left in an earlier login. Reading it takes a shell of the sh family that accepts `-lic` and positional parameters (zsh, bash, sh); with another shell, past 10 seconds, or when the shell exits with an error, the daemon starts with launchd's environment instead. The job records which in `<state dir>/service.log`. It is not kept alive (`KeepAlive` is not set): a daemon that stops is started again by the next client, and newer builds replace older daemons as usual.
+- The plist keeps the registering shell's `CLAUDE_CONFIG_DIR` and the variables that decide where the daemon's files are (`CCMSG_STATE_DIR`, `CCMSG_CONFIG_DIR`, `CCMSG_DATA_DIR`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`). These win over the login shell's values, in the job and in the daemon it starts. Registering again from a shell with other values is refused with the difference; `--force` replaces the plist.
 - Registering runs the job once right away; a daemon already running in this login, of the same build or a newer one, is left as it is. See [DR-0074](./docs/decisions/DR-0074-macos-login-identity.md) §10.
 
 ## Web UI

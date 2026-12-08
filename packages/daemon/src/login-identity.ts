@@ -20,13 +20,17 @@ import { dlopen, FFIType, ptr } from "bun:ffi";
 import * as v from "valibot";
 import {
   errorText,
+  jsonText,
+  LoginIdentitySchema,
   parseWith,
   sameLogin,
   type CurrentLogin,
   type LoginIdentity,
 } from "@ccmsg/protocol";
 
-/** `sizeof(struct auditinfo_addr)` and where `ai_asid` sits in it. */
+/** `sizeof(struct auditinfo_addr)` and where `ai_asid` sits in it. The asid
+ * is read unsigned, as LOCAL_PEERTOKEN's audit token gives it (peer-pid.ts):
+ * the kernel assigns them from 100000 up and never a negative one. */
 const AUDITINFO_ADDR_BYTES = 48;
 const AI_ASID_OFFSET = 36;
 /** Room for `kern.bootsessionuuid`: a 36-character UUID and its NUL. */
@@ -51,7 +55,7 @@ export function ownAsid(): number | undefined {
   if (libSystem === undefined) return undefined;
   const info = new Uint8Array(AUDITINFO_ADDR_BYTES);
   if (libSystem.symbols.getaudit_addr(ptr(info), info.byteLength) !== 0) return undefined;
-  return new DataView(info.buffer).getInt32(AI_ASID_OFFSET, true);
+  return new DataView(info.buffer).getUint32(AI_ASID_OFFSET, true);
 }
 
 /** `kern.bootsessionuuid`, or undefined off macOS, when the call fails or
@@ -79,6 +83,25 @@ export function ownLogin(): LoginIdentity | undefined {
     : { bootsessionuuid, asid };
 }
 
+/** The daemon's own login as `CCMSG_LOGIN_OVERRIDE` names it (JSON of
+ * LoginIdentitySchema), or undefined when it is unset or does not read.
+ *
+ * Design rationale: a test-only seam, as CCMSG_VERSION_OVERRIDE is
+ * (version.ts): it lets a spawned daemon say it runs in another login than
+ * the test's, so that the client's replacement of it (DR-0074 §10) can be
+ * run without logging out. Production never sets it; the daemon reads it
+ * from its own environment (DaemonHost.env), so a client never does. */
+export function loginOverrideOf(
+  env: Readonly<Record<string, string | undefined>>,
+): LoginIdentity | undefined {
+  const raw = env.CCMSG_LOGIN_OVERRIDE;
+  if (raw === undefined || raw === "") return undefined;
+  const read = parseWith(LoginIdentityTextSchema, raw);
+  return read.ok ? read.value : undefined;
+}
+
+const LoginIdentityTextSchema = jsonText(LoginIdentitySchema);
+
 /** What one read of the GUI login's asid found (DR-0074 §9): its asid, no GUI
  * login, or nothing to tell by. */
 export type GuiAsidRead =
@@ -86,33 +109,46 @@ export type GuiAsidRead =
   | { readonly state: "none" }
   | { readonly state: "unknown"; readonly why: string };
 
-const GUI_ASID_LINE = /^\s*gui asid = (.*)$/u;
-const ASID_TEXT = /^\d+$/u;
+/** The `gui asid` line as launchctl prints it: one tab, then the key and a
+ * decimal number (observed on macOS 26). */
+const GUI_ASID_LINE = /^\tgui asid = (\d+)$/u;
 
-/** Read what `launchctl print user/<uid>` printed for `uid`. Known when it is
- * the user domain of `uid` and has one `gui asid` line with a number on it;
- * none when it is that domain with no `gui asid` line; unknown otherwise (a
- * first line of another shape, a `gui asid` line whose value is not a number,
- * several that differ). */
+/** Read what `launchctl print user/<uid>` printed for `uid`.
+ *
+ * - Known: the output is the user domain of `uid` (its first line
+ *   `user/<uid> = {`, its last line the `}` that closes it), and every line
+ *   that names `gui asid` is the line GUI_ASID_LINE reads, all with one value.
+ * - None: the output is that domain and no line names `gui asid`.
+ * - Unknown: anything else — an output of another shape, a line that names
+ *   `gui asid` in another form (a prefix, another separator, a value that is
+ *   not a decimal number), lines with different values. The output is not an
+ *   API (`man 1 launchctl`), so what this does not read is never taken as no
+ *   GUI login. */
 export function readLaunchctlUser(text: string, uid: number): GuiAsidRead {
   const lines = text.split("\n");
-  const head = lines[0]?.trim();
-  if (head !== `user/${String(uid)} = {`) {
-    return { state: "unknown", why: `the first line is not the user/${String(uid)} domain's` };
+  while (lines.length > 0 && lines.at(-1) === "") lines.pop();
+  if (lines[0] !== `user/${String(uid)} = {` || lines.length < 2 || lines.at(-1) !== "}") {
+    return {
+      state: "unknown",
+      why: `the output is not the user/${String(uid)} domain between its braces`,
+    };
   }
   const values = new Set<string>();
   for (const line of lines) {
-    const match = GUI_ASID_LINE.exec(line);
-    const value = match?.[1]?.trim();
-    if (value !== undefined) values.add(value);
+    if (!line.includes("gui asid")) continue;
+    const value = GUI_ASID_LINE.exec(line)?.[1];
+    if (value === undefined) {
+      return { state: "unknown", why: `a gui asid line does not read: ${line.trim()}` };
+    }
+    values.add(value);
   }
   if (values.size === 0) return { state: "none" };
   const [value] = values;
-  if (values.size > 1 || value === undefined || !ASID_TEXT.test(value)) {
+  if (values.size > 1 || value === undefined) {
     return { state: "unknown", why: `the gui asid lines read ${[...values].join(", ")}` };
   }
   const asid = Number(value);
-  return Number.isSafeInteger(asid)
+  return Number.isSafeInteger(asid) && asid <= 0xffffffff
     ? { state: "known", asid }
     : { state: "unknown", why: `gui asid ${value} is out of range` };
 }

@@ -10,8 +10,8 @@ export const LoginIdentitySchema = v.object({
   /** `sysctl kern.bootsessionuuid`: made once per boot. */
   bootsessionuuid: v.string(),
   /** The audit session id (`getaudit_addr`'s `ai_asid`, `/usr/bin/id -A`'s
-   * `asid`). A process keeps the one it was started with. */
-  asid: v.pipe(v.number(), v.integer()),
+   * `asid`), unsigned. A process keeps the one it was started with. */
+  asid: v.pipe(v.number(), v.integer(), v.minValue(0)),
 });
 export type LoginIdentity = Output<typeof LoginIdentitySchema>;
 

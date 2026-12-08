@@ -76,12 +76,12 @@ just install-launcher <dest>     # 任意のパスに配置
 
 ```bash
 ccmsg service register           # ~/Library/LaunchAgents/com.github.kawaz.claude-ccmsg.daemon.plist を書いて読み込む
-ccmsg service status             # {registered, loaded}
+ccmsg service status             # {registered, service: {loaded, running, pid, last_exit}}
 ccmsg service unregister         # ジョブを解除して plist を削除する
 ```
 
-- ログインのたびに、ジョブはログインシェルの環境を 1 回取得し（`$SHELL -lic`、10 秒で打ち切る）、その環境で daemon を起動する。常駐の監視はしない（`KeepAlive` を設定しない）。停止した daemon は次のクライアントが起動し、新しい版の daemon への入れ替えも従来どおりクライアントが行う
-- plist には、登録したシェルの `CLAUDE_CONFIG_DIR` と、daemon のファイルの場所を決める変数（`CCMSG_STATE_DIR`・`CCMSG_CONFIG_DIR`・`CCMSG_DATA_DIR`・`XDG_STATE_HOME`・`XDG_CONFIG_HOME`・`XDG_DATA_HOME`）を記載する。異なる値のシェルから登録し直すと差分を示して拒否し、`--force` で置き換える
+- ログインのたびに、このログインでジョブの版以上の daemon が動作中でなければ、ジョブはログインシェルの環境を 1 回取得し（`$SHELL -lic`）、その環境で daemon を起動する（以前のログインに残った daemon は入れ替える）。環境の取得は `-lic` と位置引数を解釈する sh 系のシェル（zsh・bash・sh）に対応する。それ以外のシェル、10 秒を超えた場合、シェルがエラーで終了した場合は launchd の環境のまま起動する。どちらの環境を使ったかは `<state dir>/service.log` に記録する。常駐の監視はしない（`KeepAlive` を設定しない）。停止した daemon は次のクライアントが起動し、新しい版の daemon への入れ替えも従来どおりクライアントが行う
+- plist には、登録したシェルの `CLAUDE_CONFIG_DIR` と、daemon のファイルの場所を決める変数（`CCMSG_STATE_DIR`・`CCMSG_CONFIG_DIR`・`CCMSG_DATA_DIR`・`XDG_STATE_HOME`・`XDG_CONFIG_HOME`・`XDG_DATA_HOME`）を記載する。これらはジョブとジョブが起動する daemon の両方で、ログインシェルの値より優先する。異なる値のシェルから登録し直すと差分を示して拒否し、`--force` で置き換える
 - 登録の時点でジョブが 1 回実行される。このログインで動作中の daemon は、同じ版か新しい版であればそのまま残る。詳細は [DR-0074](./docs/decisions/DR-0074-macos-login-identity.md) §10
 
 ## Web UI

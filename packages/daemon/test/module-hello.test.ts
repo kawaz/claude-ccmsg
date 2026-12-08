@@ -24,6 +24,7 @@ import {
   type SidecarRequest,
 } from "@ccmsg/protocol";
 import { ownLogin } from "../src/login-identity.ts";
+import { createLoginWatch } from "../src/server.ts";
 import { listenOpHttp } from "../src/op-http.ts";
 import { parentOfStat, parentPid } from "../src/parent-pid.ts";
 import { fakeSidecar, requestIn } from "./fake-sidecar.ts";
@@ -201,7 +202,9 @@ describe("module_hello on a pipe", () => {
   // login として載る。エージェントの `peers` tool が読む peer_list の応答には
   // 載らない (エージェントのコンテキストに入れないため)。run が去れば行から
   // も消える。中継プロセスは試験のプロセスの子のため、値は試験のプロセスの
-  // ログインと一致する。macOS 以外では読み取れないため載らない。
+  // ログインと一致する。macOS 以外では読み取れないため載らない。peer_list に
+  // 載らないことは OS によらず確認するため、その前に daemon 自身のログインと
+  // run の asid を注入し、行に login が載った状態で確認する。
   test("the login of the process that names a run is on the person's peers row, not in peer_list", async () => {
     const { ctx, configDir } = await started();
     const pipe = openPipe(ctx);
@@ -211,9 +214,23 @@ describe("module_hello on a pipe", () => {
       const row = (await user.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID);
       expect(row?.login).toEqual(ownLogin());
 
+      const injected = { bootsessionuuid: "F43D1F64-B0CE-4F28-B399-0D881D03E2F0", asid: 4_242_424 };
+      ctx.daemon.login = createLoginWatch(
+        () => ctx.daemon,
+        injected,
+        async () => ({
+          state: "known",
+          asid: injected.asid,
+        }),
+      );
+      for (const run of ctx.daemon.sidecarRuns.liveOf(SID)) run.asid = injected.asid;
+      const injectedRow = (await user.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID);
+      expect(injectedRow?.login).toEqual(injected);
       const listed = await pipe.ask({ op: "peer_list" });
       expect(listed.ok).toBe(true);
-      expect(JSON.stringify(listed)).not.toContain("bootsessionuuid");
+      expect(JSON.stringify(listed)).toContain(SID);
+      expect(JSON.stringify(listed)).not.toContain(injected.bootsessionuuid);
+      expect(JSON.stringify(listed)).not.toContain("4242424");
 
       await pipe.close();
       await until(() => ctx.daemon.sidecarRuns.liveOf(SID).length === 0);

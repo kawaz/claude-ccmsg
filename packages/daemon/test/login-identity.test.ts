@@ -55,10 +55,37 @@ describe("readLaunchctlUser: the GUI login's asid from launchctl print user/<uid
     });
   });
 
-  // ログインなし: user ドメインの出力であり、`gui asid` の行が無い。GUI の
-  // ログインが無い状態 (ログアウト中) を表す。
-  test("the user domain with no gui asid line is no GUI login", () => {
+  // ログインなし: 出力の構造 (先頭の `user/<uid> = {` と、最後の行の対応する
+  // 閉じ括弧 `}`) を確認でき、`gui asid` の語を含む行が 1 つも無い。GUI の
+  // ログインが無い状態 (ログアウト中) を表す。この形の実際の出力は未観測であり、
+  // 観測できた出力の形から `gui asid` の行を除いたものを入力とする。
+  test("the user domain between its braces with no gui asid line is no GUI login", () => {
     expect(readLaunchctlUser(userDomain([]), UID)).toEqual({ state: "none" });
+  });
+
+  // 不明: 構造を確認できない出力 (閉じ括弧が無い、途中で切れた出力) は、
+  // `gui asid` の行が無くても「ログインなし」としない。
+  test("an output without the closing brace is unknown, not no GUI login", () => {
+    const cut = userDomain([]).replace(/\}\n$/u, "");
+    expect(readLaunchctlUser(cut, UID).state).toBe("unknown");
+    expect(readLaunchctlUser("user/501 = {\n\ttype = user\n", UID).state).toBe("unknown");
+    expect(readLaunchctlUser("user/501 = {\n", UID).state).toBe("unknown");
+  });
+
+  // 不明: `gui asid` の語を含むが既知の形 (1 つのタブ、`gui asid = <10 進の
+  // 整数>`) と一致しない行は、形式が変わった出力であり、「ログインなし」にも
+  // 既知にもしない (行に接頭辞がある、区切りが異なる、字下げが異なる)。
+  test("a line naming gui asid in another form is unknown", () => {
+    for (const line of [
+      "\tprevious gui asid = 100023",
+      "\tgui asid: 100023",
+      "\tgui asid=100023",
+      "\t\tgui asid = 100023",
+      "    gui asid = 100023",
+      "\tgui asid = 100023 (active)",
+    ]) {
+      expect(readLaunchctlUser(userDomain([line]), UID).state).toBe("unknown");
+    }
   });
 
   // 不明: 先頭の行が `user/<uid> = {` でない出力は、別の形式の出力か別の
@@ -69,6 +96,7 @@ describe("readLaunchctlUser: the GUI login's asid from launchctl print user/<uid
     );
     expect(readLaunchctlUser(userDomain(["\tgui asid = 100023"]), 502).state).toBe("unknown");
     expect(readLaunchctlUser("", UID).state).toBe("unknown");
+    expect(readLaunchctlUser(` ${userDomain([])}`, UID).state).toBe("unknown");
   });
 
   // 不明: `gui asid` の値が 10 進の整数でない行、または値の異なる複数の行は、

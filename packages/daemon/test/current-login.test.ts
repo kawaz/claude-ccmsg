@@ -21,6 +21,8 @@ import { type GuiAsidRead, ownLogin } from "../src/login-identity.ts";
 import { createLoginWatch } from "../src/server.ts";
 import { writeMockBin } from "../../testkit/src/mock-bin.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
+import { handingConn } from "./drive-request.ts";
+import { fakeHarness, sessionWithConfig } from "./peer-harness.ts";
 import {
   connect,
   isKind,
@@ -133,6 +135,83 @@ describe("the daemon's login and the current login on hello and ping", () => {
       expect("current_login" in hello).toBe(false);
       expect(reads()).toBe(0);
       c.close();
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+describe("a user's hello waits for the read", () => {
+  // 利用者の hello は、現在のログインの読み取りが完了するまで応答しない。
+  // Web UI は hello の応答の後に購読するため、読み取りの結果を push のみで
+  // 伝えると購読の前の変化を受け取れない。読み取りを保留させ、別の接続の
+  // 往復の後も hello が未応答であること、完了させた後の応答が読み取った値を
+  // 含むことを確認する。
+  test("the reply comes once the read has ended, with what it read", async () => {
+    const ctx = await startInProcessDaemon();
+    try {
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<GuiAsidRead>();
+      ctx.daemon.login = createLoginWatch(
+        () => ctx.daemon,
+        OWN,
+        () => {
+          started.resolve();
+          return release.promise;
+        },
+      );
+      const c = await connect(ctx.sock);
+      let answered = false;
+      const hello = c.hello({ role: "user" }).then((reply) => {
+        answered = true;
+        return reply;
+      });
+      await started.promise;
+      const other = await connect(ctx.sock);
+      await other.requestOk({ op: "ping" });
+      expect(answered).toBe(false);
+      release.resolve({ state: "known", asid: 100900 });
+      expect((await hello).current_login).toEqual({ bootsessionuuid: UUID, asid: 100900 });
+      other.close();
+      c.close();
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+describe("peer_list does not carry a session's login", () => {
+  // セッションのログインは人の peers の行に載り、エージェントの tool `peers`
+  // が読む peer_list の応答には載らない (エージェントのコンテキストに入れない)。
+  // OS によらず確認するため、run を名乗る接続の asid と daemon 自身のログインを
+  // 注入する (接続の相手の asid をカーネルから読めるのは macOS のみ)。
+  test("the person's peers row has it, peer_list does not", async () => {
+    const ctx = await startInProcessDaemon();
+    try {
+      fakeLogin(ctx, [{ state: "known", asid: 100023 }], OWN);
+      // peer_list は Claude Code の記録 (sessions/<pid>.json) の生存中のセッションを
+      // 列挙するため、偽の harness の記録を置く。
+      const harness = fakeHarness(SID, { pid: process.pid });
+      const session = await sessionWithConfig(ctx, SID, harness.configDir);
+      const identity = [...ctx.daemon.connections].find(
+        (conn) => conn.identity?.role === "session",
+      )?.identity;
+      if (identity === undefined || identity === null) throw new Error("no session connection");
+      const named = handingConn(ctx.daemon, identity);
+      named.conn.peerAsid = 4_242_424;
+      named.hand({ op: "sidecar_hello", run_id: "run1", started_at: Date.now() });
+      const user = await userConn(ctx);
+      const row = (await user.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID);
+      expect(row?.login).toEqual({ bootsessionuuid: UUID, asid: 4_242_424 });
+      const listed = await session.requestOk({ op: "peer_list" });
+      expect(listed.peers.map((p) => p.sid)).toContain(SID);
+      const text = JSON.stringify(listed);
+      expect(text).not.toContain(UUID);
+      expect(text).not.toContain("4242424");
+      expect(text).not.toContain("login");
+      user.close();
+      session.close();
+      harness.dispose();
     } finally {
       await stopInProcessDaemon(ctx);
     }

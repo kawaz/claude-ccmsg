@@ -26,6 +26,7 @@ import type { SessionLauncherConfig } from "../src/config.ts";
 import type { SessionKillDeps } from "../src/session-kill.ts";
 import type { LaunchSettingsOutcome } from "../src/project-auto-mode.ts";
 import { restartSession, type SessionRestartDeps } from "../src/session-restart.ts";
+import { createLoginWatch } from "../src/server.ts";
 import { writeMockBin } from "../../testkit/src/mock-bin.ts";
 import { fakeSidecar, nextRequest, sidecarReply } from "./fake-sidecar.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
@@ -1046,5 +1047,43 @@ describe("restartSession", () => {
     expect(logged).toContain(
       `resume-runs-as: ${SID} runs as no model or effort that a launch can name; left to the launch command`,
     );
+  });
+});
+
+describe("session_restart and the current login", () => {
+  // 何を保証するか: daemon がセッションを起動し直す直前に、現在のログインを
+  // 読み直す (DR-0074 §9 の契機)。起動したセッションの警告の判定に、その時点の
+  // 現在のログインを使うため。読み取りは差し替え (createLoginWatch) で数える。
+  test("a restart reads the current login again", async () => {
+    const proc = fakeClaude();
+    try {
+      const cwd = fs.realpathSync(tmp("restart-cwd-"));
+      const config = claudeConfigDir(proc.pid, cwd);
+      const command = launchCommand(tmp("restart-bin-"), proc.pid);
+      await withDaemon(command, config.dir, async (ctx) => {
+        const session = await sessionConn(ctx, SID, { cwd, config_dir: config.dir });
+        const user = await userConn(ctx);
+        let reads = 0;
+        ctx.daemon.login = createLoginWatch(
+          () => ctx.daemon,
+          { bootsessionuuid: "F43D1F64-B0CE-4F28-B399-0D881D03E2F0", asid: 100023 },
+          async () => {
+            reads += 1;
+            return { state: "known", asid: 100023 };
+          },
+        );
+        const reply: SessionRestartResponse = await user.requestOk({
+          op: "session_restart",
+          session_id: SID,
+        });
+        expect(reply.exit_code).toBe(0);
+        expect(reads).toBe(1);
+        await proc.exited;
+        session.close();
+        user.close();
+      });
+    } finally {
+      proc.kill("SIGKILL");
+    }
   });
 });

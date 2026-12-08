@@ -15,6 +15,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { LaunchCommandInputSchema, jsonText, parseWith } from "@ccmsg/protocol";
 import type { CcmsgConfig } from "../src/config.ts";
+import { createLoginWatch } from "../src/server.ts";
 import { writeMockBin } from "../../testkit/src/mock-bin.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
 import {
@@ -195,5 +196,30 @@ describe("launch_tool", () => {
     expect(await user.request({ op: "launch_tool", launch: { cwd: dir, continue: true } })).toEqual(
       { ok: false, error: { code: "bad_request", msg: "op 'launch_tool' requires session role" } },
     );
+  });
+});
+
+describe("launch_tool and the current login", () => {
+  // 何を保証するか: tool `launch` による起動の直前に、現在のログインを読み直す
+  // (DR-0074 §9 の契機)。読み取りは差し替え (createLoginWatch) で数える。
+  test("a launch reads the current login again", async () => {
+    const dir = fs.realpathSync(tmp("ccmsg-launch-tool-"));
+    const ctx = await daemon(launcherConfig(echoCommand(dir), dir));
+    const { c } = await liveSession(ctx);
+    let reads = 0;
+    ctx.daemon.login = createLoginWatch(
+      () => ctx.daemon,
+      { bootsessionuuid: "F43D1F64-B0CE-4F28-B399-0D881D03E2F0", asid: 100023 },
+      async () => {
+        reads += 1;
+        return { state: "known", asid: 100023 };
+      },
+    );
+    const reply = await c.requestOk({
+      op: "launch_tool",
+      launch: { cwd: dir, model: "haiku", effort: "low", prompt: "p" },
+    });
+    expect(reply.outcome).toBe("done");
+    expect(reads).toBe(1);
   });
 });

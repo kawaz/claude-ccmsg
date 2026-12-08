@@ -170,6 +170,7 @@ import { socketPeerAsid, socketPeerPid } from "./peer-pid.ts";
 import {
   type GuiAsidRead,
   LoginWatch,
+  loginOverrideOf,
   ownLogin,
   readUsersGuiAsid,
   type CurrentLoginRead,
@@ -879,7 +880,11 @@ export function createDaemon(host: DaemonHost): Daemon {
     }),
     agentsRoundAt: Date.now(),
     claudeVersion: null,
-    login: createLoginWatch(() => daemon, ownLogin(), readUsersGuiAsid),
+    login: createLoginWatch(
+      () => daemon,
+      loginOverrideOf(host.env) ?? ownLogin(),
+      readUsersGuiAsid,
+    ),
     comments: new CommentStore({
       stateDir: paths.stateDir,
       now: () => new Date(),

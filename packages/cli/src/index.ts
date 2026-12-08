@@ -49,6 +49,7 @@ import {
   runServiceJob,
   SERVICE_LABEL,
   serviceStatus,
+  systemJobDeps,
   systemServiceDeps,
   unregisterService,
 } from "./service.ts";
@@ -536,25 +537,32 @@ async function runAgents(format: AgentsFormat): Promise<never> {
 const SERVICE_HELP = `ccmsg service — start the daemon when you log in to macOS (a launchd job, opt-in)
 
 Usage:
-  ccmsg service <command> [options]
+  ccmsg service register [--force]
+  ccmsg service unregister | status | run
 
 Commands:
   register [--force]   Write ~/Library/LaunchAgents/${SERVICE_LABEL}.plist and
                        load it into your GUI login (launchctl bootstrap). At each
-                       login the job reads your login shell's environment
-                       ($SHELL -lic) and starts the daemon in it, replacing one
+                       login the job starts the daemon unless one of this login
+                       and of this build or a newer one runs: it reads your
+                       login shell's environment ($SHELL -lic, a shell of the sh
+                       family; with another, or past 10 s, launchd's
+                       environment) and starts the daemon in it, replacing one
                        left in an earlier login. It is not kept alive: the next
                        client starts a daemon that stops. The job runs ccmsg
-                       through the PATH launcher (just install-launcher), with
-                       this shell's CLAUDE_CONFIG_DIR and the variables that
-                       decide where the daemon's files are. Loading it runs the
-                       job once now, which leaves a daemon of this login as it
-                       is. A plist registered with other values is kept unless
-                       --force
+                       through the PATH launcher (just install-launcher). The
+                       plist keeps this shell's CLAUDE_CONFIG_DIR and the
+                       variables that decide where the daemon's files are
+                       (CCMSG_STATE_DIR, CCMSG_CONFIG_DIR, CCMSG_DATA_DIR,
+                       XDG_STATE_HOME, XDG_CONFIG_HOME, XDG_DATA_HOME), and these
+                       win over the login shell's, in the job and in the daemon.
+                       Loading it runs the job once now. A plist registered with
+                       other values is kept unless --force
   unregister           Unload the job (launchctl bootout) and remove its plist
-  status               Whether the plist is there (registered) and launchd holds
-                       the job (loaded)
-  run                  What the job runs. Not for direct use
+  status               Whether the plist is there (registered), and what launchd
+                       says of the job (service: loaded, running, pid, last_exit)
+  run                  What the job runs; it writes to <state dir>/service.log.
+                       Not for direct use
 
 Options:
   --force              register: replace a plist registered with other values
@@ -569,12 +577,22 @@ async function runServiceCommand(
   opts: Record<string, string | boolean>,
 ): Promise<void> {
   const sub = positionals[0];
+  if (opts["help-full"] === true) {
+    printFullHelp();
+    return;
+  }
   if (sub === undefined || opts.help === true) {
     process.stdout.write(SERVICE_HELP);
     return;
   }
+  const usage = sub === "register" ? "ccmsg service register [--force]" : `ccmsg service ${sub}`;
   if (positionals[1] !== undefined) {
-    throw new Error(`unexpected argument "${positionals[1]}"\n  usage: ccmsg service ${sub}`);
+    throw new Error(`unexpected argument "${positionals[1]}"\n  usage: ${usage}`);
+  }
+  const allowed = sub === "register" ? ["force"] : [];
+  const unknown = Object.keys(opts).find((key) => !allowed.includes(key));
+  if (unknown !== undefined) {
+    throw new Error(`unknown option --${unknown}\n  usage: ${usage}`);
   }
   const deps = systemServiceDeps();
   switch (sub) {
@@ -588,7 +606,7 @@ async function runServiceCommand(
       process.exit(output(await serviceStatus(deps)));
       return;
     case "run":
-      process.exit(output(await runServiceJob()));
+      process.exit(output(await runServiceJob(systemJobDeps())));
       return;
     default:
       process.stderr.write(`ccmsg: unknown service command '${sub}'\n\n`);
@@ -664,7 +682,7 @@ Commands:
                                carries the login its process runs in as login
                                (bootsessionuuid and asid, as sysctl
                                kern.bootsessionuuid and /usr/bin/id -A print)
-  agents                     List the live Claude Code sessions in the config
+  agents                       List the live Claude Code sessions in the config
                                dirs the daemon serves: session id, Claude Code's
                                status (idle / busy / waiting / shell), whether
                                the main thread answers a turn, name, config

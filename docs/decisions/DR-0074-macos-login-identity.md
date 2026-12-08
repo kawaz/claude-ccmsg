@@ -128,7 +128,7 @@ kawaz 2026-12-08 の要件。原文:
   - **ログインなし**: `launchctl print` は成功したが `gui asid` の行が無い (GUI のログインが無い)
   - **不明**: `launchctl` の実行に失敗した、または出力を解釈できなかった
 - 「ログインなし」と「不明」の間は、セッションの警告と daemon の再起動を行わない。`launchctl print` の出力は API ではないため、解釈できない出力を「ログインが変化した」と扱わず「不明」に倒す
-- 出力の解釈: 先頭の行が `user/<uid> = {` であることを確認し、`gui asid = <10 進の整数>` の行の値を読む。先頭の行が異なる出力、値が整数でない行、値の異なる複数の行は「不明」とする。`launchctl` は `/bin/launchctl` を空の環境で起動し、終了コードが 0 以外の場合と 2 秒を超えた場合は「不明」とする (1 回の実測は 14 ms。2 秒は応答しない `launchctl` が hello の応答を止め続けないための上限)
+- 出力の解釈: 出力の構造 (先頭の行が `user/<uid> = {`、最後の行が対応する閉じ括弧 `}`) を確認し、`gui asid` の語を含む行がすべて既知の形 (1 つのタブ、`gui asid = <10 進の整数>`) で 1 つの値であれば「既知」とする。構造を確認でき、`gui asid` の語を含む行が 1 つも無い場合のみ「ログインなし」とする。それ以外 (構造を確認できない出力、`gui asid` の語を含むが既知の形と一致しない行、値の異なる複数の行) は「不明」とする。「ログインなし」の実際の出力は未観測である (findings の未確認の事項)。`launchctl` は `/bin/launchctl` を空の環境で起動し、終了コードが 0 以外の場合と 2 秒を超えた場合は「不明」とする (1 回の実測は 14 ms。2 秒は応答しない `launchctl` が hello の応答を止め続けないための上限)
 - 読み取る契機 (裁定 Q4):
   - daemon の Unix socket への接続のうち、接続相手の `asid` (`LOCAL_PEERTOKEN`) が daemon 自身の `asid` と異なるもの。新しいログインで起動したクライアント (CLI、新しいセッションの `ccmsg sidecar begin` と中継プロセス) の接続が該当する
   - 利用者の hello (role が `user` の hello。Web UI の WebSocket の接続と CLI のコマンド)。daemon は読み取りを終えてから hello に応答し、応答の `current_login` は読み取った値とする。Web UI は hello の応答の後に購読を開始するため、読み取りの結果を push のみで伝えると、購読の前の変化を受け取れない
@@ -142,16 +142,20 @@ kawaz 2026-12-08 の要件。原文:
 
 daemon は自分自身を現在のログインの session へ移せない (findings 9 節: `launchctl asuser` は `Operation not permitted`)。そのため、現在のログインに属するプロセスに新しい daemon を起動させる。経路は次の 2 つ (裁定 Q5)。
 
-- **経路 A (クライアントが入れ替える)**: `ensureDaemon` (`packages/cli/src/client.ts`) が、版の比較 (DR-0002 §4) の後に、daemon のログイン (hello の応答の `login`、§12) と自分自身のログイン (`getaudit_addr`) を比較する。異なり、かつ自分自身の `asid` が「現在のログイン」(§9 と同じ `launchctl print user/<uid>` の読み取り。daemon のログインが自分と異なる場合のみ読む) と一致する場合に、`{ op: "shutdown", reason: "login" }` を送信し、旧 daemon の終了を待ってから daemon を起動する (版の入れ替えと同じ手順)。自分自身が現在のログインでない場合 (旧ログインに残ったセッションの Bash から実行した CLI、遠隔接続の端末の CLI) は入れ替えない。これにより、旧ログインのクライアントが新しい daemon を旧ログインの daemon で置き換えることは起きない。hello の応答に `login` を含まない daemon (macOS 以外、本 DR の実装前の版) は入れ替えない (実装前の版は版の比較で入れ替わる)
+- **経路 A (クライアントが入れ替える)**: `ensureDaemon` (`packages/cli/src/client.ts`) が、版の比較 (DR-0002 §4) の後に、daemon のログイン (hello の応答の `login`、§12) と自分自身のログイン (`getaudit_addr`) を比較する。異なり、かつ自分自身の `asid` が「現在のログイン」(§9 と同じ `launchctl print user/<uid>` の読み取り。daemon のログインが自分と異なる場合のみ読む) と一致し、かつ自分自身の版が daemon の版以上の場合に、`{ op: "shutdown", reason: "login" }` を送信し、旧 daemon の終了を待ってから daemon を起動する (版の入れ替えと同じ手順)。自分自身が現在のログインでない場合 (旧ログインに残ったセッションの Bash から実行した CLI、遠隔接続の端末の CLI) は入れ替えない。このため、経路 A の判定によって旧ログインのクライアントが daemon を旧ログインの daemon に置き換えることは起きない (版の入れ替えなど経路 A 以外の起動は Consequences)。daemon の方が新しい版の場合も入れ替えない (旧い版のクライアントが daemon を旧い版に戻すと、新しい版のクライアントが版の比較で再び入れ替え、交互に入れ替わるため)。hello の応答に `login` を含まない daemon (macOS 以外、本 DR の実装前の版) は入れ替えない (実装前の版は版の比較で入れ替わる)
 - **launchd でのログイン時の起動 (`ccmsg service`)**: 利用者が `ccmsg service register` で登録した場合、ログインのたびに launchd が GUI のログインのドメイン (`gui/<uid>`) でジョブを 1 回実行する。ジョブのプロセスは現在のログインの session に属するため (findings 9 節)、ジョブが経路 A の `ensureDaemon` を実行すると、旧ログインの daemon は入れ替わり、daemon が無ければ現在のログインで起動する。登録は opt-in であり、登録しない場合は経路 A のみが動作する
   - 登録: `~/Library/LaunchAgents/com.github.kawaz.claude-ccmsg.daemon.plist` を書き、`launchctl bootstrap gui/<uid>` で読み込む (ログインのたびに launchd が読み込む)。解除は `launchctl bootout` と plist の削除。macOS 以外では、原因と代わりの起動方法 (`ccmsg daemon start`) を記載したエラーを返す
-  - plist: `RunAtLoad` を真、`KeepAlive` を設定しない。版の入れ替えはクライアントが行い (DR-0002 §4)、停止した daemon は次のクライアントが起動するため、launchd に daemon を常駐させない。`AbandonProcessGroup` を真とする (daemon は detached で自分のプロセスグループを持つが、ジョブの終了で launchd が子を終了させないため)。読み込みの時点でもジョブは 1 回実行されるが、daemon が現在のログインの同じ版であれば何もしない
+  - plist: `RunAtLoad` を真、`KeepAlive` を設定しない。版の入れ替えはクライアントが行い (DR-0002 §4)、停止した daemon は次のクライアントが起動するため、launchd に daemon を常駐させない。`AbandonProcessGroup` を真とする (daemon は detached で自分のプロセスグループを持つが、ジョブの終了で launchd が子を終了させないため)。`ProcessType` を `Interactive` とする (未指定の場合に launchd が適用する CPU・I/O の制限を避けるため)。読み込みの時点でもジョブは 1 回実行される
+  - ジョブの判定: 現在のログインと同じログインで、ジョブの版以上の daemon が動作中であれば、ログインシェルを実行せずに終了する (入れ替えも起動も不要なため。登録の時点の実行が動作中の daemon を止めない)。それ以外の場合に、ログインシェルの環境を取得して `ensureDaemon` を実行する
   - ジョブが実行するもの: PATH ランチャー (`packages/cli/path-launcher.sh`、`just install-launcher` で配置する) 経由の `ccmsg service run`。plugin の更新でパスが変わらない実行ファイルがランチャーのみのため。登録時に PATH 上でランチャーが見つからない場合は、配置の手順を記載したエラーを返す。plist の `EnvironmentVariables` には、ランチャーが必要とする `PATH` (`jq` と `bun` のディレクトリと基本のコマンドのディレクトリのみ。登録のたびに長くならない)、登録したシェルの `CLAUDE_CONFIG_DIR` (ランチャーがどの config dir の plugin を実行するか)、daemon のファイルの場所を決める変数 (`PATH_ENV_KEYS`: `CCMSG_STATE_DIR`・`XDG_STATE_HOME`・`CCMSG_CONFIG_DIR`・`XDG_CONFIG_HOME`・`CCMSG_DATA_DIR`・`XDG_DATA_HOME` のうち値のあるもの) を記載する。値の無い変数は記載しないことで「無い」状態も固定する。既に別の値で登録された plist がある場合は差分を示して置き換えず、`--force` で置き換える (登録したシェルと今のシェルで daemon の場所が異なる可能性があるため)
-  - 環境変数: launchd が起動するプロセスはシェルの環境を持たないため、`ccmsg service run` はユーザのログインシェル (`SHELL`、無ければパスワードデータベースの値) を `-lic` で 1 回実行し (標準入力は `/dev/null`)、その環境を読む。出力は印 (実行ごとに作る値) で区切った `env -0` の形で読み、設定ファイルが出力する他の文字列と区別する。daemon の環境は、launchd の環境 (plist の値を含む) の上にログインシェルの環境を重ね、`PATH_ENV_KEYS` は plist の値とする (登録したシェルと同じ daemon に到達するため)。シェルが 10 秒以内に完了しない場合と環境を出力せずに終了した場合は、launchd の環境のまま起動する (`zsh -lic` の実測 1.02〜1.12 秒に余裕を持たせた値)。どちらの環境を使ったかは daemon.log に記録する。daemon を起動する時の既存の環境変数の扱い (DR-0002 §2 の `env-patterns.ts` と `TMPDIR` の置き換え) はそのまま適用する
-  - 状態の確認: `ccmsg service status` は plist の有無 (`registered`) と launchd がジョブを保持しているか (`loaded`) を返す
+  - 環境変数: launchd が起動するプロセスはシェルの環境を持たないため、`ccmsg service run` はユーザのログインシェル (`SHELL`、無ければパスワードデータベースの値) を `-lic` で 1 回実行し (標準入力は `/dev/null`)、その環境を読む。出力は印 (実行ごとに作る値) で区切った `env -0` の形で読み、設定ファイルが出力する他の文字列と区別する。daemon の環境は、launchd の環境 (plist の値を含む) の上にログインシェルの環境を重ねる。plist に固定した値 (`CLAUDE_CONFIG_DIR` と `PATH_ENV_KEYS`) は、ジョブとジョブが起動する daemon の両方で、ログインシェルの値より優先する (plist に無い変数は、ログインシェルに値があっても含めない)。登録したシェルと同じ plugin と daemon に到達するため。環境の取得は、終了の印を読み取った時点で完了とする (設定ファイルが標準出力を継承する常駐プロセスを起動した場合に、出力が閉じるまで待たないため)。その後、シェルの終了を 1 秒まで待ち (印の後に残るのはログアウトの設定ファイルのみで、`zsh -lic` は印の 1 ms 以内に終了した)、0 以外で終了した場合は取得した環境を採用しない。1 秒までに終了しない場合は取得した環境を採用する。シェルは別のプロセスグループで起動し、10 秒以内に終了の印を出力しない場合はグループ単位で終了させる (`zsh -lic` の実測 0.7〜1.12 秒に余裕を持たせた値)。環境を取得できない場合 (時間切れ、印を出力せずに終了、印の後に 0 以外で終了) は launchd の環境のまま起動する。対応するシェルは、`-lic` と、コマンドの後の位置引数 (`$1`) を解釈する sh 系のシェル (zsh・bash・sh) である。それ以外のシェルでは印を出力できず、launchd の環境のまま起動する。どちらの環境を使ったかは、ジョブの記録 (`<state dir>/service.log`、plist の `StandardOutPath`・`StandardErrorPath`) に書く。ジョブは daemon.log に書き込まない (daemon.log のローテーションは daemon のみが行うため)。daemon を起動する時の既存の環境変数の扱い (DR-0002 §2 の `env-patterns.ts` と `TMPDIR` の置き換え) はそのまま適用する
+  - 状態の確認: `ccmsg service status` は `{ registered, label, path, service: { loaded, running, pid, last_exit } }` を返す。`registered` は plist の有無、`service` は `launchctl print gui/<uid>/<label>` の最上位の `state`・`pid`・`last exit code` の行から読む。読み取れない項目 (動作中でない時の `pid`、終了したことの無い時の `last_exit`) は省略する。読み込まれていない場合は `{ loaded: false, running: false }`
+  - 置き換えと解除で `launchctl bootout` が失敗した場合は、plist を置き換え・削除せず、`bootout_failed` として launchctl の出力と対処を返す
+  - CLI の基準との差分: 所有者の CLI の基準 (reference の `cli-design/daemon-subcommands`) の `service` の体系に合わせる。差分は次のとおり。常駐の監督者 (`daemon supervise`) を登録せず、ログイン時に 1 回実行するジョブを登録する (ccmsg の daemon は 1 台で、監督者を持たない)。`service start`・`stop`・`log` を持たない (ジョブは 1 回実行のため起動・停止の対象が無い。記録は `<state dir>/service.log`)。ジョブが実行する `service run` を持つ。`status` は `registered` と `service` のみを返し、監督者の頼み口の到達 (最上位の `running`・`pid`) と `instances` を持たない
 - 経路 A は shutdown の理由に `login` を記録する (daemon.log の `graceful shutdown (login)`)
 - daemon の再起動はセッションの会話に何も投入しない (DR-0002 §4「更新通知も会話へ投入しない」と同じ)
 - 未確認: ログアウトの時に launchd が旧ログインの daemon を終了させるか (daemon は launchd のジョブではなく、detached で起動したプロセスである)。終了させない場合は、ログイン時のジョブの経路 A で入れ替わる
+- 未確認: ジョブの `ProcessType` (`Interactive`) が、ジョブから起動した daemon に継承されるか
 
 ### 11. 中継プロセスの扱い (kawaz 2026-12-08 の問いへの回答)
 
@@ -161,7 +165,7 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 
 ### 12. protocol に追加する項目
 
-- `LoginIdentitySchema`: `{ bootsessionuuid: string, asid: number }` (`packages/protocol/src/login-identity.ts`)。「現在のログイン」の値は `CurrentLoginSchema` (`LoginIdentity` または `null`)
+- `LoginIdentitySchema`: `{ bootsessionuuid: string, asid: number }` (`asid` は符号なしの整数) (`packages/protocol/src/login-identity.ts`)。「現在のログイン」の値は `CurrentLoginSchema` (`LoginIdentity` または `null`)
 - `PeerInfo.login`: optional の `LoginIdentity` (§7)。`peers` の応答と `peers` の push に含め、`peersCompareKey` に含める (run の名乗りと終了でのみ変化する)
 - op `peer_list` の応答 (tool `peers`) には追加しない (§2)
 - hello の応答と ping の応答: `login` (daemon 自身の値、§8) と `current_login` (§9 の結果。既知なら `LoginIdentity`、ログインなしなら `null`、不明なら項目なし)
@@ -238,6 +242,7 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 | 「現在のログイン」が変化したら daemon がその場で終了し、次のクライアントの `ensureDaemon` に起動を任せる | 新しいログインのクライアントが接続するまで daemon が不在になり、Web UI と各セッションの tool が使用できなくなる。旧ログインのまま動作を続け、§10 の経路で入れ替える方が停止時間が短い |
 | daemon を launchd の常駐サービスとして登録し、launchd に監視させる (`KeepAlive`、または登録を必須にする) | 版の入れ替えはクライアントが行う (DR-0002 §4) ため、launchd が旧い版を起動し直すと入れ替えと競合する。登録を必須にすると DR-0002 §2 の「意識せず使える」要件と、インストール手順を増やさない方針に反する。採用したのは opt-in の登録によるログイン時の 1 回の起動であり、常駐の監視ではない |
 | daemon が「現在のログイン」の変化を検出したら、`gui/<uid>` ドメインに一時ジョブを登録し (`launchctl bootstrap`)、ジョブに `ccmsg daemon restart` を実行させる (起草時の経路 B、Q5 の B) | ログイン時に launchd で daemon を起動する方 (`ccmsg service`) が同じ目的をより単純に満たす。旧ログインの daemon から `launchctl bootstrap gui/<uid>` が成功するかが未確認で、ジョブに渡す環境変数から旧ログインに結び付いた値 (`SECURITYSESSIONID`・`LaunchInstanceID`・launchd の `SSH_AUTH_SOCK`) を除く一覧 (Q6) も未確認の前提に依存していた。ログイン時のジョブはログインシェルの環境で起動するため、除く一覧が不要になる (裁定: kawaz 2026-12-08) |
+| ログイン時のジョブが `ccmsg daemon restart` を実行する | 登録の時点の実行 (`RunAtLoad`) のたびに、同じログインで動作中の daemon を再起動する。`ensureDaemon` (版の入れ替えと経路 A) であれば、ログイン時は旧ログインの daemon を入れ替え、同じログイン・同じ版以上の daemon は残す |
 | ログイン時のジョブの環境変数を登録時のシェルの環境で固定する | 登録の後にシェルの設定を変更しても反映されない。plist に固定するのは、ランチャーに到達するための値と daemon のファイルの場所を決める値のみとし、それ以外はログインのたびにログインシェルから読む |
 | 「現在のログイン」が変化したら各セッションを自動で再起動する | 要件 5 (kawaz 2026-12-08) |
 | ログインの変化をセッションの会話に通知する | 要件 4 (kawaz 2026-12-08) |
@@ -248,6 +253,10 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 - ログアウト・ログインの後、旧ログインに残ったセッションは Status 画面と Timeline の末尾で識別できる。回復は利用者がセッションを再起動して行う
 - daemon は、現在のログインのクライアントが接続した時点 (経路 A) と、ログイン時のジョブ (`ccmsg service register` で登録した場合) で、現在のログインで起動し直す。その間、Web UI と各セッションの tool は数秒停止し、中継プロセスは自動で名乗り直す
 - ログイン時のジョブを登録すると、OS の再起動の後もセッションを開く前から daemon が動作する。ジョブは PATH ランチャーを前提とする
+- 経路 A 以外で daemon が起動する場合 (版の入れ替え、`ccmsg daemon restart`、daemon が不在の時のクライアントによる起動) は、実行したクライアントのログインで daemon が起動する。旧ログインに残ったセッションのクライアントや遠隔接続の端末のクライアントが起動した daemon は、次の現在のログインのクライアントの接続 (経路 A) か、ログイン時のジョブが入れ替える。この挙動は許容する
+- ジョブの `ProcessType` を `Interactive` としたが、その設定がジョブから起動した daemon に継承されるかは未確認である
+- `launchctl` が応答しない場合、利用者の hello は読み取りの上限 (2 秒) まで毎回待機する
+- 2 つのクライアントが同時に入れ替え (版または経路 A) を開始した場合、後発のクライアントは旧 daemon の終了を待機してから、先発が起動した daemon に接続する
 - daemon が旧ログインのままの間に Web UI から再起動したセッションは、旧ログインで起動する。§14・§15 の文で daemon の再起動を先に行うよう案内する
 - `PeerInfo` と ping の応答に項目が増える。tool `peers` の応答は変わらない
 - daemon は 60 秒ごとと、利用者の hello・別のログインの接続・セッションの起動の直前に `launchctl` を 1 回起動する

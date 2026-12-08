@@ -29,6 +29,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { VERSION, readRequest, resolvePaths } from "@ccmsg/protocol";
 import { ensureDaemon } from "../src/client.ts";
+import { ownLogin, readUsersGuiAsid } from "../../daemon/src/login-identity.ts";
 import {
   connect,
   spawnDaemonProc,
@@ -366,6 +367,113 @@ describe("DR-0002 §4 version mismatch upgrade", () => {
     ]);
     expect(raceResult).toBe(stillAliveMarker);
 
+    client.close();
+  });
+});
+
+// DR-0074 §10 の経路 A: daemon が別のログインで動作し、クライアントが現在の
+// ログイン (GUI のログイン) に属し、クライアントの版が daemon の版以上の場合に、
+// クライアントは `{op:"shutdown", reason:"login"}` で daemon を入れ替える。
+// 版の比較 (DR-0002 §4) が先に行われ、版の入れ替えで起動した daemon はクライアント
+// のログインに属するため、ログインの入れ替えは重ならない。
+//
+// テスト用シームの根拠 (Design rationale): CCMSG_LOGIN_OVERRIDE は、ログアウト
+// せずに daemon に別のログインを名乗らせるため (login-identity.ts に説明あり)。
+// クライアントの「現在のログイン」は実物の launchctl で読むため、試験のプロセスが
+// GUI のログインに属する macOS でのみ実行する (遠隔接続の端末などから実行した
+// 場合は、クライアントが現在のログインでないため入れ替えが起きない)。
+const ownForTest = ownLogin();
+const guiForTest = process.platform === "darwin" ? await readUsersGuiAsid() : undefined;
+const inGuiLogin =
+  ownForTest !== undefined && guiForTest?.state === "known" && guiForTest.asid === ownForTest.asid;
+
+describe.skipIf(!inGuiLogin)("DR-0074 §10 経路 A (ログインの入れ替え)", () => {
+  let env: Env;
+  beforeEach(() => {
+    env = setupEnv();
+  });
+  afterEach(async () => {
+    await cleanup(env);
+  });
+
+  /** 試験のプロセスと別のログイン (asid が 1 つ異なる)。 */
+  function other(): { bootsessionuuid: string; asid: number } {
+    if (ownForTest === undefined) throw new Error("no own login");
+    return { ...ownForTest, asid: ownForTest.asid + 1 };
+  }
+  /** daemon に other() を名乗らせる CCMSG_LOGIN_OVERRIDE の値。 */
+  function otherLogin(): string {
+    return JSON.stringify(other());
+  }
+
+  function shutdownLines(): string[] {
+    return fs
+      .readFileSync(path.join(env.stateDir, "daemon.log"), "utf8")
+      .split("\n")
+      .filter((text) => text.includes("graceful shutdown ("));
+  }
+
+  test("別のログインの同じ版の daemon は、現在のログインのクライアントが入れ替える", async () => {
+    const oldProc = spawnDaemonProc(env.stateDir, env.dataDir, {
+      CCMSG_LOGIN_OVERRIDE: otherLogin(),
+    });
+    await waitConnectable(env.sock);
+    const oldPid = readPid(env.pidFile);
+    // 入れ替えの前から接続しているクライアントには restarting (login) が届く。
+    const watcher = await connect(env.sock);
+    await watcher.hello({ role: "user" });
+    await watcher.requestOk({ op: "subscribe" });
+
+    const client = await ensureDaemon(resolvePaths(), { role: "user" });
+    const pong = await client.request({ op: "ping" });
+    if (!pong.ok) throw new Error(pong.error.msg);
+    expect(pong.login).toEqual(ownForTest);
+    expect(pong.pid).not.toBe(oldPid);
+    const restarting = await watcher.readEventUntil("restarting");
+    expect(restarting.ev.reason).toBe("login");
+    await oldProc.exited;
+    expect(oldProc.exitCode).toBe(0);
+    expect(shutdownLines().map((text) => text.slice(text.indexOf("graceful")))).toEqual([
+      "graceful shutdown (login)",
+    ]);
+    watcher.close();
+    client.close();
+  });
+
+  test("別のログインでも、daemon の方が新しい版なら入れ替えない (交互の入れ替えを防ぐ)", async () => {
+    const proc = spawnDaemonProc(env.stateDir, env.dataDir, {
+      CCMSG_LOGIN_OVERRIDE: otherLogin(),
+      CCMSG_VERSION_OVERRIDE: "99.0.0",
+    });
+    await waitConnectable(env.sock);
+    const pidBefore = readPid(env.pidFile);
+    if (pidBefore === null) throw new Error("no pid file for the running daemon");
+    const client = await ensureDaemon(resolvePaths(), { role: "user" });
+    const pong = await client.request({ op: "ping" });
+    if (!pong.ok) throw new Error(pong.error.msg);
+    expect(pong.pid).toBe(pidBefore);
+    expect(pong.version).toBe("99.0.0");
+    expect(pong.login).toEqual(other());
+    expect(shutdownLines()).toEqual([]);
+    client.close();
+    expect(proc.exitCode).toBeNull();
+  });
+
+  test("旧い版かつ別のログインの daemon は、版の入れ替えの 1 回で現在のログインになる", async () => {
+    const oldProc = spawnDaemonProc(env.stateDir, env.dataDir, {
+      CCMSG_LOGIN_OVERRIDE: otherLogin(),
+      CCMSG_VERSION_OVERRIDE: OLD_VERSION,
+    });
+    await waitConnectable(env.sock);
+    const client = await ensureDaemon(resolvePaths(), { role: "user" });
+    const pong = await client.request({ op: "ping" });
+    if (!pong.ok) throw new Error(pong.error.msg);
+    expect(pong.version).toBe(VERSION);
+    expect(pong.login).toEqual(ownForTest);
+    await oldProc.exited;
+    expect(shutdownLines().map((text) => text.slice(text.indexOf("graceful")))).toEqual([
+      "graceful shutdown (upgrade)",
+    ]);
     client.close();
   });
 });
