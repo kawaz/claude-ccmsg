@@ -9,6 +9,7 @@
 | 2026-12-08 | task | open | [agent-tree-row-redesign](./2026-12-08-agent-tree-row-redesign.md) | エージェントツリーの行のデザインの変更 (model / effort / 状態 / 開閉を 1 つのラベルにまとめる) |  |
 | 2026-12-08 | design | open | [agy-abort-during-shutdown](./2026-12-08-agy-abort-during-shutdown.md) | agy の受付済みの abort と daemon の終了の処理が重なった場合の扱い (aborting の記録、shutdown の待機、DR-0066 §10) |  |
 | 2026-12-08 | bug | open | [daemon-handover-longer-than-client-wait](./2026-12-08-daemon-handover-longer-than-client-wait.md) | daemon の入れ替わりの終了の処理がクライアントの退去待ち (約 6 秒) を超えると、クライアントが終了の処理中の旧 daemon に接続する |  |
+| 2026-12-08 | bug | open | [fork-parent-is-itself](./2026-12-08-fork-parent-is-itself.md) | subagent が起動した fork の親を、fork 自身の transcript と判定し、エージェントツリーに表示しない |  |
 | 2026-12-08 | bug | open | [nested-subagent-stopped-by-mtime](./2026-12-08-nested-subagent-stopped-by-mtime.md) | 深さ 1 以上の subagent は、transcript の更新が 2 分無いと stopped (終了) と判定され、エージェントツリーで灰色に表示される |  |
 | 2026-12-08 | bug | open | [search-ccmsg-messages-not-searched](./2026-12-08-search-ccmsg-messages-not-searched.md) | セッション内の検索が、ccmsg 経由で届いたメッセージを対象にしていない (DR-0021 の検索対象の記述と実装の不一致) |  |
 | 2026-12-08 | design | open | [watch-tool-command-output-to-context](./2026-12-08-watch-tool-command-output-to-context.md) | コマンドの出力の変化をセッションのコンテキストに追加する tool の設計 |  |
