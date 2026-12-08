@@ -5776,8 +5776,13 @@ export async function shutdownDaemon(daemon: Daemon, reason?: string): Promise<v
   // agy's processes are let finish their turns, for the next daemon to read
   // (DR-0066 §10): the runs taken are answered, then their standard input
   // closes, no signal goes. Before the tellings below: a run answered
-  // `running` while the shutdown waits for it is told among them.
-  await daemon.agy.shutdown();
+  // `running` while the shutdown waits for it is told among them. One that
+  // fails is logged, and what follows still stops.
+  try {
+    await daemon.agy.shutdown();
+  } catch (e) {
+    daemon.log.error(`graceful shutdown: agy: ${errorText(e)}`);
+  }
   // The tellings of what became of the tools' requests answered `running`:
   // their work (a launch, an agy run) is done by now.
   if (daemon.toolNotices.size > 0) {

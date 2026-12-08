@@ -180,7 +180,11 @@ describe("the wait of a tool's request", () => {
       tmpdir: sessionTmpdir,
     });
     // agy started, its init not yet written.
-    await untilLogged(ctx, /agy: started pid/);
+    const started = await untilLogged(ctx, /agy: started pid/);
+    // The run is neither taken (its request written) nor refused yet: the
+    // shutdown begins while it goes on.
+    expect(started).not.toMatch(new RegExp(`agy_run: ${SENDER} .* seq 1 `));
+    expect(started).not.toMatch(/agy_run: (told|.*refused)/);
     await shutdownDaemon(ctx.daemon, "test");
     expect(fs.readFileSync(ctx.daemon.paths.log, "utf8")).toMatch(
       new RegExp(`agy_run: told ${SENDER}: delivered`),

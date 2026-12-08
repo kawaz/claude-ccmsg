@@ -1161,6 +1161,9 @@ describe("the daemon's end and the next daemon (§10)", () => {
     await first.shutdown();
     happened.push("shutdown ended");
     expect(answered).toBe(true);
+    // The run's process started after the shutdown began: its output is read
+    // by none of the first's.
+    expect(first.readingConversations()).toEqual([]);
     const taken = await running;
     if (!taken.ok) throw new Error(`run refused: ${taken.code} ${taken.msg}`);
     const dir = path.join(root, "state", "agy", taken.value.agyid);
@@ -1206,6 +1209,7 @@ describe("the daemon's end and the next daemon (§10)", () => {
     await second.shutdown();
     happened.push("shutdown ended");
     expect(answered).toBe(true);
+    expect(second.readingConversations()).toEqual([]);
     const more = await running;
     expect(more.ok ? more.value.seq : `${more.code} ${more.msg}`).toBe(2);
     const dir = path.join(root, "state", "agy", taken.agyid);
@@ -1224,6 +1228,116 @@ describe("the daemon's end and the next daemon (§10)", () => {
     expect(happened).not.toContain("delivered");
     expect(deliveries.got).toHaveLength(2);
     expect(body(deliveries.got[1])).toMatchObject({ seq: 2, response: "echo:b" });
+  });
+
+  test("the shutdown stops the reads of the conversations' output in the turn it is called in, before it waits for anything", async () => {
+    const first = conversations();
+    const taken = await newRun(first, "a");
+    await deliveries.until(1);
+    expect(first.readingConversations()).toEqual([taken.agyid]);
+    const shut = first.shutdown();
+    expect(first.readingConversations()).toEqual([]);
+    await shut;
+  });
+
+  test("a run taken before the shutdown, of a conversation whose process exited after the shutdown began (an abort's): refused as stopping, nothing written, and the next daemon delivers the turn's result alone", async () => {
+    const first = conversations();
+    const taken = await newRun(first, "sleep:5000:a");
+    // In one turn: the abort is taken, the run waits behind it, and the
+    // shutdown begins before the process the abort stops exits.
+    const aborting = first.abort(taken.agyid);
+    const running = first.run(asker("sid-1"), { agyid: taken.agyid, prompt: "b" });
+    const shut = first.shutdown();
+    const aborted = await aborting;
+    expect(aborted.ok ? aborted.value.outcome : aborted.code).toBe("aborted");
+    const more = await running;
+    expect(more.ok ? more.value.seq : more.code).toBe("agy_shutting_down");
+    await shut;
+    const dir = path.join(root, "state", "agy", taken.agyid);
+    expect(fs.existsSync(path.join(dir, "request-2.json"))).toBe(false);
+    await first.endsRecorded();
+    expect(deliveries.got).toHaveLength(0);
+    const second = conversations();
+    await second.load();
+    await deliveries.until(1);
+    await second.endsRecorded();
+    expect(deliveries.got).toHaveLength(1);
+    expect(body(deliveries.got[0])).toMatchObject({
+      seq: 1,
+      status: "ERROR",
+      error: "interrupted",
+    });
+  });
+
+  test("a run taken before the shutdown, of a conversation whose earlier daemon's process has ended unseen: refused as stopping, and the next daemon ends the process", async () => {
+    const first = conversations();
+    const taken = await newRun(first, "sleep:300:a");
+    await first.shutdown();
+    let alive = true;
+    const second = conversations({
+      processes: {
+        ...hostProcessView(),
+        survivor: async () => (alive ? "alive" : "gone"),
+      },
+      // No periodic look sees the end before the run.
+      survivorCheckMs: 3_600_000,
+    });
+    await second.load();
+    await deliveries.until(1);
+    await waitGone(starts()[0]?.pid ?? 0);
+    alive = false;
+    // In one turn: the run waits for the conversation's turn, and the
+    // shutdown begins before it looks at the process.
+    const running = second.run(asker("sid-1"), { agyid: taken.agyid, prompt: "b" });
+    await second.shutdown();
+    const more = await running;
+    expect(more.ok ? more.value.seq : more.code).toBe("agy_shutting_down");
+    await first.endsRecorded();
+    await second.endsRecorded();
+    const third = conversations();
+    await third.load();
+    const status = await third.status("sid-1", { agyid: taken.agyid });
+    expect(status.ok && "process" in status.value ? status.value.process : "?").toBe("none");
+    expect(starts()).toHaveLength(1);
+  });
+
+  test("a run taken before the shutdown records the read point of its process at the end of the last whole line read, so the next daemon reads a line cut short by the start's read whole", async () => {
+    const log = new Log();
+    const first = conversations({
+      log,
+      env: { FAKE_AGY_INIT_DELAY_MS: "300", FAKE_AGY_PARTIAL_AFTER_INIT: "1" },
+    });
+    const running = first.run(asker("sid-1"), { prompt: "a", description: "d", model: "flash" });
+    await log.until("agy: started pid");
+    await first.shutdown();
+    const taken = await running;
+    if (!taken.ok) throw new Error(`run refused: ${taken.code} ${taken.msg}`);
+    const dir = path.join(root, "state", "agy", taken.value.agyid);
+    const record = v.parse(
+      v.pipe(
+        v.string(),
+        v.parseJson(),
+        v.looseObject({
+          process: v.optional(v.looseObject({ run: v.string(), offset: v.number() })),
+        }),
+      ),
+      fs.readFileSync(path.join(dir, "conversation.json"), "utf8"),
+    );
+    const output = fs.readFileSync(
+      path.join(dir, record.process?.run ?? "", "stdout.jsonl"),
+      "utf8",
+    );
+    // The end of `init`, the first line: the cut line's head after it is
+    // not past the read point.
+    expect(record.process?.offset).toBe(
+      Buffer.byteLength(output.slice(0, output.indexOf("\n") + 1)),
+    );
+    await waitGone(starts()[0]?.pid ?? 0);
+    await first.endsRecorded();
+    const second = conversations();
+    await second.load();
+    await deliveries.until(1);
+    expect(body(deliveries.got[0])).toMatchObject({ seq: 1, response: "echo:a" });
   });
 
   test("after its shutdown, a status asked of a daemon records nothing, even when the earlier daemon's process is seen gone", async () => {

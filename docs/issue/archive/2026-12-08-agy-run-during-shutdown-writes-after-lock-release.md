@@ -74,12 +74,12 @@ DR-0066 §10 は終了側 daemon について「新規 `run` / `abort` を拒否
 
 | 帰結 | 結果 | 根拠 |
 |---|---|---|
-| `init` の後に開始した tail (会話の tail、`adoptRunDir` で作り直す tail) が待機の対象外で、旧インスタンスが読み取り・配送・記録を続ける | 解消 | 終了の処理の開始の後は `adoptRunDir` が tail を開始しない。`run` の完了の後に stdin を閉じる。テストで固定した (`agy.test.ts` の §10 の 2 件) |
-| `write()` の途中の保存 (依頼の記録・書き込み完了の記録・会話の記録) が待機の対象外 | 解消 | `shutdown()` が `run` の完了を待機してから lock の解放に進む。テストで固定した |
-| `runMore` が既存の会話の `conversation.json` を書き、後継の daemon の記録を上書きしうる | 解消 | 同上。`run` の記録の保存は lock の解放の前に完了する。テストで固定した (`runMore` の 1 件) |
-| 受付の後に `serially` の待ちに入った `run` が終了の処理と重なると、前の daemon のプロセスが終了済みでも `agy_conversation_busy` で拒否される | 残る (コードで確認、未実測) | `runMore` の `dropGone` は終了の記録を新たに開始するもので、`runTrackedUnlessShuttingDown` により終了の処理中は何もしない。案 A は受付済みの `run` を待機するが、その中の `dropGone` は開始しない。後継の daemon への再実行で精算される |
-| 同じ区間の `status` が終了済みのプロセスを `process: "running"` と返す | 残る | `status` は `run` ではなく待機の対象外。終了の処理の後の `status` が記録せず `running` を返すことは、既存のテスト「after its shutdown, a status asked of a daemon records nothing ...」が固定している |
-| abort の SIGINT の送信からプロセスの終了までの間に終了の処理が始まると、後継の daemon が `aborting` を知らず、未着手の依頼へ「応答せずに終わった」を配送する | 残る (未実測) | `abort` は待機の対象外で、`aborting` は記録に保存していない。案 A の前後で変わらない。同じ区間で同じ会話の `run` が順番待ちの場合、`watchExit` が終了を記録しないため `c.live` が終了済みのプロセスを指したまま `write()` に進む。書き込みの失敗 (`agy_not_started`) になるかは未実測 |
+| `init` の後に開始した tail (会話の tail、`adoptRunDir` で作り直す tail) が待機の対象外で、旧インスタンスが読み取り・配送・記録を続ける | 解消 | 終了の処理の開始の後は `adoptRunDir` が tail を開始しない。`run` の完了の後に stdin を閉じる。テストで固定した (`agy.test.ts` の §10 の 2 件が、`shutdown()` の完了の直後に `readingConversations()` が空であること、完了の後に保存・配送が無いこと、起動したプロセスが stdin の EOF で終了することを検証する) |
+| `write()` の途中の保存 (依頼の記録・書き込み完了の記録・会話の記録) が待機の対象外 | 解消 | `shutdown()` が `run` の完了を待機してから lock の解放に進む。テストで固定した (同じ 2 件が、`shutdown()` の完了の時点で `run` の応答が確定し、依頼の記録が `written: "yes"` であることを検証する) |
+| `runMore` が既存の会話の `conversation.json` を書き、後継の daemon の記録を上書きしうる | 解消 | 同上。`run` の記録の保存は lock の解放の前に完了する。テストで固定した (プロセスの無い既存の会話への `run` の 1 件) |
+| 受付の後に `serially` の待ちに入った `run` が終了の処理と重なると、前の daemon のプロセスが終了済みでも `agy_conversation_busy` で拒否される | 解消 (レビューの後の修正) | 終了の処理中は `dropGone` が生存確認を行わないため、記録上のプロセスが残る会話への `run` を `agy_shutting_down` で拒否する。テストで固定した |
+| 同じ区間の `status` が終了済みのプロセスを `process: "running"` と返す | 残る (仕様とした) | `status` は `run` ではなく待機の対象外。終了の処理の後の `status` が記録せず `running` を返すことは、既存のテスト「after its shutdown, a status asked of a daemon records nothing ...」が固定している。DR-0066 §10 に現状の扱いを記載した |
+| abort の SIGINT の送信からプロセスの終了までの間に終了の処理が始まると、後継の daemon が `aborting` を知らず、未着手の依頼へ「応答せずに終わった」を配送する | 一部解消 (レビューの後の修正)、残りは別 issue | 同じ区間で同じ会話の `run` が順番待ちの場合、レビューの実測では `run` が `{"ok":true,"seq":2}` で受付され、終了済みのプロセスの stdin に書かれ、後継が「応答せずに終わった」を配送した。終了の処理中に終了済みのプロセスへの書き込みを `agy_shutting_down` で拒否するよう修正し、テストで固定した。`aborting` を記録しないことと、受付済みの abort が待機の対象外であることは `2026-12-08-agy-abort-during-shutdown.md` で扱う |
 
 案 A により新たに生じるもの: lock の解放が受付済みの `run` の完了まで遅れる (上限は DR-0066 §10 に記載した)。
 
@@ -90,6 +90,28 @@ DR-0066 §10 は終了側 daemon について「新規 `run` / `abort` を拒否
 - 変異の注入 (構成要素を外す):
   - `taking` の待機を削除する: §10 の 2 件が失敗した
   - stdin を閉じる処理を `taking` の待機の前に移す: §10 の 2 件が失敗した (起動したプロセスが終了せず timeout)
-  - `adoptRunDir` で終了の処理中も tail を開始する: 追加したテストは失敗しなかった。旧インスタンスの tail が結果の行を読むのは fs.watch の通知または 200 ms 周期の読み取りの後で、テストが観測できる条件として待機できないため。テストの検証の前に一時的に 600 ms の待機を追加した場合は、§10 の 2 件が `shutdown()` の完了の後の保存と配送で失敗し、修正後のコードでは成功した (一時的な変更で、コミットしていない)
+  - `adoptRunDir` で終了の処理中も tail を開始する: この時点の追加したテストは失敗しなかった (レビューの後に観測口を追加して固定した。下記)。旧インスタンスの tail が結果の行を読むのは fs.watch の通知または 200 ms 周期の読み取りの後で、テストが観測できる条件として待機できないため。テストの検証の前に一時的に 600 ms の待機を追加した場合は、§10 の 2 件が `shutdown()` の完了の後の保存と配送で失敗し、修正後のコードでは成功した (一時的な変更で、コミットしていない)
   - `server.ts` で `agy.shutdown()` を `toolNotices` の待機の後に戻す: `tool-wait.test.ts` の 1 件が 3 回とも失敗した (`shutdownDaemon` の完了の時点で通知の送信のログが無い)
 - 負荷下 (`yes` 8 本 + 4 並列、1 回ごとに別プロセス) で、§10 の 2 件と `tool-wait.test.ts` の 1 件をそれぞれ 100 回実行し、失敗は 0 件。終了後の `pgrep -x yes` は 0 件
+
+## レビューの後の修正
+
+- テスト用の読み取り専用の観測口 `AgyConversations.readingConversations()` (記録・配送を伴う読み取り中の会話の agyid。`Tail.started` から導出する) を追加し、§10 の 2 件で `shutdown()` の完了の直後に空であることを検証する。同じ観測口で、`shutdown()` の呼び出しと同じターンで読み取りが停止すること (同期区間での tail の停止) も固定した
+- 終了の処理中に、会話のプロセスが終了済みでその終了を記録しない場合の `run` を `agy_shutting_down` で拒否する。自身が起動したプロセスは `write()` が `live.gone` を確認し、前の daemon が起動したプロセスは `runMore` が終了の処理中に生存確認を行わない場合に拒否する。依頼は記録しない
+- 新しいプロセスの記録の読み取り位置を `tail.consumed()` (行の途中を除く) にした。終了の処理中の `run` は 1 行も読まずに後継へ渡すため、`init` 用の読み取りが行の断片を読んでいた場合に後継の最初の行が欠けていた。fake に `FAKE_AGY_PARTIAL_AFTER_INIT` を追加してテストで固定した
+- `shutdownDaemon` で `agy.shutdown()` が例外で終わった場合、ログに記録して以降の停止処理を続行する
+- `tool-wait.test.ts` の追加テストで、`shutdownDaemon` の呼び出しの直前に `run` の受付も拒否も確定していないこと (前提) を検証する
+- DR-0066 §10 の lock の解放の遅れに、上限を持たない要素 (先行する abort、順番待ちの `run` の件数、依頼の書き込み、通知の送信) を記載した
+- 新しい issue: `2026-12-08-agy-abort-during-shutdown.md` (受付済みの abort と終了の処理の重なり)、`2026-12-08-daemon-handover-longer-than-client-wait.md` (daemon の入れ替わりの遅れがクライアントの退去待ちを超える場合)
+
+### レビューの後の修正の検証
+
+- 変異の注入 (構成要素を外す) で、それぞれ対応するテストが失敗した:
+  - `adoptRunDir` で終了の処理中も tail を開始する: §10 の 2 件が `readingConversations()` の検証で失敗した
+  - tail の停止を `taking` の待機の後に移す: 同じターンでの停止のテストが失敗した
+  - `write()` の `live.gone` の確認を削除する: abort の後の `run` のテストが失敗した (`run` が seq 2 で受付された)
+  - `runMore` の終了の処理中の拒否を削除する: 前の daemon のプロセスの会話への `run` のテストが失敗した (`agy_conversation_busy`)
+  - 読み取り位置を `tail.offset` に戻す: 行の断片のテストが失敗した
+  - `shutdownDaemon` の `agy.shutdown()` の例外の捕捉を削除する: `daemon-shutdown-release.test.ts` の追加の 1 件が失敗した
+  - `agy.shutdown()` を `toolNotices` の待機の後に戻す、`taking` の待機を削除する: 対応するテストが失敗した
+- 負荷下 (`yes` 8 本 + 4 並列、1 回ごとに別プロセス) で、`agy.test.ts` の追加・変更した 6 件 (同じ絞り込みで既存の 2 件も実行)、`tool-wait.test.ts` の 1 件、`daemon-shutdown-release.test.ts` の 1 件をそれぞれ 100 回実行し、失敗は 0 件。終了後の `pgrep -x yes` は 0 件

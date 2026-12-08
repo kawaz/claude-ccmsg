@@ -51,3 +51,20 @@ test("shutdown closes the daemon's trace.jsonl and daemon.log", async () => {
     await stopInProcessDaemon(ctx);
   }
 });
+
+test("an agy end that fails is logged, and the shutdown goes on to close the daemon's files", async () => {
+  const ctx = await startInProcessDaemon();
+  try {
+    ctx.daemon.agy.shutdown = async () => {
+      throw new Error("agy end failed");
+    };
+    const { log } = ctx.daemon.paths;
+
+    await shutdownDaemon(ctx.daemon, "test");
+
+    expect(fs.readFileSync(log, "utf8")).toContain("graceful shutdown: agy: Error: agy end failed");
+    expect(descriptorsOn(log)).toEqual([]);
+  } finally {
+    await stopInProcessDaemon(ctx);
+  }
+});

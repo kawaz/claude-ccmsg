@@ -375,6 +375,11 @@ class Tail {
     return this.offset - Buffer.byteLength(this.partial);
   }
 
+  /** Whether the tail reads as the file grows: started and not stopped. */
+  get started(): boolean {
+    return this.timer !== undefined;
+  }
+
   stop(): void {
     this.watcher?.close();
     this.watcher = undefined;
@@ -804,7 +809,7 @@ export class AgyConversations {
         ...(run.description !== undefined ? { description: run.description } : {}),
         ...settings,
         last_at: now,
-        process: processRecord(pid, identity, argv, runName, tail.offset),
+        process: processRecord(pid, identity, argv, runName, tail.consumed()),
       },
       requests: new Map(),
       live,
@@ -834,7 +839,9 @@ export class AgyConversations {
   ): Promise<AgyAnswer<AgyRunResponse>> {
     // This daemon's process that has exited (an abort's) is left once its
     // end is recorded: the run goes to a new process, and the requests the
-    // end closes are the ended process's alone.
+    // end closes are the ended process's alone. Once the shutdown began its
+    // end is not recorded (watchExit): it stays the conversation's, and write
+    // refuses the run (§10).
     if (c.live?.gone === true) await c.live.recorded;
     if (!this.deps.models.offers(c.record.model)) {
       return refused(
@@ -846,6 +853,12 @@ export class AgyConversations {
     // not seen when it comes: it is asked for here before it refuses a run.
     await this.dropGone(c);
     if (c.live === undefined && c.record.process !== undefined) {
+      // Once the shutdown began it is not asked for (dropGone): whether it
+      // ended is the next daemon's to see, and the run is refused as one
+      // asked after the shutdown began (§10).
+      if (this.shuttingDown) {
+        return refused(AgyErrorCode.agy_shutting_down, "daemon is stopping");
+      }
       return refused(
         AgyErrorCode.agy_conversation_busy,
         `pid ${String(c.record.process.pid)}、${this.pending(c) > 0 ? "ターン中" : "ターン中でない"}`,
@@ -877,7 +890,7 @@ export class AgyConversations {
         ...c.record,
         dirs,
         tmpdir: tmpdir.value,
-        process: processRecord(pid, identity, argv, runName, tail.offset),
+        process: processRecord(pid, identity, argv, runName, tail.consumed()),
       };
       this.watchExit(c, live, runName);
       await this.adoptRunDir(c.record.agyid, runName);
@@ -920,6 +933,14 @@ export class AgyConversations {
     const live = c.live;
     if (live === undefined)
       return refused(AgyErrorCode.agy_not_started, "process ended before the write");
+    // A process that has exited takes no request. Once the shutdown began its
+    // end is not recorded (watchExit) but by the next daemon, and the run is
+    // refused as one asked after the shutdown began (§10).
+    if (live.gone) {
+      return this.shuttingDown
+        ? refused(AgyErrorCode.agy_shutting_down, "daemon is stopping")
+        : refused(AgyErrorCode.agy_not_started, "process ended before the write");
+    }
     const ahead = this.pending(c);
     const seq = Math.max(0, ...c.requests.keys()) + 1;
     const r: RequestRecord = {
@@ -1212,8 +1233,9 @@ export class AgyConversations {
         (line, end) => this.onLine(c, line, end),
         this.reportError(c),
       );
-      // A run the shutdown waits for starts no read: the output is the next
-      // daemon's to read (§10).
+      // A run the shutdown waits for starts no read that records or delivers
+      // (its start read the output for agy's init alone): the output is the
+      // next daemon's to read (§10).
       if (!this.shuttingDown) c.tail.start();
     }
   }
@@ -1747,13 +1769,15 @@ export class AgyConversations {
     this.shuttingDown = true;
     clearInterval(this.survivorTimer);
     this.survivorTimer = undefined;
-    // In the same turn as the flag, before the first await: no read starts
-    // from here.
+    // In the same turn as the flag, before the first await: no read that
+    // records or delivers starts from here (a run's start reads the output
+    // for agy's init alone).
     for (const c of this.conversations.values()) c.tail?.stop();
     // A run taken goes on to its answer: its process started, its request
-    // recorded and written. What it starts is a process and its writes alone,
-    // no read (adoptRunDir), and the standard input of a process it started
-    // is closed below with the others'.
+    // recorded and written, or refused. What it starts is a process and its
+    // writes alone, no read that records or delivers (adoptRunDir), and the
+    // standard input of a process it started is closed below with the
+    // others'.
     await Promise.allSettled(this.taking);
     for (const c of this.conversations.values()) {
       const live = c.live;
@@ -1776,6 +1800,15 @@ export class AgyConversations {
     ]);
     for (const c of this.conversations.values())
       if (c.live !== undefined) await this.saveConversation(c);
+  }
+
+  /** The conversations whose output is read as it grows, to be recorded and
+   * delivered (for tests): none from the shutdown on (§10). */
+  readingConversations(): string[] {
+    const agyids: string[] = [];
+    for (const c of this.conversations.values())
+      if (c.tail?.started === true) agyids.push(c.record.agyid);
+    return agyids;
   }
 
   /** The processes the daemon holds the standard input of and that have not

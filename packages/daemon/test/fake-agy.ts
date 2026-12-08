@@ -9,6 +9,9 @@
 // - `fail_before_init`: a `result` with an empty conversation id, exit 1 (A23)
 // - `other_id`: an `init` naming another conversation than `--conversation`
 // FAKE_AGY_INIT_DELAY_MS, when set, is how long it takes to its `init`.
+// FAKE_AGY_PARTIAL_AFTER_INIT=1 writes the head of a `step_update` line in
+// the same write as `init`, and the rest of it before its first answer: a
+// reader of the output then sees a line cut short after `init`.
 // FAKE_AGY_LOG, when set, gets one JSON line per start: the arguments, the
 // environment's keys, its TMPDIR and the pid.
 //
@@ -73,6 +76,11 @@ function out(line: object): void {
   fs.writeSync(1, `${JSON.stringify(line)}\n`);
 }
 
+/** The head and the rest of the line FAKE_AGY_PARTIAL_AFTER_INIT cuts. */
+const CUT_LINE = JSON.stringify({ event: "step_update", step_type: "preamble", state: "DONE" });
+const CUT_AT = 20;
+let cutLeft = process.env.FAKE_AGY_PARTIAL_AFTER_INIT === "1";
+
 let inputTokens = Number(process.env.FAKE_AGY_TOKENS_BEFORE ?? "0");
 let turns = 0;
 
@@ -114,6 +122,10 @@ process.on("SIGINT", () => {
 });
 
 async function answer(prompt: string): Promise<void> {
+  if (cutLeft) {
+    fs.writeSync(1, `${CUT_LINE.slice(CUT_AT)}\n`);
+    cutLeft = false;
+  }
   running = true;
   turns += 1;
   inputTokens += 100;
@@ -129,7 +141,11 @@ async function answer(prompt: string): Promise<void> {
 async function main(): Promise<void> {
   if (process.env.FAKE_AGY_MODE !== "no_init") {
     await Bun.sleep(Number(process.env.FAKE_AGY_INIT_DELAY_MS ?? "20"));
-    out({ event: "init", conversation_id: id, cwd: process.cwd() });
+    // One write: a reader sees `init` and the cut line's head together.
+    fs.writeSync(
+      1,
+      `${JSON.stringify({ event: "init", conversation_id: id, cwd: process.cwd() })}\n${cutLeft ? CUT_LINE.slice(0, CUT_AT) : ""}`,
+    );
   }
   let rest = "";
   for await (const chunk of Bun.stdin.stream()) {
