@@ -24,8 +24,26 @@ origin: "DR-0070 の実装の /verify (2026-12-01、Claude Code 2.1.333)"
 
 [DR-0070](../decisions/DR-0070-mods-event-samples.md) §5 の「`session.end` で書き出して daemon へ通知する」仕様が、`/clear`・`/resume` では機能する一方、プロセス終了時は機能しない。そのため 1 時間未満で終了したセッションの見本は daemon に取り込まれない (`$TMPDIR` のファイルは残る)。終了際の `transcript_push` 等、同じ照合を通る他の `POST /op` も同様に拒否されている可能性がある (未確認)。
 
-## 対応案 (裁定待ち・推し: 案 1)
+## 再確認 (2026-12-09、Claude Code 2.1.339、隔離 daemon、試験用セッション)
 
-1. **`op-http` の照合で過去の照合済み sid を許容する (推し)**: `PeerSessions` (`sidecar_reply` が前の sid で応答するための記録) に config dir も保持させ、`sessions/<pid>.json` が消えていても同一プロセスが生存しており過去にその sid で照合済みであれば `event_samples` を受理する。DR-0046 の照合規則に 2 つ目の例外を追加する形になる。
-2. **終了時通知のみ `daemon.sock` (CLI) 経由にする**: hooks module が `process.run` で `ccmsg` CLI を呼び出して通知する。CLI サブコマンドが増える。
-3. **daemon がセッション終了を検知して後から拾う**: `session.start` 等で `$TMPDIR` のパスを事前に伝え、セッション終了検知時に daemon 側から読み込む。op が 1 つ増え、読み込みタイミングの設計が必要になる。
+module と daemon の接続が中継プロセス (DR-0071) に移り、`event_samples` は `POST /op` ではなく中継接続で送られる。daemon は名乗り済みの接続の役割のみを確認し、op ごとの `sessions/<pid>.json` の照合は無い。それでも、プロセスの終了時の見本は daemon に届かない。
+
+| 操作 | 結果 |
+|---|---|
+| `/clear` | 受理された |
+| `/exit`、Ctrl+D 2 回 | 届かない (`$TMPDIR` への書き出しは成功、送信は `no_daemon`) |
+| `claude -p` | module は何もしない (DR-0071 §7 の決定どおり。この部分は該当しない) |
+
+原因:
+
+1. `session.end` の時点で中継接続が無い。Claude Code が約 100 ms 前に `$.process.open` の子 (中継プロセス) を中断する
+2. 開き直せない。`session.end` の中では `$.process.open` が拒否され (`$.process.run` は通る)、`sessions/<pid>.json` も既に消えているため `module_hello` も照合に失敗する
+
+Ctrl+D の終了では、中断の前に module に届く hook が無い。`/exit` のみ `command.run` が中断の前に始まる。
+
+## 対処の選択肢 (QUESTIONS ES-Q1 で裁定待ち)
+
+- A: 中継接続が無い時の `session.end` のみ、`$.process.run` で CLI を起動して `daemon.sock` に送る (DR-0071 の「中継接続 1 本」への例外、CLI のサブコマンドの追加)
+- B: module が `module_hello` で見本のファイルのパスを daemon に伝え、daemon は照合済みの harness のプロセスの終了を知った後で読み込む (DR-0070 §5・§6、DR-0071 §3、protocol の版の更新。終了の検知は既存の定期の確認で行うため、取り込みが遅れる)
+- C: `/exit` の `command.run` で先に送る (Ctrl+D やシグナルの終了は直らない)
+- D: 制約として受け入れる (1 時間未満で終了したセッションの見本は取り込まれない)
