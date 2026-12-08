@@ -95,11 +95,29 @@ export function modelTier(model: string | undefined): Tier | undefined {
 /** ラベルに表示する model の名前で、短くするもの (title には完全な名前)。 */
 const MODEL_LABELS: ReadonlyMap<string, string> = new Map([["hydrogen", "hydro"]]);
 
+/** ラベルに表示する model の名前の文字数の上限: 系統の表の表示名の最長の文字数。 */
+export const MODEL_LABEL_MAX_CHARS = Math.max(
+  ...MODEL_FAMILIES.map((family) => (MODEL_LABELS.get(family) ?? family).length),
+);
+
 /** ラベルに表示する model の名前: 系統の名前 (`hydrogen` は `hydro`)、系統を
- * 読み取れない id はそのまま、model が分からなければ `?` (DR-0072 §2)。 */
+ * 読み取れない id は上限の文字数まで (超える分は `…` で切る)、model が分からな
+ * ければ `?` (DR-0072 §2)。完全な名前は `engineTitle`。 */
 export function modelLabel(model: string | undefined): string {
   if (model === undefined) return "?";
-  return MODEL_LABELS.get(model) ?? model;
+  const label = MODEL_LABELS.get(model) ?? model;
+  return label.length > MODEL_LABEL_MAX_CHARS
+    ? `${label.slice(0, MODEL_LABEL_MAX_CHARS - 1)}…`
+    : label;
+}
+
+/** ラベルが表す model と effort の完全な表記 (`hydrogen / high`)。ラベルの
+ * title と、名前のリンクの title に出す。 */
+export function engineTitle(row: {
+  model: string | undefined;
+  effort: string | undefined;
+}): string {
+  return `${row.model ?? "?"}${row.effort !== undefined ? ` / ${row.effort}` : ""}`;
 }
 
 /** effort の目盛りの点灯数 (low 1 〜 max 5)。effort が分からなければ無し
@@ -301,15 +319,21 @@ export function countRows(
   return { live, total };
 }
 
+/** カウンターの数と、子孫がすべて inactive か。 */
+export interface DescendantCount {
+  count: number;
+  dormant: boolean;
+}
+
 /** ラベルの右の辺に重ねるカウンター (DR-0072 §2): 子孫の agent の形の行の数と、
  * 子孫がすべて inactive か。inactive を表示しない間は、表示する行 (`isShown`、
- * 表示しない行の子孫も表示しない) のみを数える。`dormant` は inactive を表示
- * している間のみ真にする。 */
+ * 表示しない行の子孫も表示しない) のみを数える。run と phase の行は数えない。
+ * `dormant` は inactive を表示している間のみ真にする。 */
 export function descendantCount(
   row: TreeRowView,
   inactive: ReadonlySet<string>,
   showInactive: boolean,
-): { count: number; dormant: boolean } {
+): DescendantCount {
   let count = 0;
   let live = false;
   const walk = (list: readonly TreeRowView[], shown: boolean): void => {
@@ -324,6 +348,23 @@ export function descendantCount(
   };
   walk(row.children, true);
   return { count, dormant: showInactive && !live };
+}
+
+/** 子を持つ agent の形の行の key → その行のカウンター (`descendantCount`)。 */
+export function descendantCounts(
+  root: AgentRowView,
+  inactive: ReadonlySet<string>,
+  showInactive: boolean,
+): Map<string, DescendantCount> {
+  const counts = new Map<string, DescendantCount>();
+  const walk = (row: TreeRowView): void => {
+    if (isAgentRow(row) && row.children.length > 0) {
+      counts.set(row.key, descendantCount(row, inactive, showInactive));
+    }
+    for (const child of row.children) walk(child);
+  };
+  walk(root);
+  return counts;
 }
 
 /** ラベルの幅を決める文字数 (DR-0072 §2): 表示中の行のラベルに表示する model の
@@ -407,12 +448,15 @@ function isCurrentAgent(current: AgentRef | null, node: AgentTreeNode): boolean 
   return node.agent_id !== "" && current.agentId === node.agent_id;
 }
 
-/** 木の材料: セッションの状態、セッションの最後の活動の時刻、選択中の TL。 */
+/** 木の材料: セッションの状態、セッションの最後の活動の時刻、セッションが終了
+ * したか、選択中の TL。 */
 export interface AgentTreeInput {
   sid: string;
   status: SessionStatusSnapshot | undefined;
   /** セッションの最後の活動 (ISO)。 */
   lastActivityAt?: string;
+  /** セッションが終了した (接続も Claude Code の agents の行も無い)。 */
+  ended?: boolean;
   current: AgentRef | null;
 }
 
@@ -459,6 +503,10 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
   const agentRows = new Map<string, AgentRowView>();
 
   const turn = status?.turn?.state;
+  // main の行も他の行と同じ規則: 終了したセッションは終わった行、応答中は動いて
+  // いる行、それ以外は idle として 30 分の規則に掛ける (DR-0072 §10)。
+  const mainActivity: Activity =
+    input.ended === true ? "ended" : turn === "responding" ? "working" : "idle";
   const main: AgentRowView = {
     kind: "main",
     key: "main",
@@ -466,13 +514,13 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
     effort: status?.context?.effort,
     // セッションは Claude Code なので、model から決まらなければ claude。
     vendor: modelVendor(status?.context?.model) ?? "claude",
-    end: "none",
+    end: mainActivity === "ended" ? "ended" : "none",
     at: parseTime(input.lastActivityAt),
     name: "main",
     href: timelineHref(sid),
     fork: false,
     current: current === null,
-    activity: turn === "responding" ? "working" : "idle",
+    activity: mainActivity,
     children: [],
   };
 
@@ -587,9 +635,8 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
   return main;
 }
 
-/** agy の会話の model の id から提供元が決まらない場合の提供元。agy の model の
- * 一覧 (`agy models`) と記録の model の id は、どれも `gemini-` か `claude-` で
- * 始まる (2026-12-08 の確認)。 */
+/** agy の会話の model の id から提供元が決まらない場合の提供元 (DR-0072 の
+ * 「実装で仮に決めた点」)。 */
 const AGY_DEFAULT_VENDOR: Vendor = "gemini";
 
 /** agy の会話の行 (DR-0072 §7・§14): 結果の無い依頼があれば動いている、
@@ -626,8 +673,7 @@ function agyChildActivity(d: AgyDescendant, rootRunning: boolean): Activity {
 }
 
 /** agy の子孫の行 (DR-0072 §8・§15): 名前は `role`、model と effort は子の
- * transcript の model。model の無い子 (transcript に model の行がまだ無い子) の
- * 提供元は親の行の提供元 (記録の 90 件の子は、どれも親と同じ提供元だった)。 */
+ * transcript の model。model の無い子の提供元は親の行の提供元。 */
 function agyChildRow(
   sid: string,
   d: AgyDescendant,

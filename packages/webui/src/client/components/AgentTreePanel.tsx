@@ -22,8 +22,10 @@ import {
   type AgentRowView,
   buildAgentTree,
   countRows,
-  descendantCount,
+  type DescendantCount,
+  descendantCounts,
   effortLevel,
+  engineTitle,
   inactiveKeys,
   isAgentRow,
   isShown,
@@ -37,20 +39,22 @@ import {
   type Vendor,
 } from "./agent-tree-rows.ts";
 
-/** 描画の時刻、その時刻で inactive な行の key、inactive の行を表示するか、行が
- * 開いているかと開閉の操作。行ごとに interval を張らず、パネルが 1 本の秒 tick を
- * 配る。開閉の状態は、ラベルの幅 (表示中の行の model の名前の最長の文字数) を
- * 決めるためにパネルが持つ。 */
+/** 描画の時刻、その時刻で inactive な行の key、inactive の行を表示するか、子を
+ * 持つ行のカウンター、行が開いているかと開閉の操作。行ごとに interval を張らず、
+ * パネルが 1 本の秒 tick を配る。開閉の状態は、ラベルの幅 (表示中の行の model の
+ * 名前の最長の文字数) を決めるためにパネルが持つ。 */
 const ViewContext = createContext<{
   now: number;
   inactive: ReadonlySet<string>;
   showInactive: boolean;
+  counts: ReadonlyMap<string, DescendantCount>;
   isOpen: (row: TreeRowView) => boolean;
   toggle: (key: string) => void;
 }>({
   now: 0,
   inactive: new Set(),
   showInactive: false,
+  counts: new Map(),
   isOpen: () => true,
   toggle: () => undefined,
 });
@@ -130,12 +134,6 @@ function VendorIcon({ vendor }: { vendor: Vendor }) {
   );
 }
 
-/** ラベルの先頭のアイコン。error / failed の行も提供元のアイコンを表示する
- * (❌ / ⚠️ への差し替えは未決: docs/issue/2026-12-08-agent-tree-row-redesign.md)。 */
-function RowIcon({ row }: { row: AgentRowView }) {
-  return <VendorIcon vendor={row.vendor} />;
-}
-
 const EFFORT_TICKS = [1, 2, 3, 4, 5] as const;
 
 /** effort の目盛り: ラベルの上辺の枠線に重ねた 5 つの目盛りのうち、effort の数
@@ -151,12 +149,9 @@ function EffortTicks({ level }: { level: number }) {
 }
 
 /** 子を持つ行のラベルの開閉と、ラベルの右の辺に重ねるカウンター。 */
-interface LabelToggle {
+interface LabelToggle extends DescendantCount {
   open: boolean;
   onToggle: () => void;
-  count: number;
-  /** 子孫がすべて inactive (inactive を表示している間)。 */
-  dormant: boolean;
 }
 
 /** ラベル: 提供元のアイコン・effort の目盛り・model の名前 (DR-0072 §2)。色相は
@@ -168,10 +163,10 @@ function EngineLabel({ row, toggle }: { row: AgentRowView; toggle: LabelToggle |
     "agent-tree-engine" +
     (tier !== undefined ? ` agent-tree-tier-${tier}` : "") +
     (toggle !== undefined && !toggle.open ? " agent-tree-engine-closed" : "");
-  const title = `${row.model ?? "?"}${row.effort !== undefined ? ` / ${row.effort}` : ""}`;
+  const title = engineTitle(row);
   const parts = (
     <>
-      <RowIcon row={row} />
+      <VendorIcon vendor={row.vendor} />
       {level !== undefined ? <EffortTicks level={level} /> : null}
       <span
         class={"agent-tree-model" + (row.model === undefined ? " agent-tree-model-unknown" : "")}
@@ -193,6 +188,7 @@ function EngineLabel({ row, toggle }: { row: AgentRowView; toggle: LabelToggle |
       type="button"
       class={cls}
       title={title}
+      aria-label={`${row.name} を${toggle.open ? "折りたたむ" : "展開する"}`}
       aria-expanded={toggle.open}
       onClick={toggle.onToggle}
       style={{ "--agent-tree-count-digits": String(count.length) }}
@@ -233,10 +229,9 @@ function Row({ row }: { row: TreeRowView }) {
 }
 
 function AgentRow({ row }: { row: AgentRowView }) {
-  const { inactive, showInactive, isOpen, toggle } = useContext(ViewContext);
+  const { inactive, counts, isOpen, toggle } = useContext(ViewContext);
   const open = isOpen(row);
-  const counter =
-    row.children.length > 0 ? descendantCount(row, inactive, showInactive) : undefined;
+  const counter = counts.get(row.key);
   const cls =
     "agent-tree-row" +
     (row.current ? " agent-tree-row-current" : "") +
@@ -260,7 +255,9 @@ function AgentRow({ row }: { row: AgentRowView }) {
             ⑂
           </span>
         ) : null}
-        <a class="agent-tree-label" href={row.href} title={row.name}>
+        {/* 子の無い行のラベルの上は名前のリンクの当たりが覆うため、ラベルの
+            title (model と effort) をリンクの title にも含める。 */}
+        <a class="agent-tree-label" href={row.href} title={`${row.name} (${engineTitle(row)})`}>
           {row.name}
         </a>
       </div>
@@ -330,6 +327,7 @@ export function AgentTreePanel({
   sid,
   sessionStatus,
   lastActivityAt,
+  sessionEnded = false,
   currentAgent,
 }: {
   sid: string;
@@ -338,6 +336,9 @@ export function AgentTreePanel({
   sessionStatus: SessionStatusSnapshot | undefined;
   /** セッションの最後の活動 (ISO): main の行の経過時間。 */
   lastActivityAt?: string;
+  /** セッションが終了した (接続も Claude Code の agents の行も無い): main の行を
+   * 終了した行にする。 */
+  sessionEnded?: boolean;
   /** 選択中の TL (locator の AgentRef)。一致する行を強調する。 */
   currentAgent?: AgentRef | null;
 }) {
@@ -357,11 +358,13 @@ export function AgentTreePanel({
         sid,
         status: sessionStatus,
         ...(lastActivityAt !== undefined ? { lastActivityAt } : {}),
+        ended: sessionEnded,
         current: agentRef,
       }),
-    [sid, sessionStatus, lastActivityAt, agentRef],
+    [sid, sessionStatus, lastActivityAt, sessionEnded, agentRef],
   );
-  const inactiveNow = inactiveKeys(main.children, now);
+  // main の行も inactive の見た目に含める (main は inactive でも常に表示する)。
+  const inactiveNow = inactiveKeys([main], now);
   const inactiveKey = [...inactiveNow].join("\n");
   // 同じ inactive の行の間は、同じ集合を使い続ける (並びと数を計算し直さない)。
   const inactive = useMemo(
@@ -389,9 +392,13 @@ export function AgentTreePanel({
     () => labelChars(root, inactive, showInactive, isOpen),
     [root, inactive, showInactive, isOpen],
   );
+  const counts = useMemo(
+    () => descendantCounts(root, inactive, showInactive),
+    [root, inactive, showInactive],
+  );
   const view = useMemo(
-    () => ({ now, inactive, showInactive, isOpen, toggle }),
-    [now, inactive, showInactive, isOpen, toggle],
+    () => ({ now, inactive, showInactive, counts, isOpen, toggle }),
+    [now, inactive, showInactive, counts, isOpen, toggle],
   );
   return (
     <ViewContext.Provider value={view}>

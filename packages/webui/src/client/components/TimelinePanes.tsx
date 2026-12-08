@@ -44,6 +44,7 @@ export function TimelinePanes({
   search,
   sessionStatus,
   lastActivityAt,
+  sessionEnded = false,
   agent,
   active,
   visible,
@@ -56,6 +57,8 @@ export function TimelinePanes({
   sessionStatus: SessionStatusSnapshot | undefined;
   /** セッションの最後の活動 (ISO): エージェントツリーの main の行の経過時間。 */
   lastActivityAt?: string;
+  /** セッションが終了した: エージェントツリーの main の行を終了した行にする。 */
+  sessionEnded?: boolean;
   agent?: AgentRef | null;
   active: boolean;
   /** Timeline タブの可視状態 — そのまま Timeline へ渡すだけ。 */
@@ -94,6 +97,7 @@ export function TimelinePanes({
             sid={sid}
             sessionStatus={sessionStatus}
             {...(lastActivityAt !== undefined ? { lastActivityAt } : {})}
+            sessionEnded={sessionEnded}
             currentAgent={agent}
           />
         </div>

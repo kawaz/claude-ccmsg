@@ -47,7 +47,7 @@ function withAgents(agents: AgentTreeNode[], extra: Partial<SessionStatusSnapsho
 
 async function mount(
   sessionStatus: SessionStatusSnapshot | undefined,
-  options: { currentAgent?: AgentRef | null; lastActivityAt?: string } = {},
+  options: { currentAgent?: AgentRef | null; lastActivityAt?: string; sessionEnded?: boolean } = {},
 ): Promise<HTMLElement> {
   const root = document.createElement("div");
   document.body.appendChild(root);
@@ -566,5 +566,101 @@ describe("ラベル (DR-0072 §2)", () => {
     await act(() => label?.click());
     // 閉じた子の行は表示中ではない: main (?)・parent (opus)。
     expect(chars()).toBe("4");
+  });
+
+  test("子の無い行のリンクの title に model と effort、ラベルの button の aria-label に名前と開閉の動作", async () => {
+    const root = await mount(FAMILY);
+    const link = rowNamed(root, "child-working").querySelector(".agent-tree-label");
+    expect(link?.getAttribute("title")).toBe("child-working (hydrogen / high)");
+    const label = rowNamed(root, "parent").querySelector<HTMLButtonElement>(
+      ":scope > .agent-tree-engine",
+    );
+    expect(label?.getAttribute("aria-label")).toBe("parent を折りたたむ");
+    await act(() => label?.click());
+    expect(label?.getAttribute("aria-label")).toBe("parent を展開する");
+  });
+
+  test("系統を読み取れない長い id は … で切り、完全な id は title に出す", async () => {
+    const root = await mount(
+      withAgents([
+        sub({
+          agent_id: "a",
+          description: "odd",
+          running_model: "some-very-long-model-id",
+          effort: "low",
+          last_activity_ms: NOW,
+        }),
+      ]),
+    );
+    const row = rowNamed(root, "odd");
+    expect(engineOf(row).model).toBe("some-…");
+    expect(row.querySelector(":scope > .agent-tree-engine")?.getAttribute("title")).toBe(
+      "some-very-long-model-id / low",
+    );
+    expect(row.querySelector(".agent-tree-label")?.getAttribute("title")).toBe(
+      "odd (some-very-long-model-id / low)",
+    );
+  });
+
+  test("inactive で終了していない行 (30 分以上の idle) は inactive の class のみ", async () => {
+    const root = await mount(
+      withAgents([
+        sub({
+          agent_id: "i",
+          description: "idle-old",
+          state: "idle",
+          running_model: "claude-opus-5-5",
+          last_activity_ms: NOW - 31 * 60_000,
+        }),
+      ]),
+    );
+    await act(() => checkbox(root).click());
+    const row = rowNamed(root, "idle-old");
+    expect([...row.classList].toSorted()).toEqual(["agent-tree-row", "agent-tree-row-inactive"]);
+    expect(row.querySelector(".agent-tree-tier-2")).not.toBeNull();
+  });
+
+  test("main の行: 終了したセッションは終了した行、30 分以上の idle は inactive。どちらも表示する", async () => {
+    const ended = await mount(status({}), {
+      sessionEnded: true,
+      lastActivityAt: new Date(NOW - 60_000).toISOString(),
+    });
+    expect([...(rows(ended)[0]?.classList ?? [])].toSorted()).toEqual([
+      "agent-tree-row",
+      "agent-tree-row-current",
+      "agent-tree-row-ended",
+      "agent-tree-row-inactive",
+    ]);
+    await act(() => render(null, ended));
+    ended.remove();
+    container = null;
+    const stale = await mount(status({ turn: { state: "idle", since: "t" } }), {
+      lastActivityAt: new Date(NOW - 31 * 60_000).toISOString(),
+    });
+    expect([...(rows(stale)[0]?.classList ?? [])].toSorted()).toEqual([
+      "agent-tree-row",
+      "agent-tree-row-current",
+      "agent-tree-row-inactive",
+    ]);
+    expect(labels(stale)).toEqual(["main"]);
+  });
+
+  test("開閉の状態は、選択中の TL の変更と inactive を表示の切り替えの後も維持する", async () => {
+    const root = await mount(FAMILY);
+    const parentLabel = () =>
+      rowNamed(root, "parent").querySelector<HTMLButtonElement>(":scope > .agent-tree-engine");
+    await act(() => parentLabel()?.click());
+    expect(labels(root)).toEqual(["main", "parent"]);
+    await act(() =>
+      render(
+        h(AgentTreePanel, { sid: "s1", sessionStatus: FAMILY, currentAgent: { agentId: "p" } }),
+        root,
+      ),
+    );
+    expect(parentLabel()?.getAttribute("aria-expanded")).toBe("false");
+    expect(labels(root)).toEqual(["main", "parent"]);
+    await act(() => checkbox(root).click());
+    expect(parentLabel()?.getAttribute("aria-expanded")).toBe("false");
+    expect(labels(root)).toEqual(["main", "parent"]);
   });
 });

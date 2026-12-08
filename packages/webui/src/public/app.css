@@ -10450,8 +10450,10 @@ a.tl-attachment-file-path {
   border-left: 1px solid var(--border);
 }
 
+/* 名前の文字の大きさは確定したモックの値 (DR-0072 §2)。エージェントツリーの中のみの
+ * 一点物の値のため、type scale の段に置かず生値で指定する。 */
 .agent-tree-node {
-  font-size: var(--font-size-lg);
+  font-size: 0.875rem;
   --agent-tree-u: 1em;
 }
 
@@ -10710,6 +10712,13 @@ button.agent-tree-engine:focus-visible {
 
 .agent-tree-row:hover > .agent-tree-label {
   text-decoration: underline;
+}
+
+/* 開閉の button (ラベル) に hover している間は、押すと遷移しないため名前に下線を
+ * 表示しない (選択中の行の下線は残す)。 */
+.agent-tree-row:not(.agent-tree-row-current):has(> button.agent-tree-engine:hover)
+  > .agent-tree-label {
+  text-decoration: none;
 }
 
 /* 木の上の `[ ] inactive を表示` と `(N live / M)` の行、その下の main を根とした

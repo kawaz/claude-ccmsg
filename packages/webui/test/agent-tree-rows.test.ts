@@ -13,13 +13,16 @@ import {
   buildAgentTree,
   countRows,
   descendantCount,
+  descendantCounts,
   effortLevel,
+  engineTitle,
   IDLE_INACTIVE_MS,
   inactiveKeys,
   isInactive,
   isShown,
   labelChars,
   MODEL_FAMILIES,
+  MODEL_LABEL_MAX_CHARS,
   modelFamily,
   modelLabel,
   modelTier,
@@ -255,6 +258,25 @@ describe("行の model と effort (DR-0072 §2・§12・§13)", () => {
     expect(main.end).toBe("none");
   });
 
+  test("main の行も同じ規則: 終了したセッションは終わった行、30 分以上の idle は inactive、応答中は動いている", () => {
+    const at = (iso: string, over: Partial<{ ended: boolean; turn: "idle" | "responding" }>) =>
+      buildAgentTree({
+        sid: "s1",
+        status: status(over.turn === undefined ? {} : { turn: { state: over.turn, since: "t" } }),
+        lastActivityAt: iso,
+        ...(over.ended !== undefined ? { ended: over.ended } : {}),
+        current: null,
+      });
+    const ended = at("2026-12-08T11:59:00.000Z", { ended: true });
+    expect([ended.activity, ended.end, isInactive(ended, NOW)]).toEqual(["ended", "ended", true]);
+    const stale = at("2026-12-08T11:00:00.000Z", { turn: "idle" });
+    expect([stale.activity, stale.end, isInactive(stale, NOW)]).toEqual(["idle", "none", true]);
+    const recent = at("2026-12-08T11:50:00.000Z", { turn: "idle" });
+    expect(isInactive(recent, NOW)).toBe(false);
+    const responding = at("2026-12-08T11:00:00.000Z", { turn: "responding" });
+    expect([responding.activity, isInactive(responding, NOW)]).toEqual(["working", false]);
+  });
+
   // DR-0072 §13: fork の transcript に assistant 行がまだ無い間は親の model と effort。
   test("assistant 行の無い fork は親の行の model と effort、親も分からなければ model は無し", () => {
     const main = tree(
@@ -332,7 +354,7 @@ function rowOf(over: Partial<AgentRowView> & Pick<AgentRowView, "name">): AgentR
 }
 
 describe("各層の並び (DR-0072 §4・§11)", () => {
-  test("model の tier の順: 表の 11 系統、系統を読み取れない id (名前の順)、[?]", () => {
+  test("effort が同じなら tier → 系統の順: 表の 11 系統、系統を読み取れない id (名前の順)、model の分からないもの", () => {
     const rows = [
       rowOf({ name: "unknown" }),
       rowOf({ name: "zeta", model: "zeta-1" }),
@@ -357,7 +379,7 @@ describe("各層の並び (DR-0072 §4・§11)", () => {
     ]);
   });
 
-  test("同じ model の中は effort の高い順、effort の分からないものはその後", () => {
+  test("同じ tier の中は effort の高い順、effort の分からないものはその後", () => {
     const rows = ["low", undefined, "max", "medium", "xhigh", "high"].map((effort) =>
       rowOf({ name: effort ?? "none", model: "opus", effort }),
     );
@@ -371,7 +393,7 @@ describe("各層の並び (DR-0072 §4・§11)", () => {
     ]);
   });
 
-  test("同じ model と effort の中は inactive でないものが先、その中は最後に動いた時刻の新しい順", () => {
+  test("同じ tier・effort・系統の行は、inactive でないものが先、その中は最後に動いた時刻の新しい順", () => {
     const rows = [
       rowOf({ name: "ended-new", model: "opus", activity: "ended", at: NOW - 1_000 }),
       rowOf({ name: "working-old", model: "opus", activity: "working", at: NOW - 60_000 }),
@@ -456,6 +478,17 @@ describe("並びのキーの順 (DR-0072 §4)", () => {
     ]);
   });
 
+  test("系統を読み取れない id と model の分からないものは同じ順位として effort を比べる", () => {
+    const rows = [
+      rowOf({ name: "flash-low", model: "gemini-3.8-flash", effort: "low" }),
+      rowOf({ name: "unknown-high", effort: "high" }),
+    ];
+    expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
+      "unknown-high",
+      "flash-low",
+    ]);
+  });
+
   test("同じ tier・effort・系統の中は、最後に動いた時刻の新しい順", () => {
     const rows = [
       rowOf({ name: "old", model: "sol", effort: "high", at: NOW - 60_000 }),
@@ -477,8 +510,19 @@ describe("ラベルの部品 (DR-0072 §2)", () => {
   test("ラベルの model の名前は系統の名前、hydrogen は hydro、分からなければ ?", () => {
     expect(modelLabel("opus")).toBe("opus");
     expect(modelLabel("hydrogen")).toBe("hydro");
-    expect(modelLabel("gemini-3.8-flash")).toBe("gemini-3.8-flash");
     expect(modelLabel(undefined)).toBe("?");
+  });
+
+  test("ラベルの model の名前は系統の表の表示名の最長の文字数までで、超える id は … で切る。title は完全な名前", () => {
+    expect(MODEL_LABEL_MAX_CHARS).toBe(6);
+    expect(modelLabel("gemini-3.8-flash")).toBe("gemin…");
+    expect(modelLabel("o4-x")).toBe("o4-x");
+    expect(modelLabel("sonnet")).toBe("sonnet");
+    expect(engineTitle({ model: "gemini-3.8-flash", effort: "low" })).toBe(
+      "gemini-3.8-flash / low",
+    );
+    expect(engineTitle({ model: "hydrogen", effort: undefined })).toBe("hydrogen");
+    expect(engineTitle({ model: undefined, effort: undefined })).toBe("?");
   });
 
   test("effort の目盛りの点灯数は low 1 〜 max 5、分からない effort は無し", () => {
@@ -605,6 +649,51 @@ describe("カウンターとラベルの幅 (DR-0072 §2)", () => {
     expect(descendantCount(main, inactive, true).count).toBe(5);
   });
 
+  test("カウンターは run と phase の行を数えず、表示しない行の配下を数えない", () => {
+    const main = tree(
+      status({
+        agent_tree: {
+          agents: [
+            node({
+              agent_id: "p",
+              description: "parent",
+              children: [
+                node({
+                  agent_id: "d",
+                  description: "done",
+                  state: "completed",
+                  children: [
+                    node({ agent_id: "dd", description: "done-child", state: "completed" }),
+                  ],
+                }),
+              ],
+            }),
+          ],
+          workflows: [
+            run({
+              parent_agent_id: "p",
+              phases: [
+                { index: 1, title: "p1", done: 0, total: 1, members: [node({ agent_id: "m" })] },
+              ],
+            }),
+          ],
+        },
+      }),
+    );
+    const parent = agentRow(main.children, "parent");
+    const inactive = inactiveKeys(main.children, NOW);
+    // run・phase は数えず member (m) のみ。done と done-child は表示しない。
+    expect(descendantCount(parent, inactive, false)).toEqual({ count: 1, dormant: false });
+    // on では done・done-child・m。
+    expect(descendantCount(parent, inactive, true)).toEqual({ count: 3, dormant: false });
+    // 子を持つ agent の形の行ごとの数。
+    expect([...descendantCounts(main, inactive, false).keys()].toSorted()).toEqual([
+      "agent:d",
+      "agent:p",
+      "main",
+    ]);
+  });
+
   test("子孫がすべて inactive なら、inactive を表示している間のみ dormant", () => {
     const main = tree(
       status({
@@ -656,6 +745,55 @@ describe("カウンターとラベルの幅 (DR-0072 §2)", () => {
     const solInactive = inactiveKeys(solChild.children, NOW);
     expect(labelChars(solChild, solInactive, false, open)).toBe(3);
     expect(labelChars(solChild, solInactive, true, open)).toBe(5);
+  });
+
+  test("ラベルの幅は、閉じた run と phase の member を数えず、選択中の TL で表示する inactive の行を数える", () => {
+    const status_ = status({
+      agent_tree: {
+        agents: [
+          node({ agent_id: "done", description: "done", state: "completed", model: "sonnet" }),
+        ],
+        workflows: [
+          run({
+            phases: [
+              {
+                index: 1,
+                title: "p1",
+                done: 0,
+                total: 1,
+                members: [node({ agent_id: "m", running_model: "claude-mythos-1" })],
+              },
+            ],
+          }),
+        ],
+      },
+    });
+    const closedRuns = (row: TreeRowView): boolean => row.kind !== "run" && row.kind !== "phase";
+    const plain = buildAgentTree({ sid: "s1", status: status_, current: null });
+    const plainInactive = inactiveKeys(plain.children, NOW);
+    // main (?) のみ: done (sonnet) は表示せず、m (mythos) は閉じた run の中。
+    expect(labelChars(plain, plainInactive, false, closedRuns)).toBe(1);
+    // run と phase を開くと m (mythos)。
+    expect(labelChars(plain, plainInactive, false, () => true)).toBe(6);
+    // 選択中の TL の done は inactive でも表示する。
+    const selected = buildAgentTree({ sid: "s1", status: status_, current: { agentId: "done" } });
+    expect(labelChars(selected, inactiveKeys(selected.children, NOW), false, closedRuns)).toBe(6);
+  });
+
+  test("ラベルの幅は、系統を読み取れない長い id も上限の文字数まで", () => {
+    const main = tree(
+      status({
+        agent_tree: {
+          agents: [
+            node({ agent_id: "a", description: "a", running_model: "some-very-long-model-id" }),
+          ],
+          workflows: [],
+        },
+      }),
+    );
+    expect(labelChars(main, inactiveKeys(main.children, NOW), false, () => true)).toBe(
+      MODEL_LABEL_MAX_CHARS,
+    );
   });
 });
 

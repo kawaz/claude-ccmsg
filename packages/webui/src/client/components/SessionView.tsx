@@ -462,6 +462,7 @@ export function SessionView({
                       {...(peer?.last_activity_at !== undefined
                         ? { lastActivityAt: peer.last_activity_at }
                         : {})}
+                      sessionEnded={peer === undefined && agentForSid === undefined}
                       agent={agent}
                       active={active}
                       visible={active && tab === "timeline"}
