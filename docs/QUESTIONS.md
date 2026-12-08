@@ -71,13 +71,73 @@
 - [ ] a: 期間の切替は NAV-Q1 の結論に揃え、日数の切替は `replace`
 - [x] b: 現行のまま両方 `push`
 
-### NAV-Q5 room のメッセージアンカー
+### LG-Q1〜LG-Q7 ログインの識別子 (DR-0074) の未決
 
-現在は `push` であり、Timeline の位置選択（`replace`）と揃っていない（優先度低）。統括推しは **a**。
+案の比較は [DR-0074](./decisions/DR-0074-macos-login-identity.md) の「未決」の Q1〜Q7 (LG-Qn は同 DR の Qn に対応する)。LG-Q3・LG-Q5・LG-Q6 は、確認待ちの LG-C1 の結果で推奨が変わりうる。
 
-- [ ] a: `replace`（Timeline の位置選択に揃える）
-- [ ] b: 現行のまま `push`
+#### LG-Q1 各セッションの `asid` の取得経路
+
+統括推しは **a** (値がカーネルから得られ、hooks module の変更が不要で、旧版の module のセッションも対象になる)。
+
+- [ ] a: daemon が run の接続の相手から `LOCAL_PEERTOKEN` で読み取る
+- [ ] b: hooks module が `/usr/bin/id -A` と `sysctl` を実行し、`module_hello` に追加する
+
+#### LG-Q2 「現在のログイン」の定義
+
+統括推しは **c** (a は変化を検出できず、b は旧ログインの CLI の接続で値が入れ替わる)。
+
+- [ ] a: daemon の起動時の値
+- [ ] b: 最後に接続したクライアントの値
+- [ ] c: daemon と同じユーザの GUI のログイン (launchd の `gui/<uid>`)
+
+#### LG-Q3 「現在のログイン」の読み取り手段
+
+統括推しは **a** (解釈できない出力は「不明」として扱い、再起動しない)。旧ログインの daemon から動作するかは LG-C1 で確認する。
+
+- [ ] a: `launchctl print user/<uid>` の `gui asid`
+- [ ] b: `scutil` の `State:/Users/ConsoleUser` の `kCGSSessionAuditIDKey`
+- [ ] c: `auditon(A_GETSINFO_ADDR)` で `asid` を走査する
+
+#### LG-Q4 「現在のログイン」の変化の検出の方式
+
+統括推しは **a**。
+
+- [ ] a: 接続の契機 (別の `asid` の接続、Web UI の接続、セッションの起動の直前) と 60 秒ごとの読み取り
+- [ ] b: 60 秒ごとの読み取りの代わりに、`scutil` を常駐させて通知を待機する
+- [ ] c: 60 秒ごとの読み取りのみ
+
+#### LG-Q5 daemon を入れ替える経路
+
+統括推しは **b** (a のみでは Web UI のみの操作中に入れ替わらない)。b は DR-0002 §2 (launchd に登録しない) に一時ジョブの例外を追記する。旧ログインの daemon から `launchctl bootstrap` が成功するかは LG-C1 で確認する。
+
+- [ ] a: クライアント (`ensureDaemon`) による入れ替えのみ
+- [ ] b: クライアントによる入れ替えと、daemon が登録する launchd の一時ジョブによる入れ替え
+
+#### LG-Q6 一時ジョブの環境変数から除く値
+
+`LaunchInstanceID` の意味が未確認のため、LG-C1 の後に決める。
+
+- [ ] a: `SECURITYSESSIONID`・`LaunchInstanceID`・launchd のディレクトリを指す `SSH_AUTH_SOCK` の 3 つ
+- [ ] b: 別の一覧 (指定する)
+
+#### LG-Q7 GUI のログイン以外 (遠隔接続の端末など) で起動したセッションの扱い
+
+a の場合、警告の文「以前のログインで起動しています」は遠隔接続のセッションでは事実と異なるため、両方で成立する文に変更する。
+
+- [ ] a: 警告の対象とする
+- [ ] b: 警告を表示しない (session の `flags` で遠隔接続を判定する)
 
 ## 確認待ち
 
-(なし)
+### NAV-C1 Files 内でファイルを移動した後の「戻る」
+
+NAV-Q0 の裁定「Files の dir/file 選択は replace」をそのまま実装すると、Files 内で複数のファイルを移動した後の「戻る」は、直前のファイルではなく Files を開く前の画面に戻る。
+
+- [ ] a: この挙動でよい (裁定どおり)
+- [ ] b: ファイルの選択は `push` にする (「戻る」で直前のファイルに戻る)
+
+### LG-C1 ログアウト・ログインをまたいだ実機確認
+
+手順は [findings 2026-12-08-macos-login-identity](./findings/2026-12-08-macos-login-identity.md) の「所有者に依頼する実機確認」。ログの内容の確認は統括が行う。
+
+- [ ] a: 手順を実行し、`~/login-probe/log.txt` が作成された
