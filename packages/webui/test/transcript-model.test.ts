@@ -1269,6 +1269,77 @@ describe("parseTranscriptLines / queued-vs-delivered pairing", () => {
     expect(lines.map((l) => l.kind)).toEqual(["turn", "turn"]);
   });
 
+  // ターン中に入力した slash command は、queue-operation の enqueue に入力した
+  // ままの 1 行 (`/compact` や `/compact <引数>`) で記録され、実行時に
+  // `<command-name>` の user 行として配送される (実データの /compact で確認した
+  // 形。compact の行は compact_boundary → 要約 → caveat → command → stdout の順)。
+  // 両者は同じ入力なので、配送側の command 行を残して queued の写しを畳む。
+  const COMPACT_DELIVERY = (args: string) => [
+    jsonl(systemRow({ subtype: "compact_boundary", content: "Conversation compacted" })),
+    delivered("This session is being continued from a previous conversation.", {
+      isCompactSummary: true,
+      isVisibleInTranscriptOnly: true,
+    }),
+    delivered(
+      "<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>",
+      { isMeta: true },
+    ),
+    delivered(
+      `<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args>${args}</command-args>`,
+    ),
+    delivered("<local-command-stdout>\u001b[2mCompacted\u001b[22m</local-command-stdout>"),
+  ];
+
+  // 引数なしの command はユーザ発言の吹き出しにしない (DR-0058 §11 の 👤 の
+  // 対象外)。queued の写しが user-prompt の吹き出しとして残ると、ターン中に
+  // 入力した場合のみ吹き出しになる。
+  test("a queued bare slash command folds its queued copy against the delivered command row", () => {
+    const lines = parseTranscriptLines([
+      enqueue("/compact"),
+      jsonl(queueOperationRow({ operation: "dequeue", timestamp: "t" })),
+      ...COMPACT_DELIVERY(""),
+    ]);
+    expect(defined(lines[0], "the queue-operation line").kind).toBe("meta");
+    const command = defined(lines[5], "the delivered command line");
+    expect(command.kind).toBe("turn");
+    if (command.kind !== "turn") return;
+    expect(command.userMessageKind).toBe("slash-command-invocation");
+    expect(lines.filter(isUserTextTurn)).toHaveLength(0);
+  });
+
+  // 引数付きの command は配送側がユーザ発言 (slash-command-prompt) の吹き出し
+  // になるため、queued の写しが残ると同じ入力の吹き出しが 2 つ並ぶ。
+  test("a queued slash command with arguments keeps one user bubble", () => {
+    const lines = parseTranscriptLines([
+      enqueue("/compact 未解決の論点を中心に残す"),
+      jsonl(queueOperationRow({ operation: "dequeue", timestamp: "t" })),
+      ...COMPACT_DELIVERY("未解決の論点を中心に残す"),
+    ]);
+    expect(defined(lines[0], "the queue-operation line").kind).toBe("meta");
+    const bubbles = lines.filter(isUserTextTurn);
+    expect(bubbles).toHaveLength(1);
+    const [bubble] = bubbles;
+    expect(bubble?.kind === "turn" ? bubble.userMessageKind : null).toBe("slash-command-prompt");
+  });
+
+  // 別の command や別の引数の配送行とは組にしない (`/model` の引数と配送行の
+  // 引数が異なる実データがある)。queued の写しがその入力の唯一の記録になる。
+  test("a queued slash command is not paired with another command line", () => {
+    const lines = parseTranscriptLines([
+      enqueue("/model fable"),
+      delivered(
+        "<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>opus</command-args>",
+      ),
+      enqueue("/compact"),
+      delivered(
+        "<command-name>/clear</command-name>\n            <command-message>clear</command-message>\n            <command-args></command-args>",
+      ),
+    ]);
+    expect(lines.map((l) => l.kind)).toEqual(["turn", "turn", "turn", "turn"]);
+    const queued = defined(lines[0], "the queued /model line");
+    expect(queued.kind === "turn" ? queued.queuedContent : null).toBe("/model fable");
+  });
+
   // Index alignment is load-bearing: the Timeline components key every entry by the
   // matching `lineByteOffsets` index, so a paired row is demoted to meta
   // rather than removed from the array.

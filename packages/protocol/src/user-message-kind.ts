@@ -73,10 +73,17 @@ const COMMAND_NAME_TAG_RE = /<command-name>([\s\S]*?)<\/command-name>/;
 const COMMAND_ARGS_TAG_RE = /<command-args>([\s\S]*?)<\/command-args>/;
 
 export function parseSlashCommandPrompt(text: string): { command: string; args: string } | null {
+  const parsed = parseSlashCommand(text);
+  return parsed !== null && parsed.args !== "" ? parsed : null;
+}
+
+/** `<command-name>` を持つ user 行から、コマンド名と引数本文を取り出す
+ * (`<command-name>` が無いか空なら null)。引数本文は前後の空白を除いたもので、
+ * `<command-args>` が無いか空の場合 (引数なしの slash command) は空文字列。 */
+export function parseSlashCommand(text: string): { command: string; args: string } | null {
   const name = text.match(COMMAND_NAME_TAG_RE)?.[1]?.trim();
   if (!name) return null;
-  const args = text.match(COMMAND_ARGS_TAG_RE)?.[1]?.trim();
-  if (!args) return null;
+  const args = text.match(COMMAND_ARGS_TAG_RE)?.[1]?.trim() ?? "";
   return { command: name, args };
 }
 
