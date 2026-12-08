@@ -1,6 +1,6 @@
 # DR-0073: エージェントの Timeline に main と同じメッセージごとのリンク・開いた時の末尾・一番下へのボタンを持たせ、agy の子孫も同じ URL で開く
 
-- Status: Accepted (2026-12-07、kawaz) — ✅ 実装済み (URL は `locator.ts` の `parseUrl` / `agentTimelineHref` / `positionHref`、位置は `usePositionPin.ts`、agy の会話の TL は `AgyTimeline.tsx` が `useTranscriptLoader` / `useLiveTailSubscription` / `usePositionPin` / `usePositionLanding` / `useStickToBottom` / `useTimelineFolds` と `LoadOlder.tsx` の `useLoadOlder` / `LoadOlderButtons`、`ScrollButtons.tsx` の `ToolbarEdgeButtons` / `ToBottomPill` を使う、行の位置は `agy-transcript.ts` の `stepPosition`、fold の既定は `timeline-auto-open.ts` の `defaultTimelineAutoOpen` / `foldGroupShouldAutoOpen` と `context.ts` の `useAgentRequestOpen`、daemon の範囲の確認は `agy-view.ts` の `brainDirOf`、agy の transcript の範囲読み込みは `agy-view.ts` の `readAgyTranscript`、子孫の transcript の監視は `agy-transcript-follow.ts` の `watchTranscript`)
+- Status: Accepted (2026-12-07、kawaz) — ✅ 実装済み (URL は `locator.ts` の `parseUrl` / `agentTimelineHref` / `positionHref`、位置は `usePositionPin.ts`、agy の会話の TL は `AgyTimeline.tsx` が `useTranscriptLoader` / `useLiveTailSubscription` / `usePositionPin` / `usePositionLanding` / `useStickToBottom` / `useTimelineFolds` と `LoadOlder.tsx` の `useLoadOlder` / `LoadOlderButtons`、`ScrollButtons.tsx` の `ToolbarEdgeButtons` / `ToBottomPill` を使う、行の位置は `agy-transcript.ts` の `stepPosition`、fold の既定は `timeline-auto-open.ts` の `defaultTimelineAutoOpen` / `foldGroupShouldAutoOpen` と `context.ts` の `useAgentRequestOpen`、daemon の範囲の確認は `agy-tree.ts` の `AgyTrees.scope`、agy の transcript の範囲読み込みは `agy-view.ts` の `readAgyTranscript`、子孫の transcript の監視は `agy-transcript-follow.ts` の `watchTranscript`)
 - Date: 2026-12-08
 
 「Decision」は kawaz 2026-12-07 の決定をそのまま書いたもの。「Decision の細部 (統括 2026-12-08)」は、kawaz の決定で決まっていなかった点を統括が決めたもの。「追加の決定 (2026-12-08)」は、実装の後に kawaz と統括が決めたもの (§11・§13 は kawaz、§12 は統括)。「エージェントの TL」は claude の subagent / teammate / workflow の agent の TL ([DR-0025](./DR-0025-workflow-drilldown.md) §6) と、agy の会話の TL ([DR-0066](./DR-0066-agy-conversation-tool.md) §12) を指す。
@@ -52,7 +52,7 @@ agy の会話の TL の URL は `/s/<sid>/timeline/agent/agy/<conversationId>`�
 - 子を辿る時、子の id が daemon の会話の記録 (`<state dir>/agy/<id>/conversation.json`) を持ち、その `created_by` がリクエストの `sid` でない会話は、子として辿らない (別のセッションの会話を、自分の会話の子として読ませない)
 - 残る経路: daemon の記録を持たない brain の会話は、自分の会話の `subagents/` に偽の記録を配置すれば、子として読める。親子関係は brain の内容だけでは裏付けられない
 - 読み取りは symlink を辿る ([DR-0008](./DR-0008-workspace-file-access.md)、§13): 会話のディレクトリ・`.system_generated`・`logs`・`subagents`・`steps`・transcript・`subagents/` の中の記録のファイル・`steps/<n>/output.txt` が symlink でも、要求のパスの字面で範囲内かを判定して読む
-- 購読中は、範囲を確認した結果 (その会話のディレクトリ) を購読に保持し、同じ接続・同じセッションの `agy_step_output_read` で再利用する。探索の件数・深さの上限は設けない
+- 範囲の確認は、daemon がセッションの状態として保持している子孫の木を参照し、リクエストのたびに記録を走査しない。木にまだ無い子 (作成直後) へのリクエストでは、その時点で 1 回のみ記録を確認して木に取り込む ([DR-0072](./DR-0072-agent-tree-one-tree.md) の追加の決定 2)。探索の件数・深さの上限は設けない
 
 ### 2. メッセージごとのリンク
 
@@ -154,7 +154,7 @@ kawaz 2026-12-08: 読み取りは symlink を辿る ([DR-0008](./DR-0008-workspa
 - 範囲内かは、要求されたパスの字面で判定する (DR-0008 §3 の読み出しと同じ方式)。`agy_step_output_read` は `steps/<step>/output.txt` を、`step` が整数のため字面で会話の `steps/` の中のパスとして組み立て、実体のパスとは比較しない
 - 子の記録 `subagents/<id>.json` は、symlink でも辿って読む
 - 別のセッションが開始した会話を子として辿らない検査 (§1 の `created_by` の照合) は維持する
-- パスの字面での範囲外への脱出 (`..` を含む id など) は、引き続き拒否する (`agy-view.ts` の `conversationDir`)
+- パスの字面での範囲外への脱出 (`..` を含む id など) は、引き続き拒否する (`agy-tree.ts` の `conversationDir`)
 
 ## 影響を受ける既存の記述
 
@@ -170,7 +170,7 @@ kawaz 2026-12-08: 読み取りは symlink を辿る ([DR-0008](./DR-0008-workspa
 
 - claude の agent の TL は、開いた時の末尾と一番下へのボタンを既に持つので、足すのはメッセージごとのリンク (§2) と fold の既定 (§5)。agy の会話の TL は §2〜§5 の全部を足す
 - エージェントの TL の URL が位置を持つようになる
-- agy の子孫の TL を返すために、daemon が親の会話の `subagents/` を読んで、その id が子孫かを確かめる
+- agy の子孫の TL を返すために、daemon が親の会話の `subagents/` を読んで構築し保持している子孫の木で、その id が子孫かを確認する (DR-0072 の追加の決定 2)
 - agy の会話の TL は、長い会話でも末尾の範囲のみ読み込む (§11)。読み込み済みの範囲に無い step の位置付きの URL は、過去分を読み込んでも自動では着地しない (末尾へ移動する)
 
 ## 関連
@@ -184,4 +184,4 @@ kawaz 2026-12-08: 読み取りは symlink を辿る ([DR-0008](./DR-0008-workspa
 - [DR-0066](./DR-0066-agy-conversation-tool.md) §12 — agy の会話の TL
 - [DR-0072](./DR-0072-agent-tree-one-tree.md) §8 — agy の子孫を木に出すこと
 - [webui-url-grammar](../design/webui-url-grammar.md) — URL の文法
-- `packages/webui/src/client/locator.ts` (`agentTimelineHref`、`parseUrl`)、`packages/webui/src/client/components/timeline/AgyTimeline.tsx`、`packages/webui/src/client/components/timeline/LoadOlder.tsx`、`packages/webui/src/client/agy-transcript.ts`、`packages/daemon/src/agy-view.ts`、`packages/daemon/src/agy-transcript-follow.ts`
+- `packages/webui/src/client/locator.ts` (`agentTimelineHref`、`parseUrl`)、`packages/webui/src/client/components/timeline/AgyTimeline.tsx`、`packages/webui/src/client/components/timeline/LoadOlder.tsx`、`packages/webui/src/client/agy-transcript.ts`、`packages/daemon/src/agy-view.ts`、`packages/daemon/src/agy-tree.ts`、`packages/daemon/src/agy-transcript-follow.ts`

@@ -89,6 +89,7 @@ flowchart LR
   - 深い段 (深さ 1 以上): transcript の mtime が 2 分以内なら `active`、それより古ければ `stopped`
   - workflow の member: §1 の掘り下げの state (無ければ深い段と同じ mtime 推定)
 - `last_activity_ms` は `agent-<agentId>.jsonl` の mtime (無ければ `meta.json` の mtime)。ノードの `name` / `running_model` / `effort` は DR-0020 Addendum 2026-11-06 に従う
+- run の `parent_agent_id` は、その run の `Workflow` の結果 (`toolUseResult.runId`) を transcript に持つ subagent / teammate の agent id。main の transcript にある run と、どの transcript にも無い run では省略する ([DR-0072](./DR-0072-agent-tree-one-tree.md) の追加の決定 1)
 - `subagents/` が存在しないか、2 群がどちらも空なら `agent_tree` 自体を省略する
 
 ### 3. wire の形
@@ -98,7 +99,7 @@ flowchart LR
 | `session_status` `workflows[]` | `run_id` | §1 で検証済みの `wf_XXXXXXXX-XXX` |
 | 同 | `phases[]` | `{ title, done, total }`。run の state がある時のみ |
 | 同 | `agents[]` | `{ agent_id, state, label?, model?, agent_type?, tokens?, tool_calls?, phase_index?, phase_title?, last_tool?, result_preview?, error?, started_at?, duration_ms? }`。`state` は state 由来の `done` / `error` / `progress` と journal 由来の `running` (open set)。`last_tool` は `<lastToolName>: <lastToolSummary>` (片方のみならそれ) |
-| `session_status` | `agent_tree` | `{ agents[], workflows[] }` (§2)。ノードは `AgentTreeNode` (`agent_id` / `kind` (`teammate` / `subagent` / `workflow_member`) / `state` / `spawn_depth` / `children` / `teammate_name?` / `workflow_id?` / `last_activity_ms?`、`meta.json` 由来の `name?` / `agent_type?` / `description?` / `color?` / `model?` / `team_name?`、agent transcript 末尾から読む `running_model?` / `effort?` (DR-0020 Addendum 2026-11-06)) |
+| `session_status` | `agent_tree` | `{ agents[], workflows[] }` (§2)。run は `workflow_id` / `done` / `total` / `phases[]` / `unassigned[]` / `last_activity_ms?` / `parent_agent_id?`。ノードは `AgentTreeNode` (`agent_id` / `kind` (`teammate` / `subagent` / `workflow_member`) / `state` / `spawn_depth` / `children` / `teammate_name?` / `workflow_id?` / `last_activity_ms?`、`meta.json` 由来の `name?` / `agent_type?` / `description?` / `color?` / `model?` / `team_name?`、agent transcript 末尾から読む `running_model?` / `effort?` (DR-0020 Addendum 2026-11-06)) |
 | `transcript_read` | `agent_id` / `run_id` / `teammate` | §4。`before` / `after` / `max_bytes` と併用 |
 | `transcript_subscribe` / `transcript_unsubscribe` | `agent_id` / `run_id` / `teammate` | §4。`transcript_read` と同じ形式で agent を指定 |
 | `ev:"transcript"` | `agent_id` / `run_id` / `teammate` | §4。agent の行イベントのみ、購読時と同じ指定を付与 |
@@ -164,13 +165,14 @@ flowchart LR
   - 本体 (TL、Files プレビュー) の下限幅は 17rem とし、左ペインを広げても本体 (スマホ幅では画面内の可視部分) はこれより狭くならない (スプリッター上限、kawaz 2026-11-23)。Timeline ツールバーの ☰ とバッジ列が 1 段、日付帯が 2 段に収まる幅 (幅 390 実測) で、`app.css` の `--pane-body-min` 1 箇所で管理する。比率が残り幅に食い込む時は左ペイン側が縮む (比率は JS が記憶し、下限・上限は `app.css` のみが持つ)
   - Files プレビューヘッダは 1 行に収まらない場合、部品単位で次行へ折り返す (kawaz 2026-11-23: 重なりや欠けを作らない)。ボタン類は縮めず、パス表示は配置行の残り幅を名前の長さまで使い、不足分は省略記号で切る
 
-#### Agents / Workflows の表示
+#### エージェントと workflow の表示
 
-- Agents の行と state ごとの区画は DR-0020 Addendum 2026-11-06 に従う
-- **Workflows**:
-  - run は `total === 0` または `done < total` なら実行中として並べ、それ以外は「完了 (N)」に畳む (既定で閉)
-  - run 行には `workflow_id`、`done/total` (全完了なら先頭に ✓)、配下のエラー数を表示する。展開すると phase 行 (`index`、title、`done/total`) が並び、`total === 0` の phase は淡色で展開不可。`unassigned` は「(phase 未確定)」の下に並ぶ。run と phase は既定で閉
-  - member 行にはノード見出し (下記)、model (agent tree ノードの model / effort、無ければ §1 の `agents` の `model`)、`tokens` (`12k tok`)、§1 の state を表示する
+- エージェント一覧の木 (main を根とした 1 本の木)・行の形・並び・inactive の表示の切り替えは [DR-0072](./DR-0072-agent-tree-one-tree.md) に従う
+- **workflow の run** (DR-0072 の追加の決定 1):
+  - run は main の直下、または run を開始した agent (`parent_agent_id`) の行の下に配置し、その下に phase、その下に member を配置する
+  - run 行には点、`workflow_id`、`done/total` (全完了なら先頭に ✓)、配下のエラー数を表示する。phase 行には `index`、title、`done/total` を表示し、`total === 0` の phase は淡色で展開不可。`unassigned` は「(phase 未確定)」の下に並ぶ。run と phase は既定で閉
+  - `total === 0` または `done < total` の run は動作中、それ以外は終了した run とし、`[ ] inactive を表示` が off の場合は終了した run を表示しない
+  - member 行は他の agent と同じ形 (DR-0072 §2) で、model は agent tree ノードの model / effort、無ければ §1 の `agents` の `model`。state は §1 の掘り下げの state
   - pause / resume により同一 run が複数の Workflow 結果を持つ場合は、`run_id` ごとに 1 つへ集約して読む
 - **ノード見出しとリンク**: 見出しは `teammate_name` → `description` → `agent_type` → `agent_id` の優先順で選ぶ。見出しはその agent の TL へのリンクとし、teammate は名前、workflow member は `agent_id` + `workflow_id`、それ以外は `agent_id` で指定する (§7)。現在表示中の agent 行は強調表示する
 - **Timeline の 🤖 カードからのリンク**: 展開時ヘッダの名前を、teammate は名前で、workflow agent は §1 の `agents` の `label` で引いて TL へのリンクにする。teammate 名と重複する label や、複数 agent に同一 label がある場合はリンクにしない。pause / resume で重複した項目は `run_id` で 1 つにまとめてから数える

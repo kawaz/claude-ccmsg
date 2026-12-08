@@ -1,9 +1,9 @@
 # DR-0072: エージェントツリーを main を根とした 1 本の木にし、行を `{statusdot} [{model}/{effort}] {dur} {name}` の 1 つの形にする
 
-- Status: Accepted (2026-12-07、kawaz) — ⬜ 未実装
+- Status: Accepted (2026-12-07、kawaz) — ✅ 実装済み (木の構築・行・並び・inactive は webui の `agent-tree-rows.ts`、描画は `AgentTreePanel.tsx`。agy の子孫の木と範囲の確認は daemon の `agy-tree.ts` の `AgyTrees`、workflow の run を開始した agent は `session-status.ts` の `readAgentTree`、agy の `description` は protocol の `agy.ts` と daemon の `agy.ts`)
 - Date: 2026-12-08
 
-「Decision」は kawaz 2026-12-07 の決定をそのまま書いたもの。「Decision の細部 (統括 2026-12-08)」は、kawaz の決定で決まっていなかった点を統括が決めたもの。[DR-0020](./DR-0020-session-status-tab.md) の「Addendum 2026-11-06: agent tree パネルの行」を置き換える。「確かめたこと」は起草の時に記録と実装を読んで確かめた事実で、決定ではない。
+「Decision」は kawaz 2026-12-07 の決定をそのまま書いたもの。「Decision の細部 (統括 2026-12-08)」は、kawaz の決定で決まっていなかった点を統括が決めたもの。「追加の決定」は、実装の時に統括が決めたもの。[DR-0020](./DR-0020-session-status-tab.md) の「Addendum 2026-11-06: agent tree パネルの行」を置き換える。「確かめたこと」は起草の時に記録と実装を読んで確かめた事実で、決定ではない。
 
 ## Context
 
@@ -181,8 +181,14 @@ kawaz の決定 (上の Decision) で決まっていなかった点を、統括�
 ### 15. agy の子
 
 - `state` が `SUBAGENT_STATE_KILLED` の子は inactive
-- `SUBAGENT_STATE_ALIVE` は生死を表さない (「確かめたこと」) ので、その子は idle として §5 の 30 分の規則に掛ける。時刻は子の transcript の最後の行の時刻
-- 子が今動いているかの見分け方は未確認。実装の時に、動いている子の transcript を観測して決める
+- `SUBAGENT_STATE_ALIVE` は生死を表さない (「確かめたこと」) ので、その子は、動いている場合 (下記) を除き idle として §5 の 30 分の規則に掛ける。時刻は子の transcript の最後の行の時刻 (`created_at`)
+- 子が今動いているかは、次の 3 つが揃うことで判定する (追加の決定 3):
+  - 根の会話 (daemon が開始した会話) にプロセスが居る。子は根の会話の `agy` のプロセスの中で動き、自分の出力もプロセスも持たない ([findings](../findings/2026-12-08-agy-child-transcript-watch.md)、DR-0073 §10)
+  - `state` が `SUBAGENT_STATE_KILLED` でない
+  - 子の transcript の最後の行が turn の途中: turn の終わりの行 (tool を呼ばない `PLANNER_RESPONSE`、または `ERROR_MESSAGE`) でない。行がまだ無い子は、最初の turn の途中とする
+- 判定の根拠 (`~/.gemini/antigravity-cli/brain/` の既存の記録の読み取り、2026-12-08): 26 の親の会話の子の transcript 90 件の最後の行は、tool を呼ばない `PLANNER_RESPONSE` が 72 件 (`ALIVE` 65・`KILLED` 7)、`GENERIC` (tool の結果) が 16 件 (`ALIVE` 9・`KILLED` 7)、tool を呼ぶ `PLANNER_RESPONSE` が 1 件 (`ALIVE`)、`ERROR_MESSAGE` が 1 件 (`KILLED`)。どの子の transcript でも、tool を呼ばない `PLANNER_RESPONSE` の次の行は、次の turn の入力 (`SYSTEM_MESSAGE`、1 件) か `ERROR_MESSAGE` (3 件) だけだった。findings の観測で動いていた子 (`ddedb4e6…`) の transcript は、tool を呼ぶ `PLANNER_RESPONSE` と `GENERIC` が交互に伸び、tool を呼ばない `PLANNER_RESPONSE` で終わり、その時刻に親の会話に `SYSTEM_MESSAGE` が届いていた
+- 限界: 動いている最中の子を観測したのはこの 1 件のみ (動いている会話は用意できないため、既存の記録から判定した)。最後の行が turn の途中の子 (記録の 17 件、うち `KILLED` 7) は、turn の途中で止まったもの (根のプロセスの終了や kill) と読めるが、それぞれの根のプロセスがその時に居たかは確認していない。根のプロセスが居ない場合は、動いていないと判定する。根のプロセスが居る間に子の turn が途中で止まった場合 (kill されずに中断された場合) は、動いていると誤って判定しうる。孫は記録に無く、同じ形で判定できるかは未確認
+- 親の会話に結果待ちの依頼があるかは判定に使わない: 親は `invoke_subagent` の結果 (子を起動したこと) を受け取った後、tool を呼ばない `PLANNER_RESPONSE` で turn を終え、子が終わると `SYSTEM_MESSAGE` で起こされる (findings の観測の親 `f2396c1f…`)。子が動いている間、親に結果を待つ依頼は残らない
 - 子の model と effort は、子の transcript の最後の `PLANNER_RESPONSE` の行の `model` から読む
 
 ### 16. agy の会話の木の位置
@@ -210,23 +216,60 @@ kawaz の決定 (上の Decision) で決まっていなかった点を、統括�
 
 [DR-0054](./DR-0054-timeline-day-bands.md) §4 の「本体が待っている agent の数」の数え方は変えない。
 
+## 追加の決定 (統括 2026-12-08)
+
+### 追加の決定 1. Workflows を木に含める
+
+kawaz 2026-12-08 は判断を統括に委任した。
+
+- Workflows の節は廃止し、workflow の run を main の直下、または run を開始した agent の行の下のノードとする。その下に phase、その下に member (agent) を配置する
+- run を開始した agent は、その run の `Workflow` の結果 (`toolUseResult.runId`) を transcript に持つ subagent / teammate とする。daemon が `agent_tree` の run に `parent_agent_id` として付ける ([DR-0025](./DR-0025-workflow-drilldown.md) §2)。main の transcript にある run と、どの transcript にも無い run は main の直下
+- member の行は他の agent と同じ形 `{statusdot} [{model}/{effort}] {dur} {name}`。run と phase の行は agent ではないため `[{model}/{effort}]` を持たず、run は点・run 名・進行状況、phase は index・title・進行状況を表示する (Workflows の節が表示していた情報を維持する)。run と phase は既定で閉じる
+- 並び: run と phase は、同じ層の agent の行の後に配置し、その中では最後に動作した時刻の新しい順とする (phase の時刻は配下の member の最も新しい時刻)
+- `[ ] inactive を表示` が off の場合、終了した run (`done < total` でも `total === 0` でもない run) は表示しない。動作中の member を持つ run は表示する
+
+### 追加の決定 2. agy の子孫の情報は daemon がセッションの状態として保持する
+
+- daemon は、セッションが開始した agy の会話ごとに、子孫の木 (親子関係、`role`、`typeName`、`state`、model、最後の行の時刻、最後の行が turn の途中か) を構築し、session status の `agy_conversations` の各会話の `descendants` として webui に配信する。会話の名前 (`description`) と、会話を開始した agent (最初の依頼の届け先の agent id、`agent_id`、§16) も同じく配信する
+- 木は初めて必要になった時 (session status の応答、範囲の確認) に 1 回読み、以後はイベントでのみ読み直す (時間による確認はしない): 根の会話の `agy` の出力の行と、根の会話にプロセスが居る間に通知される `subagents/` ディレクトリ (根と各子孫) と子孫の `logs/` の変更。子孫は根の会話のプロセスの中で動くため、プロセスが居ない間は変わらない。読み直しのたびに木の全体を `agy` の記録から読むので、`fs.watch` が監視の作成直後の変更を通知しなかった場合 ([findings](../findings/2026-12-08-agy-child-transcript-watch.md)) も、次の変更の通知でその差分を取り込む。子孫の transcript は前回の読み込みの位置から続きを読む
+- 木が変わった時と、会話の記録 (プロセスの有無、依頼の数) を保存した時に、開始したセッションの session status を配信する
+- `agyid` 付きの `transcript_read` / `transcript_subscribe` と `agy_step_output_read` の範囲の確認 (その会話がセッションの開始した会話か、その子孫か) は、この保持している木を参照する。リクエストのたびに会話の記録と `subagents/` を走査しない。木にまだ反映されていない子 (作成直後) へのリクエストは、その時点で 1 回のみ記録を確認して木に取り込む
+- 読み取りは symlink を辿る ([DR-0008](./DR-0008-workspace-file-access.md)、DR-0073 §13)。別のセッションが開始した会話を子として辿らない検査は維持する
+
+### 追加の決定 3. agy の子が動いているかの判定
+
+§15 の「実装の時に決める」を、既存の記録から決めた。判定・根拠・限界は §15 に記載した。
+
+## 実装で決めた点 (2026-12-08、統括の確認待ち)
+
+DR に記載の無い点で、実装の時に次のとおりにした。
+
+- workflow の member の `pending` (まだ始まっていない) は idle として §5 の 30 分の規則に掛ける (時刻の無い member は inactive)
+- phase の行は、配下の行がすべて inactive の時に inactive とする。動作中の run は、祖先の行の「動いている子孫」に数える
+- 表示しない行の子孫は、inactive でなくても表示しない (動いている子孫を持つ行は §5 のとおり表示されるので、動いている行は必ず表示される)
+- `[ ] inactive を表示` と `(N live / M)` の行は、main 以外の行が 1 つも無い間は配置しない
+- 根の main の行の点は、セッションの turn が応答中なら動いている色、待機中なら idle の色、hooks module の無いセッションでは分からない色。dur はセッションの一覧の行と同じ `last_activity_at` からの経過
+- workflow の member の行には、Workflows の節が表示していた tokens と state の注記を表示しない (§2 の行の形にそろえる)
+- `role` を持たない agy の子の名前は `agyid:<先頭 8 字>`
+- 同じ親の agy の子は、daemon が id の順に並べて配信する (webui は §4 の規則で並べ直す)
+
 ## 影響を受ける既存の記述
 
+次の記述を、この DR の決定に合わせて修正した。
+
 - [DR-0020](./DR-0020-session-status-tab.md) の「Addendum 2026-11-06: agent tree パネルの行」: この DR への参照に置き換えた
-- [DR-0025](./DR-0025-workflow-drilldown.md) §6 の「Agents の行と state ごとの区画は DR-0020 Addendum 2026-11-06」: 置き換えた Addendum を指している
-- [DR-0054](./DR-0054-timeline-day-bands.md) §4 の「本体が待っている agent の数」: 数え方を、置き換えた Addendum の `active` の区画で説明している (数え方の条件そのものは同じ箇条に書いてあり、§19 のとおり変えない)
-- [DR-0066](./DR-0066-agy-conversation-tool.md) §3・§4・§8・§12・§13: §7 と §17 のとおり
+- [DR-0025](./DR-0025-workflow-drilldown.md) §2・§3・§6: run の `parent_agent_id` と、エージェントと workflow の表示 (追加の決定 1)
+- [DR-0054](./DR-0054-timeline-day-bands.md) §4 の「本体が待っている agent の数」: 区画を使わない説明にした (数え方の条件は §19 のとおり変えない)
+- [DR-0066](./DR-0066-agy-conversation-tool.md) §3・§4・§8・§12・§13: §7 と §17 のとおり。§12 の範囲の確認は追加の決定 2
+- [DR-0073](./DR-0073-agent-timeline-links-and-scroll.md) §1・§13 と Consequences: 範囲の確認は保持している木を参照する (追加の決定 2)
 
 ## Consequences
 
 - 行の形が 1 つになり、最上段の行と配下の行の作り分け (`underModelHeading`) と、区画の開閉の状態が無くなる
-- agy の会話が Agents と同じ木に入り、agy の節は無くなる
-- agy の子孫を木に出すために、daemon が `brain/<親の id>/.system_generated/subagents/` と子の transcript を読むことになる。子は daemon の会話の記録を持たない
+- agy の会話と workflow の run が agent と同じ木に入り、agy の節と Workflows の節は無くなる
+- agy の子孫を木に出すために、daemon が `brain/<親の id>/.system_generated/subagents/` と子の transcript を読み、子孫の木を保持する。子は daemon の会話の記録を持たない。根の会話にプロセスが居る間は、根と子孫のディレクトリを監視する
 - 系統の表 (§4) は model が出るたびに手で更新する
-
-## 未決
-
-- Workflows の節 (run → phase → member) を main を根とした木に入れるか、別の節のまま残すか (kawaz の裁定待ち)
+- agy の tool の `description` の追加で protocol の版 (`PROTOCOL_VERSION`) の minor を更新した (hooks の bundle が変わるため、DR-0002 §4)
 
 ## 関連
 

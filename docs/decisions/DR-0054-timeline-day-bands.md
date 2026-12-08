@@ -104,7 +104,7 @@ flowchart TD
 - **文言と起点**: `3時間（3h20m）` (1 分未満は括弧省略、支援技術ラベル `最後のターンから3時間20分`)。起点は読込済み transcript の最終時刻付き行の `timestamp` とし、resume / `/clear` でリセットされる module の `idle.since` は使わない。`useSecondTick` で毎秒更新する。module 非搭載・status 未着時は推測表示しない
 - **本体待機中の稼働 agent 数** (kawaz 2026-11-24「メインが何かを待ってるのか単にとまってるのかの見分けとして、最後に出てる `⚫︎ 1 active agent[s]` `1分（1m23s）` みたいなのを出す」「時間が day 系の仲間のパーツだよ」「workflow の run を待ってるなら出すんじゃね？」):
   - 本体 TL で末尾経過時間が出ている間、稼働中の teammate・subagent・workflow run が 1 以上あれば、点線継ぎ目の上に `● 1 active agent` / `● 2 active agents` を左寄せ表示する (kawaz 2026-11-25「N active agents / : / 1分 () とかの位置の方が良い」)
-  - 件数は Timeline のエージェント一覧 ([DR-0025](./DR-0025-workflow-drilldown.md)) と同じ `agent_tree` から数える: Agents 節の最上位 `active` 区分 (自身または配下が `active` / `running` / `progress` / `spawned`。kawaz 2026-11-24「live と spawned は初期プロンプトで動いてるか一度ターンが終わって 2 度目以降の指令で動いてるかの違いしかない」) + Workflows 節の live run 数 (run 単位で 1、内部 agent は数えない)
+  - 件数は Timeline のエージェント一覧 ([DR-0072](./DR-0072-agent-tree-one-tree.md)) と同じ `agent_tree` から数える: `agent_tree.agents` の最上位の agent のうち、自身または配下が `active` / `running` / `progress` / `spawned` のもの (kawaz 2026-11-24「live と spawned は初期プロンプトで動いてるか一度ターンが終わって 2 度目以降の指令で動いてるかの違いしかない」) + 終了していない workflow の run の数 (run 単位で 1、内部 agent は数えない)。エージェント一覧の行の inactive の判定 (DR-0072 §5) とは別の数え方で、DR-0072 §19 のとおり変えない
   - ドットは `.status-teammate-dot-active` (`--success` + 脈動)、サイズ・文字色・余白は応答中行 (`.tl-turn-responding`) に揃える (kawaz 2026-11-25「同じ位置に応答中… みたいなカウントアップが表示されるやつと同じサイズで良い」)。文字列は `data-label` の CSS 生成内容で描く
   - 行自体をボタンとし、押下でエージェント一覧の ☰ (`SessionPaneToggle`、DR-0025 §6) と同じ開閉を行う (kawaz 2026-11-25「開くボタンが遠くて面倒」)
   - 出入りによる 1 行高さ変化時、末尾付近の読み手は `useStickToBottom` の `endShape` で即時末尾維持する (遡り中は動かさない)

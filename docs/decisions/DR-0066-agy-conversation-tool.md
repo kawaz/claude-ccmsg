@@ -214,6 +214,7 @@ op:      "run" | "status" | "abort"                                  (必須)
 agyid:   string                                                      # run が返した id
 seq:     integer
 prompt:  string
+description: string                                                  # 新規会話の短い名前
 model:   <daemon の一覧の系列名>                                     # "hydrogen" | "neon" | "carbon"
 effort:  <daemon の一覧に出た強さ>                                   # "low" | "medium" | ...
 cwd:     string
@@ -225,13 +226,14 @@ field の組み合わせ制約は schema に書かず、handler 側の valibot �
 
 | 呼び出し | 必須 field | 任意 field |
 |---|---|---|
-| `run` (新規会話) | `prompt`<br>`model` | `effort`<br>`cwd`<br>`dirs`<br>`verbose` |
+| `run` (新規会話) | `prompt`<br>`description`<br>`model` | `effort`<br>`cwd`<br>`dirs`<br>`verbose` |
 | `run` (続き) | `agyid`<br>`prompt` | `verbose` |
 | `status` (会話指定) | `agyid` | `seq`<br>`verbose` |
 | `status` (自分が始めた会話の一覧) | なし | なし |
 | `abort` | `agyid` | なし |
 
-- 表に無い field を含めた呼び出しは拒否する。続きの `run` に `model` 等を書かれた際に黙って捨てると、呼び出し元が適用されたと誤認するため (DR-0018 §3.2 と同理由、K4)
+- 表に無い field を含めた呼び出しは拒否する。続きの `run` に `description`・`model` 等を書かれた際に黙って捨てると、呼び出し元が適用されたと誤認するため (DR-0018 §3.2 と同理由、K4)
+- `description` は Agent ツールの `description` と同じ役割の短い名前で、エージェント一覧の会話の行の名前に表示される ([DR-0072](./DR-0072-agent-tree-one-tree.md) §7・§17)。新規会話の `run` で必須、空は不可、長さの上限は設けない。会話記録に保存し (§4)、`status` の応答に含める (§8)
 - `model` は agy モデル系列名、`effort` は強度 (K2)。schema の enum 選択肢は daemon が取得した一覧から動的生成する (下記「モデルの一覧と系列名」)。`effort` 省略時は `medium`。指定系列に該当強度が無い場合はエラーにせず最も近い利用可能強度へ丸める (下方向優先、無ければ上方向。例: `carbon` の `xhigh` / `max` → `high`)。強度概念の無い系列では `effort` 指定を無視して起動する (kawaz 2026-11-29「対応モデルがない effort はそのモデルで利用可能な上下 effort に cap して勝手に適用する。エラーを返すのは単なる往復コンテキストの無駄」)
 - `cwd` は実在するディレクトリの絶対パス。省略時は呼び出し元セッションのプロジェクトディレクトリ (daemon 保持の cwd)。`dirs` 省略時は同じくその 1 つ (`cwd` と重複すれば追加しない)。`[]` 指定は追加なし
 - `dirs` の `write` は必須。ホスト実行版が受理するのは `write: true` かつ `containerpath` 無しの要素のみで、それ以外を含む `run` は拒否する (§11、Q4)
@@ -258,7 +260,7 @@ module は入力検証後、`op` ごとの daemon op (`agy_run` / `agy_status` /
 
 | ファイル | 内容 |
 |---|---|
-| 会話レコード | `created_at`、`created_by` (開始元セッション)<br>`model` (`agy` に渡したモデル名 `gemini-4-carbon-high`)・`cwd`・`dirs` (初回 `run` の値、不変)<br>`tmpdir` (会話専用 `TMPDIR`、§2、不変)<br>`effort` (記録に併記されている場合は再開時に `--effort` 付与、§2)<br>`usage_total` (会話累計。`result.usage` 自体が累計値 (A18) のため直近 `result.usage` を保持)<br>`process` (稼働プロセス情報: `pid`、`init` 後に OS から読んだ起動時刻 (秒精度、Q22) とコマンドライン、daemon 起動 argv、出力ファイルパス、読み取り済み byte offset。プロセス不在時は無し) |
+| 会話レコード | `created_at`、`created_by` (開始元セッション)<br>`description` (新規会話の `run` が付けた名前、§3。名前を持たない記録もある)<br>`model` (`agy` に渡したモデル名 `gemini-4-carbon-high`)・`cwd`・`dirs` (初回 `run` の値、不変)<br>`tmpdir` (会話専用 `TMPDIR`、§2、不変)<br>`effort` (記録に併記されている場合は再開時に `--effort` 付与、§2)<br>`usage_total` (会話累計。`result.usage` 自体が累計値 (A18) のため直近 `result.usage` を保持)<br>`process` (稼働プロセス情報: `pid`、`init` 後に OS から読んだ起動時刻 (秒精度、Q22) とコマンドライン、daemon 起動 argv、出力ファイルパス、読み取り済み byte offset。プロセス不在時は無し) |
 | 依頼レコード (`seq` ごと) | 受付時刻、届け先 (session id と subagent 時は agent id)、`verbose`<br>stdin 書き込み完了フラグと完了時刻 (§6)<br>結果 (未完時は無し): `result` 受信時刻および `result` (A10) の `status`・`finished_reason`・`response`・`denied_actions`・`usage`・`duration_seconds` (累計値のまま保持し、依頼単体値は §7 で算出、Q20)、または `result` 無し終了時の状態 (出力文・終了コード / 書き込み未確認)<br>配送結果 (配送済み / 未配送理由) |
 | 長文応答ファイル | 4096 bytes 以上の `response` 本文 (§7) |
 | プロセス出力 | 起動ごとの `stdout.jsonl` と `stderr` (§5) |
@@ -360,6 +362,7 @@ Design rationale: 通常の pipe 読み取り (`launch` 方式) ではなくフ�
 
 | 詳細度 | field | 答える問い |
 |---|---|---|
+| 最低限 | `description` (記録にある場合) | 会話の名前 (§3) |
 | 最低限 | `process`: `"running"` / `"none"` | プロセスが生存しているか (`none` なら次 `run` で起動約 4 秒) |
 | 最低限 | `pending`: 整数 | ターン中か (0 なら待機中)。いま `run` を投げると何件待ちか |
 | 最低限 | `undelivered`: `seq` 配列 | 未配送の応答があるか (引き継ぎ時・受け損ね時) |
@@ -369,7 +372,7 @@ Design rationale: 通常の pipe 読み取り (`launch` 方式) ではなくフ�
 | 詳細 | `idle_seconds` (直近結果からの経過秒) | 前回依頼からの経過時間 (Gemini の cache 寿命予測には使えない (A11) が、agy 経由 Claude では 5 分前後が目安) |
 | 詳細 | `quota`: agy が出した回復時間の文と発生時刻 (直近失敗が利用枠切れの場合) | 利用枠切れか (回復時間はそのまま返すが非信頼、A13) |
 
-`process`・`pending`・`undelivered` は独立した問いに答えるため単一ステータスへ統合しない。`agyid` 省略時は §6 の一覧を返す。
+`process`・`pending`・`undelivered` は独立した問いに答えるため単一ステータスへ統合しない。`agyid` 省略時は §6 の一覧 (各会話の `agyid`・`description` (記録にある場合)・`created_at`・未完依頼数) を返す。
 
 ### 9. `abort`
 
@@ -442,8 +445,8 @@ Design rationale: 通常の pipe 読み取り (`launch` 方式) ではなくフ�
 **webui での表示** (kawaz 2026-11-29、[issue 2026-11-29-agy-in-timeline](../issue/2026-11-29-agy-in-timeline.md)):
 
 - 本体 TL では `run` の依頼と追加された応答を `SendMessage` と同じ agent 吹き出しで描画し、本文 `.` のみの起床メッセージは描画しない (K17)。ファイル退避された応答本文は daemon op `agy_response_read { agyid, seq }` で `<stateDir>/agy/<agyid>/response-<seq>.txt` のみ読み取る
-- エージェント一覧には `session_status` の `agy_conversations` (daemon 会話レコードのうち `created_by` が該当セッションのもの) を載せる
-- agy 会話の TL は、`agy` 自身が会話ごとに記録する transcript (`<agy の HOME>/.gemini/antigravity-cli/brain/<agyid>/.system_generated/logs/transcript_full.jsonl`、1 行 = 1 step) を、claude の agent の TL と同じ仕組みで読み込む ([DR-0073](./DR-0073-agent-timeline-links-and-scroll.md) §11)。`transcript_read { sid, agyid }` (`sid` はどのセッションの TL か) で末尾の範囲のみ読み込み、それより前は TL の最上部の「過去分を読み込む」ボタンで `before` を付けて追加で読み込む ([DR-0009](./DR-0009-session-transcript-access.md) §3)。開いている間は `transcript_subscribe { sid, agyid }` で購読し、応答のサイズ以降に追記された完全な行を `agyid` を付けた `ev:"transcript"` (`start` / `end` / `size`) で配信する (webui は読み込み済みの末尾から続く場合のみ追記し、続かない場合は `after` で読み直す)。終了時は `transcript_unsubscribe { sid, agyid }`。daemon が読むのは、`sid` が開始した会話 (会話レコードの `created_by` が `sid`) またはその子孫 (`agy` の `brain/<親 id>/.system_generated/subagents/<子 id>.json` を辿る) の当該ファイルのみ (DR-0073 §1。`HOME` は §2 の `agy` 環境から取得)。読み取りは symlink を辿り、範囲内かはパスの字面で判定する (DR-0073 §13、[DR-0008](./DR-0008-workspace-file-access.md) §3)
+- エージェント一覧には `session_status` の `agy_conversations` (daemon 会話レコードのうち `created_by` が該当セッションのもの) を、Claude Code の agent と同じ木の同じ形の行で載せる ([DR-0072](./DR-0072-agent-tree-one-tree.md))。行の名前は会話記録の `description`、名前を持たない記録の行は `agyid:<先頭 8 字>`。会話を開始した subagent / teammate (最初の依頼の届け先の agent id、`agent_id`) があればその行の下に、無ければ main の直下に置く。会話ごとの子孫 (`descendants`) は daemon がセッションの状態として保持し (DR-0072 の追加の決定 2)、同じ木に `role` を名前にして並べる
+- agy 会話の TL は、`agy` 自身が会話ごとに記録する transcript (`<agy の HOME>/.gemini/antigravity-cli/brain/<agyid>/.system_generated/logs/transcript_full.jsonl`、1 行 = 1 step) を、claude の agent の TL と同じ仕組みで読み込む ([DR-0073](./DR-0073-agent-timeline-links-and-scroll.md) §11)。`transcript_read { sid, agyid }` (`sid` はどのセッションの TL か) で末尾の範囲のみ読み込み、それより前は TL の最上部の「過去分を読み込む」ボタンで `before` を付けて追加で読み込む ([DR-0009](./DR-0009-session-transcript-access.md) §3)。開いている間は `transcript_subscribe { sid, agyid }` で購読し、応答のサイズ以降に追記された完全な行を `agyid` を付けた `ev:"transcript"` (`start` / `end` / `size`) で配信する (webui は読み込み済みの末尾から続く場合のみ追記し、続かない場合は `after` で読み直す)。終了時は `transcript_unsubscribe { sid, agyid }`。daemon が読むのは、`sid` が開始した会話 (会話レコードの `created_by` が `sid`) またはその子孫 (`agy` の `brain/<親 id>/.system_generated/subagents/<子 id>.json` を辿った木。daemon が保持している木を参照し、木にまだ無い子へのリクエストではその時点で 1 回のみ記録を確認する、DR-0072 の追加の決定 2) の当該ファイルのみ (DR-0073 §1。`HOME` は §2 の `agy` 環境から取得)。読み取りは symlink を辿り、範囲内かはパスの字面で判定する (DR-0073 §13、[DR-0008](./DR-0008-workspace-file-access.md) §3)
 - agy 会話 TL の依頼 (`USER_INPUT`) はユーザ発言吹き出しにせず、subagent TL の spawn prompt と同じく「親」からの agent メッセージとして描画する (tool 開始会話へユーザが直接割り込むことがないため、kawaz 2026-11-30)。開閉既定はエージェント TL 準拠 (agent 通信・ファイル書き換え・ccmsg・`thinking` は既定で閉じ、依頼文 (`USER_INPUT`) とそれを含む fold の群は既定で開く、DR-0073 §5・§9・§12)
 - transcript 増分の検知トリガは `agy` の出力行 (§5): daemon が出力を 1 行読むたびに購読中セッションの transcript を前回 offset から再読み込みする (Claude Code TL が `transcript_push` を合図に読み直す方式と同じ。`agy` は step 行を transcript に書いてから出力行を出す: 1 turn 4 step で 0〜15 ms 先行、2026-11-30)。プロセス不在の会話では増分追跡を持たない。出力を持たない子孫の transcript は、ファイル変更通知を合図に読み直す (DR-0073 §10)
 - transcript 上で切り詰められたツール出力 (`The tool's output was truncated … file://…/brain/<agyid>/.system_generated/steps/<n>/output.txt`) は、webui が当該 `agyid` 一致時のみ `n` を抽出し、daemon op `agy_step_output_read { sid, agyid, step }` で全文取得してカードに表示する。daemon は会話の transcript の読み込みと同じ範囲 (`sid` が開始した会話とその子孫、DR-0073 §10) の `brain/<agyid>/.system_generated/steps/<step>/output.txt` のみ許可する。範囲内かはパスの字面で判定し、symlink は辿って読む (DR-0073 §13)
@@ -454,7 +457,7 @@ Design rationale: 通常の pipe 読み取り (`launch` 方式) ではなくフ�
 - skill の tool 表に `mcp__ccmsg-v1__agy` を追加し、skill description にも使い所を 1 句添える。初回 turn 前の案内 (DR-0039 §5) には追加しない (Q11)
 - tool description に記載する使い方の要点 (DR-0039 §3「mods の tool の作り方」。本文 `.` のみ起床文へ返信しない規約は skill にも明記):
   - **使い所**: 別系統モデルの意見が必要な時、長時間の調査・読解を任せたい時。Bash から `agy` を直接呼ばない
-  - **定型操作**: 新規会話・続き・`status` (会話 / 依頼 / 一覧)・`abort`。field 制約は §3 の表どおり
+  - **定型操作**: 新規会話 (`description` に短い名前を付ける)・続き・`status` (会話 / 依頼 / 一覧)・`abort`。field 制約は §3 の表どおり
   - **結果の読み方**: `run` の返り値は `{ agyid, seq, ahead }` (新規会話時は `tmpdir` 付き。セッション `$TMPDIR` 配下で会話中不変、一時ファイル受け渡しに使用)。応答は後から `agyid:<agyid> から:` 付きで会話に追加され、作業中ならそのまま次の request で読める。turn を終了して停止していた場合は本文 `.` のみの起床文 (本体は別セッション文、subagent / teammate は親からの文として到達する) も続いて到達する (ユーザの中断で停止した場合は到達せず、応答は次の入力の後に読める) が、これには返信せず追加された `agyid:` 文を読む (待機からの起床時は `agyid:` 文が起床文より前に載る、C10。入れ違いで作業中にも到達することがあり、その場合も無視して作業続行)。待機中に同一依頼を再送せず、届いた応答へ返信せず、続きは `run` で依頼する。長文応答は `file` を Read する
   - **返信不要メッセージの列挙**: skill の「届いたメッセージに返す」節の返信不要一覧 (自 session id、`ccmsg:daemon`) に「本文 `.` のみの起床文」を追加する
   - **引き継ぎ**: `agyid` を引き継ぎ文書に記載する。前セッション依頼の完了待ちは自セッションから `run` を投げる (ポーリングしない)。未配送応答は `status` の `undelivered` にある `seq` で読む
