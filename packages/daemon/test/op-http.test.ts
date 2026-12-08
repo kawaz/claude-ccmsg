@@ -13,6 +13,7 @@ import * as path from "node:path";
 import { PROTOCOL_VERSION } from "@ccmsg/protocol";
 import { BODY_MAX_BYTES, HEAD_MAX_BYTES, readHttp1 } from "../src/http1.ts";
 import { listenOpHttp, PeerSessions } from "../src/op-http.ts";
+import { shutdownDaemon } from "../src/server.ts";
 import {
   asJjCheckout,
   fixtureDir,
@@ -92,6 +93,30 @@ describe("POST /op", () => {
       // is the one left.
       expect(run.ctx.daemon.connections.size).toBe(1);
     } finally {
+      await stopped(run);
+    }
+  });
+
+  // The hello of POST /op checks the one request it comes with; no client
+  // stays connected behind it, waits or starts a daemon. During the shutdown
+  // it is served as a ping is, not refused as a connection's hello is
+  // (DR-0002 §4, hello-during-shutdown.test.ts).
+  test("serves a request during the shutdown", async () => {
+    const run = await started();
+    let release = (): void => {};
+    run.ctx.daemon.launches.add(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const stopping = shutdownDaemon(run.ctx.daemon, "test");
+    try {
+      const { status, text } = await post(run.ctx, asked({ op: "peer_list" }));
+      expect(status).toBe(200);
+      expect(servedReply("peer_list", text).ok).toBe(true);
+    } finally {
+      release();
+      await stopping;
       await stopped(run);
     }
   });

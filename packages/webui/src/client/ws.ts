@@ -39,7 +39,7 @@ import type {
   SessionSearchRequest,
   StreamEvent,
 } from "@ccmsg/protocol";
-import { PROTOCOL_VERSION, readDaemonFrame, VERSION } from "@ccmsg/protocol";
+import { ErrorCode, PROTOCOL_VERSION, readDaemonFrame, VERSION } from "@ccmsg/protocol";
 import type { AgentRef } from "./locator.ts";
 import type { Action } from "./store.ts";
 import { mismatchOf, reactToHandshakeVersion } from "./version-guard.ts";
@@ -874,6 +874,13 @@ export function createWsClient(
         ...(navType !== undefined ? { nav_type: navType } : {}),
         ...(ua ? { ua: summarizeUserAgent(ua, globalThis.navigator?.maxTouchPoints ?? 0) } : {}),
       });
+      // 終了の処理中の daemon は hello を断り (DR-0002 §4)、以降の要求も受けない。
+      // 何も送らずに daemon の終了による切断を待ち、既存の再接続で後継の daemon に
+      // 繋ぐ。版の照合も後継との hello で行う。
+      if (!hello.ok && hello.error.code === ErrorCode.daemon_shutting_down) {
+        dispatch({ type: "conn/status", status: "restarting" });
+        return;
+      }
       // bundle と daemon の version 照合は handshake の他の何よりも先。
       // 不一致のまま先へ進むと、wire protocol が動いた upgrade
       // (v0.136.0 の request_id 必須化) では以降の全 op が失敗して沈黙する。

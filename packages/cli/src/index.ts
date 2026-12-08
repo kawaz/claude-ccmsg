@@ -32,7 +32,13 @@ import {
   formatTextDump,
   writeSessionDumpFile,
 } from "@ccmsg/daemon/session-dump";
-import { Client, connectIfRunning, ensureDaemon, waitDaemonGone } from "./client.ts";
+import {
+  Client,
+  connectIfRunning,
+  ensureDaemon,
+  waitDaemonGone,
+  type DaemonWaitNotice,
+} from "./client.ts";
 import {
   getVcsLocation,
   pruneOldSessionFiles,
@@ -267,6 +273,12 @@ function output<R extends { readonly ok?: boolean }>(res: R): number {
   return 0;
 }
 
+/** The wait ensureDaemon tells of (a daemon shutting down), on standard
+ * error: standard output carries the command's JSON. */
+const toStderr: DaemonWaitNotice = (line) => {
+  process.stderr.write(`${line}\n`);
+};
+
 // --- commands --------------------------------------------------------------
 
 /** `ccmsg notify`: the result printed on stdout as it came, and the exit
@@ -274,7 +286,7 @@ function output<R extends { readonly ok?: boolean }>(res: R): number {
  * justfile step) need not read the JSON. */
 async function runNotify(identity: Identity, req: RequestInput & { op: "notify" }): Promise<never> {
   const paths = resolvePaths();
-  const client = await ensureDaemon(paths, identity);
+  const client = await ensureDaemon(paths, identity, process.env, toStderr);
   const res = await client.request(req);
   client.close();
   if (!res.ok) process.exit(output(res));
@@ -379,7 +391,7 @@ async function runSidecarBegin(opts: Record<string, string | boolean>): Promise<
   // has no file of its sid yet).
   const identity = resolveSessionIdentity(opts, "sidecar begin") ?? { role: "user" };
   try {
-    (await ensureDaemon(paths, identity)).close();
+    (await ensureDaemon(paths, identity, process.env, toStderr)).close();
   } catch (e) {
     process.stderr.write(`ccmsg sidecar begin: the daemon did not come up: ${errorText(e)}\n`);
     process.exit(1);
@@ -390,7 +402,7 @@ async function runSidecarBegin(opts: Record<string, string | boolean>): Promise<
 /** The daemon, started if none runs; exit 3 with why when none can be had. */
 async function daemonOrExit(identity: Identity, command: string): Promise<Client> {
   try {
-    return await ensureDaemon(resolvePaths(), identity);
+    return await ensureDaemon(resolvePaths(), identity, process.env, toStderr);
   } catch (e) {
     process.stderr.write(`ccmsg ${command}: the daemon could not be reached: ${errorText(e)}\n`);
     process.exit(3);
@@ -434,7 +446,7 @@ async function runDaemonStart(): Promise<never> {
     output({ ...(await pingRunningStatus(existing, paths)), started: false });
     process.exit(0);
   }
-  const client = await ensureDaemon(paths, { role: "user" });
+  const client = await ensureDaemon(paths, { role: "user" }, process.env, toStderr);
   output({ ...(await pingRunningStatus(client, paths)), started: true });
   process.exit(0);
 }
@@ -469,7 +481,7 @@ async function runDaemonRestart(): Promise<never> {
     existing.close();
     await waitDaemonGone(paths.sock);
   }
-  const client = await ensureDaemon(paths, { role: "user" });
+  const client = await ensureDaemon(paths, { role: "user" }, process.env, toStderr);
   output({
     ...(await pingRunningStatus(client, paths)),
     restarted: existing !== null,
@@ -507,7 +519,7 @@ async function runDaemonStop(): Promise<never> {
  * two-shot-SIGTERM sequence), which `request` simply waits out. */
 async function runSessionKill(sessionId: string, force: boolean): Promise<never> {
   const paths = resolvePaths();
-  const client = await ensureDaemon(paths, { role: "user" });
+  const client = await ensureDaemon(paths, { role: "user" }, process.env, toStderr);
   const reply = await client.request({
     op: "session_kill",
     session_id: sessionId,
@@ -975,7 +987,7 @@ async function main(): Promise<void> {
       // `peers [cwd(partial)]` の cwd 部分一致フィルタは CLI 側で絞り込む
       // (webui と共用する op:"peers" に CLI 専用パラメータを増やさないため)。
       const cwdFilter = args[0];
-      const client = await ensureDaemon(resolvePaths(), identity);
+      const client = await ensureDaemon(resolvePaths(), identity, process.env, toStderr);
       const res = await client.request({ op: "peers" });
       client.close();
       if (!res.ok) process.exit(output(res));

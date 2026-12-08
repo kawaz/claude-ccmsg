@@ -57,7 +57,7 @@ Received: "connected to the daemon of pid 44176, version 0.0.0-old-for-test"
 
 - daemon (`packages/daemon/src/server.ts`): 終了の処理を開始した後の `hello` を、新しいエラーの種類 `daemon_shutting_down` (`packages/protocol/src/index.ts` の `ErrorCode`) で拒否し、`daemon.log` に `hello from <user|sid> refused: the daemon is shutting down` を記録する。`ping` と、終了の処理の開始の前に `hello` を済ませた接続への応答は続ける
 - クライアント (`packages/cli/src/client.ts` の `connectAndHello`): `ensureDaemon` の 3 か所の接続と `hello` をこの関数に集約した。拒否を受けた場合は接続を保持して daemon のプロセスの終了 (接続の切断) を待機し、接続 (応答が無ければ起動) をやり直す。待機の上限は最初の拒否から 120 秒 (`DAEMON_SHUTDOWN_WAIT_MS`。根拠は DR-0002 §4)。上限を超えた場合は、終了の処理中であること・`daemon.log` の場所・終了後の再実行・`ccmsg status` で pid を確認できることを示すエラーで終わる
-- `PROTOCOL_VERSION` は上げない。hooks の bundle は `just build-hooks` の後も変わらない (`hello` を送るのは CLI と webui のみ)
+- `PROTOCOL_VERSION` は上げない。hooks の bundle は `just build-hooks` の後も変わらない (`hello` を送るのは CLI・webui・`POST /op` の要求ごとの内部の `hello` で、module の中継プロセスは `module_hello` で名乗る)
 
 版の組み合わせ: 修正前の daemon からの入れ替わりでは、従来どおり終了の処理中の旧 daemon と `hello` を交わしうる (拒否は修正を含む daemon のみが行う)。修正前のクライアントは修正後の daemon の拒否を受けると `ccmsg: hello handshake failed: the daemon is shutting down; run the command again once it has exited` で終わる (修正前のクライアントの `client.ts` に差し替えて実測)。
 
@@ -71,3 +71,13 @@ Received: "connected to the daemon of pid 44176, version 0.0.0-old-for-test"
   - 接続の切断を待機しない: 2 件が失敗
   - 待機の上限を外す: 上限のテストが timeout で失敗
   - 版の入れ替えの後の接続のみ修正前の形に戻す: 入れ替わりのテストが失敗
+
+## レビューの後の修正
+
+- protocol の major が違う `hello` は major の判定 (`bad_request`) が先に応答し、終了の処理中でも拒否されず、major を上げる入れ替わりで待機が働かなかった。終了の処理中かを major の判定より先に判定する。major が違う旧 daemon の入れ替え (`ping` で版を読む) と終了の待機の両立をテストで固定した
+- `POST /op` が要求ごとに内部で通す `hello` を拒否の対象から外した (1 要求 1 接続で、待機も後継の起動も行わない)。拒否は開いたままの接続 (`daemon.sock`、webui の WebSocket) の `hello` に限る
+- webui は拒否を受けると接続の状態を `restarting` にし、以降の要求を送らずに切断を待ち、既存の再接続に任せる
+- `ensureDaemon` は最初の拒否の時点で、呼び出し側が指定する出力先に待機の開始を 1 行で通知する。CLI のコマンドは標準エラー出力に書き、標準出力の JSON は変えない
+- 上限を超えた場合のエラーの文言を断定しない形 (「may be waiting for ...」) にした
+- `sid` の無いセッションの `hello` の拒否の記録を `hello from a session that named no sid refused: ...` にした
+- 関連して起票した issue: [sidecar begin の打ち切り](../2026-12-09-sidecar-begin-timeout-during-handover.md)、[daemon stop / start の報告](../2026-12-09-daemon-stop-start-report-during-shutdown.md)

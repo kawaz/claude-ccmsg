@@ -640,6 +640,38 @@ describe("createWsClient pending queue on close/reconnect", () => {
     expect(instances).toHaveLength(2);
   });
 
+  // A daemon shutting down refuses the hello (DR-0002 §4) and serves nothing
+  // more: the tab shows it as restarting, sends nothing else (no subscribe, no
+  // version probe), and its exit's close reconnects as any close does.
+  test("a hello refused as the daemon shuts down shows restarting, sends nothing more and reconnects on close", async () => {
+    const clock = new FakeClock();
+    const actions: Action[] = [];
+    const handle = createWsClient((a) => actions.push(a), { clock });
+    openHandles.push(handle);
+    handle.connect();
+    const ws1 = defined(instances[0], "the first socket");
+    ws1.readyState = MockWebSocket.OPEN;
+    ws1.triggerOpen();
+    ws1.replyTo("hello", {
+      ok: false,
+      error: {
+        code: "daemon_shutting_down",
+        msg: "the daemon is shutting down; run the command again once it has exited",
+      },
+    });
+    await flush();
+    await flush();
+    expect(opsSent(ws1)).toEqual(["hello"]);
+    const statuses = actions.flatMap((a) => (a.type === "conn/status" ? [a.status] : []));
+    expect(statuses).toEqual(["connected", "restarting"]);
+    expect(actions.some((a) => a.type === "version-mismatch/detected")).toBe(false);
+
+    ws1.triggerClose();
+    expect(actions.at(-1)).toEqual({ type: "conn/status", status: "disconnected" });
+    clock.advance(defined(RECONNECT_DELAYS_MS[0], "the first reconnect delay"));
+    expect(instances).toHaveLength(2);
+  });
+
   test("a request made while connecting is sent after hello when the socket opens", async () => {
     const handle = createWsClient(() => {});
     openHandles.push(handle);

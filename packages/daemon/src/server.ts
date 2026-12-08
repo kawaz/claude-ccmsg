@@ -3048,16 +3048,49 @@ export function handleRequest(
   line: string,
   readHello: HelloReading = (hello) => hello,
 ): void {
-  void handleOneRequest(daemon, conn, line, readHello).catch((e: unknown) => {
+  void handleOneRequest(daemon, conn, line, readHello, "refuse").catch((e: unknown) => {
     daemon.log.error(`request handling failed: ${String(e)}`);
   });
 }
 
 /** Handle one request line and settle once its reply is written: handleRequest
  * awaited, for a transport that answers each request on its own
- * (op-http.ts). */
+ * (op-http.ts). Its hello is the check of the one request it comes with, not
+ * a client that stays connected, so it is served during the shutdown as a
+ * ping is. */
 export function serveRequest(daemon: Daemon, conn: Conn, line: string): Promise<void> {
-  return handleOneRequest(daemon, conn, line, (hello) => hello);
+  return handleOneRequest(daemon, conn, line, (hello) => hello, "serve");
+}
+
+/** What a hello gets once the shutdown has begun (DR-0002 §4): refused on a
+ * connection that stays open (daemon.sock, the webui's WebSocket), whose
+ * client waits for this daemon to exit and connects to the next one; served
+ * for a transport that answers each request on its own (POST /op), whose
+ * request neither waits nor starts a daemon. */
+type HelloWhileShuttingDown = "refuse" | "serve";
+
+/** Refuse a hello because the shutdown has begun (DR-0002 §4), whatever its
+ * major: a client that sent this daemon a shutdown reconnects once the
+ * socket stops answering, but stops waiting for that after a few seconds
+ * while a shutdown can wait far longer (launches, agy runs). Refused, it
+ * waits for this daemon to exit instead of using it. */
+function refuseShuttingDownHello(
+  daemon: Daemon,
+  conn: Conn,
+  sender: Pick<HelloRequest, "role" | "sid">,
+): void {
+  const who =
+    sender.role === "user"
+      ? "user"
+      : sender.sid !== undefined && sender.sid !== ""
+        ? sender.sid
+        : "a session that named no sid";
+  daemon.log.info(`hello from ${who} refused: the daemon is shutting down`);
+  sendErr(
+    conn,
+    ErrorCode.daemon_shutting_down,
+    "the daemon is shutting down; run the command again once it has exited",
+  );
 }
 
 async function handleOneRequest(
@@ -3065,6 +3098,7 @@ async function handleOneRequest(
   conn: Conn,
   line: string,
   readHello: HelloReading,
+  helloWhileShuttingDown: HelloWhileShuttingDown,
 ): Promise<void> {
   // Bytes that arrived before the disconnect but are read after it. Their
   // replies would be discarded (send() no-ops), but their registry writes
@@ -3081,8 +3115,12 @@ async function handleOneRequest(
   const read = readRequest(line);
   if (read.kind === "other_major_hello") {
     const { hello } = read;
+    // The shutdown is answered first: the client of another major that
+    // replaces this daemon (it read the version by ping) waits for its exit.
     activeRequest.run({ conn, requestId: hello.request_id }, () =>
-      refuseOtherMajor(daemon, conn, hello, readHello),
+      daemon.shuttingDown && helloWhileShuttingDown === "refuse"
+        ? refuseShuttingDownHello(daemon, conn, otherMajorSender(hello, readHello))
+        : refuseOtherMajor(daemon, conn, hello, readHello),
     );
     return;
   }
@@ -3107,6 +3145,10 @@ async function handleOneRequest(
   await activeRequest.run({ conn, requestId: request.request_id }, async () => {
     const req =
       request.op === "hello" ? { ...readHello(request), request_id: request.request_id } : request;
+    if (req.op === "hello" && daemon.shuttingDown && helloWhileShuttingDown === "refuse") {
+      refuseShuttingDownHello(daemon, conn, req);
+      return;
+    }
     if (IDENTITY_OPS.has(req.op) && conn.identity === null) {
       sendErr(conn, ErrorCode.hello_required, `op '${req.op}' requires hello first`);
       return;
@@ -3403,21 +3445,6 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
     case "hello": {
       // A hello of another major never reaches here: it is answered before
       // its fields are read (refuseOtherMajor).
-      if (daemon.shuttingDown) {
-        // A client that sent this daemon a shutdown reconnects once the
-        // socket stops answering, but stops waiting for that after a few
-        // seconds while a shutdown can wait far longer (launches, agy runs):
-        // refused, it waits for this daemon to exit instead of using it
-        // (DR-0002 §4).
-        const who = req.role === "user" ? "user" : req.sid;
-        daemon.log.info(`hello from ${who} refused: the daemon is shutting down`);
-        sendErr(
-          conn,
-          ErrorCode.daemon_shutting_down,
-          "the daemon is shutting down; run the command again once it has exited",
-        );
-        return;
-      }
       const client = readClientBuild(req);
       // Served, so whatever this sid was flagged for is over. registerSession's
       // own push below carries the cleared warning out.

@@ -8,6 +8,13 @@
 //      は終了の処理中の hello を拒否し、launch の依頼元には launch の結果が返る
 //   2. 終了の処理が待機の上限を超えて続く場合、クライアントは原因 (終了の処理中) と
 //      次の行動 (終了後の再実行、daemon.log の確認) を書いたエラーで終わる
+//   3. protocol の major が違う旧 daemon (hello を断り、ping で版を読ませる) の入れ替え
+//      でも、終了の処理中の hello の拒否を受けたクライアントは旧 daemon の終了を待ち、
+//      新しい daemon に接続する
+//   いずれも、待機を開始した時点で呼び出し側の通知先に 1 行を渡す。テストはそれを
+//   拒否を受け取った同期点として使う
+//   4. CLI のコマンドはその 1 行を標準エラー出力に書き、標準出力には従来どおり JSON
+//      のみを書く
 //
 // 終了の処理を長引かせる手段: launch コマンドを FIFO で止める (テストが FIFO に書き
 // 込むまで終わらない)。時間で長さを決めないため、テストは負荷に左右されない。
@@ -16,7 +23,16 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { LAUNCH_TIMEOUT_SECONDS_MAX, resolvePaths, VERSION } from "@ccmsg/protocol";
+import * as v from "valibot";
+import {
+  jsonText,
+  LAUNCH_TIMEOUT_SECONDS_MAX,
+  parseWith,
+  PROTOCOL_VERSION,
+  readRequest,
+  resolvePaths,
+  VERSION,
+} from "@ccmsg/protocol";
 import { connectAndHello, ensureDaemon } from "../src/client.ts";
 import {
   connect,
@@ -28,6 +44,7 @@ import {
   watchDaemonExit,
 } from "../../daemon/test/helpers.ts";
 import { writeMockBin } from "../../testkit/src/mock-bin.ts";
+import { CLI } from "./run-cli.ts";
 
 const DAEMON_ENTRY = fileURLToPath(new URL("../../daemon/src/index.ts", import.meta.url));
 const OLD_VERSION = "0.0.0-old-for-test";
@@ -150,24 +167,15 @@ function gatedLauncher(env: Env): Gate {
   };
 }
 
-/** Resolves once daemon.log has a line matching `pattern`, or with false
- * once `stop` is called first. */
-function logged(file: string, pattern: RegExp): { seen: Promise<boolean>; stop: () => void } {
-  let stopped = false;
-  const seen = (async () => {
-    while (!stopped) {
-      const log = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-      if (pattern.test(log)) return true;
-      await Bun.sleep(25);
-    }
-    return false;
-  })();
-  return {
-    seen,
-    stop: () => {
-      stopped = true;
-    },
-  };
+/** A DaemonWaitNotice whose `told` resolves with the first line it is
+ * given: the point at which the client has been refused as the daemon shuts
+ * down and starts to wait. */
+function noticeCatcher(): { notice: (line: string) => void; told: Promise<string> } {
+  let tell = (_line: string): void => {};
+  const told = new Promise<string>((resolve) => {
+    tell = resolve;
+  });
+  return { notice: (line) => tell(line), told };
 }
 
 /** Stop the daemon at env.sock, if one answers, and wait for its process to
@@ -218,8 +226,8 @@ describe("ensureDaemon and a daemon whose shutdown outlasts the client's wait", 
       });
       await gate.started;
 
-      const refusal = logged(env.log, /hello from .* refused: the daemon is shutting down/);
-      const ensured = ensureDaemon(resolvePaths(), { role: "user" });
+      const waiting = noticeCatcher();
+      const ensured = ensureDaemon(resolvePaths(), { role: "user" }, process.env, waiting.notice);
       // The client's wait for the old daemon to leave (about 6 s) ends while
       // the old daemon still waits for the launch: the old daemon refuses the
       // hello that follows, and the client does not finish against it.
@@ -230,10 +238,15 @@ describe("ensureDaemon and a daemon whose shutdown outlasts the client's wait", 
             ? `connected to the daemon of pid ${String(reached.pid)}, version ${reached.version}`
             : `connected to a daemon that refused a ping: ${reached.error.msg}`;
         }),
-        refusal.seen.then(() => "the stopping daemon refused the hello"),
+        waiting.told.then(() => "the stopping daemon refused the hello"),
       ]);
-      refusal.stop();
       expect(first).toBe("the stopping daemon refused the hello");
+      expect(await waiting.told).toBe(
+        `ccmsg: the daemon is shutting down; waiting up to 120 s for it to exit before connecting again (see ${env.log})`,
+      );
+      expect(fs.readFileSync(env.log, "utf8")).toContain(
+        "hello from user refused: the daemon is shutting down",
+      );
 
       await gate.release();
       // The launch's asker is answered before the old daemon goes.
@@ -268,14 +281,21 @@ describe("ensureDaemon and a daemon whose shutdown outlasts the client's wait", 
       const paths = resolvePaths();
       let message = "";
       try {
-        await connectAndHello(paths, process.env, { role: "user" }, 300);
+        await connectAndHello(paths, process.env, { role: "user" }, () => {}, 300);
       } catch (e) {
         message = e instanceof Error ? e.message : String(e);
       }
-      expect(message).toContain("the daemon is still shutting down after 0 s");
-      expect(message).toContain(paths.log);
-      expect(message).toContain("Run the command again once it has exited");
-      expect(message).toContain("`ccmsg status` shows its pid");
+      // The wait's limit in whole seconds (0 for the test's 300 ms), why, where
+      // to look and what to do.
+      expect(message).toMatch(
+        new RegExp(
+          "^ccmsg: the daemon is still shutting down after \\d+ s: it may be waiting for " +
+            "session launches or agy runs it took before the shutdown \\(see (.+)\\)\\. " +
+            "Run the command again once it has exited; if it does not exit, " +
+            "`ccmsg status` shows its pid to stop\\.$",
+        ),
+      );
+      expect(message).toContain(`(see ${paths.log})`);
       await gate.release();
       expect((await launched).ok).toBe(true);
       asker.close();
@@ -284,4 +304,160 @@ describe("ensureDaemon and a daemon whose shutdown outlasts the client's wait", 
       await proc.exited;
     }
   }, 30_000);
+
+  test("a client of another major waits for the old daemon's exit after reading its version by ping", async () => {
+    // A daemon of another major refuses this client's hello (bad_request) and
+    // answers a ping, so the client reads its version there and replaces it
+    // (version-mismatch.test.ts). Once it shuts down, its refusal says so
+    // (daemon_shutting_down, hello-during-shutdown.test.ts), and the client
+    // waits for its exit. No daemon of another major is at hand: a UDS server
+    // answers as one, its exit being the test's release.
+    const oldMajor = { major: PROTOCOL_VERSION.major - 1, minor: 0 };
+    let stopping = false;
+    const ops: string[] = [];
+    const sockets = new Set<Bun.Socket<undefined>>();
+    const reply = (socket: Bun.Socket<undefined>, body: object): void => {
+      socket.write(`${JSON.stringify(body)}\n`);
+    };
+    const oldDaemon = Bun.listen<undefined>({
+      unix: env.sock,
+      socket: {
+        open(socket) {
+          sockets.add(socket);
+        },
+        data(socket, chunk) {
+          for (const line of new TextDecoder().decode(chunk).split("\n")) {
+            if (line.trim() === "") continue;
+            const read = readRequest(line);
+            if (read.kind !== "request") continue;
+            const { request_id: requestId } = read.request;
+            ops.push(`${read.request.op}${stopping ? " (stopping)" : ""}`);
+            if (read.request.op === "hello") {
+              reply(socket, {
+                ok: false,
+                error: stopping
+                  ? {
+                      code: "daemon_shutting_down",
+                      msg: "the daemon is shutting down; run the command again once it has exited",
+                    }
+                  : {
+                      code: "bad_request",
+                      msg: "client speaks protocol 2.x, this daemon speaks 1.0",
+                    },
+                request_id: requestId,
+              });
+            } else if (read.request.op === "ping") {
+              reply(socket, {
+                ok: true,
+                pong: true,
+                version: OLD_VERSION,
+                protocol: oldMajor,
+                uptime: 1,
+                pid: 1,
+                clients: 1,
+                http: [],
+                httpAllow: [],
+                network: "off",
+                request_id: requestId,
+              });
+            } else if (read.request.op === "shutdown") {
+              stopping = true;
+              reply(socket, { ok: true, stopping: true, request_id: requestId });
+            }
+          }
+        },
+        close(socket) {
+          sockets.delete(socket);
+        },
+        error() {},
+      },
+    });
+    let exited = false;
+    /** The old daemon's exit: its socket stops answering and its connections close. */
+    const exit = (): void => {
+      if (exited) return;
+      exited = true;
+      oldDaemon.stop(true);
+      for (const socket of sockets) socket.end();
+    };
+    try {
+      const waiting = noticeCatcher();
+      const ensured = ensureDaemon(resolvePaths(), { role: "user" }, process.env, waiting.notice);
+      const first = await Promise.race([
+        ensured.then(
+          () => "connected to a daemon",
+          () => "ensureDaemon failed",
+        ),
+        waiting.told.then(() => "the stopping daemon refused the hello"),
+      ]);
+      expect(first).toBe("the stopping daemon refused the hello");
+      exit();
+      const client = await ensured;
+      const pong = await client.request({ op: "ping" });
+      if (!pong.ok) throw new Error(pong.error.msg);
+      expect(pong.version).toBe(VERSION);
+      client.close();
+      // Its hello refused for its major, its version read by ping, then the
+      // shutdown, and the hellos refused while it shut down.
+      expect(ops.slice(0, 3)).toEqual(["hello", "ping", "shutdown"]);
+      expect(ops.slice(3).length).toBeGreaterThan(0);
+      expect(ops.slice(3).every((op) => op === "hello (stopping)")).toBe(true);
+    } finally {
+      exit();
+    }
+  }, 60_000);
+
+  test("the CLI tells the wait on standard error and keeps standard output its JSON", async () => {
+    const gate = gatedLauncher(env);
+    const proc = spawnDaemonProc(env.stateDir, env.dataDir);
+    let cli: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined;
+    try {
+      await waitConnectable(env.sock);
+      const asker = await userConn({ sock: env.sock });
+      const launched = asker.request({
+        op: "session_launch",
+        launch: { cwd: env.launchDir, continue: true },
+      });
+      await gate.started;
+      await asker.requestOk({ op: "shutdown", reason: "test" });
+      // This process's environment points at the test's dirs (setupEnv).
+      cli = Bun.spawn([process.execPath, CLI, "peers"], {
+        env: process.env,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const out = new Response(cli.stdout).text();
+      // Standard error up to the line that says the wait began.
+      const reader = cli.stderr.getReader();
+      const decoder = new TextDecoder();
+      let err = "";
+      while (!err.includes("\n")) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        err += decoder.decode(chunk.value, { stream: true });
+      }
+      expect(err).toBe(
+        `ccmsg: the daemon is shutting down; waiting up to 120 s for it to exit before connecting again (see ${env.log})\n`,
+      );
+      await gate.release();
+      expect((await launched).ok).toBe(true);
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        err += decoder.decode(chunk.value, { stream: true });
+      }
+      expect(await cli.exited).toBe(0);
+      // Nothing more on standard error, and standard output is the JSON alone.
+      expect(err.split("\n").filter((line) => line !== "")).toHaveLength(1);
+      const peers = parseWith(
+        jsonText(v.object({ ok: v.literal(true), peers: v.array(v.object({})) })),
+        (await out).trim(),
+      );
+      expect(peers.ok).toBe(true);
+      asker.close();
+    } finally {
+      await gate.releaseIfWaiting();
+      cli?.kill();
+      await proc.exited;
+    }
+  }, 90_000);
 });
