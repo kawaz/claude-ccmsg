@@ -3674,6 +3674,7 @@ describe("the ccmsg tools", () => {
         agyid: { type: "string", description: "run が返した id" },
         seq: { type: "integer" },
         prompt: { type: "string" },
+        description: { type: "string", description: "新規会話の短い名前" },
         model: { type: "string", enum: ["neon", "carbon", "flash"] },
         effort: { type: "string", enum: ["low", "medium", "high", "xhigh"] },
         cwd: { type: "string" },
@@ -4813,6 +4814,7 @@ describe("the ccmsg tools", () => {
       const result = await runTool(fake, AGY, {
         op: "run",
         prompt: "p",
+        description: "d",
         model: "flash",
         effort: "low",
         tool: AGY,
@@ -4822,7 +4824,7 @@ describe("the ccmsg tools", () => {
       expect(fake.asked.map((a) => a.body)).toEqual([
         {
           op: "agy_run",
-          run: { prompt: "p", model: "flash", effort: "low" },
+          run: { prompt: "p", description: "d", model: "flash", effort: "low" },
           agent_id: "a1",
         },
       ]);
@@ -4837,12 +4839,21 @@ describe("the ccmsg tools", () => {
         replying({ ok: true, agyid: "c1", seq: 1, ahead: 0, tmpdir: made }),
         { env: { HOME: "/home/k", TMPDIR: "/tmp/sess" } },
       );
-      const result = await runTool(fake, AGY, { op: "run", prompt: "p", model: "flash" });
+      const result = await runTool(fake, AGY, {
+        op: "run",
+        prompt: "p",
+        description: "d",
+        model: "flash",
+      });
       expect(result).toBe(JSON.stringify({ agyid: "c1", seq: 1, ahead: 0, tmpdir: made }));
       await runTool(fake, AGY, { op: "run", agyid: "c1", prompt: "q" });
       await runTool(fake, AGY, { op: "status", agyid: "c1" });
       expect(fake.asked.map((a) => a.body)).toEqual([
-        { op: "agy_run", run: { prompt: "p", model: "flash" }, tmpdir: "/tmp/sess" },
+        {
+          op: "agy_run",
+          run: { prompt: "p", description: "d", model: "flash" },
+          tmpdir: "/tmp/sess",
+        },
         { op: "agy_run", run: { agyid: "c1", prompt: "q" }, tmpdir: "/tmp/sess" },
         { op: "agy_status", status: { agyid: "c1" } },
       ]);
@@ -4852,9 +4863,9 @@ describe("the ccmsg tools", () => {
       const fake = await daemonFake(replying({ ok: true, agyid: "c1", seq: 1, ahead: 0 }), {
         env: { HOME: "/home/k", TMPDIR: "tmp.local/s" },
       });
-      await runTool(fake, AGY, { op: "run", prompt: "p", model: "flash" });
+      await runTool(fake, AGY, { op: "run", prompt: "p", description: "d", model: "flash" });
       expect(fake.asked.map((a) => a.body)).toEqual([
-        { op: "agy_run", run: { prompt: "p", model: "flash" } },
+        { op: "agy_run", run: { prompt: "p", description: "d", model: "flash" } },
       ]);
     });
 
@@ -4865,7 +4876,13 @@ describe("the ccmsg tools", () => {
     test("a run the daemon answers running says its outcome comes later", async () => {
       const fake = await daemonFake(replying({ ok: true, outcome: "running" }));
       expect(
-        await runTool(fake, AGY, { op: "run", prompt: "p", model: "flash", effort: "low" }),
+        await runTool(fake, AGY, {
+          op: "run",
+          prompt: "p",
+          description: "d",
+          model: "flash",
+          effort: "low",
+        }),
       ).toBe(
         "agy の起動がまだ終わっていない。受け付けたか (agyid・seq) は終わった時に ccmsg からこの会話に届く。同じ依頼を投げ直さない",
       );
@@ -4890,7 +4907,9 @@ describe("the ccmsg tools", () => {
       const fake = await daemonFake(replying({}));
       for (const input of [
         { op: "run", prompt: "p" },
+        { op: "run", prompt: "p", model: "m" },
         { op: "run", agyid: "c1", prompt: "p", model: "m" },
+        { op: "run", agyid: "c1", prompt: "p", description: "d" },
         { op: "abort" },
         { op: "status", seq: 1 },
       ]) {
@@ -4917,7 +4936,12 @@ describe("the ccmsg tools", () => {
           error: { code: "agy_tmpdir_unavailable", msg: "/tmp/s の下に作れなかった: EACCES" },
         }),
       );
-      const result = await runTool(fake, AGY, { op: "run", prompt: "p", model: "flash" });
+      const result = await runTool(fake, AGY, {
+        op: "run",
+        prompt: "p",
+        description: "d",
+        model: "flash",
+      });
       expect(result).toBe(
         "agy に TMPDIR として渡すディレクトリを作れなかったので何もしていない: /tmp/s の下に作れなかった: EACCES。続きの run なら agyid を付けずに新しい会話として run し直す。新しい会話なら人にこのセッションの TMPDIR の置き場を確かめてもらう",
       );

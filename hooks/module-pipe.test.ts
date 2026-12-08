@@ -503,7 +503,7 @@ describe("asking the daemon as the run (pipeOp)", () => {
     const { $, state, timers } = await named(namesOnly);
     const asks = [
       pipeOp($, state, { op: "launch_tool", launch: { cwd: "/w", continue: true } }),
-      pipeOp($, state, { op: "agy_run", run: { prompt: "p", model: "flash" } }),
+      pipeOp($, state, { op: "agy_run", run: { prompt: "p", description: "d", model: "flash" } }),
       pipeOp($, state, { op: "agy_abort", abort: { agyid: "c1" } }),
       pipeOp($, state, { op: "send_message", to: { session_id: SID }, text: "hi" }),
       pipeOp($, state, { op: "peer_list" }),

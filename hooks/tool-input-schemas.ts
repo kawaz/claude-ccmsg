@@ -148,6 +148,9 @@ export function toolInputSchemas(): {
     launch: toolInputSchemaOf(LaunchFieldsSchema, { resume: "続けるセッションの id" }),
     permit: toolInputSchemaOf(PermitToolInputSchema, { voice: "日本語" }),
     comment_reply: toolInputSchemaOf(CommentReplyToolInputSchema),
-    agy: toolInputSchemaOf(AgyFieldsSchema, { agyid: "run が返した id" }),
+    agy: toolInputSchemaOf(AgyFieldsSchema, {
+      agyid: "run が返した id",
+      description: "新規会話の短い名前",
+    }),
   };
 }

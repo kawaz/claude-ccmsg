@@ -1194,6 +1194,7 @@ var AgyFieldsSchema = object({
   agyid: optional(AgyIdSchema),
   seq: optional(SeqSchema),
   prompt: optional(NonEmptySchema),
+  description: optional(NonEmptySchema),
   model: optional(NonEmptySchema),
   effort: optional(AgyEffortSchema),
   cwd: optional(AbsolutePathSchema),
@@ -1203,6 +1204,7 @@ var AgyFieldsSchema = object({
 var NOT_FOR_THIS_CALL = "この呼び出しには書けない field";
 var AgyRunNewSchema = strictObject({
   prompt: NonEmptySchema,
+  description: NonEmptySchema,
   model: NonEmptySchema,
   effort: optional(AgyEffortSchema),
   cwd: optional(AbsolutePathSchema),
@@ -1292,6 +1294,7 @@ var AgyResultViewSchema = object({
 var AgyStatusOneResponseSchema = object({
   ok: literal(true),
   agyid: AgyIdSchema,
+  description: optional(string()),
   process: picklist(["running", "none"]),
   pending: number(),
   undelivered: array(number()),
@@ -1307,7 +1310,12 @@ var AgyStatusOneResponseSchema = object({
 });
 var AgyStatusListResponseSchema = object({
   ok: literal(true),
-  conversations: array(object({ agyid: AgyIdSchema, created_at: string(), pending: number() }))
+  conversations: array(object({
+    agyid: AgyIdSchema,
+    description: optional(string()),
+    created_at: string(),
+    pending: number()
+  }))
 });
 var AgyStatusResponseSchema = union([
   AgyStatusOneResponseSchema,
@@ -1784,7 +1792,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 36 };
+var PROTOCOL_VERSION = { major: 2, minor: 37 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -3427,14 +3435,14 @@ var AGY_DESCRIPTION = [
   "",
   "例:",
   "",
-  '- 新規会話: { "op": "run", "prompt": "<依頼>", "model": "carbon", "effort": "high" }',
+  '- 新規会話: { "op": "run", "prompt": "<依頼>", "description": "<短い名前>", "model": "carbon", "effort": "high" }',
   '- 継続依頼: { "op": "run", "agyid": "<agyid>", "prompt": "<続きの依頼>" }',
   '- 状態確認: { "op": "status", "agyid": "<agyid>" }、依頼詳細: { "op": "status", "agyid": "<agyid>", "seq": 2, "verbose": true }',
   '- 自分が開始した会話一覧: { "op": "status" }',
   '- 中断: { "op": "abort", "agyid": "<agyid>" }',
   "",
-  '- 新規会話では `prompt` と `model` を指定する。`model` は schema 選択肢の系列名を指定し、daemon が最新版を選択する。`effort` 省略時は `medium`（系列に無い強さは最も近い値へ自動調整）。`cwd`（絶対パス）と `dirs`（`[{ "path": "/abs", "write": true }]`）は新規時のみ指定可能（省略時は本セッションのプロジェクトディレクトリ）',
-  "- 継続依頼では `agyid` と `prompt` のみを指定する。`model` 等は変更できない（指定すると拒否される）",
+  '- 新規会話では `prompt`・`description`・`model` を指定する。`description` は Agent ツールの `description` と同じ役割の短い名前（空は不可）で、エージェントの一覧に会話の名前として表示される。`model` は schema 選択肢の系列名を指定し、daemon が最新版を選択する。`effort` 省略時は `medium`（系列に無い強さは最も近い値へ自動調整）。`cwd`（絶対パス）と `dirs`（`[{ "path": "/abs", "write": true }]`）は新規時のみ指定可能（省略時は本セッションのプロジェクトディレクトリ）',
+  "- 継続依頼では `agyid` と `prompt` のみを指定する。`description`・`model` 等は変更できない（指定すると拒否される）",
   "- `verbose: true` を付けると、使用量・所要時間・拒否されたツール・会話累計を結果（run 完了通知または status 応答）に含める",
   '- `run` の返り値は `{ "agyid", "seq", "ahead" }`（`ahead` は先行する未完了依頼数）。新規会話では会話専用 `TMPDIR` のパス `"tmpdir"` も返り、以降の継続依頼でも共通利用される（一時ファイルの受け渡しに使用）。起動が長引いた場合は「起動がまだ終わっていない」と返り、受付結果または拒否通知が後から会話へ届く。ターン完了後は先頭に `agyid:<agyid> から:` が付いた結果 JSON（`seq`・`status`・`response`・失敗時は `error`）が会話へ追加される。作業中に追加された結果は、そのまま作業の続きで読める。ターンを終了して停止していた場合は、起床用の `.` のみの文が続けて到達する（入れ違いで作業中にも到達することがある。ユーザの中断で停止した場合は到達せず、結果は次の入力の後に読める）。`.` には返信せず、追加された `agyid:` の結果を読む',
   '- 待機中に同じ依頼を再送しない。届いた応答へ直接返信せず（`agy` には届かない）、続きは `op: "run"` で送る',
@@ -4213,6 +4221,10 @@ var TOOL_INPUT_SCHEMAS = {
       },
       prompt: {
         type: "string"
+      },
+      description: {
+        type: "string",
+        description: "新規会話の短い名前"
       },
       model: {
         type: "string"
