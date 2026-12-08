@@ -9,7 +9,6 @@
 | 2026-12-08 | task | open | [agent-tree-row-redesign](./2026-12-08-agent-tree-row-redesign.md) | エージェントツリーの行のデザインの変更 (model / effort / 状態 / 開閉を 1 つのラベルにまとめる) |  |
 | 2026-12-08 | bug | open | [agy-old-daemon-writes-after-successor-load](./2026-12-08-agy-old-daemon-writes-after-successor-load.md) | daemon の入れ替わりで、旧 daemon の agy の記録の書き込みが後継の daemon の load の後に起きうる |  |
 | 2026-12-08 | bug | open | [queued-human-prompt-not-in-search-or-last-input](./2026-12-08-queued-human-prompt-not-in-search-or-last-input.md) | ツールの実行中に入力したユーザのプロンプト (queued_command の attachment) が、セッション内の検索とサイドバーの並び順の対象にならない |  |
-| 2026-12-08 | task | open | [seek-missing-position-repeat-test-does-not-catch-regression](./2026-12-08-seek-missing-position-repeat-test-does-not-catch-regression.md) | seek=true の位置が見つからないエントリでの末尾への移動の繰り返しを固定するテストが、修正前のコードでも通過する |  |
 | 2026-12-08 | design | open | [watch-tool-command-output-to-context](./2026-12-08-watch-tool-command-output-to-context.md) | コマンドの出力の変化をセッションのコンテキストに追加する tool の設計 |  |
 | 2026-12-07 | task | open | [dr0071-stage6-remove-old-ports](./2026-12-07-dr0071-stage6-remove-old-ports.md) | DR-0071 段 6 — 古い版の module のための口を、古い版のセッションが居なくなったのを確かめてから消す |  |
 | 2026-12-02 | bug | open | [compose-keys-e2e-fails-first-in-full-run](./2026-12-02-compose-keys-e2e-fails-first-in-full-run.md) | just e2e 全体の先頭で compose-keys.e2e.ts の FAB の Tab の試験が 1 回落ちた (単独では通る、原因未特定) |  |
