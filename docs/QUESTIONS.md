@@ -94,7 +94,7 @@
 
 - [ ] a: daemon の起動時の値
 - [ ] b: 最後に接続したクライアントの値
-- [ ] c: daemon と同じユーザの GUI のログイン (launchd の `gui/<uid>`)
+- [x] c: daemon と同じユーザの GUI のログイン (launchd の `gui/<uid>`)
 
 #### LG-Q3 「現在のログイン」の読み取り手段
 
