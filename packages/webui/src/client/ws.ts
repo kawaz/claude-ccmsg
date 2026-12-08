@@ -743,6 +743,10 @@ export function createWsClient(
    * the newer hello may no longer carry. */
   let plamoProbeGeneration = 0;
   let closedByUs = false;
+  /** The socket whose hello the daemon refused as shutting down (DR-0002 §4):
+   * nothing more is sent on it, and its close (the daemon's exit) reconnects
+   * as any close does. */
+  let refusedSocket: WebSocket | null = null;
   let reconnectTimer: WsWait | null = null;
   let keepaliveTimer: WsWait | null = null;
   let keepaliveTimeout: WsWait | null = null;
@@ -785,6 +789,15 @@ export function createWsClient(
       };
       const socket = ws;
       if (!socket) {
+        reject(new Error("ws not open"));
+        return;
+      }
+      // A request made while the socket waits for the shutting-down daemon to
+      // exit is rejected as on a socket that is not open, unsent: the daemon
+      // serves nothing more, and no request is written again after a
+      // reconnect. Those written before the refusal are settled by their
+      // replies or, at the close, by flushPending, as any request is.
+      if (socket === refusedSocket) {
         reject(new Error("ws not open"));
         return;
       }
@@ -853,7 +866,7 @@ export function createWsClient(
     }),
   );
 
-  async function onOpen(): Promise<void> {
+  async function onOpen(socket: WebSocket): Promise<void> {
     reconnectAttempt = 0;
     dispatch({ type: "conn/status", status: "connected" });
     // Capability belongs to the current daemon process. Clear a previous
@@ -875,9 +888,13 @@ export function createWsClient(
         ...(ua ? { ua: summarizeUserAgent(ua, globalThis.navigator?.maxTouchPoints ?? 0) } : {}),
       });
       // 終了の処理中の daemon は hello を断り (DR-0002 §4)、以降の要求も受けない。
-      // 何も送らずに daemon の終了による切断を待ち、既存の再接続で後継の daemon に
-      // 繋ぐ。版の照合も後継との hello で行う。
+      // この接続では何も送らず (send が拒否し、keepalive の ping も止める)、daemon の
+      // 終了による切断を待ち、既存の再接続で後継の daemon に繋ぐ。版の照合も後継との
+      // hello で行う。
       if (!hello.ok && hello.error.code === ErrorCode.daemon_shutting_down) {
+        if (socket !== ws) return;
+        refusedSocket = socket;
+        stopKeepalive();
         dispatch({ type: "conn/status", status: "restarting" });
         return;
       }
@@ -1353,7 +1370,7 @@ export function createWsClient(
     socket.addEventListener("open", () => {
       if (socket !== ws) return;
       startKeepalive(socket);
-      void onOpen();
+      void onOpen(socket);
       flushConnecting(socket);
     });
     socket.addEventListener("message", (e) => {

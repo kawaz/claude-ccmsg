@@ -672,6 +672,50 @@ describe("createWsClient pending queue on close/reconnect", () => {
     expect(instances).toHaveLength(2);
   });
 
+  // On the refused socket nothing more goes out (DR-0002 §4): a request made
+  // while it waits for the daemon's exit is rejected unsent, as on a socket
+  // that is not open, and the idle keepalive sends no ping. A request written
+  // before the refusal (one queued while connecting) is settled by the close,
+  // as any request still waiting is.
+  test("after a hello refused as the daemon shuts down, no request and no keepalive ping is sent", async () => {
+    const clock = new FakeClock();
+    const handle = createWsClient(() => {}, { clock });
+    openHandles.push(handle);
+    handle.connect();
+    const ws1 = defined(instances[0], "the first socket");
+    const before = handle.agents();
+    ws1.readyState = MockWebSocket.OPEN;
+    ws1.triggerOpen();
+    ws1.replyTo("hello", {
+      ok: false,
+      error: {
+        code: "daemon_shutting_down",
+        msg: "the daemon is shutting down; run the command again once it has exited",
+      },
+    });
+    await flush();
+    await flush();
+    expect(opsSent(ws1)).toEqual(["hello", "agents"]);
+
+    let rejected: unknown = null;
+    try {
+      await handle.ping();
+    } catch (err) {
+      rejected = err;
+    }
+    expect(instanceOf(rejected, Error, "the rejection").message).toBe("ws not open");
+    clock.advance(KEEPALIVE_IDLE_MS + 2 * KEEPALIVE_CHECK_MS + KEEPALIVE_TIMEOUT_MS);
+    expect(opsSent(ws1)).toEqual(["hello", "agents"]);
+    expect(ws1.readyState).toBe(MockWebSocket.OPEN);
+    expect(instances).toHaveLength(1);
+
+    ws1.triggerClose();
+    expect(await before).toEqual({
+      ok: false,
+      error: { code: "connection_closed", msg: "ws connection closed" },
+    });
+  });
+
   test("a request made while connecting is sent after hello when the socket opens", async () => {
     const handle = createWsClient(() => {});
     openHandles.push(handle);
