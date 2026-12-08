@@ -307,16 +307,35 @@ export function SessionView({
     void lookUpSession(ws, store, sid);
   }, [active, sid, unlocated, slice.connStatus, store, ws]);
 
+  const followsStatus =
+    active && !!sid && needsStatus && hasTranscript && slice.connStatus === "connected";
+  // The sid's state in sessionStatuses lives as long as this view follows the
+  // sid's status, not as long as one subscribe: the effect below subscribes
+  // again for the same sid when statusSource changes (peers naming the
+  // transcript of a session opened by its URL), and its answer replaces the
+  // state. Dropping the state there would take the agent list's rows and the
+  // Timeline's end marks out of the DOM until the answer, and draw them again
+  // as new elements with their open state lost. The state goes when the
+  // following ends (a tab without the status, another session shown, the
+  // connection lost, unmount). This effect's deps are a subset of the
+  // subscribe effect's, so whenever this cleanup runs that one's runs in the
+  // same commit and its late answer is dropped.
   useEffect(() => {
-    if (!active || !sid || !needsStatus || !hasTranscript) return;
-    if (slice.connStatus !== "connected") return;
+    if (!followsStatus) return;
+    return () => store.dispatch({ type: "session-status/cleared", sid });
+  }, [followsStatus, sid, store]);
+
+  useEffect(() => {
+    if (!followsStatus) return;
     setStatusError(null);
     // Cancellation guard (same pattern as Timeline's scroll effect): without
     // it, a tab/session switch that tears this effect down BEFORE the
     // subscribe response resolves would dispatch `session-status/loaded`
-    // AFTER the cleanup's `session-status/cleared` — leaving a stale entry
-    // in sessionStatuses that violates its "absence = not subscribed"
-    // contract (store.ts) with no owner left to ever clear it.
+    // AFTER the effect above dropped the state — leaving a stale entry in
+    // sessionStatuses that violates its "absence = not subscribed" contract
+    // (store.ts) with no owner left to ever clear it. A re-run for the same
+    // sid drops the earlier answer the same way: the re-run's answer is the
+    // one that describes the current source.
     let cancelled = false;
     // The cleanup's unsubscribe goes out after this subscribe is answered, and
     // a re-run for the same sid (statusSource changed) replaces it with the
@@ -327,6 +346,10 @@ export function SessionView({
       .then((res) => {
         if (cancelled) return;
         if (!res.ok) {
+          // A refused subscribe leaves the connection not following the sid
+          // (the daemon drops it), so a state kept from an earlier subscribe
+          // of the same sid goes too.
+          store.dispatch({ type: "session-status/cleared", sid });
           setStatusError(res.error.msg);
           return;
         }
@@ -344,9 +367,8 @@ export function SessionView({
     return () => {
       cancelled = true;
       void ws.sessionStatusUnsubscribe(sid).catch(() => {});
-      store.dispatch({ type: "session-status/cleared", sid });
     };
-  }, [active, sid, needsStatus, hasTranscript, statusSource, slice.connStatus, store, ws]);
+  }, [followsStatus, sid, statusSource, store, ws]);
 
   // Files タブのファイル選択復元。Files タブのリンクは path なしのため、
   // タブ往復やセッション切替で selectedPath が null になる。保存済みの

@@ -841,11 +841,13 @@ export type Action =
   // daemon always sends the whole recomputed snapshot, see
   // SessionStatusStreamEvent's doc comment in protocol/src/index.ts).
   | { type: "session-status/loaded"; sid: string; snapshot: SessionStatusSnapshot }
-  // Dispatched when SessionView's subscribe effect tears down (tab switched
-  // away from Status/Timeline, session switched, or unmount) — drops the
-  // cached snapshot so a stale (no-longer-live) badge/mini-panel/Status tab
-  // can't linger past the unsubscribe. Matches sessionStatuses' "absence =
-  // not subscribed" contract (see AppState's doc comment).
+  // Dispatched when SessionView stops following the sid's status (tab switched
+  // away from Files/Status/Timeline, session switched, connection lost, or
+  // unmount) and when a subscribe is refused — drops the cached snapshot so a
+  // stale (no-longer-live) badge/mini-panel/Status tab can't linger past the
+  // unsubscribe. A subscribe made again for the same sid while following it
+  // keeps the snapshot until its answer replaces it. Matches sessionStatuses'
+  // "absence = not subscribed" contract (see AppState's doc comment).
   | { type: "session-status/cleared"; sid: string }
   // Session bookmarks (DR-0021 §2.4/§3.2). "hydrated" is a full replace, fired
   // once at startup from main.tsx after reading localStorage — never
