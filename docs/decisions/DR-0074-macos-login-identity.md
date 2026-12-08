@@ -1,9 +1,9 @@
 # DR-0074: セッションと daemon が属する macOS のログイン (`bootsessionuuid` と `asid`) を保持し、「現在のログイン」との違いを警告し、daemon を現在のログインで起動し直す
 
-- Status: Proposed (2026-12-08) — §1〜§5 は kawaz 裁定済み (2026-12-08)。§6 以降 (Decision の細部) は起草者の設計で未裁定。判断が必要な点は「未決」に記載する — ⬜ 未実装
+- Status: Accepted (2026-12-08) — §1〜§5 と Q1〜Q4・Q7 は kawaz 裁定済み (2026-12-08)。Q5・Q6 (§10) は未決 — 🟡 部分実装 (済み: §6〜§9、§12 (shutdown の `reason: "login"` を除く)、§13。残り: §10、§12 の shutdown の `reason: "login"`、§14・§15 の Web UI)
 - Date: 2026-12-08
 
-「Decision」は kawaz 2026-12-08 の要件をそのまま記載したもの。「Decision の細部 (起草者 2026-12-08)」は、要件を実現するために起草者が設計したもの。調査の記録は [findings 2026-12-08-macos-login-identity](../findings/2026-12-08-macos-login-identity.md) (以下 findings) にある。本 DR で「ログイン」は `bootsessionuuid` と `asid` の組を指し、「現在のログイン」は daemon と同じ利用者の GUI のログインを指す (§9)。
+「Decision」は kawaz 2026-12-08 の要件をそのまま記載したものと、未決の問いへの裁定 (「裁定」)。「Decision の細部 (起草者 2026-12-08)」は、要件を実現するために起草者が設計したもので、裁定で確定した部分はその節に記載する。調査の記録は [findings 2026-12-08-macos-login-identity](../findings/2026-12-08-macos-login-identity.md) (以下 findings) にある。本 DR で「ログイン」は `bootsessionuuid` と `asid` の組を指し、「現在のログイン」は daemon と同じ利用者の GUI のログインを指す (§9)。
 
 ## Context
 
@@ -84,7 +84,19 @@ kawaz 2026-12-08 の要件。原文:
 - 各セッションは自動では再起動しない (バックグラウンドの処理やエージェントの稼働状況があるため)
 - 中継プロセス (`ccmsg sidecar pipe`) は自動で起動し直してよい (§11)
 
+### 裁定 (kawaz 2026-12-08)
+
+起草時の「未決」のうち次を裁定した。各項目の比較は Alternatives Considered に記載する。
+
+- **Q1 = A (各セッションの `asid` の取得経路)**: daemon が run の接続の相手から `getsockopt(SOL_LOCAL, LOCAL_PEERTOKEN)` で読み取る。§7 の設計が確定した
+- **Q2 = C (「現在のログイン」の定義)**: daemon と同じ利用者の GUI のログイン (launchd の `gui/<uid>`) とする。§9 の定義が確定した
+- **Q3 = A (「現在のログイン」の読み取り手段)**: `launchctl print user/<uid>` の `gui asid` の行から読み取る。§9 の 3 つの結果 (既知・ログインなし・不明) とともに確定した
+- **Q4 = A (変化の検出の方式)**: §9 の契機 (daemon と別の `asid` の接続、Web UI の接続、セッションの起動の直前) と 60 秒ごとの読み取りとする
+- **Q7 (GUI のログイン以外で起動したセッション)**: 遠隔接続の端末などで起動したセッションも警告の対象とする。警告の文は、ログアウト・ログインで旧ログインに残ったセッションにも、遠隔接続のセッションにも成立する文にする (基本形: 「このセッションのプロセスは、現在のログインとは別のログインで起動しています」)。§14・§15 の文はこの形とする
+
 ## Decision の細部 (起草者 2026-12-08)
+
+この節のうち、§7 の取得経路 (Q1)、§9 の「現在のログイン」の定義・読み取り手段・3 つの結果・契機と 60 秒の読み取り (Q2〜Q4)、§14・§15 の警告の対象と文の形 (Q7) は裁定で確定した。それ以外 (§6 の値の形、§8 の読み取り手段、§9 の実装の細部、§11、§12 の項目名、§13 の出力の形、§14・§15 の配置と表示の細部、§16) は起草者の設計である。§10 は未決 (Q5・Q6)。
 
 ### 6. ログインの値の形と対象の OS
 
@@ -99,7 +111,7 @@ kawaz 2026-12-08 の要件。原文:
 - セッションの値 (`PeerInfo.login`) は、そのセッションの生存中の run のうち最後に開始した run の値とする (`hyoui_session_id` の `withTerminal` と同じ選び方、[DR-0035](./DR-0035-user-input-via-composer-fill.md) §3)
 - hooks module の無いセッション (登録簿のみで把握するセッション、[DR-0034](./DR-0034-peer-socket-injection.md) §5) は値を保持しない。表示は `—` とし、警告は表示しない
 - hooks module の変更は不要。旧版の module のセッションも、daemon の更新後に名乗り直した時点で値を保持する
-- 取得経路の選択は Q1
+- 接続相手の `asid` は、daemon の Unix socket (`daemon.sock`) の接続を受け付けた時点で 1 回読み取り、接続に保持する。run の名乗りはその値を使い、§9 の契機の判定にも同じ値を使う
 
 ### 8. daemon 自身の値
 
@@ -108,17 +120,19 @@ kawaz 2026-12-08 の要件。原文:
 
 ### 9. 「現在のログイン」の定義と読み取り
 
-- 「現在のログイン」は、daemon と同じ利用者の GUI のログイン (launchd の `gui/<uid>` ドメイン) とする。`bootsessionuuid` は daemon 自身の値、`asid` は `launchctl print user/<uid>` の `gui asid` の行から読み取る (定義の選択は Q2、読み取り手段の選択は Q3)
+- 「現在のログイン」は、daemon と同じ利用者の GUI のログイン (launchd の `gui/<uid>` ドメイン) とする。`bootsessionuuid` は daemon 自身の値、`asid` は `launchctl print user/<uid>` の `gui asid` の行から読み取る (裁定 Q2・Q3)
 - 読み取りの結果は次の 3 つのいずれかとする:
   - **既知**: `gui asid` の値を読み取れた
   - **ログインなし**: `launchctl print` は成功したが `gui asid` の行が無い (GUI のログインが無い)
   - **不明**: `launchctl` の実行に失敗した、または出力を解釈できなかった
 - 「ログインなし」と「不明」の間は、セッションの警告と daemon の再起動を行わない。`launchctl print` の出力は API ではないため、解釈できない出力を「ログインが変化した」と扱わず「不明」に倒す
-- 読み取る契機 (検出の方式の選択は Q4):
+- 出力の解釈: 先頭の行が `user/<uid> = {` であることを確認し、`gui asid = <10 進の整数>` の行の値を読む。先頭の行が異なる出力、値が整数でない行、値の異なる複数の行は「不明」とする。`launchctl` は `/bin/launchctl` を空の環境で起動し、終了コードが 0 以外の場合と 2 秒を超えた場合は「不明」とする (1 回の実測は 14 ms。2 秒は応答しない `launchctl` が hello の応答を止め続けないための上限)
+- 読み取る契機 (裁定 Q4):
   - daemon の Unix socket への接続のうち、接続相手の `asid` (`LOCAL_PEERTOKEN`) が daemon 自身の `asid` と異なるもの。新しいログインで起動したクライアント (CLI、新しいセッションの `ccmsg sidecar begin` と中継プロセス) の接続が該当する
-  - Web UI の接続 (WebSocket の `hello`)
-  - daemon がセッションを起動する直前 (Session Launcher の起動、tool `launch`、`session_restart`)。daemon が旧ログインのままセッションを起動することを防ぐため
-  - 60 秒ごとの定期的な読み取り
+  - 利用者の hello (role が `user` の hello。Web UI の WebSocket の接続と CLI のコマンド)。daemon は読み取りを終えてから hello に応答し、応答の `current_login` は読み取った値とする。Web UI は hello の応答の後に購読を開始するため、読み取りの結果を push のみで伝えると、購読の前の変化を受け取れない
+  - daemon がセッションを起動する直前 (Session Launcher の起動、tool `launch`、`session_restart`)。起動したセッションの警告の判定に、その時点の現在のログインを使うため。起動は読み取りの完了を待たない
+  - daemon の起動時と、その後の 60 秒ごとの定期的な読み取り
+- 読み取りの最中に依頼された読み取りは、同じ読み取りの結果を共有する (`launchctl` を重ねて起動しない)。セッションの hello と ping は読み取りを行わず、最後の読み取りの結果を返す
 - 60 秒ごとの読み取りの根拠: 上の 3 つの契機は、いずれも新しいログインのプロセスか Web UI の操作を伴う。Web UI は別の端末 (Tailscale 経由の端末など、[DR-0004](./DR-0004-webui-architecture.md) §3) から開いている場合はログアウト・ログインの後も接続が維持され (daemon が生存する場合)、新しい接続の契機が発生しない。その表示が古いまま残る時間の上限を 60 秒とする。1 回の読み取りは `launchctl` の起動 1 回 (実測 14 ms) であり、60 秒に 1 回の負荷は無視できる。ログアウトからログインまでは利用者の操作を伴うため、秒単位の検出は不要と判断した (間隔の値は観測に基づくものではない)
 - 読み取った値が前回と異なる場合、daemon は Web UI に push する (§12)
 
@@ -141,7 +155,7 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 
 ### 12. protocol に追加する項目
 
-- `LoginIdentitySchema`: `{ bootsessionuuid: string, asid: number }` (`packages/protocol`)
+- `LoginIdentitySchema`: `{ bootsessionuuid: string, asid: number }` (`packages/protocol/src/login-identity.ts`)。「現在のログイン」の値は `CurrentLoginSchema` (`LoginIdentity` または `null`)
 - `PeerInfo.login`: optional の `LoginIdentity` (§7)。`peers` の応答と `peers` の push に含め、`peersCompareKey` に含める (run の名乗りと終了でのみ変化する)
 - op `peer_list` の応答 (tool `peers`) には追加しない (§2)
 - hello の応答と ping の応答: `login` (daemon 自身の値、§8) と `current_login` (§9 の結果。既知なら `LoginIdentity`、ログインなしなら `null`、不明なら項目なし)
@@ -160,13 +174,13 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 - Status タブの「セッション情報」の表 ([DR-0020](./DR-0020-session-status-tab.md)) の `PID` の後に、`BOOTSESSIONUUID` と `ASID` の行を常に表示する。値が無い場合は `—`。既存の `Fact` の部品を使い、値のコピーボタンを付ける
 - `PeerInfo.login` と `current_login` がともに既知で、値が異なる場合のみ:
   - 2 つの行の値を警告の色 (`--danger`、`CCMSG` の行の古い client の表示と同じ) にし、title に現在のログインの値を表示する
-  - 表の直後に警告のメッセージを表示する。文: 「このセッションのプロセスは、以前のログインで起動しています (現在のログインの asid は `<asid>`)。ssh や認証の操作が失敗することがあります。プロセスを再起動すると回復します。」。続けて、同じ画面の「セッション操作」の再起動のボタン ([DR-0028](./DR-0028-session-kill.md)) を案内する
-  - daemon 自身のログインも現在のログインと異なる場合 (§10 の経路 B が失敗した場合) は、「daemon も以前のログインで動作しているため、このまま再起動しても以前のログインで起動します。現在のログインの端末で `ccmsg daemon restart` を実行してから再起動してください。」を併記する
+  - 表の直後に警告のメッセージを表示する。文: 「このセッションのプロセスは、現在のログインとは別のログインで起動しています (現在のログインの asid は `<asid>`)。ssh や認証の操作が失敗することがあります。プロセスを再起動すると回復します。」。続けて、同じ画面の「セッション操作」の再起動のボタン ([DR-0028](./DR-0028-session-kill.md)) を案内する
+  - daemon 自身のログインも現在のログインと異なる場合 (§10 の入れ替えがまだ行われていない場合) は、「daemon も現在のログインとは別のログインで動作しているため、このまま再起動しても同じログインで起動します。現在のログインの端末で `ccmsg daemon restart` を実行してから再起動してください。」を併記する
 - `current_login` がログインなしまたは不明の場合は、警告を表示しない
 
 ### 15. Timeline の最下部のメッセージ
 
-- セッション本体の Timeline の末尾に、§14 の警告の条件が成り立つ間のみ、メッセージを 1 行表示する。文: 「現在のログインが変わりました。このセッションのプロセスは以前のログインのままです。再起動してください。」。daemon も以前のログインの場合は §14 と同じ文を併記する
+- セッション本体の Timeline の末尾に、§14 の警告の条件が成り立つ間のみ、メッセージを 1 行表示する。文: 「このセッションのプロセスは、現在のログインとは別のログインで起動しています。再起動してください。」。daemon も以前のログインの場合は §14 と同じ文を併記する
 - 配置は [DR-0054](./DR-0054-timeline-day-bands.md) §1 の末尾の並びの `Waiting...` ([DR-0059](./DR-0059-timeline-waiting-notice.md)) の後、`↑最新のプロンプトへ移動↑` の前とする。部品と扱いは `Waiting...` と同じ (`timeline/bubbles.tsx` の `WaitingNotice` に並ぶ新しい部品)。会話の行として扱わない (既読・検索・選択・位置・ブックマークのいずれも対象にしない)。色は `--danger`
 - subagent・teammate・agy の会話の Timeline、Files・Status・Terminal タブには表示しない (DR-0059 §1 と同じ範囲)
 - 表示の有無は Web UI が store の `peers` と `current_login` から描画時に導出する
@@ -179,10 +193,10 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 
 ### 17. 変更対象のファイル
 
-- protocol: `packages/protocol/src/response-sessions.ts` (`PeerInfo.login`)、`response-host.ts` (ping の `login`・`current_login`)、hello の応答の定義、`stream-event.ts` (`current_login`)、shutdown の `reason`、`LoginIdentitySchema` の追加先
+- protocol: `packages/protocol/src/login-identity.ts` (`LoginIdentitySchema`・`CurrentLoginSchema`)、`response-sessions.ts` (`PeerInfo.login`、hello の応答の `login`・`current_login`)、`response-host.ts` (ping の `login`・`current_login`)、`stream-event.ts` (`current_login`)、shutdown の `reason`
 - daemon:
   - `packages/daemon/src/peer-pid.ts` (`LOCAL_PEERTOKEN` の読み取りを追加)
-  - 新しいモジュール (自分の `asid` と `bootsessionuuid` の読み取り、`launchctl print user/<uid>` の解釈、§10 の経路 B のジョブの登録と削除)
+  - `login-identity.ts` (自分の `asid` と `bootsessionuuid` の読み取り、`launchctl print user/<uid>` の解釈、現在のログインの読み取りと 60 秒の読み取り)
   - `server.ts` (接続時の `asid` の読み取り、`peerInfoOf` と `peersCompareKey`、hello と ping の応答、`current_login` の push、§9 の契機と 60 秒の読み取り、shutdown の `reason`)
   - `sidecar-runs.ts` (run の記録に `asid`)
   - `session-launch.ts`・`session-restart.ts` (起動の直前の読み取り、§9)
@@ -193,52 +207,6 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 - docs: [DR-0002](./DR-0002-daemon-supervision.md) §2・§4、[DR-0054](./DR-0054-timeline-day-bands.md) §1、[DR-0020](./DR-0020-session-status-tab.md) の表、README の Web UI の機能一覧、CHANGELOG
 
 ## 未決
-
-### Q1. 各セッションの `asid` の取得経路
-
-推奨: A。
-
-| 軸 | A: daemon が run の接続の相手から `LOCAL_PEERTOKEN` で読み取る (§7) | B: hooks module が `$.process.run` で `/usr/bin/id -A` と `sysctl -n kern.bootsessionuuid` を実行し、`module_hello` に追加する |
-|---|---|---|
-| 値の出所 | カーネル (接続相手の自己申告によらない) | module の自己申告 (`/usr/bin/id` の出力の解釈) |
-| 旧版の module のセッション | daemon の更新後の名乗り直しで値を保持する | module の更新後に起動したセッションのみ |
-| コスト | 接続ごとに `getsockopt` 1 回 | module の読み込みごとに外部コマンド 2 回 |
-| hooks module の変更 | 不要 | 必要 (`hooks/module-pipe.ts` の `moduleHelloOf`、protocol の `module_hello`、bundle の更新) |
-
-B は所有者のスクリプトの取得方法と同じであり、`hyoui_session_id` の名乗り (DR-0035 §3) と同じ経路になる利点がある。A を推奨する理由は、値がカーネルから得られ、旧版の module のセッションも対象にでき、module を変更しないため。
-
-### Q2. 「現在のログイン」の定義
-
-推奨: C。
-
-| 案 | 評価 |
-|---|---|
-| A: daemon の起動時の値 | daemon 自身の値は生存中変化しないため、ログインの変化を検出できない |
-| B: 最後に接続したクライアントの値 | 旧ログインに残ったセッションの Bash から実行した CLI (`ccmsg notify` など) や遠隔接続の端末の CLI が接続するたびに値が入れ替わる |
-| C: daemon と同じ利用者の GUI のログイン (launchd の `gui/<uid>`) | 所有者の言う「今のログイン」(ログアウト・ログインで変化するもの) と一致する。遠隔接続の端末から起動したセッションは、GUI のログインと異なるため警告の対象になる (Q7) |
-
-### Q3. 「現在のログイン」の読み取り手段
-
-推奨: A。
-
-| 軸 | A: `launchctl print user/<uid>` の `gui asid` | B: `scutil` の `State:/Users/ConsoleUser` の `kCGSSessionAuditIDKey` | C: `auditon(A_GETSINFO_ADDR)` で `asid` を走査し、`auid` が自分で `HAS_GRAPHIC_ACCESS` を含む session を探す |
-|---|---|---|---|
-| 定義 (Q2 の C) との一致 | 一致する (利用者の login ドメイン) | コンソールの利用者の値。高速ユーザスイッチで別の利用者がコンソールを使用している間は、自分の GUI のログインを返さない (未確認) | 一致する見込み (`flags` の意味は `<bsm/audit.h>` の定義) |
-| 出力の安定性 | `man 1 launchctl` が「NOT API」と明記 | `SessionInfo` の各項目の意味は公開文書で未確認 | `auditon` は macOS 11 から deprecated |
-| 変化の通知 | 無い (読み取りのみ) | `n.watch` で待機できる (実際の通知は未確認) | 無い |
-| 旧ログインのプロセスからの動作 | 未確認 | 未確認 | カーネルの呼び出しのみのため動作する見込み (未確認) |
-
-A を推奨する理由は、定義と一致し、GUI のログインの無い状態 (`gui asid` の行が無い) も判別できるため。出力の形式の変化は「不明」に倒し (§9)、誤って daemon を再起動しない。所有者の実機確認 (findings の「所有者に依頼する実機確認」) で A が旧ログインの daemon から動作しないと判明した場合は、C を併用する。
-
-### Q4. 「現在のログイン」の変化の検出の方式
-
-推奨: A。
-
-| 案 | 評価 |
-|---|---|
-| A: §9 の契機 (別の `asid` の接続、Web UI の接続、セッションの起動の直前) と 60 秒の定期的な読み取り | 新しいログインのプロセスの接続で即時に検出する。別の端末から開いている Web UI にも 60 秒以内に反映する |
-| B: A の 60 秒の読み取りの代わりに、`scutil` を常駐する子プロセスとして起動し、`n.add State:/Users/ConsoleUser` と `n.watch` で通知を待機する | 時間による読み取りが無くなるが、子プロセスを 1 つ常駐させ、その終了と再起動を管理する必要がある。ログアウト・ログインで通知が届くか、旧ログインの daemon から `scutil` が動作するかは未確認 |
-| C: 60 秒の定期的な読み取りのみ | 実装は最も少ないが、新しいログインで起動したセッションと daemon の接続の時点で daemon を入れ替えられず、最大 60 秒の間、旧ログインの daemon がセッションを起動しうる |
 
 ### Q5. daemon を入れ替える経路 (§10)
 
@@ -255,10 +223,6 @@ A を推奨する理由は、定義と一致し、GUI のログインの無い�
 
 推奨: §10 の 3 つ (`SECURITYSESSIONID`、`LaunchInstanceID`、launchd のディレクトリを指す `SSH_AUTH_SOCK`)。`LaunchInstanceID` の意味は未確認のため、所有者の実機確認でログインの前後に値が変化するかを確認してから決める。
 
-### Q7. GUI のログイン以外で起動したセッションの扱い
-
-遠隔接続の端末などで起動したセッションは、GUI のログインと `asid` が異なり、常に警告の対象になる。推奨: 警告の対象とする (定義どおり。そのセッションも GUI のログインの資源を使用できない)。警告を表示しない案は、session の `flags` (`IS_REMOTE`) で判定する必要があり、判定の材料が増える。
-
 ## 影響を受ける既存の記述
 
 - [DR-0002](./DR-0002-daemon-supervision.md) §2「外部 supervisor 不使用: launchd / systemd への登録は行わない」: §10 の経路 B を採用する場合、一時ジョブの登録を例外として追記する
@@ -271,6 +235,14 @@ A を推奨する理由は、定義と一致し、GUI のログインの無い�
 
 | 案 | 不採用の理由 |
 |---|---|
+| 各セッションの `asid` を hooks module が `/usr/bin/id -A` と `sysctl -n kern.bootsessionuuid` で読み、`module_hello` で名乗る (Q1 の B) | 値が module の自己申告になる。旧版の module のセッションは module の更新後に起動したものしか対象にならない。module の変更と bundle の更新が必要で、module の読み込みごとに外部コマンドを 2 回起動する。裁定は A (daemon が `LOCAL_PEERTOKEN` で読む) |
+| 「現在のログイン」を daemon の起動時の値とする (Q2 の A) | daemon 自身の値は生存中変化しないため、ログインの変化を検出できない |
+| 「現在のログイン」を最後に接続したクライアントの値とする (Q2 の B) | 旧ログインに残ったセッションの Bash から実行した CLI (`ccmsg notify` など) や遠隔接続の端末の CLI が接続するたびに値が入れ替わる |
+| 「現在のログイン」を `scutil` の `State:/Users/ConsoleUser` の `kCGSSessionAuditIDKey` で読む (Q3 の B) | コンソールの利用者の値であり、高速ユーザスイッチで別の利用者がコンソールを使用している間は、自分の GUI のログインを返さない (未確認)。`SessionInfo` の各項目の意味は公開文書で未確認 |
+| 「現在のログイン」を `auditon(A_GETSINFO_ADDR)` で `asid` を走査して探す (Q3 の C) | `auditon` は macOS 11 から deprecated で、`asid` の範囲を走査する必要がある。旧ログインの daemon から `launchctl print` が動作しないと判明した場合は併用する |
+| `scutil` を常駐する子プロセスとして起動し、`n.watch` で変化の通知を待機する (Q4 の B) | 子プロセスを 1 つ常駐させ、その終了と再起動を管理する必要がある。ログアウト・ログインで通知が届くか、旧ログインの daemon から `scutil` が動作するかは未確認 |
+| 60 秒ごとの読み取りのみで検出する (Q4 の C) | 新しいログインのクライアントの接続の時点で検出できず、最大 60 秒の間、表示が古いまま残る |
+| GUI のログイン以外 (遠隔接続の端末など) で起動したセッションを警告の対象から外す (Q7) | session の `flags` (`IS_REMOTE`) で判定する必要があり、判定の材料が増える。そのセッションも GUI のログインの資源を使用できない |
 | daemon が pid から各セッションの `asid` を読み取る | root 権限なしでは取得できない (`launchctl procinfo`、`auditon(A_GETPINFO_ADDR)`、findings 5 節) |
 | 環境変数 `SECURITYSESSIONID` で各プロセスのログインを判定する | 親から継承される値であり、プロセスの実際の session と一致しない場合がある (findings 10 節)。daemon の環境を継承して起動したセッションは daemon の値を継承する |
 | daemon が自分自身を現在のログインの session に移して再起動する (`launchctl asuser`) | 別の session のプロセスからは `Operation not permitted` (findings 9 節) |
@@ -286,9 +258,9 @@ A を推奨する理由は、定義と一致し、GUI のログインの無い�
 - daemon は、現在のログインのクライアントが接続した時点 (経路 A) と、§9 の検出の時点 (経路 B を採用した場合) で、現在のログインで起動し直す。その間、Web UI と各セッションの tool は数秒停止し、中継プロセスは自動で名乗り直す
 - daemon が旧ログインのままの間に Web UI から再起動したセッションは、旧ログインで起動する。§14・§15 の文で daemon の再起動を先に行うよう案内する
 - `PeerInfo` と ping の応答に項目が増える。tool `peers` の応答は変わらない
-- daemon は 60 秒ごとに `launchctl` を 1 回起動する (Q4 の A を採用した場合)
+- daemon は 60 秒ごとと、利用者の hello・別のログインの接続・セッションの起動の直前に `launchctl` を 1 回起動する
 - macOS 以外では、値を保持せず、警告と daemon の再起動を行わない
-- ログアウト・ログインをまたいだ挙動の多くは一次資料からの推定であり、所有者の実機確認 (findings) の結果によって Q3・Q5・Q6 の推奨が変わりうる
+- ログアウト・ログインをまたいだ挙動の多くは一次資料からの推定であり、所有者の実機確認 (findings) で `launchctl print` が旧ログインの daemon から動作しないと判明した場合は、Q3 の C (`auditon(A_GETSINFO_ADDR)` の走査) を併用する
 
 ## 関連
 

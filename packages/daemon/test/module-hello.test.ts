@@ -23,6 +23,7 @@ import {
   type SidecarReply,
   type SidecarRequest,
 } from "@ccmsg/protocol";
+import { ownLogin } from "../src/login-identity.ts";
 import { listenOpHttp } from "../src/op-http.ts";
 import { parentOfStat, parentPid } from "../src/parent-pid.ts";
 import { fakeSidecar, requestIn } from "./fake-sidecar.ts";
@@ -187,6 +188,37 @@ describe("module_hello on a pipe", () => {
       await until(() => ctx.daemon.sidecarRuns.liveOf(SID).length === 0);
       const gone = (await user.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID);
       expect(gone?.hyoui_session_id).toBeUndefined();
+    } finally {
+      user.close();
+      pipe.proc.kill();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // 何を保証するか: セッションのログイン (DR-0074 §7) は、run を名乗った接続
+  // の相手 (ここでは試験のプロセスの子の中継プロセス) の `asid` をカーネルから
+  // 読んだ値と daemon 自身の `bootsessionuuid` であり、人の `peers` の行には
+  // login として載る。エージェントの `peers` tool が読む peer_list の応答には
+  // 載らない (エージェントのコンテキストに入れないため)。run が去れば行から
+  // も消える。中継プロセスは試験のプロセスの子のため、値は試験のプロセスの
+  // ログインと一致する。macOS 以外では読み取れないため載らない。
+  test("the login of the process that names a run is on the person's peers row, not in peer_list", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    const user = await userConn(ctx);
+    try {
+      expect((await pipe.ask(nameOf(SID, configDir))).ok).toBe(true);
+      const row = (await user.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID);
+      expect(row?.login).toEqual(ownLogin());
+
+      const listed = await pipe.ask({ op: "peer_list" });
+      expect(listed.ok).toBe(true);
+      expect(JSON.stringify(listed)).not.toContain("bootsessionuuid");
+
+      await pipe.close();
+      await until(() => ctx.daemon.sidecarRuns.liveOf(SID).length === 0);
+      const gone = (await user.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID);
+      expect(gone?.login).toBeUndefined();
     } finally {
       user.close();
       pipe.proc.kill();

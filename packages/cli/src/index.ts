@@ -585,8 +585,12 @@ Commands:
                                by substring match on each session's cwd. Prints
                                the daemon's reply as JSON; a session whose
                                hooks module runs in a hyoui terminal carries
-                               its HYOUI_SESSION_ID as hyoui_session_id
-  agents                       List the live Claude Code sessions in the config
+                               its HYOUI_SESSION_ID as hyoui_session_id. On
+                               macOS, a session whose hooks module is connected
+                               carries the login its process runs in as login
+                               (bootsessionuuid and asid, as sysctl
+                               kern.bootsessionuuid and /usr/bin/id -A print)
+  agents                     List the live Claude Code sessions in the config
                                dirs the daemon serves: session id, Claude Code's
                                status (idle / busy / waiting / shell), whether
                                the main thread answers a turn, name, config
@@ -612,7 +616,11 @@ Commands:
                                does not reach the daemon. See ccmsg
                                launch-context --help
   status                       Show daemon liveness / version / uptime / pid.
-                               Does not start the daemon — use daemon start
+                               On macOS also the login the daemon runs in
+                               (login) and the login the user is logged in at
+                               now (current_login: null with no GUI login,
+                               absent when the daemon cannot tell). Does not
+                               start the daemon — use daemon start
   stop <session-id>            Terminate the OS process behind a Claude Code
                                session (same op the webui Status tab's
                                danger-zone button uses: resolve sid→pid fresh,

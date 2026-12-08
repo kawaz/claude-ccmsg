@@ -30,6 +30,7 @@ import {
   testHomeEnv,
 } from "../../daemon/test/helpers.ts";
 import { fakeHarness, parseEnvelope } from "../../daemon/test/peer-harness.ts";
+import { ownLogin, readUsersGuiAsid } from "../../daemon/src/login-identity.ts";
 import { connectIfRunning, helloRequest } from "../src/client.ts";
 import { CliStatusSchema, printed, served } from "./cli-output.ts";
 import { runCli, CLI } from "./run-cli.ts";
@@ -102,6 +103,36 @@ describe("ccmsg CLI end-to-end", () => {
       expect(stopped.stopped).toBe(true);
       const s2 = printed(CliStatusSchema, (await runCli(["status"], env)).out);
       expect(s2.running).toBe(false);
+    } finally {
+      await runCli(["daemon", "stop"], env).catch(() => {});
+      cleanup();
+    }
+  }, 30000);
+
+  // 何を保証するか: `status` は daemon の ping の応答をそのまま出力するため、
+  // daemon 自身のログイン (login) と、daemon が読んだ現在のログイン
+  // (current_login) を含む (DR-0074 §13)。daemon はこの試験のプロセスの子孫
+  // として起動するため、login はこのプロセスのログインと一致し、current_login
+  // は daemon が起動時に読んだ `launchctl print user/<uid>` の `gui asid` と
+  // 一致する。macOS 以外ではどちらも含まない。
+  test("status prints the daemon's login and the current login", async () => {
+    const { env, cleanup } = makeEnv();
+    try {
+      expect((await runCli(["daemon", "start"], env)).code).toBe(0);
+      const own = ownLogin();
+      const gui = await readUsersGuiAsid();
+      // `ccmsg peers` は user role の hello を行い、daemon は現在のログインを
+      // 読み直してから応答する。その後の status は読み取り済みの値を出力する。
+      served("peers", (await runCli(["peers"], env)).out);
+      const status = printed(CliStatusSchema, (await runCli(["status"], env)).out);
+      expect(status.login).toEqual(own);
+      expect(status.current_login).toEqual(
+        own === undefined || gui.state === "unknown"
+          ? undefined
+          : gui.state === "none"
+            ? null
+            : { bootsessionuuid: own.bootsessionuuid, asid: gui.asid },
+      );
     } finally {
       await runCli(["daemon", "stop"], env).catch(() => {});
       cleanup();

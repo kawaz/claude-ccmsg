@@ -2,7 +2,9 @@
 // line is read with the schema of what it is (a daemon reply, or one of the
 // CLI's own answers), and a field the schema does not name fails the read.
 import {
+  CurrentLoginSchema,
   JsonTextSchema,
+  LoginIdentitySchema,
   type Output,
   parseWith,
   RESPONSE_SCHEMAS,
@@ -45,4 +47,6 @@ export const CliStatusSchema = v.looseObject({
   started: v.optional(v.boolean()),
   stopped: v.optional(v.boolean()),
   restarted: v.optional(v.boolean()),
+  login: v.optional(LoginIdentitySchema),
+  current_login: v.optional(CurrentLoginSchema),
 });

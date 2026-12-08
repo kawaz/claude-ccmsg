@@ -48,6 +48,7 @@ export * from "./nothing-to-reply.ts";
 export * from "./user-message-kind.ts";
 export * from "./launch.ts";
 export * from "./request-override.ts";
+export * from "./login-identity.ts";
 export * from "./event-samples.ts";
 export * from "./request.ts";
 export * from "./storage-event.ts";

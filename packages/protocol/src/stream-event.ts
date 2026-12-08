@@ -15,6 +15,7 @@ import {
   PromptDraftStreamEventSchema,
   ReadMarkStreamEventSchema,
 } from "./comments.ts";
+import { CurrentLoginSchema } from "./login-identity.ts";
 import { ProjectAutoModeStreamEventSchema } from "./project-auto-mode.ts";
 import { PermitItemMarkSchema, PermitRuleSetSchema, UnreadPermitSchema } from "./permit-request.ts";
 import {
@@ -322,6 +323,17 @@ export const ClaudeVersionStreamEventSchema = v.object({
 });
 export type ClaudeVersionStreamEvent = Output<typeof ClaudeVersionStreamEventSchema>;
 
+/** The login the user is logged in at now (DR-0074 §9), to every user-role
+ * subscriber when the daemon's read of it comes out other than the read
+ * before (same posture as ev:"claude_version"). `current_login` is what the
+ * hello and ping replies carry: `null` for no GUI login, left out when the
+ * daemon cannot tell. Never to a session (DR-0074 §16). */
+export const CurrentLoginStreamEventSchema = v.object({
+  ev: v.literal("current_login"),
+  current_login: v.optional(CurrentLoginSchema),
+});
+export type CurrentLoginStreamEvent = Output<typeof CurrentLoginStreamEventSchema>;
+
 /** Every push, told apart by `ev`. */
 export const StreamEventSchema = v.variant("ev", [
   SayUnreadStreamEventSchema,
@@ -347,6 +359,7 @@ export const StreamEventSchema = v.variant("ev", [
   LlmRequestsStreamEventSchema,
   LlmStatusStreamEventSchema,
   ClaudeVersionStreamEventSchema,
+  CurrentLoginStreamEventSchema,
   ModuleRequestEventSchema,
 ]);
 export type StreamEvent = Output<typeof StreamEventSchema>;

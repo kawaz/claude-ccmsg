@@ -1,0 +1,260 @@
+// daemon 自身のログインと「現在のログイン」の wire 上の扱い (DR-0074 §8・§9・§12・§16)。
+//
+// - hello と ping の応答は、daemon 自身のログイン (`login`) と現在のログイン
+//   (`current_login`: 既知ならログイン、GUI のログインが無ければ null、不明なら
+//   項目なし) を含む
+// - 利用者の hello は、現在のログインを読み直してから応答する
+// - 読み取りの結果が前回と異なる場合は、user role の購読者にのみ
+//   `ev:"current_login"` を push する。セッションには何も送らない (エージェントの
+//   コンテキストに入れないため)
+// - daemon と別のログインのプロセスの接続と、セッションの起動の直前は、現在の
+//   ログインを読み直す契機になる
+//
+// launchctl の読み取りは差し替え (createLoginWatch)、daemon 自身のログインも
+// 試験の値にする。そのため OS によらず同じ結果になる。ただし接続の相手の
+// `asid` を読む試験は macOS でのみ行う (LOCAL_PEERTOKEN は macOS のみ)。
+import { describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import type { LoginIdentity } from "@ccmsg/protocol";
+import { type GuiAsidRead, ownLogin } from "../src/login-identity.ts";
+import { createLoginWatch } from "../src/server.ts";
+import { writeMockBin } from "../../testkit/src/mock-bin.ts";
+import { perTestTmpDir } from "../../testkit/src/tmp.ts";
+import {
+  connect,
+  isKind,
+  liveSessionConn,
+  sessionConn,
+  startInProcessDaemon,
+  stopInProcessDaemon,
+  userConn,
+  type InProcessDaemon,
+} from "./helpers.ts";
+
+const tmp = perTestTmpDir();
+const UUID = "F43D1F64-B0CE-4F28-B399-0D881D03E2F0";
+/** 試験の daemon 自身のログイン。`asid` は試験のプロセスの値とし、試験の
+ * プロセスからの接続が「別のログインの接続」として読み直しの契機にならない
+ * ようにする (macOS 以外では接続の相手の `asid` を読まないため任意の値)。 */
+const OWN: LoginIdentity = { bootsessionuuid: UUID, asid: ownLogin()?.asid ?? 100023 };
+const SID = "0d000000-0000-4000-8000-000000000001";
+
+/** `ctx` の daemon の LoginWatch を、`own` (無い場合は macOS 以外と同じ) を自身のログインとし、`reads` を
+ * 順に返す (尽きた後は最後の値を返し続ける) 読み取りのものに差し替える。
+ * 読み取りの回数を返す関数を返す。 */
+function fakeLogin(
+  ctx: InProcessDaemon,
+  reads: GuiAsidRead[],
+  own: LoginIdentity | undefined,
+): () => number {
+  let count = 0;
+  let last: GuiAsidRead = { state: "unknown", why: "no read given" };
+  ctx.daemon.login = createLoginWatch(
+    () => ctx.daemon,
+    own,
+    async () => {
+      count += 1;
+      last = reads.shift() ?? last;
+      return last;
+    },
+  );
+  return () => count;
+}
+
+describe("the daemon's login and the current login on hello and ping", () => {
+  // 利用者の hello は読み直した結果で応答し、ping は最後の読み取りの結果を
+  // 返す。既知の現在のログインの `bootsessionuuid` は daemon 自身の値
+  // (同じ起動の間のプロセスはすべて同じ値を読むため)。
+  test("a user's hello is answered with a fresh read, and ping carries the last one", async () => {
+    const ctx = await startInProcessDaemon();
+    try {
+      const reads = fakeLogin(ctx, [{ state: "known", asid: 100500 }], OWN);
+      const c = await connect(ctx.sock);
+      const hello = await c.hello({ role: "user" });
+      expect([hello.login, hello.current_login]).toEqual([
+        OWN,
+        { bootsessionuuid: UUID, asid: 100500 },
+      ]);
+      const ping = await c.requestOk({ op: "ping" });
+      expect([ping.login, ping.current_login]).toEqual([
+        OWN,
+        { bootsessionuuid: UUID, asid: 100500 },
+      ]);
+      expect(reads()).toBe(1);
+      c.close();
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // GUI のログインが無い読み取りは null、解釈できない読み取りは項目なし。
+  // 2 つは別の状態であり、どちらも警告の対象にしない (Web UI が判定する)。
+  test("no GUI login is null, and a read that cannot tell leaves the field out", async () => {
+    const ctx = await startInProcessDaemon();
+    try {
+      fakeLogin(ctx, [{ state: "none" }, { state: "unknown", why: "test" }], OWN);
+      const first = await (await connect(ctx.sock)).hello({ role: "user" });
+      expect(first.current_login).toBeNull();
+      const second = await (await connect(ctx.sock)).hello({ role: "user" });
+      expect("current_login" in second).toBe(false);
+      expect(second.login).toEqual(OWN);
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // daemon 自身のログインが無い場合 (macOS 以外) は、2 つの項目をどちらも
+  // 含めず、読み取りも行わない。
+  test("with no own login neither field is sent and nothing is read", async () => {
+    const ctx = await startInProcessDaemon();
+    try {
+      const reads = fakeLogin(ctx, [{ state: "known", asid: 100500 }], undefined);
+      const c = await connect(ctx.sock);
+      const hello = await c.hello({ role: "user" });
+      const ping = await c.requestOk({ op: "ping" });
+      expect(["login" in hello, "current_login" in hello]).toEqual([false, false]);
+      expect(["login" in ping, "current_login" in ping]).toEqual([false, false]);
+      expect(reads()).toBe(0);
+      c.close();
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // セッションの hello は読み直しを待たない (セッションの名乗りを launchctl
+  // の起動で遅らせない)。応答の値は最後の読み取りの結果。
+  test("a session's hello does not read again", async () => {
+    const ctx = await startInProcessDaemon();
+    try {
+      const reads = fakeLogin(ctx, [{ state: "known", asid: 100023 }], OWN);
+      const c = await connect(ctx.sock);
+      const hello = await c.hello({ role: "session", sid: SID, cwd: "/tmp" });
+      expect("current_login" in hello).toBe(false);
+      expect(reads()).toBe(0);
+      c.close();
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+describe("ev:current_login", () => {
+  // 読み取りの結果が変化した時のみ、user role の購読者に push する。結果が
+  // 同じ読み取りは push しない。セッションの接続には送らない。
+  test("a read that differs is pushed to the webui, and to no session", async () => {
+    const ctx = await startInProcessDaemon();
+    try {
+      fakeLogin(
+        ctx,
+        [
+          { state: "known", asid: 100023 },
+          { state: "known", asid: 100023 },
+          { state: "known", asid: 100700 },
+          { state: "none" },
+          { state: "unknown", why: "test" },
+        ],
+        OWN,
+      );
+      await ctx.daemon.login.refresh();
+      const user = await userConn(ctx);
+      await user.requestOk({ op: "subscribe" });
+      // セッションは購読できない。push の宛先にならないことを、同じ接続の
+      // 応答の後に届いていた push で確認する。
+      const session = await sessionConn(ctx, SID);
+      // userConn の hello が 2 回目の読み取り (変化なし) を行った。
+      await ctx.daemon.login.refresh();
+      await ctx.daemon.login.refresh();
+      await ctx.daemon.login.refresh();
+      const pushed = [];
+      for (let i = 0; i < 3; i++) {
+        pushed.push((await user.readEventUntil("current_login")).ev);
+      }
+      expect(pushed).toEqual([
+        { ev: "current_login", current_login: { bootsessionuuid: UUID, asid: 100700 } },
+        { ev: "current_login", current_login: null },
+        { ev: "current_login" },
+      ]);
+      await session.requestOk({ op: "ping" });
+      expect((await session.pendingEvents()).filter(isKind("current_login"))).toEqual([]);
+      user.close();
+      session.close();
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+describe.skipIf(process.platform !== "darwin")("what makes the daemon read again", () => {
+  // daemon と別のログインのプロセス (新しいログインで起動した CLI やセッション)
+  // の接続は、現在のログインを読み直す契機になる。daemon 自身と同じログインの
+  // 接続は契機にならない。ここでは試験のプロセスの `asid` を「別のログイン」と
+  // するため、daemon 自身の `asid` を試験のプロセスと異なる値にする。
+  test("a connection of another login than the daemon's reads again; one of its own does not", async () => {
+    const ctx = await startInProcessDaemon();
+    try {
+      const own = ownLogin();
+      if (own === undefined) throw new Error("no own login on macOS");
+      const same = fakeLogin(ctx, [{ state: "known", asid: own.asid }], own);
+      const c = await connect(ctx.sock);
+      await c.requestOk({ op: "ping" });
+      expect(same()).toBe(0);
+      c.close();
+
+      const other = fakeLogin(ctx, [{ state: "known", asid: own.asid }], {
+        ...own,
+        asid: own.asid + 1,
+      });
+      const d = await connect(ctx.sock);
+      await d.requestOk({ op: "ping" });
+      expect(other()).toBe(1);
+      d.close();
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+describe("a session's login", () => {
+  // 旧版の module のサイドカーが名乗る run (sidecar_hello) も、その接続の
+  // 相手の `asid` をセッションのログインとする。接続は試験のプロセスから
+  // 行うため、値は試験のプロセスのログイン (macOS 以外では載らない)。
+  test("the run an earlier module's sidecar names carries the sidecar's login", async () => {
+    const ctx = await startInProcessDaemon();
+    try {
+      const session = await liveSessionConn(ctx, SID);
+      const user = await userConn(ctx);
+      const row = (await user.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID);
+      expect(row?.login).toEqual(ownLogin());
+      user.close();
+      session.close();
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+describe("a launch reads again", () => {
+  // daemon がセッションを起動する直前 (Session Launcher の起動) は、現在の
+  // ログインを読み直す契機になる。
+  test("session_launch reads the current login again", async () => {
+    const dir = tmp("ccmsg-login-launch-");
+    const command = writeMockBin(path.join(dir, "launch"), "#!/bin/sh\ncat >/dev/null\n");
+    const ctx = await startInProcessDaemon({
+      config: { session_launcher: { launch_command: [command], root_dirs: [dir] } },
+    });
+    try {
+      const c = await connect(ctx.sock);
+      await c.hello({ role: "user" });
+      const reads = fakeLogin(ctx, [{ state: "known", asid: 100023 }], OWN);
+      await c.requestOk({
+        op: "session_launch",
+        launch: { cwd: fs.realpathSync(dir), model: "opus", effort: "high" },
+      });
+      expect(reads()).toBe(1);
+      c.close();
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});

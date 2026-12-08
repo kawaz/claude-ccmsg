@@ -7,6 +7,7 @@
 // Fields the client does not know are left out rather than refused
 // (`v.object`): see response-rooms.ts.
 import * as v from "valibot";
+import { CurrentLoginSchema, LoginIdentitySchema } from "./login-identity.ts";
 import type { Output } from "./parse.ts";
 import { ProtocolVersionSchema } from "./protocol-version.ts";
 
@@ -67,6 +68,12 @@ export const PingResponseSchema = v.object({
    * otherwise the last probed state. Diagnostic only — nothing on the wire
    * depends on it. */
   network: v.picklist(["off", "unknown", "online", "offline"]),
+  /** The macOS login the daemon's own process runs in (DR-0074 §8). Absent
+   * on an OS other than macOS. */
+  login: v.optional(LoginIdentitySchema),
+  /** The login the user is logged in at now, as the daemon last read it
+   * (CurrentLoginSchema, DR-0074 §9). */
+  current_login: v.optional(CurrentLoginSchema),
 });
 export type PingResponse = Output<typeof PingResponseSchema>;
 

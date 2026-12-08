@@ -39,6 +39,10 @@ export interface SidecarRunHello {
   configDir?: string;
   /** The terminal the run's module presses Enter on. */
   hyouiSessionId?: string;
+  /** The macOS audit session of the process that named the run, as the
+   * kernel tells it of the connection (DR-0074 §7): a child of the session's
+   * Claude Code process, and of its login. Absent when it cannot be read. */
+  asid?: number;
 }
 
 /** Where the daemon writes a run's requests: on its module's pipe, the

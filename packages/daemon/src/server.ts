@@ -25,6 +25,7 @@ import {
   type ClaudeVersion,
   type Identity,
   type LlmStatusReport,
+  type LoginIdentity,
   type PingResponse,
   type Paths,
   type PeerInfo,
@@ -165,7 +166,14 @@ import { deriveLocation, type LocationRead, timedLocationIo } from "./repo-deriv
 import { fsProbeSpec, probeFs } from "./fs-probe.ts";
 import { normalizeConfigDir } from "./config-dir.ts";
 import { parentPid } from "./parent-pid.ts";
-import { socketPeerPid } from "./peer-pid.ts";
+import { socketPeerAsid, socketPeerPid } from "./peer-pid.ts";
+import {
+  type GuiAsidRead,
+  LoginWatch,
+  ownLogin,
+  readUsersGuiAsid,
+  type CurrentLoginRead,
+} from "./login-identity.ts";
 import { sessionOfProcess } from "./process-session.ts";
 import { PeerInjector } from "./peer-inject.ts";
 import { createMidIssuer } from "./mid-issuer.ts";
@@ -380,6 +388,10 @@ export interface Conn {
    * other end does not change. Present on daemon.sock's connections, the
    * transport whose peer can be told; undefined when the read fails. */
   peerPid?: () => number | undefined;
+  /** The macOS audit session of the process at the other end, as the kernel
+   * tells it (peer-pid.ts, DR-0074 §7), read when the connection opened.
+   * Present on daemon.sock's connections whose peer's can be read. */
+  peerAsid?: number;
 }
 
 interface SessionEntry {
@@ -645,6 +657,9 @@ export interface Daemon {
    * when (DR-0043 §6, §8). Memory only: a restarted daemon has none, and the
    * webui falls back to the version of the session started last. */
   claudeVersion: ClaudeVersion | null;
+  /** The daemon's own macOS login and its latest read of the login the user
+   * is logged in at now (login-identity.ts, DR-0074 §8, §9). */
+  login: LoginWatch;
   /** The claude_update running now, if any: a second one is refused rather
    * than started beside it. */
   claudeUpdateRunning: boolean;
@@ -864,6 +879,7 @@ export function createDaemon(host: DaemonHost): Daemon {
     }),
     agentsRoundAt: Date.now(),
     claudeVersion: null,
+    login: createLoginWatch(() => daemon, ownLogin(), readUsersGuiAsid),
     comments: new CommentStore({
       stateDir: paths.stateDir,
       now: () => new Date(),
@@ -1030,6 +1046,8 @@ function startLaunch(
       msg: `${String(daemon.launches.size)} launches are running (launch_max_concurrency); ask again once one ends`,
     };
   }
+  // The current login is read again before a session is started (DR-0074 §9).
+  if (launcher !== undefined) void daemon.login.refresh();
   const running = (async () =>
     launchSession(
       {
@@ -2168,6 +2186,7 @@ function peerInfoOf(daemon: Daemon, s: SessionEntry): PeerInfo {
     ...clientBuildFields(daemon, s),
     ...withReadiness(daemon, s.meta.sid),
     ...withTerminal(daemon, s.meta.sid),
+    ...withLogin(daemon, s.meta.sid),
   };
 }
 
@@ -2181,6 +2200,29 @@ function withTerminal(daemon: Daemon, sid: string): Pick<PeerInfo, "hyoui_sessio
     .liveOf(sid)
     .findLast((run) => run.hyouiSessionId !== undefined)?.hyouiSessionId;
   return terminal !== undefined ? { hyoui_session_id: terminal } : {};
+}
+
+/** `login` for one sid (DR-0074 §7): the `asid` of its live run that started
+ * last among those whose `asid` was read, with the daemon's own
+ * `bootsessionuuid` (every process alive in one boot reads the same). In
+ * peersCompareKey: like withTerminal, it moves only when a run is named or
+ * goes. */
+function withLogin(daemon: Daemon, sid: string): Pick<PeerInfo, "login"> {
+  const own = daemon.login.own;
+  if (own === undefined) return {};
+  const asid = daemon.sidecarRuns.liveOf(sid).findLast((run) => run.asid !== undefined)?.asid;
+  return asid !== undefined ? { login: { bootsessionuuid: own.bootsessionuuid, asid } } : {};
+}
+
+/** The daemon's own login and its latest read of the current login, as the
+ * hello and ping replies carry them (DR-0074 §12). */
+function loginFields(daemon: Daemon): Pick<PingResponse, "login" | "current_login"> {
+  const own = daemon.login.own;
+  const current = daemon.login.current;
+  return {
+    ...(own !== undefined ? { login: own } : {}),
+    ...(current !== undefined ? { current_login: current } : {}),
+  };
 }
 
 /** `context_used` for one sid: `tokens / window` of its hooks module's facts, to 2 decimals. Not in peersCompareKey: it moves with every reply, and a push of the whole list for it would follow every turn of every session; a `peers` reply reads it as of now, and any push carries it as of then. */
@@ -2429,6 +2471,7 @@ function peersCompareKey(daemon: Daemon): string {
         ...withModelEffort(daemon, s.meta.sid),
         ...withReadiness(daemon, s.meta.sid),
         ...withTerminal(daemon, s.meta.sid),
+        ...withLogin(daemon, s.meta.sid),
         ...build,
         ...(stale ? { stale_client: { version: stale.version, protocol: stale.protocol } } : {}),
       };
@@ -2684,6 +2727,37 @@ export function broadcastLlmStatus(daemon: Daemon, report: LlmStatusReport): voi
 function broadcastClaudeVersion(daemon: Daemon, observed: ClaudeVersion): void {
   for (const sub of daemon.subscribers) {
     if (sub.identity?.role === "user") send(sub, { ev: "claude_version", ...observed });
+  }
+}
+
+/** The daemon's LoginWatch over `own` and `readGuiAsid` (DR-0074 §8, §9):
+ * each read that differs from the one before is logged and pushed to the
+ * webui. `daemonOf` gives the daemon the watch belongs to, which createDaemon
+ * makes with it. A test gives a read of its own. */
+export function createLoginWatch(
+  daemonOf: () => Daemon,
+  own: LoginIdentity | undefined,
+  readGuiAsid: () => Promise<GuiAsidRead>,
+): LoginWatch {
+  return new LoginWatch({
+    own,
+    readGuiAsid,
+    changed: (current) => broadcastCurrentLogin(daemonOf(), current),
+    log: { info: (msg) => daemonOf().log.info(msg) },
+  });
+}
+
+/** Push the daemon's new read of the current login to every user-role
+ * subscriber (DR-0074 §9, §12). Never to a session: a change of login is not
+ * told to any conversation (DR-0074 §16). */
+function broadcastCurrentLogin(daemon: Daemon, current: CurrentLoginRead): void {
+  for (const sub of daemon.subscribers) {
+    if (sub.identity?.role === "user") {
+      send(sub, {
+        ev: "current_login",
+        ...(current !== undefined ? { current_login: current } : {}),
+      });
+    }
   }
 }
 
@@ -3283,6 +3357,7 @@ async function nameModuleRun(
       startedAt: req.started_at,
       configDir: session.configDir,
       ...(req.hyoui_session_id !== undefined ? { hyouiSessionId: req.hyoui_session_id } : {}),
+      ...(conn.peerAsid !== undefined ? { asid: conn.peerAsid } : {}),
     },
     agentRows(daemon.agentsPoller.cache.agents),
     {
@@ -3295,6 +3370,7 @@ async function nameModuleRun(
   );
   daemon.log.info(
     `module ${run.sid}.${run.runId} named pid=${String(harness)} pipe=${String(pid)}` +
+      (run.asid !== undefined ? ` asid=${String(run.asid)}` : "") +
       (run.hyouiSessionId !== undefined ? " terminal" : " no terminal") +
       ` named by ${daemon.sidecarRuns.namersOf(run.sid, run.runId).join("+")};` +
       ` live runs of the session: ${String(daemon.sidecarRuns.liveOf(run.sid).length)}`,
@@ -3404,6 +3480,10 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       // 中継しない。
       const translatePlamoUrl =
         newId.role === "user" ? daemon.config.translate_plamo_url : undefined;
+      // A person's hello (the webui's, the CLI's) is one of the moments the
+      // current login is read again (DR-0074 §9): a tab kept open across a
+      // logout and a login reconnects, and its reply carries the new read.
+      if (newId.role === "user") await daemon.login.refresh();
       send(conn, {
         ok: true,
         version: daemon.version,
@@ -3415,6 +3495,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         ...(sandboxAvailable ? { sandbox_available: true } : {}),
         ...(launchAvailable ? { launch_available: true } : {}),
         ...(translatePlamoUrl ? { translate_plamo_url: translatePlamoUrl } : {}),
+        ...loginFields(daemon),
       });
       return;
     }
@@ -3442,6 +3523,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         webui_urls: webuiUrls,
         ...(daemon.claudeVersion !== null ? { claude_version: daemon.claudeVersion } : {}),
         network: networkState(daemon),
+        ...loginFields(daemon),
       });
       return;
     }
@@ -4138,6 +4220,9 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       }
       const sid = req.session_id;
       const ask = { prompt: req.prompt, model: req.model, effort: req.effort };
+      // The current login is read again before the session is started again
+      // (DR-0074 §9).
+      if (launcher !== undefined) void daemon.login.refresh();
       const running = restartSession(sid, ask, {
         launcher,
         kill: { ...productionKillDeps, configDirs: () => scopeDirsOf(daemon, sid) },
@@ -4685,12 +4770,14 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
           startedAt: req.started_at,
           ...(configDir !== undefined ? { configDir } : {}),
           ...(req.hyoui_session_id !== undefined ? { hyouiSessionId: req.hyoui_session_id } : {}),
+          ...(conn.peerAsid !== undefined ? { asid: conn.peerAsid } : {}),
         },
         agentRows(daemon.agentsPoller.cache.agents),
       );
       daemon.log.info(
         `sidecar ${run.sid}.${run.runId} named` +
           (run.pid !== undefined ? ` pid=${String(run.pid)}` : "") +
+          (run.asid !== undefined ? ` asid=${String(run.asid)}` : "") +
           (run.hyouiSessionId !== undefined ? " terminal" : " no terminal"),
       );
       send(conn, { ok: true });
@@ -5756,6 +5843,7 @@ export async function shutdownDaemon(daemon: Daemon, reason?: string): Promise<v
   await daemon.transcriptFactsReads(async () => {});
   daemon.networkWatch?.stop();
   daemon.llmStatusRefresher?.stop();
+  daemon.login.stop();
   daemon.peerInjector.close();
   // The next daemon reads the state of the requests for permission at its
   // start, which comes once the lock is released below: the last change has
@@ -5904,6 +5992,7 @@ export function listenUds(daemon: Daemon): Listener {
     socket: {
       open(socket) {
         let peer: { pid: number | undefined } | undefined;
+        const peerAsid = socketPeerAsid(socket);
         const conn: Conn = {
           write(line) {
             const state = socket.data;
@@ -5916,9 +6005,17 @@ export function listenUds(daemon: Daemon): Listener {
             peer ??= { pid: socketPeerPid(socket) };
             return peer.pid;
           },
+          ...(peerAsid !== undefined ? { peerAsid } : {}),
         };
         socket.data = { conn, decoder: new TextDecoder(), buffer: "", pending: [] };
         daemon.connections.add(conn);
+        // A process of another login than the daemon's connecting (a CLI or a
+        // session started in a new login) is one of the moments the current
+        // login is read again (DR-0074 §9).
+        const own = daemon.login.own;
+        if (peerAsid !== undefined && own !== undefined && peerAsid !== own.asid) {
+          void daemon.login.refresh();
+        }
       },
       drain(socket) {
         flushPending(socket);
@@ -6100,6 +6197,8 @@ export async function startDaemon(opts: StartOptions = {}): Promise<void> {
   // otherwise race the write below listen().
   fs.writeFileSync(paths.pid, `${process.pid}\n`);
   daemon.server = listenUds(daemon);
+  // The current login: read now and every minute (DR-0074 §9).
+  daemon.login.start();
 
   fs.chmodSync(paths.sock, 0o600);
   log.info(`listening on ${paths.sock} (v${VERSION})`);

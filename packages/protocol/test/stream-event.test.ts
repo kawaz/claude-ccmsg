@@ -346,6 +346,14 @@ const PUSHES: {
     },
   ],
   claude_version: [{ ev: "claude_version", version: "2.1.312", observed_at: 1_793_000_000_000 }],
+  current_login: [
+    {
+      ev: "current_login",
+      current_login: { bootsessionuuid: "6F1C2A4E-8B1D-4E2A-9C3B-1D2E3F405162", asid: 100023 },
+    },
+    { ev: "current_login", current_login: null },
+    { ev: "current_login" },
+  ],
   llm_status: [
     {
       ev: "llm_status",

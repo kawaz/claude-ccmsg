@@ -7,6 +7,7 @@
 // (`v.object`): see response-rooms.ts.
 import * as v from "valibot";
 import { LaunchFieldsSchema, SessionLaunchResponseSchema } from "./launch.ts";
+import { CurrentLoginSchema, LoginIdentitySchema } from "./login-identity.ts";
 import type { Output } from "./parse.ts";
 import { SendMessageResultSchema } from "./peer-tools.ts";
 import { SessionPermitSchema } from "./permit-request.ts";
@@ -71,6 +72,12 @@ export const HelloResponseSchema = v.object({
    * the daemon never does. Absent means unconfigured, and the webui then
    * offers no `ja(plamo)` tab. */
   translate_plamo_url: v.optional(v.string()),
+  /** The macOS login the daemon's own process runs in (DR-0074 §8), read
+   * once at its start. Absent on an OS other than macOS. */
+  login: v.optional(LoginIdentitySchema),
+  /** The login the user is logged in at now (CurrentLoginSchema, DR-0074 §9).
+   * A user-role hello is answered after the daemon has read it again. */
+  current_login: v.optional(CurrentLoginSchema),
 });
 export type HelloResponse = Output<typeof HelloResponseSchema>;
 
@@ -209,6 +216,16 @@ export const PeerInfoSchema = v.object({
    * hyoui). For the person's `ccmsg peers`; the agent's `peers` tool reads
    * `peer_list`, which does not carry it. */
   hyoui_session_id: v.optional(v.string()),
+  /** The macOS login the session's process runs in (DR-0074 §7): the `asid`
+   * the kernel tells of the process that named a live run of the session
+   * (module_hello, or an earlier module's sidecar_hello), a child of the
+   * Claude Code process and of its login, with the daemon's own
+   * `bootsessionuuid`. With several live runs, the run that started last
+   * among those whose `asid` was read. Absent while no live run has one (no
+   * hooks module, an OS other than macOS). Compared with the hello and ping
+   * replies' `current_login` to tell a session left in an earlier login. For
+   * the person's `ccmsg peers` and the webui; `peer_list` does not carry it. */
+  login: v.optional(LoginIdentitySchema),
 });
 export type PeerInfo = Output<typeof PeerInfoSchema>;
 
