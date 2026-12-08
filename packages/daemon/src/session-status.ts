@@ -1475,11 +1475,11 @@ async function readAgentToolUseIds(file: string, out: StartedIds): Promise<void>
  * Approach:
  *
  * 1. Enumerate `agent-*.meta.json` under `subagents/`.
- * 2. For each meta with `toolUseId`, take its `parentAgentId`, or else
- *    locate its parent transcript by scanning the root `<rootSid>.jsonl` and
- *    each subagent `.jsonl` for a matching `Agent` tool_use id (findParent).
- *    Meta files without a `toolUseId` (agent-teams teammates) attach directly
- *    under the root session.
+ * 2. For each subagent meta, take its `parentAgentId`, or else locate its
+ *    parent transcript by scanning the root `<rootSid>.jsonl` and each
+ *    subagent `.jsonl` for the `Agent` tool_use id of its `toolUseId`
+ *    (findParent). Agent-teams teammates, and subagents with neither field,
+ *    attach directly under the root session.
  * 3. Assemble the tree, drop nodes exceeding `MAX_AGENT_TREE_DEPTH`, and
  *    orphan-fallback (attach to root) for nodes whose parent transcript
  *    couldn't be located — parent likely rotated or was never captured —
@@ -1570,10 +1570,8 @@ export async function readAgentTree(
     return { agents: [], workflows: [] };
   }
 
-  // Reverse map: toolUseId → parent agentId (or null for root). Only
-  // populated for meta entries that carry a toolUseId (the sync/async
-  // subagent case). agent-teams teammates carry no toolUseId and attach
-  // directly to root via the else-branch below.
+  // What each transcript started (the `Agent` tool_use ids and Workflow run
+  // ids), to map a meta's `toolUseId`, and a run, back to its parent.
   const rootAgentIds: StartedIds = { ids: new Set(), runIds: new Set() };
   await readAgentToolUseIds(rootTranscriptPath, rootAgentIds);
   const subagentIdMaps = new Map<string, StartedIds>();
@@ -1600,22 +1598,25 @@ export async function readAgentTree(
     return forkParent;
   }
 
-  /** The parent of agent `m`: null for the session itself and for an agent
-   * whose parent is not found (orphan). DR-0025 §2: a meta.json with a
-   * `parentAgentId` has that agent as its parent when it is another agent
-   * read here, and is an orphan otherwise (the real parent is not in the
-   * tree, so the transcripts left to match are a fork's copies). Without
-   * one, it is the session when its transcript has the `Agent` tool_use of
-   * the meta.json's `toolUseId`, or else the agent whose transcript has it
-   * (startedBy, leaving out the agent's own). */
-  function findParent(m: AgentMetaFile, toolUseId: string): string | null {
-    const { parentAgentId } = m.meta;
+  /** The parent of subagent `m` (not a teammate): null for the session
+   * itself and for an agent whose parent is not found (orphan). DR-0025 §2:
+   * a meta.json with a `parentAgentId` has that agent as its parent when it
+   * is another agent read here (a teammate included), and is an orphan
+   * otherwise (the real parent is not in the tree — a workflow member, say —
+   * so the transcripts left to match are a fork's copies). This holds for an
+   * agent without a `toolUseId` too: one that a Skill's forked execution
+   * started from an agent. Without a `parentAgentId`, it is the session when
+   * its transcript has the `Agent` tool_use of the meta.json's `toolUseId`,
+   * or else the agent whose transcript has it (startedBy, leaving out the
+   * agent's own); an agent with neither is an orphan. */
+  function findParent(m: AgentMetaFile): string | null {
+    const { parentAgentId, toolUseId } = m.meta;
     if (parentAgentId !== undefined) {
       return parentAgentId !== m.agentId && subagentIdMaps.has(parentAgentId)
         ? parentAgentId
         : null;
     }
-    if (rootAgentIds.ids.has(toolUseId)) return null;
+    if (toolUseId === undefined || rootAgentIds.ids.has(toolUseId)) return null;
     return startedBy((started) => started.ids.has(toolUseId), m.agentId) ?? null;
   }
 
@@ -1627,16 +1628,12 @@ export async function readAgentTree(
     return startedBy((started) => started.runIds.has(runId));
   }
 
-  // The parent of each agent (null = root). Teammates and agents without a
-  // toolUseId sit at the top level (DR-0025 §2).
+  // The parent of each agent (null = root). Teammates sit at the top level
+  // (DR-0025 §2).
   const parentOf = new Map<string, string | null>();
   for (const m of metas) {
     const isTeammate = m.meta.taskKind === "in_process_teammate";
-    const { toolUseId } = m.meta;
-    parentOf.set(
-      m.agentId,
-      isTeammate || toolUseId === undefined ? null : findParent(m, toolUseId),
-    );
+    parentOf.set(m.agentId, isTeammate ? null : findParent(m));
   }
   // An agent whose chain of parents loops back (agents naming each other as
   // parent) is not reachable from the top level: the agents on the loop are

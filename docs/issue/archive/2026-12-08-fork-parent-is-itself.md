@@ -54,7 +54,7 @@ plugin が起動した btw 以外の fork のうち 16 件は、起動の tool_u
 3. 見つからない場合は最上段
 4. 親をたどると循環する agent は、循環の上の agent を最上段に置く。`parentAgentId` の無い記録で、親が木に無い fork が fork を起動すると、互いを親と判定するため
 
-run の親 (`parent_agent_id`) も同じ原因で fork の transcript の `Workflow` の結果の複製を親としうるため、fork でない agent を fork より優先する (実データでは未発現)。`toolUseId` の無い agent は、`parentAgentId` があっても最上段に置く扱いのままとした ([issue](../2026-12-08-agent-without-tooluseid-at-top.md))。
+run の親 (`parent_agent_id`) も同じ原因で fork の transcript の `Workflow` の結果の複製を親としうるため、fork でない agent を fork より優先する (実データでは未発現)。`toolUseId` の無い agent は、`parentAgentId` があっても最上段に置く扱いのままとした ([issue](2026-12-08-agent-without-tooluseid-at-top.md))。
 
 `parentAgentId` を読むため、`AgentMetaSchema` (`packages/protocol/src/agent-meta.ts`) に欄を追加した。hooks の bundle は変わらないため、`PROTOCOL_VERSION` は変更していない (DR-0002 §4)。
 

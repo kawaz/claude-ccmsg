@@ -1397,7 +1397,7 @@ describe("agent tree from meta.json", () => {
     }
   });
 
-  describe("fork の親", () => {
+  describe("agent の親 (fork と toolUseId の無い agent)", () => {
     // fork の meta.json の形 (DR-0072 の「確かめたこと」)。
     const FORK = { agentType: "fork", isFork: true, model: "inherit" };
 
@@ -1654,6 +1654,84 @@ describe("agent tree from meta.json", () => {
         expect(tree?.workflows.map((w) => [w.workflow_id, w.parent_agent_id])).toEqual([
           [runId, "as"],
         ]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(`${dir}.jsonl`, { force: true });
+      }
+    });
+
+    // 何を保証するか (DR-0025 §2): Skill の forked execution で起動された subagent は
+    // toolUseId を持たず、agent から起動された場合は parentAgentId を持つ。その値が
+    // subagents/ 直下のノード (teammate を含む) を指す場合は、そのノードの子に置く
+    // (teammate が起動したもの、Agent で起動された subagent が起動したもの、toolUseId の
+    // 無い subagent が起動したもの)。teammate は parentAgentId があっても最上段に置く。
+    // workflow の member を指すもの、指す先が木に無いもの、循環するもの、parentAgentId も
+    // toolUseId も無いもの (main の Skill で起動されたもの) は最上段に置く。
+    test("toolUseId の無い subagent は、parentAgentId が subagents/ 直下のノードを指す場合にその子に置く", async () => {
+      const dir = fixtureDir("session-status");
+      try {
+        const rootFile = `${dir}.jsonl`;
+        fs.writeFileSync(rootFile, `${agentUse("t-s")}\n`);
+        const skill = { agentType: "general-purpose", spawnDepth: 1 };
+        writeMeta(dir, "atm", {
+          agentType: "worker",
+          name: "worker",
+          taskKind: "in_process_teammate",
+        });
+        writeMeta(dir, "as", { agentType: "general-purpose", toolUseId: "t-s", spawnDepth: 0 });
+        // teammate が起動したもの
+        writeMeta(dir, "a-skill-a", { ...skill, parentAgentId: "atm" });
+        // Agent で起動された subagent が起動したもの
+        writeMeta(dir, "a-skill-b", { ...skill, parentAgentId: "as" });
+        // toolUseId の無い subagent が起動したもの
+        writeMeta(dir, "a-skill-c", { ...skill, spawnDepth: 2, parentAgentId: "a-skill-a" });
+        // subagent が起動した teammate
+        writeMeta(dir, "atm2", {
+          agentType: "worker",
+          name: "w2",
+          taskKind: "in_process_teammate",
+          parentAgentId: "as",
+        });
+        // workflow の member が起動したもの
+        const runDir = path.join(dir, "subagents", "workflows", "wf_00000004-ddd");
+        fs.mkdirSync(runDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(runDir, "agent-am.meta.json"),
+          JSON.stringify({ agentType: "workflow-subagent", spawnDepth: 1 }),
+        );
+        writeMeta(dir, "a-skill-e", { ...skill, parentAgentId: "am" });
+        // main の Skill で起動されたもの、木に無い agent を指すもの、循環するもの
+        writeMeta(dir, "a-skill-main", { agentType: "general-purpose", spawnDepth: 0 });
+        writeMeta(dir, "a-skill-gone", { ...skill, parentAgentId: "agone" });
+        writeMeta(dir, "a-loop-1", { ...skill, parentAgentId: "a-loop-2" });
+        writeMeta(dir, "a-loop-2", { ...skill, parentAgentId: "a-loop-1" });
+
+        const tree = await readAgentTree(dir, rootFile, createSessionStatusState());
+        expect(shape(tree)).toEqual({
+          roots: [
+            "a-loop-1",
+            "a-loop-2",
+            "a-skill-e",
+            "a-skill-gone",
+            "a-skill-main",
+            "as",
+            "atm",
+            "atm2",
+          ],
+          children: {
+            atm: ["a-skill-a"],
+            "a-skill-a": ["a-skill-c"],
+            "a-skill-c": [],
+            as: ["a-skill-b"],
+            "a-skill-b": [],
+            atm2: [],
+            "a-skill-e": [],
+            "a-skill-main": [],
+            "a-skill-gone": [],
+            "a-loop-1": [],
+            "a-loop-2": [],
+          },
+        });
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
         fs.rmSync(`${dir}.jsonl`, { force: true });
