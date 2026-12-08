@@ -35,7 +35,10 @@ import {
 import {
   Client,
   connectIfRunning,
+  DAEMON_SHUTDOWN_WAIT_MS,
   ensureDaemon,
+  isShuttingDown,
+  stopRunningDaemon,
   waitDaemonGone,
   type DaemonWaitNotice,
 } from "./client.ts";
@@ -438,13 +441,22 @@ async function runStatus(): Promise<never> {
  * `ensureDaemon`'s existing spawn path, same one every other command uses) only
  * when nothing is listening yet, then reports the same shape as `status`. Uses
  * the `{role: "user"}` fallback identity (no session context exists at this
- * entry point, same as `status`/`peers`). */
+ * entry point, same as `status`/`peers`).
+ *
+ * A daemon shutting down still answers the ping, so the one listening is
+ * reported as running (`started: false`) only when it is not shutting down
+ * (isShuttingDown). One that is is waited for by `ensureDaemon`, which
+ * connects to the next one, started when none answers (DR-0002 §4):
+ * `started: true` says the daemon reported is not the one found listening. */
 async function runDaemonStart(): Promise<never> {
   const paths = resolvePaths();
   const existing = await connectIfRunning(paths);
   if (existing) {
-    output({ ...(await pingRunningStatus(existing, paths)), started: false });
-    process.exit(0);
+    if (!(await isShuttingDown(existing))) {
+      output({ ...(await pingRunningStatus(existing, paths)), started: false });
+      process.exit(0);
+    }
+    existing.close();
   }
   const client = await ensureDaemon(paths, { role: "user" }, process.env, toStderr);
   output({ ...(await pingRunningStatus(client, paths)), started: true });
@@ -490,22 +502,11 @@ async function runDaemonRestart(): Promise<never> {
   process.exit(0);
 }
 
+/** `ccmsg daemon stop` — stop the running daemon and wait for it to exit
+ * (stopRunningDaemon): `stopped: true` once it has, and `ok: false` with why
+ * and what to do when it is still shutting down at the wait's limit. */
 async function runDaemonStop(): Promise<never> {
-  const paths = resolvePaths();
-  const client = await connectIfRunning(paths);
-  if (!client) {
-    output({ ok: true, running: false });
-    process.exit(0);
-  }
-  try {
-    await client.request({ op: "shutdown", reason: "stop" });
-  } catch {
-    // daemon may drop the connection without replying
-  }
-  client.close();
-  await waitDaemonGone(paths.sock);
-  output({ ok: true, stopped: true });
-  process.exit(0);
+  process.exit(output(await stopRunningDaemon(resolvePaths(), toStderr)));
 }
 
 /** `ccmsg stop <session-id> [--force]` — terminate the OS process behind a
@@ -741,9 +742,17 @@ Commands:
   origins remove <origin>      Remove a persisted Origin
   version                      Print the ccmsg version and exit
   daemon start                 Start the daemon detached if not already running
-                               (idempotent: prints the same status either way)
+                               (idempotent: prints the same status either way;
+                               started says whether the daemon is a new one).
+                               A daemon shutting down is not taken as running:
+                               the command waits up to ${String(DAEMON_SHUTDOWN_WAIT_MS / 1000)} s for it to exit,
+                               then starts the next one
   daemon run [--foreground]    Run the daemon in this process
-  daemon stop                  Gracefully stop the running daemon
+  daemon stop                  Gracefully stop the running daemon and wait up
+                               to ${String(DAEMON_SHUTDOWN_WAIT_MS / 1000)} s for it to exit: prints stopped: true
+                               once it has, or ok: false with why and what to
+                               do (on standard error, exit 1) when it is still
+                               shutting down
   daemon restart               Stop the daemon and start a fresh one — how an
                                edited config.ts/js/json (see CCMSG_CONFIG_DIR)
                                takes effect, since configuration is read once

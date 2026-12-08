@@ -445,16 +445,118 @@ export async function connectAndHello(
  * to be gone (waitDaemonGone): about 6 s in all. */
 export const DAEMON_GONE_POLL_DELAYS_MS = [10, 25, 50, 100, 200, 400, 800, 1500, 3000];
 
-async function waitDaemonGone(sockPath: string): Promise<void> {
+/** Wait for the daemon at `sockPath` to leave (its socket refuses a
+ * connection, DR-0002 §4): true once it has, false when it still accepts
+ * one after about 6 s. A daemon still shutting down then refuses the hello
+ * that follows and is waited for there (connectAndHello, stopRunningDaemon),
+ * and a stale socket is unlinked by the daemon spawned next. */
+async function waitDaemonGone(sockPath: string): Promise<boolean> {
   for (const delay of DAEMON_GONE_POLL_DELAYS_MS) {
     const c = await tryConnect(sockPath);
-    if (!c) return; // connect refused => daemon gone
+    if (!c) return true;
     c.close();
     await sleep(delay);
   }
-  // give up waiting: a daemon still shutting down refuses the hello that
-  // follows and is waited for there (connectAndHello), and a stale socket is
-  // unlinked by the daemon spawned next
+  return false;
+}
+
+/** What `ccmsg daemon stop` says when it starts to wait for the daemon's
+ * exit past waitDaemonGone (shutdownWaitText, without the connecting). */
+function stopWaitText(paths: Paths, waitMs: number): string {
+  return `ccmsg: the daemon is shutting down; waiting up to ${seconds(waitMs)} for it to exit (see ${paths.log})`;
+}
+
+/** Why `ccmsg daemon stop` gave up on a daemon still shutting down, and what
+ * to do (shutdownTooLongText, for the stop). */
+function stopTooLongText(paths: Paths, waitMs: number): string {
+  return (
+    `ccmsg daemon stop: the daemon is still shutting down after ${seconds(waitMs)}: ` +
+    `it may be waiting for session launches or agy runs it took before the shutdown (see ${paths.log}). ` +
+    "It exits once they end: run `ccmsg daemon stop` again to wait for it; " +
+    "if it does not exit, `ccmsg status` shows its pid to stop."
+  );
+}
+
+/** What `ccmsg daemon stop` prints: no daemon was running, the daemon it
+ * stopped has left, or it is still shutting down when the wait ends. */
+export type DaemonStopResult =
+  | { readonly ok: true; readonly running: false }
+  | { readonly ok: true; readonly stopped: true }
+  | {
+      readonly ok: false;
+      readonly stopped: false;
+      readonly error: {
+        readonly code: typeof ErrorCode.daemon_shutting_down;
+        readonly msg: string;
+      };
+    };
+
+/** Stop the running daemon (none is started, DR-0002 §2) and wait for it to
+ * leave. A daemon whose shutdown outlasts waitDaemonGone refuses the hello as
+ * shutting down: `notice` is told once, the connection is held until the
+ * daemon's exit closes it, up to `waitMs` from the first refusal, as
+ * connectAndHello does (DR-0002 §4). Stopped is said only once the socket
+ * refuses a connection, or a daemon that is not shutting down answers it: the
+ * one stopped refuses every hello from its shutdown on, so that one was
+ * started after it exited. Exported for tests, which pass a shorter wait. */
+export async function stopRunningDaemon(
+  paths: Paths,
+  notice: DaemonWaitNotice,
+  waitMs: number = DAEMON_SHUTDOWN_WAIT_MS,
+): Promise<DaemonStopResult> {
+  const client = await tryConnect(paths.sock);
+  if (!client) return { ok: true, running: false };
+  try {
+    await client.request({ op: "shutdown", reason: "stop" });
+  } catch {
+    // daemon may drop the connection without replying
+  }
+  client.close();
+  if (await waitDaemonGone(paths.sock)) return { ok: true, stopped: true };
+  let deadline: number | undefined;
+  for (;;) {
+    const c = await tryConnect(paths.sock);
+    if (!c) return { ok: true, stopped: true };
+    let hello: ReplyOf<"hello">;
+    try {
+      hello = await c.request(helloRequest({ role: "user" }));
+    } catch {
+      // The daemon closed the connection as it exited: connect again to see.
+      c.close();
+      continue;
+    }
+    if (hello.ok || hello.error.code !== ErrorCode.daemon_shutting_down) {
+      c.close();
+      return { ok: true, stopped: true };
+    }
+    if (deadline === undefined) {
+      deadline = Date.now() + waitMs;
+      notice(stopWaitText(paths, waitMs));
+    }
+    const exited = await closedWithin(c, deadline - Date.now());
+    c.close();
+    if (!exited) {
+      return {
+        ok: false,
+        stopped: false,
+        error: { code: ErrorCode.daemon_shutting_down, msg: stopTooLongText(paths, waitMs) },
+      };
+    }
+  }
+}
+
+/** Whether the daemon `client` is connected to is shutting down: it refuses
+ * a hello as shutting down (DR-0002 §4), or closes the connection before
+ * answering it as it exits. A ping, answered while it shuts down, cannot
+ * tell. The hello is the `{ role: "user" }` one, which `client` keeps when
+ * accepted. */
+export async function isShuttingDown(client: Client): Promise<boolean> {
+  try {
+    const hello = await client.request(helloRequest({ role: "user" }));
+    return !hello.ok && hello.error.code === ErrorCode.daemon_shutting_down;
+  } catch {
+    return true;
+  }
 }
 
 /** What every hello says about the process sending it, regardless of role: the
@@ -577,7 +679,7 @@ async function replacesForLogin(daemon: BuildLogin): Promise<boolean> {
   return replacesDaemonForLogin(daemon, own, await readUsersGuiAsid());
 }
 
-/** Connect only if a daemon is already running (does not spawn). Used by `daemon stop`/`status`. */
+/** Connect only if a daemon is already running (does not spawn). Used by `status`/`daemon start`. */
 export async function connectIfRunning(paths: Paths): Promise<Client | null> {
   return tryConnect(paths.sock);
 }

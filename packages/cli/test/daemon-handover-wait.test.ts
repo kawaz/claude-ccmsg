@@ -15,6 +15,14 @@
 //   拒否を受け取った同期点として使う
 //   4. CLI のコマンドはその 1 行を標準エラー出力に書き、標準出力には従来どおり JSON
 //      のみを書く
+//   5. `ccmsg daemon stop` は、終了の処理が退去待ちを超える daemon の終了を待機し
+//      (待機の開始を標準エラー出力に 1 行で通知する)、終了を確認した後に限り
+//      `stopped: true` を出力する
+//   6. 待機の上限を超えた場合、`daemon stop` は `stopped: true` と報告せず、終了の
+//      処理中であること・待機の上限・次の行動を書いた ok: false の結果を返す
+//   7. `ccmsg daemon start` は、終了の処理中の daemon を稼働中 (`started: false`) と
+//      報告せず、ensureDaemon と同じく終了を待機して後継を起動し、`started: true` と
+//      後継の pid を出力する
 //
 // 終了の処理を長引かせる手段: launch コマンドを FIFO で止める (テストが FIFO に書き
 // 込むまで終わらない)。時間で長さを決めないため、テストは負荷に左右されない。
@@ -33,7 +41,7 @@ import {
   resolvePaths,
   VERSION,
 } from "@ccmsg/protocol";
-import { connectAndHello, ensureDaemon } from "../src/client.ts";
+import { connectAndHello, ensureDaemon, stopRunningDaemon } from "../src/client.ts";
 import {
   connect,
   spawnDaemonProc,
@@ -44,6 +52,7 @@ import {
   watchDaemonExit,
 } from "../../daemon/test/helpers.ts";
 import { writeMockBin } from "../../testkit/src/mock-bin.ts";
+import { CliStatusSchema, printed } from "./cli-output.ts";
 import { CLI } from "./run-cli.ts";
 
 const DAEMON_ENTRY = fileURLToPath(new URL("../../daemon/src/index.ts", import.meta.url));
@@ -457,6 +466,190 @@ describe("ensureDaemon and a daemon whose shutdown outlasts the client's wait", 
     } finally {
       await gate.releaseIfWaiting();
       cli?.kill();
+      await proc.exited;
+    }
+  }, 90_000);
+});
+
+/** `ccmsg <args>` run with this process's environment (setupEnv points it at
+ * the test's dirs): its standard output, whole once it exits, and its
+ * standard error read in two parts. */
+interface WatchedCli {
+  readonly proc: Bun.Subprocess<"ignore", "pipe", "pipe">;
+  readonly out: Promise<string>;
+  /** Standard error up to its first newline, or what came before it closed
+   * ("" when the command wrote nothing there). */
+  firstErrLine(): Promise<string>;
+  /** Standard error after what firstErrLine read, to its end. */
+  restOfErr(): Promise<string>;
+  /** firstErrLine, or, when the command wrote nothing there, what it printed
+   * on exit: an assertion on the line then shows what the command said. */
+  toldOrPrinted(): Promise<string>;
+}
+
+function watchedCli(args: readonly string[]): WatchedCli {
+  const proc = Bun.spawn([process.execPath, CLI, ...args], {
+    env: process.env,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const out = new Response(proc.stdout).text();
+  const reader = proc.stderr.getReader();
+  const decoder = new TextDecoder();
+  let err = "";
+  const firstErrLine = async (): Promise<string> => {
+    while (!err.includes("\n")) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      err += decoder.decode(chunk.value, { stream: true });
+    }
+    return err;
+  };
+  return {
+    proc,
+    out,
+    firstErrLine,
+    restOfErr: async () => {
+      const before = err.length;
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        err += decoder.decode(chunk.value, { stream: true });
+      }
+      return err.slice(before);
+    },
+    toldOrPrinted: async () => {
+      const told = await firstErrLine();
+      if (told !== "") return told;
+      return `exited ${String(await proc.exited)} without a line on standard error, printing ${await out}`;
+    },
+  };
+}
+
+describe("daemon stop and daemon start against a daemon whose shutdown outlasts the client's wait", () => {
+  let env: Env;
+  beforeEach(() => {
+    env = setupEnv();
+  });
+  afterEach(async () => {
+    await stopDaemon(env);
+    fs.rmSync(env.base, { recursive: true, force: true });
+    env.restoreEnv();
+  });
+
+  test("daemon stop waits for the daemon to exit and says stopped only then", async () => {
+    const gate = gatedLauncher(env);
+    const proc = spawnDaemonProc(env.stateDir, env.dataDir);
+    let cli: WatchedCli | undefined;
+    try {
+      await waitConnectable(env.sock);
+      const asker = await userConn({ sock: env.sock });
+      // A launch the daemon's shutdown waits for (DR-0018 §3.5).
+      const launched = asker.request({
+        op: "session_launch",
+        launch: { cwd: env.launchDir, continue: true },
+      });
+      await gate.started;
+      cli = watchedCli(["daemon", "stop"]);
+      // The stop's wait for the daemon to leave (about 6 s) ends while the
+      // daemon still waits for the launch: the stop says on standard error
+      // that it goes on waiting, and has not finished.
+      expect(await cli.toldOrPrinted()).toBe(
+        `ccmsg: the daemon is shutting down; waiting up to 120 s for it to exit (see ${env.log})\n`,
+      );
+      expect(proc.exitCode).toBeNull();
+
+      await gate.release();
+      expect((await launched).ok).toBe(true);
+      expect(await cli.restOfErr()).toBe("");
+      expect(await cli.proc.exited).toBe(0);
+      expect(printed(CliStatusSchema, (await cli.out).trim())).toEqual({ ok: true, stopped: true });
+      expect(await proc.exited).toBe(0);
+      asker.close();
+    } finally {
+      await gate.releaseIfWaiting();
+      cli?.proc.kill();
+      await proc.exited;
+    }
+  }, 90_000);
+
+  test("past the wait's limit, daemon stop does not say stopped and says why and what to do", async () => {
+    const gate = gatedLauncher(env);
+    const proc = spawnDaemonProc(env.stateDir, env.dataDir);
+    try {
+      await waitConnectable(env.sock);
+      const asker = await userConn({ sock: env.sock });
+      const launched = asker.request({
+        op: "session_launch",
+        launch: { cwd: env.launchDir, continue: true },
+      });
+      await gate.started;
+      const paths = resolvePaths();
+      const waiting = noticeCatcher();
+      const result = await stopRunningDaemon(paths, waiting.notice, 300);
+      expect(await waiting.told).toBe(
+        `ccmsg: the daemon is shutting down; waiting up to 0 s for it to exit (see ${paths.log})`,
+      );
+      // The wait's limit in whole seconds (0 for the test's 300 ms), why,
+      // where to look and what to do.
+      expect(result).toEqual({
+        ok: false,
+        stopped: false,
+        error: {
+          code: "daemon_shutting_down",
+          msg:
+            "ccmsg daemon stop: the daemon is still shutting down after 0 s: it may be waiting for " +
+            `session launches or agy runs it took before the shutdown (see ${paths.log}). ` +
+            "It exits once they end: run `ccmsg daemon stop` again to wait for it; " +
+            "if it does not exit, `ccmsg status` shows its pid to stop.",
+        },
+      });
+      expect(proc.exitCode).toBeNull();
+      await gate.release();
+      expect((await launched).ok).toBe(true);
+      expect(await proc.exited).toBe(0);
+      asker.close();
+    } finally {
+      await gate.releaseIfWaiting();
+      await proc.exited;
+    }
+  }, 30_000);
+
+  test("daemon start waits for a daemon shutting down and starts the next one", async () => {
+    const gate = gatedLauncher(env);
+    const proc = spawnDaemonProc(env.stateDir, env.dataDir);
+    let cli: WatchedCli | undefined;
+    try {
+      await waitConnectable(env.sock);
+      const asker = await userConn({ sock: env.sock });
+      const oldPid = (await asker.requestOk({ op: "ping" })).pid;
+      const launched = asker.request({
+        op: "session_launch",
+        launch: { cwd: env.launchDir, continue: true },
+      });
+      await gate.started;
+      await asker.requestOk({ op: "shutdown", reason: "test" });
+      cli = watchedCli(["daemon", "start"]);
+      // The daemon answers a ping while it shuts down; the start does not take
+      // that for a running daemon, and waits as ensureDaemon does.
+      expect(await cli.toldOrPrinted()).toBe(
+        `ccmsg: the daemon is shutting down; waiting up to 120 s for it to exit before connecting again (see ${env.log})\n`,
+      );
+
+      await gate.release();
+      expect((await launched).ok).toBe(true);
+      expect(await cli.restOfErr()).toBe("");
+      expect(await cli.proc.exited).toBe(0);
+      const started = printed(CliStatusSchema, (await cli.out).trim());
+      expect(started.ok).toBe(true);
+      expect(started.running).toBe(true);
+      expect(started.started).toBe(true);
+      expect(started.version).toBe(VERSION);
+      expect(started.pid).not.toBe(oldPid);
+      expect(await proc.exited).toBe(0);
+      asker.close();
+    } finally {
+      await gate.releaseIfWaiting();
+      cli?.proc.kill();
       await proc.exited;
     }
   }, 90_000);
