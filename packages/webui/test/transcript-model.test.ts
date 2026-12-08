@@ -3172,13 +3172,14 @@ function envelopeLine(from: string, mid: string, body: string): ParsedLine {
 }
 
 const PEER_SID = "11111111-2222-4333-8444-555555555555";
+const ENVELOPE_MID_BASE = "0123456789abcdef0123456789abcdef";
 
 describe("ccmsgRenderTargets", () => {
   test("a session's message is fold placement, a person's is boundary placement, in document order", () => {
     const groups = groupTimelineLines(
       [
-        envelopeLine(PEER_SID, "abc/1", "peer message"),
-        envelopeLine("user", "abc/2", "user message"),
+        envelopeLine(PEER_SID, `${ENVELOPE_MID_BASE}/1`, "peer message"),
+        envelopeLine("user", `${ENVELOPE_MID_BASE}/2`, "user message"),
         assistantText("done"),
       ],
       [10, 20, 30],
@@ -3203,8 +3204,8 @@ describe("ccmsgRenderTargets", () => {
   test("a message delivered twice keeps only its first copy", () => {
     const groups = groupTimelineLines(
       [
-        envelopeLine("user", "abc/7", "user message"),
-        envelopeLine("user", "abc/7", "user message"),
+        envelopeLine("user", `${ENVELOPE_MID_BASE}/7`, "user message"),
+        envelopeLine("user", `${ENVELOPE_MID_BASE}/7`, "user message"),
       ],
       [10, 20],
     );
@@ -3224,8 +3225,8 @@ describe("ccmsgRenderTargets", () => {
     const groups = groupTimelineLines(
       [
         userText("prompt"),
-        envelopeLine(PEER_SID, "abc/1", "peer message"),
-        envelopeLine("user", "abc/2", "user message"),
+        envelopeLine(PEER_SID, `${ENVELOPE_MID_BASE}/1`, "peer message"),
+        envelopeLine("user", `${ENVELOPE_MID_BASE}/2`, "user message"),
       ],
       [10, 20, 30],
     );
@@ -3240,7 +3241,7 @@ describe("ccmsgRenderTargets", () => {
 describe("classifyBoundaryLine", () => {
   // 人から届いた ccmsg は本物のユーザ発話と同格に扱う — boundary。
   test("a system-origin line carrying a person's ccmsg -> {kind:'ccmsg', messages:[...]}", () => {
-    const line = envelopeLine("user", "abc/1", "hi");
+    const line = envelopeLine("user", `${ENVELOPE_MID_BASE}/1`, "hi");
     expect(classifyBoundaryLine(line)).toEqual({
       kind: "ccmsg",
       messages: [
@@ -3248,7 +3249,7 @@ describe("classifyBoundaryLine", () => {
           from: "user",
           msg: "hi",
           ts: "2026-07-18T00:00:00Z",
-          direct: { direction: "in", id: "abc/1" },
+          direct: { direction: "in", id: `${ENVELOPE_MID_BASE}/1` },
         },
       ],
     });
@@ -3257,13 +3258,13 @@ describe("classifyBoundaryLine", () => {
   // セッション発の ccmsg は boundary にせず fold group 内で thinking/agent と
   // 同格の direct 要素として描画する。
   test("a system-origin line carrying a session's ccmsg -> null (folds)", () => {
-    expect(classifyBoundaryLine(envelopeLine(PEER_SID, "abc/1", "hi"))).toBeNull();
+    expect(classifyBoundaryLine(envelopeLine(PEER_SID, `${ENVELOPE_MID_BASE}/1`, "hi"))).toBeNull();
   });
 
   // 人の ccmsg を運ぶ行は境界として standalone、セッションの ccmsg を運ぶ行
   // は fold group に入る。
   test("a person's ccmsg-carrying line stands alone as a boundary in groupTimelineLines", () => {
-    const ccmsgLine = envelopeLine("user", "abc/1", "hi");
+    const ccmsgLine = envelopeLine("user", `${ENVELOPE_MID_BASE}/1`, "hi");
     const lines = [userText("go"), ccmsgLine, assistantText("done")] as const;
     const offsets = [0, 1, 2];
     expect(groupTimelineLines(lines, offsets)).toEqual([
@@ -3274,7 +3275,7 @@ describe("classifyBoundaryLine", () => {
   });
 
   test("a session's ccmsg-carrying line folds into surrounding group, not boundary", () => {
-    const ccmsgLine = envelopeLine(PEER_SID, "abc/1", "hi");
+    const ccmsgLine = envelopeLine(PEER_SID, `${ENVELOPE_MID_BASE}/1`, "hi");
     const lines = [userText("go"), ccmsgLine, assistantText("done")] as const;
     const offsets = [0, 1, 2];
     expect(groupTimelineLines(lines, offsets)).toEqual([
@@ -4413,7 +4414,8 @@ describe("standalone ccmsg in the transcript", () => {
         timestamp,
       }),
     );
-  const sessionEnvelope = `<cross-session-message from="ccmsg" from-name="${SID}" from-mode="prompting" ccmsg-mid="abc/7" ccmsg-from="${SID}">\nreport\n\nReply with: ccmsg reply abc/7 --to ${SID} <text>\n</cross-session-message>`;
+  const SESSION_MID = "fedcba9876543210fedcba9876543210/7";
+  const sessionEnvelope = `<cross-session-message from="ccmsg" from-name="${SID}" from-mode="prompting" ccmsg-mid="${SESSION_MID}" ccmsg-from="${SID}">\nreport\n\nReply with: ccmsg reply ${SESSION_MID} --to ${SID} <text>\n</cross-session-message>`;
   const bashUse = (id: string, command: string) =>
     jsonl(
       assistantContentRow(
@@ -4458,9 +4460,9 @@ describe("standalone ccmsg in the transcript", () => {
   test("a session's envelope is a peer bubble inside the fold, from its sid", () => {
     const line = defined(parse([deliveredRow(sessionEnvelope)])[0], "the session envelope line");
     const message = defined(extractCcmsgMessages(line)[0], "the peer bubble");
-    expect(message).toMatchObject({ from: SID, msg: "report", direct: { id: "abc/7" } });
+    expect(message).toMatchObject({ from: SID, msg: "report", direct: { id: SESSION_MID } });
     expect(classifyBoundaryLine(line)).toBeNull();
-    expect(ccmsgDedupKey(message)).toBe("direct-in|abc/7");
+    expect(ccmsgDedupKey(message)).toBe(`direct-in|${SESSION_MID}`);
   });
 
   // The hooks module's `send` tool (DR-0039 §3): the call is the bubble, to
@@ -4656,15 +4658,16 @@ describe("standalone ccmsg in the transcript", () => {
     expect(direct.error).toContain("届かなかった (refused)");
   });
 
-  // A call that exited 0 printing JSON that is not a direct send's answer sent
-  // no message: it reads as the Bash call it is, whatever the JSON says (the
-  // `{"ok":…}` answer of a CLI from before the direct send among them).
-  test("a call answered with JSON that is not a direct send's answer is no bubble", () => {
+  // A call that exited 0 printing a JSON object with `ok` was answered by
+  // another program than a direct post / reply (the `{"ok":…}` answer of a
+  // CLI from before the direct send, or the current `ccmsg notify`'s
+  // success): it reads as the Bash call it is.
+  test("a call answered with a JSON object carrying ok is no bubble", () => {
     const lines = parse([
       bashUse("t5", "/plugin/bin/ccmsg post r9 'canonical'"),
       bashResult("t5", '{"ok":true,"room":"r9","mid":2}'),
-      bashUse("t6", `ccmsg post ${SID} 'hello'`),
-      bashResult("t6", '{"queued":true}'),
+      bashUse("t6", `ccmsg notify 'build done' --sid ${SID}`),
+      bashResult("t6", `{"ok":true,"result":{"outcome":"delivered","sid":"${SID}"}}\n`),
     ]);
     expect(extractCcmsgMessages(defined(lines[0], "the first call"))).toEqual([]);
     expect(extractCcmsgMessages(defined(lines[2], "the second call"))).toEqual([]);
@@ -5152,7 +5155,7 @@ describe("rows converted to plain prompts, and the delivery rows left as they we
     expect(isUserUtterance(line)).toBe(false);
   });
 
-  test("a peer delivery left as it was reads through the general envelope path, its reply line kept", () => {
+  test("a peer delivery left as it was, its mid not a direct message's id, is a general peer message", () => {
     const envelope = `<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="r12m3" ccmsg-from="user">\n${BODY}\n\nReply in your normal assistant response.\n</cross-session-message>`;
     const line = parseTranscriptLine(
       jsonl(
@@ -5164,14 +5167,10 @@ describe("rows converted to plain prompts, and the delivery rows left as they we
         }),
       ),
     );
-    expect(extractCcmsgMessages(line)).toEqual([
-      {
-        from: "user",
-        msg: `${BODY}\n\nReply in your normal assistant response.`,
-        ts: "2026-08-01T00:00:00.000Z",
-        direct: { direction: "in", id: "r12m3" },
-      },
-    ]);
+    expect(extractCcmsgMessages(line)).toEqual([]);
+    expect(line.kind === "turn" ? line.userMessageKind : null).toBe("peer-message");
+    expect(classifyBoundaryLine(line)).toBeNull();
+    expect(isUserUtterance(line)).toBe(false);
   });
 
   test("a queued_command attachment of a task-notification left as it was is a meta line", () => {

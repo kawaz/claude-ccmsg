@@ -1238,10 +1238,9 @@ export function sessionSearchHitLabel(hit: SessionSearchHit): { repo: string; ws
 }
 
 /** Compact one-letter role marker for a search match line (DR-0021 §2.3:
- * "ユーザ・エージェントメッセージの区別がつく形") — "U" user, "A" agent
- * (covers ccmsg queue deliveries authored by a non-u1 member too, per
- * SessionSearchRequest.target_agent's doc comment; the daemon already folds
- * that distinction into `role` before it reaches the client). */
+ * "ユーザ・エージェントメッセージの区別がつく形") — "U" user, "A" agent (the
+ * daemon already folds that distinction into `role` before it reaches the
+ * client). */
 export function matchRoleBadge(role: SessionSearchMatch["role"]): string {
   return role === "user" ? "U" : "A";
 }

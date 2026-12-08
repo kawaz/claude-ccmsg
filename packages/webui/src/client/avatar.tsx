@@ -101,8 +101,8 @@ export function Avatar({ seed, size = 20 }: { seed: string; size?: number }) {
   );
 }
 
-/** User (u1, 管理者) 専用の固定アイコン。seed に依存せず常に同じ人型アイコンで、
- * 他のセッション/メンバーの identicon と一目で区別できるようにする。 */
+/** User (人) 専用の固定アイコン。seed に依存せず常に同じ人型アイコンで、
+ * セッションの identicon と一目で区別できるようにする。 */
 export function UserAvatar({ size = 20 }: { size?: number }) {
   return (
     <svg
@@ -129,7 +129,7 @@ export function AvatarLabel({
   size = 16,
   children,
 }: {
-  /** identicon の seed (sid 等)。省略時は UserAvatar (u1 固定アイコン)。 */
+  /** identicon の seed (sid 等)。省略時は UserAvatar (User の固定アイコン)。 */
   seed?: string;
   size?: number;
   /** 名前ラベル (テキストや <code> 等)。 */

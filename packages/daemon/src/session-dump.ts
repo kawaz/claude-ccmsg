@@ -418,7 +418,8 @@ function directReceivedEntries(
 }
 
 /** A standalone-ccmsg `post|reply|notify` Bash call with its result, or null
- * when the call is not one, or sent nothing (`not-a-send`). */
+ * when the call is not one, or was answered the way a direct `post` / `reply`
+ * does not answer (`not-a-send`). */
 function directSentEntry(
   session: string,
   use: BashUse,

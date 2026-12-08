@@ -2059,7 +2059,8 @@ export function renderRestrictedMarkdown(
  *      rewrite: the composer emits `[FILE<N>:name](/…/claude-ccmsg-<uid>/
  *      attachment/<uuid.ext>)` and both image + non-image mimes need to
  *      round-trip identically to how the full MarkdownView renders them
- *      today, otherwise sent-message attachments vanish from u1 bubbles).
+ *      today, otherwise sent-message attachments vanish from the person's
+ *      bubbles).
  *      URL scheme is filtered by `isSafeUrl` — a hostile `javascript:` is
  *      disarmed to the link's own text with no `<a>`, matching the full
  *      renderer's link handling.

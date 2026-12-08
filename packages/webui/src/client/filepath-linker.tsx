@@ -1,8 +1,9 @@
 /** @jsxImportSource preact */
 /**
  * Shared filepath-linkifier wiring used by the session's transcript
- * (`components/timeline/segments.tsx`'s ThinkingSegment / assistant text, the
- * ccmsg bubbles). Every surface needs the exact same two pieces:
+ * (`components/timeline/segments.tsx`'s ThinkingSegment / assistant text).
+ * The ccmsg bubbles render through it with no ctx, so their paths are not
+ * linked. Every surface that links needs the exact same two pieces:
  *
  *   1. `useFilePathProbe` — ask the fs_stat_batch cache about the paths the
  *      body names (in an effect, so a re-render does not ask again), and

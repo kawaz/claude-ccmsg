@@ -2,7 +2,7 @@
 // DR-0005 §1: "副作用...は store の外 (effect 層) に隔離"). Owns the
 // WebSocket lifecycle (connect/reconnect/hello/subscribe handshake) and
 // translates everything it observes into store actions; the reducer never
-// touches the network. HTTP/WS connections are pinned to role "user" (u1)
+// touches the network. HTTP/WS connections are pinned to role "user"
 // server-side regardless of what we send, so we always hello as user.
 //
 // Responses vs. pushed events share one socket. Every request carries a

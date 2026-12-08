@@ -149,6 +149,18 @@ describe("classifyUserInputRow", () => {
     }
   });
 
+  // 直送の mid の形でない封筒 (room のメッセージの mid) は人の入力として数えない。
+  test("an envelope whose mid is not a direct message's id does not count", () => {
+    const envelope = `<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="r12m3" ccmsg-from="user">\n並び順\n\nReply in your normal assistant response.\n</cross-session-message>`;
+    const delivery = userContentRow(`Another Claude session sent a message:\n${envelope}`, {
+      isMeta: true,
+      promptSource: "system",
+      origin: { kind: "peer" },
+      timestamp: T2,
+    });
+    expect(classifyUserInputRow(rowOf(delivery))).toBeUndefined();
+  });
+
   // 移行で配送の行を人のプロンプトに書き換えた行 (typed・human) は数える。
   test("a delivery rewritten as a plain prompt counts", () => {
     const rewritten = rowOf(typedPromptRow("並び順を変えて", T2));

@@ -608,9 +608,9 @@ export const SessionSearchRequestSchema = v.object({
   case_sensitive: v.optional(v.boolean()),
   /** default false; treats each non-blank query line as a RegExp pattern */
   regex: v.optional(v.boolean()),
-  /** default true; includes ccmsg queue deliveries authored by u1 */
+  /** default true; includes the text the person typed into the session */
   target_user: v.optional(v.boolean()),
-  /** default true; includes ccmsg queue deliveries authored by non-u1 members */
+  /** default true; includes the agent's text answers */
   target_agent: v.optional(v.boolean()),
   /** space-separated, case-insensitive substring words matched against restored cwd */
   cwd: v.optional(v.string()),

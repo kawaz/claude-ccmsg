@@ -185,6 +185,11 @@ function stripReplyLine(body: string, mid: string, from: string): string {
   return body;
 }
 
+/** A direct message's id as the daemon issues it (daemon's mid-issuer.ts):
+ * `<instance id>/<n>`, the instance id 32 lowercase hex digits and `n`
+ * counting from 1. */
+const DIRECT_MID_RE = /^[0-9a-f]{32}\/[1-9][0-9]*$/;
+
 /** Cheap test before `parseDirectDeliveries`: true for any text that could
  * hold an envelope. Works on raw jsonl lines too (the attribute name carries no
  * quote, so JSON escaping does not hide it). */
@@ -239,8 +244,9 @@ export function queuedPersonPrompt(row: TranscriptRow): string | null {
  * unescaped, so a tag inside it is part of it: an opening tag there is not a
  * second envelope (a sender cannot pose as another by writing one), and a
  * closing tag there does not end it. A first `<cross-session-message>` lacking
- * the ccmsg identity attributes is a plain Claude Code peer message, and the
- * text carries none of these. */
+ * the ccmsg identity attributes, or whose `ccmsg-mid` is not a direct
+ * message's id (DIRECT_MID_RE), is no direct envelope, and the text carries
+ * none of these. */
 export function parseDirectDeliveries(text: string): DirectDeliveryEnvelope[] {
   if (!mayContainDirectDelivery(text)) return [];
   const opening = OPENING_RE.exec(text);
@@ -254,7 +260,7 @@ export function parseDirectDeliveries(text: string): DirectDeliveryEnvelope[] {
   }
   const mid = attributes.get("ccmsg-mid");
   const from = attributes.get("ccmsg-from");
-  if (mid === undefined || from === undefined) return [];
+  if (mid === undefined || from === undefined || !DIRECT_MID_RE.test(mid)) return [];
   const body = stripReplyLine(end >= bodyStart ? text.slice(bodyStart, end) : "", mid, from);
   const replyTo = attributes.get("ccmsg-reply-to");
   return [
@@ -476,9 +482,9 @@ export function parseCcmsgSendCommand(command: string): CcmsgSendCommand | null 
  * - `unconfirmed`: this plugin's direct send exited
  *   DIRECT_SEND_UNCONFIRMED_EXIT saying `(unconfirmed)` — the message may or
  *   may not have arrived — with the result text as `detail`
- * - `not-a-send`: the call exited 0 printing JSON that is not a direct
- *   send's answer — another program answered it, so it sent no message and
- *   reads as the Bash call it is
+ * - `not-a-send`: the call exited 0 printing a JSON object with a top-level
+ *   `ok` — the answer of another program (`ccmsg notify` answers so), not of
+ *   a direct `post` / `reply`, so it reads as the Bash call it is
  * - `failed`: anything else, with the result text as `detail` (this plugin's
  *   direct send reports a message that did not arrive as text on stderr) */
 export type CcmsgSendOutcome =
@@ -495,6 +501,10 @@ export const DIRECT_SEND_UNCONFIRMED_EXIT = 3;
 /** How a Bash tool_result of a non-zero exit begins, with the status. */
 const UNCONFIRMED_RESULT_RE = new RegExp(`^Exit code ${DIRECT_SEND_UNCONFIRMED_EXIT}\\n`);
 
+/** The answer of another program than a direct `post` / `reply`: an object
+ * carrying `ok`. */
+const OtherAnswerSchema = v.looseObject({ ok: JsonValueSchema });
+
 /** A direct send's answer when the message arrived: `{}`, or an object
  * carrying `delivered`. */
 const DirectSendAnswerSchema = v.union([
@@ -509,10 +519,9 @@ export function classifyCcmsgSendResult(text: string, isError: boolean): CcmsgSe
   }
   const json = parseWith(JsonTextSchema, trimmed);
   if (!json.ok) return { status: "failed", detail: trimmed };
-  if (isError) return { status: "failed", detail: trimmed };
-  return parseWith(DirectSendAnswerSchema, json.value).ok
-    ? { status: "sent" }
-    : { status: "not-a-send" };
+  if (!isError && parseWith(OtherAnswerSchema, json.value).ok) return { status: "not-a-send" };
+  if (!isError && parseWith(DirectSendAnswerSchema, json.value).ok) return { status: "sent" };
+  return { status: "failed", detail: trimmed };
 }
 
 /** The input of a PushNotification call, read for its text. */

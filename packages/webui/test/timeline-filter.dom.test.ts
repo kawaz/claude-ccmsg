@@ -1315,7 +1315,7 @@ describe("the 👤 filter", () => {
     ),
     jsonl(
       userContentRow(
-        `Another Claude session sent a message:\n<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="r1m1" ccmsg-from="user">\nvia ccmsg\n\nReply with: ccmsg reply r1m1 <text>\n</cross-session-message>`,
+        `Another Claude session sent a message:\n<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="0123456789abcdef0123456789abcdef/1" ccmsg-from="user">\nvia ccmsg\n\nReply with: ccmsg reply 0123456789abcdef0123456789abcdef/1 <text>\n</cross-session-message>`,
         {
           uuid: u(14),
           isMeta: true,

@@ -148,9 +148,9 @@ describe("dumpSession", () => {
   });
 
   // The deliveries of room messages and the room CLI's posts are read as the
-  // general rows they are (DR-0076): a teammate relay is a peer message, a
-  // task notification and a post answered with the room CLI's `{"ok":…}` are
-  // no entries.
+  // general rows they are (DR-0076): a teammate relay is a peer message; a
+  // task notification, an envelope whose mid is a room message's, and a post
+  // answered with the room CLI's `{"ok":…}` are no entries.
   test("rows of room messages are no ccmsg entries", async () => {
     const { configDir, transcript } = fixture();
     const event = JSON.stringify({
@@ -179,6 +179,7 @@ describe("dumpSession", () => {
             origin: { kind: "task-notification" },
           },
         ),
+        envelopeRow("2026-07-20T00:01:03Z", "user", "r9m3", "room message to the session"),
         row("2026-07-20T00:01:50Z", "assistant", [
           {
             type: "tool_use",
@@ -747,7 +748,12 @@ describe("dumpSession", () => {
             input: { to: "worker", summary: "send task", message: "start now" },
           },
         ]),
-        envelopeRow("2026-07-20T00:00:30Z", "peer-sid", "abc/1", "direct received"),
+        envelopeRow(
+          "2026-07-20T00:00:30Z",
+          "peer-sid",
+          "0123456789abcdef0123456789abcdef/1",
+          "direct received",
+        ),
         row("2026-07-20T00:00:40Z", "user", `<agent-message from="worker">report</agent-message>`, {
           isMeta: true,
         }),

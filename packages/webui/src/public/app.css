@@ -2939,16 +2939,6 @@ details[open] > summary > .session-tree-badges {
   opacity: 0.5;
 }
 
-.event {
-  font-size: var(--font-size-sm);
-  color: var(--fg-muted);
-  padding: var(--space-2) 0;
-}
-
-.event-link a {
-  color: var(--accent);
-}
-
 .composer {
   display: flex;
   flex-direction: column;
@@ -7177,8 +7167,7 @@ a.md-prose-file-link {
   color: var(--fg-muted);
 }
 
-/* 閉時サマリの装飾 (thinking / agent と同じ「破線 + 薄背景」トーン、hue が
- * 付いていれば発言者色を薄く重ねる)。 */
+/* 閉時サマリの装飾 (thinking / agent と同じ「破線 + 薄背景」トーン)。 */
 .tl-ccmsg-fold:not([open]) > .tl-ccmsg-summary .tl-summary-decoration {
   background: var(--assistant-bubble-bg);
   border: 1px dashed var(--assistant-bubble-border);
@@ -7188,38 +7177,12 @@ a.md-prose-file-link {
   gap: var(--space-6);
 }
 
-.tl-ccmsg-summary-body[style*="--member-hue"] {
-  background: oklch(0.96 0.03 var(--member-hue));
-  border: 1px dashed oklch(0.65 0.15 var(--member-hue));
-}
-@media (prefers-color-scheme: dark) {
-  .tl-ccmsg-summary-body[style*="--member-hue"] {
-    background: oklch(0.24 0.025 var(--member-hue));
-    border: 1px dashed oklch(0.65 0.12 var(--member-hue));
-  }
-}
-
 .tl-ccmsg-summary-name {
   font-weight: 600;
 }
 
-.tl-ccmsg-summary-loc {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: var(--fg-muted);
-  font-size: var(--font-size-sm);
-}
-
-.tl-ccmsg-summary-preview {
-  color: var(--fg-muted);
-  opacity: 0.85;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 24rem;
-}
-
 /* 展開時の本文コンテナ: フォントサイズ / 色は thinking と揃える。中身の
- * .tl-bubble-ccmsg-peer が既に hue 背景 / 角丸 / padding を持っているので、
+ * .tl-bubble-ccmsg-peer が既に背景 / 角丸 / padding を持っているので、
  * ここでは字の格だけ整える。 */
 .tl-ccmsg-body {
   font-size: var(--font-size-md);

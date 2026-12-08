@@ -1862,7 +1862,8 @@ function toolSend(
 
 /** This session's own sends on an assistant line, as outgoing bubbles: its
  * `ccmsg post|reply|notify` Bash calls and its `send` tool calls. A Bash call
- * that sent nothing (`not-a-send`) is left alone and reads as a Bash call. */
+ * answered the way a direct `post` / `reply` does not answer (`not-a-send`)
+ * is left alone and reads as a Bash call. */
 function extractDirectSends(line: TurnLine): CcmsgMessage[] {
   const out: CcmsgMessage[] = [];
   for (const segment of line.segments) {
@@ -2334,11 +2335,11 @@ function parsePeerRelay(tagName: string, attrString: string, rawTagBody: string)
  * `{display:"text", text: rawText}`.
  *
  * Note on `"peer-message"`: lines carrying `<teammate-message>` relays arrive
- * under `UserMessageKind === "peer-message"`. `type:"msg"` ccmsg events inside
- * them never reach here — `classifyBoundaryLine` promotes those lines to a
- * standalone `"ccmsg"` boundary (`CcmsgBubble`) before the fold path runs, so
- * this branch only sees non-ccmsg relays (idle notifications, plain relayed
- * text, etc.).
+ * under `UserMessageKind === "peer-message"`. A line carrying a direct ccmsg
+ * envelope never reaches here — it renders as a `CcmsgBubble` (the boundary
+ * for a person's, LineView's `PeerCcmsgLineView` for a session's) before the
+ * fold path runs, so this branch only sees other relays (idle notifications,
+ * plain relayed text, etc.).
  */
 export function parseSystemMessageFields(
   kind: UserMessageKind | undefined,
