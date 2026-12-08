@@ -6,7 +6,6 @@
 // (`v.object`): see response-rooms.ts.
 import * as v from "valibot";
 import type { Output } from "./parse.ts";
-import { AgyTranscriptStreamEventSchema } from "./agy-view.ts";
 import { BookmarksStreamEventSchema } from "./bookmarks.ts";
 import {
   CommentStreamEventSchema,
@@ -343,7 +342,6 @@ export const StreamEventSchema = v.variant("ev", [
   AgentsStreamEventSchema,
   PeersStreamEventSchema,
   TranscriptStreamEventSchema,
-  AgyTranscriptStreamEventSchema,
   SessionStatusStreamEventSchema,
   SessionErrorsStreamEventSchema,
   LlmRequestsStreamEventSchema,

@@ -333,7 +333,6 @@ export async function transcriptRead(
   range: TranscriptReadRange,
   opts: TranscriptResolveOptions & TranscriptReadAgentOptions = {},
 ): Promise<TranscriptResult<Omit<TranscriptReadResponse, "ok">>> {
-  const { before, after, maxBytes } = range;
   const resolved = await resolveTranscript(sessions, sid, opts);
   if (!resolved.ok) return resolved;
   // DR-0025 §4: if the caller asked for an agent/teammate transcript,
@@ -352,7 +351,18 @@ export async function transcriptRead(
     if (!agent.ok) return agent;
     readFile = agent.file;
   }
+  return transcriptReadFile(readFile, sid, range);
+}
 
+/** The byte-offset paging of transcriptRead over `readFile`, a transcript the
+ * caller resolved and checked: the session's, an agent's beside it, or an agy
+ * conversation's (DR-0073 §11). `sid` names it in the reply and the errors. */
+export function transcriptReadFile(
+  readFile: string,
+  sid: string,
+  range: TranscriptReadRange,
+): TranscriptResult<Omit<TranscriptReadResponse, "ok">> {
+  const { before, after, maxBytes } = range;
   if (
     before !== undefined &&
     (typeof before !== "number" || !Number.isFinite(before) || before < 0)

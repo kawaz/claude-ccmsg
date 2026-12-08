@@ -6,8 +6,16 @@
 // Unknown fields are left out rather than refused (`v.object`): see
 // request.ts for why.
 import * as v from "valibot";
+import { AgyIdSchema } from "./agy.ts";
 import { JsonValueSchema } from "./json-value.ts";
 import type { Output } from "./parse.ts";
+
+/** DR-0073 §11: an agy conversation of `sid`'s Timeline (one `sid` started,
+ * or one of its descendants, DR-0073 §1), named by its conversation id: the
+ * transcript read and followed is the one agy itself keeps of the
+ * conversation, paged and followed as an agent's transcript is. User role
+ * only. Not with `agent_id` / `run_id` / `teammate`. */
+const AgyTranscriptRefSchema = v.optional(AgyIdSchema);
 
 /**
  * Session transcript access (DR-0009 / DR-0021): read a slice of a connected
@@ -54,18 +62,21 @@ export const TranscriptReadRequestSchema = v.object({
    * `name@team`, so it cannot be reused as a filename hash). Mutually
    * exclusive with `agent_id`. */
   teammate: v.optional(v.string()),
+  agyid: AgyTranscriptRefSchema,
 });
 export type TranscriptReadRequest = Output<typeof TranscriptReadRequestSchema>;
 
 /** Which of `sid`'s subagent / workflow-agent / teammate transcripts a
  * subscription follows (DR-0025 §4), named as transcript_read names it:
- * `agent_id` (with `run_id` for a workflow's agent) or `teammate`. None of the
- * three names the session's own transcript. User role only, and the daemon
+ * `agent_id` (with `run_id` for a workflow's agent) or `teammate`; or which of
+ * the agy conversations of `sid`'s Timeline (`agyid`, DR-0073 §11). None of
+ * them names the session's own transcript. User role only, and the daemon
  * resolves them with transcript_read's resolver and checks. */
 export const AgentTranscriptRefEntries = {
   agent_id: v.optional(v.string()),
   run_id: v.optional(v.string()),
   teammate: v.optional(v.string()),
+  agyid: AgyTranscriptRefSchema,
 };
 const AgentTranscriptRefSchema = v.object(AgentTranscriptRefEntries);
 export type AgentTranscriptRef = Output<typeof AgentTranscriptRefSchema>;

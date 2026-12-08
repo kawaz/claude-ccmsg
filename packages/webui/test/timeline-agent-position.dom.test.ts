@@ -281,6 +281,27 @@ describe("a position that is not there", () => {
   });
 });
 
+// DR-0073 §11: a Claude Code agent's Timeline reads the tail of its transcript
+// and has the session Timeline's buttons to read older pages, the same parts
+// as the session's own (Timeline.tsx, LoadOlder.tsx).
+describe("an agent Timeline's older pages (DR-0073 §11)", () => {
+  test("a tail that does not start the transcript has the buttons, which read older by before with the agent's fields", async () => {
+    const store = timelineStore({ agent: AGENT });
+    const ws = new FakeTranscriptWs(store);
+    const root = await mounted.mount(store, ws.handle, h(TimelineOf, {}));
+    expect(ws.lastRead().opts).toEqual({ agent_id: AGENT_ID });
+    const lines = answers(3);
+    await ws.lastRead().answer(page(lines.slice(2), 500));
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>(".tl-load-older > button")];
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      "↑過去分を上に読み込む↑",
+      "↓過去分を下に読み込む↓",
+    ]);
+    await act(() => buttons[0]?.click());
+    expect(ws.lastRead().opts).toEqual({ agent_id: AGENT_ID, before: 500 });
+  });
+});
+
 describe("an agent Timeline's folds (DR-0073 §5・§9・§12)", () => {
   const edit = [
     jsonl(

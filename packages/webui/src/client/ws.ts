@@ -334,6 +334,9 @@ export interface WsHandle {
       agent_id?: string;
       run_id?: string;
       teammate?: string;
+      /** DR-0073 §11: read the transcript agy keeps of a conversation of
+       * the session's Timeline, named as transcriptSubscribe names it. */
+      agyid?: string;
     },
   ): Promise<ReplyOf<"transcript_read">>;
   /** Follow a connected session's transcript live (DR-0009 live-tail
@@ -398,21 +401,10 @@ export interface WsHandle {
   /** Read the whole text of an agy response the delivered note names by its
    * file (`output is <N> bytes, file: <path>`, user role only). */
   agyResponseRead(agyid: string, seq: number): Promise<ReplyOf<"agy_response_read">>;
-  /** Follow the transcript agy itself keeps of a conversation, for the
-   * Timeline of session `sid`: one `sid` started or one of its descendants
-   * (user role only, DR-0066 §12, DR-0073 §1): the reply carries its lines
-   * (the caller dispatches `agy-transcript/loaded`), and the lines it grows by
-   * come as `ev:"agy_transcript"` pushes (folded into the store as
-   * `agy-transcript/tail`) until agyTranscriptUnsubscribe of the same agyid,
-   * or disconnect. Ordered per agyid like sessionStatusSubscribe. */
-  agyTranscriptSubscribe(sid: string, agyid: string): Promise<ReplyOf<"agy_transcript_subscribe">>;
-  agyTranscriptUnsubscribe(
-    sid: string,
-    agyid: string,
-  ): Promise<ReplyOf<"agy_transcript_unsubscribe">>;
   /** The whole output of a tool call agy cut short in conversation `agyid`'s
    * transcript, by the step it is kept under (DR-0066 §12), for the Timeline
-   * of session `sid` (the same conversations as agyTranscriptSubscribe). */
+   * of session `sid` (the same conversations as transcriptRead with `agyid`
+   * reads, DR-0073 §11). */
   agyStepOutputRead(
     sid: string,
     agyid: string,
@@ -675,7 +667,8 @@ export interface WsHandle {
 }
 
 /** What one transcript subscription follows: the session's own transcript
- * (`agent` absent) or one of its agents' (DR-0025 §4). */
+ * (`agent` absent), one of its agents' (DR-0025 §4) or one of its agy
+ * conversations' (DR-0073 §11). */
 interface TranscriptTarget {
   sid: string;
   agent: AgentTranscriptRef | undefined;
@@ -685,12 +678,18 @@ interface TranscriptTarget {
  * the agent fields that are there. */
 function transcriptTargetKey(sid: string, agent: AgentTranscriptRef | undefined): string {
   if (agent === undefined) return sid;
-  return [sid, agent.agent_id ?? "", agent.run_id ?? "", agent.teammate ?? ""].join("\u0000");
+  return [
+    sid,
+    agent.agent_id ?? "",
+    agent.run_id ?? "",
+    agent.teammate ?? "",
+    agent.agyid ?? "",
+  ].join("\u0000");
 }
 
 /** The fields transcript_read and transcript_subscribe name `agent` with
- * (DR-0025 §4); undefined for the session's own transcript (no agent, or a
- * ref naming nothing). */
+ * (DR-0025 §4, and `agyid` for an agy conversation, DR-0073 §11); undefined
+ * for the session's own transcript (no agent, or a ref naming nothing). */
 export function agentTranscriptFields(
   agent: AgentRef | null | undefined,
 ): AgentTranscriptRef | undefined {
@@ -699,6 +698,7 @@ export function agentTranscriptFields(
     ...(agent.agentId ? { agent_id: agent.agentId } : {}),
     ...(agent.runId ? { run_id: agent.runId } : {}),
     ...(agent.teammate ? { teammate: agent.teammate } : {}),
+    ...(agent.agyid ? { agyid: agent.agyid } : {}),
   };
   return Object.keys(fields).length > 0 ? fields : undefined;
 }
@@ -710,6 +710,7 @@ function agentRefOfWire(fields: AgentTranscriptRef): AgentRef | null {
     ...(fields.agent_id !== undefined ? { agentId: fields.agent_id } : {}),
     ...(fields.run_id !== undefined ? { runId: fields.run_id } : {}),
     ...(fields.teammate !== undefined ? { teammate: fields.teammate } : {}),
+    ...(fields.agyid !== undefined ? { agyid: fields.agyid } : {}),
   };
   return Object.keys(ref).length > 0 ? ref : null;
 }
@@ -1243,18 +1244,6 @@ export function createWsClient(
       trace?.noteStoreDispatch(streamEv.sid, streamEv.end);
       return;
     }
-    // The lines a followed agy conversation's transcript grew by (DR-0066
-    // §12): the reducer keeps them only when they start where its lines end.
-    if (streamEv.ev === "agy_transcript") {
-      dispatch({
-        type: "agy-transcript/tail",
-        agyid: streamEv.agyid,
-        lines: streamEv.lines,
-        start: streamEv.start,
-        end: streamEv.end,
-      });
-      return;
-    }
     // Live-tail push for a session's folded status (DR-0020 Phase 1/2
     // session_status_subscribe): folds straight into `session-status/loaded`,
     // the same action sessionStatusSubscribe's own resolved response
@@ -1392,19 +1381,6 @@ export function createWsClient(
     },
     ({ sid, agent }) => transcriptTargetKey(sid, agent),
   );
-  // The daemon follows a conversation once per connection, by its agyid.
-  const agyTranscriptSubscriptions = orderSubscriptions<
-    ReplyOf<"agy_transcript_subscribe">,
-    ReplyOf<"agy_transcript_unsubscribe">,
-    { sid: string; agyid: string }
-  >(
-    {
-      subscribe: ({ sid, agyid }) => send({ op: "agy_transcript_subscribe", sid, agyid }),
-      unsubscribe: ({ agyid }) => send({ op: "agy_transcript_unsubscribe", agyid }),
-      superseded: ({ agyid }) => ({ ok: true, agyid }),
-    },
-    ({ agyid }) => agyid,
-  );
   const sessionStatusSubscriptions = orderSubscriptions<
     ReplyOf<"session_status_subscribe">,
     ReplyOf<"session_status_unsubscribe">
@@ -1490,6 +1466,7 @@ export function createWsClient(
         ...(opts?.agent_id !== undefined ? { agent_id: opts.agent_id } : {}),
         ...(opts?.run_id !== undefined ? { run_id: opts.run_id } : {}),
         ...(opts?.teammate !== undefined ? { teammate: opts.teammate } : {}),
+        ...(opts?.agyid !== undefined ? { agyid: opts.agyid } : {}),
       }),
     transcriptSubscribe: (sid, agent) => transcriptSubscriptions.subscribe({ sid, agent }),
     transcriptUnsubscribe: (sid, agent) => transcriptSubscriptions.unsubscribe({ sid, agent }),
@@ -1501,9 +1478,6 @@ export function createWsClient(
     sessionSearch: (params) => send({ op: "session_search", ...params }),
     forkOrigin: (sid) => send({ op: "fork_origin", sid }),
     agyResponseRead: (agyid, seq) => send({ op: "agy_response_read", agyid, seq }),
-    agyTranscriptSubscribe: (sid, agyid) => agyTranscriptSubscriptions.subscribe({ sid, agyid }),
-    agyTranscriptUnsubscribe: (sid, agyid) =>
-      agyTranscriptSubscriptions.unsubscribe({ sid, agyid }),
     agyStepOutputRead: (sid, agyid, step) => send({ op: "agy_step_output_read", sid, agyid, step }),
     sessionDumpFile: (params) => send({ op: "session_dump_file", ...params }),
     ping: () => send({ op: "ping" }),

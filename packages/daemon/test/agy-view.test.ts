@@ -165,44 +165,104 @@ describe("agy_conversations on session_status", () => {
   });
 });
 
-describe("agy_transcript_subscribe", () => {
+// DR-0073 §11: an agy conversation's Timeline reads agy's own transcript of
+// it by transcript_read's byte-offset paging (the tail, then older pages by
+// `before`, what was added by `after`), as a Claude Code agent's Timeline
+// does, and follows it by transcript_subscribe from the size in the reply.
+describe("transcript_read and transcript_subscribe of an agy conversation", () => {
   const brain = (agyid: string) =>
     `../home/.gemini/antigravity-cli/brain/${agyid}/.system_generated/logs/transcript_full.jsonl`;
+  const TWO = '{"step_index":0}\n{"step_index":1}\n';
 
-  test("answers the lines of agy's own transcript of a conversation the daemon keeps", async () => {
-    const daemon = daemonWith({
-      "agy/c1/conversation.json": record("c1"),
-      [brain("c1")]: '{"step_index":0}\n{"step_index":1}\n',
-    });
+  test("answers the tail of agy's own transcript of a conversation the daemon keeps", async () => {
+    const daemon = daemonWith({ "agy/c1/conversation.json": record("c1"), [brain("c1")]: TWO });
     const reply = await requestOk(daemon, USER, {
-      op: "agy_transcript_subscribe",
+      op: "transcript_read",
       request_id: "r1",
       sid: "s1",
       agyid: "c1",
     });
     expect(reply).toEqual({
       ok: true,
-      agyid: "c1",
+      sid: "s1",
       lines: ['{"step_index":0}', '{"step_index":1}'],
+      start: 0,
       end: 34,
+      size: 34,
+    });
+  });
+
+  test("pages older lines by before and reads what was added by after, by byte offset", async () => {
+    const daemon = daemonWith({ "agy/c1/conversation.json": record("c1"), [brain("c1")]: TWO });
+    const older = await requestOk(daemon, USER, {
+      op: "transcript_read",
+      request_id: "r1",
+      sid: "s1",
+      agyid: "c1",
+      before: 17,
+    });
+    expect(older).toEqual({
+      ok: true,
+      sid: "s1",
+      lines: ['{"step_index":0}'],
+      start: 0,
+      end: 17,
+      size: 34,
+    });
+    const added = await requestOk(daemon, USER, {
+      op: "transcript_read",
+      request_id: "r2",
+      sid: "s1",
+      agyid: "c1",
+      after: 17,
+    });
+    expect(added).toEqual({
+      ok: true,
+      sid: "s1",
+      lines: ['{"step_index":1}'],
+      start: 17,
+      end: 34,
+      size: 34,
+    });
+  });
+
+  // The tail read is capped as a session's is (TRANSCRIPT_READ_MAX_BYTES): a
+  // `max_bytes` below the transcript reads the last lines only, and the reply's
+  // `start` is where the older page ends.
+  test("a capped tail read answers the last lines and where they start", async () => {
+    const daemon = daemonWith({ "agy/c1/conversation.json": record("c1"), [brain("c1")]: TWO });
+    const reply = await requestOk(daemon, USER, {
+      op: "transcript_read",
+      request_id: "r1",
+      sid: "s1",
+      agyid: "c1",
+      max_bytes: 20,
+    });
+    expect(reply).toEqual({
+      ok: true,
+      sid: "s1",
+      lines: ['{"step_index":1}'],
+      start: 17,
+      end: 34,
+      size: 34,
     });
   });
 
   test("a conversation agy has not written a transcript of yet is empty", async () => {
     const daemon = daemonWith({ "agy/c1/conversation.json": record("c1") });
     const reply = await requestOk(daemon, USER, {
-      op: "agy_transcript_subscribe",
+      op: "transcript_read",
       request_id: "r1",
       sid: "s1",
       agyid: "c1",
     });
-    expect(reply).toEqual({ ok: true, agyid: "c1", lines: [], end: 0 });
+    expect(reply).toEqual({ ok: true, sid: "s1", lines: [], start: 0, end: 0, size: 0 });
   });
 
   test("a conversation the daemon has no record of is not read", async () => {
     const daemon = daemonWith({ [brain("c9")]: '{"step_index":0}\n' });
     const reply = await requestError(daemon, USER, {
-      op: "agy_transcript_subscribe",
+      op: "transcript_read",
       request_id: "r1",
       sid: "s1",
       agyid: "c9",
@@ -210,28 +270,47 @@ describe("agy_transcript_subscribe", () => {
     expect(reply.error.code).toBe(ErrorCode.not_found);
   });
 
-  test("an agyid of .. and a session are refused", async () => {
+  test("an agyid of .., an agyid with an agent's fields, and a session are refused", async () => {
     const daemon = daemonWith({ "agy/c1/conversation.json": record("c1") });
     const dots = await requestError(daemon, USER, {
-      op: "agy_transcript_subscribe",
+      op: "transcript_read",
       request_id: "r1",
       sid: "s1",
       agyid: "..",
     });
     expect(dots.error.code).toBe(ErrorCode.bad_request);
-    const subscribe = await requestError(daemon, SESSION, {
-      op: "agy_transcript_subscribe",
+    const both = await requestError(daemon, USER, {
+      op: "transcript_read",
       request_id: "r2",
       sid: "s1",
       agyid: "c1",
+      agent_id: "a0123456789",
     });
-    expect(subscribe.error.code).toBe(ErrorCode.bad_request);
-    const unsubscribe = await requestError(daemon, SESSION, {
-      op: "agy_transcript_unsubscribe",
-      request_id: "r3",
+    expect(both.error.code).toBe(ErrorCode.invalid_args);
+    for (const op of [
+      "transcript_read",
+      "transcript_subscribe",
+      "transcript_unsubscribe",
+    ] as const) {
+      const refused = await requestError(daemon, SESSION, {
+        op,
+        request_id: "r3",
+        sid: "s1",
+        agyid: "c1",
+      });
+      expect(refused.error.code).toBe(ErrorCode.bad_request);
+    }
+  });
+
+  test("transcript_subscribe answers the transcript's size, where its events start", async () => {
+    const daemon = daemonWith({ "agy/c1/conversation.json": record("c1"), [brain("c1")]: TWO });
+    const reply = await requestOk(daemon, USER, {
+      op: "transcript_subscribe",
+      request_id: "r1",
+      sid: "s1",
       agyid: "c1",
     });
-    expect(unsubscribe.error.code).toBe(ErrorCode.bad_request);
+    expect(reply).toEqual({ ok: true, sid: "s1", size: 34 });
   });
 });
 
@@ -267,8 +346,10 @@ describe("the conversations a session's Timeline reads", () => {
     [transcriptOf("c2")]: LINE,
     [transcriptOf("k2")]: LINE,
   };
-  const subscribe = (sid: string, agyid: string) => ({
-    op: "agy_transcript_subscribe" as const,
+  /** The tail of conversation `agyid`'s transcript, for session `sid`'s
+   * Timeline (DR-0073 §11). */
+  const readOf = (sid: string, agyid: string) => ({
+    op: "transcript_read" as const,
     request_id: "r1",
     sid,
     agyid,
@@ -277,30 +358,40 @@ describe("the conversations a session's Timeline reads", () => {
   test("a child and a grandchild of a conversation the session started are read", async () => {
     const daemon = daemonWith(tree);
     for (const agyid of ["c1", "k1", "g1"]) {
-      const reply = await requestOk(daemon, USER, subscribe("s1", agyid));
-      expect(reply).toEqual({ ok: true, agyid, lines: ['{"step_index":0}'], end: 17 });
+      const reply = await requestOk(daemon, USER, readOf("s1", agyid));
+      expect(reply).toEqual({
+        ok: true,
+        sid: "s1",
+        lines: [LINE.trimEnd()],
+        start: 0,
+        end: 17,
+        size: 17,
+      });
     }
   });
 
   test("another session's conversation and its descendants are not read", async () => {
     const daemon = daemonWith(tree);
     for (const agyid of ["c2", "k2"]) {
-      const reply = await requestError(daemon, USER, subscribe("s1", agyid));
+      const reply = await requestError(daemon, USER, readOf("s1", agyid));
       expect(reply.error.code).toBe(ErrorCode.not_found);
     }
-    const own = await requestOk(daemon, USER, subscribe("s2", "k2"));
-    expect(own).toMatchObject({ ok: true, agyid: "k2" });
-    const crossed = await requestError(daemon, USER, subscribe("s2", "k1"));
+    const own = await requestOk(daemon, USER, readOf("s2", "k2"));
+    expect(own).toMatchObject({ ok: true, lines: [LINE.trimEnd()] });
+    const crossed = await requestError(daemon, USER, readOf("s2", "k1"));
     expect(crossed.error.code).toBe(ErrorCode.not_found);
   });
 
   // 子の id が別のセッションの開始した会話の daemon の記録を持つ場合は、子として辿らない。
   test("a child that is another session's conversation by the daemon's record is not followed", async () => {
     const daemon = daemonWith({ ...tree, ...subagent("c1", "c2") });
-    const reply = await requestError(daemon, USER, subscribe("s1", "c2"));
+    const reply = await requestError(daemon, USER, readOf("s1", "c2"));
     expect(reply.error.code).toBe(ErrorCode.not_found);
     // 開始したセッションからは、その会話として読める。
-    expect(await requestOk(daemon, USER, subscribe("s2", "c2"))).toMatchObject({ agyid: "c2" });
+    expect(await requestOk(daemon, USER, readOf("s2", "c2"))).toMatchObject({
+      ok: true,
+      lines: [LINE.trimEnd()],
+    });
   });
 
   test("a subagent record that names another conversation than its file is not followed", async () => {
@@ -311,7 +402,7 @@ describe("the conversations a session's Timeline reads", () => {
       [transcriptOf("x9")]: LINE,
     });
     for (const agyid of ["k1", "x9"]) {
-      const reply = await requestError(daemon, USER, subscribe("s1", agyid));
+      const reply = await requestError(daemon, USER, readOf("s1", agyid));
       expect(reply.error.code).toBe(ErrorCode.not_found);
     }
   });
@@ -330,7 +421,7 @@ describe("the conversations a session's Timeline reads", () => {
     );
     fs.mkdirSync(path.dirname(link), { recursive: true });
     fs.symlinkSync(path.join(daemon.paths.stateDir, "../elsewhere/k1.json"), link);
-    expect(await requestOk(daemon, USER, subscribe("s1", "k1"))).toMatchObject({ ok: true });
+    expect(await requestOk(daemon, USER, readOf("s1", "k1"))).toMatchObject({ ok: true });
   });
 
   // 子の記録が symlink でも、別のセッションが開始した会話は子として辿らない。
@@ -344,7 +435,7 @@ describe("the conversations a session's Timeline reads", () => {
       path.join(daemon.paths.stateDir, `${BRAIN}/c1/.system_generated/subagents/c2.json`),
     );
     for (const agyid of ["c2", "k2"]) {
-      const reply = await requestError(daemon, USER, subscribe("s1", agyid));
+      const reply = await requestError(daemon, USER, readOf("s1", agyid));
       expect(reply.error.code).toBe(ErrorCode.not_found);
     }
   });
@@ -388,9 +479,6 @@ describe("the conversations a session's Timeline reads", () => {
 });
 
 // DR-0073 §10: a descendant runs in its root's agy process and writes no
-// output the daemon reads, so its transcript is followed by watching the file
-// while a tab follows it.
-// DR-0073 §10: a descendant runs in its root's agy process and writes no
 // output the daemon reads, so the daemon watches its transcript while a tab
 // follows it. What the watch notifies is watchTranscript's (its own tests);
 // here a notification is given by hand (the runtime's fs.watch can miss a
@@ -414,27 +502,25 @@ describe("following a descendant's transcript", () => {
     return { ctx, subagentRecord, transcript };
   }
 
-  test("a child's transcript is watched while followed, and the lines it grows by come as ev:agy_transcript", async () => {
+  test("a child's transcript is watched while followed, and the lines it grows by come as ev:transcript with its agyid", async () => {
     const { ctx, transcript } = await daemonWithChild();
     try {
       const user = await userConn(ctx);
-      const reply = await user.requestOk({
-        op: "agy_transcript_subscribe",
-        sid: "s1",
-        agyid: "k1",
-      });
-      expect(reply).toEqual({ ok: true, agyid: "k1", lines: ['{"step_index":0}'], end: 17 });
+      const reply = await user.requestOk({ op: "transcript_subscribe", sid: "s1", agyid: "k1" });
+      expect(reply).toEqual({ ok: true, sid: "s1", size: 17 });
       expect(ctx.daemon.agyTranscripts.watching("k1")).toBe(true);
       fs.appendFileSync(transcript, '{"step_index":1}\n');
       ctx.daemon.agyTranscripts.wrote("k1");
-      expect(await user.readEvent("agy_transcript")).toEqual({
-        ev: "agy_transcript",
+      expect(await user.readEvent("transcript")).toEqual({
+        ev: "transcript",
+        sid: "s1",
         agyid: "k1",
         lines: ['{"step_index":1}'],
         start: 17,
         end: 34,
+        size: 34,
       });
-      await user.requestOk({ op: "agy_transcript_unsubscribe", agyid: "k1" });
+      await user.requestOk({ op: "transcript_unsubscribe", sid: "s1", agyid: "k1" });
       expect(ctx.daemon.agyTranscripts.watching("k1")).toBe(false);
       user.close();
     } finally {
@@ -449,7 +535,7 @@ describe("following a descendant's transcript", () => {
     try {
       const user = await userConn(ctx);
       const other = await userConn(ctx);
-      await user.requestOk({ op: "agy_transcript_subscribe", sid: "s1", agyid: "k1" });
+      await user.requestOk({ op: "transcript_subscribe", sid: "s1", agyid: "k1" });
       // 親の記録を削除すると、範囲を確認し直すリクエストは拒否される。
       fs.rmSync(subagentRecord);
       const read = { op: "agy_step_output_read" as const, sid: "s1", agyid: "k1", step: 2 };

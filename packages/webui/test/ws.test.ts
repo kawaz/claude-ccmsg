@@ -509,19 +509,27 @@ describe("createWsClient pending queue on close/reconnect", () => {
     if (res.ok) expect(res.size).toBe(200);
   });
 
-  // DR-0073 §10: the agy ops say which session's Timeline reads the
-  // conversation, so the daemon reads only its conversations and their
-  // descendants.
-  test("agyTranscriptSubscribe and agyStepOutputRead send the session they read for", () => {
+  // DR-0073 §10・§11: the reads of an agy conversation say which session's
+  // Timeline reads it, so the daemon reads only its conversations and their
+  // descendants. The transcript is read and followed as an agent's is, named
+  // by the agyid.
+  test("an agy conversation's transcript and step outputs are asked with the session they read for", () => {
     const handle = createWsClient(() => {});
     openHandles.push(handle);
     handle.connect();
     const ws1 = defined(instances[0], "the first socket");
     ws1.readyState = MockWebSocket.OPEN;
 
-    void handle.agyTranscriptSubscribe("sess-1", "c1");
-    expect(sentBody(ws1, "agy_transcript_subscribe")).toEqual({
-      op: "agy_transcript_subscribe",
+    void handle.transcriptRead("sess-1", { agyid: "c1", before: 30 });
+    expect(sentBody(ws1, "transcript_read")).toEqual({
+      op: "transcript_read",
+      sid: "sess-1",
+      agyid: "c1",
+      before: 30,
+    });
+    void handle.transcriptSubscribe("sess-1", { agyid: "c1" });
+    expect(sentBody(ws1, "transcript_subscribe")).toEqual({
+      op: "transcript_subscribe",
       sid: "sess-1",
       agyid: "c1",
     });
@@ -1908,10 +1916,10 @@ describe("createWsClient transcript live-tail push (U2)", () => {
   });
 });
 
-// DR-0066 §12: the lines a followed agy conversation's transcript grew by,
-// relayed as agy-transcript/tail.
+// DR-0073 §11: the lines a followed agy conversation's transcript grew by come
+// as ev:"transcript" with its agyid, relayed as timeline/tail of that agent.
 describe("createWsClient agy transcript push", () => {
-  test("ev:'agy_transcript' push dispatches agy-transcript/tail with the wire fields", () => {
+  test("ev:'transcript' push with an agyid dispatches timeline/tail of the agy conversation", () => {
     const actions: Action[] = [];
     const handle = createWsClient((a) => actions.push(a));
     openHandles.push(handle);
@@ -1922,16 +1930,26 @@ describe("createWsClient agy transcript push", () => {
 
     ws1.triggerMessage(
       JSON.stringify({
-        ev: "agy_transcript",
+        ev: "transcript",
+        sid: "sess-1",
         agyid: "c1",
         lines: ['{"step_index":3}'],
         start: 40,
         end: 57,
+        size: 57,
       }),
     );
 
     expect(actions).toEqual([
-      { type: "agy-transcript/tail", agyid: "c1", lines: ['{"step_index":3}'], start: 40, end: 57 },
+      {
+        type: "timeline/tail",
+        sid: "sess-1",
+        agent: { agyid: "c1" },
+        lines: ['{"step_index":3}'],
+        start: 40,
+        end: 57,
+        size: 57,
+      },
     ]);
   });
 });

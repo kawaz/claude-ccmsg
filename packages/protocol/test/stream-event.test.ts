@@ -289,9 +289,15 @@ const PUSHES: {
   ],
   transcript: [
     { ev: "transcript", sid: SID, lines: ['{"type":"user"}'], start: 10, end: 26, size: 26 },
-  ],
-  agy_transcript: [
-    { ev: "agy_transcript", agyid: "c1", lines: ['{"step_index":3}'], start: 40, end: 57 },
+    {
+      ev: "transcript",
+      sid: SID,
+      agyid: "c1",
+      lines: ['{"step_index":3}'],
+      start: 40,
+      end: 57,
+      size: 57,
+    },
   ],
   session_status: [
     {

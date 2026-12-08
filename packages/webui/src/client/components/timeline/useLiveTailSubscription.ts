@@ -1,5 +1,6 @@
 // Live tail (DR-0009 addendum, transcript_subscribe): このセッションの
-// Timeline (agent の TL なら その agent の transcript、DR-0025 §4) が表示されて
+// Timeline (agent の TL なら その agent の transcript、DR-0025 §4。agy の会話の
+// TL なら agy 自身の transcript、DR-0073 §11) が表示されて
 // いる間だけ subscribe し、タブ切替/セッション切替/agent の切替/unmount で
 // unsubscribe する。届いた行は ws.ts の ev:"transcript" ハンドラが
 // `timeline/tail` action に変換し、store.ts の applyTimelineTail が
@@ -61,12 +62,18 @@ export function useLiveTailSubscription({
   const agentId = agent?.agentId;
   const agentRunId = agent?.runId;
   const agentTeammate = agent?.teammate;
+  const agyid = agent?.agyid;
   useEffect(() => {
     if (!active) return;
     if (connStatus !== "connected") return;
     let current = true;
     const asked = peerNow();
-    const fields = agentTranscriptFields({ agentId, runId: agentRunId, teammate: agentTeammate });
+    const fields = agentTranscriptFields({
+      agentId,
+      runId: agentRunId,
+      teammate: agentTeammate,
+      agyid,
+    });
     // ws.ts orders the two per sid: the cleanup's unsubscribe goes out after
     // this subscribe is answered, and a re-entry before then replaces it with
     // the new run's subscribe instead of following it.
@@ -81,7 +88,7 @@ export function useLiveTailSubscription({
       refusedWith.current = null;
       void ws.transcriptUnsubscribe(sid, fields).catch(() => {});
     };
-  }, [active, sid, connStatus, agentId, agentRunId, agentTeammate, ws, attempt]);
+  }, [active, sid, connStatus, agentId, agentRunId, agentTeammate, agyid, ws, attempt]);
 
   // Closes the latency trace started in ws.ts: useLayoutEffect runs once the
   // appended rows are in the document, which is the boundary the trace names

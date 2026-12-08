@@ -273,13 +273,6 @@ export interface UserscriptView {
   failure: string | null;
 }
 
-/** An agy conversation's transcript as its Timeline follows it: the lines,
- * and the byte offset past the last one, where the next event starts. */
-export interface AgyTranscriptState {
-  raws: readonly string[];
-  end: number;
-}
-
 export interface AppState {
   rooms: Map<string, RoomState>;
   /** Whether the room list has been fetched (`rooms`). Fetched when the
@@ -428,11 +421,6 @@ export interface AppState {
    * decision (a): sidebar mini badge only shows for the session currently
    * open, see SessionList.tsx). */
   sessionStatuses: Map<string, SessionStatusSnapshot>;
-  /** The transcripts of the agy conversations whose Timeline is open
-   * (DR-0066 §12), by agyid: the lines AgyTimeline's agy_transcript_subscribe
-   * answered, with the lines of each `ev:"agy_transcript"` after them. Absence
-   * means not followed. */
-  agyTranscripts: ReadonlyMap<string, AgyTranscriptState>;
   /** Connected sessions whose latest main-context turn ended on a harness
    * API-error row (SessionApiError), keyed by sid. Populated by ws.ts's onOpen
    * `op:"session_errors"` fetch and kept live via `ev:"session_errors"` pushes
@@ -608,7 +596,6 @@ export function initialState(): AppState {
     timelineSeek: false,
     sessionTrees: new Map(),
     sessionStatuses: new Map(),
-    agyTranscripts: new Map(),
     sessionErrors: new Map(),
     llmRequests: new Map(),
     unreadSays: [],
@@ -873,18 +860,6 @@ export type Action =
   // can't linger past the unsubscribe. Matches sessionStatuses' "absence =
   // not subscribed" contract (see AppState's doc comment).
   | { type: "session-status/cleared"; sid: string }
-  // An agy conversation's Timeline (DR-0066 §12): its subscribe's reply
-  // (loaded), each ev:"agy_transcript" (tail, kept only when it starts where
-  // the lines end), and its going (cleared).
-  | { type: "agy-transcript/loaded"; agyid: string; lines: readonly string[]; end: number }
-  | {
-      type: "agy-transcript/tail";
-      agyid: string;
-      lines: readonly string[];
-      start: number;
-      end: number;
-    }
-  | { type: "agy-transcript/cleared"; agyid: string }
   // Session bookmarks (DR-0021 §2.4/§3.2). "hydrated" is a full replace, fired
   // once at startup from main.tsx after reading localStorage — never
   // dispatched again afterward. Every action keys on the bookmark's cwd.
@@ -1748,30 +1723,6 @@ export function reducer(state: AppState, action: Action): AppState {
       const sessionStatuses = new Map(state.sessionStatuses);
       sessionStatuses.delete(action.sid);
       return { ...state, sessionStatuses };
-    }
-    case "agy-transcript/loaded": {
-      const agyTranscripts = new Map(state.agyTranscripts);
-      agyTranscripts.set(action.agyid, { raws: action.lines, end: action.end });
-      return { ...state, agyTranscripts };
-    }
-    case "agy-transcript/tail": {
-      // The daemon sends a tab's events in the order it read the file, each
-      // from where the reply or the previous event ended; one from elsewhere
-      // (the subscribe's reply not in yet) is not this read's continuation.
-      const before = state.agyTranscripts.get(action.agyid);
-      if (before === undefined || action.start !== before.end) return state;
-      const agyTranscripts = new Map(state.agyTranscripts);
-      agyTranscripts.set(action.agyid, {
-        raws: [...before.raws, ...action.lines],
-        end: action.end,
-      });
-      return { ...state, agyTranscripts };
-    }
-    case "agy-transcript/cleared": {
-      if (!state.agyTranscripts.has(action.agyid)) return state;
-      const agyTranscripts = new Map(state.agyTranscripts);
-      agyTranscripts.delete(action.agyid);
-      return { ...state, agyTranscripts };
     }
     case "session-bookmarks/hydrated":
       return { ...state, sessionBookmarks: sessionBookmarksFromList(action.bookmarks) };

@@ -28,7 +28,12 @@ import {
   parseWith,
 } from "@ccmsg/protocol";
 import { agyName } from "./agy-note.ts";
-import type { FileToolResult, ParsedLine, Segment } from "./transcript-model.ts";
+import {
+  type FileToolResult,
+  lineByteOffsets,
+  type ParsedLine,
+  type Segment,
+} from "./transcript-model.ts";
 
 const StepSchema = v.looseObject({
   step_index: v.pipe(v.number(), v.integer(), v.minValue(0)),
@@ -51,22 +56,19 @@ interface CallResult {
 }
 
 /** The lines of one agy conversation's Timeline, with a key each that stays
- * the same across reads of a transcript that only grew (`offsets`, as
- * groupTimelineLines takes them). */
+ * the same across reads of a transcript that only grew, and across older
+ * lines read in front of them (`offsets`, as groupTimelineLines takes them). */
 export interface AgyTimelineLines {
   lines: ParsedLine[];
   offsets: number[];
-  /** The index in the transcript of the step each line is drawn from. */
-  steps: number[];
+  /** The byte offset in the transcript of the step's line each line is drawn
+   * from (the raw view's key of that line, rawTranscriptRowsFrom). */
+  sources: number[];
   /** The position of the step a result step (GENERIC) is drawn in, by the
    * result step's position: a call's result is drawn in its call's card, so
    * the result step has no line of its own (DR-0073 §7). */
   drawnAt: ReadonlyMap<string, string>;
 }
-
-/** How many Timeline lines one step can be at most (a key's room per step):
- * thinking, the words, and each tool call. */
-const KEYS_PER_STEP = 1000;
 
 /** The text between `<USER_REQUEST>` and its end, or the whole content when
  * agy did not wrap it. */
@@ -321,13 +323,25 @@ function stepMeta(step: Step, raw: string): ParsedLine {
  * at the position of its step (`uuid`, the step's `step_index`). A result agy
  * cut short is its whole output from `outputs` (by the step it is kept
  * under) once read, and agy's preview till then. A line that does not read as
- * a step is shown as unreadable.
+ * a step is shown as unreadable; an empty line is not shown.
+ *
+ * `start` is the byte offset in the transcript of `raws[0]` (the Timeline's
+ * cache reads the tail and pages older, DR-0073 §11): each line's key is the
+ * byte offset of its step's line, plus the line's place among the lines of
+ * the step. Design rationale: keyed by byte offset as the session's own
+ * Timeline is (transcript-model.ts's lineByteOffsets), so a key stays the same
+ * when older lines are read in front, and the raw view's rows line up. A step
+ * is drawn as at most 3 + its tool calls lines, fewer than the bytes of its
+ * line (each tool call alone is more than 20 bytes of JSON), so the keys of
+ * one step never reach the next line's offset.
  */
 export function agyTimelineLines(
   raws: readonly string[],
   agyid: string,
   outputs: ReadonlyMap<number, StepOutput> = new Map(),
+  start = 0,
 ): AgyTimelineLines {
+  const lineOffsets = lineByteOffsets(start, raws);
   const steps = raws.map((raw) => parseWith(StepTextSchema, raw));
   // Each call's result: the GENERIC steps after a PLANNER_RESPONSE answer its
   // calls in order.
@@ -356,17 +370,18 @@ export function agyTimelineLines(
 
   const lines: ParsedLine[] = [];
   const offsets: number[] = [];
-  const stepOf: number[] = [];
-  let current = 0;
+  const sources: number[] = [];
+  let current = start;
   const push = (key: number, line: ParsedLine) => {
     lines.push(line);
     offsets.push(key);
-    stepOf.push(current);
+    sources.push(current);
   };
   steps.forEach((read, i) => {
     const raw = raws[i] ?? "";
-    const base = i * KEYS_PER_STEP;
-    current = i;
+    const base = lineOffsets[i] ?? start;
+    current = base;
+    if (raw === "") return;
     if (!read.ok) {
       push(base, { kind: "broken", raw, error: read.failure.summary });
       return;
@@ -417,5 +432,5 @@ export function agyTimelineLines(
         push(base, stepMeta(step, raw));
     }
   });
-  return { lines, offsets, steps: stepOf, drawnAt };
+  return { lines, offsets, sources, drawnAt };
 }

@@ -89,7 +89,7 @@ async function appendTranscriptIntoStore(
 }
 
 /** `agent` を渡すと、`sid` の下のその agent の transcript を読む (DR-0025
- * §4 / §6)。store の `applyLocatorChanged` は agent が変わるたびに sid の
+ * §4 / §6。agy の会話なら agy 自身の transcript、DR-0073 §11)。store の `applyLocatorChanged` は agent が変わるたびに sid の
  * TimelineState を作り直すので、agent を切り替えると初回の読み込みからやり
  * 直しになる。 */
 export function useTranscriptLoader({
@@ -124,12 +124,13 @@ export function useTranscriptLoader({
   const agentId = agent?.agentId;
   const agentRunId = agent?.runId;
   const agentTeammate = agent?.teammate;
+  const agyid = agent?.agyid;
   const agentOpts = useMemo(
     () =>
       hasAgent
-        ? agentTranscriptFields({ agentId, runId: agentRunId, teammate: agentTeammate })
+        ? agentTranscriptFields({ agentId, runId: agentRunId, teammate: agentTeammate, agyid })
         : undefined,
-    [hasAgent, agentId, agentRunId, agentTeammate],
+    [hasAgent, agentId, agentRunId, agentTeammate, agyid],
   );
 
   // Tail-load on first visit only — re-visiting a session whose Timeline is

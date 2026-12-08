@@ -14,10 +14,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { h } from "preact";
 import { act } from "preact/test-utils";
 import { AgyTimeline } from "../src/client/components/timeline/AgyTimeline.tsx";
+import { useApp } from "../src/client/context.ts";
 import { agentTimelineHref } from "../src/client/locator.ts";
+import { useStoreState } from "../src/client/useStore.ts";
 import { defined, instanceOf, stubGlobal, stubProperty } from "./helpers.ts";
 import { withDom } from "./dom.ts";
-import { endOf, FakeTranscriptWs, Mounted, SID, timelineStore } from "./timeline-harness.ts";
+import { endOf, FakeTranscriptWs, Mounted, page, SID, timelineStore } from "./timeline-harness.ts";
 
 withDom();
 
@@ -109,19 +111,33 @@ function steps(count: number, from = 1): string[] {
 }
 const REQUEST = JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "見て" });
 
-async function open(lines: readonly string[], position?: string) {
+/** The conversation's Timeline over the session's Timeline cache, as
+ * TimelinePanes draws it. */
+function AgyTimelineOf() {
+  const { store } = useApp();
+  const tree = useStoreState(store, (s) => s.sessionTrees.get(SID));
+  if (tree === undefined) return null;
+  return h(AgyTimeline, {
+    sid: SID,
+    agyid: AGYID,
+    conversation: undefined,
+    timeline: tree.timeline,
+    active: true,
+    visible: true,
+  });
+}
+
+/** Opens the conversation's Timeline at `position` and answers its first
+ * read with `lines` from byte `start` (the tail of a transcript `start` bytes
+ * longer). */
+async function open(lines: readonly string[], position?: string, start = 0) {
   const store = timelineStore({
     agent: { agyid: AGYID },
     ...(position !== undefined ? { position } : {}),
   });
   const ws = new FakeTranscriptWs(store);
-  ws.agyTranscripts = new Map([[AGYID, lines]]);
-  const root = await mounted.mount(
-    store,
-    ws.handle,
-    h(AgyTimeline, { sid: SID, agyid: AGYID, conversation: undefined, visible: true }),
-  );
-  await ws.answerAgySubscribe();
+  const root = await mounted.mount(store, ws.handle, h(AgyTimelineOf, {}));
+  await ws.lastRead().answer(page(lines, start));
   const scroller = instanceOf(root.querySelector(".timeline-view"), HTMLElement, "scroller");
   return { root, ws, store, scroller };
 }
@@ -156,6 +172,18 @@ describe("an agy conversation's Timeline position (DR-0073 §2・§7)", () => {
     expect(scroller.scrollTop).toBe(scroller.scrollHeight);
   });
 
+  // DR-0073 §11: only the tail is read. A step before it is handled as the
+  // session's own Timeline handles a position not in the lines read without
+  // `seek` (an agent's Timeline has none, §8): back to the URL without a
+  // position, at the bottom, with nothing older read for it.
+  test("a step older than the tail read falls back to the bottom and reads nothing older", async () => {
+    const older = [REQUEST, ...steps(3)];
+    const { scroller, ws } = await open(steps(4, 4), "2", endOf(older, 0));
+    expect(navigations).toEqual([agentTimelineHref(SID, { agyid: AGYID })]);
+    expect(scroller.scrollTop).toBe(scroller.scrollHeight);
+    expect(ws.reads.map((read) => read.opts)).toEqual([{ agyid: AGYID }]);
+  });
+
   // DR-0073 §7: a tool's result step (GENERIC) is drawn in its call's card, so
   // its position lands on that card and shows it selected. The card's own
   // position is its call's step: a click on it, selected, clears it.
@@ -187,13 +215,16 @@ describe("an agy conversation's Timeline at the bottom (DR-0073 §3・§4)", () 
     const { store, scroller } = await open(first);
     expect(scroller.scrollTop).toBe(scroller.scrollHeight);
     const grown = steps(2, 5);
+    const end = endOf(grown, endOf(first, 0));
     await act(() => {
       store.dispatch({
-        type: "agy-transcript/tail",
-        agyid: AGYID,
+        type: "timeline/tail",
+        sid: SID,
+        agent: { agyid: AGYID },
         lines: grown,
         start: endOf(first, 0),
-        end: endOf(grown, endOf(first, 0)),
+        end,
+        size: end,
       });
     });
     expect(scroller.scrollTop).toBe(scroller.scrollHeight);
@@ -227,5 +258,90 @@ describe("an agy conversation's Timeline at the bottom (DR-0073 §3・§4)", () 
     await act(() => top.click());
     await act(() => pill.click());
     expect(scroller.scrollTop).toBe(scroller.scrollHeight);
+  });
+});
+
+// DR-0073 §11: the older pages are read by the session Timeline's buttons, and
+// the view after reading is kept as on the session's own Timeline
+// (LoadOlder.tsx, DR-0009 §3): ↑上に読み込む keeps the row below the buttons
+// where it was on screen, ↓下に読み込む goes to the top. A browser calls the
+// ResizeObserver as the content grows; here the test calls it.
+describe("an agy conversation's Timeline after reading an older page (DR-0073 §11)", () => {
+  function stubGrowth(): Array<() => void> {
+    const observers: Array<() => void> = [];
+    class FakeResizeObserver {
+      private readonly callback: () => void;
+      constructor(callback: () => void) {
+        this.callback = callback;
+      }
+      observe(): void {
+        observers.push(this.callback);
+      }
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    restores.push(
+      stubGlobal("ResizeObserver", FakeResizeObserver),
+      stubProperty(HTMLElement.prototype, "getClientRects", {
+        configurable: true,
+        value(this: HTMLElement) {
+          const list = [this.getBoundingClientRect()];
+          return Object.assign(list, { item: (i: number) => list[i] ?? null });
+        },
+      }),
+    );
+    return observers;
+  }
+  const OLDER = [REQUEST, ...steps(2)];
+  const TAIL = steps(4, 3);
+
+  test("↑過去分を上に読み込む↑ keeps the first row read where it was on screen", async () => {
+    const observers = stubGrowth();
+    const { root, ws, scroller } = await open(TAIL, undefined, endOf(OLDER, 0));
+    // The reader went up to the top.
+    await act(() => {
+      scroller.dispatchEvent(new Event("wheel"));
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    const first = item(root, 3);
+    const offset = first.getBoundingClientRect().top;
+    const above = instanceOf(
+      root.querySelector('.tl-load-older button[data-placement="above"]'),
+      HTMLButtonElement,
+      "↑過去分を上に読み込む↑",
+    );
+    await act(() => above.click());
+    expect(ws.lastRead().opts).toEqual({ agyid: AGYID, before: endOf(OLDER, 0) });
+    await ws.lastRead().answer(page(OLDER, 0));
+    await act(() => {
+      for (const observe of observers) observe();
+    });
+    expect(item(root, 3)).toBe(first);
+    expect(first.getBoundingClientRect().top).toBe(offset);
+    // The older rows drawn above it: the request (in its fold group, no
+    // position of its own in the order here) and the 2 answers.
+    expect(scroller.scrollTop).toBe(positioned(scroller).indexOf(first) * ITEM_PX);
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+  });
+
+  test("↓過去分を下に読み込む↓ goes to the top, where the oldest row read is", async () => {
+    const observers = stubGrowth();
+    const { root, ws, scroller } = await open(TAIL, undefined, endOf(OLDER, 0));
+    expect(scroller.scrollTop).toBe(scroller.scrollHeight);
+    const below = instanceOf(
+      root.querySelector('.tl-load-older button[data-placement="below"]'),
+      HTMLButtonElement,
+      "↓過去分を下に読み込む↓",
+    );
+    await act(() => below.click());
+    expect(scroller.scrollTop).toBe(0);
+    await ws.lastRead().answer(page(OLDER, 0));
+    scroller.scrollTop += 2 * ITEM_PX;
+    await act(() => {
+      for (const observe of observers) observe();
+    });
+    expect(scroller.scrollTop).toBe(0);
+    expect(root.querySelector(".tl-load-older")).toBeNull();
   });
 });

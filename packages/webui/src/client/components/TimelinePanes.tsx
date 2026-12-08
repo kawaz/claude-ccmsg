@@ -112,6 +112,8 @@ export function TimelinePanes({
             sid={sid}
             agyid={agent.agyid}
             conversation={sessionStatus?.agy_conversations?.find((c) => c.agyid === agent.agyid)}
+            timeline={timeline}
+            active={active}
             visible={visible}
           />
         ) : (

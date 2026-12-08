@@ -94,10 +94,12 @@ import {
   listAgyConversations,
   readAgyResponse,
   readAgyStepOutput,
+  readAgyTranscript,
 } from "./agy-view.ts";
 import {
   AgyTranscriptFollows,
   readTranscriptFrom,
+  transcriptSize,
   watchTranscript,
 } from "./agy-transcript-follow.ts";
 import { productionKillDeps, sessionKill } from "./session-kill.ts";
@@ -738,10 +740,11 @@ export function createDaemon(host: DaemonHost): Daemon {
     }),
     agyTranscripts: new AgyTranscriptFollows<Conn>({
       fileOf: (sid, agyid) => agyTranscriptFile(agyDirOf(daemon), agyHomeOf(daemon), sid, agyid),
+      size: transcriptSize,
       read: readTranscriptFrom,
       watch: (target, changed) =>
         watchTranscript(target, changed, { error: (msg) => log.error(msg) }),
-      push: (conn, agyid, read) => send(conn, { ev: "agy_transcript", agyid, ...read }),
+      push: (conn, sid, agyid, read) => send(conn, { ev: "transcript", sid, agyid, ...read }),
       log: { error: (msg) => log.error(msg) },
     }),
     agyModels,
@@ -2898,8 +2901,6 @@ const IDENTITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
   "fork_origin",
   "session_dump_file",
   "agy_response_read",
-  "agy_transcript_subscribe",
-  "agy_transcript_unsubscribe",
   "agy_step_output_read",
   "agents",
   "transcript_subscribe",
@@ -4761,29 +4762,6 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       return;
     }
 
-    case "agy_transcript_subscribe": {
-      if (conn.identity?.role !== "user") {
-        sendErr(conn, ErrorCode.bad_request, "op 'agy_transcript_subscribe' requires user role");
-        return;
-      }
-      const agyid = req.agyid;
-      await daemon.agyTranscripts.subscribe(req.sid, agyid, conn, (read) => {
-        if (!read.ok) sendErr(conn, read.code, read.msg);
-        else send(conn, { ok: true, agyid, lines: read.value.lines, end: read.value.end });
-      });
-      return;
-    }
-
-    case "agy_transcript_unsubscribe": {
-      if (conn.identity?.role !== "user") {
-        sendErr(conn, ErrorCode.bad_request, "op 'agy_transcript_unsubscribe' requires user role");
-        return;
-      }
-      daemon.agyTranscripts.unsubscribe(req.agyid, conn);
-      send(conn, { ok: true, agyid: req.agyid });
-      return;
-    }
-
     case "agy_step_output_read": {
       if (conn.identity?.role !== "user") {
         sendErr(conn, ErrorCode.bad_request, "op 'agy_step_output_read' requires user role");
@@ -5127,12 +5105,36 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       // read its own subagents' transcripts, so refuse the extended shape
       // outside the user role — mirrors the role gate on `agents` /
       // `transcript_subscribe`.
-      if (wantsAgent && conn.identity?.role !== "user") {
+      if ((wantsAgent || req.agyid !== undefined) && conn.identity?.role !== "user") {
         sendErr(
           conn,
           ErrorCode.bad_request,
-          "transcript_read agent_id/run_id/teammate require user role",
+          "transcript_read agent_id/run_id/teammate/agyid require user role",
         );
+        return;
+      }
+      // DR-0073 §11: an agy conversation's Timeline reads agy's own
+      // transcript of it, by the same byte-offset paging, for a conversation
+      // `sid` started or one of its descendants (agy-view.ts's
+      // agyTranscriptFile, DR-0073 §1).
+      if (req.agyid !== undefined) {
+        if (wantsAgent) {
+          sendErr(
+            conn,
+            ErrorCode.invalid_args,
+            "transcript_read agyid takes no agent_id/run_id/teammate",
+          );
+          return;
+        }
+        const read = await readAgyTranscript(
+          agyDirOf(daemon),
+          agyHomeOf(daemon),
+          req.sid,
+          req.agyid,
+          { before: req.before, after: req.after, maxBytes: req.max_bytes },
+        );
+        if (!read.ok) sendErr(conn, read.code, read.msg);
+        else send(conn, { ok: true, ...read.value });
         return;
       }
       const result = await transcriptRead(
@@ -5287,6 +5289,25 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         sendErr(conn, ErrorCode.bad_request, "op 'transcript_subscribe' requires user role");
         return;
       }
+      // An agy conversation's Timeline (DR-0073 §11) is followed on agy's own
+      // transcript of it (agy-transcript-follow.ts): its lines come as
+      // ev:"transcript" with the same `agyid`, from the size in the reply.
+      if (req.agyid !== undefined) {
+        if (agentRefOf(req) !== null) {
+          sendErr(
+            conn,
+            ErrorCode.invalid_args,
+            "transcript_subscribe agyid takes no agent_id/run_id/teammate",
+          );
+          return;
+        }
+        const sid = req.sid;
+        await daemon.agyTranscripts.subscribe(sid, req.agyid, conn, (answer) => {
+          if (!answer.ok) sendErr(conn, answer.code, answer.msg);
+          else send(conn, { ok: true, sid, size: answer.value.size });
+        });
+        return;
+      }
       // An agent's Timeline (DR-0025 §4) is followed on its own transcript,
       // resolved and checked as transcript_read resolves it.
       const agent = agentRefOf(req);
@@ -5321,6 +5342,11 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
     case "transcript_unsubscribe": {
       if (conn.identity?.role !== "user") {
         sendErr(conn, ErrorCode.bad_request, "op 'transcript_unsubscribe' requires user role");
+        return;
+      }
+      if (req.agyid !== undefined) {
+        daemon.agyTranscripts.unsubscribe(req.agyid, conn);
+        send(conn, { ok: true, sid: req.sid });
         return;
       }
       const agent = agentRefOf(req);

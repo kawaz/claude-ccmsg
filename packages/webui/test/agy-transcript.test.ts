@@ -29,12 +29,50 @@ function segmentsOf(lines: readonly ParsedLine[]): Segment[] {
 }
 
 describe("agyTimelineLines", () => {
-  const { lines, offsets, steps } = agyTimelineLines(RAWS, AGYID);
+  const { lines, offsets, sources } = agyTimelineLines(RAWS, AGYID);
 
-  test("one key and one step per line, the keys unique", () => {
+  test("one key and one source line per line, the keys unique", () => {
     expect(offsets).toHaveLength(lines.length);
-    expect(steps).toHaveLength(lines.length);
+    expect(sources).toHaveLength(lines.length);
     expect(new Set(offsets).size).toBe(offsets.length);
+  });
+
+  // DR-0073 §11: the Timeline reads the tail and pages older. A line's key is
+  // the byte offset of its step's line (plus its place among the step's
+  // lines), so the lines of the tail keep their keys when the older lines are
+  // read in front, as the session's own Timeline keys its lines.
+  test("the keys are byte offsets: the tail's lines keep them when older lines are read in front", () => {
+    const raws = [
+      JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "見て" }),
+      JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", content: "見た" }),
+      JSON.stringify({
+        step_index: 2,
+        type: "PLANNER_RESPONSE",
+        thinking: "考える",
+        content: "答える",
+        tool_calls: [{ name: "manage_task", args: {} }],
+      }),
+    ];
+    const whole = agyTimelineLines(raws, AGYID);
+    const tailStart = new TextEncoder().encode(`${raws[0]}\n${raws[1]}\n`).length;
+    const tail = agyTimelineLines(raws.slice(2), AGYID, new Map(), tailStart);
+    expect(tail.offsets).toEqual([tailStart, tailStart + 1, tailStart + 2]);
+    expect(whole.offsets.slice(-3)).toEqual(tail.offsets);
+    expect(tail.sources).toEqual([tailStart, tailStart, tailStart]);
+    // Step 1's words are its second place (after its thinking, which it has none of).
+    expect(whole.offsets.slice(0, 2)).toEqual([
+      0,
+      new TextEncoder().encode(`${raws[0]}\n`).length + 1,
+    ]);
+  });
+
+  test("an empty line is not drawn", () => {
+    const read = agyTimelineLines(
+      ["", JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "見て" })],
+      AGYID,
+    );
+    expect(read.lines.map((line) => line.kind)).toEqual(["turn"]);
+    expect(read.offsets).toEqual([1]);
   });
 
   // DR-0073 §2: a line's position on the Timeline is its step's step_index,

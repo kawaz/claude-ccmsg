@@ -9,9 +9,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as v from "valibot";
-import type { AgyConversationSummary } from "@ccmsg/protocol";
+import type { AgyConversationSummary, TranscriptReadResponse } from "@ccmsg/protocol";
 import { JsonValueSchema } from "@ccmsg/protocol/json-value";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
+import { transcriptReadFile, type TranscriptReadRange } from "./transcript.ts";
 
 /** A read answered, or refused with the wire's code and why. */
 export type AgyViewAnswer<T> = { ok: true; value: T } | { ok: false; code: string; msg: string };
@@ -268,7 +269,8 @@ export interface AgyTranscriptTarget {
  * (`.system_generated/logs/transcript_full.jsonl`, the whole text of every
  * step), in the brain directory under `agyHome`, the HOME agy runs with: for
  * a conversation session `sid` started or one of its descendants only
- * (brainDirOf). Followed by agy-transcript-follow.ts. */
+ * (brainDirOf). Read by readAgyTranscript and followed by
+ * agy-transcript-follow.ts. */
 export async function agyTranscriptFile(
   agyDir: string,
   agyHome: string | undefined,
@@ -284,6 +286,29 @@ export async function agyTranscriptFile(
       ...brain.value,
     },
   };
+}
+
+/** A slice of the transcript of conversation `agyid` (agyTranscriptFile), by
+ * transcript_read's byte-offset paging (transcript.ts's transcriptReadFile,
+ * DR-0009 §3): the Timeline of an agy conversation reads its tail and pages
+ * older as a Claude Code Timeline does (DR-0073 §11). A transcript agy has not
+ * written yet reads as empty, as one that grows from nothing (its
+ * subscription follows it from 0). */
+export async function readAgyTranscript(
+  agyDir: string,
+  agyHome: string | undefined,
+  sid: string,
+  agyid: string,
+  range: TranscriptReadRange,
+): Promise<AgyViewAnswer<Omit<TranscriptReadResponse, "ok">>> {
+  const target = await agyTranscriptFile(agyDir, agyHome, sid, agyid);
+  if (!target.ok) return target;
+  const read = transcriptReadFile(target.value.file, sid, range);
+  if (read.ok) return { ok: true, value: read.data };
+  if (read.code === "not_found" && !fs.existsSync(target.value.file)) {
+    return { ok: true, value: { sid, lines: [], start: 0, end: 0, size: 0 } };
+  }
+  return { ok: false, code: read.code, msg: read.msg };
 }
 
 /** The whole output of the tool call agy cut short in step `step` of

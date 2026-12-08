@@ -1,5 +1,6 @@
 // Following an agy conversation's transcript (agy-transcript-follow.ts): a
-// subscription gets the file whole, then on each line of agy's output the
+// subscription gets the file's size (the lines before it are read by
+// transcript_read, DR-0073 §11), then on each line of agy's output the
 // complete lines the file grew by, from where the previous send ended. A
 // descendant's transcript (DR-0073 §10) is read on when a watch of the file
 // says it changed, while it is followed.
@@ -9,6 +10,7 @@ import { describe, expect, test } from "bun:test";
 import {
   AgyTranscriptFollows,
   readTranscriptFrom,
+  transcriptSize,
   watchTranscript,
   type AgyTranscriptLines,
   type WatchDirectory,
@@ -21,9 +23,13 @@ const tmpDir = perTestTmpDir();
 
 interface Pushed {
   conn: string;
+  sid: string;
   agyid: string;
   read: AgyTranscriptLines;
 }
+
+/** What a subscription's reply carries: where its events start. */
+type Started = AgyViewAnswer<{ size: number }>;
 
 /** A watch a test fires by hand, and whether it was closed. */
 interface HandWatch {
@@ -37,7 +43,8 @@ function targetOf(file: string, descendant: boolean): AgyTranscriptTarget {
   return { file, dir: path.dirname(file), brainRoot: path.dirname(file), descendant };
 }
 
-/** A first read held by the test: let go to read the file, or failed. */
+/** A subscription's stat of the size held by the test: let go to state the
+ * file's size, or failed. */
 interface HeldRead {
   release: () => void;
   fail: () => void;
@@ -46,9 +53,9 @@ interface HeldRead {
 /** Follows of transcript `file` for conversation `c1`, a conversation the
  * daemon started, and `k1`, a descendant of it (any other agyid is read for no
  * session), with what they push kept in order, a way to wait for the next
- * push, and the watches made. `holdReads` holds each first read (from byte 0)
- * until the test lets it go, to order a subscribe against an unsubscribe.
- * `watchable` false makes every watch fail. */
+ * push, and the watches made. `holdReads` holds each subscription's stat of
+ * the size until the test lets it go, to order a subscribe against an
+ * unsubscribe. `watchable` false makes every watch fail. */
 function follows(file: string, options: { holdReads?: boolean; watchable?: boolean } = {}) {
   const pushed: Pushed[] = [];
   const waiters: Array<() => void> = [];
@@ -62,16 +69,17 @@ function follows(file: string, options: { holdReads?: boolean; watchable?: boole
           ? { ok: true, value: targetOf(file, agyid === "k1") }
           : { ok: false, code: "not_found", msg: `${agyid} は無い` },
       ),
-    read: (read, from) => {
-      if (options.holdReads !== true || from !== 0) return readTranscriptFrom(read, from);
-      return new Promise<AgyTranscriptLines>((resolve, reject) => {
+    size: (stated) => {
+      if (options.holdReads !== true) return transcriptSize(stated);
+      return new Promise<number>((resolve, reject) => {
         held.push({
-          release: () => resolve(readTranscriptFrom(read, from)),
+          release: () => resolve(transcriptSize(stated)),
           fail: () => reject(new Error("読み込みに失敗した")),
         });
         heldWaiters.shift()?.();
       });
     },
+    read: readTranscriptFrom,
     watch: (target, changed) => {
       if (options.watchable === false) return null;
       const watch: HandWatch = { file: target.file, fire: changed, closed: false };
@@ -82,14 +90,14 @@ function follows(file: string, options: { holdReads?: boolean; watchable?: boole
         },
       };
     },
-    push: (conn, agyid, read) => {
-      pushed.push({ conn, agyid, read });
+    push: (conn, sid, agyid, read) => {
+      pushed.push({ conn, sid, agyid, read });
       waiters.shift()?.();
     },
     log: { error: () => {} },
   });
   const nextPush = () => new Promise<void>((resolve) => waiters.push(resolve));
-  /** The oldest first read held, once one is. */
+  /** The oldest stat of the size held, once one is. */
   const nextHeld = async (): Promise<HeldRead> => {
     if (held.length === 0) await new Promise<void>((resolve) => heldWaiters.push(resolve));
     return defined(held.shift(), "a held read");
@@ -104,9 +112,9 @@ function subscribing(
   f: AgyTranscriptFollows<string>,
   agyid: string,
   conn: string,
-): { replied: Promise<AgyViewAnswer<AgyTranscriptLines>>; done: Promise<void> } {
-  let settle: (answer: AgyViewAnswer<AgyTranscriptLines>) => void = () => {};
-  const replied = new Promise<AgyViewAnswer<AgyTranscriptLines>>((resolve) => {
+): { replied: Promise<Started>; done: Promise<void> } {
+  let settle: (answer: Started) => void = () => {};
+  const replied = new Promise<Started>((resolve) => {
     settle = resolve;
   });
   const done = f.subscribe("s1", agyid, conn, settle);
@@ -117,7 +125,7 @@ async function subscribe(
   f: AgyTranscriptFollows<string>,
   agyid: string,
   conn: string,
-): Promise<AgyViewAnswer<AgyTranscriptLines>> {
+): Promise<Started> {
   const { replied, done } = subscribing(f, agyid, conn);
   await done;
   return replied;
@@ -130,19 +138,23 @@ function transcript(): string {
 }
 
 describe("AgyTranscriptFollows", () => {
-  test("the reply has the transcript whole, and each write sends what it grew by", async () => {
+  // DR-0073 §11: the lines before the reply's size are read by transcript_read
+  // (the tail and the older pages), not sent whole in the reply.
+  test("the reply has the transcript's size, and each write sends what it grew by from there", async () => {
     const file = transcript();
     const { f, pushed, nextPush } = follows(file);
-    expect(await subscribe(f, "c1", "tab")).toEqual({
-      ok: true,
-      value: { lines: ['{"step_index":0}', '{"step_index":1}'], start: 0, end: 34 },
-    });
+    expect(await subscribe(f, "c1", "tab")).toEqual({ ok: true, value: { size: 34 } });
     fs.appendFileSync(file, '{"step_index":2}\n');
     const pushedOnce = nextPush();
     f.wrote("c1");
     await pushedOnce;
     expect(pushed).toEqual([
-      { conn: "tab", agyid: "c1", read: { lines: ['{"step_index":2}'], start: 34, end: 51 } },
+      {
+        conn: "tab",
+        sid: "s1",
+        agyid: "c1",
+        read: { lines: ['{"step_index":2}'], start: 34, end: 51, size: 51 },
+      },
     ]);
   });
 
@@ -157,7 +169,7 @@ describe("AgyTranscriptFollows", () => {
     f.wrote("c1");
     await pushedOnce;
     expect(pushed.map((p) => p.read)).toEqual([
-      { lines: ['{"step_index":2}'], start: 34, end: 51 },
+      { lines: ['{"step_index":2}'], start: 34, end: 51, size: 51 },
     ]);
   });
 
@@ -206,10 +218,7 @@ describe("AgyTranscriptFollows", () => {
       code: "not_found",
       msg: "c9 は無い",
     });
-    expect(await subscribe(f, "c1", "tab")).toEqual({
-      ok: true,
-      value: { lines: [], start: 0, end: 0 },
-    });
+    expect(await subscribe(f, "c1", "tab")).toEqual({ ok: true, value: { size: 0 } });
   });
 
   test("a descendant's transcript is watched while followed and read on when it changes", async () => {
@@ -244,7 +253,7 @@ describe("AgyTranscriptFollows", () => {
 // DR-0073 §10 と §1: 購読の開始の途中で解除・切断・失敗が起きても、購読が
 // あれば監視があり、購読が無ければ監視は無い。
 describe("AgyTranscriptFollows の購読と監視の順序", () => {
-  test("(a) 最初の読み込みの途中で接続が切れると、購読も監視も残らない", async () => {
+  test("(a) サイズの取得の途中で接続が切れると、購読も監視も残らない", async () => {
     const file = transcript();
     const { f, nextHeld, open, pushed } = follows(file, { holdReads: true });
     const { replied, done } = subscribing(f, "k1", "tab");
@@ -262,7 +271,7 @@ describe("AgyTranscriptFollows の購読と監視の順序", () => {
     expect(pushed).toEqual([]);
   });
 
-  test("(b) b の最初の読み込みの途中で a が解除しても、b の購読と監視が残る", async () => {
+  test("(b) b のサイズの取得の途中で a が解除しても、b の購読と監視が残る", async () => {
     const file = transcript();
     const { f, nextHeld, open, pushed, nextPush, watches } = follows(file, { holdReads: true });
     const a = subscribing(f, "k1", "a");
@@ -288,7 +297,7 @@ describe("AgyTranscriptFollows の購読と監視の順序", () => {
     expect(open()).toBe(0);
   });
 
-  test("(c) 最初の読み込みに失敗した購読は、開始中の別の購読が使う監視を閉じない", async () => {
+  test("(c) サイズの取得に失敗した購読は、開始中の別の購読が使う監視を閉じない", async () => {
     const file = transcript();
     const { f, nextHeld, open } = follows(file, { holdReads: true });
     const a = subscribing(f, "k1", "a");
@@ -317,6 +326,7 @@ describe("AgyTranscriptFollows の購読と監視の順序", () => {
             ? { ok: false, code: "not_found", msg: "範囲外" }
             : { ok: true, value: targetOf(file, true) },
         ),
+      size: transcriptSize,
       read: readTranscriptFrom,
       watch: () => ({ close: () => {} }),
       push: () => {},

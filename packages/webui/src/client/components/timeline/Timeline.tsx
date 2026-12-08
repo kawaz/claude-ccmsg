@@ -74,11 +74,11 @@ import { useFilterScroll } from "./useFilterScroll.ts";
 import { SearchForm } from "./SearchForm.tsx";
 import {
   elementScrollAnchor,
-  firstRowScrollAnchor,
   holdScrollAnchor,
   isRendered,
   type ScrollAnchor,
 } from "./scrollAnchor.ts";
+import { LoadOlderButtons, type OlderPlacement, useLoadOlder } from "./LoadOlder.tsx";
 import { useNotificationList } from "./useNotificationList.ts";
 import { PermitRequestBubble } from "./PermitRequestBubble.tsx";
 import { useBookmarkRows } from "./useBookmarkRows.ts";
@@ -215,18 +215,6 @@ const NO_COMMENTS: ReadonlyMap<string, CommentRecord> = new Map();
 function replyTarget(cid: string): CommentTarget {
   return { key: `c:${cid}`, anchor: { kind: "comment", cid } };
 }
-
-/** 過去分を読み込んだ後の画面: above は今の先頭の行を画面上で動かさず、below は
- * TL の最上部 (読み込んだ分の最も古い行がボタンの直下に来る)。 */
-type OlderPlacement = "above" | "below";
-
-/** TL の最上部に左から並べる順。 */
-const OLDER_PLACEMENTS: readonly OlderPlacement[] = ["above", "below"];
-
-const OLDER_LABELS: Record<OlderPlacement, string> = {
-  above: "↑過去分を上に読み込む↑",
-  below: "↓過去分を下に読み込む↓",
-};
 
 export function Timeline({
   sid,
@@ -1529,31 +1517,17 @@ export function Timeline({
     void loader.refresh()?.then(stick.resumeFollowing);
   }
 
-  // 過去分は今の先頭の行の上に足される。読み込んだ後の画面は押したボタンで
-  // 決まり、内容が伸びるたびに保ち直す (useScrollHold.ts) ので、読み込んだ行が
-  // 描かれた後にずれた分だけ戻る。
-  // - above (上に読み込む): ボタンの直下にあった今の先頭の行を、押した時の距離
-  //   のまま動かさない (scrollAnchor.ts)。読み込んだ分はその上 (画面の外) に
-  //   入り、遡って読み上げる。
-  // - below (下に読み込む): TL の最上部に寄せて留める。読み込んだ分の最も古い
-  //   行がボタンの直下に来て、上から順に読み進める。押した時に少しスクロール
-  //   していても最上部へ: 読み込んで先頭に届けばボタン自体が消えて位置がずれる
-  //   ので、押した時の位置を保つ意味が薄い。
-  // 押した方のボタンだけを「読み込み中…」にする (読み込みが済んだら戻す)。
-  // 読み込みが済んだら解決する (読み込めない時は null)。日付の帯の ↑ が前の帯を
-  // 探して読み足す時も、上に読み込むこの経路を使う (useDayJump.ts)。
-  const [olderPressed, setOlderPressed] = useState<OlderPlacement | null>(null);
+  // 過去分の読み込みと、読み込んだ後の画面 (LoadOlder.tsx)。日付の帯の ↑ が前の
+  // 帯を探して読み足す時も、上に読み込むこの経路を使う (useDayJump.ts)。
+  const older = useLoadOlder({
+    loadOlder: loader.loadOlder,
+    scrollRef,
+    linesRef: tlLinesRef,
+    scrollHold,
+  });
+  const olderPressed = older.pressed;
   function loadOlder(placement: OlderPlacement): Promise<void> | null {
-    const scroller = scrollRef.current;
-    const lines = tlLinesRef.current;
-    const anchor =
-      placement === "above" && scroller && lines ? firstRowScrollAnchor(scroller, lines) : null;
-    const read = loader.loadOlder();
-    if (read === null) return null;
-    if (placement === "below") scrollHold.toTop();
-    else if (anchor !== null) holdScrollAnchor(anchor, scrollHold);
-    setOlderPressed(placement);
-    return read.finally(() => setOlderPressed(null));
+    return older.load(placement);
   }
 
   // フィルタの間の項目のクリック (DR-0058 §6、say / 許可依頼 / ブックマークの
@@ -2166,24 +2140,12 @@ export function Timeline({
                                  * say / 全許可依頼で、過去分を読んでも変わらない (DR-0050
                                  * §5)。「TL に戻る」と同じく同じ要素を hidden で隠すだけに
                                  * して、フィルタの切り替えで要素を作り直さない。 */}
-                                {timeline.atStart ? null : (
-                                  <div class="tl-load-older" hidden={currentFilter !== null}>
-                                    {OLDER_PLACEMENTS.map((placement) => (
-                                      <button
-                                        key={placement}
-                                        type="button"
-                                        class="tl-wide-button"
-                                        data-placement={placement}
-                                        disabled={timeline.status === "loading"}
-                                        onClick={() => void loadOlder(placement)}
-                                      >
-                                        {timeline.status === "loading" && olderPressed === placement
-                                          ? "読み込み中…"
-                                          : OLDER_LABELS[placement]}
-                                      </button>
-                                    ))}
-                                  </div>
-                                )}
+                                <LoadOlderButtons
+                                  timeline={timeline}
+                                  hidden={currentFilter !== null}
+                                  pressed={olderPressed}
+                                  onLoad={(placement) => void loadOlder(placement)}
+                                />
                                 {agent ? null : (
                                   <SearchForm
                                     hidden={currentFilter !== "search"}

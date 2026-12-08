@@ -3,31 +3,39 @@
 // keeps (agy-transcript.ts) and drawn with the Timeline's own parts: the
 // asker's request as an agent's spawn prompt is (a message from the parent,
 // in the fold group; no person writes into a conversation the tool started),
-// the fold group of thinking and tool cards, and the agent's bubbles. Followed
-// while it is open (the daemon's agy_transcript_subscribe: the transcript
-// whole, then the lines it grows by). A tool's output agy cut short in its
-// transcript is read whole from the daemon and shown in its card.
+// the fold group of thinking and tool cards, and the agent's bubbles. A tool's
+// output agy cut short in its transcript is read whole from the daemon and
+// shown in its card.
 //
-// It moves as the session's own Timeline does, with the same hooks and parts
-// (DR-0073 §2〜§4): a step is a position (its `step_index`, the lines'
-// `uuid`), selected by a click and written last in the path, and landed on
-// when the URL has one (usePositionPin / usePositionLanding); it opens at the
-// bottom and follows the lines it grows by while the reader is near the
-// bottom (useStickToBottom); the toolbar's ⤒ ⤓ and the ↓先頭に移動↓ below the
-// view are ScrollButtons'. The transcript is read whole, so a position not in
-// it falls back to the bottom and nothing older is read for one.
+// It reads and moves as the session's own Timeline does, with the same hooks
+// and parts:
+// - the transcript is read as an agent's is (DR-0073 §11): the tail by
+//   transcript_read, older pages by the buttons at the top (LoadOlder.tsx),
+//   and the lines it grows by while it is open by transcript_subscribe
+//   (useTranscriptLoader / useLiveTailSubscription with the `agyid`), into the
+//   session's Timeline cache (the store's TimelineState of `sid`)
+// - a step is a position (its `step_index`, the lines' `uuid`), selected by a
+//   click and written last in the path, and landed on when the URL has one
+//   (usePositionPin / usePositionLanding, DR-0073 §2〜§4); a position not in
+//   the lines read falls back to the bottom, as on an agent's Timeline (no
+//   `seek`, DR-0073 §8)
+// - it opens at the bottom and follows the lines it grows by while the reader
+//   is near the bottom (useStickToBottom); the toolbar's ⤒ ⤓ and the
+//   ↓先頭に移動↓ below the view are ScrollButtons'.
 import type { AgyConversationSummary } from "@ccmsg/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useApp } from "../../context.ts";
 import { agyName } from "../../agy-note.ts";
 import { agyTimelineLines, type StepOutput, truncatedOutputSteps } from "../../agy-transcript.ts";
 import { timelineHref, type AgentRef } from "../../locator.ts";
+import type { TimelineState } from "../../store.ts";
 import { useScrollHold } from "../../useScrollHold.ts";
 import {
   classifyBoundaryLine,
   groupTimelineLines,
+  lineByteOffsets,
+  rawTranscriptRowsFrom,
   utf8ByteLength,
-  type RawTranscriptRow,
 } from "../../transcript-model.ts";
 import { useNow } from "../../useNow.ts";
 import { useStoreState } from "../../useStore.ts";
@@ -45,41 +53,44 @@ import {
 } from "./context.ts";
 import { AssistantBubble, UserPromptBubble } from "./bubbles.tsx";
 import { MemoFoldGroup } from "./folds.tsx";
+import { LoadOlderButtons, useLoadOlder } from "./LoadOlder.tsx";
 import { ItemRawToggle } from "./raw.tsx";
 import { ToBottomPill, ToolbarEdgeButtons } from "./ScrollButtons.tsx";
 import { useTranslationAvailability } from "./translation.ts";
 import { useTailInView } from "./useItemInView.ts";
+import { useLiveTailSubscription } from "./useLiveTailSubscription.ts";
 import { usePositionLanding, usePositionPin } from "./usePositionPin.ts";
 import { useStickToBottom } from "./useStickToBottom.ts";
 import { useTimelineFolds } from "./useTimelineFolds.ts";
+import { useTranscriptLoader } from "./useTranscriptLoader.ts";
 import { defaultTimelineAutoOpen } from "../../timeline-auto-open.ts";
 
-/** The folds open as an agent's Timeline opens them (DR-0073 §5): an agy
+/** The folds open as an agent's Timeline opens them (DR-0073 §5・§12): an agy
  * conversation is one the session handed work to. There is no box to change
  * them here (§9). */
 const AGY_AUTO_OPEN = { settings: defaultTimelineAutoOpen(true), revision: 0 };
 
-/** Each Timeline line's raw step, for its jsonl toggle: the line's key to its
- * step's index, and the step's line of agy's transcript. */
+/** Each Timeline line's raw step, for its jsonl toggle, keyed as the session's
+ * own Timeline keys them (useTranscriptModel.ts): the lines read, by the byte
+ * offset of each, and each Timeline line's key to the line it is drawn from. */
 function rawLookup(
   raws: readonly string[],
+  start: number,
   offsets: readonly number[],
-  steps: readonly number[],
+  sources: readonly number[],
 ): ItemRawLookup {
-  const rows = new Map<number, RawTranscriptRow>();
-  const sources = new Map<number, readonly number[]>();
-  let byte = 0;
-  raws.forEach((text, i) => {
-    const bytes = utf8ByteLength(text);
-    rows.set(i, { offset: byte, line: i + 1, text, bytes });
-    byte += bytes + 1;
-  });
-  offsets.forEach((key, i) => sources.set(key, [steps[i] ?? 0]));
-  return { rows, sources };
+  const rows = new Map(
+    rawTranscriptRowsFrom(raws, lineByteOffsets(start, raws), raws.map(utf8ByteLength)).map(
+      (row) => [row.offset, row],
+    ),
+  );
+  const keyed = new Map<number, readonly number[]>();
+  offsets.forEach((key, i) => keyed.set(key, [sources[i] ?? start]));
+  return { rows, sources: keyed };
 }
 
-/** A position not in the transcript is not searched for in older lines: the
- * transcript is read whole. */
+/** An agent's Timeline has no `seek=true` (DR-0073 §8): a position not in the
+ * lines read is not searched for in older pages. */
 const NOTHING_OLDER = () => Promise.resolve(null);
 const NO_MISSING_NOTICE = () => {};
 
@@ -87,6 +98,8 @@ export function AgyTimeline({
   sid,
   agyid,
   conversation,
+  timeline,
+  active,
   visible,
 }: {
   sid: string;
@@ -94,63 +107,30 @@ export function AgyTimeline({
   /** The conversation as the session's status lists it; undefined while the
    * status is not in, or for a conversation it does not list. */
   conversation: AgyConversationSummary | undefined;
+  /** The session's Timeline cache (the store's TimelineState of `sid`): the
+   * conversation's transcript while its Timeline is open (the store resets it
+   * when the agent the URL names changes). */
+  timeline: TimelineState;
+  /** Whether the session is the one on screen (Timeline's `active`): the
+   * transcript is read and followed only then. */
+  active: boolean;
   /** Whether the Timeline tab is on screen (Timeline's `visible`): shown again
    * at the head, it goes to the bottom. */
   visible: boolean;
 }) {
   const { store, ws } = useApp();
-  const connStatus = useStoreState(store, (s) => s.connStatus);
-  const transcript = useStoreState(store, (s) => s.agyTranscripts.get(agyid));
   const urlPosition = useStoreState(store, (s) =>
     s.currentSid === sid ? (s.timelinePosition ?? "head") : "head",
   );
   const agent = useMemo<AgentRef>(() => ({ agyid }), [agyid]);
-  // Why the subscribe was refused, or null while it was not.
-  const [failure, setFailure] = useState<string | null>(null);
-  // Followed while the connection is up; a new connection subscribes again
-  // and its reply replaces the lines.
-  useEffect(() => {
-    if (connStatus !== "connected") return;
-    let live = true;
-    ws.agyTranscriptSubscribe(sid, agyid).then(
-      (reply) => {
-        if (!live) return;
-        if (!reply.ok) {
-          setFailure(reply.error.msg);
-          return;
-        }
-        setFailure(null);
-        store.dispatch({
-          type: "agy-transcript/loaded",
-          agyid,
-          lines: reply.lines,
-          end: reply.end,
-        });
-      },
-      (error: unknown) => {
-        if (live) setFailure(String(error));
-      },
-    );
-    return () => {
-      live = false;
-      void ws.agyTranscriptUnsubscribe(sid, agyid).catch(() => {});
-    };
-  }, [sid, agyid, connStatus, store, ws]);
-  // The lines go with the Timeline, not with a connection.
-  useEffect(
-    () => () => {
-      store.dispatch({ type: "agy-transcript/cleared", agyid });
-    },
-    [agyid, store],
-  );
-  const raws = transcript?.raws ?? null;
+  useLiveTailSubscription({ sid, active, agent, timeline });
+  const loader = useTranscriptLoader({ sid, agent, active, timeline });
+  const raws = timeline.lines;
+  const start = timeline.start;
   // The whole outputs of the tool calls agy cut short, by the step they are
   // kept under, each asked once while the Timeline is open: agy writes a
   // step's output file once.
-  const truncated = useMemo(
-    () => (raws === null ? [] : truncatedOutputSteps(raws, agyid)),
-    [raws, agyid],
-  );
+  const truncated = useMemo(() => truncatedOutputSteps(raws, agyid), [raws, agyid]);
   const [outputs, setOutputs] = useState<ReadonlyMap<number, StepOutput>>(new Map());
   const asked = useRef(new Set<number>());
   useEffect(() => {
@@ -172,24 +152,24 @@ export function AgyTimeline({
     }
   }, [sid, agyid, truncated, ws]);
   const model = useMemo(() => {
-    if (raws === null) return null;
-    const { lines, offsets, steps, drawnAt } = agyTimelineLines(raws, agyid, outputs);
+    const { lines, offsets, sources, drawnAt } = agyTimelineLines(raws, agyid, outputs, start);
     return {
       lines,
       drawnAt,
       groups: groupTimelineLines(lines, offsets),
-      raw: rawLookup(raws, offsets, steps),
+      raw: rawLookup(raws, start, offsets, sources),
     };
-  }, [raws, agyid, outputs]);
-  const groups = useMemo(() => model?.groups ?? [], [model]);
+  }, [raws, start, agyid, outputs]);
+  const groups = model.groups;
   // A result step's position is landed on, and shown selected, at the card
   // of its call (DR-0073 §7). A click writes the call's step.
-  const shownPosition = model?.drawnAt.get(urlPosition) ?? urlPosition;
-  const parsed = useMemo(() => model?.lines ?? [], [model]);
+  const shownPosition = model.drawnAt.get(urlPosition) ?? urlPosition;
+  const parsed = model.lines;
   const translationAvailability = useTranslationAvailability();
   const now = useNow();
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const linesRef = useRef<HTMLDivElement | null>(null);
   const scrollHold = useScrollHold(scrollRef);
   const folds = useTimelineFolds(AGY_AUTO_OPEN.revision, groups);
   const pin = usePositionPin({
@@ -200,7 +180,7 @@ export function AgyTimeline({
   });
   useStickToBottom({
     sid,
-    end: transcript?.end ?? 0,
+    end: timeline.end,
     atHead: shownPosition === "head",
     visible,
     content: groups,
@@ -229,7 +209,7 @@ export function AgyTimeline({
     agent,
     currentPosition: shownPosition,
     currentFilter: null,
-    timelineStatus: failure !== null ? "error" : model === null ? "loading" : "loaded",
+    timelineStatus: timeline.status,
     parsed,
     scrollRef,
     scrollHold,
@@ -241,6 +221,7 @@ export function AgyTimeline({
     seekOlder: NOTHING_OLDER,
     onMissing: NO_MISSING_NOTICE,
   });
+  const older = useLoadOlder({ loadOlder: loader.loadOlder, scrollRef, linesRef, scrollHold });
   const positionValue = useMemo<TimelinePosition>(
     () => ({ position: shownPosition, select: pin.selectPosition }),
     [shownPosition, pin.selectPosition],
@@ -250,11 +231,15 @@ export function AgyTimeline({
   // ⤒ / ⤓ and ↓先頭に移動↓ are pressed: a short smooth move (DR-0056).
   const scrollToTop = () => scrollHold.toTop("user");
   const scrollToBottom = () => scrollHold.toBottom("user");
+  // Read for the first time: nothing to draw yet (a page of older lines being
+  // read keeps the lines read drawn), as the session's own Timeline.
+  const firstRead =
+    timeline.status === "idle" || (timeline.status === "loading" && parsed.length === 0);
   return (
     <FileToolSidContext.Provider value={sid}>
       <TimelineAutoOpenContext.Provider value={AGY_AUTO_OPEN}>
         <FoldOpenContext.Provider value={folds.store}>
-          <ItemRawContext.Provider value={model?.raw ?? null}>
+          <ItemRawContext.Provider value={model.raw}>
             <TimelineScrollHoldContext.Provider value={scrollHold}>
               <TimelinePositionContext.Provider value={positionValue}>
                 <div class="timeline-view" ref={scrollRef}>
@@ -270,59 +255,69 @@ export function AgyTimeline({
                   <div class="tl-toolbar">
                     <ToolbarEdgeButtons onTop={scrollToTop} onBottom={scrollToBottom} />
                   </div>
-                  {failure !== null ? (
-                    <ErrorView
-                      mark="!"
-                      tone="danger"
-                      title="agy の transcript を読み込めませんでした"
-                      detail={failure}
-                    />
-                  ) : model === null ? (
+                  {firstRead ? (
                     <p class="tl-loading">読み込み中…</p>
                   ) : (
-                    <div class="tl-lines">
-                      {model.groups.length === 0 ? (
-                        <p class="tl-empty">(空の transcript)</p>
+                    <>
+                      <LoadOlderButtons
+                        timeline={timeline}
+                        hidden={false}
+                        pressed={older.pressed}
+                        onLoad={(placement) => void older.load(placement)}
+                      />
+                      {timeline.status === "error" ? (
+                        <ErrorView
+                          mark="!"
+                          tone="danger"
+                          title="agy の transcript を読み込めませんでした"
+                          detail={timeline.error}
+                        />
                       ) : (
-                        model.groups.map((group) => {
-                          if (group.kind === "fold") {
-                            return (
-                              <MemoFoldGroup
-                                key={group.entries[0].offset}
-                                entries={group.entries}
-                                translationAvailability={translationAvailability}
-                                searchCtx={undefined}
-                              />
-                            );
-                          }
-                          const { line, offset } = group;
-                          if (line.kind !== "turn") return null;
-                          const boundary = classifyBoundaryLine(line);
-                          return (
-                            <ItemRawToggle key={offset} offset={offset} uuid={line.uuid}>
-                              {boundary?.kind === "user-prompt" ? (
-                                <UserPromptBubble
-                                  line={line}
-                                  offsetKey={offset}
-                                  translationAvailability={translationAvailability}
-                                  now={now}
-                                  searchCtx={undefined}
-                                />
-                              ) : (
-                                <AssistantBubble
-                                  line={line}
-                                  offset={offset}
-                                  translationAvailability={translationAvailability}
-                                  now={now}
-                                  searchCtx={undefined}
-                                  actions={undefined}
-                                />
-                              )}
-                            </ItemRawToggle>
-                          );
-                        })
+                        <div class="tl-lines" ref={linesRef}>
+                          {groups.length === 0 ? (
+                            <p class="tl-empty">(空の transcript)</p>
+                          ) : (
+                            groups.map((group) => {
+                              if (group.kind === "fold") {
+                                return (
+                                  <MemoFoldGroup
+                                    key={group.entries[0].offset}
+                                    entries={group.entries}
+                                    translationAvailability={translationAvailability}
+                                    searchCtx={undefined}
+                                  />
+                                );
+                              }
+                              const { line, offset } = group;
+                              if (line.kind !== "turn") return null;
+                              const boundary = classifyBoundaryLine(line);
+                              return (
+                                <ItemRawToggle key={offset} offset={offset} uuid={line.uuid}>
+                                  {boundary?.kind === "user-prompt" ? (
+                                    <UserPromptBubble
+                                      line={line}
+                                      offsetKey={offset}
+                                      translationAvailability={translationAvailability}
+                                      now={now}
+                                      searchCtx={undefined}
+                                    />
+                                  ) : (
+                                    <AssistantBubble
+                                      line={line}
+                                      offset={offset}
+                                      translationAvailability={translationAvailability}
+                                      now={now}
+                                      searchCtx={undefined}
+                                      actions={undefined}
+                                    />
+                                  )}
+                                </ItemRawToggle>
+                              );
+                            })
+                          )}
+                        </div>
                       )}
-                    </div>
+                    </>
                   )}
                   <ToBottomPill
                     tailRef={tailRef}

@@ -390,19 +390,6 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
       { op: "agy_abort", abort: { agyid: "" } },
     ],
   },
-  agy_transcript_subscribe: {
-    ok: { op: "agy_transcript_subscribe", sid: "s1", agyid: "c1" },
-    bad: [
-      { op: "agy_transcript_subscribe" },
-      { op: "agy_transcript_subscribe", sid: "s1", agyid: "a/b" },
-      { op: "agy_transcript_subscribe", agyid: "c1" },
-      { op: "agy_transcript_subscribe", sid: "", agyid: "c1" },
-    ],
-  },
-  agy_transcript_unsubscribe: {
-    ok: { op: "agy_transcript_unsubscribe", agyid: "c1" },
-    bad: [{ op: "agy_transcript_unsubscribe" }, { op: "agy_transcript_unsubscribe", agyid: "a/b" }],
-  },
   agy_step_output_read: {
     ok: { op: "agy_step_output_read", sid: "s1", agyid: "c1", step: 2 },
     bad: [
@@ -970,7 +957,12 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
       agent_id: "a",
       run_id: "wf_1",
     },
-    bad: [{ op: "transcript_read", sid: SID, before: "100" }, { op: "transcript_read" }],
+    bad: [
+      { op: "transcript_read", sid: SID, before: "100" },
+      { op: "transcript_read" },
+      { op: "transcript_read", sid: SID, agyid: "a/b" },
+      { op: "transcript_read", sid: SID, agyid: "" },
+    ],
   },
   session_search: {
     ok: {
@@ -999,12 +991,15 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
   },
   agents: { ok: { op: "agents" }, bad: [] },
   transcript_subscribe: {
-    ok: { op: "transcript_subscribe", sid: SID },
-    bad: [{ op: "transcript_subscribe", sid: 1 }],
+    ok: { op: "transcript_subscribe", sid: SID, agyid: "c1" },
+    bad: [
+      { op: "transcript_subscribe", sid: 1 },
+      { op: "transcript_subscribe", sid: SID, agyid: "a/b" },
+    ],
   },
   transcript_unsubscribe: {
-    ok: { op: "transcript_unsubscribe", sid: SID },
-    bad: [{ op: "transcript_unsubscribe" }],
+    ok: { op: "transcript_unsubscribe", sid: SID, agyid: "c1" },
+    bad: [{ op: "transcript_unsubscribe" }, { op: "transcript_unsubscribe", sid: SID, agyid: "" }],
   },
   transcript_push: {
     ok: {
