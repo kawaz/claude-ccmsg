@@ -1,9 +1,9 @@
 # DR-0073: エージェントの Timeline に main と同じメッセージごとのリンク・開いた時の末尾・一番下へのボタンを持たせ、agy の子孫も同じ URL で開く
 
-- Status: Accepted (2026-12-07、kawaz) — ✅ 実装済み (URL は `locator.ts` の `parseUrl` / `agentTimelineHref` / `positionHref`、位置は `usePositionPin.ts`、agy の会話の TL は `AgyTimeline.tsx` が `usePositionPin` / `usePositionLanding` / `useStickToBottom` / `useTimelineFolds` と `ScrollButtons.tsx` の `ToolbarEdgeButtons` / `ToBottomPill` を使う、行の位置は `agy-transcript.ts` の `stepPosition`、fold の既定は `timeline-auto-open.ts` の `defaultTimelineAutoOpen`、daemon の範囲の確認は `agy-view.ts` の `brainDirOf`、子孫の transcript の監視は `agy-transcript-follow.ts` の `watchTranscript`)
+- Status: Accepted (2026-12-07、kawaz) — ✅ 実装済み (URL は `locator.ts` の `parseUrl` / `agentTimelineHref` / `positionHref`、位置は `usePositionPin.ts`、agy の会話の TL は `AgyTimeline.tsx` が `useTranscriptLoader` / `useLiveTailSubscription` / `usePositionPin` / `usePositionLanding` / `useStickToBottom` / `useTimelineFolds` と `LoadOlder.tsx` の `useLoadOlder` / `LoadOlderButtons`、`ScrollButtons.tsx` の `ToolbarEdgeButtons` / `ToBottomPill` を使う、行の位置は `agy-transcript.ts` の `stepPosition`、fold の既定は `timeline-auto-open.ts` の `defaultTimelineAutoOpen` / `foldGroupShouldAutoOpen` と `context.ts` の `useAgentRequestOpen`、daemon の範囲の確認は `agy-view.ts` の `brainDirOf`、agy の transcript の範囲読み込みは `agy-view.ts` の `readAgyTranscript`、子孫の transcript の監視は `agy-transcript-follow.ts` の `watchTranscript`)
 - Date: 2026-12-08
 
-「Decision」は kawaz 2026-12-07 の決定をそのまま書いたもの。「Decision の細部 (統括 2026-12-08)」は、kawaz の決定で決まっていなかった点を統括が決めたもの。「エージェントの TL」は claude の subagent / teammate / workflow の agent の TL ([DR-0025](./DR-0025-workflow-drilldown.md) §6) と、agy の会話の TL ([DR-0066](./DR-0066-agy-conversation-tool.md) §12) を指す。
+「Decision」は kawaz 2026-12-07 の決定をそのまま書いたもの。「Decision の細部 (統括 2026-12-08)」は、kawaz の決定で決まっていなかった点を統括が決めたもの。「追加の決定 (2026-12-08)」は、実装の後に kawaz と統括が決めたもの (§11・§13 は kawaz、§12 は統括)。「エージェントの TL」は claude の subagent / teammate / workflow の agent の TL ([DR-0025](./DR-0025-workflow-drilldown.md) §6) と、agy の会話の TL ([DR-0066](./DR-0066-agy-conversation-tool.md) §12) を指す。
 
 ## Context
 
@@ -51,7 +51,7 @@ agy の会話の TL の URL は `/s/<sid>/timeline/agent/agy/<conversationId>`�
 
 - 子を辿る時、子の id が daemon の会話の記録 (`<state dir>/agy/<id>/conversation.json`) を持ち、その `created_by` がリクエストの `sid` でない会話は、子として辿らない (別のセッションの会話を、自分の会話の子として読ませない)
 - 残る経路: daemon の記録を持たない brain の会話は、自分の会話の `subagents/` に偽の記録を配置すれば、子として読める。親子関係は brain の内容だけでは裏付けられない
-- 読み取りは symlink を辿る ([DR-0008](./DR-0008-workspace-file-access.md)): 会話のディレクトリ・`.system_generated`・`logs`・`subagents`・`steps`・transcript が symlink でも、要求のパスの字面で判定して読む。`subagents/` の中の記録のファイルは、Claude Code の agent のファイル ([DR-0025](./DR-0025-workflow-drilldown.md) §5) と同じく、symlink でない通常のファイルだけを読む
+- 読み取りは symlink を辿る ([DR-0008](./DR-0008-workspace-file-access.md)、§13): 会話のディレクトリ・`.system_generated`・`logs`・`subagents`・`steps`・transcript・`subagents/` の中の記録のファイル・`steps/<n>/output.txt` が symlink でも、要求のパスの字面で範囲内かを判定して読む
 - 購読中は、範囲を確認した結果 (その会話のディレクトリ) を購読に保持し、同じ接続・同じセッションの `agy_step_output_read` で再利用する。探索の件数・深さの上限は設けない
 
 ### 2. メッセージごとのリンク
@@ -105,10 +105,10 @@ kawaz の決定 (上の Decision) で決まっていなかった点を、統括�
 
 ### 9. fold の既定の範囲 (§5)
 
-- エージェントの TL の既定で閉じるのは、agent との通信 (A: SendMessage、Agent の spawn、agy の依頼と応答) と、ファイルの書き換え (E: Edit / Write)
+- エージェントの TL の既定で閉じるのは、agent との通信 (A: SendMessage、Agent の spawn、agy の依頼と応答) と、ファイルの書き換え (E: Edit / Write)。ただしその TL への依頼文は、A に含まれるが既定で開く (§12)
 - ccmsg (C)、thinking (T)、Read のカードは、今もエージェントの TL の既定で閉じている
 - fold の群 (items) の既定は変えない
-- 結果として、エージェントの TL では既定でどの fold の群も開かない。fold の群は、T・C・A・E のうち開く種類の項目を含む時だけ既定で開く (`timeline-auto-open.ts` の `foldGroupShouldAutoOpen`) ため
+- 結果として、エージェントの TL で既定で開く fold の群は、依頼文を含む群のみ。fold の群は、T・C・A・E のうち開く種類の項目か依頼文を含む場合のみ既定で開く (`timeline-auto-open.ts` の `foldGroupShouldAutoOpen`) ため
 - 既に localStorage に覚えている設定は、そのまま使う (人が選んだ値なので消さない)
 - agy の TL に、fold の既定のチェックボックスは足さない
 
@@ -117,8 +117,44 @@ kawaz の決定 (上の Decision) で決まっていなかった点を、統括�
 - 開いている間は、子の transcript のファイルの変更を監視して、伸びた分を届ける (時間で見に行かない)
   - 監視するのは transcript のあるディレクトリ (`logs/`)。購読時に `logs/` が未作成なら、存在する最も近い親ディレクトリを監視し、`logs/` が作成された時点で監視を移して差分を配信する。監視を設定できない場合は購読を拒否する
   - macOS の Bun の `fs.watch` は、監視を作成した直後の変更を通知しないことがある ([findings](../findings/2026-12-08-agy-child-transcript-watch.md))。その間の追記は、次の追記の通知で配信する (読み込みは前回の位置から末尾まで)
-- `agy_step_output_read` も、`agy_transcript_subscribe` と同じ範囲 (そのセッションの始めた会話とその子孫) で許す
-- `agy_transcript_subscribe` と `agy_step_output_read` は、どのセッションの TL かを渡す引数を持つ
+- `agy_step_output_read` も、会話の transcript の読み込みと購読 (`agyid` を付けた `transcript_read` / `transcript_subscribe`、§11) と同じ範囲 (そのセッションが開始した会話とその子孫) で許可する
+- 会話の transcript の読み込みと購読 (`transcript_read` / `transcript_subscribe` の `sid`) と `agy_step_output_read` は、どのセッションの TL かを指定する引数 (`sid`) を受け取る
+
+## 追加の決定 (2026-12-08)
+
+### 11. エージェントの TL は全量を読み込まず、過去分を読み込むボタンを配置する (kawaz 2026-12-08)
+
+kawaz 2026-12-08: 「現状の main と同じ挙動と ui 方が当然良い」「全部読まず過去文を読むボタンを置くとこだよ」。
+
+エージェントの TL は、本体の TL と同じく transcript の末尾の範囲のみ読み込み、それより前は TL の最上部のボタンで追加で読み込む。範囲の大きさ・ボタンの文言と配置・読み込み後のスクロール位置の保持は本体の TL と同じ ([DR-0009](./DR-0009-session-transcript-access.md) §3)。
+
+- **claude の agent の TL (確認した結果)**: 本体と同じ `Timeline.tsx` で表示し、同じ `useTranscriptLoader.ts` が `transcript_read` に `agent_id` / `run_id` / `teammate` を付けて読み込む。初回は末尾の 1 MB (`TRANSCRIPT_READ_MAX_BYTES`)、過去分は `before` 付きで 5 MB (`TRANSCRIPT_READ_OLDER_MAX_BYTES`)。「↑過去分を上に読み込む↑」「↓過去分を下に読み込む↓」も本体と同じ条件で表示する。変更は無い
+- **agy の会話の TL (子孫を含む)**: claude の agent の TL と同じ仕組みで読み込む
+  - `transcript_read` / `transcript_subscribe` / `transcript_unsubscribe` と `ev:"transcript"` に `agyid` を追加する (`agent_id` / `run_id` / `teammate` とは併用できない)。daemon は §1 の範囲を確認した後、本体と同じ byte offset のページング (`transcript.ts` の `transcriptReadFile`) で agy の `transcript_full.jsonl` を読む。agy がまだ transcript を作成していない会話は空として応答する
+  - 購読の応答は、その時点の transcript のサイズ (`size`) を返し、以降に追記された行を `agyid` を付けた `ev:"transcript"` で配信する。webui は本体と同じく、配信の `start` が読み込み済みの末尾と一致しない場合は `after` で読み直す。追記を検知する契機 (agy の出力の行、子孫は §10 のファイルの変更の通知) は変更しない
+  - webui は `AgyTimeline.tsx` で、本体の TL と同じ `useTranscriptLoader` / `useLiveTailSubscription` を `agyid` で使い、セッションの TL のキャッシュ (store の `sessionTrees` の `timeline`) に読み込む。過去分のボタンと読み込み後のスクロール位置の保持は、本体の TL から `LoadOlder.tsx` に切り出して共有する
+  - 項目の key は、本体の TL と同じく行の byte offset から作る (`agy-transcript.ts` の `agyTimelineLines`)。過去分を前に追加しても、読み込み済みの項目の key と fold の開閉は変わらない
+  - 削除する op: `agy_transcript_subscribe` / `agy_transcript_unsubscribe` と `ev:"agy_transcript"`。hooks の bundle は変わらないため、`PROTOCOL_VERSION` は更新しない ([DR-0002](./DR-0002-daemon-supervision.md) §4、`just check-protocol-bumped` で確認)
+- **位置付きの URL**: 位置の step が読み込み済みの範囲に無い場合は、本体の TL で `seek=true` の無い位置と同じく、位置の無い URL に置き換えて末尾へ移動する (§7)。エージェントの TL は `seek=true` を持たないため (§8)、過去分を読み込んで探すことはしない
+
+### 12. 依頼文は既定で開く (統括 2026-12-08)
+
+kawaz 2026-12-08 は判断を統括に委任した。
+
+エージェントの TL の fold の既定で、agent との通信 (A) は閉じるが、その TL への依頼文は既定で開く。TL を開いた時に何を依頼されたかを読める状態にするため。
+
+- 依頼文: subagent / teammate / workflow の agent の TL の親からの依頼 (spawn prompt)、agy の会話の TL の `USER_INPUT`。どちらも spawn prompt として表示する (`userMessageKind: "spawn-prompt"`)
+- 依頼文を含む fold の群も既定で開く (`timeline-auto-open.ts` の `foldGroupShouldAutoOpen`)。依頼文の項目の開閉は A の設定と別に、既定で開く (`context.ts` の `useAgentRequestOpen`)。自動展開の設定を変更すると、A の項目と同じく既定 (開く) に戻る
+- 依頼文以外の A (SendMessage、Agent の起動、agy への依頼と応答) と E は閉じたまま (§9)
+
+### 13. agy の記録の読み取りは symlink を辿る (kawaz 2026-12-08)
+
+kawaz 2026-12-08: 読み取りは symlink を辿る ([DR-0008](./DR-0008-workspace-file-access.md) §3)。symlink を理由に読み取りを拒否する検査は設けない。
+
+- 範囲内かは、要求されたパスの字面で判定する (DR-0008 §3 の読み出しと同じ方式)。`agy_step_output_read` は `steps/<step>/output.txt` を、`step` が整数のため字面で会話の `steps/` の中のパスとして組み立て、実体のパスとは比較しない
+- 子の記録 `subagents/<id>.json` は、symlink でも辿って読む
+- 別のセッションが開始した会話を子として辿らない検査 (§1 の `created_by` の照合) は維持する
+- パスの字面での範囲外への脱出 (`..` を含む id など) は、引き続き拒否する (`agy-view.ts` の `conversationDir`)
 
 ## 影響を受ける既存の記述
 
@@ -128,12 +164,14 @@ kawaz の決定 (上の Decision) で決まっていなかった点を、統括�
 - [DR-0066](./DR-0066-agy-conversation-tool.md) §5 は、macOS の Bun で、別のプロセスが開いたまま書く追記に fs.watch の通知が来ず、ファイルが閉じられた時だけ来たと記録している (agy の出力のファイルで確かめたもの)。§10 の子の transcript は同じ条件に当たらない (「確かめたこと」の子の transcript の追記の通知)
 - [DR-0066](./DR-0066-agy-conversation-tool.md) §12 の「daemon が読むのは、自分の会話の記録がある agyid の、そのファイルだけ」: §1 の「そのセッションの始めた会話かその子孫」と範囲が違う
 - `packages/webui/src/client/timeline-auto-open.ts` の `defaultTimelineAutoOpen(true)` (agent の TL の既定で A と E が開く): §5 と食い違う
+- [DR-0025](./DR-0025-workflow-drilldown.md) §3・§4 の `transcript_read` / `transcript_subscribe` の agent の引数 (`agent_id` / `run_id` / `teammate`): §11 で `agyid` を追加した。agy の会話の transcript の範囲の確認は §1 の方式で、DR-0025 §5 の検査は使わない
 
 ## Consequences
 
 - claude の agent の TL は、開いた時の末尾と一番下へのボタンを既に持つので、足すのはメッセージごとのリンク (§2) と fold の既定 (§5)。agy の会話の TL は §2〜§5 の全部を足す
 - エージェントの TL の URL が位置を持つようになる
 - agy の子孫の TL を返すために、daemon が親の会話の `subagents/` を読んで、その id が子孫かを確かめる
+- agy の会話の TL は、長い会話でも末尾の範囲のみ読み込む (§11)。読み込み済みの範囲に無い step の位置付きの URL は、過去分を読み込んでも自動では着地しない (末尾へ移動する)
 
 ## 関連
 
@@ -141,7 +179,9 @@ kawaz の決定 (上の Decision) で決まっていなかった点を、統括�
 - [DR-0054](./DR-0054-timeline-day-bands.md) §11 — `↓先頭に移動↓`
 - [DR-0056](./DR-0056-scroll-motion-by-cause.md) — ⤓、開いた時の末尾、スクロールの動かし方
 - [DR-0058](./DR-0058-timeline-bookmarks.md) §2・§6 — TL の位置、fold の中の行への着地、位置へ移る
-- [DR-0066](./DR-0066-agy-conversation-tool.md) §12 — agy の会話の TL、`agy_transcript_subscribe`
+- [DR-0009](./DR-0009-session-transcript-access.md) §3 — transcript の範囲読み込みと過去分を読み込むボタン
+- [DR-0008](./DR-0008-workspace-file-access.md) §3 — 読み出しはパスの字面で判定し、symlink を辿る
+- [DR-0066](./DR-0066-agy-conversation-tool.md) §12 — agy の会話の TL
 - [DR-0072](./DR-0072-agent-tree-one-tree.md) §8 — agy の子孫を木に出すこと
 - [webui-url-grammar](../design/webui-url-grammar.md) — URL の文法
-- `packages/webui/src/client/locator.ts` (`agentTimelineHref`、`parseUrl`)、`packages/webui/src/client/components/timeline/AgyTimeline.tsx`、`packages/webui/src/client/agy-transcript.ts`、`packages/daemon/src/agy-view.ts`
+- `packages/webui/src/client/locator.ts` (`agentTimelineHref`、`parseUrl`)、`packages/webui/src/client/components/timeline/AgyTimeline.tsx`、`packages/webui/src/client/components/timeline/LoadOlder.tsx`、`packages/webui/src/client/agy-transcript.ts`、`packages/daemon/src/agy-view.ts`、`packages/daemon/src/agy-transcript-follow.ts`
