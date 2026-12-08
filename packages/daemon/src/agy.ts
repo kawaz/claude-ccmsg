@@ -1723,21 +1723,21 @@ export class AgyConversations {
       outcome: AgyAbortResponse["outcome"],
       detail: string,
     ): AgyAnswer<AgyAbortResponse> => ({ ok: true, value: { ok: true, outcome, detail } });
+    // A process that has ended is no turn to stop: this daemon's once its
+    // end is recorded, an earlier daemon's once it is looked at.
+    if (c.live?.gone === true) await c.live.recorded;
     // Once the shutdown began, the end of a process is recorded by the next
-    // daemon alone: one of this daemon's that exited after it began, and one
-    // an earlier daemon started, which is no longer looked at (dropGone).
-    // Whether either has a turn to stop is the next daemon's to see, and the
-    // abort is refused as one asked after the shutdown began, as a run is
-    // (§10).
+    // daemon alone: one of this daemon's that exited after it began (its end
+    // left unrecorded above), and one an earlier daemon started, which is no
+    // longer looked at (dropGone). Whether either has a turn to stop is the
+    // next daemon's to see, and the abort is refused as one asked after the
+    // shutdown began, as a run is (§10).
     if (
       this.shuttingDown &&
       (c.live?.gone === true || (c.live === undefined && c.record.process !== undefined))
     ) {
       return refused(AgyErrorCode.agy_shutting_down, "daemon is stopping");
     }
-    // A process that has ended is no turn to stop: this daemon's once its
-    // end is recorded, an earlier daemon's once it is looked at.
-    if (c.live?.gone === true) await c.live.recorded;
     await this.dropGone(c);
     const record = c.record.process;
     if (record === undefined || this.pending(c) === 0) {
@@ -1751,12 +1751,29 @@ export class AgyConversations {
     // end (the next one, once the shutdown began) ends the requests left
     // without a result as not processed (§10).
     const marked = record.aborting === true;
-    if (!marked) await this.markAborting(c, true);
+    if (!marked) {
+      const saved = await this.markAborting(c, true);
+      // Not on disk: no signal goes, or the next daemon would end the
+      // requests the signal leaves as ended without a response.
+      if (!saved.ok) {
+        return answer(
+          "unconfirmed",
+          `中断の信号を送っていない: 会話の記録を保存できなかった (${saved.why})。ターンは止めていないので、応答はこの会話に届く。status (agyid を付けて) で process と pending を見て、まだターン中で止めたいなら abort し直す`,
+        );
+      }
+    }
     const sent = await this.deps.processes.interrupt(record);
     if (!sent.sent) {
       // No signal of this abort's went: the mark stays only when an earlier
-      // abort's did.
-      if (!marked) await this.markAborting(c, false);
+      // abort's did. Kept, as on disk, when it cannot be taken off there.
+      if (!marked) {
+        const saved = await this.markAborting(c, false);
+        if (!saved.ok) {
+          this.deps.log.error(
+            `agy: ${c.record.agyid}: the abort's mark not taken off: ${saved.why}`,
+          );
+        }
+      }
       // The process may have ended between the look and the signal.
       await this.dropGone(c);
       return answer(
@@ -1792,13 +1809,28 @@ export class AgyConversations {
   /** Mark the conversation's process as being aborted, or take the mark off
    * (an abort whose signal did not go), and save the record (§4, §9). The
    * process's other fields are kept as they are now: its output may have
-   * been read on while the abort waited. */
-  private async markAborting(c: Conversation, aborting: boolean): Promise<void> {
-    const recorded = c.record.process;
-    if (recorded === undefined) return;
-    const { aborting: _mark, ...unmarked } = recorded;
-    c.record = { ...c.record, process: aborting ? { ...unmarked, aborting: true } : unmarked };
-    await this.saveConversation(c);
+   * been read on while the abort waited. A save that fails puts the mark in
+   * memory back as it was, as the record on disk still has it, and says
+   * why. */
+  private async markAborting(
+    c: Conversation,
+    aborting: boolean,
+  ): Promise<{ ok: true } | { ok: false; why: string }> {
+    const set = (mark: boolean): void => {
+      const recorded = c.record.process;
+      if (recorded === undefined) return;
+      const { aborting: _mark, ...unmarked } = recorded;
+      c.record = { ...c.record, process: mark ? { ...unmarked, aborting: true } : unmarked };
+    };
+    if (c.record.process === undefined) return { ok: true };
+    set(aborting);
+    try {
+      await this.saveConversation(c);
+      return { ok: true };
+    } catch (e) {
+      set(!aborting);
+      return { ok: false, why: errorText(e) };
+    }
   }
 
   // --- the daemon's end (§10) ---------------------------------------------------------
@@ -1857,6 +1889,13 @@ export class AgyConversations {
     for (const c of this.conversations.values())
       if (c.tail?.started === true) agyids.push(c.record.agyid);
     return agyids;
+  }
+
+  /** How many runs and aborts taken are not yet answered (for tests): what
+   * the shutdown waits for before it closes the processes' standard input
+   * (§10). */
+  unansweredCount(): number {
+    return this.taking.size;
   }
 
   /** The processes the daemon holds the standard input of and that have not

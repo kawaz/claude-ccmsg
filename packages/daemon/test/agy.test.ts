@@ -1041,6 +1041,105 @@ describe("abort (§9)", () => {
       seq2: { seq: 2, why: "abort で処理されなかった" },
     });
   });
+
+  test("an abort whose signal did not go takes its own mark off: the record on disk has none, and the requests left by a process that ends for another reason end as ended without a response", async () => {
+    const view: AgyProcessView = {
+      ...hostProcessView(),
+      interrupt: async () => ({ sent: false, why: "ps を読めなかった" }),
+    };
+    const c = conversations({ processes: view });
+    const taken = await newRun(c, "sleep:5000:a");
+    await c.run(asker("sid-1"), { agyid: taken.agyid, prompt: "b" });
+    const aborted = await c.abort(taken.agyid);
+    const onDisk = abortingOnDisk(taken.agyid);
+    // Not an abort's: agy ends by a signal it does not answer.
+    process.kill(-(starts()[0]?.pid ?? 0), "SIGTERM");
+    await deliveries.until(2);
+    expect({
+      outcome: aborted.ok ? aborted.value.outcome : aborted.code,
+      onDisk,
+      ends: deliveries.got.map((d) => endOf(d)),
+    }).toEqual({
+      outcome: "unconfirmed",
+      onDisk: undefined,
+      ends: [
+        { seq: 1, why: "応答せずに終わった" },
+        { seq: 2, why: "応答せずに終わった" },
+      ],
+    });
+  });
+
+  test("an abort whose mark cannot be saved sends no signal and leaves no mark in memory: the next abort saves the mark before its signal", async () => {
+    const onDiskAtSignal: (boolean | undefined)[] = [];
+    const host = hostProcessView();
+    let agyid = "";
+    const c = conversations({
+      processes: {
+        ...host,
+        interrupt: async (mark) => {
+          onDiskAtSignal.push(abortingOnDisk(agyid));
+          return await host.interrupt(mark);
+        },
+      },
+    });
+    const taken = await newRun(c, "sleep:5000:a");
+    agyid = taken.agyid;
+    await c.run(asker("sid-1"), { agyid, prompt: "b" });
+    // The conversation's directory not writable: its record cannot be saved
+    // (a write lands by a rename into it).
+    const dir = path.join(root, "state", "agy", agyid);
+    fs.chmodSync(dir, 0o500);
+    let first: Awaited<ReturnType<AgyConversations["abort"]>>;
+    try {
+      first = await c.abort(agyid);
+    } finally {
+      fs.chmodSync(dir, 0o700);
+    }
+    const signalsAfterFirst = onDiskAtSignal.length;
+    const second = await c.abort(agyid);
+    await deliveries.until(2);
+    expect({
+      first: first.ok ? first.value.detail?.split(":")[0] : first.code,
+      signalsAfterFirst,
+      second: second.ok ? second.value.outcome : second.code,
+      onDiskAtSignal,
+      seq2: endOf(deliveries.got[1]),
+    }).toEqual({
+      first: "中断の信号を送っていない",
+      signalsAfterFirst: 0,
+      second: "aborted",
+      onDiskAtSignal: [true],
+      seq2: { seq: 2, why: "abort で処理されなかった" },
+    });
+  });
+
+  test("an abort is among what the shutdown waits for, from its taking to its answer", async () => {
+    const asked = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const view: AgyProcessView = {
+      ...hostProcessView(),
+      interrupt: async () => {
+        asked.resolve();
+        await gate.promise;
+        return { sent: false, why: "ps を読めなかった" };
+      },
+    };
+    const c = conversations({ processes: view });
+    const taken = await newRun(c, "sleep:5000:a");
+    const before = c.unansweredCount();
+    const aborting = c.abort(taken.agyid);
+    const atTaking = c.unansweredCount();
+    await asked.promise;
+    const atSignal = c.unansweredCount();
+    gate.resolve();
+    await aborting;
+    expect({ before, atTaking, atSignal, after: c.unansweredCount() }).toEqual({
+      before: 0,
+      atTaking: 1,
+      atSignal: 1,
+      after: 0,
+    });
+  });
 });
 
 describe("the daemon's end and the next daemon (§10)", () => {
@@ -1412,7 +1511,7 @@ describe("the daemon's end and the next daemon (§10)", () => {
 
   test("an abort whose turn comes after the shutdown began, of a conversation whose earlier daemon's process is in the record: refused as stopping, no signal, and the turn goes on to the next daemon", async () => {
     const first = conversations();
-    const taken = await newRun(first, "sleep:300:a");
+    const taken = await newRun(first, "sleep:1000:a");
     await first.shutdown();
     let signals = 0;
     const host = hostProcessView();
@@ -1433,6 +1532,9 @@ describe("the daemon's end and the next daemon (§10)", () => {
     await second.load();
     const aborting = second.abort(taken.agyid);
     await second.shutdown();
+    // The turn under way when the second's shutdown ended: none of its
+    // results delivered by then, the second delivers nothing after (§10).
+    const deliveredAtShutdownEnd = deliveries.got.length;
     const aborted = await aborting;
     await waitGone(starts()[0]?.pid ?? 0);
     await first.endsRecorded();
@@ -1443,11 +1545,93 @@ describe("the daemon's end and the next daemon (§10)", () => {
     expect({
       outcome: aborted.ok ? aborted.value.outcome : aborted.code,
       signals,
+      deliveredAtShutdownEnd,
+      delivered: deliveries.got.length,
       seq1: body(deliveries.got[0]).response,
     }).toEqual({
       outcome: "agy_shutting_down",
       signals: 0,
-      seq1: "echo:sleep:300:a",
+      seq1: "echo:sleep:1000:a",
+      deliveredAtShutdownEnd: 0,
+      delivered: 1,
+    });
+  });
+
+  test("an abort whose turn comes after the shutdown began, of a conversation whose process ended before it and whose end is being recorded: the end is recorded first, and there is no turn to stop", async () => {
+    const held = Promise.withResolvers<void>();
+    const delivering = Promise.withResolvers<void>();
+    const first = conversations({
+      deliver: async (to, mark, text) => {
+        // The end of the request the first abort left unstarted (seq 2).
+        if (v.parse(BodySchema, text).seq === 2) {
+          delivering.resolve();
+          await held.promise;
+        }
+        return await deliveries.deliver(to, mark, text);
+      },
+    });
+    const taken = await newRun(first, "sleep:5000:a");
+    await first.run(asker("sid-1"), { agyid: taken.agyid, prompt: "b" });
+    const earlier = await first.abort(taken.agyid);
+    await delivering.promise;
+    // In one turn: the abort is taken, and the shutdown begins while the end
+    // of the process, which exited before it, is being recorded.
+    const later = first.abort(taken.agyid);
+    const shut = first.shutdown();
+    held.resolve();
+    const answer = await later;
+    await shut;
+    expect({
+      earlier: earlier.ok ? earlier.value.outcome : earlier.code,
+      later: answer.ok ? answer.value.outcome : answer.code,
+      ends: deliveries.got.map((d) => body(d).seq),
+    }).toEqual({ earlier: "aborted", later: "no_turn", ends: [1, 2] });
+  });
+
+  test("an abort that sent its signal to an earlier daemon's process before the shutdown began: no result is read after it began, so the abort answers unconfirmed after its wait; the next daemon ends the request behind as not processed by the abort", async () => {
+    const first = conversations();
+    const taken = await newRun(first, "sleep:5000:a");
+    await first.run(asker("sid-1"), { agyid: taken.agyid, prompt: "b" });
+    await first.shutdown();
+    const host = hostProcessView();
+    let shut: Promise<void> | undefined;
+    const second: AgyConversations = conversations({
+      processes: {
+        ...host,
+        // The shutdown begins once the abort is past its look and before its
+        // signal, and the reads under way are done: none reads the result
+        // the signal brings.
+        interrupt: async (mark) => {
+          shut = second.shutdown();
+          await second.endsRecorded();
+          return await host.interrupt(mark);
+        },
+      },
+      abortWaitMs: 50,
+      survivorCheckMs: 3_600_000,
+    });
+    await second.load();
+    const aborted = await second.abort(taken.agyid);
+    await shut;
+    await waitGone(starts()[0]?.pid ?? 0);
+    await first.endsRecorded();
+    await second.endsRecorded();
+    const deliveredBySecond = deliveries.got.length;
+    const third = conversations();
+    await third.load();
+    await deliveries.until(2);
+    expect({
+      outcome: aborted.ok ? aborted.value.outcome : aborted.code,
+      detail: aborted.ok ? aborted.value.detail?.split("、")[0] : "",
+      deliveredBySecond,
+      seq1: body(deliveries.got[0]).finished_reason,
+      seq2: endOf(deliveries.got[1]),
+    }).toEqual({
+      outcome: "unconfirmed",
+      detail: "中断の信号 (SIGINT) は送ったが",
+      deliveredBySecond: 0,
+      seq1: "interrupted",
+      seq2: { seq: 2, why: "abort で処理されなかった" },
     });
   });
 
