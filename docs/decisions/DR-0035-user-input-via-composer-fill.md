@@ -1,6 +1,6 @@
 # DR-0035: webui からセッションへの人の入力は composer への fill + Enter で届け、1on1 room を廃止する
 
-- Status: Accepted (2026-10-08、kawaz 裁定) — ✅ 実装済み (daemon の `user_prompt`・hooks module とその中継プロセスの接続、webui の入力欄、1on1 room の作成の停止と既存 1on1 room の読み取り専用化)
+- Status: Accepted (2026-10-08、kawaz 裁定) — ✅ 実装済み (daemon の `user_prompt`・hooks module とその中継プロセスの接続、webui の入力欄、1on1 room の作成の停止)。既存の room の閲覧は [DR-0076](./DR-0076-remove-room-code.md) で削除した
 - Date: 2026-10-06
 
 ## Context
@@ -60,7 +60,7 @@ sequenceDiagram
 ### 2. 1on1 room を廃止する
 
 - `create_room` の `kind:"1on1"`、webui の 1on1 room 自動作成、1on1 向け `reply_via` 分岐 (`Reply in your normal assistant response`)、session 発 1on1 post の `reply_via_tl` 拒否を削除する
-- 既存の 1on1 room は archive 扱いで読み取り専用として残し、新規作成しない (過去ログは webui で閲覧可能)
+- 既存の 1on1 room は新規作成しない。room ログのファイルは残すが閲覧の UI は持たず、過去の 1on1 のユーザの発言は transcript の通常のプロンプトの行に置換した ([DR-0076](./DR-0076-remove-room-code.md))
 - 通常 room / broadcast room も廃止してセッション間通信を p2p 化する方針だが (kawaz 2026-10-06)、範囲が大きいため別 DR ([DR-0036](./DR-0036-retire-rooms-for-p2p.md)) で扱う。本 DR はユーザ入力経路と 1on1 廃止に限定する
 
 ### 3. 中継プロセスの接続と hooks module
@@ -139,7 +139,7 @@ sequenceDiagram
 - **webui**: `OneOnOneComposer` をセッション宛て入力欄へ改め、`user_prompt` 送信・未達/未確認表示・確認までの下書き保持 (§5) を実装する
 - **daemon**: `user_prompt` op・module 依頼送出・`sidecar_reply` 受信を持ち、1on1 room 作成・配送・`reply_via` 1on1 分岐を削除する
 - **plugin**: hooks module と中継プロセス (`ccmsg sidecar pipe`、DR-0071) を導入する。function hooks 無効環境では §1 の経路は使えない (§5 の理由を返す)
-- 封筒前提の読み取り (`ccmsg-direct-transcript.ts`、`session-user-input.ts`、`session-dump.ts`、`transcript-model.ts` の `u1` バブル化) は 1on1 封筒が来なくなる前提で見直す。既存 1on1 room ログは読み取り専用閲覧で参照する ([DR-0036](./DR-0036-retire-rooms-for-p2p.md) §2)
+- 封筒前提の読み取り (`ccmsg-direct-transcript.ts`、`session-user-input.ts`、`session-dump.ts`、`transcript-model.ts`) は直送の封筒のみを読む ([DR-0076](./DR-0076-remove-room-code.md))
 - fill〜Enter 間のユーザ打鍵混入リスクは、module 内で即座に Enter 送出することで数十 ms まで短縮する (§1)
 
 ## 関連

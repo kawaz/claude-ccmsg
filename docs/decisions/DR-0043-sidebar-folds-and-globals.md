@@ -1,4 +1,4 @@
-# DR-0043: サイドバーを開閉区画 (SESSIONS / ROOMS / GLOBALS) に再編し、GLOBALS に接続先切替・バージョン・Claude Code 更新を置く
+# DR-0043: サイドバーを開閉区画 (SESSIONS / GLOBALS) に再編し、GLOBALS に接続先切替・バージョン・Claude Code 更新を置く
 
 - Status: Accepted (2026-10-28、kawaz 裁定) — ✅ 実装済み (§1〜§5 のサイドバーの区画の列 (`SidebarFold`) と GLOBALS、§6 の op `claude_update`、§7 の `webuiUrlsOf`、§8 の `ping` の `webui_urls` / `claude_version` と `ev: "claude_version"`、§9 の SESSIONS のクイックフィルタ、§10 の SESSIONS の owner → 組の木、§11 のセッションのブックマーク、§12 の Errors / Waiting)
 - Date: 2026-10-28
@@ -45,12 +45,12 @@ flowchart TD
 
 ### 1. サイドバーは開閉できる区画の列にする
 
-- サイドバーの一覧段を開閉可能な区画の列とし、SESSIONS・ROOMS・GLOBALS の 3 区画を並べる
+- サイドバーの一覧段を開閉可能な区画の列とし、SESSIONS・GLOBALS の区画を並べる (ROOMS の区画は [DR-0076](./DR-0076-remove-room-code.md) で削除した)
 - 各区画は見出し (1 行) と本体 (展開時のみ表示) からなり、見出しクリックで開閉を切り替える
 - 各区画は独立して開閉でき、複数同時に開いてよい (排他にしない)
-- 初期表示は一番上の SESSIONS のみ開き、ROOMS と GLOBALS は閉じる。ROOMS の「展開時に一覧取得」する挙動はそのまま引き継ぐ
+- 初期表示は一番上の SESSIONS のみ開き、GLOBALS は閉じる
 - GLOBALS の開閉状態は `sessionStorage` (`ccmsg.sidebarFold.sidebar-globals`、値は `open` / `closed`) に保存し、同一ウィンドウの再読み込みでは直前の状態を維持する (kawaz 2026-11-10: この程度の高さなら PC では開いたままにしたく、スマホでは閉じておくことが多い)。ウィンドウ単位の状態のため `localStorage` には保存せず、未操作のウィンドウは初期表示 (閉じる) から始まる
-- SESSIONS と ROOMS の開閉状態は保存せず、新規ウィンドウ・再読み込みのたびに初期表示へ戻す。Status タブの ENV fold ([DR-0020](./DR-0020-session-status-tab.md) Addendum 2026-11-09) や ROOMS の fold と同様であり、URL 文法にも fold 開閉は載せない ([webui-url-grammar](../design/webui-url-grammar.md))
+- SESSIONS の開閉状態は保存せず、新規ウィンドウ・再読み込みのたびに初期表示へ戻す。Status タブの ENV fold ([DR-0020](./DR-0020-session-status-tab.md) Addendum 2026-11-09) と同様であり、URL 文法にも fold 開閉は載せない ([webui-url-grammar](../design/webui-url-grammar.md))
 - グローバルヘッダには何も追加しない (スマホ幅で余裕が無いため)
 
 ### 2. 見出しのボタンは開閉を動かさない (構造で保証する)
@@ -69,16 +69,16 @@ flowchart TD
   - 本体は `<div class="sidebar-fold-body" role="region" aria-labelledby>` とし、閉じている間は `hidden`
 - 開閉状態はコンポーネントの state (boolean 1 つ、初期値 `defaultOpen`) で管理し、見出し button の click ハンドラで切り替える。Effect は使わない
 - ページ内検索で閉じた本体内の語がヒットした際に自動で開くよう、`hidden="until-found"` と `beforematch` を使う。Safari での動作は未検証だが、未対応環境でも通常の `hidden` と同じく隠れる
-- 区画 id は `#sidebar-sessions` / `#sidebar-rooms` / `#sidebar-globals` とする。従来の `#sessions-panel` / `#rooms-panel` はサイドバーフォームの `panel` (`state.sidebarPanel`) と語が衝突するため改める
-- 見出しテキストは Sessions / Rooms (読み取り専用) / Globals とし、従来どおり CSS で大文字表示する
+- 区画 id は `#sidebar-sessions` / `#sidebar-globals` とする。従来の `#sessions-panel` はサイドバーフォームの `panel` (`state.sidebarPanel`) と語が衝突するため改める
+- 見出しテキストは Sessions / Globals とし、従来どおり CSS で大文字表示する
 - 命名根拠: 本 UI では開閉区画を一貫して fold と呼ぶ (`Fold.tsx`、`fold-open-store.ts`、Status タブの ENV fold)。WAI-ARIA APG では、サイドバーの列全体が Accordion (複数同時展開可)、各区画が Disclosure に相当する
 - 開閉部品は `Fold` (`<details>`、見出しボタンなし) と `SidebarFold` (見出しボタン群あり) の 2 種類とし、使い分けをそれぞれの doc comment に明記する
 
 ### 4. 上に付く区画と下に付く区画はサイドバーのレイアウトで決める
 
-- 上寄せ・下寄せは `SidebarFold` の prop にせず、サイドバーの CSS で決める。一覧段を `display: flex; flex-direction: column` とし、SESSIONS と ROOMS を上から並べ、GLOBALS は `margin-top: auto` で下端に固定する
+- 上寄せ・下寄せは `SidebarFold` の prop にせず、サイドバーの CSS で決める。一覧段を `display: flex; flex-direction: column` とし、SESSIONS を上に置き、GLOBALS は `margin-top: auto` で下端に固定する
 - 開いている区画の本体が見出し以外の残り高さを分け合い、各本体が独自の縦スクロールを持つ (`min-height: 0` + `overflow-y: auto`)。段全体の 1 本スクロールにはせず、長い SESSIONS が GLOBALS を画面外へ押し出さないようにする
-- 高さを分け合うのは一覧区画 (SESSIONS・ROOMS) のみとし、GLOBALS の本体は中身の高さだけを取る。GLOBALS は数行しか無いため、一覧行を圧迫しないよう CSS で区画 id を名指して指定する
+- 高さを取るのは一覧区画 (SESSIONS) のみとし、GLOBALS の本体は中身の高さだけを取る。GLOBALS は数行しか無いため、一覧行を圧迫しないよう CSS で区画 id を名指して指定する
 
 ### 5. GLOBALS に置くもの
 
@@ -271,7 +271,7 @@ flowchart TD
 
 - Status タブから daemon バージョン行 (`.status-daemon-version`) が削除され、Status タブはセッション固有情報のみになる
 - サイドバーの一覧段は 1 本の縦スクロールから区画ごとの個別スクロールへ変わる
-- 縦積みレイアウト (フォーム上・一覧下) の既定一覧高さ (`SIDEBAR_LIST_DEFAULT_PX`) は 292px。ROOMS / GLOBALS 見出しが下に並ぶ分、2 行 + 3 行目の一部が見える高さが増える (390×844 実測: 上端から 1 行目 71px、行ピッチ 59px、SESSIONS 本体下 80px、[findings](../findings/2026-10-28-dr-0043-verify.md))
+- 縦積みレイアウト (フォーム上・一覧下) の既定一覧高さ (`SIDEBAR_LIST_DEFAULT_PX`) は 255px。GLOBALS の区画が下に並ぶ分を足し、2 行 + 3 行目の一部が見える高さにする (390×844 実測: 上端から 1 行目 71px、行ピッチ 59px、[findings](../findings/2026-10-28-dr-0043-verify.md)。SESSIONS 本体下は GLOBALS の区画と余白で 43px、[DR-0076](./DR-0076-remove-room-code.md))
 - リンク URL は Origin 設定の並び順で決まる規則が明文化された。tailscale serve 自動許可は file Origin より前に並ぶため、tailscale serve 稼働中は file Origin を先頭にできない (`CCMSG_HTTP_ALLOW_ORIGIN` は先頭に置けるが、env 無しで再起動されると消える、`origins-file.ts` 冒頭)
 - protocol は op `claude_update`、`ping` 応答の optional field 2 つ (`webui_urls`、`claude_version`)、stream event 1 つ (`ev: "claude_version"`) が増える。未知のクライアントは `v.object` で field を無視する
 - daemon にホストの Claude Code バイナリ更新機能が入る (user role 限定、稼働プロセス無影響、次回起動セッションから反映)

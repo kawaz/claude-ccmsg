@@ -21,7 +21,6 @@
 | [DR-0001](./DR-0001-central-daemon-architecture.md) | Accepted | 一部 置き換わる予定 | 中央デーモン構成の骨格（v2 で single host は mesh、room は protocol-v2 §2.1 に置換予定） |
 | [DR-0002](./DR-0002-daemon-supervision.md) | Accepted | 置き換わる予定 | daemon の監視・起動・ライフサイクルと互換方針（v2 は常駐登録へ移行予定） |
 | [DR-0003](./DR-0003-wire-protocol.md) | Accepted | 契約に吸収 | wire プロトコルと room 意味論（v2 では room 語彙を廃止） |
-| [DR-0006](./DR-0006-id-scheme-v2.md) | Accepted | 契約に吸収 | ID 体系 v2（member ID を `u` / `a` 名前空間に分離） |
 | [DR-0008](./DR-0008-workspace-file-access.md) | Accepted | 契約に吸収 | ワークスペースのファイルアクセス（`fs_list` / `fs_read`） |
 | [DR-0009](./DR-0009-session-transcript-access.md) | Accepted | 契約に吸収 | セッション transcript アクセス（`transcript_read`） |
 | [DR-0010](./DR-0010-timeline-markdown-rendering.md) | Accepted | webui へ移管 | Timeline の Markdown 描画（SVG / Mermaid / TeX 数式・編集プレビュー含む） |
@@ -42,12 +41,12 @@
 | [DR-0033](./DR-0033-webui-color-system.md) | Proposed | webui へ移管 | webui カラーシステム（3 層導出とテーマエディタ） |
 | [DR-0034](./DR-0034-peer-socket-injection.md) | Accepted / 実装済 | 置き換わる予定 | daemon による宛先 peer messaging socket への直接注入 |
 | [DR-0035](./DR-0035-user-input-via-composer-fill.md) | Accepted (✅ 実装済み) | 据え置き | webui 入力の composer fill + Enter 送信（1on1 room 廃止） |
-| [DR-0036](./DR-0036-retire-rooms-for-p2p.md) | Accepted (✅ 実装済み) | 据え置き | room 廃止と sid 宛 P2P 直送への移行（既存 room ログは読み取り専用） |
+| [DR-0036](./DR-0036-retire-rooms-for-p2p.md) | Accepted (✅ 実装済み) | 据え置き | room 廃止と sid 宛 P2P 直送への移行（room の閲覧と残りのコードの削除は DR-0076） |
 | [DR-0038](./DR-0038-json-is-parsed-by-schema.md) | Accepted (✅ 実装済み) | 据え置き | valibot スキーマによる境界パース・型導出と `as` / `any` / `!` 禁止 |
 | [DR-0039](./DR-0039-all-mods-and-typed-tools.md) | Accepted (✅ 実装済み) | 据え置き | hooks module への一本化と typed tool 化（`send` / `say` / `peers` 等）、teammate 待機通知の注記 |
 | [DR-0040](./DR-0040-permit-request-tool.md) | Accepted (✅ 実装済み) | 据え置き | auto mode の許可依頼 tool `permit` と `.claude/settings.local.json` への allow ルール適用 |
 | [DR-0041](./DR-0041-request-model-effort-override.md) | Accepted (✅ 実装済み) | 据え置き | 稼働中セッションの model / effort 動的上書き（単発 / 通し） |
-| [DR-0043](./DR-0043-sidebar-folds-and-globals.md) | Accepted (✅ 実装済み) | 据え置き | サイドバーの開閉区画化、GLOBALS、クイックフィルタ、1 本のセッションツリーとブックマーク |
+| [DR-0043](./DR-0043-sidebar-folds-and-globals.md) | Accepted (✅ 実装済み) | 据え置き | サイドバーの開閉区画化 (SESSIONS / GLOBALS)、GLOBALS、クイックフィルタ、1 本のセッションツリーとブックマーク |
 | [DR-0044](./DR-0044-turn-abort.md) | Accepted (✅ 実装済み) | 据え置き | webui からの main turn 中断（`turn_abort` / `$.turn.abort`） |
 | [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) | Accepted (✅ 実装済み) | 据え置き | transcript 行 push の正本化、daemon での `say` / `permit` 発声と読み上げ辞書 |
 | [DR-0046](./DR-0046-module-op-over-http.md) | Accepted (✅ 実装済み) | 据え置き | hooks module から daemon への `http.sock` (`POST /op`) 経路（DR-0071 移行前の旧版向けとして併存） |
@@ -78,6 +77,7 @@
 | [DR-0073](./DR-0073-agent-timeline-links-and-scroll.md) | Accepted (✅ 実装済み) | 据え置き | エージェントの Timeline (claude の subagent と agy) (kawaz 2026-12-07)。agy の会話の TL は子も孫も `/s/<sid>/timeline/agent/agy/<conversationId>` (今の形のまま、親を URL に入れない) で、daemon はその id がセッションの始めた会話かその子孫かを親の記録から辿って確かめてから返す。main と同じメッセージごとのリンク (吹き出しのクリックで URL をその位置に置き換え、位置の付いた URL でそこへスクロール。subagent は main と同じ位置の文法、agy は transcript の `step_index`)、開いた時は一番下 (URL の位置が優先)、main と同じ一番下へのボタン。エージェントの TL では fold の中の file・ccmsg・SendMessage の項目を既定で開かない (main の既定は変えない、重さの原因は未計測) |
 | [DR-0074](./DR-0074-macos-login-identity.md) | Accepted (✅ 実装済み) | 据え置き | セッションと daemon が属する macOS のログイン (`bootsessionuuid` と `asid`) を保持する。各セッションの値は daemon が run の接続の相手から `LOCAL_PEERTOKEN` で読み取り、`ccmsg peers` に含め、tool `peers` には含めない。「現在のログイン」(daemon と同じ利用者の GUI のログイン) は `launchctl print user/<uid>` の `gui asid` を、別のログインの接続・利用者の hello・セッションの起動の直前・60 秒ごとに読み取り、変化を Web UI に push する。Status 画面に `BOOTSESSIONUUID` と `ASID` を常に表示し、現在のログインと異なる場合のみ警告と再起動を促すメッセージを表示し (遠隔接続のセッションも対象)、Timeline の末尾にもメッセージを表示する。エージェントには通知しない。daemon は現在のログインのクライアントの `ensureDaemon` (経路 A) と、opt-in で登録するログイン時の launchd のジョブ (`ccmsg service register`、ログインシェルの環境で起動、`KeepAlive` なし) で現在のログインで起動し直し、各セッションは自動で再起動しない。中継プロセスは daemon の停止で自動で起動し直すが、`asid` は変わらない |
 | [DR-0075](./DR-0075-webui-history-stacking.md) | Accepted (✅ 実装済み) | 据え置き | webui のブラウザの履歴の積み方 (kawaz 2026-12-08)。既定は push (セッションのタブの切替・Files 内でのファイルの選択・サブエージェントの Timeline の「呼び出し元に戻る」・`/usage` の期間と日数を含む)。同じ Timeline の中で位置・`filter`・`seek` のみが変わる遷移は、どの操作からでも `navigate` の listener が replace にし、表示中の URL への遷移は何もしない。自動の正規化・復元は push / replace で新規に到達したエントリのみ (戻る / 進む・リロードでは書き換えない、到達の種類はエントリ単位で記録)、存在しない対象への戻る / 進むは取り消さない。サイドバーのパネルの開閉は URL に載せず (store と sessionStorage)、閉じる時にそのパネルの `sb.*` を replace で外し、`sb.*` 付きの URL への新規の到達でそのパネルを開く。Files の編集は `?edit=true` の URL を持ち、開始は push、保存・キャンセルでの終了は直前が同じファイルの閲覧なら戻り、そうでなければ replace。未保存の変更がある間は編集の画面の枠の色を変える |
+| [DR-0076](./DR-0076-remove-room-code.md) | Accepted (✅ 実装済み) | 据え置き | room 関連の機能を UI とコードからすべて削除する (kawaz 2026-12-08)。Timeline の room ログからの全文の取得、dump の room のメッセージの復元と context の `rooms` 欄、transcript 内の room のメッセージの解釈も削除し、ccmsg の解釈は直送のみにする。`<dataDir>/rooms/` のファイルは残し、daemon は読み書きしない。過去の 1on1 のユーザの発言は transcript の通常のプロンプトの行に置換済み。トップページはセッションの選択を案内する文のみ、`rNmM` はテキストのまま、`/r/…` は未知のパス。終了コード 0 で直送の答えの形でない JSON を返した呼び出しは送信とみなさない |
 
 ## Superseded (一部)
 
@@ -88,7 +88,7 @@
 | [DR-0004](./DR-0004-webui-architecture.md) | §4 実装方式 → [DR-0005](./DR-0005-webui-frontend-architecture.md) / §5 locator → [webui-url-grammar](../design/webui-url-grammar.md) | 置き換わる予定 | webui アーキテクチャ（HTTP/WS トランスポートと UI） |
 | [DR-0005](./DR-0005-webui-frontend-architecture.md) | §1 action/reducer・§3 配信形態 → [DR-0032](./DR-0032-repo-split-protocol-first.md) §2.1 | webui へ移管 | webui フロントエンド構成（workspace 化を見込んだ器） |
 | [DR-0007](./DR-0007-path-installation.md) | §1 symlink・§2 自己更新 → [DR-0032](./DR-0032-repo-split-protocol-first.md) §2.2-4 | 対象外 | PATH への symlink インストールと自己更新（現行は §3 `version` のみ有効） |
-| [DR-0027](./DR-0027-tl-ccmsg-canonical-lookup.md) | §2.1 救済 parse → [DR-0038](./DR-0038-json-is-parsed-by-schema.md) §6 / §6.3 say 時刻差込 → [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §7 | webui へ移管 | Timeline の ccmsg 表示復元と AI 発 post/reply 表示 |
+| [DR-0027](./DR-0027-tl-ccmsg-canonical-lookup.md) | §1〜§4 room ログからの全文の取得 → [DR-0076](./DR-0076-remove-room-code.md) / §2.1 救済 parse → [DR-0038](./DR-0038-json-is-parsed-by-schema.md) §6 / §6.3 say 時刻差込 → [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §7 | webui へ移管 | Timeline の ccmsg 表示復元と AI 発 post/reply 表示 |
 
 ## 撤退
 

@@ -1,6 +1,6 @@
 # DR-0027: TL の ccmsg メッセージを daemon 一次情報で完全復元 (断片復元の廃止)
 
-Status: Accepted (kawaz が方針を直接指定)。§2.1 のうち、harness に切り詰められた event の行から r / mid / 本文を読み直す部分 (救済 parse) は [DR-0038](./DR-0038-json-is-parsed-by-schema.md) §6 が止めた: JSON として読めない行は ccmsg のメッセージにせず、その行はふつうの表示のまま見せる。§6.3 の say のバブルの出し方と既読は [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §7 が定める
+Status: Accepted (kawaz が方針を直接指定)。§1〜§4 (room ログからの全文の取得と room のメッセージの抽出) は [DR-0076](./DR-0076-remove-room-code.md) で削除した。現行は §6 (直送) のみ。§2.1 のうち、harness に切り詰められた event の行から r / mid / 本文を読み直す部分 (救済 parse) は [DR-0038](./DR-0038-json-is-parsed-by-schema.md) §6 が止めた: JSON として読めない行は ccmsg のメッセージにせず、その行はふつうの表示のまま見せる。§6.3 の say のバブルの出し方と既読は [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) §7 が定める
 Date: 2026-07-18
 Sponsor: kawaz
 
@@ -56,13 +56,13 @@ TL 上の ccmsg メッセージ表示は現在 transcript 内の断片 (subscrib
 - `ccmsg-mid` / `ccmsg-from` を持たない `<cross-session-message>` (Claude Code 本来の peer message) は対象外とする
 - 受け手がターン実行中に受信した場合は、`type:"user"` 行ではなく `type:"attachment"` 行 (`attachment.type:"queued_command"`, `attachment.origin.kind:"peer"`) の `attachment.prompt` に封筒が載る。これも配送行として扱い、`ts` はその行の timestamp を使う。同行の `rendered` (system-reminder) にも封筒が重複出力されるが読まない
 - 直前の `queue-operation` enqueue 行にも同じ封筒が載るが、配送行のみを数える
-- `ccmsg-from="user"` はユーザ発 (TL では `u1` の右寄せバブル・境界行、daemon では「最後のユーザ入力」に算入)。`sid` はセッション発 (TL では fold 内の peer バブル)
+- `ccmsg-from="user"` はユーザ発 (TL では右寄せのユーザのバブル・境界行、daemon では「最後のユーザ入力」に算入)。`sid` はセッション発 (TL では fold 内の peer バブル)
 - 本文全文が封筒内にあるため daemon `read` は不要。重複排除 (dedup) キーは `mid` (`direct-in|<mid>`) とする
 
 ### 6.2 送信 (Bash の `ccmsg post|reply|notify`)
 
 - Bash `tool_use` の command 先頭 (またはシェル区切り後) の `ccmsg` またはパス付き `…/ccmsg` に続く `post <sid> <text>` / `reply <mid> <text> [--to <sid>]` / `notify <text> [--about <sid>]` を検出する。本文は `'…'` / `"…"` / `\` を展開し、`$(…)`・バッククォート・heredoc など解釈しない構文は引数文字列をそのまま本文にする。`--help` 呼び出しは送信対象外とする
-- 対になる `tool_result` が `{}` または `{"delivered":…}` なら送信済み、`{"ok":…}` は room CLI 応答なので §4 の経路に任せて対象外、それ以外 (`is_error` 含む) は失敗として本文とともに理由を表示する。`tool_result` 未着は送信中として扱う
+- 対になる `tool_result` が `{}` または `{"delivered":…}` なら送信済み、終了コード 0 でそれ以外の JSON は送信していない呼び出し (一般の Bash の呼び出しとして表示し、送信として扱わない、[DR-0076](./DR-0076-remove-room-code.md) の統括の決定 8)、それ以外 (`is_error` 含む) は失敗として本文とともに理由を表示する。`tool_result` 未着は送信中として扱う
 - TL では「このセッション →」の peer バブルとして fold 内に表示する。dedup キーは `tool_use` id (`direct-out|<id>`)。宛先は `post` の `sid`、`reply` の `--to` (未指定ならユーザ) とする
 - `session-dump` では送信を `ccmsg-sent` (`meta.source:"direct"`, `op`, `status`, 失敗時 `error`)、受信を `ccmsg-received` (`meta.source:"direct"`, `mid`) として出力する
 

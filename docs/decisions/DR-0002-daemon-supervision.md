@@ -32,7 +32,7 @@ flowchart TD
 ### 1. Filesystem layout [提案]
 
 - **runtime**: `${XDG_STATE_HOME:-~/.local/state}/ccmsg/` — `daemon.sock` / `daemon.lock` / `daemon.pid` / `daemon.log`
-- **data**: `${XDG_DATA_HOME:-~/.local/share}/ccmsg/rooms/<room-id>.jsonl`
+- **data**: `${XDG_DATA_HOME:-~/.local/share}/ccmsg/dumps/` (dump の出力)。同じ dir の `rooms/` は daemon が読み書きしない ([DR-0076](./DR-0076-remove-room-code.md))
 - runtime と data を分離するのは、「消えて困るのは data だけ」を構造で示すためである。UDS のパス長制限 (macOS 104 bytes) にも収まる
 
 ### 2. 起動経路: daemon を起こすのは CLI の ensure-daemon だけ [kawaz]
@@ -97,13 +97,11 @@ daemon とクライアント間の契約 (`packages/protocol` のスキーマ) �
 ### 6. JSONL 耐久性と torn tail 回復 [提案]
 
 - 書き込みは `O_APPEND` の行単位追記とする。**fsync はレコード単位で行わず**、100ms debounce + idle flush とする。個人スケールでは ≤100ms の喪失窓を許容し、書き込みの単純性を優先する
-- **起動スキャン**: 各 room ファイルの最終行が JSON としてパース不能 (torn line) な場合、その部分行を `<room-id>.torn-<ts>` に退避してファイルを truncate し、`daemon.log` に記録する
-- `mid` 連番は起動スキャン時に各 room の最終 `msg` 行から復元する (連番の正はファイル内容)
 
 ### 7. Health / observability [提案]
 
 - protocol の `ping` → `pong` ([DR-0003](./DR-0003-wire-protocol.md)) を health check とする
-- `ccmsg status`: daemon の生存・version・uptime・pid・room 数・接続クライアント数・data dir を表示する
+- `ccmsg status`: daemon の生存・version・uptime・pid・接続クライアント数・data dir を表示する
 - `daemon.log`: 10 MB (`ROTATE_BYTES`) を超えたら 1 世代ローテーション (`daemon.log.1` へ rename) する。個人スケールでは数日〜数週で 10 MB に達せず、調査時に直前 1 世代が読めれば十分である。`ccmsg daemon run --foreground` でフォアグラウンドデバッグ起動ができる
 - 停止は明示的な `ccmsg daemon stop` で行う。**idle auto-shutdown は行わない** (常駐コストは極小であり、再 spawn 頻発の複雑性の方が高くつく)
 

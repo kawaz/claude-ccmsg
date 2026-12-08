@@ -26,7 +26,7 @@ flowchart TB
     end
     Wire["wire: request-* / response-* / stream-event / frame / session-status / userscript / project-auto-mode"]
     CCFiles["Claude Code 由来: transcript-* / agent-meta / workflow-run"]
-    CcmsgFiles["ccmsg ファイル・HTTP: storage-event / allowed-origins / say-dictionary / attachment-upload / paths"]
+    CcmsgFiles["ccmsg ファイル・HTTP: allowed-origins / say-dictionary / attachment-upload / paths"]
     Utils["共通ユーティリティ: search-query / file-search-query / webui-url / tree-order / version* / config-migration / ccmsg-address / ccmsg-direct-transcript"]
   end
 
@@ -63,7 +63,6 @@ flowchart TB
 | ファイル | 役割 / スキーマ | 主な読み手 |
 |---|---|---|
 | `request.ts` | リクエスト 1 行。`RequestBodySchema` (`op` variant)、`RequestEnvelopeSchema` (`request_id`)、`Request` / `RequestOp` / `REQUEST_OPS`、行パーサ `readRequest` (daemon と protocol major が異なる hello は `other_major_hello` として分離) | daemon |
-| `request-rooms.ts` | room ログ参照リクエスト (room は読み取り専用、[DR-0036](../decisions/DR-0036-retire-rooms-for-p2p.md) §2): `read` `room_history` `rooms` | daemon |
 | `request-sessions.ts` | セッション関連リクエスト: `hello` (同一 major 用と、他 major を拒否するための最小形) `subscribe` `peers` `notify` `say_read` `send_message` `peer_list` `dir_tree` `session_launch` `launch_tool` `session_launcher_config` `session_kill` `session_restart` `session_rename` `user_prompt` `user_message` `request_override` `turn_abort` `sidecar_reply` `sidecar_hello` `session_facts` `session_env` `session_search` `fork_origin` `session_dump_file` `agents` `session_status` `session_status_subscribe` `session_status_unsubscribe` `session_errors` | daemon |
 | `request-files.ts` | ファイル操作リクエスト: `fs_list` `fs_read` `fs_read_external` `fs_list_workspace` `fs_read_workspace` `fs_create` `fs_delete` `fs_edit` `fs_stat_batch` `fs_find` `sandbox_grant` `sandbox_grant_svg` `sandbox_revoke` | daemon |
 | `request-transcripts.ts` | transcript リクエスト: `transcript_read` `transcript_subscribe` `transcript_unsubscribe` `client_trace` | daemon |
@@ -71,7 +70,7 @@ flowchart TB
 | `userscript.ts` | webui ユーザスクリプト ([DR-0057](../decisions/DR-0057-webui-userscript.md)): `userscript_read` `userscript_write` `userscript_load` `userscript_delete` のリクエスト / レスポンス、ソース長上限 | daemon、webui |
 | `project-auto-mode.ts` | プロジェクトごとの autoMode ([DR-0063](../decisions/DR-0063-project-auto-mode.md)): `project-auto-mode.json`、`project_auto_mode_read` `project_auto_mode_write` `auto_mode_defaults_read` のリクエスト / レスポンス、`ev: "project_auto_mode"`、user settings と `claude auto-mode defaults` のリスト読取、項目・settings サイズ上限 | daemon、webui |
 | `response.ts` | レスポンス定義。`RESPONSE_SCHEMAS` (op → 成功レスポンススキーマ)、`ErrorResponseSchema` (`ok: false`)、`ResponseOf<Op>` / `ReplyOf<Op>` | CLI、webui (`frame.ts` 経由) |
-| `response-rooms.ts` / `response-sessions.ts` / `response-files.ts` / `response-transcripts.ts` / `response-host.ts` | リクエストと同じ話題分割による op ごとの成功レスポンス | CLI、webui |
+| `response-sessions.ts` / `response-files.ts` / `response-transcripts.ts` / `response-host.ts` | リクエストと同じ話題分割による op ごとの成功レスポンス | CLI、webui |
 | `session-status.ts` | transcript・周辺ファイル・hooks module の事実を daemon が集約したセッション状態 (`SessionStatusSnapshotSchema`: TODO・workflow・background・context 使用量・agent tree・外部ファイル・API エラー)。`session_status` 系レスポンスおよび `ev: "session_status"` の本体 | webui (daemon が生成) |
 | `stream-event.ts` | subscribe 済み接続へ daemon が送る push (`ev` variant、`StreamEventSchema`) | CLI、webui |
 | `frame.ts` | daemon 出力の 1 行を読む `readDaemonFrame`。push とレスポンスを判別し、レスポンスは op を知る呼び出し元が `reply(op)` で該当スキーマを適用する (行自体には op 名が含まれないため) | CLI、webui |
@@ -111,7 +110,6 @@ ccmsg 自身が書き出して別プロセスが読むデータ構造。両端�
 
 | ファイル | 役割 / スキーマ | 主な読み手 |
 |---|---|---|
-| `storage-event.ts` | room の JSONL 1 行 (`StorageEventSchema`: `type` variant = member / leave / msg / next / prev / title / archive / kind / say / say_read)。room ログは読み取り専用で、同じ event が `room_history` レスポンスに入る | daemon、webui (`room_history` 経由) |
 | `session-files.ts` | `ccmsg sidecar begin` が書く `<state dir>/sessions/<sid>.json` (`SessionStateFileSchema`) | CLI |
 | `allowed-origins.ts` | `<config dir>/allowed-origins.json` | CLI (`ccmsg origins`)、daemon |
 | `say-dictionary.ts` | `<config dir>/say-dictionary.tsv` の行 (`word<TAB>読み`) と発声前のテキスト置換 ([DR-0045](../decisions/DR-0045-say-speaks-in-tool-shown-from-transcript.md) §6)。手編集しやすいよう TSV 形式。行パース・同梱辞書との重ね合わせ・置換は純関数としてここに置き、ファイル読込と発声は daemon が担う | daemon (say の `tool_use` と許可依頼の音声) |
@@ -153,14 +151,6 @@ ccmsg 自身が書き出して別プロセスが読むデータ構造。両端�
 4. **Other の有無**: 外部プログラムが種類を増やす variant なら `otherThan` + `isKnown*` で Other を受け、ccmsg 管理の variant なら受けない (未知の種類は失敗)
 5. **bundle 制約**: hooks module が参照するスキーマは、valibot と protocol 内の他スキーマ以外を import しない
 
-## id の語彙
-
-room のログ (`StorageEvent`) における `from` / `to` / member の `id` は、人とエージェントを接頭辞で区別する ([DR-0006](../decisions/DR-0006-id-scheme-v2.md))。Unix の UID とは無関係である。room は読み取り専用 ([DR-0036](../decisions/DR-0036-retire-rooms-for-p2p.md) §2) であり、この語彙は既存ログおよび過去 transcript に残る room メッセージを読むために維持している。
-
-- `u1` (`ADMIN_ID`): User (kawaz)。admin として全 room に member 行なしで暗黙参加する
-- `u2` 以降: guest (room ごとの member 行に `role: "guest"`)
-- `a1`, `a2`, …: room の agent member (参加順)
-
 ## 制約 / 前提
 
 - valibot 1.x を採用している ([DR-0038](../decisions/DR-0038-json-is-parsed-by-schema.md) §2)。`Output<S>` で深い readonly を自前定義しているのは、valibot の `v.readonly()` が 1 段しか効かず variant の option に pipe を付けられないため
@@ -171,6 +161,6 @@ room のログ (`StorageEvent`) における `from` / `to` / member の `id` は
 
 - [README-ja.md](../../README-ja.md) — ディレクトリ構成
 - [DR-0038](../decisions/DR-0038-json-is-parsed-by-schema.md) — スキーマによるパース規則、配置先 (§3)、型水準 (§5)、不変性 (§6)
-- [DR-0003](../decisions/DR-0003-wire-protocol.md) — wire protocol と storage event
+- [DR-0003](../decisions/DR-0003-wire-protocol.md) — wire protocol
 - [DR-0035](../decisions/DR-0035-user-input-via-composer-fill.md) — サイドカーと hooks module
-- [DR-0036](../decisions/DR-0036-retire-rooms-for-p2p.md) — room の廃止
+- [DR-0076](../decisions/DR-0076-remove-room-code.md) — room の機能の削除

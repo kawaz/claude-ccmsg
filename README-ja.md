@@ -92,7 +92,7 @@ daemon は既定で `http://127.0.0.1:8642` に Web UI を配信する。
 - **`btw` モード** — `btw` を有効にして送信すると、入力内容はセッションの会話を引き継いだ fork（セッションの ccmsg hooks module が起動する subagent）に渡り、回答は Web UI のみに、そのセッションの Timeline の質問位置の直後に表示される。質問も回答もセッション本体の会話には含まれない（[DR-0060](./docs/decisions/DR-0060-btw-mode.md)）
 - **macOS のログインの警告** — Status の「セッション情報」に、セッションのプロセスが属する macOS のログイン（`BOOTSESSIONUUID` と `ASID`）を常に表示する。ログアウト・ログインの後などで現在のログインと異なる場合のみ、Status に警告と再起動の案内を、そのセッションの Timeline の末尾にも再起動を促す行を表示する。エージェントの会話には通知しない（[DR-0074](./docs/decisions/DR-0074-macos-login-identity.md)）
 - **アクセス制御** — bind は既定で loopback のみ。ブラウザからの接続は `Origin` 検証で制御し、loopback と同ポート前段の `tailscale serve` は自動許可する（tailnet 経由のスマホ等からは追加設定不要）。他のリバースプロキシは `CCMSG_HTTP_ALLOW_ORIGIN`（カンマ区切り）で追加する。多層防御として送信元 IP allowlist（`CCMSG_HTTP_ALLOW`、既定 loopback）も併用し、`CCMSG_HTTP_BIND`（カンマ区切り `host:port`、`off` で無効）で bind 先を変更できる
-- **URL 構造** — 画面状態は URL で表現する（例: `/s/<sid>/timeline/…`、`/s/<sid>/files`、`/s/<sid>/status`、読み取り専用の過去 room ログ `/r/<room>`・`/r/<room>/m<mid>`）。詳細は [webui-url-grammar](./docs/design/webui-url-grammar.md)・[DR-0004](./docs/decisions/DR-0004-webui-architecture.md)
+- **URL 構造** — 画面状態は URL で表現する（例: `/s/<sid>/timeline/…`、`/s/<sid>/files`、`/s/<sid>/status`）。詳細は [webui-url-grammar](./docs/design/webui-url-grammar.md)・[DR-0004](./docs/decisions/DR-0004-webui-architecture.md)
 
 ## 音声通知（`say` / `permit`）と読み上げ辞書
 
@@ -107,7 +107,7 @@ daemon は既定で `http://127.0.0.1:8642` に Web UI を配信する。
 
 - **Single host** — 1 台のマシンで完結する構成で、federation なし。モバイルアクセスは Tailscale 経由の LAN 内リモートアクセスとして扱う
 - **プラグインと daemon のライフサイクル** — hooks module はセッション開始時・`/clear`・`/resume` 時に daemon が落ちていれば起動する（それ以外に daemon を起動するのは人が実行する `ccmsg` CLI のみ）。対話セッションでは 7 つの deferred tool（`send`・`say`・`peers`・`launch`・`permit`・`comment_reply`・`agy`）を登録し、セッションのコンテキストには初回 turn の前に短い案内（tool の description とプラグインの skill への誘導、および Web UI が図と数式を描画できること）のみを、会話ごとに 1 回と compaction 後にもう 1 回追加する
-- **ステートレスな配送と保存** — daemon はメッセージ本文を独自保存せず、送受信セッションの transcript を正本とする。過去の room ログ（`<data dir>/rooms/r<N>.jsonl`）は読み取り専用で閲覧のみ対応する（[DR-0036](./docs/decisions/DR-0036-retire-rooms-for-p2p.md)）。セッション間メッセージは宛先の peer messaging socket へ即時書き込み、到達したかを送信元に返す。未達メッセージの保留は行わない（[DR-0034](./docs/decisions/DR-0034-peer-socket-injection.md)・[DR-0039](./docs/decisions/DR-0039-all-mods-and-typed-tools.md) §3）
+- **ステートレスな配送と保存** — daemon はメッセージ本文を独自保存せず、送受信セッションの transcript を正本とする。`<data dir>/rooms/` は読み書きしない（[DR-0076](./docs/decisions/DR-0076-remove-room-code.md)）。セッション間メッセージは宛先の peer messaging socket へ即時書き込み、到達したかを送信元に返す。未達メッセージの保留は行わない（[DR-0034](./docs/decisions/DR-0034-peer-socket-injection.md)・[DR-0039](./docs/decisions/DR-0039-all-mods-and-typed-tools.md) §3）
 - **トランスポートと認証** — ローカルクライアントは UNIX Domain Socket（`daemon.sock`、`0600` + UID 検証）で通信する。hooks module は常駐子プロセス `ccmsg sidecar pipe` 経由で常時接続を 1 本張り、双方向の依頼と応答を多重化する。daemon は接続元プロセスの親 PID と `sessions/<pid>.json` を照合してセッションを認証する（[DR-0071](./docs/decisions/DR-0071-module-pipe-connection.md)。旧版 module 向けの `http.sock` も過渡期として併存、[DR-0046](./docs/decisions/DR-0046-module-op-over-http.md)）。Web UI は WebSocket (`/ws`) で同一プロトコルを話し、role を User に固定した上で loopback bind・IP allowlist・`Origin` 検証で保護する
 - **クライアント** — hooks module、ユーザ CLI（`peers`・`agents`・`dump`・`status`・`daemon`・`stop`・スクリプトから会話へ通知する `notify` 等）、および Web UI
 

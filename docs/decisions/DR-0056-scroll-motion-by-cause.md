@@ -35,8 +35,8 @@ flowchart LR
 
 以下は遅延や重なりを防ぐため必ず即時移動とする:
 
-- **末尾追従**: 行追記、初期表示、タブ再表示、「更新」後 (`useStickToBottom`)、room 末尾保持 (`RoomView`)
-- **位置復元**: 直リンク・戻る/進む・再オープン時の URL 位置着地 (`usePositionLanding`)、room 直リンク着地、Files ビューア位置復元
+- **末尾追従**: 行追記、初期表示、タブ再表示、「更新」後 (`useStickToBottom`)
+- **位置復元**: 直リンク・戻る/進む・再オープン時の URL 位置着地 (`usePositionLanding`)、Files ビューア位置復元
 - **高さ変化への位置維持**: 過去分読込 (日付帯 ↑ 探索中の読込含む)、fold 開閉、画像・markdown・highlight・翻訳の後伸長 (`useScrollHold` の再適用すべて)
 - **フィルタ切替の位置維持**: DR-0050 §6 (`useFilterScroll`)
 
@@ -50,7 +50,7 @@ flowchart LR
 ### 3. smooth の実行と着地確認
 
 - アニメーションはブラウザ標準の `scrollTo({ behavior: "smooth" })` に委ね、`requestAnimationFrame` の自前補間は作らない。即時移動は要素 CSS の `scroll-behavior` の影響を避けるため `behavior: "instant"` を明示する
-- TL と room のスクロールは既存の `useScrollHold` に集約し、smooth 開始と着地確認も同フックが一元管理する。呼び出し側は目標 `scrollTop` 算出関数と `cause` を渡す
+- TL のスクロールは既存の `useScrollHold` に集約し、smooth 開始と着地確認も同フックが一元管理する。呼び出し側は目標 `scrollTop` 算出関数と `cause` を渡す
 - 初回移動時のみ `cause === "user"` かつ現在位置と目標位置が異なる場合に smooth を開始する (同位置への smooth は `scrollend` が発火しないため)
 - smooth 移動中は内容高さ変化による上書きを行わず、`scrollend` 到達後に現在レイアウトで目標位置を再計算し、ずれがあれば即時補正してから通常の位置保持へ移行する
 - **途中発火 `scrollend` への対策**: Chromium は直前の即時スクロール由来や wheel 由来の `scrollend` を smooth 開始直後に出し、WebKit は scroll anchoring 調整の `scrollend` を途中に出す。そのため開始位置から動き出す前の `scrollend` は無視し、動いた後でも未到達なら次フレームで移動継続中か確認する
@@ -74,9 +74,6 @@ flowchart LR
 | 末尾追従・開いた時・初回読込・タブ再表示・「更新」後 (`useStickToBottom.ts`) | 機械 | machine |
 | 「過去分を上に / 下に読み込む」の位置維持 (`Timeline.tsx`、`scrollAnchor.ts`) | 読込 | machine |
 | フィルタ入退場時の寄せ (`useFilterScroll.ts`) | 位置維持 | machine |
-| room 末尾保持・初回末尾 (`RoomView.tsx`) | 機械 | machine |
-| room 直リンク着地 (ログ読込完了まで、`RoomView.tsx`) | 復元 | machine |
-| 描画済み room 内の別メッセージ遷移 (リンク・戻る/進む、`RoomView.tsx`) | 押下 | user |
 | Markdown 目次・文書内リンクで見出しへ (`markdown-view.tsx`) | 押下 | user |
 | 狭幅でのサイドバーと本文の往復 (☰、`App.tsx`) | 押下 | user |
 | 狭幅の初期横位置 (`App.tsx`) | 初期表示 | machine |
@@ -91,7 +88,7 @@ agent TL リンク (`/timeline/agent/...`) は別 TL を開く遷移のため、
 - **ユーザ介入** (wheel・touch・キー・スクロールバー `pointerdown`): 保持を解放し、現在位置への即時スクロールで進行中の smooth を明示停止する (Chromium 143 / WebKit 27.2 では wheel 後も programmatic smooth が元目標へ引き戻すため)
 - **新たな移動・追記追従・セッション切替**: 旧 smooth を停止して新しい移動へ切り替える
 - **タブ切替**: §3 の非表示処理で終了し、再表示時に即時補正する
-- **末尾追従の誤発火防止 (`useStickToBottom`)**: smooth 途中は現在位置ではなく目標位置 (`movingTo()`) で最下部付近かを判定し、追記追従も行わない (末尾から ↑ で上へ動き出した直後に追記で引き戻されるのを防ぐ。⤓ 移動中の追記は `scrollend` 後の再計算で伸びた末尾へ着地する)。room の末尾判定も同様
+- **末尾追従の誤発火防止 (`useStickToBottom`)**: smooth 途中は現在位置ではなく目標位置 (`movingTo()`) で最下部付近かを判定し、追記追従も行わない (末尾から ↑ で上へ動き出した直後に追記で引き戻されるのを防ぐ。⤓ 移動中の追記は `scrollend` 後の再計算で伸びた末尾へ着地する)
 
 ## Alternatives Considered
 
@@ -126,4 +123,3 @@ agent TL リンク (`/timeline/agent/...`) は別 TL を開く遷移のため、
 - [DR-0054](./DR-0054-timeline-day-bands.md) §9 — 日付の帯の ↑ / ↓
 - [DR-0050](./DR-0050-timeline-notification-badges.md) §6 — フィルタの切り替えの位置合わせと「TL に移動」
 - [DR-0022](./DR-0022-in-view-search.md) §2.2 — 画面内検索の前へ・次へ
-- [DR-0004](./DR-0004-webui-architecture.md) §5 — room の直リンクの着地

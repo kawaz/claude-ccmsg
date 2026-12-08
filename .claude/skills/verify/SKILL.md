@@ -62,7 +62,7 @@ Pool design notes (`docs/findings/2026-11-02-verify-cwd-pool.md`):
 
 ## Safety: never deliver into a session kawaz is using
 
-Even an isolated daemon delivers directly into a real session's harness socket if it receives a `hello` (with `role: "session"`), room member, or `send_message` targeting that session's sid and config dir. Delivering into a dedicated test session is fine; delivering into kawaz's active working session is never acceptable.
+Even an isolated daemon delivers directly into a real session's harness socket if it receives a `hello` (with `role: "session"`) or `send_message` targeting that session's sid and config dir. Delivering into a dedicated test session is fine; delivering into kawaz's active working session is never acceptable.
 
 - **Use a dedicated test session**: Launch one in a throwaway jj workspace or temp directory with `--name "🤖ccmsg-verify-<topic>"` (the `🤖` prefix marks bot-run test sessions in `ccmsg peers`, hyoui, and the web UI). Stop it and forget the workspace when finished. (A fake harness socket in the temp base is also fine when a full Claude process is unnecessary.)
 - **Never reuse existing sids**: Never copy a sid from `ccmsg peers`, `sessions/*.json`, or a transcript path into a `hello` or `send_message` target.

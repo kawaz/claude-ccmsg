@@ -4,6 +4,7 @@
 
 | DR | 概要 | 置き換え先 |
 | --- | --- | --- |
+| [DR-0006](DR-0006-id-scheme-v2.md) | ID 体系 v2 (room の member id を `u` / `a` 名前空間に分離) | [DR-0076](../DR-0076-remove-room-code.md) |
 | [DR-0011](DR-0011-to-delivery-filter.md) | room メッセージの `to` 配信フィルタとドラッグ＆ドロップ招待 | [DR-0036](../DR-0036-retire-rooms-for-p2p.md) §2 |
 | [DR-0012](DR-0012-room-archive-and-kick.md) | room のアーカイブと admin によるメンバー強制退出（kick） | [DR-0036](../DR-0036-retire-rooms-for-p2p.md) §2 |
 | [DR-0013](DR-0013-broadcast-room.md) | 全セッション自動参加の broadcast room | [DR-0036](../DR-0036-retire-rooms-for-p2p.md) §2 |

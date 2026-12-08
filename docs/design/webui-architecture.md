@@ -6,11 +6,11 @@
 
 ## 1. なぜ全体設計を書き直すか
 
-現状の webui は、店舗 (room 一覧 + room view) だった時期の構造のまま workspace (セッション一覧 / Timeline / Files / Status / 検索 / usage) へ拡張されたため、層の境界が無いまま機能が積み上がっている。症状として以下が観測されている。
+現状の webui は、workspace (セッション一覧 / Timeline / Files / Status / 検索 / usage) の機能が層の境界の無いまま積み上がっている。症状として以下が観測されている。
 
 - **無関係な component の再レンダー**: store が単一の `AppState` を丸ごと差し替え、購読に selector が無い (`useStoreState` = 全 action で全購読者を再レンダー)。App がルートで全状態を購読し props で配るため、どの action でもツリー全体が再レンダーされる。
 - **画面幅による DOM 構造の分岐**: 720px の閾値を CSS と JS の双方が持ち、同一概念 (サイドバー幅、フォームの親) が幅によって別要素・別キーになる箇所が残る。
-- **layout の都合がドメイン状態へ漏出**: `sidebarOpen` のような描画都合の値が、ドメイン状態 (rooms / peers / sessions) と同じ store・同じ reducer に同居している。
+- **layout の都合がドメイン状態へ漏出**: `sidebarOpen` のような描画都合の値が、ドメイン状態 (peers / sessions) と同じ store・同じ reducer に同居している。
 - **単一ファイルの肥大化**: `Timeline.tsx` が 4900 行、`store.ts` が 1300 行、`ws.ts` が 1060 行に達している。
 
 根本原因は「状態の粒度」と「層の責務」が未定義であることにあるため、個別修正ではなく層構造を先に定義する。
@@ -58,8 +58,7 @@ flowchart TD
 | 接続 | `connStatus`, `daemonInfo`, `versionMismatch` | hello / 切断 |
 | 能力 | `capabilities` = {translator, terminalGatewayUrl, llmUsage, llmStats, llmStatus, sandbox, fork} | hello 直後の 1 回 |
 | セッション一覧 | `peers`, `agents`, `sessionErrors`, `llmRequests`, `sessionBookmarks` | それぞれ別の push / ポーリング |
-| room (読み取り専用) | `rooms` (`Map<id, RoomState>`)、`roomList` | 一覧取得 (`rooms`) / room ログ取得 (`room_history`) |
-| 現在地 | `locator` = {view, sid, roomId, tab, mid, agent, unknownPath, missingTarget} | Navigation |
+| 現在地 | `locator` = {view, sid, tab, agent, unknownPath, missingTarget} | Navigation |
 | サイドバー | `sidebar` (= `sb.*` の URL 状態)、`sidebarPanel` (フォームパネルの開閉、URL に載せない) | Navigation (`sidebar`)、サイドバー自身 (`sidebarPanel`) |
 | セッション別 | `sessionTrees` (`Map<sid, tree>`)、`sessionStatuses` (`Map<sid, status>`) | transcript / status 購読 |
 | 表示設定 | `peerSortKey`, `usageTab`, `usagePeriod`, `usageDays` | ユーザ操作 (永続) |
@@ -67,7 +66,7 @@ flowchart TD
 
 規約:
 
-- **Map / Set を持つ signal の要素単位化**: `sessionTrees` のように sid ごとに独立して変化・参照されるものは `Map<sid, Signal<tree>>` とし、1 セッションの更新が他セッションの Timeline に波及しないようにする (`rooms` も同様)。
+- **Map / Set を持つ signal の要素単位化**: `sessionTrees` のように sid ごとに独立して変化・参照されるものは `Map<sid, Signal<tree>>` とし、1 セッションの更新が他セッションの Timeline に波及しないようにする。
 - **派生値は `computed`**: 現在のセッションの tree やセクション分けした一覧などは `computed` で定義し、component 内で毎回組み立てない。
 - **レイアウト値のモジュール分離**: レイアウト値は state 層に置くが、永続化分類が異なるためドメイン signal とは別モジュール (`layout-state.ts`) に分ける (§6)。
 

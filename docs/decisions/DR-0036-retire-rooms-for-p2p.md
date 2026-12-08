@@ -1,6 +1,6 @@
 # DR-0036: room を廃止し、セッション間メッセージを p2p (sid 宛の直送) にする
 
-- Status: Accepted (2026-10-09、kawaz 裁定) — ✅ 実装済み (§1 の直送、§2 の room の書き込み・配送・room storage・webui の room 操作の削除と読み取り専用の閲覧 (`rooms` / `room_history` / `read`、user role))。§3 の say の記録と未読は [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) が定める
+- Status: Accepted (2026-10-09、kawaz 裁定) — ✅ 実装済み (§1 の直送、§2 の room の機能の削除)。room の閲覧の UI とコードの削除と room ログのファイルの扱いは [DR-0076](./DR-0076-remove-room-code.md) が定める。§3 の say の記録と未読は [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) が定める
 - Date: 2026-10-06
 
 ## Context
@@ -26,7 +26,7 @@ kawaz 2026-10-06: 「room は廃止する予定。1on1 同様に。複数セッ�
 
 ### 2. room と room 前提の機能を削除する
 
-- 通常 room、broadcast room、room 系 op (`create_room` / `next_room` / `read` / `room_history` / `rooms` / `leave` / `invite` / `kick` / `archive_room` / `set_title`)、`to` 配信フィルタ、room id の `mid`、per-room `seq`、room storage を削除する (注: 既存 room の読み取り専用閲覧に要る `rooms` / `room_history` / `read` (`user` role) のみ §3 のとおり残す)
+- 通常 room、broadcast room、room 系 op (`create_room` / `next_room` / `read` / `room_history` / `rooms` / `leave` / `invite` / `kick` / `archive_room` / `set_title`)、`to` 配信フィルタ、room id の `mid`、per-room `seq`、room storage を削除する
 - 移行順序は「直送の送り口追加 → 利用側 (CLI・webui TL・dump・say) 移行 → room 削除」とし、稼働中セッション間の通信断を避ける
 - subscribe stream から room 配送を外し、`notify` / `net_online` / `keepalive` のみにする (後に DR-0039 §9 で session role の subscribe stream 自体を廃止)
 
@@ -36,7 +36,7 @@ kawaz 2026-10-06: 「room は廃止する予定。1on1 同様に。複数セッ�
 - **セッションから人への経路**: 新規経路は作らない。ユーザ入力は DR-0035 で composer から入り返信は TL に出る。セッションからの自発通知は PushNotification (TL に 🔔 表示、DR-0027 §6.3) で足りる (後に DR-0039 §3 / DR-0045 で `say` tool へ移行)
 - **一斉送信**: broadcast の代替は持たない。必要な場合は送り主が `ccmsg peers` の結果へ順に送る
 - **`say`**: room には載せず、発声・表示・既読は [DR-0045](./DR-0045-say-speaks-in-tool-shown-from-transcript.md) で規定する
-- **既存 room データ**: `rooms/r*.jsonl` は削除せず、webui に読み取り専用の最小閲覧機能 (一覧と本文) を残す。作成・投稿・招待・archive 等の書き込み UI・コードはすべて削除する
+- **既存 room データ**: `rooms/r*.jsonl` は削除せず残す。daemon は読み書きせず、閲覧の UI も持たない ([DR-0076](./DR-0076-remove-room-code.md))
 - **横断ビュー**: room 一覧に代わる横断ビューは作らず、セッション間のやり取りは各セッションの TL (送受信封筒の描画) で確認する
 
 ## Alternatives Considered
@@ -47,7 +47,7 @@ kawaz 2026-10-06: 「room は廃止する予定。1on1 同様に。複数セッ�
 ## Consequences
 
 - 変更範囲は広範: protocol の room 系型・op、daemon の `storage.ts` 全体と `server.ts` の room 系、CLI の room サブコマンド、webui の room 画面と URL (`/r/<id>`、`docs/design/webui-url-grammar.md`)、関連テスト 55 本、README
-- `packages/protocol/src/ccmsg-direct-transcript.ts` の `classifyCcmsgSendResult` は v1 CLI の `{"ok":…}` 応答を room CLI 応答とみなして除外しているため、直送応答の形式または判定ロジックを調整する
+- `packages/protocol/src/ccmsg-direct-transcript.ts` の `classifyCcmsgSendResult` は、直送の答えの形でない JSON を返した呼び出しを送信とみなさない ([DR-0076](./DR-0076-remove-room-code.md) の統括の決定 8)
 - DR-0001 §3–§6、DR-0003 §2 / §4–§6 の room log 前提部分、DR-0027 §1–§4 は本 DR で置き換わる。DR-0034 は宛先が room member から単一 `sid` に変わる
 - v1 plugin は当時 SKILL を持たず SessionStart hook も出力しないため、エージェントが直送を知る入口は封筒の返信行と CLI help となる (`ccmsg peers` の案内位置は実装時判断 → 後に DR-0039 で typed tool と skill へ移行)
 

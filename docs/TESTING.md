@@ -28,7 +28,7 @@
 - daemon との通信は `packages/daemon/test/helpers.ts` の `TestClient` を使用する。daemon が書き込んだ行は wire スキーマで読み取り（`readStreamItem`）、スキーマ外のフィールドは失敗とする。
 - `hello` 済み接続は同 `helpers.ts` の `sessionConn` / `userConn` で作成する。テストごとに connect と `hello` を書き直さない。fixture ディレクトリは `fixtureDir`、CLI の実行は `packages/cli/test/run-cli.ts` の `runCli` を使用する。
 - JSON を文字列のまま assert しない。行はスキーマまたは `jsonObjectOf` で読み取ってから比較する。
-- transcript / room の行は `packages/protocol/test/transcript-rows.ts` のビルダーで生成する。テストごとに行の構造を手書きしない。
+- transcript の行は `packages/protocol/test/transcript-rows.ts` のビルダーで生成する。テストごとに行の構造を手書きしない。
 - 送信フレームは `op` で引く。何番目か・何件目かで固定しない。
 - daemon の子プロセス起動（`startTestDaemon`）は、プロセスとして検証するテストにのみ使用する（環境変数で切り替わる振る舞い、lock / pid / 再起動、HTTP、agents poll）。wire 越しに検証する op（`hello` 済み接続の状態が必要なもの）は、同一プロセス内に起動した daemon（`startInProcessDaemon`）へ UDS で接続する。単一 op の応答のみを確認するテストは `packages/daemon/test/drive-request.ts` の `stubDaemon` で `handleRequest` を直接呼び出す。いずれも本番と同じ `createDaemon` で daemon を組み立てる。
 
@@ -73,7 +73,7 @@ happy-dom では再現しない振る舞い（実際の入力イベントの順�
 ## 命名と記述
 
 - テスト名は保証内容を仕様の語彙で書く。
-- 出典は DR 番号または `docs/findings/` のパスで書く。チャットの room 番号や mid はリポジトリ外で解決できないため書かない。
+- 出典は DR 番号または `docs/findings/` のパスで書く。チャットのメッセージの番号や mid はリポジトリ外で解決できないため書かない。
 - 過去の実装やバグの経緯はテストに書かない（commit log と DR に残す）。テストには現在の契約のみを書く。
 - 非 ASCII の制御文字（NUL 等）をテストファイルに生で書かない。`"\0"` のようにエスケープで書く（生で書くと VCS がバイナリ扱いして diff が読めない）。
 

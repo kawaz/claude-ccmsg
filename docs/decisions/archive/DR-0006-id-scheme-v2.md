@@ -1,10 +1,10 @@
 # DR-0006: ID 体系 v2 — member id を u/a namespace の型付き文字列に分離
 
-- **Status**: Accepted (2026-07-10 kawaz 確認「そのセッションが拾えてれば OK、記憶とも一致」)
+- **Status**: Superseded by DR-0076 (room の member id は room とともに削除した。元の Status: Accepted (2026-07-10 kawaz 確認「そのセッションが拾えてれば OK、記憶とも一致」))
 - **Date**: 2026-07-09
 - **Author**: kawaz (発掘・整理: AI agent)
-- **一次資料**: [docs/research/2026-07-04-kawaz-id-scheme-statements.md](../research/2026-07-04-kawaz-id-scheme-statements.md)
-- **関係 DR**: [DR-0003](./DR-0003-wire-protocol.md) の member identity (`uid` 整数、`0` = User 予約) を supersede。[DR-0004](./DR-0004-webui-architecture.md) §5 / [DR-0005](./DR-0005-webui-frontend-architecture.md) のロケータ・webui は本体系に追従
+- **一次資料**: [docs/research/2026-07-04-kawaz-id-scheme-statements.md](../../research/2026-07-04-kawaz-id-scheme-statements.md)
+- **関係 DR**: [DR-0003](../DR-0003-wire-protocol.md) の member identity (`uid` 整数、`0` = User 予約) を supersede。[DR-0004](../DR-0004-webui-architecture.md) §5 / [DR-0005](../DR-0005-webui-frontend-architecture.md) のロケータ・webui は本体系に追従
 
 ## 記述規約 (attribution)
 
