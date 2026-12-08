@@ -236,6 +236,13 @@ describe("inactive を表示 (DR-0072 §5・§9・§18)", () => {
     );
   });
 
+  test("on の間の並びは、動いている行 → inactive で終了していない行 → 終了した行 (DR-0072 §4)", async () => {
+    const root = await mount(MIXED);
+    await act(() => checkbox(root).click());
+    // done と odd は同じ時刻で、done が先に渡されるが、終了した done は最後。
+    expect(labels(root)).toEqual(["main", "working", "idle-recent", "odd", "idle-old", "done"]);
+  });
+
   // 30 分の idle の判定は、経過時間の表示の秒の tick で行う (DR-0072)。
   test("30 分を過ぎた idle は、秒の tick で隠れる", async () => {
     jest.useFakeTimers();
@@ -552,6 +559,31 @@ describe("ラベル (DR-0072 §2)", () => {
       "agent-tree-row-inactive",
     ]);
     expect(root.querySelector(".agent-tree-row .status-teammate-dot")).toBeNull();
+  });
+
+  // 打ち消し線 (app.css) を付ける部品: ラベルの model の名前と、リンクの中の名前の
+  // span。fork の印と経過時間は名前の span の外。打ち消し線そのものの描画は
+  // E2E (end-agents.e2e.ts) で確認する。
+  test("行の名前はリンクの中の .agent-tree-name で、fork の印と経過時間はその外", async () => {
+    const root = await mount(
+      withAgents([
+        sub({
+          agent_id: "f",
+          agent_type: "fork",
+          description: "forked-done",
+          state: "completed",
+          last_activity_ms: NOW,
+        }),
+      ]),
+    );
+    await act(() => checkbox(root).click());
+    const row = rowNamed(root, "forked-done");
+    expect(row.classList.contains("agent-tree-row-ended")).toBe(true);
+    const name = row.querySelector(":scope > .agent-tree-label > .agent-tree-name");
+    expect(name?.textContent).toBe("forked-done");
+    expect(name?.querySelector(".agent-tree-fork, .agent-tree-elapsed")).toBeNull();
+    expect(row.querySelector(":scope > .agent-tree-engine > .agent-tree-model")).not.toBeNull();
+    expect(partsOf(row)).toEqual(["engine", "elapsed", "fork", "label"]);
   });
 
   test("ラベルの幅の文字数は、表示中の行の model の名前のうち最長のもの", async () => {

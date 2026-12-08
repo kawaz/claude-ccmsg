@@ -52,3 +52,4 @@ created: 2026-12-08
 ## 対応
 
 - 2026-12-08: モックの案 C (クラス `C Cc` のカード) のとおりに agent の行を実装した (webui の `agent-tree-rows.ts`・`AgentTreePanel.tsx`・`app.css` の `.agent-tree-*`)。[DR-0072](../decisions/DR-0072-agent-tree-one-tree.md) の §2 (行の形) と §4 (並び) を書き換えた。モックと issue で決まっていなかった点は DR-0072 の「実装で仮に決めた点」に記載した
+- 2026-12-08: 「実装の後に決定した事項」の終了した行の打ち消し線と並びの 3 段階を実装した。終了した行は、ラベルの model の名前と行の名前 (リンクの中の `.agent-tree-name`) に文字色の打ち消し線を付ける (fork の印と経過時間には付けない)。各層の並びの最初のキーを、動いている行 → inactive で終了していない行 → 終了した行にした (`agent-tree-rows.ts` の `sortLayer`)。[DR-0072](../decisions/DR-0072-agent-tree-one-tree.md) の §2 と §4 を書き換え、分からない state の行の段と `?` の打ち消し線を「実装で仮に決めた点」に記載した。表示する子孫が 0 の行のカウンターは変更していない

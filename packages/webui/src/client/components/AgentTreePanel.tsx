@@ -256,9 +256,11 @@ function AgentRow({ row }: { row: AgentRowView }) {
           </span>
         ) : null}
         {/* 子の無い行のラベルの上は名前のリンクの当たりが覆うため、ラベルの
-            title (model と effort) をリンクの title にも含める。 */}
+            title (model と effort) をリンクの title にも含める。終了した行の名前の
+            打ち消し線は .agent-tree-name に付け、リンクの下線 (hover と選択中の
+            行) と重ねる (app.css)。 */}
         <a class="agent-tree-label" href={row.href} title={`${row.name} (${engineTitle(row)})`}>
-          {row.name}
+          <span class="agent-tree-name">{row.name}</span>
         </a>
       </div>
       {open ? <Children rows={row.children} /> : null}

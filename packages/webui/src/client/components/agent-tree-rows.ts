@@ -159,8 +159,9 @@ export type DotView = { class: string; style?: string };
 const ENDED_STATES = new Set(["completed", "done", "stopped", "killed", "failed", "error"]);
 
 /** 行が終わったか: 終わっていない、終わった、error / failed で終わった。終わった
- * 行のラベルは tier と effort によらず灰色、error / failed の行は model の名前と
- * 名前の文字色を赤にする (DR-0072 §2)。 */
+ * 行のラベルは tier と effort によらず灰色で、model の名前と行の名前に打ち消し線を
+ * 付ける。error / failed の行は model の名前と名前の文字色を赤にする (DR-0072
+ * §2)。並びでは終わった行を最後の段に置く (§4)。 */
 export type RowEnd = "none" | "ended" | "error";
 
 function endOf(state: string): RowEnd {
@@ -388,10 +389,19 @@ export function labelChars(
   return chars;
 }
 
-/** 各層の並び (DR-0072 §4): agent の形の行を inactive でないもの → model の
- * tier → effort の高い順 → model の系統の順 → 最後に動いた時刻の新しい順で
- * 並べ、その後に run と phase の行を最後に動いた時刻の新しい順で並べる (追加の
- * 決定 1)。同じ順位は渡された順 (daemon の並び) のまま。 */
+/** 並びの最初のキー (DR-0072 §4): 動いている行 (inactive でない) → inactive で
+ * 終了していない行 → 終了した行。分からない state の行は終了した行にしない
+ * (inactive で終了していない行)。 */
+function stageRank(row: AgentRowView, inactive: ReadonlySet<string>): number {
+  if (!inactive.has(row.key)) return 0;
+  return row.end === "none" ? 1 : 2;
+}
+
+/** 各層の並び (DR-0072 §4): agent の形の行を動いている行 → inactive で終了して
+ * いない行 → 終了した行、その中を model の tier → effort の高い順 → model の
+ * 系統の順 → 最後に動いた時刻の新しい順で並べ、その後に run と phase の行を
+ * 最後に動いた時刻の新しい順で並べる (追加の決定 1)。同じ順位は渡された順
+ * (daemon の並び) のまま。 */
 export function sortLayer(
   rows: readonly TreeRowView[],
   inactive: ReadonlySet<string>,
@@ -411,7 +421,7 @@ export function sortLayer(
       : 0);
   const sortedAgents = agentRows.toSorted(
     (a, b) =>
-      Number(inactive.has(a.key)) - Number(inactive.has(b.key)) ||
+      stageRank(a, inactive) - stageRank(b, inactive) ||
       tierRank(a.model) - tierRank(b.model) ||
       effortRank(a.effort) - effortRank(b.effort) ||
       byModel(a, b) ||

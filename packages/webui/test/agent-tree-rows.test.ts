@@ -393,18 +393,27 @@ describe("各層の並び (DR-0072 §4・§11)", () => {
     ]);
   });
 
-  test("同じ tier・effort・系統の行は、inactive でないものが先、その中は最後に動いた時刻の新しい順", () => {
+  test("同じ tier・effort・系統の行は、動いている行 → inactive で終了していない行 → 終了した行、その中は最後に動いた時刻の新しい順", () => {
     const rows = [
-      rowOf({ name: "ended-new", model: "opus", activity: "ended", at: NOW - 1_000 }),
+      rowOf({ name: "ended-new", model: "opus", activity: "ended", end: "ended", at: NOW - 1_000 }),
       rowOf({ name: "working-old", model: "opus", activity: "working", at: NOW - 60_000 }),
+      rowOf({ name: "ended-old", model: "opus", activity: "ended", end: "ended", at: NOW - 9_000 }),
       rowOf({ name: "working-new", model: "opus", activity: "working", at: NOW - 1_000 }),
+      rowOf({
+        name: "idle-staler",
+        model: "opus",
+        activity: "idle",
+        at: NOW - 2 * IDLE_INACTIVE_MS,
+      }),
       rowOf({ name: "idle-stale", model: "opus", activity: "idle", at: NOW - IDLE_INACTIVE_MS }),
     ];
     expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
       "working-new",
       "working-old",
-      "ended-new",
       "idle-stale",
+      "idle-staler",
+      "ended-new",
+      "ended-old",
     ]);
   });
 
@@ -432,8 +441,9 @@ describe("各層の並び (DR-0072 §4・§11)", () => {
   });
 });
 
-// 並びは強さの順 (kawaz 2026-12-08): inactive でないものが先 → tier → effort の高い順
-// → model の系統の順 → 最後に動いた時刻の新しい順。
+// 並びは強さの順 (kawaz 2026-12-08): 動いている行 (inactive でない) → inactive で終了
+// していない行 → 終了した行 → tier → effort の高い順 → model の系統の順 → 最後に
+// 動いた時刻の新しい順。
 describe("並びのキーの順 (DR-0072 §4)", () => {
   test("inactive でないものが、tier によらず先", () => {
     const rows = [
@@ -443,6 +453,129 @@ describe("並びのキーの順 (DR-0072 §4)", () => {
     expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
       "haiku-working",
       "mythos-ended",
+    ]);
+  });
+
+  test("終了した行は、tier によらず inactive で終了していない行の後。error / failed の行も終了した行", () => {
+    const rows = [
+      rowOf({
+        name: "mythos-ended",
+        model: "mythos",
+        effort: "max",
+        activity: "ended",
+        end: "ended",
+      }),
+      rowOf({
+        name: "fable-error",
+        model: "fable",
+        effort: "max",
+        activity: "ended",
+        end: "error",
+      }),
+      rowOf({
+        name: "haiku-stale",
+        model: "haiku",
+        effort: "low",
+        activity: "idle",
+        at: NOW - IDLE_INACTIVE_MS,
+      }),
+      rowOf({ name: "haiku-working", model: "haiku", effort: "low" }),
+    ];
+    expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
+      "haiku-working",
+      "haiku-stale",
+      "mythos-ended",
+      "fable-error",
+    ]);
+  });
+
+  test("分からない state の行と時刻の無い idle は、inactive で終了していない行として終了した行より先", () => {
+    const rows = [
+      rowOf({ name: "opus-ended", model: "opus", effort: "max", activity: "ended", end: "ended" }),
+      rowOf({ name: "haiku-odd", model: "haiku", effort: "low", activity: "ended" }),
+      rowOf({
+        name: "haiku-no-time",
+        model: "haiku",
+        effort: "low",
+        activity: "idle",
+        at: undefined,
+      }),
+    ];
+    expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
+      "haiku-odd",
+      "haiku-no-time",
+      "opus-ended",
+    ]);
+  });
+
+  test("木の各層で、state と agy の会話のプロセスから 3 段階に並ぶ", () => {
+    const main = tree(
+      status({
+        agent_tree: {
+          agents: [
+            node({
+              agent_id: "d",
+              description: "done",
+              state: "completed",
+              running_model: "claude-mythos-5",
+              effort: "max",
+              last_activity_ms: NOW,
+            }),
+            node({
+              agent_id: "f",
+              description: "failed",
+              state: "failed",
+              running_model: "claude-opus-5-5",
+              effort: "max",
+              last_activity_ms: NOW,
+            }),
+            node({
+              agent_id: "s",
+              description: "idle-stale",
+              state: "idle",
+              running_model: "claude-haiku-5-5",
+              effort: "low",
+              last_activity_ms: NOW - IDLE_INACTIVE_MS - 1,
+            }),
+            node({
+              agent_id: "w",
+              description: "working",
+              state: "active",
+              running_model: "claude-haiku-5-5",
+              effort: "low",
+              last_activity_ms: NOW - 60_000,
+              children: [
+                node({ agent_id: "wd", description: "child-done", state: "completed" }),
+                node({ agent_id: "wo", description: "child-odd", state: "odd" }),
+                node({ agent_id: "wa", description: "child-active", state: "active" }),
+              ],
+            }),
+          ],
+          workflows: [],
+        },
+        agy_conversations: [
+          conversation({
+            agyid: "c1000000-0000-4000-8000-000000000001",
+            description: "agy-gone",
+            model: "gemini-4-carbon-high",
+            process: "none",
+          }),
+          conversation({
+            agyid: "c2000000-0000-4000-8000-000000000002",
+            description: "agy-stale",
+            model: "gemini-4-carbon-high",
+            last_at: new Date(NOW - IDLE_INACTIVE_MS).toISOString(),
+          }),
+        ],
+      }),
+    );
+    expect(names(sortTree(main.children, inactiveKeys(main.children, NOW)))).toEqual([
+      ["working", ["child-active", "child-odd", "child-done"]],
+      "agy-stale",
+      "idle-stale",
+      "done",
+      "agy-gone",
+      "failed",
     ]);
   });
 

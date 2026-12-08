@@ -10660,6 +10660,15 @@ button.agent-tree-engine:focus-visible {
   opacity: 0.55;
 }
 
+/* 終了した行は、model の名前と行の名前に打ち消し線を付け、終了していない inactive
+ * の行と見分けられるようにする (DR-0072 §2)。線の色は文字色 (error の行は赤)。
+ * 行の名前の線はリンクの中の .agent-tree-name に付け、リンク自体の下線 (hover と
+ * 選択中の行) と重ねて表示する。fork の印と経過時間には付けない。 */
+.agent-tree-row-ended > .agent-tree-engine > .agent-tree-model,
+.agent-tree-row-ended > .agent-tree-label > .agent-tree-name {
+  text-decoration-line: line-through;
+}
+
 /* error / failed の行は、model の名前と名前の文字色を赤にする (ラベルの枠線は終了
  * した行と同じ灰色)。 */
 .agent-tree-row-error > .agent-tree-engine > .agent-tree-model,
