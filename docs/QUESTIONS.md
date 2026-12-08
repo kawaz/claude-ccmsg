@@ -20,12 +20,23 @@
 
 ## 裁定待ち
 
-### WT-Q4: `keep` の項目名
+### WT-Q4: 動かし続ける範囲の項目 (名前と値の組)
 
-コマンドが終了した時・セッションが終了した時にどこまで動かし続けるか (`none` / `restart` / `persist`) の項目の名前。統括の推しは a。
+意味は 3 段階: (1) コマンドが終了したら通知して終わる、(2) セッションの間は異常終了で再起動する、(3) 加えて daemon に保存し、同じ cwd の次のセッションで再開する。統括の推しは b (値が「どれだけ生きるか」を直接表し、3 つの値の違いが名前で区別できる)。
 
-- [ ] a: `keep` のまま
-- [ ] b: `lifetime` にする
+| 案 | 書き方の例 | (1) | (2) | (3) |
+|---|---|---|---|---|
+| a | `"keep": "restart"` | `none` | `restart` | `persist` |
+| b | `"lifetime": "session"` | `once` | `session` | `persistent` |
+| c | `"until": "session_end"` | `exit` | `session_end` | `removed` |
+| d | `"survives": "crash"` | `none` | `crash` | `session_end` |
+| e | `"restart": "on_failure"` と `"persist": true` の 2 項目 | `restart` 省略 | `restart: "on_failure"` | `restart: "on_failure"`, `persist: true` |
+
+- [ ] a
+- [ ] b
+- [ ] c
+- [ ] d
+- [ ] e
 
 ### AS-Q1: 孫以下の subagent の終了の判定 (DR-0025 §2 の変更)
 
