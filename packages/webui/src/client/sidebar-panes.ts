@@ -46,8 +46,9 @@ export const SIDEBAR_LIST_HEIGHT_KEY = "ccmsg.sidebarListHeight";
  *
  * 実測 (390x844、DR-0043 の区画列): 上端から 1 行目まで 71px
  * (padding + SESSIONS 見出し + セクション見出し)、行ピッチ 59px、
- * SESSIONS 下の ROOMS / GLOBALS 見出しと余白で 80px。292px で 2 行収まり 3 行目が覗く。 */
-export const SIDEBAR_LIST_DEFAULT_PX = 292;
+ * SESSIONS 下の GLOBALS の区画 (35px) と下の余白 (8px) で 43px。255px で 2 行収まり
+ * 3 行目が覗く。 */
+export const SIDEBAR_LIST_DEFAULT_PX = 255;
 
 /** 幅はどれも px 直値 (比率でないのは、フォームの必要幅がウィンドウ幅ではなく
  * 中身 — cwd の絶対パスや uuid — で決まるため)。下限・上限は共通で、隣が潰れる

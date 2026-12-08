@@ -8108,7 +8108,7 @@ a.tl-attachment-file-path {
   }
 
   #sidebar.with-form #sidebar-lists {
-    flex: 0 0 var(--sidebar-list-height, 292px);
+    flex: 0 0 var(--sidebar-list-height, 255px);
   }
 
   /* 2 段の境界は横棒になる (見える線は 1px、透明 padding で 7px は同じ)。

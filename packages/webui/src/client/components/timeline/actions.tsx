@@ -108,7 +108,7 @@ export function DumpFileAction({ sid, position }: { sid: string; position: strin
             ? `dump に失敗しました: ${state.msg}`
             : scoped
               ? "選択中の項目を含め、それ以降を daemon ホストの dumps/ にテキストで書き出します。選択を解除するとセッション全体になります。"
-              : "セッション全体 (todos / agents / rooms + 会話) を daemon ホストの dumps/ にテキストで書き出します。項目を選択すると、そこ以降だけを切り出せます。"}
+              : "セッション全体 (todos / agents + 会話) を daemon ホストの dumps/ にテキストで書き出します。項目を選択すると、そこ以降だけを切り出せます。"}
       </p>
     </div>
   );
