@@ -34,7 +34,7 @@ import {
 import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
 import { useApp } from "../src/client/context.ts";
 import type { TimelineFilter } from "../src/client/locator.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { useStoreState, type Store } from "../src/client/useStore.ts";
 import {
   assistantContentRow,
@@ -203,7 +203,7 @@ async function open(
         ...(options.position !== undefined ? { position: options.position } : {}),
         ...(filter !== null ? { filter } : {}),
       },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
   }
   store.dispatch({

@@ -15,7 +15,7 @@
 // TL には無い。
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { positionHref, type AgentRef, type TimelineFilter } from "../../locator.ts";
-import { rememberTimelinePosition, replaceNavigation } from "../../navigation.ts";
+import { currentEntryId, rememberTimelinePosition, replaceNavigation } from "../../navigation.ts";
 import type { TimelineState } from "../../store.ts";
 import type { ParsedLine } from "../../transcript-model.ts";
 import type { ScrollCause } from "../../scroll-motion.ts";
@@ -217,6 +217,7 @@ export function usePositionLanding({
   seek,
   seekOlder,
   onMissing,
+  arrivedAnew,
 }: {
   sid: string;
   /** この TL が描くエージェント。セッション自身の TL なら null。 */
@@ -243,6 +244,9 @@ export function usePositionLanding({
   seekOlder: (uuid: string) => Promise<string | null>;
   /** `seek=true` の位置が先頭まで読んでも無かった。 */
   onMissing: (uuid: string) => void;
+  /** URL の entry に新規に到達したか (store の `entryArrivedAnew`)。戻る /
+   * 進む・リロードで来た entry では、窓に無い位置の URL を書き換えない。 */
+  arrivedAnew: boolean;
 }): void {
   // seek で過去分を読んでいる位置 (同じ位置で 2 度読み始めない)。
   const seekingRef = useRef("");
@@ -251,11 +255,14 @@ export function usePositionLanding({
   const sentBackRef = useRef("");
   // 窓に無い位置は head に戻し、末尾へ移動する (位置の行が無い時に先頭に
   // 残さない)。位置の復元の続きなので、機械的な移動として即時 (DR-0056)。
+  // URL を head に書き換えるのは新規に到達した entry のみ (DR-0075)。戻る /
+  // 進む・リロードで来た entry の URL は積まれたとおりに残し、末尾への移動
+  // のみ行う。
   const backToHead = useCallback(() => {
     rememberPosition(sid, agent, "head");
-    replaceNavigation(positionHref(sid, agent, "head", currentFilter));
+    if (arrivedAnew) replaceNavigation(positionHref(sid, agent, "head", currentFilter));
     scrollHold.toBottom("machine");
-  }, [sid, agent, currentFilter, scrollHold]);
+  }, [sid, agent, currentFilter, scrollHold, arrivedAnew]);
   useEffect(() => {
     if (currentPosition === "head") {
       tracker.backToHead();
@@ -266,6 +273,10 @@ export function usePositionLanding({
     const sendBack = () => {
       if (sentBackRef.current === key) return;
       sentBackRef.current = key;
+      // URL が位置を指したまま残る (戻る / 進む・リロードで来た entry) 時は、
+      // 着地済みとする: 後で過去分を読んで行が窓に入っても、読み手が見ている
+      // 所からその位置へ引き戻さない。
+      if (!arrivedAnew) tracker.claimLanding(key);
       backToHead();
     };
     const target = scrollRef.current?.querySelector<HTMLElement>(
@@ -281,14 +292,20 @@ export function usePositionLanding({
         return;
       }
       if (seek) {
-        if (seekingRef.current === key) return;
+        // 読んでも見つからず戻した位置は、行が増えて再び実行されても読み直さず、
+        // 末尾へも動かさない。
+        if (seekingRef.current === key || sentBackRef.current === key) return;
         seekingRef.current = key;
         const uuid = currentPosition;
+        // 読み終えた時に、読み始めた entry を表示している時のみ結果を反映する
+        // (読んでいる間に別の場所へ移っていれば、その entry の URL を書き換え
+        // ない)。
+        const entry = currentEntryId();
         void seekOlder(uuid).then((found) => {
           if (seekingRef.current === key) seekingRef.current = "";
-          if (found !== null) return;
+          if (found !== null || currentEntryId() !== entry) return;
           onMissing(uuid);
-          backToHead();
+          sendBack();
         });
         return;
       }
@@ -332,6 +349,7 @@ export function usePositionLanding({
     seekOlder,
     onMissing,
     backToHead,
+    arrivedAnew,
   ]);
 }
 

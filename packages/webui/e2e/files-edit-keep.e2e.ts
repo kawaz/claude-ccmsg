@@ -1,8 +1,9 @@
 // The unsaved 編集 of a file in the Files tab kept across another file, in a
-// real browser (DR-0051 §9): typing in the 編集 area, then going to another
-// file (a link in the 編集's preview, a file in the tree) and back opens the
-// file still being edited, on what was typed, the caret where it was; typing
-// goes on there and 保存 writes it.
+// real browser (DR-0051 §9, DR-0075): typing in the 編集 area, then going to
+// another file (a link in the 編集's preview, a file in the tree) and coming
+// back to the 編集 (戻る to its entry, or 編集 on the file seen again) opens
+// the file still being edited, on what was typed, the caret where it was;
+// typing goes on there and 保存 writes it.
 //
 // The session is the test's own: a hello on the daemon's socket, with a
 // transcript the test writes and files in its cwd. Nothing reaches a Claude
@@ -165,7 +166,7 @@ for (const engine of BROWSERS) {
       );
 
       test(
-        "another file in the tree, then back: the 編集 goes on",
+        "another file in the tree, then the file and 編集 again: the 編集 goes on",
         async () => {
           await editAndType();
           const tree = page.locator(`${IN_VIEW} .file-tree`);
@@ -173,7 +174,12 @@ for (const engine of BROWSERS) {
           await page.locator(`${IN_VIEW} .viewer-body`).getByText("# 別のファイル").waitFor();
           expect(await page.locator(EDITOR).count()).toBe(0);
 
+          // The file chosen in the tree is seen (its URL has no 編集); 編集
+          // takes the unsaved 編集 up again.
           await tree.getByText(file, { exact: true }).click();
+          await page.locator(`${IN_VIEW} .viewer-body`).waitFor();
+          expect(await page.locator(EDITOR).count()).toBe(0);
+          await page.getByRole("button", { name: "ファイルを編集" }).click();
           await goesOnAndSaves();
         },
         E2E_TIMEOUT_MS,

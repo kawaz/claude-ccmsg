@@ -1,12 +1,12 @@
-// Historical session search (DR-0021 Phase 2)。開いているかどうかと検索語は
-// URL の `sb.*` が持つ (`?sb.panel=search&sb.search=…`、sidebar-url.ts / 表は
-// docs/design/webui-url-grammar.md)。フォームはサイドバーの中に一覧と並んで
+// Historical session search (DR-0021 Phase 2)。検索語は URL の `sb.*` が持つ
+// (`?sb.search=…`、sidebar-url.ts / 表は docs/design/webui-url-grammar.md)。
+// 開いているかどうかは store が持つ (sidebar-panel.ts)。フォームはサイドバーの中に一覧と並んで
 // 出る (Sidebar.tsx)。path 側の view に
 // しないのは、検索がメインペインの中身を置き換えないから — 結果を選んで
 // Timeline へ遷移してもこのパネルは開いたままで、そこが要点になっている。
 //
 // 検索語を URL に書き戻すのは検索を**実行した**時だけ (replace)。打鍵ごとに
-// 履歴を積むと、戻るがパネルを閉じるところまで届かなくなる。
+// URL を書き換えない。
 //
 // 結果クリックは履歴メタデータと送信済みクエリをキャッシュしてから Timeline へ
 // 遷移する (ブックマークもパネルを閉じることもしない)。daemon の virtualConfigDirs
@@ -246,9 +246,9 @@ export function SessionSearchPanel({
 
   async function runSearch(e: Event): Promise<void> {
     e.preventDefault();
-    // 実行した検索語を URL に残す (replace: 検索のたびに履歴を積むと、戻るが
-    // 「パネルを閉じる」に届くまで何度も押すことになる)。
-    replaceNavigation(`${location.pathname}${location.search}`, {
+    // 実行した検索語を URL に残す (replace: 検索のたびに戻るで辿る履歴を
+    // 積まない)。
+    replaceNavigation(`${location.pathname}${location.search}${location.hash}`, {
       ...store.getState().sidebar,
       search: form.query,
     });
@@ -290,10 +290,11 @@ export function SessionSearchPanel({
    * transcript ran as, and its title as the name — `claude --resume` does not
    * restore a title, so a resume that did not carry it would come back under a
    * derived name. A hit with no cwd still opens the form with the cwd picker
-   * empty. */
+   * empty. The form's values go to the URL replacing the entry, and arriving
+   * at a URL with them opens the launch panel (DR-0075). */
   function resumeResult(hit: SessionSearchHit): void {
-    pushNavigation(
-      `${location.pathname}${location.search}`,
+    replaceNavigation(
+      `${location.pathname}${location.search}${location.hash}`,
       prefillSidebarState({
         sessionId: hit.sid,
         ...(hit.cwd ? { cwd: hit.cwd } : {}),

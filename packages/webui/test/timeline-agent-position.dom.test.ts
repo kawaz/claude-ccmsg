@@ -17,7 +17,7 @@ import { act } from "preact/test-utils";
 import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
 import { useApp } from "../src/client/context.ts";
 import { agentTimelineHref, timelineHref, type AgentRef } from "../src/client/locator.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { useStoreState } from "../src/client/useStore.ts";
 import {
   assistantContentRow,
@@ -251,7 +251,7 @@ describe("landing on the same position in another agent's Timeline", () => {
       store.dispatch({
         type: "locator/changed",
         locator: { view: "timeline", sid: SID, position, agent: other },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
     );
     await ws.lastRead().answer(page(answers(5)));

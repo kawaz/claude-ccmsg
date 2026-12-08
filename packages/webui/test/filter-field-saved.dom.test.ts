@@ -23,7 +23,7 @@ import {
   FILE_SAVED_FILTERS_KEY,
   SESSION_SAVED_FILTERS_KEY,
 } from "../src/client/saved-filters.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { initialState } from "../src/client/store.ts";
 import { createStore } from "../src/client/useStore.ts";
 import { createWsClient } from "../src/client/ws.ts";
@@ -121,7 +121,7 @@ async function mountFiles(
   store.dispatch({
     type: "locator/changed",
     locator: { view: "session", sid, path: null },
-    sidebar: CLOSED_SIDEBAR,
+    sidebar: EMPTY_SIDEBAR_URL,
   });
   store.dispatch({
     type: "fs/dir-loaded",

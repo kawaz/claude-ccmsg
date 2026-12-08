@@ -60,7 +60,7 @@ import { forkDividerGroupIndex } from "../../fork-divider.ts";
 import { SearchBar } from "../SearchBar.tsx";
 import { TimelineToolbarBadges } from "./TimelineToolbarBadges.tsx";
 import { badgeHref } from "../../notification-badges.ts";
-import { replaceNavigation } from "../../navigation.ts";
+import { currentEntryId, replaceNavigation } from "../../navigation.ts";
 import { ErrorView } from "../ErrorView.tsx";
 import { useAutoOpenSettings } from "./useAutoOpenSettings.ts";
 import { useSidePanel } from "./useSidePanel.ts";
@@ -254,6 +254,8 @@ export function Timeline({
   agentListId?: string;
 }) {
   const { store, ws } = useApp();
+  // URL の entry に新規に到達したか (戻る / 進む・リロードでは位置を書き換えない、DR-0075)。
+  const entryArrivedAnew = useStoreState(store, (s) => s.entryArrivedAnew);
   const currentPosition = useStoreState(store, (s) =>
     s.currentSid === sid ? (s.timelinePosition ?? "head") : "head",
   );
@@ -1469,6 +1471,7 @@ export function Timeline({
     seek,
     seekOlder,
     onMissing: setMissingPosition,
+    arrivedAnew: entryArrivedAnew,
   });
 
   // 💬 のフィルタに出ているものがあるか (DR-0062 §13): 並びの項目のうち見えている
@@ -1546,12 +1549,15 @@ export function Timeline({
       return;
     }
     const filter = currentFilter;
+    const entry = currentEntryId();
     setJumping(true);
     void loader
       .loadOlderUntil(find)
       .then((uuid) => {
         const state = store.getState();
         if (uuid === null || state.currentSid !== sid || state.timelineFilter !== filter) return;
+        // 読み始めた entry を表示している時のみ移る (DR-0075)。
+        if (currentEntryId() !== entry) return;
         pin.landOn(uuid);
       })
       .finally(() => setJumping(false));
@@ -2229,7 +2235,9 @@ export function Timeline({
                                         {bookmarkError !== null ? (
                                           <p class="tl-say-error">{bookmarkError}</p>
                                         ) : null}
-                                        {missingPosition !== null && currentPosition === "head" ? (
+                                        {missingPosition !== null &&
+                                        (currentPosition === "head" ||
+                                          currentPosition === missingPosition) ? (
                                           <p class="tl-say-error tl-position-missing">
                                             位置 {missingPosition} は、このセッションの transcript
                                             を先頭まで読んでも見つかりませんでした

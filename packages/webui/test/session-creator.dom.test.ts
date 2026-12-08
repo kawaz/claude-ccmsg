@@ -17,6 +17,7 @@ import { SessionCreator } from "../src/client/components/SessionCreator.tsx";
 import { SessionSearchPanel } from "../src/client/components/SessionSearchPanel.tsx";
 import { Sidebar } from "../src/client/components/Sidebar.tsx";
 import type { LaunchSeed } from "../src/client/sidebar-url.ts";
+import { SIDEBAR_PANEL_KEY } from "../src/client/sidebar-panel.ts";
 import { initialState } from "../src/client/store.ts";
 import { createStore, type Store } from "../src/client/useStore.ts";
 import { createWsClient, type WsHandle } from "../src/client/ws.ts";
@@ -50,6 +51,8 @@ afterEach(async () => {
   }
   roots = [];
   for (const restore of restores.reverse()) restore();
+  // Resume opens the form panel, which the window remembers (sidebar-panel.ts).
+  sessionStorage.removeItem(SIDEBAR_PANEL_KEY);
 });
 
 interface Harness {
@@ -419,7 +422,6 @@ describe("launch_available gates the launch affordances", () => {
     await act(() => resume.click());
     const url = new URL(navigated.at(-1) ?? "", "http://x");
     expect(Object.fromEntries(url.searchParams)).toEqual({
-      "sb.panel": "new",
       "sb.cwd": "/repos/app",
       "sb.model": "sonnet",
       "sb.effort": "low",

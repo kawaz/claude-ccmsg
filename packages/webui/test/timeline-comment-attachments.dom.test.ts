@@ -22,7 +22,7 @@ import {
 } from "@ccmsg/protocol";
 import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
 import { useApp } from "../src/client/context.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { useStoreState } from "../src/client/useStore.ts";
 import { line as jsonl, userContentRow } from "../../protocol/test/transcript-rows.ts";
 import {
@@ -144,7 +144,7 @@ async function open(
     store.dispatch({
       type: "locator/changed",
       locator: { view: "timeline", sid: SID, filter },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
   }
   store.dispatch({

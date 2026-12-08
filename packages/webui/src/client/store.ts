@@ -55,12 +55,13 @@ import {
 import type { ProbeRecord } from "./llm-usage-view.ts";
 import { endPermitBangRuns, type PermitBangRun } from "./permit-request-view.ts";
 import {
-  CLOSED_SIDEBAR,
+  EMPTY_SIDEBAR_URL,
   parsePeerSortKey,
   sameSidebarState,
   SORT_KEY_STORAGE,
   type SidebarUrlState,
 } from "./sidebar-url.ts";
+import { initialSidebarPanel, type SidebarPanelKind } from "./sidebar-panel.ts";
 import { readSessionStorage, readStorage } from "./storage.ts";
 import { layoutNarrow } from "./layout-mode.ts";
 import { initialPaneTreesOpen, type PaneTree, type PaneTreesOpen } from "./pane-trees.ts";
@@ -226,6 +227,9 @@ export interface SessionTreeState {
   /** The Files section this selection was picked in (`?section=` in the
    * locator), or null for one to reveal in the ワークスペース tree. */
   selectedSection: FilesSection | null;
+  /** Whether the selection is open in its 編集 (`?edit=true` in the locator,
+   * DR-0075). */
+  selectedEdit: boolean;
   file: FileViewState | null;
   timeline: TimelineState;
   /** Timeline's in-view search controls, cached per sid so Session Search can
@@ -353,13 +357,17 @@ export interface AppState {
    * はこの時のみ出す。未設定の daemon では、押した先の起動フォームが「未設定」
    * しか返せない — sandboxAvailable と同じ姿勢。 */
   launchAvailable: boolean;
-  /** 開いているフォームパネル (新規セッション / セッション検索) と、その
-   * フォームに渡された初期値。2 つは排他 (sidebar-url.ts)。
-   *
-   * URL の `sb.*` から導出した値で、ここが書き変わる経路は
-   * `locator/changed` だけ (= URL が正本)。パネルの開閉
-   * 自体が遷移 (`pushSidebarState`) なので、リロードでも戻るでも共有された
-   * リンクでも同じフォームが同じ値で開く。
+  /** 開いているフォームパネル (新規セッション / セッション検索)。2 つは排他。
+   * URL にも履歴にも載せない (sidebar-panel.ts、DR-0075)。書き変わる経路は
+   * `sidebar-panel/set` だけ。 */
+  sidebarPanel: SidebarPanelKind | null;
+  /** Whether the current history entry was newly reached (a push or a
+   * replace), not by 戻る / 進む or a reload (DR-0075). Restoring and putting
+   * right the URL of a place just reached are done only on a new arrival.
+   * Comes with `locator/changed`, from the same navigation. */
+  entryArrivedAnew: boolean;
+  /** フォームパネルの中身 (検索の語、起動フォームの初期値)。URL の `sb.*` から
+   * 導出した値で、ここが書き変わる経路は `locator/changed` だけ (= URL が正本)。
    *
    * store に置くのは、この値が URL から降ってくるため — locator を読む
    * のは App で、パネルを描くのは Sidebar。 */
@@ -578,7 +586,9 @@ export function initialState(): AppState {
     llmStatus: null,
     sandboxAvailable: false,
     launchAvailable: false,
-    sidebar: CLOSED_SIDEBAR,
+    sidebarPanel: initialSidebarPanel(),
+    entryArrivedAnew: true,
+    sidebar: EMPTY_SIDEBAR_URL,
     peerSortKey: initialPeerSortKey(),
     usageTab: "quota",
     usagePeriod: DEFAULT_STATS_PERIOD,
@@ -747,8 +757,17 @@ export type Action =
   | { type: "peers/sort-key"; key: PeerSortKey }
   | { type: "llm-usage/probed"; records: ReadonlyMap<string, ProbeRecord> }
   // path と `sb.*` は 1 つの URL の別々の名前空間で、遷移のたびに両方が
-  // 届く (navigation.ts の apply)。フォームパネルはこの経路でしか開かない。
-  | { type: "locator/changed"; locator: Locator; sidebar: SidebarUrlState }
+  // 届く (navigation.ts の apply)。
+  | {
+      type: "locator/changed";
+      locator: Locator;
+      sidebar: SidebarUrlState;
+      /** Whether the URL's entry was newly reached (a push or a replace), not
+       * by 戻る / 進む or a reload (navigation.ts `currentEntryIsNewArrival`).
+       * Left out: newly reached. */
+      arrivedAnew?: boolean;
+    }
+  | { type: "sidebar-panel/set"; panel: SidebarPanelKind | null }
   | { type: "navigation/missing"; target: MissingTarget | null }
   | { type: "sidebar/set"; open: boolean }
   | { type: "pane-tree/set"; pane: PaneTree; open: boolean }
@@ -937,6 +956,7 @@ function newSessionTree(): SessionTreeState {
     selectedLineRange: null,
     selectedFrom: null,
     selectedSection: null,
+    selectedEdit: false,
     file: null,
     timeline: newTimelineState(),
     timelineSearch: { ...DEFAULT_TIMELINE_SEARCH },
@@ -1135,12 +1155,14 @@ function applyLocatorChanged(state: AppState, locator: Locator): AppState {
   const selectedLineRange = locator.lineRange ?? null;
   const selectedFrom = locator.from ?? null;
   const selectedSection = locator.section ?? null;
+  const selectedEdit = locator.edit === true;
   if (
     tree.selectedPath !== locator.path ||
     tree.selectedLineRange?.start !== selectedLineRange?.start ||
     tree.selectedLineRange?.end !== selectedLineRange?.end ||
     tree.selectedFrom !== selectedFrom ||
-    tree.selectedSection !== selectedSection
+    tree.selectedSection !== selectedSection ||
+    tree.selectedEdit !== selectedEdit
   ) {
     tree = {
       ...tree,
@@ -1148,6 +1170,7 @@ function applyLocatorChanged(state: AppState, locator: Locator): AppState {
       selectedLineRange,
       selectedFrom,
       selectedSection,
+      selectedEdit,
     };
     sessionTrees = new Map(sessionTrees);
     sessionTrees.set(locator.sid, tree);
@@ -1589,10 +1612,13 @@ export function reducer(state: AppState, action: Action): AppState {
         // 同値なら前の参照を残す (sameSidebarState 参照) — フォームの seed は
         // この参照が変わった時だけやり直す。
         sidebar: sameSidebarState(state.sidebar, action.sidebar) ? state.sidebar : action.sidebar,
+        entryArrivedAnew: action.arrivedAnew ?? true,
       };
     }
     case "navigation/missing":
       return { ...state, missingTarget: action.target };
+    case "sidebar-panel/set":
+      return { ...state, sidebarPanel: action.panel };
     case "fs/dir-toggled": {
       const [tree, sessionTrees] = withSessionTree(state.sessionTrees, action.sid);
       const expanded = new Set(tree.expanded);

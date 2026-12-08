@@ -21,7 +21,7 @@ import { commentsPromptText, type CommentRecord, type UserComment } from "@ccmsg
 import type { AgentRef } from "../src/client/locator.ts";
 import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
 import { useApp } from "../src/client/context.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { useStoreState, type Store } from "../src/client/useStore.ts";
 import {
   assistantContentRow,
@@ -102,7 +102,7 @@ async function open(
     store.dispatch({
       type: "locator/changed",
       locator: { view: "timeline", sid: SID, filter: options.filter },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
   }
   store.dispatch({
@@ -414,7 +414,7 @@ describe("a quote's comment on its bubble (DR-0062 §12, P31)", () => {
       store.dispatch({
         type: "locator/changed",
         locator: { view: "timeline", sid: SID, filter: "comment" },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
     );
     const selected = [

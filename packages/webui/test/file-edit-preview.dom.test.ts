@@ -14,8 +14,12 @@ import { act } from "preact/test-utils";
 import type { ReplyOf } from "@ccmsg/protocol";
 import { FileViewer } from "../src/client/components/FileViewer.tsx";
 import { resetFileEditDrafts } from "../src/client/file-edit-drafts.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { fileHref } from "../src/client/locator.ts";
+import { setupNavigation } from "../src/client/navigation.ts";
+import { useApp } from "../src/client/context.ts";
+import { useStoreState } from "../src/client/useStore.ts";
 import { defined, instanceOf, MemStorage, stubGlobal } from "./helpers.ts";
+import { installFakeNavigation } from "./fake-navigation.ts";
 import { withDom } from "./dom.ts";
 import { FakeTranscriptWs, Mounted, SID, timelineStore } from "./timeline-harness.ts";
 
@@ -41,26 +45,27 @@ interface Edit {
   expectedSize: number;
 }
 
+/** The Files tab as the store has it, the way FilesPanes hands it to the
+ * viewer. */
+function Viewer() {
+  const { store } = useApp();
+  const tree = useStoreState(store, (st) => st.sessionTrees.get(SID));
+  return tree === undefined
+    ? null
+    : h(FileViewer, { sid: SID, tree, peer: undefined, workspaceFolders: [] });
+}
+
 /** The Files tab on `path` (holding `content`), as it is seen. */
 async function openViewer(
   path: string,
   content = SOURCE,
 ): Promise<{ root: HTMLElement; edits: Edit[] }> {
   restores.push(stubGlobal("localStorage", new MemStorage()));
-  // happy-dom has no Navigation API.
-  restores.push(
-    stubGlobal("navigation", {
-      currentEntry: null,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    }),
-  );
+  // happy-dom has no Navigation API: the stand-in of fake-navigation.ts, with
+  // the webui's navigation on it (編集 is a navigation to the 編集 URL).
+  const installed = installFakeNavigation(fileHref(SID, path));
+  restores.push(installed.restore);
   const store = timelineStore();
-  store.dispatch({
-    type: "locator/changed",
-    locator: { view: "session", sid: SID, path },
-    sidebar: CLOSED_SIDEBAR,
-  });
   const read: ReplyOf<"fs_read"> = {
     ok: true,
     sid: SID,
@@ -71,9 +76,6 @@ async function openViewer(
     content,
     mtime: MTIME,
   };
-  store.dispatch({ type: "fs/file-loading", sid: SID, path, generation: 1 });
-  store.dispatch({ type: "fs/file-loaded", sid: SID, path, generation: 1, response: read });
-  const tree = defined(store.getState().sessionTrees.get(SID), "the session's tree");
   const edits: Edit[] = [];
   const ws = new FakeTranscriptWs(store);
   const handle = {
@@ -91,11 +93,10 @@ async function openViewer(
       return Promise.resolve({ ok: true, sid: SID, path: editPath, size: 0, mtime: MTIME });
     },
   };
-  const root = await mounted.mount(
-    store,
-    handle,
-    h(FileViewer, { sid: SID, tree, peer: undefined, workspaceFolders: [] }),
-  );
+  setupNavigation(store, handle);
+  store.dispatch({ type: "fs/file-loading", sid: SID, path, generation: 1 });
+  store.dispatch({ type: "fs/file-loaded", sid: SID, path, generation: 1, response: read });
+  const root = await mounted.mount(store, handle, h(Viewer, null));
   return { root, edits };
 }
 

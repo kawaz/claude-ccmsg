@@ -34,8 +34,7 @@ const TIMELINE_FILTERS: readonly TimelineFilter[] = [
 ];
 
 /** `?filter=` of a session's own Timeline. Only the kinds read as one;
- * anything else, an empty value included, is no filter (as an unknown
- * `sb.panel` is a closed panel). */
+ * anything else, an empty value included, is no filter. */
 export function parseTimelineFilter(search: string): TimelineFilter | null {
   if (/%(?![0-9a-fA-F]{2})/.test(search)) return null;
   const value = new URLSearchParams(search).get("filter");
@@ -86,6 +85,8 @@ export type Locator =
       lineRange?: { start: number; end: number };
       from?: string;
       section?: FilesSection;
+      /** `?edit=true`: the file is open in its 編集 (DR-0075). */
+      edit?: true;
     }
   | {
       view: "timeline";
@@ -168,11 +169,13 @@ export function parseUrl(pathname: string, search = ""): Locator {
     const lineRange = start > 0 && end >= start ? { start, end } : undefined;
     const from = params.get("from") || undefined;
     const section = parseFilesSection(params.get("section"));
+    const edit = path !== null && params.get("edit") === "true";
     return sessionLocator(sid, "files", {
       path,
       ...(lineRange ? { lineRange } : {}),
       ...(from ? { from } : {}),
       ...(section !== null ? { section } : {}),
+      ...(edit ? { edit: true } : {}),
     });
   }
   if ((tab === "terminal" || tab === "status") && segments.length === 3) {
@@ -309,15 +312,18 @@ export interface FileHrefOptions {
   /** The place inside the file to go to, written after `#` as it is given
    * (a link's own fragment, already in a URL's spelling). */
   fragment?: string | null;
+  /** The file open in its 編集 (`?edit=true`). */
+  edit?: boolean;
 }
 
 export function fileHref(sid: string, path: string, options: FileHrefOptions = {}): string {
-  const { lineRange, from, section, fragment } = options;
+  const { lineRange, from, section, fragment, edit } = options;
   const params = new URLSearchParams();
   params.set("path", path);
   if (lineRange) params.set("lines", `${lineRange.start}-${lineRange.end}`);
   if (from) params.set("from", from);
   if (section) params.set("section", section);
+  if (edit) params.set("edit", "true");
   const href = `${filesHref(sid)}?${params.toString()}`;
   return fragment ? `${href}#${fragment}` : href;
 }

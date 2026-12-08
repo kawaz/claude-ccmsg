@@ -17,7 +17,7 @@ import { act } from "preact/test-utils";
 import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
 import { useApp } from "../src/client/context.ts";
 import { timelineHref, type TimelineFilter } from "../src/client/locator.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { useStoreState, type Store } from "../src/client/useStore.ts";
 import { instanceOf, stubGlobal } from "./helpers.ts";
 import { withDom } from "./dom.ts";
@@ -85,7 +85,7 @@ async function filterTo(store: Store, filter: TimelineFilter | null) {
     store.dispatch({
       type: "locator/changed",
       locator: { view: "timeline", sid: SID, position: "head", ...(filter ? { filter } : {}) },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     }),
   );
 }

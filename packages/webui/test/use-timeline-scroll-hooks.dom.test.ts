@@ -377,6 +377,7 @@ describe("usePositionPin and usePositionLanding", () => {
         seek: false,
         seekOlder: () => Promise.resolve(null),
         onMissing: () => {},
+        arrivedAnew: true,
       });
       return { pin, scrollRef };
     }

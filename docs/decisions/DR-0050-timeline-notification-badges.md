@@ -13,7 +13,7 @@
 
 ```mermaid
 flowchart LR
-  B["TL ツールバー / Sessions 行の 🔔🔐 バッジ"] -->|"replace遷移 (?filter=say|permit)"| F["フィルタ表示 (.tl-lines[data-filter])"]
+  B["TL ツールバー / Sessions 行の 🔔🔐 バッジ"] -->|"遷移 (?filter=say|permit、同じ TL 上は replace)"| F["フィルタ表示 (.tl-lines[data-filter])"]
   F --> H["対象外の子要素を CSS display:none で隠す (DOM維持)"]
   F --> N["op: notification_list + ev:agent_says で窓外・worker 分を時刻合流"]
   F -->|"項目クリック"| J["フィルタ解除 + 必要なら loadOlderUntil → uuid へ着地 (smooth)"]
@@ -89,7 +89,7 @@ path でなく query とした根拠:
 - **「全て既読」の動作**: 表示中の全未読 (窓内行・§5 の窓外合流分・§10 の worker say) を一括既読化する (🔔 は `say_read`、🔐 は `granted` なしで `permit_read`)。非楽観更新で、失敗理由は `tl-say-error` に表示する
 - **「TL に戻る」**: 選択中バッジと同じ URL へ replace 遷移してフィルタを解除する
 - **項目クリックでの TL 移動** (§6、[DR-0058](./DR-0058-timeline-bookmarks.md) §6、kawaz 2026-11-20): フィルタ中に項目 (ボタン・リンク・入力以外) をクリックすると、該当行の位置 (`/s/<sid>/timeline/<uuid>`、`filter` なし) へ replace 遷移し表示域先頭へ着地させる。窓外項目 (§5) は行が窓に入るまで過去分を 1 ページずつ読み込み (読み込み中は行の列を `aria-busy` にしてクリック抑止、途中キャンセルなし、完了時に別画面へ移っていれば遷移しない)、worker の say (§10) は親 transcript に行が無いため何もしない。フィルタ中の本文は 5〜6 行程度に抑制され、収まらない項目のクリックは展開のみ行い移動しない (未読・既読を示す帯・最終行・足元行は抑制外)
-- 同一セッション TL 内で `filter` のみ異なる遷移は push でも replace に正規化し、ブラウザの戻るでフィルタ状態が往復しないようにする (§9 U10)
+- 同一セッション TL 内で位置・`filter`・`seek` のみ異なる遷移 (表示中の TL のバッジ・Sessions 行のバッジ・💬 のリンクなど) は、`navigate` の listener が replace で遷移させ、ブラウザの戻るでフィルタ状態が往復しないようにする (§9 U10)。同じセッションの Files / Status、サブエージェントの TL、別のセッションから押したバッジは、場所の移動として push で遷移する ([DR-0075](./DR-0075-webui-history-stacking.md))
 - `/s/<sid>` の「最後に見ていた画面」復元には `filter` を保存しない (§9 U11)
 
 ### 5. フィルタ中の TL 描画

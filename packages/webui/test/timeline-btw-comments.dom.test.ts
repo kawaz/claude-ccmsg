@@ -17,7 +17,7 @@ import { act } from "preact/test-utils";
 import type { BtwAnswer, CommentRecord, ThreadState, UserComment } from "@ccmsg/protocol";
 import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
 import { useApp } from "../src/client/context.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { useStoreState, type Store } from "../src/client/useStore.ts";
 import { instanceOf, MemStorage, stubGlobal } from "./helpers.ts";
 import { withDom } from "./dom.ts";
@@ -114,7 +114,7 @@ async function open(
     store.dispatch({
       type: "locator/changed",
       locator: { view: "timeline", sid: SID, filter },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
   }
   store.dispatch({
@@ -656,7 +656,7 @@ describe("a btw comment and the window and the filters", () => {
       store.dispatch({
         type: "locator/changed",
         locator: { view: "timeline", sid: SID, filter: "say" },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       });
     });
     const lines = instanceOf(root.querySelector(".tl-lines"), HTMLElement, "the lines");

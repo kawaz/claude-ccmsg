@@ -15,9 +15,9 @@
 //    落ちる。key を Map のキーにすれば同じ per-entry 意味論を副作用ゼロで得る
 //  - スクロール位置は reload をまたいで復元する必要がない (= entry state の
 //    永続性という唯一の優位点が要らない)
-// 記録は path 付きで持ち、復元時に path 一致を要求する。同一 entry を
-// replaceNavigation で使い回す経路 (タブ切替) があるため、key だけを信じると
-// 別コンテンツへ他人の位置を当ててしまう。
+// 記録は path 付きで持ち、復元時に path 一致を要求する。同一 entry の URL を
+// replace で書き換える経路 (path なしの Files の復元、パスの正規化) があり、
+// key のみでは表示中のファイルの記録かを判別できないため。
 
 import { setBounded } from "./bounded-map.ts";
 

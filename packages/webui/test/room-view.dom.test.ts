@@ -14,7 +14,7 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import type { ReplyOf, StorageEvent } from "@ccmsg/protocol";
 import { initialState } from "../src/client/store.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { createStore, type Store } from "../src/client/useStore.ts";
 import { AppContext } from "../src/client/context.ts";
 import { createWsClient, type WsHandle } from "../src/client/ws.ts";
@@ -85,7 +85,7 @@ function roomStore(room: string): Store {
   store.dispatch({
     type: "locator/changed",
     locator: { view: "room", room, mid: null },
-    sidebar: CLOSED_SIDEBAR,
+    sidebar: EMPTY_SIDEBAR_URL,
   });
   return store;
 }
@@ -248,7 +248,7 @@ describe("RoomView landing on a message (DR-0056)", () => {
       store.dispatch({
         type: "locator/changed",
         locator: { view: "room", room: "r1", mid: 1 },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       });
       const ws = new FakeRoomWs(store);
       await mount(store, ws, RoomView);
@@ -260,7 +260,7 @@ describe("RoomView landing on a message (DR-0056)", () => {
         store.dispatch({
           type: "locator/changed",
           locator: { view: "room", room: "r1", mid: 2 },
-          sidebar: CLOSED_SIDEBAR,
+          sidebar: EMPTY_SIDEBAR_URL,
         }),
       );
       expect(layout.moves.at(-1)).toEqual({ top: 1620, behavior: "smooth" });

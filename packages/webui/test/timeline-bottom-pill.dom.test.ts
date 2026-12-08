@@ -11,7 +11,7 @@ import { act } from "preact/test-utils";
 import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
 import { useApp } from "../src/client/context.ts";
 import type { AgentRef, TimelineFilter } from "../src/client/locator.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { useStoreState, type Store } from "../src/client/useStore.ts";
 import { defined, instanceOf, stubGlobal, stubProperty } from "./helpers.ts";
 import { withDom } from "./dom.ts";
@@ -225,7 +225,7 @@ describe("the pill at the bottom", () => {
         store.dispatch({
           type: "locator/changed",
           locator: { view: "timeline", sid: SID, position: "head", filter: to },
-          sidebar: CLOSED_SIDEBAR,
+          sidebar: EMPTY_SIDEBAR_URL,
         }),
       );
       expect({ filter, hidden: pill(root).hidden }).toEqual({ filter, hidden: false });

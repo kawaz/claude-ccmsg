@@ -69,7 +69,7 @@ flowchart TD
   - 本体は `<div class="sidebar-fold-body" role="region" aria-labelledby>` とし、閉じている間は `hidden`
 - 開閉状態はコンポーネントの state (boolean 1 つ、初期値 `defaultOpen`) で管理し、見出し button の click ハンドラで切り替える。Effect は使わない
 - ページ内検索で閉じた本体内の語がヒットした際に自動で開くよう、`hidden="until-found"` と `beforematch` を使う。Safari での動作は未検証だが、未対応環境でも通常の `hidden` と同じく隠れる
-- 区画 id は `#sidebar-sessions` / `#sidebar-rooms` / `#sidebar-globals` とする。従来の `#sessions-panel` / `#rooms-panel` はサイドバーフォームの `panel` (`state.sidebar.panel`、`sb.panel`) と語が衝突するため改める
+- 区画 id は `#sidebar-sessions` / `#sidebar-rooms` / `#sidebar-globals` とする。従来の `#sessions-panel` / `#rooms-panel` はサイドバーフォームの `panel` (`state.sidebarPanel`) と語が衝突するため改める
 - 見出しテキストは Sessions / Rooms (読み取り専用) / Globals とし、従来どおり CSS で大文字表示する
 - 命名根拠: 本 UI では開閉区画を一貫して fold と呼ぶ (`Fold.tsx`、`fold-open-store.ts`、Status タブの ENV fold)。WAI-ARIA APG では、サイドバーの列全体が Accordion (複数同時展開可)、各区画が Disclosure に相当する
 - 開閉部品は `Fold` (`<details>`、見出しボタンなし) と `SidebarFold` (見出しボタン群あり) の 2 種類とし、使い分けをそれぞれの doc comment に明記する
@@ -87,7 +87,7 @@ flowchart TD
 - `endpoint: [ccmsg.v6-kawaz-mbp.kawaz.jp ▾]` の 1 行で現在の origin を表示し、選択で別の origin へ遷移する
 - 候補は §7 の一覧。現在の origin が候補に無い場合 (daemon bind への loopback 直アクセス等) も、現在の origin を選択中項目として表示する
 - UI 部品は素の `<select>` とし、スマホでは OS 標準のピッカーを使う。表示テキストは `URL.host` (`https:` 以外の候補のみ scheme を付与)。現在の origin 以外に候補が無ければ select にせずテキストのみ表示する
-- 切り替え時は現在の URL の origin だけを差し替えて遷移する (`location.assign`)。path・query・hash はそのまま引き継ぐ。URL が画面状態の正本 ([webui-url-grammar](../design/webui-url-grammar.md)、`sb.*` フォーム含む) であるため、遷移先でも同じ画面が再現される
+- 切り替え時は現在の URL の origin だけを差し替えて遷移する (`location.assign`)。path・query・hash はそのまま引き継ぐ。URL が画面状態の正本 ([webui-url-grammar](../design/webui-url-grammar.md)、フォームの中身の `sb.*` 含む) であるため、遷移先でも同じ画面が再現される
 - origin ごとの `localStorage` / `sessionStorage` (下書き・ブックマーク・並び順・ペイン寸法) は引き継がない。origin 単位で閉じる設計が妥当である
 - 現在の origin と同じ候補を選んでも遷移しない
 

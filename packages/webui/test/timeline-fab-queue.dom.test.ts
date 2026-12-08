@@ -20,7 +20,7 @@ import type {
 import { EditDraftContext } from "../src/client/components/SessionInputComposer.tsx";
 import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
 import { useApp } from "../src/client/context.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { useStoreState } from "../src/client/useStore.ts";
 import { instanceOf, MemStorage, stubGlobal } from "./helpers.ts";
 import { withDom } from "./dom.ts";
@@ -115,7 +115,7 @@ async function open(comments: UserComment[], drafts: PromptDraftRecord[]): Promi
   store.dispatch({
     type: "locator/changed",
     locator: { view: "timeline", sid: SID, filter: "comment" },
-    sidebar: CLOSED_SIDEBAR,
+    sidebar: EMPTY_SIDEBAR_URL,
   });
   store.dispatch({
     type: "comments/loaded",

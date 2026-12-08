@@ -22,7 +22,7 @@ import { gapWords, idleWords } from "../src/client/elapsed-words.ts";
 import { firstRowScrollAnchor } from "../src/client/components/timeline/scrollAnchor.ts";
 import { useApp } from "../src/client/context.ts";
 import type { AgentRef, TimelineFilter } from "../src/client/locator.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { _resetJapanHolidaysForTest, holidaysUrl } from "../src/client/japan-holidays.ts";
 import { calendarDayOf, dayLabel, isoDateOf } from "../src/client/timeline-day-marks.ts";
 import { NOW_REFRESH_MS } from "../src/client/useNow.ts";
@@ -165,7 +165,7 @@ async function filterTo(store: Store, filter: TimelineFilter | null): Promise<vo
         position: "head",
         ...(filter !== null ? { filter } : {}),
       },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     }),
   );
 }

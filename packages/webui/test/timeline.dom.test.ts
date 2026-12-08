@@ -14,7 +14,7 @@ import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
 import { useApp } from "../src/client/context.ts";
 import type { AgentRef } from "../src/client/locator.ts";
 import { timelineHref } from "../src/client/locator.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { timelineAutoOpenStorageKey } from "../src/client/timeline-auto-open.ts";
 import { useStoreState, type Store } from "../src/client/useStore.ts";
 import { defined, instanceOf, stubGlobal, stubProperty } from "./helpers.ts";
@@ -635,7 +635,7 @@ describe("Timeline position", () => {
       view.store.dispatch({
         type: "locator/changed",
         locator: { view: "timeline", sid: SID, position: uuidOf("a", 2) },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
     );
     // 最下部が見えたままでも、読み手がスクロールしていなければ選択は外れない。
@@ -654,7 +654,7 @@ describe("Timeline position", () => {
       view.store.dispatch({
         type: "locator/changed",
         locator: { view: "timeline", sid: SID, position: target },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
     );
     // 最下部で wheel を回しても、それ以上は動かない (scroll は来ない)。
@@ -665,7 +665,7 @@ describe("Timeline position", () => {
       view.store.dispatch({
         type: "locator/changed",
         locator: { view: "usage", tab: "quota" },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
     );
     const before = { navigations: navigations.length, scrollTos: scrollTos.length };
@@ -674,12 +674,38 @@ describe("Timeline position", () => {
       view.store.dispatch({
         type: "locator/changed",
         locator: { view: "timeline", sid: SID, position: target },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
     );
     expect(navigations.slice(before.navigations)).toEqual([]);
     expect(scrollTos.length).toBe(before.scrollTos + 1);
     expect(itemOf(view.root, target).classList.contains("tl-position-selected")).toBe(true);
+  });
+
+  // N4 (DR-0075): an entry reached by 戻る / 進む keeps a `seek=true` position
+  // the transcript does not have; the tail is shown once, and rows that come
+  // after do not read again or move to the tail again.
+  test("a seek position the transcript does not have, reached by 戻る: the tail once, not again as rows come", async () => {
+    const view = await open({ position: uuidOf("u", 9) });
+    await act(() =>
+      view.store.dispatch({
+        type: "locator/changed",
+        locator: { view: "timeline", sid: SID, position: uuidOf("u", 9), seek: true },
+        sidebar: EMPTY_SIDEBAR_URL,
+        arrivedAnew: false,
+      }),
+    );
+    await view.ws.lastRead().answer(page(threeExchanges()));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    expect(navigations).toEqual([]);
+    // The reader scrolls up from the tail; rows come.
+    await userScrollTo(view.root, 50);
+    const reads = view.ws.reads.length;
+    await tail(view.store, exchange(4), loadedEnd(view.store));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    expect(scroller(view.root).scrollTop).toBe(50);
+    expect(view.ws.reads.length).toBe(reads);
+    expect(navigations).toEqual([]);
   });
 
   test("reaching the bottom by the reader's own scroll releases the position", async () => {

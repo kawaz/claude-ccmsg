@@ -17,7 +17,7 @@ import { CCMSG_TOOLS, PERMIT_REQUESTED_TEXT } from "@ccmsg/protocol";
 import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
 import { useApp } from "../src/client/context.ts";
 import { timelineHref, type AgentRef, type TimelineFilter } from "../src/client/locator.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { timelineAutoOpenStorageKey } from "../src/client/timeline-auto-open.ts";
 import { useStoreState, type Store } from "../src/client/useStore.ts";
 import {
@@ -31,6 +31,9 @@ import {
 } from "../../protocol/test/transcript-rows.ts";
 import { instanceOf, stubGlobal } from "./helpers.ts";
 import { withDom } from "./dom.ts";
+import { installFakeNavigation, type FakeNavigation } from "./fake-navigation.ts";
+import { setupNavigation } from "../src/client/navigation.ts";
+import { createWsClient } from "../src/client/ws.ts";
 import {
   endOf,
   exchange,
@@ -101,7 +104,7 @@ async function filterTo(
         ...(filter !== null ? { filter } : {}),
         ...(seek ? { seek: true } : {}),
       },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     }),
   );
 }
@@ -117,13 +120,34 @@ async function open(options: {
   agent?: AgentRef;
   /** What bookmark_rows answers. */
   listed?: ReadonlyArray<{ uuid: string; lines: string[] }>;
-}): Promise<{ root: HTMLElement; store: Store; ws: FakeTranscriptWs }> {
+  /** How the URL's entry was reached: the webui's navigation is set up on the
+   * stand-in of fake-navigation.ts, opened on the URL so. */
+  arrival?: NavigationType;
+}): Promise<{
+  root: HTMLElement;
+  store: Store;
+  ws: FakeTranscriptWs;
+  navigation: FakeNavigation | null;
+}> {
   const store = timelineStore();
   store.dispatch({
     type: "bookmarks/loaded",
     sessions: options.marked === undefined ? [] : [{ session_id: SID, uuids: [...options.marked] }],
   });
   await filterTo(store, options.filter ?? null, options.position, options.seek);
+  let navigation: FakeNavigation | null = null;
+  if (options.arrival !== undefined) {
+    const installed = installFakeNavigation(
+      timelineHref(SID, options.position ?? "head", options.filter ?? null, options.seek ?? false),
+      options.arrival,
+    );
+    restores.push(installed.restore);
+    navigation = installed.navigation;
+    setupNavigation(
+      store,
+      createWsClient(() => {}),
+    );
+  }
   const ws = new FakeTranscriptWs(store);
   ws.bookmarkRows = options.listed ?? [];
   const root = await mounted.mount(
@@ -132,7 +156,7 @@ async function open(options: {
     h(TimelineOf, { agent: options.agent ?? null }),
   );
   await ws.lastRead().answer(page(options.rows, options.start ?? 0));
-  return { root, store, ws };
+  return { root, store, ws, navigation };
 }
 
 function lines(root: HTMLElement): HTMLElement {
@@ -454,6 +478,33 @@ describe("a position on a fold's row, and seek", () => {
     expect(ws.reads).toHaveLength(1);
   });
 
+  // DR-0075: a position put right only on a new arrival. An entry reached by
+  // 戻る / 進む or a reload keeps its URL; the tail is shown all the same.
+  for (const arrival of ["traverse", "reload"] as const) {
+    test(`a position the window does not have, reached by ${arrival}: the tail, the URL kept`, async () => {
+      const { navigation } = await open({
+        rows: [...exchange(1)],
+        start: 5000,
+        position: uuidOf("u", 9),
+        arrival,
+      });
+      await drained();
+      expect(navigation?.committed).toEqual([]);
+      expect(location.pathname).toBe(timelineHref(SID, uuidOf("u", 9)));
+    });
+  }
+
+  test("a position the window does not have, newly reached: the URL goes to the head", async () => {
+    const { navigation } = await open({
+      rows: [...exchange(1)],
+      start: 5000,
+      position: uuidOf("u", 9),
+      arrival: "push",
+    });
+    await drained();
+    expect(navigation?.committed).toEqual([`replace ${timelineHref(SID, "head")}`]);
+  });
+
   test("with seek, older pages are read until the row is in, then it is landed on", async () => {
     const oldest = [...exchange(9)];
     const windowStart = endOf(oldest, 0);
@@ -483,6 +534,19 @@ describe("a position on a fold's row, and seek", () => {
     expect(ws.reads).toHaveLength(1);
     expect(navigations).toEqual([timelineHref(SID, "head")]);
     await filterTo(store, null, "head");
+    expect(root.querySelector(".tl-position-missing")?.textContent).toContain(uuidOf("u", 9));
+  });
+
+  test("with seek, a row the transcript does not have, reached by 戻る / 進む: the URL kept, and one line says so", async () => {
+    const { root, navigation } = await open({
+      rows: [...exchange(1)],
+      start: 0,
+      position: uuidOf("u", 9),
+      seek: true,
+      arrival: "traverse",
+    });
+    await drained();
+    expect(navigation?.committed).toEqual([]);
     expect(root.querySelector(".tl-position-missing")?.textContent).toContain(uuidOf("u", 9));
   });
 

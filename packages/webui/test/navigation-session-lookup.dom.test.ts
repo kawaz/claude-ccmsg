@@ -11,10 +11,8 @@
 //   - 生きているセッションは daemon に聞かない。答えが来ない (接続していない) 時は 404
 //     にせず通す
 //
-// The Navigation API is not in happy-dom: `window.navigation` is a stand-in
-// that fires `navigate` the way the browser does for a same-document
-// navigation (cancelable unless it is a traverse) and commits the URL with
-// history.pushState / replaceState when a listener intercepts it.
+// The Navigation API is not in happy-dom: `window.navigation` is the stand-in
+// of fake-navigation.ts.
 import { afterEach, describe, expect, test } from "bun:test";
 import type { PeerInfo, ReplyOf, SessionSearchHit } from "@ccmsg/protocol";
 import { setupNavigation } from "../src/client/navigation.ts";
@@ -22,7 +20,8 @@ import { initialState } from "../src/client/store.ts";
 import { createStore, type Store } from "../src/client/useStore.ts";
 import { createWsClient } from "../src/client/ws.ts";
 import { withDom } from "./dom.ts";
-import { peerLocation, stubProperty } from "./helpers.ts";
+import { peerLocation } from "./helpers.ts";
+import { FakeNavigation, installFakeNavigation } from "./fake-navigation.ts";
 
 withDom();
 
@@ -49,69 +48,6 @@ const ENDED_HIT: SessionSearchHit = {
   size: 1234,
   matches: [],
   title: "repo 20300101T0000",
-};
-
-type NavigateOptions = { history?: "auto" | "push" | "replace"; info?: unknown };
-
-/** The part of the Navigation API setupNavigation uses. The event is a plain
- * object with the members the listener reads: happy-dom has no NavigateEvent,
- * and its EventTarget is not the one this module was evaluated with. */
-class FakeNavigation {
-  private readonly listeners: Array<(event: FakeNavigateEvent) => void> = [];
-
-  addEventListener(_type: "navigate", listener: (event: FakeNavigateEvent) => void): void {
-    this.listeners.push(listener);
-  }
-
-  navigate(url: string, options: NavigateOptions = {}): void {
-    this.fire(url, options.history === "replace" ? "replace" : "push", options.info);
-  }
-
-  /** A back / forward to `url`: not cancelable here (as in the browser
-   * without a user activation). */
-  traverse(url: string): void {
-    this.fire(url, "traverse", undefined);
-  }
-
-  private fire(url: string, navigationType: string, info: unknown): void {
-    const destination = new URL(url, location.href);
-    const event: FakeNavigateEvent = {
-      canIntercept: true,
-      cancelable: navigationType !== "traverse",
-      downloadRequest: null,
-      hashChange: false,
-      navigationType,
-      destination: { url: destination.href },
-      info,
-      defaultPrevented: false,
-      preventDefault() {
-        if (this.cancelable) this.defaultPrevented = true;
-      },
-      intercept(options) {
-        this.handler = options.handler;
-      },
-    };
-    for (const listener of this.listeners) listener(event);
-    if (event.defaultPrevented) return;
-    const path = `${destination.pathname}${destination.search}${destination.hash}`;
-    if (navigationType === "replace") history.replaceState(null, "", path);
-    else history.pushState(null, "", path);
-    event.handler?.();
-  }
-}
-
-type FakeNavigateEvent = {
-  canIntercept: boolean;
-  cancelable: boolean;
-  downloadRequest: null;
-  hashChange: boolean;
-  navigationType: string;
-  destination: { url: string };
-  info: unknown;
-  defaultPrevented: boolean;
-  handler?: () => void;
-  preventDefault(): void;
-  intercept(options: { handler: () => void }): void;
 };
 
 /** A store with the live lists in (one live peer) and the socket connected. */
@@ -157,15 +93,10 @@ afterEach(() => {
 /** Starts the webui's navigation on `path` (the full load) with a fresh
  * stand-in `window.navigation`. */
 function load(path: string, store: Store, ws: ReturnType<typeof daemon>["ws"]): FakeNavigation {
-  history.replaceState(null, "", path);
-  const navigation = new FakeNavigation();
-  restoreNavigation = stubProperty(window, "navigation", {
-    value: navigation,
-    configurable: true,
-    writable: true,
-  });
+  const installed = installFakeNavigation(path);
+  restoreNavigation = installed.restore;
   setupNavigation(store, ws);
-  return navigation;
+  return installed.navigation;
 }
 
 /** Lets the lookups' replies and what they set off run. */

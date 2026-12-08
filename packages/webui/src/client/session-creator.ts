@@ -189,9 +189,9 @@ export interface ResumePrefill {
   title?: string;
 }
 
-/** The sidebar URL that opens the form on a session the user already chose.
- * Everything the opener knows goes into the link, so the link alone opens the
- * same form — pasted elsewhere, reloaded, or after the session disconnected.
+/** The sidebar URL state (`sb.*`) the form opens on for a session the user
+ * already chose. Everything the opener knows goes into the URL, so the form
+ * opens on the same values reloaded or after the session disconnected.
  * The session is `--resume <id>`. A blank or unmappable value is left out,
  * and its field opens blank. */
 export function prefillSidebarState(prefill: ResumePrefill): SidebarUrlState {
@@ -201,7 +201,6 @@ export function prefillSidebarState(prefill: ResumePrefill): SidebarUrlState {
     prefill.effort === undefined ? undefined : launchEffortFromTranscript(prefill.effort);
   const title = prefill.title?.trim();
   return {
-    panel: "session-creator",
     search: null,
     launch: {
       ...(cwd ? { cwd } : {}),

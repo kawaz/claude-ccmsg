@@ -265,7 +265,6 @@ describe("prefill: Session Search の「resume」", () => {
       effort: "medium",
       title: "release prep",
     });
-    expect(link.panel).toBe("session-creator");
     expect(link.launch).toEqual({
       cwd: "/repos/app",
       model: "fable",

@@ -1,8 +1,8 @@
 // New-session form (DR-0018 §3.9)。フォームはサイドバーの中に一覧と並んで
-// 出る (Sidebar.tsx)。開いているかどうかとフォームの初期値は URL の `sb.*`
-// が持つ — `?sb.panel=new&sb.resume=…` を開けば
-// このフォームがその値で立ち上がる (sidebar-url.ts、表は
-// docs/design/webui-url-grammar.md)。
+// 出る (Sidebar.tsx)。フォームの初期値は URL の `sb.*` が持つ — `?sb.resume=…`
+// の URL でこのフォームを開けばその値で立ち上がる (sidebar-url.ts、表は
+// docs/design/webui-url-grammar.md)。開いているかどうかは store が持つ
+// (sidebar-panel.ts)。
 //
 // path 側に `"session-creator"` を足していないのは、このフォームがメイン
 // ペインの中身を置き換えないから: `/s/<sid>/timeline` を開いたまま横で使う

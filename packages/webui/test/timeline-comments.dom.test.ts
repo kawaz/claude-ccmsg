@@ -60,7 +60,7 @@ import {
 import { ComposePreview } from "../src/client/components/ComposePreview.tsx";
 import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
 import { useApp } from "../src/client/context.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { useStoreState, type Store } from "../src/client/useStore.ts";
 import {
   assistantContentRow,
@@ -160,7 +160,7 @@ async function open(
     store.dispatch({
       type: "locator/changed",
       locator: { view: "timeline", sid: SID, filter },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
   }
   store.dispatch({
@@ -897,7 +897,7 @@ describe("the 💬 filter", () => {
         store.dispatch({
           type: "locator/changed",
           locator: { view: "timeline", sid: SID, ...(filter !== null ? { filter } : {}) },
-          sidebar: CLOSED_SIDEBAR,
+          sidebar: EMPTY_SIDEBAR_URL,
         }),
       );
     }
@@ -906,7 +906,7 @@ describe("the 💬 filter", () => {
       store.dispatch({
         type: "locator/changed",
         locator: { view: "timeline", sid: SID },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
     );
     expect(at.hidden).toBe(true);
@@ -1986,7 +1986,7 @@ describe("the 💬 filter, outside the window and from an item's 💬 (DR-0062 �
       store.dispatch({
         type: "locator/changed",
         locator: { view: "timeline", sid: SID, position: uuidOf("u", 1) },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
     );
     const mark = instanceOf(
@@ -2003,7 +2003,7 @@ describe("the 💬 filter, outside the window and from an item's 💬 (DR-0062 �
       store.dispatch({
         type: "locator/changed",
         locator: { view: "timeline", sid: SID, filter: "comment" },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
     );
     const selected = [...root.querySelectorAll(".tl-bubble-comment[data-comment-selected]")].map(
@@ -2285,7 +2285,7 @@ describe("the agent's replies (comment_reply)", () => {
       store.dispatch({
         type: "locator/changed",
         locator: { view: "timeline", sid: SID, filter: "comment" },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
     );
     const opened = [...root.querySelectorAll(".tl-lines > .tl-item[data-comment-agent]")].map(

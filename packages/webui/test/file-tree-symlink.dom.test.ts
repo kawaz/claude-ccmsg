@@ -12,7 +12,7 @@ import { act } from "preact/test-utils";
 import type { FsEntry, PeerInfo } from "@ccmsg/protocol";
 import { AppContext } from "../src/client/context.ts";
 import { fileHref } from "../src/client/locator.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { initialState } from "../src/client/store.ts";
 import { createStore, type Store } from "../src/client/useStore.ts";
 import { favoritesStorageKey } from "../src/client/utils.ts";
@@ -73,7 +73,7 @@ function newStore(): Store {
   store.dispatch({
     type: "locator/changed",
     locator: { view: "session", sid: SID, path: null },
-    sidebar: CLOSED_SIDEBAR,
+    sidebar: EMPTY_SIDEBAR_URL,
   });
   store.dispatch({ type: "conn/status", status: "connected" });
   return store;
@@ -195,7 +195,7 @@ describe("Files tree symlink rows", () => {
       store.dispatch({
         type: "locator/changed",
         locator: { view: "session", sid: SID, path: name },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       });
       const ws = wsAnswering(() => entries);
       const root = await mount(store, ws);

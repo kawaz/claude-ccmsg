@@ -17,7 +17,7 @@ import type { UnreadPermit, UnreadSay } from "@ccmsg/protocol";
 import { TimelineToolbarBadges } from "../src/client/components/timeline/TimelineToolbarBadges.tsx";
 import { AppContext } from "../src/client/context.ts";
 import type { TimelineFilter } from "../src/client/locator.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { initialState } from "../src/client/store.ts";
 import { createStore, type Store } from "../src/client/useStore.ts";
 import { createWsClient } from "../src/client/ws.ts";
@@ -51,7 +51,7 @@ async function at(store: Store, sid: string, position: string, filter: TimelineF
     store.dispatch({
       type: "locator/changed",
       locator: { view: "timeline", sid, position, ...(filter !== null ? { filter } : {}) },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     }),
   );
 }

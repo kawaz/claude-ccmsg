@@ -15,7 +15,7 @@ import { act } from "preact/test-utils";
 import type { PeerInfo, TouchedFile, WorkspaceFolder } from "@ccmsg/protocol";
 import { AppContext } from "../src/client/context.ts";
 import { fileHref } from "../src/client/locator.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { initialState, type SessionTreeState } from "../src/client/store.ts";
 import { createStore, type Store } from "../src/client/useStore.ts";
 import {
@@ -82,7 +82,7 @@ function filesStore(open = false): Store {
   store.dispatch({
     type: "locator/changed",
     locator: { view: "session", sid: SID, path: null },
-    sidebar: CLOSED_SIDEBAR,
+    sidebar: EMPTY_SIDEBAR_URL,
   });
   store.dispatch({
     type: "fs/dir-loaded",

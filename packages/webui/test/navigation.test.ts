@@ -5,8 +5,7 @@ import { initialState, reducer, type AppState } from "../src/client/store.ts";
 import {
   initialLocatorReady,
   isAgentTimelineUrl,
-  isSameSessionTabChange,
-  isTimelineFilterChange,
+  isSameTimeline,
   missingTarget,
   navigationTarget,
   recentIsValid,
@@ -20,8 +19,8 @@ import {
   type RecentRecord,
   type RecentProbe,
 } from "../src/client/navigation.ts";
-import type { Locator } from "../src/client/locator.ts";
-import { CLOSED_SIDEBAR, parseSidebarUrl } from "../src/client/sidebar-url.ts";
+import type { AgentRef, Locator } from "../src/client/locator.ts";
+import { EMPTY_SIDEBAR_URL, parseSidebarUrl } from "../src/client/sidebar-url.ts";
 
 function hydratedState(): AppState {
   return {
@@ -89,27 +88,51 @@ describe("Navigation API routing decisions", () => {
     );
   });
 
-  test("only a tab change within one session is converted from push to replace", () => {
-    expect(isSameSessionTabChange(files("s1"), timeline("s1"))).toBe(true);
-    expect(isSameSessionTabChange(files("s1", "a.ts"), files("s1", "b.ts"))).toBe(false);
-    expect(isSameSessionTabChange(files("s1"), timeline("s2"))).toBe(false);
-  });
-
-  // DR-0050 §4 / §9 U10: switching the filter is a way of looking, not a
-  // place, so it replaces the entry instead of stacking one.
-  test("a filter switch on one session's own Timeline is converted from push to replace", () => {
+  // DR-0075 (DR-0050 §4 / §9 U10): a move on the same Timeline changes only
+  // how the place is shown, so the navigate listener replaces the entry
+  // (navigation-history.dom.test.ts).
+  test("a move on the same Timeline is told apart from a move to another place", () => {
     const tl = (sid: string, filter?: "say" | "permit", position = "head"): Locator => ({
       view: "timeline",
       sid,
       position,
       ...(filter !== undefined ? { filter } : {}),
     });
-    expect(isTimelineFilterChange(tl("s1"), tl("s1", "say"))).toBe(true);
-    expect(isTimelineFilterChange(tl("s1", "say", "u-1"), tl("s1", undefined, "u-1"))).toBe(true);
-    expect(isTimelineFilterChange(tl("s1", "say"), tl("s1", "permit"))).toBe(true);
-    expect(isTimelineFilterChange(tl("s1", "say"), tl("s1", "say", "u-1"))).toBe(false);
-    expect(isTimelineFilterChange(tl("s1"), tl("s2", "say"))).toBe(false);
-    expect(isTimelineFilterChange(files("s1"), tl("s1", "say"))).toBe(false);
+    const agentTl = (agentId: string, position = "head"): Locator => ({
+      view: "timeline",
+      sid: "s1",
+      position,
+      agent: { agentId },
+    });
+    expect(isSameTimeline(tl("s1"), tl("s1", "say"))).toBe(true);
+    expect(isSameTimeline(tl("s1", "say", "u-1"), tl("s1", undefined, "u-1"))).toBe(true);
+    expect(isSameTimeline(tl("s1", "say"), tl("s1", "permit"))).toBe(true);
+    expect(isSameTimeline(tl("s1", "say"), tl("s1", "say", "u-1"))).toBe(true);
+    expect(isSameTimeline(agentTl("a1", "u-1"), agentTl("a1"))).toBe(true);
+    expect(isSameTimeline(tl("s1"), tl("s2", "say"))).toBe(false);
+    expect(isSameTimeline(files("s1"), tl("s1", "say"))).toBe(false);
+    expect(isSameTimeline(agentTl("a1"), tl("s1"))).toBe(false);
+    expect(isSameTimeline(agentTl("a1"), agentTl("a2"))).toBe(false);
+  });
+
+  test("the agents' Timelines of every kind are told apart by their own path", () => {
+    const at = (agent: AgentRef, position = "head"): Locator => ({
+      view: "timeline",
+      sid: "s1",
+      position,
+      agent,
+    });
+    const agy = { agyid: "c-1" };
+    const workflow = { runId: "r-1", agentId: "a1" };
+    const teammate = { teammate: "alice" };
+    expect(isSameTimeline(at(agy, "7"), at(agy))).toBe(true);
+    expect(isSameTimeline(at(workflow, "u-1"), at(workflow))).toBe(true);
+    expect(isSameTimeline(at(teammate, "u-1"), at(teammate))).toBe(true);
+    expect(isSameTimeline(at(agy), at({ agyid: "c-2" }))).toBe(false);
+    expect(isSameTimeline(at(workflow), at({ runId: "r-2", agentId: "a1" }))).toBe(false);
+    expect(isSameTimeline(at(workflow), at({ agentId: "a1" }))).toBe(false);
+    expect(isSameTimeline(at(teammate), at({ teammate: "bob" }))).toBe(false);
+    expect(isSameTimeline(at(teammate), at(agy))).toBe(false);
   });
 
   // DR-0050 §9 U11: what the session was parked on is restored without the
@@ -190,7 +213,7 @@ describe("Navigation API routing decisions", () => {
     const recovered = reducer(failed, {
       type: "locator/changed",
       locator: files("s1"),
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(recovered.missingTarget).toBeNull();
     expect(recovered.currentSid).toBe("s1");
@@ -344,31 +367,29 @@ describe("recent session restoration", () => {
   });
 });
 
-// path とサイドバーのフォームパネルは 1 つの URL の別々の名前空間なので、
-// 「どこを見ているか」を変える遷移でフォームが閉じてはいけない (DR-0021 は
-// 検索結果を選んで Timeline へ移ってもパネルが残ることに依存している)。
+// path とサイドバーのフォームパネルの中身は 1 つの URL の別々の名前空間なので、
+// 「どこを見ているか」を変える遷移でフォームの中身が消えてはいけない (DR-0021 は
+// 検索結果を選んで Timeline へ移っても検索が残ることに依存している)。
 describe("navigationTarget", () => {
-  test("path 遷移では開いている sb.* がそのまま引き継がれる", () => {
-    expect(navigationTarget("/s/s2/timeline/head", "?sb.panel=search&sb.search=foo")).toBe(
-      "/s/s2/timeline/head?sb.panel=search&sb.search=foo",
+  test("path 遷移では sb.* がそのまま引き継がれる", () => {
+    expect(navigationTarget("/s/s2/timeline/head", "?sb.search=foo")).toBe(
+      "/s/s2/timeline/head?sb.search=foo",
     );
   });
 
   test("ページ固有の query を持つ遷移先でも引き継ぐ (両者は混ざらない)", () => {
-    const url = navigationTarget("/usage/stats/daily?days=7", "?sb.panel=search");
+    const url = navigationTarget("/usage/stats/daily?days=7", "?sb.search=foo");
     expect(new URL(url, "http://x").searchParams.get("days")).toBe("7");
-    expect(parseSidebarUrl(new URL(url, "http://x").search).panel).toBe("session-search");
+    expect(parseSidebarUrl(new URL(url, "http://x").search).search).toBe("foo");
   });
 
   // パネルを変える側は明示する。「閉じる」と「触らない」が同じ引数にならない
   // ように、url が sb.* を持つかどうかからは何も推測しない。
   test("sidebar を渡した側が勝つ (閉じる指定を含む)", () => {
-    expect(navigationTarget("/r/room-1", "?sb.panel=new&sb.cwd=/a", CLOSED_SIDEBAR)).toBe(
-      "/r/room-1",
+    expect(navigationTarget("/r/room-1", "?sb.cwd=/a", EMPTY_SIDEBAR_URL)).toBe("/r/room-1");
+    expect(navigationTarget("/s/s1/timeline/head", "", parseSidebarUrl("?sb.resume=x"))).toBe(
+      "/s/s1/timeline/head?sb.resume=x",
     );
-    expect(
-      navigationTarget("/s/s1/timeline/head", "", parseSidebarUrl("?sb.panel=new&sb.resume=x")),
-    ).toBe("/s/s1/timeline/head?sb.panel=new&sb.resume=x");
   });
 
   test("何も開いていなければ遷移先はそのまま", () => {

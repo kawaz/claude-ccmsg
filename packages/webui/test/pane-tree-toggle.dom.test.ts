@@ -14,7 +14,7 @@ import type { PeerInfo } from "@ccmsg/protocol";
 import { AppContext } from "../src/client/context.ts";
 import { FilesPanes } from "../src/client/components/FilesPanes.tsx";
 import { SessionView } from "../src/client/components/SessionView.tsx";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { initialState } from "../src/client/store.ts";
 import { createStore, type Store } from "../src/client/useStore.ts";
 import { createWsClient, type WsHandle } from "../src/client/ws.ts";
@@ -223,7 +223,7 @@ describe("the hide button at the foot of a left pane", () => {
       store.dispatch({
         type: "locator/changed",
         locator: { view: "session", sid: SID, path: null },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       });
       store.dispatch({ type: "conn/status", status: "connected" });
       const real = createWsClient(() => {});

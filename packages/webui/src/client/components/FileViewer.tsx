@@ -15,7 +15,12 @@ import {
   useRef,
   useState,
 } from "preact/hooks";
-import { FS_READ_MAX_BYTES, type PeerInfo, type WorkspaceFolder } from "@ccmsg/protocol";
+import {
+  FS_READ_MAX_BYTES,
+  type FsReadResponse,
+  type PeerInfo,
+  type WorkspaceFolder,
+} from "@ccmsg/protocol";
 import type { SessionTreeState } from "../store.ts";
 import { useApp, useSandboxAvailable } from "../context.ts";
 import { openSandboxTab } from "../sandbox-open.ts";
@@ -51,8 +56,13 @@ import {
   isRecoverableLinkError,
   previewFilePathCtx,
 } from "../filepath-ref.ts";
-import { fileHref } from "../locator.ts";
-import { BEFORE_NAVIGATION_EVENT } from "../navigation.ts";
+import { fileHref, type Locator } from "../locator.ts";
+import {
+  BEFORE_NAVIGATION_EVENT,
+  backOrReplace,
+  currentEntryId,
+  pushNavigation,
+} from "../navigation.ts";
 import { CopyButton } from "./CopyButton.tsx";
 import { ErrorView } from "./ErrorView.tsx";
 import {
@@ -441,6 +451,35 @@ function useDidYouMean({
   return found;
 }
 
+/** The 編集 a file begins with, from the read it is begun on: the text, the
+ * line ending to save it back with, the language to colour it in and the
+ * optimistic lock's values are decided from it (DR-0051 §4). */
+function draftFromRead(path: string, read: FsReadResponse): FileEditDraft {
+  const opened = toEditorText(read.content);
+  const lang = detectLanguage(path);
+  return {
+    text: opened.text,
+    lineEnding: opened.lineEnding,
+    lang: isHighlightEligible(lang, read.content, false) ? lang : null,
+    expectedMtime: read.mtime,
+    expectedSize: read.size,
+    view: "code",
+    place: null,
+  };
+}
+
+/** Whether `locator` is `path` of session `sid` seen, not edited: the place a
+ * 編集 of it was opened from. */
+function isFileSeen(locator: Locator, sid: string, path: string): boolean {
+  return (
+    locator.view === "session" &&
+    locator.tab === "files" &&
+    locator.sid === sid &&
+    locator.path === path &&
+    locator.edit !== true
+  );
+}
+
 /** In-place text-file editor. Uses fs_edit's optimistic-lock contract:
  * `expectedMtime`/`expectedSize` are the ones of the read the 編集 began on
  * (kept in the draft), so if something else touched the file since, the
@@ -460,6 +499,7 @@ function TextFileEditor({
   path,
   kind,
   draft,
+  savedText,
   onCancel,
   onSaved,
   renderPreview,
@@ -470,8 +510,13 @@ function TextFileEditor({
   /** The draft as it is when the editor opens. Read once: what the editor does
    * next is written back to the draft, not taken from this prop. */
   draft: FileEditDraft;
+  /** The file's text as it is saved (the viewer's read, line endings as the
+   * editor has them). The 編集 is unsaved while its text differs. */
+  savedText: string;
   onCancel: () => void;
-  onSaved: () => void;
+  /** The save succeeded. `stillShown`: the 編集's entry is the one shown, as
+   * when the save began (not left for another file meanwhile). */
+  onSaved: (stillShown: boolean) => void;
   /** 編集中の中身のプレビューを描く。プレビューを出せない種類のファイルは
    * `null` で、「コード | プレビュー」のタブを出さない (DR-0051 §8) */
   renderPreview: ((source: string) => ComponentChildren) | null;
@@ -485,9 +530,13 @@ function TextFileEditor({
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  // 未保存の編集 (下書き) は最初の変更で作る。開いただけの編集は下書きを
+  // 持たず、閉じると次はその時に読んだ本文から始まる。
   const changeContent = (text: string) => {
     setContent(text);
-    updateFileEditDraft(sid, path, { text });
+    if (loadFileEditDraft(sid, path) === null) {
+      saveFileEditDraft(sid, path, { ...opened, text, view });
+    } else updateFileEditDraft(sid, path, { text });
   };
 
   // 「コード | プレビュー」(DR-0051 §8)。プレビューの間も編集領域は隠すだけで
@@ -556,6 +605,9 @@ function TextFileEditor({
     // enough.
     if (savingRef.current) return;
     savingRef.current = true;
+    // 保存の応答の間に別の場所へ移っていれば、応答の時点で編集を終える遷移を
+    // しない (移った先の画面を引き戻さない)。
+    const entry = currentEntryId();
     setSaving(true);
     setError(null);
     try {
@@ -568,7 +620,7 @@ function TextFileEditor({
         opened.expectedSize,
       );
       if (res.ok) {
-        onSaved();
+        onSaved(currentEntryId() === entry);
       } else if (res.error.code === "file_conflict") {
         setError(
           "他のプロセスがこのファイルを変更しました。↻ で再読み込みしてからやり直してください。",
@@ -584,9 +636,13 @@ function TextFileEditor({
     }
   }
 
+  // 未保存の変更がある間は、編集の画面の枠の色と見出しの「未保存」で示す
+  // (DR-0075)。保存するか元の中身に戻すと消える。
+  const unsaved = content !== savedText;
   return (
     <form
       class="file-viewer file-editor"
+      data-unsaved={unsaved ? "" : undefined}
       onSubmit={(e) => {
         e.preventDefault();
         void save();
@@ -594,6 +650,7 @@ function TextFileEditor({
     >
       <header class="viewer-header file-editor-header">
         <span class="viewer-path">{path}</span>
+        {unsaved ? <span class="file-editor-unsaved">未保存</span> : null}
         {renderPreview !== null ? (
           <Tabs
             class="viewer-mode-toggle joined-buttons"
@@ -1027,14 +1084,24 @@ export function FileViewer({
   // again and judged again, whatever its size.
   const [svgBrokenKey, setSvgBrokenKey] = useState<string | null>(null);
   // 編集 swaps the read-only line list for the code editor (CodeEditor). The
-  // file is being edited while it has an unsaved 編集 (file-edit-drafts.ts,
-  // DR-0051 §9): one begins on 編集 and ends on 保存 or キャンセル, and going
-  // to another file and back keeps it. The drafts live outside the component,
-  // so this one renders again itself when it begins or ends one.
+  // file is open in its 編集 while the URL says so (`?edit=true`, DR-0075):
+  // 編集 pushes that URL and 保存 / キャンセル leave it. What has been typed
+  // is the unsaved 編集 (file-edit-drafts.ts, DR-0051 §9), made on the first
+  // change, kept when the 編集 is left by 戻る or another file, and taken up
+  // again by 進む or 編集. The drafts live outside the component, so this one
+  // renders again itself when it ends one.
   const [, setDraftsSeen] = useState(0);
   const draftsChanged = () => setDraftsSeen((n) => n + 1);
   const draft = path === null ? null : loadFileEditDraft(sid, path);
-  const editing = draft !== null;
+  const editRequested = tree.selectedEdit;
+  // With no unsaved 編集 of the file, the 編集 begins from the file as read,
+  // when it can be edited (read whole, not binary).
+  const editorDraft =
+    !editRequested || path === null
+      ? null
+      : (draft ??
+        (res !== undefined && !res.binary && !res.truncated ? draftFromRead(path, res) : null));
+  const editing = editorDraft !== null;
   const markdownEligible = path != null && isMarkdownPath(path);
 
   // Preview task-list interaction. Both hooks run unconditionally (hook-order
@@ -1484,7 +1551,14 @@ export function FileViewer({
     );
   }
 
-  if (draft !== null) {
+  if (editorDraft !== null) {
+    // 保存・キャンセルで編集を終える: 編集を開いた元 (同じファイルの閲覧) へ戻る。
+    // 元が無ければ (編集の URL を直接開いた) 閲覧の URL に置き換える (DR-0075)。
+    const leaveEdit = () =>
+      backOrReplace(
+        (previous) => isFileSeen(previous, sid, path),
+        fileHref(sid, path, { section: tree.selectedSection }),
+      );
     return (
       <TextFileEditor
         // One editor per file: another file's 編集 opens on its own draft.
@@ -1492,15 +1566,18 @@ export function FileViewer({
         sid={sid}
         path={path}
         kind={viewerKind}
-        draft={draft}
+        draft={editorDraft}
+        savedText={toEditorText(res.content).text}
         onCancel={() => {
           clearFileEditDraft(sid, path);
           draftsChanged();
+          leaveEdit();
         }}
-        onSaved={() => {
+        onSaved={(stillShown) => {
           clearFileEditDraft(sid, path);
           draftsChanged();
           handleRefetch();
+          if (stillShown) leaveEdit();
         }}
         // 見る時のプレビューと同じ描画。チェックボックスは押せない (押すと
         // ファイルに書くので、編集中の中身と食い違う)
@@ -1577,23 +1654,16 @@ export function FileViewer({
           <button
             type="button"
             class="viewer-edit-btn"
+            // 未保存の編集 (下書き) があるファイルは、押すとその続きから開く
+            // ことを、編集の画面の未保存の表示と同じ色で示す (DR-0075)
+            data-draft={draft !== null ? "" : undefined}
             aria-label="ファイルを編集"
-            title="ファイルを編集"
-            onClick={() => {
-              // 改行コード・着色の言語・楽観ロックの値は、ここで読んだ本文で決める
-              const opened = toEditorText(res.content);
-              const lang = detectLanguage(path);
-              saveFileEditDraft(sid, path, {
-                text: opened.text,
-                lineEnding: opened.lineEnding,
-                lang: isHighlightEligible(lang, res.content, false) ? lang : null,
-                expectedMtime: res.mtime,
-                expectedSize: res.size,
-                view: "code",
-                place: null,
-              });
-              draftsChanged();
-            }}
+            title={draft !== null ? "ファイルを編集 (未保存の編集があります)" : "ファイルを編集"}
+            // 編集の URL へ push する。未保存の編集があればその続きから、
+            // 無ければ今読んでいる本文から始まる (DR-0075)
+            onClick={() =>
+              pushNavigation(fileHref(sid, path, { section: tree.selectedSection, edit: true }))
+            }
           >
             編集
           </button>

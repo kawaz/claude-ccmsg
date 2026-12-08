@@ -13,13 +13,9 @@ import {
 import { StackedLabels } from "./StackedLabels.tsx";
 import { writeStorage } from "../storage.ts";
 import { RoomList } from "./RoomList.tsx";
-import {
-  CLOSED_SIDEBAR,
-  SORT_KEY_STORAGE,
-  toggleSidebarPanel,
-  type SidebarPanelKind,
-} from "../sidebar-url.ts";
-import { pushSidebarState } from "../navigation.ts";
+import { SORT_KEY_STORAGE } from "../sidebar-url.ts";
+import { toggleSidebarPanel, type SidebarPanelKind } from "../sidebar-panel.ts";
+import { switchSidebarPanel } from "../navigation.ts";
 import {
   clampDrawerWidth,
   clampFormWidth,
@@ -132,6 +128,7 @@ function sidebarSlice(state: AppState) {
     peers: state.peers,
     peerSortKey: state.peerSortKey,
     sidebar: state.sidebar,
+    sidebarPanel: state.sidebarPanel,
     sidebarOpen: state.sidebarOpen,
     launchAvailable: state.launchAvailable,
     currentSid: selectedSid(state),
@@ -142,19 +139,16 @@ function sidebarSlice(state: AppState) {
  * 見出しから開く 2 つのフォームパネル (新規セッション / Session Search) の
  * トグル。
  *
- * **2 つは 1 本の排他トグル**: `state.sidebar.panel` が高々 1 つを持つ
+ * **2 つは 1 本の排他トグル**: `state.sidebarPanel` が高々 1 つを持つ
  * (`null` = どれも開いていない)。単一の値がそれを構造として保証する
  * (boolean を並べると互いを知る必要が出る)。
  *
- * **状態の正本は URL**。トグルは `pushSidebarState(toggleSidebarPanel(...))` で
- * `?sb.panel=new|search` を書き換える遷移で、store の `sidebar` はそれを読み直した結果でしかない。
- * これで「今どのセッションを見ながら、どのフォームを何の値で開いているか」
- * が丸ごと 1 本の URL になり、リロード・戻る・リンク共有のどれでも同じ画面に
- * なる。文法は sidebar-url.ts、表は docs/design/webui-url-grammar.md。
- *
- * path 側に載せないのは、この 2 つがメインペインの中身を置き換えないから:
- * `/s/<sid>/timeline` を開いたまま横で使うものなので、「どこを見ているか」を
- * 名乗る path とは別の名前空間 (`sb.`) に属する。
+ * **開閉は store の状態**: トグルは `switchSidebarPanel` で store を書き換え、
+ * サイドバーの在り / 無しと同じく窓ごとに sessionStorage へ覚える。開閉は
+ * URL にも履歴にも載せない (sidebar-panel.ts、DR-0075)。閉じたパネルの
+ * `sb.*` は URL から replace で外す。フォームの中身 (検索の語、
+ * 起動フォームの初期値) は URL の `sb.*` が持ち、store の `sidebar` はそれを
+ * 読み直した結果でしかない (sidebar-url.ts、表は docs/design/webui-url-grammar.md)。
  *
  * **2 つともサイドバーの中に描く**: フォームは一覧に対する操作
  * (セッションを起動する / 探す) なので、一覧を管理するこのコンポーネントの責務に属する。
@@ -175,10 +169,10 @@ export function Sidebar() {
   const { store } = useApp();
   const slice = useStoreState(store, sidebarSlice, shallowEqual);
   const sortKey = slice.peerSortKey;
-  const panel = slice.sidebar.panel;
+  const panel = slice.sidebarPanel;
   const togglePanel = (kind: SidebarPanelKind) =>
-    pushSidebarState(toggleSidebarPanel(slice.sidebar, kind));
-  const closePanel = () => pushSidebarState(CLOSED_SIDEBAR);
+    switchSidebarPanel(store, toggleSidebarPanel(panel, kind));
+  const closePanel = () => switchSidebarPanel(store, null);
   // Sorting only ever depends on the peers array reference and the chosen
   // key — never on wall-clock time — so a session list re-render triggered
   // purely by SessionList's idle-time tick doesn't reshuffle rows (see

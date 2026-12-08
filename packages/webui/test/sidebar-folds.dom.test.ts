@@ -31,6 +31,7 @@ import { initialState } from "../src/client/store.ts";
 import { createStore, type Store } from "../src/client/useStore.ts";
 import { createWsClient, type WsHandle } from "../src/client/ws.ts";
 import { withDom } from "./dom.ts";
+import { SIDEBAR_PANEL_KEY } from "../src/client/sidebar-panel.ts";
 import { defined, instanceOf, stubProperty } from "./helpers.ts";
 
 withDom();
@@ -51,6 +52,8 @@ afterEach(async () => {
   // GLOBALS' open state is the window's (sessionStorage): what one test left
   // is not the next one's.
   sessionStorage.removeItem(sidebarFoldStorageKey("sidebar-globals"));
+  // The open form panel is the window's too (sidebar-panel.ts).
+  sessionStorage.removeItem(SIDEBAR_PANEL_KEY);
 });
 
 /** What the mounted sidebar asked the daemon and the navigation for. Each
@@ -222,7 +225,7 @@ describe("the sidebar's folds", () => {
   });
 
   test("the buttons on SESSIONS' heading leave every fold as it was", async () => {
-    const { root, calls } = await mountSidebar();
+    const { root, calls, store } = await mountSidebar();
     const tools = defined(
       root.querySelector("#sidebar-sessions > .sidebar-fold-head > .sidebar-fold-tools"),
       "SESSIONS' tools",
@@ -238,8 +241,10 @@ describe("the sidebar's folds", () => {
       await click(button);
       expect(openFolds(root)).toEqual(["sidebar-sessions"]);
     }
-    // and each did its own job.
-    expect(calls.navigations).toHaveLength(2);
+    // and each did its own job: the panel toggles open the form panel in the
+    // store, outside the URL (DR-0075), the last one pressed staying open.
+    expect(calls.navigations).toHaveLength(0);
+    expect(store.getState().sidebarPanel).toBe("session-search");
     expect(calls.peers).toBe(1);
   });
 

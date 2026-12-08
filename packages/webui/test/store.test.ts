@@ -22,7 +22,7 @@ import {
 } from "../src/client/store.ts";
 import type { ProbeRecord } from "../src/client/llm-usage-view.ts";
 import type { SessionBookmark } from "../src/client/session-bookmarks.ts";
-import { CLOSED_SIDEBAR, parseSidebarUrl } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL, parseSidebarUrl } from "../src/client/sidebar-url.ts";
 import type { Locator } from "../src/client/locator.ts";
 import { nextRequestGeneration } from "../src/client/request-generation.ts";
 import { peerLocation } from "./helpers.ts";
@@ -281,7 +281,7 @@ describe("reducer / locator/changed (room view, DR-0004 §5)", () => {
     const state = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "room", room: "r1", mid: 4 },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(state.view).toBe("room");
     expect(state.currentRoomId).toBe("r1");
@@ -292,7 +292,7 @@ describe("reducer / locator/changed (room view, DR-0004 §5)", () => {
     const state = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "room", room: "r1", mid: null },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(state.currentMid).toBeNull();
   });
@@ -306,7 +306,7 @@ describe("reducer / locator/changed (session view, DR-0008)", () => {
     const state = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "session", sid: "sess-1", path: null },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(state.view).toBe("session");
     expect(state.currentSid).toBe("sess-1");
@@ -322,7 +322,7 @@ describe("reducer / locator/changed (session view, DR-0008)", () => {
     const state = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "session", sid: "sess-1", path: "src/index.ts" },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(state.sessionTrees.get("sess-1")?.selectedPath).toBe("src/index.ts");
     expect(state.sessionTrees.has("sess-2")).toBe(false);
@@ -335,7 +335,7 @@ describe("reducer / locator/changed (session view, DR-0008)", () => {
   test("the source-document hint reaches the tree, and clears when absent", () => {
     const followed = dispatch(initialState(), {
       type: "locator/changed",
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
       locator: {
         view: "session",
         sid: "sess-1",
@@ -350,7 +350,7 @@ describe("reducer / locator/changed (session view, DR-0008)", () => {
     const picked = dispatch(followed, {
       type: "locator/changed",
       locator: { view: "session", sid: "sess-1", path: "docs/other.md" },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(picked.sessionTrees.get("sess-1")?.selectedFrom).toBeNull();
   });
@@ -363,7 +363,7 @@ describe("reducer / locator/changed (session view, DR-0008)", () => {
     const visited = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "session", sid: "sess-1", path: null },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     const loaded = dispatch(visited, {
       type: "fs/dir-loaded",
@@ -375,12 +375,12 @@ describe("reducer / locator/changed (session view, DR-0008)", () => {
       dispatch(loaded, {
         type: "locator/changed",
         locator: { view: "room", room: "r1", mid: null },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
       {
         type: "locator/changed",
         locator: { view: "session", sid: "sess-1", path: null },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       },
     );
     expect(awayAndBack.sessionTrees.get("sess-1")?.dirs.get("")).toEqual([
@@ -599,7 +599,7 @@ describe("reducer / peers/loaded and sidebar/set", () => {
 // 押し出し方式では本文がサイドバーに隠れないので、セッションを選んだから
 // 引っ込める、という理由が無くなった。
 describe("reducer / locator/changed (サイドバーは遷移で動かない)", () => {
-  const atRoom = (state: AppState, sidebar = CLOSED_SIDEBAR) =>
+  const atRoom = (state: AppState, sidebar = EMPTY_SIDEBAR_URL) =>
     dispatch(state, {
       type: "locator/changed",
       locator: { view: "room", room: "r1", mid: null },
@@ -610,7 +610,7 @@ describe("reducer / locator/changed (サイドバーは遷移で動かない)", 
     const moved = dispatch(atRoom(initialState()), {
       type: "locator/changed",
       locator: { view: "timeline", sid: "s1", position: "head" },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(moved.sidebarOpen).toBe(true);
   });
@@ -620,17 +620,16 @@ describe("reducer / locator/changed (サイドバーは遷移で動かない)", 
     const moved = dispatch(hidden, {
       type: "locator/changed",
       locator: { view: "timeline", sid: "s1", position: "head" },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(moved.sidebarOpen).toBe(false);
   });
 
-  // フォームの開閉は path を変えず `sb.*` だけが変わる遷移。ここでも動かない。
+  // フォームパネルの開閉 (sidebar-panel/set) でも動かない。
   test("パネルの開閉でも動かない", () => {
     const opened = dispatch(atRoom(initialState()), {
-      type: "locator/changed",
-      locator: { view: "room", room: "r1", mid: null },
-      sidebar: parseSidebarUrl("?sb.panel=new"),
+      type: "sidebar-panel/set",
+      panel: "session-creator",
     });
     expect(opened.sidebarOpen).toBe(true);
   });
@@ -800,7 +799,7 @@ describe("reducer / locator/changed (timeline view, DR-0009)", () => {
     const state = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "timeline", sid: "sess-1" },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(state.view).toBe("timeline");
     expect(state.currentSid).toBe("sess-1");
@@ -817,14 +816,14 @@ describe("reducer / locator/changed (timeline view, DR-0009)", () => {
     const pinned = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "timeline", sid: "sess-1", position: "u-7" },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(pinned.timelinePosition).toBe("u-7");
 
     const tail = dispatch(pinned, {
       type: "locator/changed",
       locator: { view: "timeline", sid: "sess-1" },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(tail.timelinePosition).toBe("head");
 
@@ -836,7 +835,11 @@ describe("reducer / locator/changed (timeline view, DR-0009)", () => {
       { view: "unknown", pathname: "/nope" },
     ];
     for (const locator of leaving) {
-      const state = dispatch(pinned, { type: "locator/changed", locator, sidebar: CLOSED_SIDEBAR });
+      const state = dispatch(pinned, {
+        type: "locator/changed",
+        locator,
+        sidebar: EMPTY_SIDEBAR_URL,
+      });
       expect(state.timelinePosition).toBeNull();
     }
   });
@@ -848,7 +851,7 @@ describe("reducer / locator/changed (timeline view, DR-0009)", () => {
     const visited = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "timeline", sid: "sess-1" },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     const res: TranscriptReadResponse = {
       ok: true,
@@ -863,12 +866,12 @@ describe("reducer / locator/changed (timeline view, DR-0009)", () => {
       dispatch(loaded, {
         type: "locator/changed",
         locator: { view: "room", room: "r1", mid: null },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
       {
         type: "locator/changed",
         locator: { view: "timeline", sid: "sess-1" },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       },
     );
     expect(awayAndBack.sessionTrees.get("sess-1")?.timeline.lines).toEqual(['{"type":"user"}']);
@@ -882,14 +885,14 @@ describe("reducer / locator/changed (timeline view, DR-0009)", () => {
       dispatch(initialState(), {
         type: "locator/changed",
         locator: { view: "session", sid: "sess-1", path: null },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
       { type: "fs/dir-loaded", sid: "sess-1", path: "", entries: [{ name: "src", type: "dir" }] },
     );
     const toTimeline = dispatch(filesLoaded, {
       type: "locator/changed",
       locator: { view: "timeline", sid: "sess-1" },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(toTimeline.sessionTrees.get("sess-1")?.dirs.get("")).toEqual([
       { name: "src", type: "dir" },
@@ -1434,7 +1437,7 @@ describe("reducer / stale responses are ignored", () => {
       agentId === null
         ? { view: "timeline", sid: "sess-1" }
         : { view: "timeline", sid: "sess-1", agent: { agentId } },
-    sidebar: CLOSED_SIDEBAR,
+    sidebar: EMPTY_SIDEBAR_URL,
   });
 
   test("agent A's transcript answering after a switch to agent B does not land on B", () => {
@@ -1658,7 +1661,7 @@ describe("reducer / selectedRoomId and selectedSid (selection one-source-of-trut
     const state = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "room", room: "r1", mid: null },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(selectedRoomId(state)).toBe("r1");
     expect(selectedSid(state)).toBeNull();
@@ -1668,7 +1671,7 @@ describe("reducer / selectedRoomId and selectedSid (selection one-source-of-trut
     const state = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "session", sid: "sess-1", path: null },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(selectedSid(state)).toBe("sess-1");
     expect(selectedRoomId(state)).toBeNull();
@@ -1678,7 +1681,7 @@ describe("reducer / selectedRoomId and selectedSid (selection one-source-of-trut
     const state = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "timeline", sid: "sess-1" },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(selectedSid(state)).toBe("sess-1");
     expect(selectedRoomId(state)).toBeNull();
@@ -1693,12 +1696,12 @@ describe("reducer / selectedRoomId and selectedSid (selection one-source-of-trut
     const onSession = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "session", sid: "sess-1", path: null },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     const onRoom = dispatch(onSession, {
       type: "locator/changed",
       locator: { view: "room", room: "r1", mid: null },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     // currentSid itself is untouched (still backs sess-1's cached tree) ...
     expect(onRoom.currentSid).toBe("sess-1");
@@ -1715,12 +1718,12 @@ describe("reducer / selectedRoomId and selectedSid (selection one-source-of-trut
     const onRoom = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "room", room: "r1", mid: null },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     const onSession = dispatch(onRoom, {
       type: "locator/changed",
       locator: { view: "session", sid: "sess-1", path: null },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(onSession.currentRoomId).toBe("r1");
     expect(selectedRoomId(onSession)).toBeNull();
@@ -2082,7 +2085,7 @@ describe("reducer / session-bookmarks/hydrated, session-bookmarks/added, session
     const state = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "timeline", sid: "a" },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(state.sessionTrees.get("a")?.timelineSearch).toEqual({
       queryText: "👺\\s*[A-Za-z0-9α-ωΑ-Ω\\-]{2,}",
@@ -2217,7 +2220,7 @@ describe("reducer / room history fetch state", () => {
     const onScreen = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "room", room: "r9", mid: null },
-      sidebar: CLOSED_SIDEBAR,
+      sidebar: EMPTY_SIDEBAR_URL,
     });
     const gone = dispatch(onScreen, { type: "room-history/failed", room: "r9", missing: true });
     expect(gone.rooms.get("r9")?.history).toBe("missing");
@@ -2390,11 +2393,12 @@ describe("llm-status", () => {
   });
 });
 
-// フォームパネルの開閉。状態の正本は URL の `sb.*` (sidebar-url.ts) で、
-// store はそれを読み直した結果を持つだけ — 開閉も「遷移」なので、reducer に
-// 入ってくる経路は locator/changed 一本きり。文法そのものの網羅は
-// sidebar-url.test.ts、遷移で `sb.*` が引き継がれるかは navigation.test.ts。
-describe("locator/changed の sb.* 反映", () => {
+// フォームパネルの開閉は store の状態 (sidebar-panel/set、URL にも履歴にも
+// 載せない)。中身 (`sb.*`) の正本は URL で、store はそれを読み直した結果を
+// 持つだけ — reducer に入ってくる経路は locator/changed 一本きり。文法そのもの
+// の網羅は sidebar-url.test.ts、遷移で `sb.*` が引き継がれるかは
+// navigation.test.ts と navigation-history.dom.test.ts。
+describe("フォームパネルの開閉と sb.* の反映", () => {
   const at = (search: string) =>
     dispatch(initialState(), {
       type: "locator/changed",
@@ -2402,41 +2406,36 @@ describe("locator/changed の sb.* 反映", () => {
       sidebar: parseSidebarUrl(search),
     });
 
-  test("sb.panel が開いている panel を決める", () => {
-    expect(at("?sb.panel=search").sidebar.panel).toBe("session-search");
-    expect(at("?sb.panel=new").sidebar.panel).toBe("session-creator");
-    expect(at("").sidebar.panel).toBeNull();
+  test("開いているパネルは sidebar-panel/set が決め、URL は関わらない", () => {
+    expect(initialState().sidebarPanel).toBeNull();
+    const opened = dispatch(initialState(), { type: "sidebar-panel/set", panel: "session-search" });
+    expect(opened.sidebarPanel).toBe("session-search");
+    expect(
+      dispatch(opened, {
+        type: "locator/changed",
+        locator: { view: "timeline", sid: "sid-2" },
+        sidebar: parseSidebarUrl("?sb.panel=new"),
+      }).sidebarPanel,
+    ).toBe("session-search");
+    expect(dispatch(opened, { type: "sidebar-panel/set", panel: null }).sidebarPanel).toBeNull();
   });
 
-  test("fork のリンクは launcher を fork 元ごと開く", () => {
-    const state = at("?sb.panel=new&sb.resume=sid-9&sb.fork_session=true");
-    expect(state.sidebar.panel).toBe("session-creator");
+  test("fork のリンクの起動の値は launcher の初期値になる", () => {
+    const state = at("?sb.resume=sid-9&sb.fork_session=true");
     expect(state.sidebar.launch).toEqual({
       resume: "sid-9",
       fork_session: "true",
     });
   });
 
-  // 「+ 新規」が組む URL は `sb.panel=new` だけ。前に fork で開いていても、
-  // その `sb.*` は URL から消えている = 古い fork 元は蘇りようがない。
-  test("「+ 新規」で開き直した launcher は fork 元を引き継がない", () => {
-    const forked = at("?sb.panel=new&sb.resume=sid-9&sb.fork_session=true");
-    const plain = dispatch(forked, {
-      type: "locator/changed",
-      locator: { view: "timeline", sid: "sid-1" },
-      sidebar: parseSidebarUrl("?sb.panel=new"),
-    });
-    expect(plain.sidebar.launch).toEqual({});
-  });
-
   // 同値なら参照を据え置く。ランチャーを開いたまま別セッションへ移っても、
   // フォームの seed をやり直させないため (SessionCreator の effect の依存)。
   test("sb.* が同じなら sidebar の参照は変わらない", () => {
-    const opened = at("?sb.panel=new&sb.cwd=/repos/app");
+    const opened = at("?sb.cwd=/repos/app");
     const moved = dispatch(opened, {
       type: "locator/changed",
       locator: { view: "timeline", sid: "sid-2" },
-      sidebar: parseSidebarUrl("?sb.panel=new&sb.cwd=/repos/app"),
+      sidebar: parseSidebarUrl("?sb.cwd=/repos/app"),
     });
     expect(moved.sidebar).toBe(opened.sidebar);
     expect(moved.currentSid).toBe("sid-2");

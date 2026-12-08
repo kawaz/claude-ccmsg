@@ -24,7 +24,7 @@ import { useApp } from "../src/client/context.ts";
 import { timelineHref } from "../src/client/locator.ts";
 import { rememberTimelinePosition } from "../src/client/navigation.ts";
 import { saveFilesView } from "../src/client/files-view-store.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import type { SessionTreeState } from "../src/client/store.ts";
 import { useStoreState, type Store } from "../src/client/useStore.ts";
 import { MemStorage, stubGlobal } from "./helpers.ts";
@@ -150,7 +150,7 @@ async function open(
   store.dispatch({
     type: "locator/changed",
     locator: { view: "session", sid: SID, path: FILE },
-    sidebar: CLOSED_SIDEBAR,
+    sidebar: EMPTY_SIDEBAR_URL,
   });
   store.dispatch({ type: "fs/file-loading", sid: SID, path: FILE, generation: 1 });
   store.dispatch({
@@ -174,7 +174,7 @@ async function open(
   store.dispatch({
     type: "locator/changed",
     locator: { view: "timeline", sid: SID, filter: "comment" },
-    sidebar: CLOSED_SIDEBAR,
+    sidebar: EMPTY_SIDEBAR_URL,
   });
   store.dispatch({
     type: "comments/loaded",
@@ -392,7 +392,7 @@ describe("a comment on a quote in a file's source", () => {
       store.dispatch({
         type: "locator/changed",
         locator: { view: "session", sid: SID, path: FILE },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
     );
     await act(async () => {

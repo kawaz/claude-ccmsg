@@ -75,22 +75,48 @@ export function FilesPanes({
       ? null
       : canonicalViewerPath(selectedPath, layout.containmentRoot, layout.routed, home);
   // Replace rather than push: the absolute spelling is the same destination,
-  // so it should not cost a back-button step.
+  // so it should not cost a back-button step. Only while the URL names this
+  // session's Files: the panes stay mounted behind the session's other tabs
+  // and other sessions, keeping the file chosen last, and a spelling that can
+  // only be put right later (the daemon's home, the session's folders
+  // arriving) must not take the URL from the screen being shown. Only on a
+  // new arrival (DR-0075): an entry reached by 戻る / 進む or a reload keeps
+  // the spelling it was stacked with (the panes read the canonical one below
+  // either way).
+  const shown = useStoreState(
+    store,
+    (s) => s.view === "session" && s.currentSid === sid && s.currentTab === "files",
+  );
+  const entryArrivedAnew = useStoreState(store, (s) => s.entryArrivedAnew);
   const selectedLineRange = tree.selectedLineRange;
   const selectedFrom = tree.selectedFrom;
   const selectedSection = tree.selectedSection;
+  const selectedEdit = tree.selectedEdit;
   useEffect(() => {
-    if (canonicalPath === null || canonicalPath === selectedPath) return;
+    if (!shown || !entryArrivedAnew || canonicalPath === null || canonicalPath === selectedPath) {
+      return;
+    }
     replaceNavigation(
       fileHref(sid, canonicalPath, {
         lineRange: selectedLineRange,
         from: selectedFrom,
         section: selectedSection,
+        edit: selectedEdit,
         // Not in the store: the place inside the file is the URL's own.
         fragment: location.hash.slice(1),
       }),
     );
-  }, [sid, selectedPath, canonicalPath, selectedLineRange, selectedFrom, selectedSection]);
+  }, [
+    shown,
+    entryArrivedAnew,
+    sid,
+    selectedPath,
+    canonicalPath,
+    selectedLineRange,
+    selectedFrom,
+    selectedSection,
+    selectedEdit,
+  ]);
   // Panes read the canonical spelling immediately, so the doomed external read
   // never fires while the URL replacement is still in flight.
   const paneTree = canonicalPath === selectedPath ? tree : { ...tree, selectedPath: canonicalPath };

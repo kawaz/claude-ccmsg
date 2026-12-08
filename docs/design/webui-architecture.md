@@ -60,7 +60,7 @@ flowchart TD
 | セッション一覧 | `peers`, `agents`, `sessionErrors`, `llmRequests`, `sessionBookmarks` | それぞれ別の push / ポーリング |
 | room (読み取り専用) | `rooms` (`Map<id, RoomState>`)、`roomList` | 一覧取得 (`rooms`) / room ログ取得 (`room_history`) |
 | 現在地 | `locator` = {view, sid, roomId, tab, mid, agent, unknownPath, missingTarget} | Navigation |
-| サイドバー | `sidebar` (= `sb.*` の URL 状態) | Navigation |
+| サイドバー | `sidebar` (= `sb.*` の URL 状態)、`sidebarPanel` (フォームパネルの開閉、URL に載せない) | Navigation (`sidebar`)、サイドバー自身 (`sidebarPanel`) |
 | セッション別 | `sessionTrees` (`Map<sid, tree>`)、`sessionStatuses` (`Map<sid, status>`) | transcript / status 購読 |
 | 表示設定 | `peerSortKey`, `usageTab`, `usagePeriod`, `usageDays` | ユーザ操作 (永続) |
 | レイアウト | `sidebarOpen`, 各ペイン幅 | ユーザ操作 (永続、§6) |

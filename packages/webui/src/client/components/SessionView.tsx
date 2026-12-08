@@ -101,6 +101,7 @@ const EMPTY_TREE: SessionTreeState = {
   selectedLineRange: null,
   selectedFrom: null,
   selectedSection: null,
+  selectedEdit: false,
   file: null,
   timeline: { status: "idle", lines: [], start: 0, end: 0, size: 0, atStart: false },
   timelineSearch: { ...DEFAULT_TIMELINE_SEARCH },
@@ -158,6 +159,7 @@ export function SessionView({
       terminalGatewayUrl: s.terminalGatewayUrl,
       connStatus: s.connStatus,
       peerCount: s.peers.length,
+      entryArrivedAnew: s.entryArrivedAnew,
     }),
     shallowEqual,
   );
@@ -350,13 +352,15 @@ export function SessionView({
   // タブ往復やセッション切替で selectedPath が null になる。保存済みの
   // per-sid record (files-view-store.ts) があれば fileHref へ replace で
   // 差し替える (中間状態を history に残さず戻る操作を保つため)。
-  // viewMode の復元は FileViewer 側が担う。
+  // 新規に到達した entry のみ差し替え、戻る / 進む・リロードで来た entry は
+  // そのまま残す (DR-0075)。viewMode の復元は FileViewer 側が担う。
   const selectedPath = slice.tree.selectedPath;
+  const entryArrivedAnew = slice.entryArrivedAnew;
   useEffect(() => {
-    if (!active || tab !== "files" || selectedPath !== null) return;
+    if (!active || tab !== "files" || selectedPath !== null || !entryArrivedAnew) return;
     const saved = loadFilesView(sid);
     if (saved) replaceNavigation(fileHref(sid, saved.path));
-  }, [active, sid, tab, selectedPath]);
+  }, [active, sid, tab, selectedPath, entryArrivedAnew]);
 
   // 保存 record の sweep (session-input-store.ts の下書き sweep と同じ 2 規則:
   // peers 不在 sid / 10 日超非アクティブ)。peers が hydrate する前 (空) は比較

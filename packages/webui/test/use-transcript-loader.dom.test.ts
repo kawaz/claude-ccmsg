@@ -14,7 +14,7 @@ import { act } from "preact/test-utils";
 import type { PeerInfo } from "@ccmsg/protocol";
 import { AppContext, useApp } from "../src/client/context.ts";
 import type { AgentRef } from "../src/client/locator.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import type { TimelineState } from "../src/client/store.ts";
 import { setActiveTraceCollector, type TraceCollector } from "../src/client/trace.ts";
 import { useStoreState, type Store } from "../src/client/useStore.ts";
@@ -128,7 +128,7 @@ describe("useTranscriptLoader", () => {
       store.dispatch({
         type: "locator/changed",
         locator: { view: "timeline", sid: SID, agent: { agentId: "second" } },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
     );
     expect(ws.lastRead().opts).toEqual({ agent_id: "second" });

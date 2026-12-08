@@ -120,6 +120,8 @@ export function AgyTimeline({
   visible: boolean;
 }) {
   const { store, ws } = useApp();
+  // URL の entry に新規に到達したか (戻る / 進む・リロードでは位置を書き換えない、DR-0075)。
+  const entryArrivedAnew = useStoreState(store, (s) => s.entryArrivedAnew);
   const urlPosition = useStoreState(store, (s) =>
     s.currentSid === sid ? (s.timelinePosition ?? "head") : "head",
   );
@@ -228,6 +230,7 @@ export function AgyTimeline({
     seek: false,
     seekOlder: NOTHING_OLDER,
     onMissing: NO_MISSING_NOTICE,
+    arrivedAnew: entryArrivedAnew,
   });
   const older = useLoadOlder({ loadOlder: loader.loadOlder, scrollRef, linesRef, scrollHold });
   const positionValue = useMemo<TimelinePosition>(

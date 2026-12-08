@@ -15,7 +15,7 @@ import type {
 } from "@ccmsg/protocol";
 import { AppContext } from "../src/client/context.ts";
 import type { AgentRef } from "../src/client/locator.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { initialState } from "../src/client/store.ts";
 import { createStore, type Store } from "../src/client/useStore.ts";
 import { createWsClient, type WsHandle } from "../src/client/ws.ts";
@@ -198,7 +198,7 @@ export function timelineStore(
       ...(options.position !== undefined ? { position: options.position } : {}),
       ...(options.agent !== undefined ? { agent: options.agent } : {}),
     },
-    sidebar: CLOSED_SIDEBAR,
+    sidebar: EMPTY_SIDEBAR_URL,
   });
   if (options.connected ?? true) store.dispatch({ type: "conn/status", status: "connected" });
   return store;

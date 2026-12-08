@@ -13,7 +13,7 @@ import { act } from "preact/test-utils";
 import type { AgyConversationSummary } from "@ccmsg/protocol";
 import { AgyTimeline } from "../src/client/components/timeline/AgyTimeline.tsx";
 import { useApp } from "../src/client/context.ts";
-import { CLOSED_SIDEBAR } from "../src/client/sidebar-url.ts";
+import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { useStoreState } from "../src/client/useStore.ts";
 import { withDom } from "./dom.ts";
 import { endOf, FakeTranscriptWs, Mounted, page, SID, timelineStore } from "./timeline-harness.ts";
@@ -230,7 +230,7 @@ describe("AgyTimeline", () => {
       store.dispatch({
         type: "locator/changed",
         locator: { view: "timeline", sid: SID },
-        sidebar: CLOSED_SIDEBAR,
+        sidebar: EMPTY_SIDEBAR_URL,
       }),
     );
     expect(store.getState().sessionTrees.get(SID)?.timeline.status).toBe("idle");

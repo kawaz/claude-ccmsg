@@ -4223,6 +4223,19 @@ button.session-tab {
   overflow: hidden;
 }
 
+/* 未保存の変更がある間 (DR-0075): 枠を未保存の合図の色 (--warn、
+ * .composer-fab-draft と同じ系統) で囲み、見出しに「未保存」と書く。枠は
+ * 内側の影で描き、大きさを変えない。跳ねる動きは付けない。 */
+.file-editor[data-unsaved] {
+  box-shadow: inset 0 0 0 2px var(--warn);
+}
+
+.file-editor-unsaved {
+  flex: 0 0 auto;
+  color: var(--warn);
+  font-size: var(--font-size-md);
+}
+
 .file-editor-header {
   position: static;
 }
@@ -4580,6 +4593,13 @@ button.session-tab {
 /* 「編集」は字の途中で折り返さない (「編 / 集」と縦に割れてヘッダが伸びる)。 */
 .viewer-header > .viewer-edit-btn {
   white-space: nowrap;
+}
+
+/* 未保存の編集 (下書き) があるファイルの「編集」(DR-0075): 編集の画面の未保存の
+ * 表示 (.file-editor[data-unsaved]) と同じ --warn の枠。説明はボタンの title。 */
+.viewer-header > .viewer-edit-btn[data-draft] {
+  box-shadow: inset 0 0 0 2px var(--warn);
+  color: var(--warn);
 }
 
 .viewer-path {
