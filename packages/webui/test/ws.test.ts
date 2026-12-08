@@ -1713,6 +1713,91 @@ describe("createWsClient claude_update / ev:'claude_version' (DR-0043)", () => {
   });
 });
 
+// DR-0074 §12: the daemon's own login and the current login come with the
+// hello and ping replies of each connect and, as the current login changes,
+// as ev:"current_login". A field a reply leaves out is not known to that
+// daemon, so it replaces what an earlier connection said.
+describe("createWsClient logins (DR-0074)", () => {
+  const LOGIN = { bootsessionuuid: "B-1", asid: 100_001 };
+  const CURRENT = { bootsessionuuid: "B-1", asid: 100_005 };
+  const tick = () => Promise.resolve().then(() => Promise.resolve());
+
+  function loginActions(actions: readonly Action[]): Action[] {
+    return actions.filter(
+      (a) => a.type === "daemon-logins/loaded" || a.type === "current-login/observed",
+    );
+  }
+
+  /** A connected client whose socket has opened, and the actions it sends. */
+  function opened(): { ws1: MockWebSocket; actions: Action[] } {
+    const actions: Action[] = [];
+    const handle = createWsClient((a) => actions.push(a));
+    openHandles.push(handle);
+    handle.connect();
+    const ws1 = defined(instances.at(-1), "the socket");
+    ws1.readyState = MockWebSocket.OPEN;
+    ws1.triggerOpen();
+    return { ws1, actions };
+  }
+
+  test("the hello reply's logins are dispatched as they are", async () => {
+    const { ws1, actions } = opened();
+    ws1.replyTo("hello", {
+      ok: true,
+      version: "0.19.0",
+      protocol: PROTOCOL_VERSION,
+      login: LOGIN,
+      current_login: CURRENT,
+    });
+    await tick();
+    expect(loginActions(actions)).toEqual([
+      { type: "daemon-logins/loaded", logins: { login: LOGIN, current_login: CURRENT } },
+    ]);
+  });
+
+  test("a hello reply with no GUI login says null", async () => {
+    const { ws1, actions } = opened();
+    ws1.replyTo("hello", {
+      ok: true,
+      version: "0.19.0",
+      protocol: PROTOCOL_VERSION,
+      login: LOGIN,
+      current_login: null,
+    });
+    await tick();
+    expect(loginActions(actions)).toEqual([
+      { type: "daemon-logins/loaded", logins: { login: LOGIN, current_login: null } },
+    ]);
+  });
+
+  test("a hello reply that leaves both out replaces them with nothing", async () => {
+    const { ws1, actions } = opened();
+    ws1.replyTo("hello", { ok: true, version: "0.19.0", protocol: PROTOCOL_VERSION });
+    await tick();
+    expect(loginActions(actions)).toEqual([{ type: "daemon-logins/loaded", logins: {} }]);
+  });
+
+  test("ev:'current_login' push dispatches current-login/observed, null and left out included", () => {
+    const actions: Action[] = [];
+    const handle = createWsClient((a) => actions.push(a));
+    openHandles.push(handle);
+    handle.connect();
+    const ws1 = defined(instances.at(-1), "the socket");
+    ws1.readyState = MockWebSocket.OPEN;
+    actions.length = 0;
+
+    ws1.triggerMessage(JSON.stringify({ ev: "current_login", current_login: CURRENT }));
+    ws1.triggerMessage(JSON.stringify({ ev: "current_login", current_login: null }));
+    ws1.triggerMessage(JSON.stringify({ ev: "current_login" }));
+
+    expect(actions).toEqual([
+      { type: "current-login/observed", current_login: CURRENT },
+      { type: "current-login/observed", current_login: null },
+      { type: "current-login/observed", current_login: undefined },
+    ]);
+  });
+});
+
 // DR-0057: the userscript's four ops are plain requests, and every connect
 // reads its state for GLOBALS (and for the page start's run) once hello is
 // answered.

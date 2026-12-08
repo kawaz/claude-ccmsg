@@ -47,6 +47,7 @@ import { summarizeUserAgent } from "./utils.ts";
 import { activeTraceCollector, createTraceCollector, setActiveTraceCollector } from "./trace.ts";
 import { orderSubscriptions } from "./subscription-order.ts";
 import { probePlamoHealth } from "./plamo-translate.ts";
+import { daemonLoginsOf } from "./login-warning.ts";
 
 /** How long after an unexpected close each reconnect attempt waits, by
  * attempt; attempts past the end keep the last. */
@@ -907,6 +908,10 @@ export function createWsClient(
         });
       }
       if (hello.ok) {
+        // daemon 自身のログインと現在のログイン (DR-0074 §12)。daemon は現在の
+        // ログインを読み直してから hello に応答するので、購読の前の変化もここで
+        // 揃う。項目が無ければ前の接続の値を引き継がない。
+        dispatch({ type: "daemon-logins/loaded", logins: daemonLoginsOf(hello) });
         // Terminal タブの gateway URL
         // (docs/issue/archive/2026-07-21-webui-terminal-tab-embed.md)。
         // daemon の config.json 未設定時は省略されるため null に落とす。SessionView は `hyoui_session_id` 解決済みかつこの URL が
@@ -1003,6 +1008,7 @@ export function createWsClient(
       });
       if (errorsRes.ok) dispatch({ type: "session-errors/loaded", errors: errorsRes.errors });
       const ping = await send({ op: "ping" });
+      if (ping.ok) dispatch({ type: "daemon-logins/loaded", logins: daemonLoginsOf(ping) });
       if (ping.ok)
         dispatch({
           type: "daemon-info/loaded",
@@ -1219,6 +1225,11 @@ export function createWsClient(
         type: "claude-version/observed",
         observed: { version: streamEv.version, at: streamEv.observed_at },
       });
+      return;
+    }
+    // The current login, re-read by the daemon and changed (DR-0074 §9).
+    if (streamEv.ev === "current_login") {
+      dispatch({ type: "current-login/observed", current_login: streamEv.current_login });
       return;
     }
     // Live-tail push for a session's transcript (DR-0009 addendum,

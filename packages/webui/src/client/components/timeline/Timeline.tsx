@@ -171,6 +171,7 @@ import {
   WaitingNotice,
 } from "./bubbles.tsx";
 import { CcmsgBubble } from "./ccmsg.tsx";
+import { TimelineLoginNotice } from "../LoginWarning.tsx";
 import { ForkDivider } from "./actions.tsx";
 import { DayBand, DayGapMark, TurnIdleMark } from "./DayMarks.tsx";
 import { useDayJump } from "./useDayJump.ts";
@@ -2379,6 +2380,12 @@ export function Timeline({
                                               onAbort={() => ws.turnAbort(sid)}
                                             />,
                                             waiting ? <WaitingNotice key="waiting" /> : null,
+                                            // The session's process in another login than
+                                            // the current one (DR-0074 §15): the session's
+                                            // own Timeline only, as Waiting....
+                                            agent ? null : (
+                                              <TimelineLoginNotice key="login" sid={sid} />
+                                            ),
                                             // Shown while the newest prompt is not in sight and
                                             // the status lines at the bottom are, and
                                             // never under a filter: the element stays, hidden,

@@ -55,6 +55,8 @@ import {
 import { SessionOverrideField, type SessionOverrideChange } from "./RequestOverridePicker.tsx";
 import { SecretHandoff } from "./SecretHandoff.tsx";
 import { ProjectAutoMode } from "./ProjectAutoMode.tsx";
+import { StatusLoginWarning, useLoginWarning } from "./LoginWarning.tsx";
+import { currentLoginTitle } from "../login-warning.ts";
 
 /** DR-0028 danger zone: terminate the OS process behind this session.
  * Deliberately placed at the very bottom of the Status tab (out of the way to
@@ -705,6 +707,13 @@ export function StatusPanel({
   // same in every tab.
   const overrides = useStoreState(store, (s) => s.requestOverrides.get(sid), sameJson);
   const clientBuild = peer ? clientBuildLabel(peer) : "—";
+  // The macOS login the session's process runs in (DR-0074 §14), always
+  // shown; in the danger colour, with the current login in the title and the
+  // warning under the table, while it is another than the current one.
+  const login = peer?.login;
+  const loginWarning = useLoginWarning(sid);
+  const loginTitle = loginWarning ? currentLoginTitle(loginWarning.current) : undefined;
+  const loginClass = loginWarning ? "status-login-elsewhere" : undefined;
   if (!snapshot && loading) {
     return (
       <div class="status-view">
@@ -827,6 +836,12 @@ export function StatusPanel({
           <Fact term="PID" copy={agent ? String(agent.pid) : undefined}>
             {agent ? String(agent.pid) : "—"}
           </Fact>
+          <Fact term="BOOTSESSIONUUID" copy={login?.bootsessionuuid} title={loginTitle}>
+            <span class={loginClass}>{login?.bootsessionuuid ?? "—"}</span>
+          </Fact>
+          <Fact term="ASID" copy={login ? String(login.asid) : undefined} title={loginTitle}>
+            <span class={loginClass}>{login ? String(login.asid) : "—"}</span>
+          </Fact>
           <Fact
             term="CCMSG"
             copy={staleClient ? staleClient.build : peer ? clientBuild : undefined}
@@ -861,6 +876,9 @@ export function StatusPanel({
             {uptimeText ?? "—"}
           </Fact>
         </dl>
+        {loginWarning ? (
+          <StatusLoginWarning warning={loginWarning} restartable={restartable} />
+        ) : null}
         <EnvPanel sid={sid} onLoadEnv={onLoadEnv} />
       </section>
       <SecretHandoff key={sid} sid={sid} shown={shown} />

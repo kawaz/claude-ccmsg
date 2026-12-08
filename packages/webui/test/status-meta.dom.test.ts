@@ -464,6 +464,8 @@ describe("Status tab layout", () => {
         "HYOUI_SESSION_ID",
         "SESSION_ID",
         "PID",
+        "BOOTSESSIONUUID",
+        "ASID",
         "CCMSG",
         "KIND",
         "ENTRYPOINT",

@@ -101,6 +101,7 @@ function initialPeerSortKey(): PeerSortKey {
 }
 import type { StatsPeriod } from "./llm-stats-view.ts";
 import type { ObservedClaudeVersion } from "./sidebar-globals.ts";
+import { withCurrentLogin, type DaemonLogins } from "./login-warning.ts";
 
 export { ADMIN_ID };
 
@@ -298,6 +299,11 @@ export interface AppState {
    * holds none. GLOBALS shows it or the version of the session started last,
    * whichever was seen later (sidebar-globals.ts). */
   hostClaudeVersion: ObservedClaudeVersion | null;
+  /** The daemon's own login and the current login (DR-0074 §8・§9): the
+   * hello and ping replies on each connect, then `ev:"current_login"`. What
+   * the login warnings of the Status tab and the Timeline compare a
+   * session's `PeerInfo.login` with (login-warning.ts). */
+  daemonLogins: DaemonLogins;
   /** The person's userscript (DR-0057): GLOBALS' line and the failure
    * notice. */
   userscript: UserscriptView;
@@ -573,6 +579,7 @@ export function initialState(): AppState {
     agentsLoaded: false,
     daemonInfo: null,
     hostClaudeVersion: null,
+    daemonLogins: {},
     userscript: { saved: null, deviceEnabled: false, failure: null },
     projectAutoModes: new Map(),
     versionMismatch: null,
@@ -729,6 +736,10 @@ export type Action =
   // The daemon re-read this host's Claude Code version (ev:"claude_version",
   // or the reply to this tab's own claude_update).
   | { type: "claude-version/observed"; observed: ObservedClaudeVersion }
+  // The logins of a hello or ping reply (replacing what an earlier connection
+  // said), or the current login of an ev:"current_login" push.
+  | { type: "daemon-logins/loaded"; logins: DaemonLogins }
+  | { type: "current-login/observed"; current_login?: DaemonLogins["current_login"] }
   // Whether the daemon holds a userscript (DR-0057 §2).
   | { type: "userscript/saved"; saved: boolean }
   | { type: "project-auto-mode/loaded"; key: string; project: AutoModeSections }
@@ -1544,6 +1555,13 @@ export function reducer(state: AppState, action: Action): AppState {
       if (held !== null && held.at > action.observed.at) return state;
       return { ...state, hostClaudeVersion: action.observed };
     }
+    case "daemon-logins/loaded":
+      return { ...state, daemonLogins: action.logins };
+    case "current-login/observed":
+      return {
+        ...state,
+        daemonLogins: withCurrentLogin(state.daemonLogins, action.current_login),
+      };
     case "project-auto-mode/loaded": {
       const projectAutoModes = new Map(state.projectAutoModes);
       projectAutoModes.set(action.key, action.project);
