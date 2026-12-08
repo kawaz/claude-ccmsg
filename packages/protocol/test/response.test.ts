@@ -430,13 +430,13 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
       comment: {
         ...COMMENT_SAMPLE,
         btw: true,
-        send_error: "btw_launch_unavailable",
+        send_error: "btw_start_failed",
       },
       outcome: {
         kind: "comment",
         id: "c7k2p",
         outcome: "not_delivered",
-        reason: "btw_launch_unavailable",
+        reason: "btw_start_failed",
       },
     },
   ],
@@ -450,7 +450,6 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
         ...COMMENT_SAMPLE,
         anchor: { kind: "timing" },
         btw: true,
-        effort: "high",
         status: "sending",
       },
     },

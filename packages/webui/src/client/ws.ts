@@ -19,7 +19,6 @@ import type {
   AutoModeSectionName,
   CommentAddAnchor,
   DaemonFrame,
-  LaunchEffort,
   ErrorResponse,
   ParseFailure,
   PermitGrantedItem,
@@ -506,9 +505,8 @@ export interface WsHandle {
       anchor: CommentAddAnchor;
       body: string;
       /** Asked of a fork of the session rather than put into it (DR-0062
-       * §14), at `effort` when chosen. */
+       * §14), which runs at the session's model and effort. */
       btw: boolean;
-      effort?: LaunchEffort | undefined;
       /** The uploaded files its body's `[FILE<N>]` name (DR-0062 §15). */
       attachments: readonly PromptDraftAttachment[];
       sendNow: boolean;
@@ -1567,7 +1565,6 @@ export function createWsClient(
           anchor: comment.anchor,
           body: comment.body,
           btw: comment.btw,
-          ...(comment.effort !== undefined ? { effort: comment.effort } : {}),
           attachments: [...comment.attachments],
           send_now: comment.sendNow,
         },

@@ -193,12 +193,12 @@ describe("a btw comment in the Timeline", () => {
     expect(calls.cancels).toEqual(["c0002"]);
   });
 
-  // 走っている答えは、走っている時間と fork が今使っている tool を出す。取り消しを
-  // 送ったら答えが終わるまでボタンは押せない (二度送らない)。
-  test("a running answer says it runs and the tool its fork runs; 取り消し sent stays off", async () => {
+  // 走っている答えは、走っている時間を表示する。取り消しを送ったら答えが終わるまで
+  // ボタンは押せない (二度送らない)。
+  test("a running answer says it runs; 取り消し sent stays off", async () => {
     const { root, calls } = await open([
       question(),
-      answer({ status: "running", body: "", tool: "Read", ended_at: undefined }),
+      answer({ status: "running", body: "", ended_at: undefined }),
     ]);
     const running = instanceOf(
       btwOf(root).querySelector(".tl-btw-running"),
@@ -206,7 +206,6 @@ describe("a btw comment in the Timeline", () => {
       "the running line",
     );
     expect(running.textContent).toContain("btw 応答中");
-    expect(running.textContent).toContain("(Read)");
     const cancel = buttonIn(running, "取り消し");
     await act(() => cancel.click());
     expect(calls.cancels).toEqual(["c0002"]);

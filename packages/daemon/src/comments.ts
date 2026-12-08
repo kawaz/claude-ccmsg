@@ -55,11 +55,9 @@ import {
   TranscriptRowLineSchema,
   type AgentReply,
   type BtwAnswer,
-  type BtwStartReason,
   type CommentBlock,
   type CommentAnchor,
   type CommentRecord,
-  type LaunchEffort,
   type PromptDraftAttachment,
   type PromptDraftRecord,
   type PromptDraftStatus,
@@ -108,10 +106,13 @@ export interface LandedPrompt {
   at: string;
 }
 
-/** A btw's fork started, or why it was not (DR-0062 §14). */
-export type BtwStart =
-  | { ok: true; fork: Promise<BtwForkEnd>; model?: string; effort?: string }
-  | { ok: false; reason: BtwStartReason; msg: string };
+/** A btw's fork started (DR-0062 §14): its end, and the model and effort it
+ * runs at. */
+export interface BtwStart {
+  fork: Promise<BtwForkEnd>;
+  model?: string;
+  effort?: string;
+}
 
 /** Where a comment op's writes go: a tab's connection. */
 export interface CommentConn {
@@ -139,7 +140,8 @@ export interface CommentStoreDeps {
   landedPrompts(sid: string, since: number): Promise<LandedPrompt[]>;
   /** Start a fork of session `sid` asked `question` (a btw comment's block,
    * the btw prefix not yet put before it), on the session's model and
-   * effort, stopped once `stop` aborts. */
+   * effort, stopped once `stop` aborts. Rejects when the fork could not be
+   * asked. */
   startBtw(sid: string, question: string, stop: AbortSignal): Promise<BtwStart>;
 }
 
@@ -349,19 +351,11 @@ export class CommentStore {
       anchor: CommentAnchor;
       body: string;
       btw: boolean;
-      effort?: LaunchEffort | undefined;
       /** None when absent. */
       attachments?: readonly PromptDraftAttachment[] | undefined;
       sendNow: boolean;
     },
   ): Promise<CommentOutcome<{ comment: UserComment; outcome?: QueueSendResult }>> {
-    if (input.effort !== undefined && !input.btw) {
-      return {
-        ok: false,
-        code: ErrorCode.invalid_args,
-        msg: "only a btw has an effort",
-      };
-    }
     const session = await this.#session(sid);
     const added = await this.#locked(sid, async (): Promise<CommentOutcome<UserComment>> => {
       if (input.anchor.kind === "comment" && !repliable(session, input.anchor.cid)) {
@@ -391,7 +385,6 @@ export class CommentStore {
         written: { at: now, ...(afterUuid !== undefined ? { after_uuid: afterUuid } : {}) },
         updated_at: now,
         btw: input.btw,
-        ...(input.effort !== undefined ? { effort: input.effort } : {}),
         status: "draft",
       };
       const kept = await this.#putWithFiles(session, sid, comment, taken.value);
@@ -436,8 +429,6 @@ export class CommentStore {
       body: string;
       /** None keeps whether it is a btw. */
       btw?: boolean | undefined;
-      /** A btw's; none with no `btw` either keeps the one it has. */
-      effort?: LaunchEffort | undefined;
       attachments?: readonly PromptDraftAttachment[] | undefined;
     },
   ): Promise<CommentOutcome<UserComment>> {
@@ -445,19 +436,6 @@ export class CommentStore {
     return this.#locked(sid, async (): Promise<CommentOutcome<UserComment>> => {
       const found = this.#draft(session, sid, input.cid, input.seenUpdatedAt);
       if (!found.ok) return found;
-      const btw = input.btw ?? found.value.btw;
-      if (input.effort !== undefined && !btw) {
-        return {
-          ok: false,
-          code: ErrorCode.invalid_args,
-          msg: "only a btw has an effort",
-        };
-      }
-      const effort = !btw
-        ? undefined
-        : input.btw === undefined && input.effort === undefined
-          ? found.value.effort
-          : input.effort;
       const held = found.value.attachments ?? [];
       const taken = await this.#takeAttachments(
         session,
@@ -466,11 +444,10 @@ export class CommentStore {
         held,
       );
       if (!taken.ok) return taken;
-      const { attachments: _held, effort: _effort, ...rest } = found.value;
+      const { attachments: _held, ...rest } = found.value;
       const changed: UserComment = {
         ...rest,
-        btw,
-        ...(effort !== undefined ? { effort } : {}),
+        btw: input.btw ?? found.value.btw,
         body: taken.value.text,
         ...(taken.value.attachments.length > 0 ? { attachments: taken.value.attachments } : {}),
         updated_at: this.#deps.now().toISOString(),
@@ -1502,14 +1479,8 @@ export class CommentStore {
     try {
       started = await this.#deps.startBtw(sid, block, stopper.signal);
     } catch (e) {
-      started = {
-        ok: false,
-        reason: "btw_launch_unavailable",
-        msg: errorText(e),
-      };
-    }
-    if (!started.ok) {
-      const { reason, msg } = started;
+      const reason = "btw_start_failed";
+      const msg = errorText(e);
       this.#deps.log.warn(
         `comment_btw: session_id=${sid} cid=${cid} ${reason}: ${JSON.stringify(msg)}`,
       );
@@ -1590,7 +1561,7 @@ export class CommentStore {
       const held = session.records.get(run.cid);
       this.#btwRuns.delete(run.cid);
       if (held?.author !== "btw") return null;
-      const { tool: _tool, error: _error, ...rest } = held;
+      const { error: _error, ...rest } = held;
       const now = this.#deps.now().toISOString();
       const record: BtwAnswer = { ...rest, body: text, ended_at: now, updated_at: now, ...fields };
       await this.#put(session, [record], "lenient");
@@ -1895,10 +1866,7 @@ export class CommentStore {
     const file = commentsFile(this.#deps.stateDir, sid);
     try {
       await fs.promises.mkdir(path.dirname(file), { recursive: true });
-      await fs.promises.appendFile(
-        file,
-        lines.map((line) => `${JSON.stringify(keptLine(line))}\n`).join(""),
-      );
+      await fs.promises.appendFile(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
       return { ok: true, value: null };
     } catch (e) {
       const msg = `the comments of session ${sid} were not written to ${file}: ${errorText(e)}`;
@@ -1962,10 +1930,9 @@ export class CommentStore {
           record.status === "running" &&
           !this.#btwRuns.has(record.cid)
         ) {
-          const { tool: _tool, ...rest } = record;
           return [
             {
-              ...rest,
+              ...record,
               status: "failed",
               error: "daemon が止まった",
               ended_at: now,
@@ -2051,16 +2018,6 @@ function repliableByAgent(record: CommentRecord): boolean {
     case "btw":
       return false;
   }
-}
-
-/** A record as its line keeps it: a btw answer's running tool is not kept
- * (DR-0062 §7). */
-function keptLine(
-  line: CommentRecord | ThreadState | ReadMark,
-): CommentRecord | ThreadState | ReadMark {
-  if (line.kind !== "comment" || line.author !== "btw") return line;
-  const { tool: _tool, ...kept } = line;
-  return kept;
 }
 
 /** Whether two blocks say the same, key by key: their lines, each written in

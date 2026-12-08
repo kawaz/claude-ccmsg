@@ -91,7 +91,6 @@ const PUSHES: {
         written: { at: "2026-11-22T00:00:00.000Z" },
         updated_at: "2026-11-22T00:00:00.000Z",
         status: "running",
-        tool: "Read",
       },
     },
   ],

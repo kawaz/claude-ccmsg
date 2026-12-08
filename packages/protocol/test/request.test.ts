@@ -528,16 +528,6 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
         btw: false,
         send_now: false,
       },
-      // An effort is a btw's choice, in the launch's words.
-      {
-        op: "comment_add",
-        session_id: SID,
-        anchor: { kind: "timing" },
-        body: "x",
-        btw: true,
-        effort: "huge",
-        send_now: true,
-      },
       // Whether it is a btw is always said.
       {
         op: "comment_add",

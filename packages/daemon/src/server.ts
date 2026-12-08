@@ -1080,29 +1080,12 @@ async function spelledRunsAsOfSession(daemon: Daemon, sid: string): Promise<Spel
 }
 
 /** What a btw of session `sid` runs as (DR-0060 §6): the model the id it
- * answered as (btwModelOf), the effort as the session spells it. A session
- * whose cwd (as its process records it: the agents row, else its hello) the
- * daemon does not know, or that is no directory, is not asked. */
-async function btwTargetOf(
-  daemon: Daemon,
-  sid: string,
-): Promise<{ ok: true; value: BtwTarget } | { ok: false; msg: string }> {
-  const agent = daemon.agentsPoller.cache.agents.find((a) => a.sessionId === sid);
-  const entry = daemon.sessions.get(sid);
+ * answered as (btwModelOf), the effort as the session spells it. */
+async function btwTargetOf(daemon: Daemon, sid: string): Promise<BtwTarget> {
   const resolved = await resolveTranscript(daemon.sessions, sid, {
     virtualConfigDirs: () => homeConfigDirs(daemon),
   });
   const transcript = resolved.ok ? resolved.file : undefined;
-  const cwd = agent?.cwd ?? entry?.meta.cwd;
-  if (cwd === undefined) {
-    return { ok: false, msg: `the daemon does not know the cwd of session ${sid}` };
-  }
-  try {
-    const realCwd = await fs.promises.realpath(cwd);
-    if (!(await fs.promises.stat(realCwd)).isDirectory()) throw new Error("not a directory");
-  } catch {
-    return { ok: false, msg: `the cwd of session ${sid} is not a directory: ${cwd}` };
-  }
   let answered: SessionLaunchContext = {};
   if (transcript !== undefined) {
     try {
@@ -1112,7 +1095,7 @@ async function btwTargetOf(
     }
   }
   const runsAs = btwRunsAs(daemon.sessionFacts.get(sid), answered);
-  return { ok: true, value: { model: runsAs.model, effort: runsAs.effort } };
+  return { model: runsAs.model, effort: runsAs.effort };
 }
 
 /** Ask the fork of a btw comment of session `sid` (DR-0062 §14) of its
@@ -1125,11 +1108,9 @@ async function startCommentBtw(
   stop: AbortSignal,
 ): Promise<BtwStart> {
   const target = await btwTargetOf(daemon, sid);
-  if (!target.ok) return { ok: false, reason: "session_not_found", msg: target.msg };
-  const model = target.value.model === "" ? undefined : target.value.model;
-  const runsAt = target.value.effort === "" ? undefined : target.value.effort;
+  const model = target.model === "" ? undefined : target.model;
+  const runsAt = target.effort === "" ? undefined : target.effort;
   return {
-    ok: true,
     fork: askBtwFork(sid, btwPrompt(question), stop, btwForkDeps(daemon)),
     ...(model !== undefined ? { model } : {}),
     ...(runsAt !== undefined ? { effort: runsAt } : {}),
@@ -1404,7 +1385,6 @@ async function handleCommentOp(
         anchor: req.anchor,
         body: req.body,
         btw: req.btw,
-        effort: req.effort,
         attachments: req.attachments,
         sendNow: req.send_now,
       });
@@ -1418,7 +1398,6 @@ async function handleCommentOp(
         seenUpdatedAt: req.seen_updated_at,
         body: req.body,
         btw: req.btw,
-        effort: req.effort,
         attachments: req.attachments,
       });
       if (!updated.ok) return sendErr(conn, updated.code, updated.msg);

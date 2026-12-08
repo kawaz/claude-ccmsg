@@ -2,7 +2,7 @@
 // right of the effort, the effort narrowed to the in-effect and ⏱️ values
 // while it is chosen, a send
 // that goes as a btw comment at the moment of the conversation (comment_add,
-// with the ⏱️ effort and the attachments; neither user_prompt nor
+// with the attachments; neither user_prompt nor
 // request_override), asked now or, with 後で, kept unsent; the box left as a
 // send leaves it (cleared, closed, 送る chosen again) once the daemon took it, and
 // kept with the reason when it did not. A subagent's input has no btw.
@@ -12,7 +12,6 @@ import { act } from "preact/test-utils";
 import type {
   CommentAddResponse,
   ErrorResponse,
-  LaunchEffort,
   PromptDraftAttachment,
   UserComment,
 } from "@ccmsg/protocol";
@@ -48,7 +47,6 @@ type Call =
       op: "comment_add";
       body: string;
       btw: boolean;
-      effort: LaunchEffort | undefined;
       anchor: string;
       attachments: readonly PromptDraftAttachment[];
       sendNow: boolean;
@@ -77,12 +75,12 @@ const TAKEN: CommentAddResponse = {
 
 const NOT_STARTED: CommentAddResponse = {
   ok: true,
-  comment: { ...KEPT, status: "draft", send_error: "btw_launch_unavailable" },
+  comment: { ...KEPT, status: "draft", send_error: "btw_start_failed" },
   outcome: {
     kind: "comment",
     id: "c0001",
     outcome: "not_delivered",
-    reason: "btw_launch_unavailable",
+    reason: "btw_start_failed",
   },
 };
 
@@ -124,7 +122,6 @@ async function openWith(
         op: "comment_add",
         body: comment.body,
         btw: comment.btw,
-        effort: comment.effort,
         anchor: comment.anchor.kind,
         attachments: comment.attachments,
         sendNow: comment.sendNow,
@@ -264,7 +261,6 @@ describe("the input box's btw", () => {
     op: "comment_add",
     body,
     btw: true,
-    effort: undefined,
     anchor: "timing",
     attachments: [],
     sendNow: true,

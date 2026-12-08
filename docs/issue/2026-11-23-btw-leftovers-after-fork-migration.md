@@ -11,12 +11,12 @@ created: 2026-11-23
 
 v0.352.0〜v0.359.0 で btw の fork を、セッションの hooks module が Claude Code の `$.agent.spawn` で fork を起こす方式へ移行し、旧別プロセス経路を削除した ([DR-0060](../decisions/DR-0060-btw-mode.md))。その際に挙動や protocol の変更を伴うため先送りした細部の後片付けと、実環境での未確認項目をまとめる。
 
-## 残っている後片付け
+## 後片付け (2026-12-09 に消化済み)
 
-- **`btw_launch_unavailable` の名称**: `BtwStartReason` に残っている。現在は fork 依頼時の例外でのみ出る値であり、「起動コマンド」の意味は失われている。実態に合う名称へ改める (protocol 変更を伴う)。
-- **未使用フィールドの削除**: `UserComment.effort` (`comment_add` は btw の effort を保存するが fork は未使用、FAB も btw 中は effort 選択不可) と `BtwAnswer.tool` (逐次読み取り廃止によりセットされない) を定義および送受信箇所から削除する。
-- **`btwTargetOf` の cwd 確認**: 現在はセッションの cwd を `realpath` で確認し、不明なら `session_not_found` で拒否している。`fork.ask` に cwd は不要なため、不要な確認であれば外す。
-- **DR-0062 の Status 更新**: 実装段階 1〜5 は完了済み。未決の U と「測ること」の残項目を確認し、Status を更新する。
+- [x] **`btw_launch_unavailable` の名称**: `BtwStartReason` の値を `btw_start_failed` に改めた。fork の依頼の開始 (daemon の `startBtw`) が例外で終わった時にのみ出る値であり、`BtwStartReason`・daemon の `#startBtw` の名に合わせた。daemon の `startBtw` は断る時に reject する形に統一した (`BtwStart` は開始した fork のみを表す)
+- [x] **未使用フィールドの削除**: `UserComment.effort` と `comment_add` / `comment_update` の `effort`、`BtwAnswer.tool` を protocol・daemon・webui から削除した。rg で、webui の `commentAdd` の呼び出し元 (FAB とコメントのフォーム) は effort を渡しておらず、daemon は `tool` を設定していない (保存時に落とす処理と、実行中の行の表示のみがあった) ことを確認した。保存済みの記録や古い webui の要求に残る `effort` / `tool` は、未知の field として落として読む (protocol と daemon のテストで固定)
+- [x] **`btwTargetOf` の cwd 確認**: 外した。`askBtwFork` が `fork.ask` に渡す引数は `key` と `prompt` のみで、run の選択は `runs.liveOf(sid)` によるため cwd を使わない。live な run が無いセッションは回答が `failed` (`no_module` / `session_changed`) になる。これにより `BtwStartReason` の `session_not_found` は出なくなったため削除した。保存済みの記録の `send_error` にこの版が知らない語 (削除・改名した語を含む) があっても、行を捨てず `send_error` 無しとして読む
+- [x] **DR-0062 の Status 更新**: 段階 1〜6 の実装済み、U3・U7・U8 の仮実装、U5・U11 の未決、「測ること」4・5 の未測定の範囲を Status に記した
 
 ## 実環境での確認項目 (2026-11-23 時点で未確認)
 

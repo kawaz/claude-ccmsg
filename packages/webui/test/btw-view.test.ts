@@ -12,7 +12,7 @@ describe("the input box's btw", () => {
   // btw のコメントの fork を起こせなかった理由は、btw の fork の理由として出る。
   // 本体に入れられなかった理由は本体への送信と同じ文。fork を起こした結果は何も言わない。
   test("a btw comment's fork not started says why; started says nothing", () => {
-    expect(commentSendErrorDetail("btw_launch_unavailable")).toContain(
+    expect(commentSendErrorDetail("btw_start_failed")).toContain(
       "daemon が btw の fork を頼む途中で失敗した",
     );
     expect(commentSendErrorDetail("no_module")).toBe(userPromptReasonDetail("no_module"));

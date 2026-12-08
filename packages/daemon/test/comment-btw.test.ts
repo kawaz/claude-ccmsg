@@ -15,7 +15,6 @@ import {
   type CommentAnchor,
   type CommentBlock,
   type CommentRecord,
-  type LaunchEffort,
   type UserComment,
 } from "@ccmsg/protocol";
 import type { BtwForkEnd } from "../src/btw-fork.ts";
@@ -80,7 +79,7 @@ class FakeFork {
   }
 }
 
-function fixture(dir: string, options: { start?: (asked: Asked) => BtwStart | null } = {}) {
+function fixture(dir: string, options: { refuse?: (asked: Asked) => Error | null } = {}) {
   let clock = Date.parse("2026-11-23T00:00:00.000Z");
   let counter = 0;
   const prompts: string[] = [];
@@ -107,12 +106,12 @@ function fixture(dir: string, options: { start?: (asked: Asked) => BtwStart | nu
     landedPrompts: async (): Promise<LandedPrompt[]> => [],
     startBtw: async (_sid, question): Promise<BtwStart> => {
       const given = { question };
-      const refused = options.start?.(given) ?? null;
-      if (refused !== null) return refused;
+      const refused = options.refuse?.(given) ?? null;
+      if (refused !== null) throw refused;
       const fork = new FakeFork(given);
       asked.push(fork);
       forks.push(fork);
-      return { ok: true, fork: fork.ended, model: "claude-opus-5-5[1m]", effort: "high" };
+      return { fork: fork.ended, model: "claude-opus-5-5[1m]", effort: "high" };
     },
   });
   stores.push(store);
@@ -123,13 +122,12 @@ function fixture(dir: string, options: { start?: (asked: Asked) => BtwStart | nu
 async function addBtw(
   store: CommentStore,
   body: string,
-  options: { anchor?: CommentAnchor; effort?: LaunchEffort; sendNow?: boolean } = {},
+  options: { anchor?: CommentAnchor; sendNow?: boolean } = {},
 ): Promise<{ comment: UserComment; outcome: string | undefined }> {
   const result = await store.add(SID, {
     anchor: options.anchor ?? { kind: "timing" },
     body,
     btw: true,
-    ...(options.effort !== undefined ? { effort: options.effort } : {}),
     sendNow: options.sendNow ?? true,
   });
   if (!result.ok) throw new Error(result.msg);
@@ -150,10 +148,7 @@ describe("asking", () => {
   // btw のコメントは本体のプロンプトに入らず、fork に前置きの後のブロックで聞かれる。
   test("a btw is asked of a fork with its block, not put into the session", async () => {
     const f = fixture(tmp());
-    const { comment, outcome } = await addBtw(f.store, "これは何?", {
-      anchor: ON_RESPONSE,
-      effort: "low",
-    });
+    const { comment, outcome } = await addBtw(f.store, "これは何?", { anchor: ON_RESPONSE });
     expect(outcome).toBe("btw_started");
     expect(f.prompts).toEqual([]);
     expect(f.asked).toHaveLength(1);
@@ -280,13 +275,13 @@ describe("asking", () => {
   // fork を起こせなければ未送信に戻り、理由を持つ。
   test("a fork not started puts the question back unsent, with why", async () => {
     const f = fixture(tmp(), {
-      start: () => ({ ok: false, reason: "session_not_found", msg: "no cwd" }),
+      refuse: () => new Error("the fork was not asked"),
     });
     const { comment, outcome } = await addBtw(f.store, "q");
     expect(outcome).toBe("not_delivered");
     expect(await record(f.store, comment.cid)).toMatchObject({
       status: "draft",
-      send_error: "session_not_found",
+      send_error: "btw_start_failed",
     });
     expect(await answersOf(f.store, comment.cid)).toEqual([]);
   });
@@ -303,32 +298,19 @@ describe("asking", () => {
       anchor: { kind: "timing" },
       body: "これ [FILE1] は?",
       btw: true,
-      effort: "max",
       attachments: [{ n: 1, name: "shot.png", path: upload }],
       sendNow: true,
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const { comment } = result.value;
-    expect(comment).toMatchObject({ anchor: { kind: "timing" }, btw: true, effort: "max" });
+    expect(comment).toMatchObject({ anchor: { kind: "timing" }, btw: true });
     const [kept] = comment.attachments ?? [];
     expect(kept?.name).toBe("shot.png");
     expect(fs.existsSync(kept?.path ?? "")).toBe(true);
     expect(parseCommentBlocks(f.asked[0]?.input.question ?? "")[0]?.body).toBe(
       `これ [FILE1:shot.png](${kept?.path ?? ""}) は?`,
     );
-  });
-
-  test("only a btw has an effort", async () => {
-    const f = fixture(tmp());
-    const result = await f.store.add(SID, {
-      anchor: ON_RESPONSE,
-      body: "x",
-      btw: false,
-      effort: "low",
-      sendNow: false,
-    });
-    expect(result.ok ? null : result.code).toBe("invalid_args");
   });
 });
 
@@ -507,6 +489,49 @@ describe("a daemon that stops", () => {
     await f.store.stopBtws();
     const [answer] = await answersOf(f.store, running.comment.cid);
     expect(answer).toMatchObject({ status: "canceled", error: "daemon が止まった" });
+  });
+});
+
+describe("records kept with fields this version does not have", () => {
+  // 保存済みの btw の質問の effort・この版に無い send_error の語、答えの tool を持つ
+  // 行も読めて、それらだけが落ちる (下書きは失われない)。
+  test("a btw's question with an effort and an unknown send_error, and an answer with a tool, read without them", async () => {
+    const dir = tmp();
+    const at = "2026-11-23T00:00:00.000Z";
+    const question: UserComment = {
+      kind: "comment",
+      author: "user",
+      cid: "c0001",
+      session_id: SID,
+      anchor: { kind: "timing" },
+      body: "q",
+      written: { at },
+      updated_at: at,
+      btw: true,
+      status: "draft",
+    };
+    const answer: CommentRecord = {
+      kind: "comment",
+      author: "btw",
+      cid: "c0002",
+      session_id: SID,
+      anchor: { kind: "comment", cid: "c0001" },
+      body: "a",
+      written: { at },
+      updated_at: at,
+      status: "done",
+      ended_at: at,
+    };
+    const lines = [
+      { ...question, effort: "low", send_error: "no_such_reason" },
+      { ...answer, tool: "Read" },
+    ];
+    fs.mkdirSync(path.dirname(commentsFile(dir, SID)), { recursive: true });
+    fs.writeFileSync(commentsFile(dir, SID), lines.map((l) => `${JSON.stringify(l)}\n`).join(""));
+    const f = fixture(dir);
+    expect(await record(f.store, "c0001")).toEqual(question);
+    expect(await record(f.store, "c0002")).toEqual(answer);
+    expect(f.warns).toEqual([]);
   });
 });
 

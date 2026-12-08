@@ -29,7 +29,11 @@
 //   - file: の値末尾の行指定 (`:r1` / `:r1-r2`) は 1 始まりで r1 <= r2。末尾が行指定で
 //     なければパスのみと解釈する。comment_add はファイル箇所のアンカーを受け、行は 1 始まり
 //   - 記録行は JSONL 1 行としてパースでき、cid 形式違反の行は拒否する。未知フィールドを
-//     持つ行は捨てずに読み込み、未知フィールドだけ落とす
+//     持つ行は捨てずに読み込み、未知フィールドだけ落とす (人のコメントの effort、btw の
+//     答えの tool も未知フィールドとして落ちる)。この版が知らない send_error の値は
+//     行を拒否せず、send_error 無しとして読む
+//   - btw のコメントの comment_add は effort を持たない (fork はセッションの effort で
+//     走る)。effort を付けた要求も受け、effort だけ落とす
 //   - 応答の既読行 (DR-0068 §4) も同じファイルの 1 行として読め、uuid が UUID 形式で
 //     ないものは拒否する
 import { describe, expect, test } from "bun:test";
@@ -568,6 +572,55 @@ describe("CommentsFileLineSchema", () => {
     const line = JSON.stringify({ ...record, extra: "x", anchor: { ...record.anchor, extra: 1 } });
     expect(parseWith(CommentsFileLineSchema, line)).toEqual({ ok: true, value: record });
   });
+
+  // 保存済みの btw の質問が effort を持っていても読め、effort だけ落ちる。
+  test("a btw's question kept with an effort reads, the effort left out", () => {
+    const record = comment({ anchor: { kind: "timing" }, btw: true, status: "sent" });
+    const read = parseWith(CommentsFileLineSchema, JSON.stringify({ ...record, effort: "low" }));
+    expect(read).toEqual({ ok: true, value: record });
+    expect(read.ok && read.value).not.toHaveProperty("effort");
+  });
+
+  // 保存済みの btw の答えが tool を持っていても読め、tool だけ落ちる。
+  test("a btw's answer kept with a tool reads, the tool left out", () => {
+    const answer: BtwAnswer = {
+      kind: "comment",
+      author: "btw",
+      cid: "c9q4r",
+      session_id: "s1",
+      anchor: { kind: "comment", cid: "c7k2p" },
+      body: "",
+      written: { at: "2026-11-22T00:00:00.000Z" },
+      updated_at: "2026-11-22T00:00:00.000Z",
+      status: "running",
+    };
+    const read = parseWith(CommentsFileLineSchema, JSON.stringify({ ...answer, tool: "Read" }));
+    expect(read).toEqual({ ok: true, value: answer });
+    expect(read.ok && read.value).not.toHaveProperty("tool");
+  });
+
+  // send_error の語がこの版に無くても、コメントは読めて send_error 無しになる
+  // (下書きは失われず、理由の注記だけが無くなる)。知っている語はそのまま読む。
+  test("a comment kept with a send_error this version does not know reads with none", () => {
+    const record = comment({ btw: true, anchor: { kind: "timing" } });
+    for (const unknown of ["no_such_reason", 3]) {
+      const read = parseWith(
+        CommentsFileLineSchema,
+        JSON.stringify({ ...record, send_error: unknown }),
+      );
+      expect(read).toEqual({ ok: true, value: record });
+      expect(
+        read.ok && read.value.kind === "comment" && read.value.author === "user"
+          ? read.value.send_error
+          : "not a person's comment",
+      ).toBeUndefined();
+    }
+    const known = comment({ btw: true, send_error: "btw_start_failed" });
+    expect(parseWith(CommentsFileLineSchema, JSON.stringify(known))).toEqual({
+      ok: true,
+      value: known,
+    });
+  });
 });
 
 describe("a btw comment (DR-0062 §14)", () => {
@@ -577,20 +630,21 @@ describe("a btw comment (DR-0062 §14)", () => {
     anchor: { kind: "timing" },
     body: "今どこ?",
     btw: true,
-    effort: "low",
     send_now: true,
   };
 
-  // FAB の btw はアンカーが時点の btw コメントで、effort を持てる。
-  test("one at a moment of the conversation is taken, with its effort", () => {
+  // FAB の btw はアンカーが時点の btw コメント。fork はセッションの effort で走るので
+  // effort を持たず、付けた要求も受けて effort だけ落とす。
+  test("one at a moment of the conversation is taken; an effort given is left out", () => {
     expect(v.safeParse(CommentAddRequestSchema, request).success).toBe(true);
+    const withEffort = v.safeParse(CommentAddRequestSchema, { ...request, effort: "low" });
+    expect(withEffort.success).toBe(true);
+    expect(withEffort.output).toEqual(request);
   });
 
-  test("an effort outside the launch's words, or no word of whether it is a btw, is refused", () => {
+  test("no word of whether it is a btw is refused", () => {
     const { btw: _btw, ...unsaid } = request;
-    for (const bad of [{ ...request, effort: "huge" }, unsaid]) {
-      expect(v.safeParse(CommentAddRequestSchema, bad).success).toBe(false);
-    }
+    expect(v.safeParse(CommentAddRequestSchema, unsaid).success).toBe(false);
   });
 
   // 時点の btw のブロックは comment と body だけ。

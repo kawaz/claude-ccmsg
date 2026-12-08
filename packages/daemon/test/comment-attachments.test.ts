@@ -80,11 +80,9 @@ function fixture(dir: string) {
           text,
           at: new Date(at).toISOString(),
         })),
-    startBtw: async (): Promise<BtwStart> => ({
-      ok: false,
-      reason: "btw_launch_unavailable",
-      msg: "no btw is asked in this test",
-    }),
+    startBtw: async (): Promise<BtwStart> => {
+      throw new Error("no btw is asked in this test");
+    },
   };
   const store = new CommentStore(deps);
   stores.push(store);

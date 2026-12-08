@@ -7646,10 +7646,6 @@ a.tl-attachment-file-path {
   color: var(--fg-muted);
 }
 
-.tl-btw-tool {
-  font-size: 0.85em;
-}
-
 .tl-btw-error {
   margin: 0;
   padding: var(--space-4) var(--space-6);

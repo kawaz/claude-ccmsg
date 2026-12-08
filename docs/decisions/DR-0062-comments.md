@@ -1,6 +1,6 @@
 # DR-0062: TL メッセージと Files にコメントを付け、daemon 経由でエージェントへ送り、`comment_reply` でスレッド返信する
 
-- Status: Accepted (2026-11-22、kawaz「どの件もそのまま進めて」) — ✅ 実装済み (段階 1: protocol の `comments.ts`、daemon の `comments.ts` と `server.ts` のコメントの op・`session_status_subscribe` への push・届いたの確定・turn の終わりの未確認、webui の `comment-view.ts`・`timeline/comments.tsx`・Timeline の 💬 の印・返信・コメントの吹き出し・💬 のフィルタ。P27 (FAB の直送も送信の列に並べる) も入れた。段階 2 と、段階 3 のうち TL の分 (TL の吹き出しの範囲選択のコメント、`comment_add` の選択範囲のアンカー、探し直しとハイライトと範囲の後ろの 💬、`select` の上限) も入れた。段階 4 (FAB のキュー: protocol の `PromptDraftRecordSchema` と `prompt_queue_*`、daemon の `prompt-queue.ts` と `comments.ts` の下書き、webui の FAB の「後で」のピルと数・`timeline/draft-queue.tsx` の 💬 のフィルタの FAB の下書きの吹き出し) も入れ、未決の U7 / U8 を推しのとおり仮に入れた。コメントの添付 (§3 のフォームと未送信のコメントの吹き出しの「直す」の添付、§7 の `attachments`、§9 の `comment_add` / `comment_update` の `attachments`、§11 の送る時の確かめと置き換え、webui の `useAttachmentInput` / `AttachFileButton` を FAB の入力と共有) も入れた (btw のコメントの添付は段階 5)。段階 3 の Files の分 (Files のソースと md プレビューの範囲選択のコメント、`comment_add` のファイルの箇所のアンカー、`file:` の行の範囲の検査、探し直しとハイライトと範囲の後ろの 💬、💬 のフィルタの「コメントした場所へ」) も入れ、段階 3 は全部済んだ。未決の U3 を推しの P20 のとおり仮に入れた。段階 5 (コメントの btw: `comment_add` の `btw` とタイミングのアンカー、fork の起動、答えの記録、`comment_btw_cancel` / `comment_btw_retry`、`queue_send` の `btw_started`、btw の答えへの返信、webui のフォームと範囲選択のツールバーの btw、コメントの記録で描く btw の項目、💬 のフィルタの btw、FAB の btw のピルの送信を `comment_add` に、既にある `<sid>.btw.jsonl` の写し (P25)) も入れ、段階 1〜5 が済んだ。段階 6 (解決済みのスレッドの吹き出しを TL で 1 行だけの吹き出しに畳む、§12、P36、P37: webui の `item-fold.ts` の畳むかと行の字を決める純関数、`timeline/ItemFolded.tsx` の畳んだ吹き出しと開閉、項目の包み (`ItemRawToggle`・`MergedItem`) の畳み、位置への着地と検索の ↑/↓ での開き、app.css の畳んだ形と伸び縮みの動き、解決済みのスレッドのコメントを項目の 💬 の数と範囲のハイライトから外すこと) も入れ、段階 1〜6 が全部済んだ)
+- Status: Accepted (2026-11-22、kawaz「どの件もそのまま進めて」) — ✅ 実装済み (「実装の段階分け」の段階 1〜6 の全部: 段階 1 はコメントの保存・送信・💬 のフィルタと P27 (FAB の直送も送信の列に並べる)、段階 2 は `comment_reply`、段階 3 は TL と Files の範囲選択とハイライト、段階 4 は FAB のキューとコメントの添付、段階 5 はコメントの btw と既存の `<sid>.btw.jsonl` の写し (P25)、段階 6 は解決済みのスレッドの吹き出しの畳み (P36、P37))。未決の U3・U7・U8 は統括の推しのとおり仮に実装した (U3 は P20、U7 は直送の添付の番号を下書きごとに 1 から数える、U8 はキューの下書きに effort を持たせない)。U5 (💬 の字の重なり) と U11 (エージェントによる解決) は未決のままで、実装は 💬 の字を変えず、`comment_reply` に解決の印を持たない。「測ること」は 1〜3 を測定済み。4 は module のテストのみで、実物の fork では未測定。5 は仕様を context に持つ統括のセッションでのみ観測し、何も知らないセッションと範囲選択等の組み合わせは未測定
 - Decision は kawaz と統括の議論 (2026-11-22) および設計監査で決まった事項で構成する。統括が議論で提示し異論が無かったものは「統括案、kawaz の異論なし」、主素材に無い統括判断は「統括の推し」(P 番号)、kawaz の判断待ちは「未決」(U 番号)、計測項目は「測ること」、kawaz の裁定は末尾の「裁定」に整理している
 - Date: 2026-11-22
 
@@ -252,7 +252,6 @@ sequenceDiagram
 | `body_start` | `author: "agent"` 時の本文冒頭 (`msg_start_with` と同形式)。daemon が `comment_reply.body` から生成し、窓外返信表示 (§13) と返信結果の引用 (§5) に使用 |
 | `body` | 本文 (`author: "user"` および `btw` のみ)。`agent` 本文の正本は transcript の `comment_reply` 行 |
 | `attachments` | 添付 `[{ n, name, path }]` (`author: "user"` のみ)。`path` は state dir 配下、`n` は FAB 下書きと共通のセッション連番 (§15) |
-| `effort` | btw の effort (`author: "user"` かつ `btw` 時) |
 | `written` | 作成時点 `{ at, after_uuid? }` (P21) |
 | `sent` | 送信時点 `{ at, after_uuid? }` (未送信時は無し、P21) |
 | `updated_at` | 最終更新時刻。編集・送信時の楽観ロック (`seen_updated_at`、§9) に使用 |
@@ -261,7 +260,7 @@ sequenceDiagram
 | `send_error` | 送信失敗理由 (次回成功時に消去) |
 | `row_uuid` | `delivered` 確定時の transcript ユーザ行 `uuid` |
 | `tool_use_id` | `author: "agent"` 時の `comment_reply` 呼び出し `tool_use` id |
-| `model` / `tool` / `ended_at` / `error` / `usage` | `author: "btw"` のみ。`model` (DR-0060 §6)、実行中 `tool` (非永続)、`ended_at`、失敗/キャンセル文 `error`、合計 `usage` (DR-0060 §4)。`effort` は実行 level (DR-0060 §6) |
+| `model` / `ended_at` / `error` / `usage` | `author: "btw"` のみ。`model` (DR-0060 §6)、`ended_at`、失敗/キャンセル文 `error`、合計 `usage` (DR-0060 §4)。`effort` は実行 level (DR-0060 §6) |
 | `btw_id` | 旧 `<sid>.btw.jsonl` から移行した質問・回答のみが持つ元の btw id (P25) |
 
 `anchor` 構造 (`kind` で判別):
@@ -281,6 +280,7 @@ sequenceDiagram
 - 保存先は `<stateDir>/sessions/<sid>.comments.jsonl` (コメント・返信・btw 回答・スレッド状態・応答既読 (DR-0068 §4)) および `<stateDir>/sessions/<sid>.queue.jsonl` (FAB 下書き、§15)。1 行 = 1 レコード全体とし daemon のみが追記する。読み込み時は同一キー (`kind` + `cid` / `root` / `uuid` / `id`) の後行が優先する。コメント削除は `deleted` 行追記、FAB 下書き削除は `{ kind: "draft_removed", id }` 行追記 (コンパクションは P34)
 - **更新行の組み立て**: 書き込み直前の最新メモリ状態から差分 field のみ変更して行を組み立て、sid ごとの記録キュー (§11) で直列書き込みする
 - 状態変化のたびに即追記し、書き込み成功後に応答返却と push を行う
+- **読み込み時の未知の値**: 行が持つ未知の field は落として読む。`send_error` がこの版の知らない語の場合は行を捨てず、`send_error` 無しとして読む (下書きを失わず、理由の注記のみ無くなる)
 - **書き込み失敗時の扱い**: ユーザ操作 (作成・編集・削除・送信前 `sending`・解決・既読・未確認操作) の書き込み失敗時は `state_not_writable` で拒否し、メモリも配信も変更しない。一方、セッション起因の変化 (送信結果・到達確定・turn 終了未確認・起動時 `sending` 回復) の書き込み失敗時は daemon.log に記録しつつメモリ・配信を進める
 - セッションの記録を初めて必要とするタイミング (購読開始・op・行 push) でファイル全体をメモリへ読み込み、以降は追記分を反映する。読み込み時点で未到達の `sent` / `unconfirmed` があれば transcript 追いつき読み込みと即時照合する (§11)
 - daemon 起動時に読み込んだ記録で `sending` が残っていれば `unconfirmed`、`running` が残っていれば `failed` (`error`: 「daemon が止まった」) へ補正して追記する
@@ -294,10 +294,10 @@ Design rationale: `<sid>.json` には同居させない (`ccmsg sidecar begin` �
 
 **user role 専用** (session role は `bad_request` で拒否、DR-0035 §4):
 
-- `comment_add { session_id, anchor, body, btw, effort?, attachments?, send_now }` → `{ ok: true, comment, outcome? }`。`written` は transcript 末尾から設定。`attachments` は `prompt_queue_add` (§15) と同じくアップロード領域のファイルのみ受理して state dir へ移動し、セッション連番を採番して本文 `[FILE<N>]` を書き換える (番号永続化を先行させ、記録書込失敗時は移動ファイルを戻す)。`send_now` 時は保存後に §11 の送信を実行して `outcome` を添える
-  - `invalid_args`: 本文空、`anchor` 形式不正 (`msg_start_with` 欠落含む)、`effort` 範囲外、非 btw なのに `effort` 指定
+- `comment_add { session_id, anchor, body, btw, attachments?, send_now }` → `{ ok: true, comment, outcome? }`。`written` は transcript 末尾から設定。`attachments` は `prompt_queue_add` (§15) と同じくアップロード領域のファイルのみ受理して state dir へ移動し、セッション連番を採番して本文 `[FILE<N>]` を書き換える (番号永続化を先行させ、記録書込失敗時は移動ファイルを戻す)。`send_now` 時は保存後に §11 の送信を実行して `outcome` を添える
+  - `invalid_args`: 本文空、`anchor` 形式不正 (`msg_start_with` 欠落含む)
   - `not_found`: コメントアンカーの対象 `cid` が不在または `draft` / `deleted`
-- `comment_update { session_id, cid, seen_updated_at, body?, btw?, effort?, attachments? }` → `{ ok: true, comment }` (`draft` のみ。既存添付の番号は維持し新規のみ採番、削除済み添付ファイルは消さない。版不一致は `conflict`、版一致で非 `draft` は `invalid_args`)
+- `comment_update { session_id, cid, seen_updated_at, body?, btw?, attachments? }` → `{ ok: true, comment }` (`draft` のみ。既存添付の番号は維持し新規のみ採番、削除済み添付ファイルは消さない。版不一致は `conflict`、版一致で非 `draft` は `invalid_args`)
 - `comment_delete { session_id, cid, seen_updated_at }` → `{ ok: true }` (`draft` を `deleted` へ。版不一致は `conflict`)
 - `comment_resolve { session_id, cid, resolved, seen_cid }` → `{ ok: true, thread }` (スレッド内どの `cid` でも指定可。解決不能スレッドは `invalid_args`、新着ありは `conflict`、同一状態設定は無操作)
 - `comment_btw_cancel { session_id, cid }` → `{ ok: true }` (稼働中 btw 回答を停止、終了済みは無操作 ok)
@@ -403,7 +403,7 @@ Design rationale: `<sid>.json` には同居させない (`ccmsg sidecar begin` �
 - btw フラグ付きコメントは本体コンテキストへ入れず、daemon が対象セッションの hooks module へ 1 件ずつ fork を依頼して回答させ ([DR-0060](./DR-0060-btw-mode.md) §1・§2)、結果を webui に配信して TL 上へ統合表示する。プロンプトは DR-0060 §3 の前置き + コメントブロック (§4、添付展開後)。fork は本体の model / effort で動作し、FAB で btw 選択中は effort 選択不可 (DR-0060 §6)
 - 複数 btw はまとめず 1 件ずつ即座に fork を起動する (文脈混在防止、待ち行列なし、同時実行数カウントなし、DR-0060 §7)
 - **未送信の btw**: フォーム・FAB とも btw は即時実行のため未送信の新規作成口は無い (§3・§15)。`draft` の btw は fork 起動失敗や送信途中での daemon 停止により差し戻されたもののみであり、💬 フィルタの「編集」から再実行・編集・削除する (「全部送信」対象外、§13)
-- **質問の状態遷移**: `draft` → `sending` (fork 依頼中) → `sent` (fork 依頼完了・`sent` 時点記録)。cwd 不明による失敗は `draft` 戻し + `send_error: "session_not_found"`、例外時は `btw_launch_unavailable`。`sending` のまま daemon 停止した質問は次回起動時に `draft` へ戻す (自動再起動しない)
+- **質問の状態遷移**: `draft` → `sending` (fork 依頼中) → `sent` (fork 依頼完了・`sent` 時点記録)。fork の依頼の開始で例外が起きた場合は `draft` 戻し + `send_error: "btw_start_failed"`。`sending` のまま daemon 停止した質問は次回起動時に `draft` へ戻す (自動再起動しない)
 - **回答レコード**: fork 依頼時に `author: "btw"`・アンカー = 質問 `cid`・`status: "running"`・空本文で作成し、完了時に全文と終了状態 (`done` / `failed` / `canceled`) を記録する。module 不在・旧版・`/compact` 直後等は原因と次アクションを `error` に入れた `failed` になる (DR-0060 §1・§2)。「返信」と範囲選択は `done` 回答のみ有効
 - **キャンセルと再実行**: `comment_btw_cancel` で `canceled` + fork 停止 (DR-0060 §5)。最終回答が `failed` / `canceled` の質問は `comment_btw_retry` で新しい回答レコードを作成して再実行できる (P30)
 - **btw 回答への返信** (kawaz 2026-11-23): btw 回答に直接付けた返信のみ `on:"btw:<回答 cid>"` に `btw_req` (質問文) と `btw_res` (回答全文) を添える (§4)。本体はその btw を見ていないため全文が必要。添付するのは直接返信の 1 回のみ (1 組固定) で、以降のやり取りは通常どおり `comment:<cid>` で辿る
@@ -523,7 +523,7 @@ Design rationale: `<sid>.json` には同居させない (`ccmsg sidecar begin` �
 - **P14: 解決のボタン (「✔️解決済み」/「✅解決済み」) の置き場は、スレッドの各バブルの内側の下端の行の右端で、「返信」のすぐ左** (kawaz 2026-11-24: 人のコメント・btw・アシスタントの返信のどれにもあってよい。置き場は「内側の 返信 の左」): 人のコメント (届いたもの。未送信のものにも出るが、解決にできないスレッドでは押せない、§6)、btw の質問と答え、`comment_reply` の応答 (窓の外の記録から描くものも)。「返信」を持たない吹き出し (未送信・送信の順番待ちのコメント、btw の質問、終わっていない btw の答え (走っている・失敗した・取り消した)) では、同じ行の右端にボタンだけを置く。行の並びは左から「↓続きへ↓」(行の真ん中、§12)、解決のボタン、「返信」(右端) で、解決のボタンと「返信」は折り返さない組にする。行が狭く組と「↓続きへ↓」を真ん中に並べられない時は、組を右端に保ち「↓続きへ↓」が左へ寄る。押して断られた時の文は組の下の段に、行の幅いっぱいで出す。吹き出しの外の足元には置かない。hover を待たず常に見せる。💬 のフィルタの中でも同じ吹き出しの同じ行で、スレッドの頭に別の置き場は持たない。どれを押してもそのスレッドに効く
 - **P20: ファイルの箇所のアンカーは「選んだ文字 + 前後の少しの文字 + コメントした時点の行」で持ち、表示の時は今の内容の中から文字で探し直す**。裁定待ちの問いの md のように、エージェントが答えた問いの節を消す・直すファイルでは、行番号だけだとすぐずれるため。探す順は「前後の文字と選んだ文字の並び」→「選んだ文字だけ (1 か所だけ当たる時)」。プレビューは描画された文字の中で探す。何か所にも当たる時は元の位置 (ソースは元の行と列、プレビューは元の行以降で最初の md の塊) に近い方。見つからなければ「元の場所が無くなった」と出し、コメントと引用は残す (スレッドは読める)
 - **P21: 時点の記録 (`written` / `sent`、それぞれ時刻とその時点の transcript の最後の行の uuid) をアンカーとは別の field で全ての記録に持つ**。タイミングのアンカーは自分では値を持たず、位置は送ったものは `sent`、未送信は `written` で決める。btw の答えの位置もどのアンカーでも `sent` で決まるので、アンカーの中に時点を持つと、他の種類のアンカーにも同じ値を重ねて持つことになるため
-- **P24: btw の答えの走っている状態 (`status`、`model`、`effort`、`tool`、`ended_at`、`error`) は答えの記録 (`author: "btw"`) に持つ**。質問は人のコメントの記録で、答えはその返信の記録なので、DR-0060 の 1 つの記録の質問の側と答えの側を 2 つの記録に分けて持つ
+- **P24: btw の答えの走っている状態 (`status`、`model`、`effort`、`ended_at`、`error`) は答えの記録 (`author: "btw"`) に持つ**。質問は人のコメントの記録で、答えはその返信の記録なので、DR-0060 の 1 つの記録の質問の側と答えの側を 2 つの記録に分けて持つ
 - **P25: 既にある `<sid>.btw.jsonl` の記録は、daemon がそのセッションの記録を初めて読む時にコメントの記録 (質問と答えの 2 つ、cid を振る) に写し、写し終えたら `<sid>.btw.jsonl` を消す**。読める間に写さないと、FAB で聞いた btw が TL から消えるため
 - **P26: md プレビューの `file` の行の範囲は、md の描画が塊の要素に持たせた元の文の行から読む** (kawaz 2026-11-23 の案)。Files の md プレビューの描画 (mdast の walker、DR-0010) は、段落・見出し・箇条書きの項目 (入れ子の項目はその項目自身の行)・表の行・引用・コードブロックの要素に、mdast の節点の `position.start.line` / `position.end.line` を `data-md-line` / `data-md-end-line` で持たせる。コードブロックはコードの始まりの行 (`data-md-code-line`。囲みのフェンスがあればその次の行) も持ち、行ごとに描かれたコードの中では 1 行の単位まで決まる。選択の始まりを含む最も内側の塊の始まりの行を `line` (r1)、終わりを含む最も内側の塊の終わりの行を `end_line` (r2、r1 と同じなら持たない) にし、ブロックは `file:<path>:r1-r2`。行の範囲は塊の粗さで、正確な箇所は `before` / `select` / `after` が持つ (インラインの節点には位置を持たせない)。コメントした時点の行で、送る時に探し直さない。表示の時の探し直しは文字で行い、行は同じ文字が何か所にもある時に元の行に近い方を取る手掛かりに使う。行を持たせるのは Files のプレビューだけで (MarkdownView の `sourceLines`)、TL の吹き出しの md には付けない (TL は使わず、属性を持てない部品 (囲みの図・コード) を包む箱が文書の頭と末尾の余白の決まり (`.md > :first-child` 等) から外れるため)
 - **P27: キューを通さない FAB の送信 (`user_prompt`) も、同じ sid ごとの列に並べる**。module の `prompt.send` は 1 つずつ処理されるので、列の外から入ると、列の中の送信の 12 秒の期限を同じ理由で食う

@@ -35,16 +35,14 @@ export function btwUsageText(usage: ForkUsage | undefined): string | null {
   );
 }
 
-/** The line under a running btw: how long it has run, the tool its fork runs
- * now, and 取り消し. Its own second tick, mounted only while the btw runs. */
+/** The line under a running btw: how long it has run, and 取り消し. Its own
+ * second tick, mounted only while the btw runs. */
 function BtwRunning({
   since,
-  tool,
   pending,
   onCancel,
 }: {
   since: string;
-  tool: string | undefined;
   pending: boolean;
   onCancel: () => void;
 }) {
@@ -53,7 +51,6 @@ function BtwRunning({
     <div class="tl-btw-running" role="status">
       <span class="tl-turn-responding-dot" aria-hidden="true" />
       <span>btw 応答中…{formatDuration(now - Date.parse(since))}</span>
-      {tool !== undefined ? <span class="tl-btw-tool">({tool})</span> : null}
       <button
         type="button"
         class="tl-turn-abort"
@@ -168,7 +165,6 @@ export function BtwCommentBubble({ btw, now }: { btw: PlacedBtw; now: number }) 
               {running ? (
                 <BtwRunning
                   since={last.written.at}
-                  tool={last.tool}
                   pending={press.pending}
                   onCancel={() => {
                     void run(() => ws.commentBtwCancel(sid, last.cid), "settle", true);

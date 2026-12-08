@@ -11,7 +11,6 @@
 import * as v from "valibot";
 import { isSessionIdShape } from "./ccmsg-address.ts";
 import { CidSchema, NonEmptyText } from "./comment-reply.ts";
-import { LaunchEffortSchema } from "./launch.ts";
 import { jsonText, parseWith, type Output } from "./parse.ts";
 import { UserPromptReasonSchema } from "./response-sessions.ts";
 import { ForkUsageSchema } from "./sidecar.ts";
@@ -168,11 +167,10 @@ export function attachmentLinkedText(
   });
 }
 
-/** Why a btw comment's fork was not asked (DR-0062 §14): the daemon does
- * not know where the session is (`session_not_found`, the ErrorCode word of
- * the same cause), or asking it threw (`btw_launch_unavailable`). A fork
- * asked that gives no answer is a failed answer, not one of these. */
-export const BtwStartReasonSchema = v.picklist(["session_not_found", "btw_launch_unavailable"]);
+/** Why a btw comment's fork was not asked (DR-0062 §14): starting the ask
+ * threw (`btw_start_failed`). A fork asked that gives no answer is a failed
+ * answer, not this. */
+export const BtwStartReasonSchema = v.picklist(["btw_start_failed"]);
 export type BtwStartReason = Output<typeof BtwStartReasonSchema>;
 
 /** Why a person's comment was not put in: into the session as a prompt
@@ -198,12 +196,10 @@ export const UserCommentSchema = v.object({
   sent: v.optional(CommentTimePointSchema),
   updated_at: v.string(),
   btw: v.boolean(),
-  /** A btw's effort as the person chose it; absent for the one the session
-   * runs at when it is asked. */
-  effort: v.optional(LaunchEffortSchema),
   status: UserCommentStatusSchema,
-  /** Why the last send did not put it in. */
-  send_error: v.optional(CommentSendErrorSchema),
+  /** Why the last send did not put it in. A reason this version does not
+   * know reads as none: the comment stays readable, without the note. */
+  send_error: v.fallback(v.optional(CommentSendErrorSchema), undefined),
   /** The transcript row its block was seen in, once delivered. */
   row_uuid: v.optional(v.string()),
   /** The id of the btw it was copied from, for a btw's question copied from
@@ -236,10 +232,10 @@ export const BtwAnswerStatusSchema = v.picklist(["running", "done", "failed", "c
 export type BtwAnswerStatus = Output<typeof BtwAnswerStatusSchema>;
 
 /** The answer of a btw comment's fork (DR-0062 §14, P24): a reply to the
- * question (its anchor), its text growing while the fork runs. `model` and
- * `effort` are what the fork was started with; `tool` the tool it runs now
- * (not kept on disk). `btw_id` is the id of the btw it was copied from, for
- * one copied from `<sid>.btw.jsonl` (P25): its question has the same. */
+ * question (its anchor), its text the fork's whole answer once it ended.
+ * `model` and `effort` are what the fork runs as. `btw_id` is the id of the
+ * btw it was copied from, for one copied from `<sid>.btw.jsonl` (P25): its
+ * question has the same. */
 export const BtwAnswerSchema = v.object({
   kind: v.literal("comment"),
   author: v.literal("btw"),
@@ -253,7 +249,6 @@ export const BtwAnswerSchema = v.object({
   status: BtwAnswerStatusSchema,
   model: v.optional(v.string()),
   effort: v.optional(v.string()),
-  tool: v.optional(v.string()),
   ended_at: v.optional(v.string()),
   error: v.optional(v.string()),
   btw_id: v.optional(v.string()),
@@ -381,14 +376,13 @@ export type CommentAddAnchor = Output<typeof CommentAddAnchorSchema>;
  * numbered as its body names them: the daemon moves them under its state dir
  * and numbers them on from the session's last, as a FAB's draft's
  * (DR-0062 §15). No `attachments` is none. A btw (`btw`) is asked of a fork
- * when sent (§14), at `effort` when given (only a btw has one). */
+ * when sent (§14), which runs at the session's model and effort. */
 export const CommentAddRequestSchema = v.object({
   op: v.literal("comment_add"),
   ...SessionIdEntry,
   anchor: CommentAddAnchorSchema,
   body: NonEmptyText("the comment"),
   btw: v.boolean(),
-  effort: v.optional(LaunchEffortSchema),
   attachments: v.optional(v.array(PromptDraftAttachmentSchema)),
   send_now: v.boolean(),
 });
@@ -398,8 +392,7 @@ export type CommentAddRequest = Output<typeof CommentAddRequestSchema>;
  * the version the person changed: another one is `conflict`. An attachment
  * the comment holds (the same path) keeps its number; a new one is an
  * uploaded file and gets the session's next. No `attachments` keeps the ones
- * it holds. No `btw` keeps whether it is a btw; `effort` is a btw's, and a
- * btw changed with none goes at the session's. */
+ * it holds. No `btw` keeps whether it is a btw. */
 export const CommentUpdateRequestSchema = v.object({
   op: v.literal("comment_update"),
   ...SessionIdEntry,
@@ -407,7 +400,6 @@ export const CommentUpdateRequestSchema = v.object({
   seen_updated_at: v.string(),
   body: NonEmptyText("the comment"),
   btw: v.optional(v.boolean()),
-  effort: v.optional(LaunchEffortSchema),
   attachments: v.optional(v.array(PromptDraftAttachmentSchema)),
 });
 export type CommentUpdateRequest = Output<typeof CommentUpdateRequestSchema>;

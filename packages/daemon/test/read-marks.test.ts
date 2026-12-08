@@ -178,7 +178,9 @@ describe("the store (DR-0068 §4)", () => {
         return { outcome: "accepted" };
       },
       landedPrompts: async () => [],
-      startBtw: async () => ({ ok: false, reason: "btw_launch_unavailable", msg: "none" }),
+      startBtw: async () => {
+        throw new Error("none");
+      },
     });
     return { store, sent };
   }
