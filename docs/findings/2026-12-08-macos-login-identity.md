@@ -165,9 +165,12 @@ flags=0x6030
 
 - 実際のログアウト・ログインで、(a) daemon とセッションのプロセスが生存するか (所有者の観測「ccmsg 起動中に mac のログアウト/ログインを行うと色々動作がおかしくなる」は生存を示唆する)、(b) 新しい GUI のログインが別の `asid` を取得するか、(c) 旧ログインの session の `flags` が変化するか、(d) 旧ログインのプロセスから `launchctl print`・`scutil`・`launchctl bootstrap gui/<uid>` が動作するか、(e) `State:/Users/ConsoleUser` の変化の通知が届くか
 - launchd に登録したジョブが起動したプロセスが、ジョブの終了や `bootout` の後も生存するか (`AbandonProcessGroup` の効果)
-- 高速ユーザスイッチで別の利用者がコンソールを使用している間の `State:/Users/ConsoleUser` と `gui/<uid>` の値
-- `LaunchInstanceID` の意味
-- ハイバネーションからの復帰での `bootsessionuuid`
+- ファストユーザスイッチ (ログアウトせずに別のユーザの画面に切り替える macOS の機能) で別のユーザが画面を使用している間に、`State:/Users/ConsoleUser` と `gui/<uid>` が返す値
+
+## 補足
+
+- 環境変数 `LaunchInstanceID` は、launchd がジョブのプロセスを起動するたびに割り当てる UUID である。ログインの識別子ではなく、起動 1 回ごとの識別子である
+- ハイバネーションからの復帰では `bootsessionuuid` は変化しない。復帰はカーネルのメモリの内容を復元するのみで、起動時の生成の処理 (4 節) を実行しないため
 
 ## 所有者に依頼する実機確認
 
