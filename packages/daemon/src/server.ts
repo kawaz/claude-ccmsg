@@ -101,7 +101,7 @@ import {
 import {
   AgyTranscriptFollows,
   readTranscriptFrom,
-  transcriptSize,
+  transcriptLineEnd,
   watchTranscript,
 } from "./agy-transcript-follow.ts";
 import { productionKillDeps, sessionKill } from "./session-kill.ts";
@@ -760,7 +760,7 @@ export function createDaemon(host: DaemonHost): Daemon {
     }),
     agyTranscripts: new AgyTranscriptFollows<Conn>({
       fileOf: (sid, agyid) => agyTranscriptFile(agyScopeOf(daemon), sid, agyid),
-      size: transcriptSize,
+      size: transcriptLineEnd,
       read: readTranscriptFrom,
       watch: (target, changed) =>
         watchTranscript(target, changed, { error: (msg) => log.error(msg) }),

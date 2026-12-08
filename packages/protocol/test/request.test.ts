@@ -22,10 +22,11 @@ const DRAFT_ID = "0f8d2c1e-6a3b-4c5d-8e9f-0a1b2c3d4e5f";
 const line = (value: object): string => JSON.stringify(value);
 
 /** One op's samples: a body its clients send (typed, so a sample that is not
- * the op's type does not compile), and bodies the op refuses because a field
- * is missing or not of its type. */
+ * the op's type does not compile), other forms it takes beside it (`also`),
+ * and bodies the op refuses because a field is missing or not of its type. */
 interface OpSamples<Op extends RequestOp> {
   readonly ok: Extract<RequestInput, { op: Op }>;
+  readonly also?: readonly Extract<RequestInput, { op: Op }>[];
   readonly bad: readonly object[];
 }
 
@@ -370,6 +371,8 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
       agent_id: "a1",
       tmpdir: "/tmp/s",
     },
+    // DR-0072 §17: description を送らない旧 module の新しい会話も、名前の無い会話として受け付ける。
+    also: [{ op: "agy_run", run: { prompt: "p", model: "flash" } }],
     bad: [
       { op: "agy_run" },
       { op: "agy_run", run: { prompt: "p", description: "d", model: "flash" }, tmpdir: "tmp/s" },
@@ -992,14 +995,16 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
   },
   agents: { ok: { op: "agents" }, bad: [] },
   transcript_subscribe: {
-    ok: { op: "transcript_subscribe", sid: SID, agyid: "c1" },
+    ok: { op: "transcript_subscribe", sid: SID },
+    also: [{ op: "transcript_subscribe", sid: SID, agyid: "c1" }],
     bad: [
       { op: "transcript_subscribe", sid: 1 },
       { op: "transcript_subscribe", sid: SID, agyid: "a/b" },
     ],
   },
   transcript_unsubscribe: {
-    ok: { op: "transcript_unsubscribe", sid: SID, agyid: "c1" },
+    ok: { op: "transcript_unsubscribe", sid: SID },
+    also: [{ op: "transcript_unsubscribe", sid: SID, agyid: "c1" }],
     bad: [{ op: "transcript_unsubscribe" }, { op: "transcript_unsubscribe", sid: SID, agyid: "" }],
   },
   transcript_push: {
@@ -1112,12 +1117,19 @@ describe("readRequest: every op", () => {
   for (const op of REQUEST_OPS) {
     const samples: {
       readonly ok: RequestInput;
+      readonly also?: readonly RequestInput[];
       readonly bad: readonly object[];
     } = SAMPLES[op];
 
     test(`${op}: the form its clients send reads as itself, with its request id`, () => {
       expect(read(samples.ok)).toEqual({ ok: true, value: { ...samples.ok, request_id: "q1" } });
     });
+
+    for (const also of samples.also ?? []) {
+      test(`${op}: also reads ${JSON.stringify(also)} as itself`, () => {
+        expect(read(also)).toEqual({ ok: true, value: { ...also, request_id: "q1" } });
+      });
+    }
 
     for (const bad of samples.bad) {
       test(`${op}: refuses ${JSON.stringify(bad)}`, () => {

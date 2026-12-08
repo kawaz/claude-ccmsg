@@ -1,7 +1,7 @@
 // The webui tabs that follow an agy conversation's Timeline (DR-0066 §12,
 // DR-0073 §11): each subscription (`transcript_subscribe` with `agyid`) gets
-// the size of the transcript agy keeps of the conversation
-// (agy-view.ts's agyTranscriptFile) in its reply, and then, as an
+// where the complete lines of the transcript agy keeps of the conversation
+// (agy-view.ts's agyTranscriptFile) end in its reply (`size`), and then, as an
 // `ev:"transcript"` with the same `agyid`, the complete lines it grew by from
 // there. The lines before are read with transcript_read, by byte offset, as a
 // Claude Code agent's are (transcript.ts's transcriptReadFile).
@@ -32,8 +32,8 @@
 // events go out in the order the file was read, so a tab appends each event
 // that starts where its lines end, and reads on with transcript_read's `after`
 // when one does not (the store's applyTimelineTail, as for a session's own
-// Timeline). The reply's size is the file's as it was stated, as the relay's
-// of a session (transcript-relay.ts's relaySubscribe).
+// Timeline). The reply's size is where the file's complete lines ended as it
+// was read, so a line agy is still writing is sent whole once it is.
 //
 // A subscription is registered as it starts, before the reads it waits on, so
 // an unsubscribe or a closed connection meanwhile ends it too. After each
@@ -43,7 +43,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { errorText } from "@ccmsg/protocol/parse";
-import type { AgyTranscriptTarget, AgyViewAnswer } from "./agy-view.ts";
+import type { AgyAnswer } from "./agy.ts";
+import { openFile } from "./agy-files.ts";
+import type { AgyTranscriptTarget } from "./agy-view.ts";
 
 /** What a tab is sent as the transcript grows: the lines from byte `start`,
  * `end` the byte offset past the last line sent, and `size` the file's size
@@ -86,12 +88,12 @@ export interface AgyTranscriptFollowDeps<C> {
   /** The transcript file of conversation `agyid`, for the Timeline of session
    * `sid`: a conversation `sid` started or one of its descendants
    * (agy-view.ts's agyTranscriptFile). */
-  fileOf(sid: string, agyid: string): Promise<AgyViewAnswer<AgyTranscriptTarget>>;
+  fileOf(sid: string, agyid: string): Promise<AgyAnswer<AgyTranscriptTarget>>;
   /** Call `changed` whenever the transcript of `target` may have changed,
    * until closed (watchTranscript). Null when it cannot be watched. */
   watch(target: AgyTranscriptTarget, changed: () => void): FileWatch | null;
-  /** The size of `file` now, where a subscription starts following it
-   * (transcriptSize). */
+  /** Where a subscription of `file` starts following it: the end of its
+   * complete lines now (transcriptLineEnd). */
   size(file: string): Promise<number>;
   /** The complete lines of `file` from byte `from` (readTranscriptFrom). */
   read(file: string, from: number): Promise<AgyTranscriptLines>;
@@ -101,18 +103,35 @@ export interface AgyTranscriptFollowDeps<C> {
   log: { error(msg: string): void };
 }
 
-function isNotFound(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
-}
+/** How much of a transcript's end is read at once to find its last line's
+ * end. */
+const LINE_END_CHUNK_BYTES = 64 * 1024;
 
-/** The size of `file` in bytes; 0 for a file that does not exist (agy has not
- * written the transcript yet). */
-export async function transcriptSize(file: string): Promise<number> {
+/** Where `file`'s complete lines end: the byte offset past its last newline,
+ * the start of a line agy is still writing (0 for a file that does not exist:
+ * agy has not written the transcript yet). A subscription follows from here,
+ * as transcript_read ends its lines (transcript.ts's transcriptReadFile), so
+ * the line being written is sent whole once it is. */
+export async function transcriptLineEnd(file: string): Promise<number> {
+  const opened = await openFile(file);
+  if (!opened.ok) {
+    if (opened.missing) return 0;
+    throw new Error(opened.error);
+  }
+  const handle = opened.value;
   try {
-    return (await fs.promises.stat(file)).size;
-  } catch (error) {
-    if (isNotFound(error)) return 0;
-    throw error;
+    let at = (await handle.stat()).size;
+    while (at > 0) {
+      const from = Math.max(0, at - LINE_END_CHUNK_BYTES);
+      const chunk = Buffer.alloc(at - from);
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, from);
+      const last = chunk.subarray(0, bytesRead).lastIndexOf(0x0a);
+      if (last !== -1) return from + last + 1;
+      at = from;
+    }
+    return 0;
+  } finally {
+    await handle.close();
   }
 }
 
@@ -122,13 +141,12 @@ export async function transcriptSize(file: string): Promise<number> {
  * not its continuation) is read from its start. A file that does not exist
  * reads as empty. */
 export async function readTranscriptFrom(file: string, from: number): Promise<AgyTranscriptLines> {
-  let handle: fs.promises.FileHandle;
-  try {
-    handle = await fs.promises.open(file, "r");
-  } catch (error) {
-    if (isNotFound(error)) return { lines: [], start: 0, end: 0, size: 0 };
-    throw error;
+  const opened = await openFile(file);
+  if (!opened.ok) {
+    if (opened.missing) return { lines: [], start: 0, end: 0, size: 0 };
+    throw new Error(opened.error);
   }
+  const handle = opened.value;
   try {
     const { size } = await handle.stat();
     const start = size < from ? 0 : from;
@@ -276,7 +294,7 @@ export class AgyTranscriptFollows<C> {
     sid: string,
     agyid: string,
     conn: C,
-    reply: (answer: AgyViewAnswer<{ size: number }>) => void,
+    reply: (answer: AgyAnswer<{ size: number }>) => void,
   ): Promise<void> {
     const subscription: Subscription<C> = { sid, target: null, follow: null };
     this.byConnOf(agyid).set(conn, subscription);
@@ -322,9 +340,11 @@ export class AgyTranscriptFollows<C> {
       again: false,
     };
     subscription.follow = follow;
-    // A write notified between the watch and the follow above found no one
-    // to read for: read on once, which sends nothing if nothing was written.
-    if (target.descendant) this.readOn(agyid, follow);
+    // A write notified between the stat of the size and the follow above (a
+    // line of the root's output, or a change of a descendant's transcript)
+    // found no one to read for: read on once, which sends nothing if nothing
+    // was written.
+    this.readOn(agyid, follow);
   }
 
   unsubscribe(agyid: string, conn: C): void {

@@ -10,12 +10,13 @@ import { describe, expect, test } from "bun:test";
 import {
   AgyTranscriptFollows,
   readTranscriptFrom,
-  transcriptSize,
+  transcriptLineEnd,
   watchTranscript,
   type AgyTranscriptLines,
   type WatchDirectory,
 } from "../src/agy-transcript-follow.ts";
-import type { AgyTranscriptTarget, AgyViewAnswer } from "../src/agy-view.ts";
+import type { AgyAnswer } from "../src/agy.ts";
+import type { AgyTranscriptTarget } from "../src/agy-view.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
 import { defined } from "./helpers.ts";
 
@@ -29,7 +30,7 @@ interface Pushed {
 }
 
 /** What a subscription's reply carries: where its events start. */
-type Started = AgyViewAnswer<{ size: number }>;
+type Started = AgyAnswer<{ size: number }>;
 
 /** A watch a test fires by hand, and whether it was closed. */
 interface HandWatch {
@@ -47,6 +48,9 @@ function targetOf(file: string, descendant: boolean): AgyTranscriptTarget {
  * file's size, or failed. */
 interface HeldRead {
   release: () => void;
+  /** States `size` as the size: the one stated before what the test writes
+   * next. */
+  releaseAt: (size: number) => void;
   fail: () => void;
 }
 
@@ -70,10 +74,11 @@ function follows(file: string, options: { holdReads?: boolean; watchable?: boole
           : { ok: false, code: "not_found", msg: `${agyid} は無い` },
       ),
     size: (stated) => {
-      if (options.holdReads !== true) return transcriptSize(stated);
+      if (options.holdReads !== true) return transcriptLineEnd(stated);
       return new Promise<number>((resolve, reject) => {
         held.push({
-          release: () => resolve(transcriptSize(stated)),
+          release: () => resolve(transcriptLineEnd(stated)),
+          releaseAt: (size) => resolve(size),
           fail: () => reject(new Error("読み込みに失敗した")),
         });
         heldWaiters.shift()?.();
@@ -186,28 +191,63 @@ describe("AgyTranscriptFollows", () => {
     expect(pushed.map((p) => p.read.lines)).toEqual([['{"step_index":2}']]);
   });
 
+  // DR-0073 §11: 購読は完成した行の次の位置から追従する。書きかけの行は、完成した時点で
+  // 行全体を配信する。
+  test("a subscription starts where the complete lines end, and a line being written is sent whole", async () => {
+    const file = transcript();
+    fs.appendFileSync(file, '{"step_in');
+    const { f, pushed, nextPush } = follows(file);
+    expect(await subscribe(f, "c1", "tab")).toEqual({ ok: true, value: { size: 34 } });
+    const pushedOnce = nextPush();
+    fs.appendFileSync(file, 'dex":2}\n');
+    f.wrote("c1");
+    await pushedOnce;
+    expect(pushed.map((p) => p.read)).toEqual([
+      { lines: ['{"step_index":2}'], start: 34, end: 51, size: 51 },
+    ]);
+  });
+
+  // 根の会話で、サイズの取得の後・追従の開始の前に届いた出力の行は、追従の開始後の
+  // 1 回の読み込みで配信する。
+  test("a line written while a subscription of a conversation the daemon started was starting is sent", async () => {
+    const file = transcript();
+    const { f, pushed, nextPush, nextHeld } = follows(file, { holdReads: true });
+    const { replied, done } = subscribing(f, "c1", "tab");
+    const held = await nextHeld();
+    const size = await transcriptLineEnd(file);
+    fs.appendFileSync(file, '{"step_index":2}\n');
+    f.wrote("c1");
+    const pushedOnce = nextPush();
+    held.releaseAt(size);
+    await done;
+    expect(await replied).toEqual({ ok: true, value: { size: 34 } });
+    await pushedOnce;
+    expect(pushed.map((p) => p.read.lines)).toEqual([['{"step_index":2}']]);
+  });
+
   test("each tab is sent from its own place, and one that left is sent nothing", async () => {
     const file = transcript();
     const { f, pushed, nextPush } = follows(file);
     await subscribe(f, "c1", "a");
     fs.appendFileSync(file, '{"step_index":2}\n');
     await subscribe(f, "c1", "b");
-    const both = Promise.all([nextPush(), nextPush()]);
     fs.appendFileSync(file, '{"step_index":3}\n');
     f.wrote("c1");
-    await both;
-    // The tabs' reads run side by side: which is sent first is not fixed.
-    const byConn = [...pushed].sort((x, y) => x.conn.localeCompare(y.conn));
-    expect(byConn.map((p) => [p.conn, p.read.lines])).toEqual([
-      ["a", ['{"step_index":2}', '{"step_index":3}']],
-      ["b", ['{"step_index":3}']],
-    ]);
+    // The tabs' reads run side by side, and a tab's lines may come in one
+    // event or more (the read each subscription makes once it is set reads
+    // what was written meanwhile): what each tab was sent, in order.
+    const linesOf = (conn: string) =>
+      pushed.filter((p) => p.conn === conn).flatMap((p) => p.read.lines);
+    while (linesOf("a").length < 2 || linesOf("b").length < 1) await nextPush();
+    expect(linesOf("a")).toEqual(['{"step_index":2}', '{"step_index":3}']);
+    expect(linesOf("b")).toEqual(['{"step_index":3}']);
+    const sent = pushed.length;
     f.unsubscribe("c1", "a");
     f.unsubscribeAll("b");
     fs.appendFileSync(file, '{"step_index":4}\n');
     f.wrote("c1");
     await subscribe(f, "c1", "c");
-    expect(pushed).toHaveLength(2);
+    expect(pushed).toHaveLength(sent);
   });
 
   test("a conversation that is not the daemon's is refused, and one agy has not written yet is empty", async () => {
@@ -323,7 +363,7 @@ describe("AgyTranscriptFollows の購読と監視の順序", () => {
             ? { ok: false, code: "not_found", msg: "範囲外" }
             : { ok: true, value: targetOf(file, true) },
         ),
-      size: transcriptSize,
+      size: transcriptLineEnd,
       read: readTranscriptFrom,
       watch: () => ({ close: () => {} }),
       push: () => {},

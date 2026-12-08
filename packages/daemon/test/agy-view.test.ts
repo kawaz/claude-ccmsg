@@ -324,6 +324,55 @@ describe("transcript_read and transcript_subscribe of an agy conversation", () =
     });
   });
 
+  // DR-0073 §11: tool の結果 (GENERIC) で始まる範囲は、呼び出しの行まで前方に拡張する。
+  // 結果は呼び出しのカードに描画されるため、範囲の先頭の結果が独立した項目にならない。
+  test("a tail or an older page that starts with tool results is extended back to their call", async () => {
+    const steps = [
+      { type: "USER_INPUT", step_index: 0 },
+      { type: "PLANNER_RESPONSE", step_index: 1, tool_calls: [{}, {}] },
+      { type: "GENERIC", step_index: 2 },
+      { type: "GENERIC", step_index: 3 },
+      { type: "PLANNER_RESPONSE", step_index: 4 },
+    ].map((step) => JSON.stringify(step));
+    const text = steps.map((line) => `${line}\n`).join("");
+    const offsets = steps.map((_, i) =>
+      steps.slice(0, i).reduce((n, line) => n + Buffer.byteLength(line) + 1, 0),
+    );
+    const daemon = daemonWith({ "agy/c1/conversation.json": record("c1"), [brain("c1")]: text });
+    const size = Buffer.byteLength(text);
+    // 末尾の 2 行 (GENERIC, PLANNER_RESPONSE) の範囲は、呼び出しの PLANNER_RESPONSE まで拡張する。
+    const tail = await requestOk(daemon, USER, {
+      op: "transcript_read",
+      request_id: "r1",
+      sid: "s1",
+      agyid: "c1",
+      // 範囲の先頭の 1 byte は前の行の改行: transcript_read は完成した行から始める。
+      max_bytes: size - (offsets[3] ?? 0) + 1,
+    });
+    expect(tail).toEqual({
+      ok: true,
+      sid: "s1",
+      lines: steps.slice(1),
+      start: offsets[1] ?? -1,
+      end: size,
+      size,
+    });
+    // 過去分 (before) も同じ。
+    const older = await requestOk(daemon, USER, {
+      op: "transcript_read",
+      request_id: "r2",
+      sid: "s1",
+      agyid: "c1",
+      before: offsets[4] ?? 0,
+      max_bytes: (offsets[4] ?? 0) - (offsets[2] ?? 0) + 1,
+    });
+    expect(older).toMatchObject({
+      lines: steps.slice(1, 4),
+      start: offsets[1] ?? -1,
+      end: offsets[4] ?? -1,
+    });
+  });
+
   test("a conversation agy has not written a transcript of yet is empty", async () => {
     const daemon = daemonWith({ "agy/c1/conversation.json": record("c1") });
     const reply = await requestOk(daemon, USER, {

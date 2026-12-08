@@ -195,12 +195,22 @@ export function readAgyCall(fields: Output<typeof AgyFieldsSchema>): Parsed<AgyC
 
 const AgentIdSchema = v.pipe(v.string(), v.nonEmpty("an agent id is not empty"));
 
+/** run, a new conversation, as the daemon takes it on the wire: the tool's
+ * row (AgyRunNewSchema) with `description` left out allowed, which a hooks
+ * module bundled before the field was added does not send (DR-0072 §17). A
+ * conversation started so has no name. */
+export const AgyRunNewRequestSchema = v.strictObject(
+  { ...AgyRunNewSchema.entries, description: v.optional(NonEmptySchema) },
+  NOT_FOR_THIS_CALL,
+);
+export type AgyRunNewRequest = Output<typeof AgyRunNewRequestSchema>;
+
 /** agy_run: the call, the subagent / teammate that made it, and the asking
  * session's `$TMPDIR`, under which the daemon makes a conversation's own
  * directory for agy's TMPDIR (§2). Left out when the session has none. */
 export const AgyRunRequestSchema = v.object({
   op: v.literal("agy_run"),
-  run: v.union([AgyRunMoreSchema, AgyRunNewSchema]),
+  run: v.union([AgyRunMoreSchema, AgyRunNewRequestSchema]),
   agent_id: v.optional(AgentIdSchema),
   tmpdir: v.optional(AbsolutePathSchema),
 });

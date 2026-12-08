@@ -873,6 +873,15 @@ describe("status (§8)", () => {
     ).toEqual([[run.value.agyid, "設計の確認"]]);
   });
 
+  // DR-0072 §17: description を送らない旧 module の新しい会話は、名前の無い会話として受け付ける。
+  test("a new run without a name (a module bundled before it) starts a conversation of no name", async () => {
+    const c = conversations();
+    const run = await c.run(asker("sid-1"), { prompt: "a", model: "flash" });
+    if (!run.ok) throw new Error(`run refused: ${run.code} ${run.msg}`);
+    const one = await c.status("sid-1", { agyid: run.value.agyid });
+    expect(one.ok && "process" in one.value ? one.value.description : "refused").toBeUndefined();
+  });
+
   // DR-0072 の追加の決定 2: 会話の記録を保存するたびに、開始したセッションと
   // プロセスの有無を知らせる (session status の配信と、子孫の木の監視の契機)。
   test("each save of a conversation's record tells who started it and whether it has a process", async () => {

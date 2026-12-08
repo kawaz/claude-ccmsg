@@ -295,7 +295,7 @@ describe("watching a tree while its root has a process", () => {
 });
 
 describe("the scope of a session's Timeline", () => {
-  test("a conversation the session started, its descendants, and a child not in the tree yet are in it", async () => {
+  test("a conversation the session started and its descendants are in it", async () => {
     const p = place();
     p.conversation("c1", "s1");
     p.subagent("c1", "k1");
@@ -305,10 +305,33 @@ describe("the scope of a session's Timeline", () => {
       value: { dir: path.join(p.brain, "c1"), brainRoot: p.brain, descendant: false },
     });
     expect(await trees.scope("s1", "k1")).toMatchObject({ ok: true, value: { descendant: true } });
-    // 木を読んだ後に起きた子: そのリクエストの時点で記録を 1 回確認して取り込む。
+  });
+
+  // DR-0072 の追加の決定 2: 範囲の確認は保持している木を参照する。木に無い agyid への
+  // リクエストでは、前回の読み込み以降にイベントのあった木 (読み込み中の木) のみ待つ。
+  // リクエストのたびに記録を読み直さない。
+  test("a child not in the trees is in it once an event's read of its parent's tree takes it in, and records are not read again at each request", async () => {
+    const p = place();
+    p.conversation("c1", "s1");
+    p.subagent("c1", "k1");
+    const { trees } = treesOver(p);
+    expect(await trees.scope("s1", "k1")).toMatchObject({ ok: true });
     p.subagent("k1", "g1");
+    // イベントが無い間は、記録を読み直さない。
+    expect(await trees.scope("s1", "g1")).toMatchObject({ ok: false, code: "not_found" });
+    // 根の会話の出力の行で読み直しが始まると、その読み込みを待ってから確認する。
+    const reading = trees.wrote("c1");
     expect(await trees.scope("s1", "g1")).toMatchObject({ ok: true, value: { descendant: true } });
-    expect(ids(await descendantsOf(trees, "s1", "c1"))).toEqual([["k1", ["g1"]]]);
+    await reading;
+  });
+
+  test("the roots are read from the daemon's records once when none was told", async () => {
+    const p = place();
+    p.conversation("c1", "s1");
+    p.subagent("c1", "k1");
+    const { trees } = treesOver(p);
+    // 根を名指さずに子孫を要求しても、daemon の記録から根を 1 回読み込む。
+    expect(await trees.scope("s1", "k1")).toMatchObject({ ok: true, value: { descendant: true } });
   });
 
   test("another session's conversation, its descendants and a conversation of no one's are not", async () => {
@@ -322,5 +345,76 @@ describe("the scope of a session's Timeline", () => {
     }
     expect(await trees.scope("s2", "k2")).toMatchObject({ ok: true });
     expect(await trees.scope("s1", "..")).toMatchObject({ ok: false, code: "bad_request" });
+  });
+});
+
+describe("reading a tree as agy writes it", () => {
+  // 子の記録が書き込み途中 (空、不完全な JSON) の場合、前回の内容を保持し、子とその子孫を
+  // 木から削除しない。
+  test("a record that does not read keeps what the child was, with its descendants", async () => {
+    const p = place();
+    p.conversation("c1", "s1");
+    p.subagent("c1", "k1");
+    p.subagent("k1", "g1");
+    p.steps("k1", [{ type: "PLANNER_RESPONSE", created_at: "2026-12-08T00:00:01Z", model: "m1" }]);
+    const { trees, changed } = treesOver(p);
+    expect(ids(await descendantsOf(trees, "s1", "c1"))).toEqual([["k1", ["g1"]]]);
+    const record = path.join(p.brain, "c1", ".system_generated", "subagents", "k1.json");
+    for (const partial of ["", '{"conversationId":"k1","subagentDescr']) {
+      fs.writeFileSync(record, partial);
+      await trees.wrote("c1");
+      const [k1] = await descendantsOf(trees, "s1", "c1");
+      expect(k1).toMatchObject({ agyid: "k1", role: "k1 の役割", model: "m1" });
+      expect(ids(k1 === undefined ? [] : [k1])).toEqual([["k1", ["g1"]]]);
+      expect(await trees.scope("s1", "g1")).toMatchObject({ ok: true });
+    }
+    expect(changed).toEqual([]);
+    // 読み込みに失敗した記録が読めない間に初めて現れた子は、まだ木に入れない。
+    p.subagent("c1", "k2");
+    fs.writeFileSync(path.join(p.brain, "c1", ".system_generated", "subagents", "k2.json"), "{");
+    await trees.wrote("c1");
+    expect(ids(await descendantsOf(trees, "s1", "c1"))).toEqual([["k1", ["g1"]]]);
+  });
+
+  // brain/<id> がまだ無い会話も、brain のルートから監視し、作成された時点で下の階層へ
+  // 監視を移す。
+  test("a conversation whose brain directory is not created yet is watched from agy's brain root", async () => {
+    const p = place();
+    p.conversation("c1", "s1");
+    fs.mkdirSync(p.brain, { recursive: true });
+    const hand = handDirectories();
+    const errors: string[] = [];
+    const trees = new AgyTrees({
+      agyDir: p.agyDir,
+      agyHome: () => p.home,
+      changed: () => {},
+      log: { error: (msg) => errors.push(msg) },
+      watchDir: hand.watchDir,
+    });
+    expect(await descendantsOf(trees, "s1", "c1")).toEqual([]);
+    trees.recorded("c1", "s1", true);
+    await trees.wrote("c1");
+    expect(hand.open()).toEqual([p.brain]);
+    expect(errors).toEqual([]);
+    p.subagent("c1", "k1");
+    hand.notify(p.brain, "c1");
+    await trees.wrote("c1");
+    expect(hand.open()).toContain(path.join(p.brain, "c1", ".system_generated", "subagents"));
+    expect(ids(await descendantsOf(trees, "s1", "c1"))).toEqual(["k1"]);
+  });
+
+  // DR-0072 の追加の決定 2: 木は初めて必要になった時に読み込む。プロセスの起動だけでは
+  // 読み込まず、監視も設定しない。
+  test("a process starting reads no tree not wanted yet, and sets no watch", async () => {
+    const p = place();
+    p.conversation("c1", "s1");
+    p.subagent("c1", "k1");
+    const hand = handDirectories();
+    const { trees } = treesOver(p, hand.watchDir);
+    trees.recorded("c1", "s1", true);
+    await trees.wrote("c1");
+    expect(hand.open()).toEqual([]);
+    expect(ids(await descendantsOf(trees, "s1", "c1"))).toEqual(["k1"]);
+    expect(hand.open().length).toBeGreaterThan(0);
   });
 });

@@ -31,7 +31,7 @@ import {
   AgyErrorCode,
   type AgyResultView,
   type AgyRunMore,
-  type AgyRunNew,
+  type AgyRunNewRequest,
   type AgyRunResponse,
   type AgyStatusListResponse,
   type AgyStatusOneResponse,
@@ -678,7 +678,10 @@ export class AgyConversations {
   // --- run (§6) --------------------------------------------------------------------
 
   /** Take a run `asker` asked. */
-  async run(asker: AgyAsker, run: AgyRunNew | AgyRunMore): Promise<AgyAnswer<AgyRunResponse>> {
+  async run(
+    asker: AgyAsker,
+    run: AgyRunNewRequest | AgyRunMore,
+  ): Promise<AgyAnswer<AgyRunResponse>> {
     const config = this.deps.config;
     if (config === undefined)
       return refused(AgyErrorCode.agy_not_configured, "config に agy の節が無い");
@@ -733,7 +736,7 @@ export class AgyConversations {
   private async runNew(
     config: AgyConfig,
     asker: AgyAsker,
-    run: AgyRunNew,
+    run: AgyRunNewRequest,
   ): Promise<AgyAnswer<AgyRunResponse>> {
     const unkept = (run.dirs ?? []).findIndex((d) => !d.write || d.containerpath !== undefined);
     if (unkept >= 0) {
@@ -777,7 +780,7 @@ export class AgyConversations {
         agyid,
         created_at: now,
         created_by: asker.sid,
-        description: run.description,
+        ...(run.description !== undefined ? { description: run.description } : {}),
         ...settings,
         last_at: now,
         process: processRecord(pid, identity, argv, runName, tail.offset),

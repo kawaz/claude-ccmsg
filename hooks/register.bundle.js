@@ -1238,9 +1238,10 @@ function readAgyCall(fields) {
   }
 }
 var AgentIdSchema = pipe(string(), nonEmpty("an agent id is not empty"));
+var AgyRunNewRequestSchema = strictObject({ ...AgyRunNewSchema.entries, description: optional(NonEmptySchema) }, NOT_FOR_THIS_CALL);
 var AgyRunRequestSchema = object({
   op: literal("agy_run"),
-  run: union([AgyRunMoreSchema, AgyRunNewSchema]),
+  run: union([AgyRunMoreSchema, AgyRunNewRequestSchema]),
   agent_id: optional(AgentIdSchema),
   tmpdir: optional(AbsolutePathSchema)
 });

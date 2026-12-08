@@ -11,15 +11,20 @@ import * as path from "node:path";
 import * as v from "valibot";
 import type { AgyConversationSummary, TranscriptReadResponse } from "@ccmsg/protocol";
 import { JsonValueSchema } from "@ccmsg/protocol/json-value";
-import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
+import { jsonText, parseWith } from "@ccmsg/protocol/parse";
+import type { AgyAnswer } from "./agy.ts";
+import { readTextFile, readTextOrNull } from "./agy-files.ts";
 import { type AgyScope, conversationDir } from "./agy-tree.ts";
 import { transcriptReadFile, type TranscriptReadRange } from "./transcript.ts";
 
-/** A read answered, or refused with the wire's code and why. */
-export type AgyViewAnswer<T> = { ok: true; value: T } | { ok: false; code: string; msg: string };
-
-function isNotFound(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
+/** The whole text of `file`, or not_found (naming `what`) when it does not
+ * exist. */
+async function readWhole(file: string, what: string): Promise<AgyAnswer<string>> {
+  const read = await readTextFile(file);
+  if (read.ok) return read;
+  return read.missing
+    ? { ok: false, code: "not_found", msg: what }
+    : { ok: false, code: "internal", msg: read.error };
 }
 
 /** The whole text of request `seq`'s response, as the daemon kept it in its
@@ -28,18 +33,13 @@ export async function readAgyResponse(
   agyDir: string,
   agyid: string,
   seq: number,
-): Promise<AgyViewAnswer<string>> {
+): Promise<AgyAnswer<string>> {
   const dir = conversationDir(agyDir, agyid);
   if (dir === null) return { ok: false, code: "bad_request", msg: `agyid ${agyid}` };
-  const file = path.join(dir, `response-${String(seq)}.txt`);
-  try {
-    return { ok: true, value: await fs.promises.readFile(file, "utf8") };
-  } catch (error) {
-    if (isNotFound(error)) {
-      return { ok: false, code: "not_found", msg: `agyid ${agyid} の seq ${String(seq)} の応答` };
-    }
-    return { ok: false, code: "internal", msg: errorText(error) };
-  }
+  return readWhole(
+    path.join(dir, `response-${String(seq)}.txt`),
+    `agyid ${agyid} の seq ${String(seq)} の応答`,
+  );
 }
 
 /** A conversation's record (agy.ts's), read for the fields the session's
@@ -70,14 +70,6 @@ const RequestRecordTextSchema = jsonText(
   }),
 );
 
-async function readText(file: string): Promise<string | null> {
-  try {
-    return await fs.promises.readFile(file, "utf8");
-  } catch {
-    return null;
-  }
-}
-
 /** How many of a conversation's requests have no end yet, and the agent its
  * first request goes to (the one whose run started it, DR-0072 §16). */
 async function readRequests(dir: string): Promise<{ pending: number; agentId?: string }> {
@@ -92,7 +84,7 @@ async function readRequests(dir: string): Promise<{ pending: number; agentId?: s
   for (const name of names) {
     const seq = /^request-(\d+)\.json$/.exec(name)?.[1];
     if (seq === undefined) continue;
-    const text = await readText(path.join(dir, name));
+    const text = await readTextOrNull(path.join(dir, name));
     const read = text === null ? null : parseWith(RequestRecordTextSchema, text);
     if (!read?.ok) continue;
     const r = read.value;
@@ -122,7 +114,7 @@ export async function listAgyConversations(
   for (const name of names) {
     if (name.startsWith(".")) continue;
     const dir = path.join(agyDir, name);
-    const text = await readText(path.join(dir, "conversation.json"));
+    const text = await readTextOrNull(path.join(dir, "conversation.json"));
     const read = text === null ? null : parseWith(ConversationRecordTextSchema, text);
     if (!read?.ok || read.value.created_by !== sid || read.value.agyid !== name) continue;
     const record = read.value;
@@ -145,7 +137,7 @@ export async function listAgyConversations(
 /** The scope of the Timeline of session `sid`: conversation `agyid` when it
  * is one `sid` started or one of its descendants (agy-tree.ts's
  * AgyTrees.scope, DR-0073 §1). */
-export type AgyScopeOf = (sid: string, agyid: string) => Promise<AgyViewAnswer<AgyScope>>;
+export type AgyScopeOf = (sid: string, agyid: string) => Promise<AgyAnswer<AgyScope>>;
 
 /** The transcript file of a conversation, the conversation's directory and
  * agy's brain root, and whether the conversation is a descendant (its
@@ -164,7 +156,7 @@ export async function agyTranscriptFile(
   scopeOf: AgyScopeOf,
   sid: string,
   agyid: string,
-): Promise<AgyViewAnswer<AgyTranscriptTarget>> {
+): Promise<AgyAnswer<AgyTranscriptTarget>> {
   const scope = await scopeOf(sid, agyid);
   if (!scope.ok) return scope;
   return {
@@ -176,22 +168,68 @@ export async function agyTranscriptFile(
   };
 }
 
+/** A step of agy's transcript, read for its type. */
+const StepTypeTextSchema = jsonText(v.looseObject({ type: v.optional(v.string()) }));
+
+/** Whether a line of agy's transcript is a tool's result (`GENERIC`): the
+ * Timeline draws it in the card of the call before it. */
+function isToolResult(line: string): boolean {
+  const read = parseWith(StepTypeTextSchema, line);
+  return read.ok && read.value.type === "GENERIC";
+}
+
+type TranscriptPage = Omit<TranscriptReadResponse, "ok">;
+
+/** `page` extended back over the lines before it while it starts with a
+ * tool's result, to the line before the results (the call they answer), or
+ * the transcript's start (DR-0073 §11). The Timeline draws a result in its
+ * call's card once the call is read; a page that started with a result would
+ * draw it on its own, and reading the page before would then take that item
+ * away. */
+function withCallsOfResults(file: string, sid: string, page: TranscriptPage): TranscriptPage {
+  let extended = page;
+  for (;;) {
+    const first = extended.lines[0];
+    if (extended.start === 0 || first === undefined || !isToolResult(first)) return extended;
+    const older = transcriptReadFile(file, sid, { before: extended.start });
+    if (!older.ok || older.data.lines.length === 0) return extended;
+    const lines = older.data.lines;
+    let from = lines.length - 1;
+    while (from > 0 && isToolResult(lines[from] ?? "")) from--;
+    const skipped = lines.slice(0, from).reduce((n, line) => n + Buffer.byteLength(line) + 1, 0);
+    extended = {
+      ...extended,
+      lines: [...lines.slice(from), ...extended.lines],
+      start: older.data.start + skipped,
+    };
+  }
+}
+
 /** A slice of the transcript of conversation `agyid` (agyTranscriptFile), by
  * transcript_read's byte-offset paging (transcript.ts's transcriptReadFile,
  * DR-0009 §3): the Timeline of an agy conversation reads its tail and pages
- * older as a Claude Code Timeline does (DR-0073 §11). A transcript agy has not
- * written yet reads as empty, as one that grows from nothing (its
- * subscription follows it from 0). */
+ * older as a Claude Code Timeline does (DR-0073 §11). The tail and an older
+ * page that start with a tool's result are extended back to its call
+ * (withCallsOfResults). A transcript agy has not written yet reads as empty,
+ * as one that grows from nothing (its subscription follows it from 0). */
 export async function readAgyTranscript(
   scopeOf: AgyScopeOf,
   sid: string,
   agyid: string,
   range: TranscriptReadRange,
-): Promise<AgyViewAnswer<Omit<TranscriptReadResponse, "ok">>> {
+): Promise<AgyAnswer<Omit<TranscriptReadResponse, "ok">>> {
   const target = await agyTranscriptFile(scopeOf, sid, agyid);
   if (!target.ok) return target;
   const read = transcriptReadFile(target.value.file, sid, range);
-  if (read.ok) return { ok: true, value: read.data };
+  if (read.ok) {
+    return {
+      ok: true,
+      value:
+        range.after === undefined
+          ? withCallsOfResults(target.value.file, sid, read.data)
+          : read.data,
+    };
+  }
   if (read.code === "not_found" && !fs.existsSync(target.value.file)) {
     return { ok: true, value: { sid, lines: [], start: 0, end: 0, size: 0 } };
   }
@@ -207,20 +245,11 @@ export async function readAgyStepOutput(
   sid: string,
   agyid: string,
   step: number,
-): Promise<AgyViewAnswer<string>> {
+): Promise<AgyAnswer<string>> {
   const scope = await scopeOf(sid, agyid);
   if (!scope.ok) return scope;
-  const file = path.join(scope.value.dir, ".system_generated", "steps", String(step), "output.txt");
-  try {
-    return { ok: true, value: await fs.promises.readFile(file, "utf8") };
-  } catch (error) {
-    if (isNotFound(error)) {
-      return {
-        ok: false,
-        code: "not_found",
-        msg: `agyid ${agyid} の step ${String(step)} の出力が無い`,
-      };
-    }
-    return { ok: false, code: "internal", msg: errorText(error) };
-  }
+  return readWhole(
+    path.join(scope.value.dir, ".system_generated", "steps", String(step), "output.txt"),
+    `agyid ${agyid} の step ${String(step)} の出力が無い`,
+  );
 }
