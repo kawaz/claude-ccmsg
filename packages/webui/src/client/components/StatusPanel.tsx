@@ -34,6 +34,7 @@ import {
   type EnvRow,
 } from "../env-filter.ts";
 import { buildTerminalPageUrl } from "../terminal-gateway-store.ts";
+import { sessionEnded } from "../store.ts";
 import {
   clientBuildLabel,
   formatDuration,
@@ -697,6 +698,8 @@ export function StatusPanel({
     sameJson,
   );
   const staleClient = peer ? staleClientWarning(peer) : null;
+  // 終了したセッション (peers と agents の行の両方が届き、どちらにも居ない)。
+  const ended = useStoreState(store, (s) => sessionEnded(s, sid));
   // The repository's web page as the daemon derived it (any forge), shown as
   // the URL itself and linked when it is an http(s) URL.
   const repoUrl = peer?.repository?.url ?? "";
@@ -890,7 +893,7 @@ export function StatusPanel({
         name={title}
         onKill={onKill}
         restartOffered={restartable}
-        ended={agent === undefined && peer === undefined}
+        ended={ended}
         restart={restart}
       />
     </div>

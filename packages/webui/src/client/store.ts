@@ -859,6 +859,18 @@ export type Action =
   | { type: "session-bookmarks/removed"; key: string }
   | { type: "session-bookmarks/toggled"; bookmark: SessionBookmark };
 
+/** セッションが終了したか: peers と agents の行の両方を受け取り、どちらにも
+ * セッションが居ない。どちらかが未着の間は終了としない (動作中のセッションを
+ * 開いた直後に、終了したセッションの表示が一瞬出ないようにする)。 */
+export function sessionEnded(state: AppState, sid: string): boolean {
+  return (
+    state.peersLoaded &&
+    state.agentsLoaded &&
+    !state.peers.some((peer) => peer.sid === sid) &&
+    !state.agents.some((agent) => agent.sessionId === sid)
+  );
+}
+
 /** Which session the sidebar's SessionList highlights as "active".
  * `currentSid` outlives a switch to a view that names no session (the top
  * page, usage, catalog) so the session's per-view state stays cached, so the

@@ -103,6 +103,12 @@ async function mount(
   const cwd = options.cwd ?? CWD;
   const store = createStore(initialState());
   store.dispatch({ type: "launch/availability", available: true });
+  if (options.agent === "unknown" || options.agent === null) {
+    // The session ended: the peers and the agents rows have come, and neither
+    // names it.
+    store.dispatch({ type: "peers/loaded", peers: [] });
+    store.dispatch({ type: "agents/loaded", agents: [] });
+  }
   if (options.agent === "unknown") {
     // Neither a process nor a bookmark: the webui knows no cwd for the session.
   } else if (options.agent === null) {

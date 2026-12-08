@@ -6,7 +6,12 @@
 // refetches what's already loaded.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "preact/hooks";
 import type { AgentInfo, PeerInfo, PromptDraftRecord } from "@ccmsg/protocol";
-import { DEFAULT_TIMELINE_SEARCH, type AppState, type SessionTreeState } from "../store.ts";
+import {
+  DEFAULT_TIMELINE_SEARCH,
+  sessionEnded,
+  type AppState,
+  type SessionTreeState,
+} from "../store.ts";
 import { lookUpSession } from "../session-lookup.ts";
 import {
   fileHref,
@@ -169,6 +174,7 @@ export function SessionView({
     (s) => (sid ? s.agents.find((a) => a.sessionId === sid) : undefined),
     sameJson,
   );
+  const ended = useStoreState(store, (s) => sessionEnded(s, sid));
   const tree = slice.tree;
   // Tabs opened at least once stay mounted (hidden) so switching back keeps
   // their scroll and local state. It remembers earlier renders' tabs, so it is
@@ -462,7 +468,7 @@ export function SessionView({
                       {...(peer?.last_activity_at !== undefined
                         ? { lastActivityAt: peer.last_activity_at }
                         : {})}
-                      sessionEnded={peer === undefined && agentForSid === undefined}
+                      sessionEnded={ended}
                       agent={agent}
                       active={active}
                       visible={active && tab === "timeline"}
