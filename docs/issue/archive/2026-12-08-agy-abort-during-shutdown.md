@@ -1,0 +1,71 @@
+---
+title: "agy の受付済みの abort と daemon の終了の処理が重なった場合の扱い (aborting の記録、shutdown の待機、DR-0066 §10)"
+status: resolved
+category: design
+created: 2026-12-08
+close_reason: implemented
+---
+
+# agy の受付済みの abort と daemon の終了の処理が重なった場合の扱い (aborting の記録、shutdown の待機、DR-0066 §10)
+
+## 概要
+
+`AgyConversations.abort()` は、受付の時点でのみ終了の処理中か (`shuttingDown`) を確認する。受付済みの abort は会話の順番 (`serially`) で SIGINT を送り、プロセスの終了を最大 `AGY_ABORT_WAIT_MS` (5 秒) 待機する。この abort は `shutdown()` の待機の対象ではなく、abort 中であること (`aborting`) は会話の記録に保存しない。DR-0066 §10 は受付済みの abort の扱いを定めていない。
+
+受付済みの `run` の扱いは `archive/2026-12-08-agy-run-during-shutdown-writes-after-lock-release.md` で決めた (完了を待機し、終了済みのプロセスへの `run` は `agy_shutting_down` で拒否する)。
+
+## 現状 (コードで確認した範囲)
+
+- abort の SIGINT の送信からプロセスの終了までの間に終了の処理が始まると、旧 daemon は終了を記録しない (`watchExit` は終了の処理中は何もしない)。後継の daemon は `aborting` を知らないため、未着手の依頼へ「応答せずに終わった (終了コード不明)」を配送する。abort の返答は、未着手の依頼に「abort で処理されなかった」が届くと案内しており、一致しない (未実測)
+- 受付済みの abort は `shutdown()` の待機の対象外のため、`shutdown()` の完了 (daemon lock の解放) の後に、旧 daemon が `ps` による照合を経て SIGINT を送りうる (未実測)。その時点でプロセスは後継の daemon が読み継いでいる
+- 同じ会話で abort の後に順番待ちの `run` は、`shutdown()` が `run` を待機するため、間接的に abort の完了まで待機される。会話に順番待ちの `run` が無い abort は待機されない
+
+## 決めるべき点
+
+1. 受付済みの abort を `shutdown()` が待機するか
+2. abort 中であることを記録に保存し、後継の daemon が「abort で処理されなかった」を配送できるようにするか (会話の記録の項目の追加になる)
+3. DR-0066 §10 に受付済みの abort の扱いを追記する内容
+
+## 選択肢
+
+| 案 | 内容 | 評価 |
+|---|---|---|
+| A | 受付済みの abort を `run` と同じく `shutdown()` が完了まで待機する。SIGINT の送信の前に `aborting` を会話の記録に保存し、後継の daemon は記録にある `aborting` で未着手の依頼の終了の種類を決める | 受付済みの abort の返答と後継の配送が一致する。lock の解放が abort 1 件あたり `ps` (最大 5 秒) と `AGY_ABORT_WAIT_MS` (5 秒) 遅れうる。記録の項目と起動側 daemon の読み取りの変更が必要 |
+| B | 終了の処理の開始の時点で SIGINT を未送信の abort は中断して `agy_shutting_down` で拒否し、送信済みの abort は待機する。`aborting` の保存は A と同じ | 拒否された abort は後継の daemon への再実行で扱える。送信済みかの区別を状態として持つ必要がある |
+| C | 現状のまま。DR §10 に「受付済みの abort は待機せず、後継の daemon は abort を知らない」と記載する | 変更が無い。lock の解放の後の SIGINT と配送の文言の不一致が残る |
+
+推し: A。受付済みの `run` と同じ扱いにでき、DR §10 の「記録を書き終えてから daemon lock を解放する」を abort にも適用できる。遅れは上限を持つ (1 件あたり約 10 秒)。
+
+## 確認の手順
+
+- ターン中の会話に abort を実行し、同じターンで `shutdown()` を実行する (`agy.test.ts` の §10 の abort のテストの組み立てを流用する)。`shutdown()` の完了と SIGINT の送信の順序、後継の daemon が配送する未着手の依頼の文言を観測する
+
+## 修正 (案 A)
+
+統括の判断で案 A を採用した。
+
+- 受付済みの abort を、受付済みの `run` と同じ集合 `taking` で保持する。`taking` の要素を完了の通知のみの `Promise<void>` にし、`run` と `abort` の両方が `untilAnswered()` を経由して登録・削除する。`shutdown()` の `taking` の待機は変えていない (stdin を閉じる前に、受付済みの `run` と `abort` の返答の確定を待機する)
+- `aborting` を会話の記録の `process` の項目にした (`ProcessRecordSchema` の `aborting: v.optional(v.literal(true))`)。メモリ上の `Conversation.aborting` は削除し、記録の値のみを使う。プロセスの記録の一部のため、新しいプロセスの記録には無く、終了の記録 (`process` の削除) と同時に削除される。項目の無い記録は従来どおり読める (optional。既存のテストが手書きの項目の無い記録を読んでいる)
+- abort は SIGINT の送信の前に `aborting` を付けて会話の記録を保存する。`ended()` は記録の `process.aborting` で未着手の依頼の終了の種類 (`aborted_unstarted` / `no_response`) を決める。後継の daemon は `load()` の生存確認 (`followSurvivor`) と周期の確認 (`dropGone`) で同じ `ended()` を使うため、記録の `aborting` を読んで「abort で処理されなかった」を配送する
+- シグナルを送信しなかった abort は、先行する abort が `aborting` を付けていた場合はそのまま残す (付けていなかった場合のみ削除する)。従来は無条件に削除していたため、先行する abort の SIGINT が送信済みでも、後の abort の送信の失敗で「応答せずに終わった」になっていた
+- 終了の処理中に順番が来た abort のうち、終了側 daemon がプロセスの終了を記録しない会話 (自身が起動したプロセスが終了の処理の開始の後に終了した場合、前 daemon が起動したプロセスが記録に残る場合) への abort は、`run` と同じく `agy_shutting_down` で拒否し、SIGINT を送信しない。前者は送信の対象が無く、従来のままでは「中断の信号を送っていない。ターンは止めていない」と事実と異なる返答になる。後者は終了の処理中は出力を読まないため、送信しても停止を確認できず、`AGY_ABORT_WAIT_MS` の待機の後に必ず `unconfirmed` になる
+- `taking` と `recording` の関係は変えていない。`recording` (開始済みの読み取り・記録・配送) は stdin を閉じた後に待機する。abort の SIGINT で終了したプロセスの終了の処理 (`watchExit`) は、終了の処理の開始の後は `runTrackedUnlessShuttingDown` により実行しない (後継の daemon が記録する)
+- DR-0066 §4 (会話レコードの `process` に `aborting`)、§9 (`aborting` の保存)、§10 (受付済みの abort の待機・拒否の条件・lock の解放の遅れ、起動側 daemon の終了済みの場合の配送の文言) を更新した。lock の解放の遅れは、abort 1 件あたり `ps` (1 回あたり最大 5 秒) と `AGY_ABORT_WAIT_MS` (5 秒) の上限を持ち、同じ会話の順番待ちの `run` と `abort` の件数は上限を持たない要素として記載した
+
+## 修正後の検証
+
+- 追加したテスト (`packages/daemon/test/agy.test.ts`):
+  - §9: 先行する abort の SIGINT が送信済み (遅れて到達) で、後の abort の送信が失敗した場合に、記録の `aborting` が残り、未着手の依頼に「abort で処理されなかった」が届く
+  - §10: ターン中の会話への abort と同じターンの `shutdown()`。`shutdown()` の完了の時点で abort の返答が確定していること、SIGINT の送信が `shutdown()` の完了の前であること、SIGINT の送信の時点で記録に `aborting` があること、旧 daemon が配送しないこと、後継の daemon が seq 1 に `interrupted`、seq 2 に「abort で処理されなかった」を配送すること
+  - §10: 同じターンの 2 件の abort と `shutdown()`。後の abort (プロセスが終了の処理の開始の後に終了済み) が `agy_shutting_down` で拒否され、後継の daemon が seq 2 に「abort で処理されなかった」を配送すること
+  - §10: 前 daemon が起動したプロセスの会話への abort と同じターンの `shutdown()`。`agy_shutting_down` で拒否され、SIGINT を送信せず、ターンが続いて次の daemon が応答を配送すること
+- 修正前のコードでは 4 件とも失敗した: 返答の未確定 (`answeredAtShutdownEnd: false`)、順序 (`["shutdown ended", "signal"]`)、送信の時点の記録に `aborting` が無いこと、後継の配送が「応答せずに終わった」、後の abort が `unconfirmed`、前 daemon のプロセスへの SIGINT の送信 (seq 1 が `interrupted`)
+- 変異の注入 (構成要素を外す) で、それぞれ対応するテストが失敗した:
+  - abort を `taking` に登録しない: §10 の同じターンのテストが失敗した (返答の未確定、`["shutdown ended", "signal"]`)
+  - `aborting` を保存しない (メモリのみ更新する): §9 のテストと §10 の同じターンのテストが失敗した
+  - `aborting` の保存を SIGINT の送信の後に移す: §10 の同じターンのテストが失敗した (送信の時点の記録に無い)
+  - `ended()` で記録の `aborting` を読まない: 3 件が失敗した
+  - 終了済みの自プロセスへの abort の拒否を外す: 2 件の abort のテストが失敗した (`unconfirmed`)
+  - 前 daemon のプロセスへの abort の拒否を外す: 前 daemon のプロセスのテストが失敗した
+  - 送信しなかった abort が先行する abort の `aborting` を削除する: §9 のテストが失敗した
+- 負荷下 (`yes` 8 本 + 4 並列、1 回ごとに別プロセス) で、追加した 4 件を同じ絞り込みで 100 回実行し、失敗は 0 件。終了後の `pgrep -x yes` は 0 件

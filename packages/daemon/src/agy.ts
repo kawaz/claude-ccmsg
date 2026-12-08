@@ -73,6 +73,11 @@ const ProcessRecordSchema = v.object({
   run: v.string(),
   /** How far stdout.jsonl has been read, in bytes. */
   offset: v.number(),
+  /** An abort's signal goes, or went, to the process: the requests it leaves
+   * without a result were not processed (§9). Saved before the signal, so
+   * whichever daemon records the process's end (the next one, once the
+   * shutdown began, §10) ends them so. */
+  aborting: v.optional(v.literal(true)),
 });
 export type AgyProcessRecord = Output<typeof ProcessRecordSchema>;
 
@@ -315,9 +320,6 @@ interface Conversation {
   tail?: Tail;
   /** The run and abort of this conversation, one at a time (§6). */
   chain: Promise<void>;
-  /** An abort's signal went to the process: the requests it leaves without a
-   * result were not processed (§9). Until the process ends. */
-  aborting?: boolean;
   /** Told when a request gets its result or the process ends (an abort
    * waits for one, §9). */
   settled?: Set<() => void>;
@@ -683,11 +685,26 @@ export class AgyConversations {
 
   // --- run (§6) --------------------------------------------------------------------
 
-  /** The runs taken and not yet answered (taken or refused): the shutdown
-   * waits for them before it closes the processes' standard input, so each
-   * request a run writes is in its process and on disk before the daemon
-   * lock is released (§10). */
-  private readonly taking = new Set<Promise<AgyAnswer<AgyRunResponse>>>();
+  /** The runs and aborts taken and not yet answered: the shutdown waits for
+   * them before it closes the processes' standard input, so each request a
+   * run writes is in its process and on disk, and each abort's signal has
+   * gone and its wait for the turn's end is over, before the daemon lock is
+   * released (§10). */
+  private readonly taking = new Set<Promise<void>>();
+
+  /** `taken` (a run or abort taken), kept in `taking` until it is answered. */
+  private async untilAnswered<T>(taken: Promise<T>): Promise<T> {
+    const answered = taken.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.taking.add(answered);
+    try {
+      return await taken;
+    } finally {
+      this.taking.delete(answered);
+    }
+  }
 
   /** Take a run `asker` asked. */
   async run(
@@ -698,13 +715,7 @@ export class AgyConversations {
     if (config === undefined)
       return refused(AgyErrorCode.agy_not_configured, "config に agy の節が無い");
     if (this.shuttingDown) return refused(AgyErrorCode.agy_shutting_down, "daemon is stopping");
-    const taking = this.take(config, asker, run);
-    this.taking.add(taking);
-    try {
-      return await taking;
-    } finally {
-      this.taking.delete(taking);
-    }
+    return await this.untilAnswered(this.take(config, asker, run));
   }
 
   private async take(
@@ -1363,8 +1374,8 @@ export class AgyConversations {
     code: number | null | undefined,
     stderr: string,
   ): Promise<void> {
-    const end: AgyEndError = c.aborting === true ? "aborted_unstarted" : "no_response";
-    c.aborting = undefined;
+    const end: AgyEndError =
+      c.record.process?.aborting === true ? "aborted_unstarted" : "no_response";
     const said = utf8Tail(stderr.trim(), FAILURE_TEXT_MAX_BYTES);
     const quota = quotaText(said);
     if (quota !== undefined) c.record = { ...c.record, quota: { text: quota, at: this.iso() } };
@@ -1701,70 +1712,106 @@ export class AgyConversations {
     if (this.shuttingDown) return refused(AgyErrorCode.agy_shutting_down, "daemon is stopping");
     const c = this.conversations.get(agyid);
     if (c === undefined) return refused(AgyErrorCode.agy_unknown_conversation, `agyid ${agyid}`);
+    // Taken: the shutdown waits for its answer, so its signal never goes
+    // after the daemon lock is released (§10).
+    return await this.untilAnswered(this.serially(c, () => this.abortTurn(c)));
+  }
+
+  /** The abort of conversation `c`, in its turn (§6, §9). */
+  private async abortTurn(c: Conversation): Promise<AgyAnswer<AgyAbortResponse>> {
     const answer = (
       outcome: AgyAbortResponse["outcome"],
       detail: string,
     ): AgyAnswer<AgyAbortResponse> => ({ ok: true, value: { ok: true, outcome, detail } });
-    return await this.serially(c, async () => {
-      // A process that has ended is no turn to stop: this daemon's once its
-      // end is recorded, an earlier daemon's once it is looked at.
-      if (c.live?.gone === true) await c.live.recorded;
+    // Once the shutdown began, the end of a process is recorded by the next
+    // daemon alone: one of this daemon's that exited after it began, and one
+    // an earlier daemon started, which is no longer looked at (dropGone).
+    // Whether either has a turn to stop is the next daemon's to see, and the
+    // abort is refused as one asked after the shutdown began, as a run is
+    // (§10).
+    if (
+      this.shuttingDown &&
+      (c.live?.gone === true || (c.live === undefined && c.record.process !== undefined))
+    ) {
+      return refused(AgyErrorCode.agy_shutting_down, "daemon is stopping");
+    }
+    // A process that has ended is no turn to stop: this daemon's once its
+    // end is recorded, an earlier daemon's once it is looked at.
+    if (c.live?.gone === true) await c.live.recorded;
+    await this.dropGone(c);
+    const record = c.record.process;
+    if (record === undefined || this.pending(c) === 0) {
+      return answer(
+        "no_turn",
+        "ターン中でないので何もしていない (agy のプロセスは止めていない)。続きは run で頼む",
+      );
+    }
+    const live = c.live;
+    // On disk before the signal goes: whichever daemon records the process's
+    // end (the next one, once the shutdown began) ends the requests left
+    // without a result as not processed (§10).
+    const marked = record.aborting === true;
+    if (!marked) await this.markAborting(c, true);
+    const sent = await this.deps.processes.interrupt(record);
+    if (!sent.sent) {
+      // No signal of this abort's went: the mark stays only when an earlier
+      // abort's did.
+      if (!marked) await this.markAborting(c, false);
+      // The process may have ended between the look and the signal.
       await this.dropGone(c);
-      const record = c.record.process;
-      if (record === undefined || this.pending(c) === 0) {
-        return answer(
-          "no_turn",
-          "ターン中でないので何もしていない (agy のプロセスは止めていない)。続きは run で頼む",
-        );
-      }
-      const live = c.live;
-      c.aborting = true;
-      const sent = await this.deps.processes.interrupt(record);
-      if (!sent.sent) {
-        c.aborting = undefined;
-        // The process may have ended between the look and the signal.
+      return answer(
+        "unconfirmed",
+        `中断の信号を送っていない: ${sent.why}。ターンは止めていないので、応答はこの会話に届く。status (agyid を付けて) で process と pending を見て、まだターン中で止めたいなら abort し直す`,
+      );
+    }
+    // The process this daemon started is waited on to its end, so a run
+    // after the answer starts a new one rather than write to it; one an
+    // earlier daemon started is waited on to the interrupted result, its
+    // end being the 5 seconds' look's to see (§10).
+    let stopped: boolean;
+    if (live !== undefined) {
+      stopped = await within(live.exited, this.abortWaitMs);
+    } else {
+      stopped = await this.settledWithin(c, this.abortWaitMs);
+      if (!stopped) {
         await this.dropGone(c);
-        return answer(
+        stopped = c.record.process === undefined;
+      }
+    }
+    return stopped
+      ? answer(
+          "aborted",
+          "走っていたターンを止めた。その依頼の応答 (止まった時の結果。止める前に終わりかけていたら SUCCESS のこともある) と、書いてあってまだ始まっていなかった依頼の「abort で処理されなかった」がこの会話に届く。会話は壊れていないので、続きは run で頼む",
+        )
+      : answer(
           "unconfirmed",
-          `中断の信号を送っていない: ${sent.why}。ターンは止めていないので、応答はこの会話に届く。status (agyid を付けて) で process と pending を見て、まだターン中で止めたいなら abort し直す`,
+          `中断の信号 (SIGINT) は送ったが、${String(this.abortWaitMs / 1000)} 秒の内に止まったと確かめられなかった。止まれば応答がこの会話に届く。同じ abort を投げ直す前に status (agyid を付けて) で pending を見る`,
         );
-      }
-      // The process this daemon started is waited on to its end, so a run
-      // after the answer starts a new one rather than write to it; one an
-      // earlier daemon started is waited on to the interrupted result, its
-      // end being the 5 seconds' look's to see (§10).
-      let stopped: boolean;
-      if (live !== undefined) {
-        stopped = await within(live.exited, this.abortWaitMs);
-      } else {
-        stopped = await this.settledWithin(c, this.abortWaitMs);
-        if (!stopped) {
-          await this.dropGone(c);
-          stopped = c.record.process === undefined;
-        }
-      }
-      return stopped
-        ? answer(
-            "aborted",
-            "走っていたターンを止めた。その依頼の応答 (止まった時の結果。止める前に終わりかけていたら SUCCESS のこともある) と、書いてあってまだ始まっていなかった依頼の「abort で処理されなかった」がこの会話に届く。会話は壊れていないので、続きは run で頼む",
-          )
-        : answer(
-            "unconfirmed",
-            `中断の信号 (SIGINT) は送ったが、${String(this.abortWaitMs / 1000)} 秒の内に止まったと確かめられなかった。止まれば応答がこの会話に届く。同じ abort を投げ直す前に status (agyid を付けて) で pending を見る`,
-          );
-    });
+  }
+
+  /** Mark the conversation's process as being aborted, or take the mark off
+   * (an abort whose signal did not go), and save the record (§4, §9). The
+   * process's other fields are kept as they are now: its output may have
+   * been read on while the abort waited. */
+  private async markAborting(c: Conversation, aborting: boolean): Promise<void> {
+    const recorded = c.record.process;
+    if (recorded === undefined) return;
+    const { aborting: _mark, ...unmarked } = recorded;
+    c.record = { ...c.record, process: aborting ? { ...unmarked, aborting: true } : unmarked };
+    await this.saveConversation(c);
   }
 
   // --- the daemon's end (§10) ---------------------------------------------------------
 
-  /** Refuse new runs and aborts, wait for the runs taken before to be
-   * answered, and close every process's standard input: a turn under way
-   * goes on to its end, and the next daemon reads it. No signal, no wait for
-   * a process's end. From here on the processes' output and ends are the
-   * next daemon's to read and record, this one's none, so the two never
-   * record the same conversation at once; the reads and records already
-   * under way are waited for, and the conversations' records are on disk
-   * when this resolves, before the daemon lock is released (§10). */
+  /** Refuse new runs and aborts, wait for the runs and aborts taken before
+   * to be answered, and close every process's standard input: a turn under
+   * way goes on to its end, and the next daemon reads it. No signal of the
+   * shutdown's own, no wait for a process's end but an abort's. From here on
+   * the processes' output and ends are the next daemon's to read and record,
+   * this one's none, so the two never record the same conversation at once;
+   * the reads and records already under way are waited for, and the
+   * conversations' records are on disk when this resolves, before the daemon
+   * lock is released (§10). */
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
     clearInterval(this.survivorTimer);
@@ -1777,7 +1824,8 @@ export class AgyConversations {
     // recorded and written, or refused. What it starts is a process and its
     // writes alone, no read that records or delivers (adoptRunDir), and the
     // standard input of a process it started is closed below with the
-    // others'.
+    // others'. An abort taken goes on to its answer too: its signal sent, or
+    // refused, before the daemon lock is released, and its mark on disk.
     await Promise.allSettled(this.taking);
     for (const c of this.conversations.values()) {
       const live = c.live;
