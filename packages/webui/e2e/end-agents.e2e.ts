@@ -3,8 +3,8 @@
 // mark of the time since the last turn says how many of the session's agents
 // work (`● 2 active agents`, `● 1 active agent`; a teammate on the prompt it
 // was started with, `spawned`, among them, counted live in the list), and
-// there is no line at 0. The dot is the agent list's dot of an agent at work:
-// the same colour and pulse as the list's working row beside it. The line
+// there is no line at 0. The dot is the dot of an agent at work
+// (`.status-teammate-dot-active`): the `--success` colour and its pulse. The line
 // makes the end a line taller while it is there; a reader at the end stays at
 // the end as it comes and goes, and a reader up in the list is not moved.
 //
@@ -223,15 +223,23 @@ for (const engine of BROWSERS) {
         });
       }
 
-      /** The colour and animation of the agent list's dot of a row at work. */
-      const listDot = () =>
-        page
-          .locator(".agent-tree-row .status-teammate-dot-active")
-          .first()
-          .evaluate((dot) => {
-            const look = getComputedStyle(dot);
-            return { color: look.color, animation: look.animationName };
-          });
+      /** The colour and animation of a dot of an agent at work: `--success` and
+       * its pulse, as a browser resolves them. */
+      const workingDot = () =>
+        page.evaluate(() => {
+          const probe = document.createElement("span");
+          probe.style.color = "var(--success)";
+          document.body.append(probe);
+          const color = getComputedStyle(probe).color;
+          probe.remove();
+          return { color, animation: "status-teammate-pulse" };
+        });
+
+      /** The agent list's row named `name`. */
+      const listRow = (name: string) =>
+        page.locator(".agent-tree-row", {
+          has: page.locator(":scope > .agent-tree-label", { hasText: name }),
+        });
 
       /** How far the Timeline's end is below its view (0 at the bottom), once it
        * is at the bottom (or what it is when the wait runs out). */
@@ -293,16 +301,15 @@ for (const engine of BROWSERS) {
         });
 
       test(
-        "the words come and go with the agents at work, 2 → 1 → 0, after the list's working dot",
+        "the words come and go with the agents at work, 2 → 1 → 0, with the dot of an agent at work",
         async () => {
           await page.goto(`${webui.url}s/${SID}/timeline/head`);
           await page.getByText("走らせた。結果を待っている。").waitFor({ timeout: SETTLE_MS });
           await status.set({ ...IDLE, agent_tree: treeWith(2) });
           const two = await markOnce("2 active agents");
           expect(two.drawn).toBe('"2 active agents"');
-          const list = await listDot();
-          expect(list.animation).toBe("status-teammate-pulse");
-          expect(two.dot).toEqual(list);
+          const working = await workingDot();
+          expect(two.dot).toEqual(working);
           // The spawned teammate is counted live with the active subagent; the
           // idle teammate with no time and the completed subagent are inactive
           // (DR-0072 §5・§9).
@@ -311,7 +318,7 @@ for (const engine of BROWSERS) {
           await status.set({ ...IDLE, agent_tree: treeWith(1) });
           const one = await markOnce("1 active agent");
           expect(one.drawn).toBe('"1 active agent"');
-          expect(one.dot).toEqual(list);
+          expect(one.dot).toEqual(working);
 
           await status.set({ ...IDLE, agent_tree: treeWith(0) });
           const none = await markOnce(null);
@@ -323,14 +330,14 @@ for (const engine of BROWSERS) {
 
       // A row is pressed anywhere, not on its name alone (kawaz 2026-11-30):
       // the press on the row's empty right goes where the name's link goes,
-      // and the caret still opens and closes the row's children.
+      // and the label of a row with children still opens and closes them.
       test(
         "a press anywhere on an agent's row goes to its Timeline",
         async () => {
           await page.goto(`${webui.url}s/${SID}/timeline/head`);
           await page.getByText("走らせた。結果を待っている。").waitFor({ timeout: SETTLE_MS });
           await status.set({ ...IDLE, agent_tree: treeWith(2) });
-          const row = page.locator(".agent-tree-row:has(.status-teammate-dot-active)").first();
+          const row = listRow("starter");
           await row.waitFor({ timeout: SETTLE_MS });
           const href = await row.locator(".agent-tree-label").getAttribute("href");
           expect(href).not.toBeNull();
@@ -338,6 +345,28 @@ for (const engine of BROWSERS) {
           if (box === null) throw new Error("the row's box");
           await page.mouse.click(box.x + box.width - 4, box.y + box.height / 2);
           await page.waitForURL((url) => url.pathname === href, { timeout: SETTLE_MS });
+        },
+        E2E_TIMEOUT_MS,
+      );
+
+      // The label of a row with children is the button that opens and closes
+      // them (DR-0072 §2), over the row's link: a press on it stays on the page.
+      test(
+        "a press on the label of a row with children closes and opens them, and stays",
+        async () => {
+          await page.goto(`${webui.url}s/${SID}/timeline/head`);
+          await page.getByText("走らせた。結果を待っている。").waitFor({ timeout: SETTLE_MS });
+          await status.set({ ...IDLE, agent_tree: treeWith(2) });
+          await listRow("starter").waitFor({ timeout: SETTLE_MS });
+          const label = listRow("main").locator(":scope > button.agent-tree-engine");
+          const before = page.url();
+          await label.click();
+          expect(await label.getAttribute("aria-expanded")).toBe("false");
+          expect(await listRow("starter").count()).toBe(0);
+          expect(page.url()).toBe(before);
+          await label.click();
+          expect(await label.getAttribute("aria-expanded")).toBe("true");
+          await listRow("starter").waitFor({ timeout: SETTLE_MS });
         },
         E2E_TIMEOUT_MS,
       );

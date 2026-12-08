@@ -12,13 +12,18 @@ import {
   type AgentRowView,
   buildAgentTree,
   countRows,
-  engineText,
+  descendantCount,
+  effortLevel,
   IDLE_INACTIVE_MS,
   inactiveKeys,
   isInactive,
   isShown,
+  labelChars,
   MODEL_FAMILIES,
   modelFamily,
+  modelLabel,
+  modelTier,
+  modelVendor,
   sortLayer,
   sortTree,
   type TreeRowView,
@@ -80,6 +85,11 @@ function agentRow(rows: readonly TreeRowView[], name: string): AgentRowView {
     if (found !== undefined) return found;
   }
   throw new Error(`no row ${name}`);
+}
+
+/** 行の model と effort。 */
+function engine(r: AgentRowView): [string | undefined, string | undefined] {
+  return [r.model, r.effort];
 }
 
 function findIn(rows: readonly TreeRowView[], name: string): AgentRowView | undefined {
@@ -189,7 +199,7 @@ describe("行の model と effort (DR-0072 §2・§12・§13)", () => {
     expect(modelFamily(undefined)).toBeUndefined();
   });
 
-  test("[model/effort]、effort が分からなければ [model]、model が分からなければ [?]", () => {
+  test("model と effort、effort が分からなければ model のみ、model が分からなければどちらも無し", () => {
     const main = tree(
       status({
         agent_tree: {
@@ -207,10 +217,10 @@ describe("行の model と effort (DR-0072 §2・§12・§13)", () => {
         },
       }),
     );
-    expect(engineText(agentRow(main.children, "a"))).toBe("[opus/high]");
+    expect(engine(agentRow(main.children, "a"))).toEqual(["opus", "high"]);
     // effort は running_model と同じ行の値のみ。
-    expect(engineText(agentRow(main.children, "b"))).toBe("[opus]");
-    expect(engineText(agentRow(main.children, "c"))).toBe("[?]");
+    expect(engine(agentRow(main.children, "b"))).toEqual(["opus", undefined]);
+    expect(engine(agentRow(main.children, "c"))).toEqual([undefined, undefined]);
   });
 
   test("agy の会話は model の id の末尾の effort、無ければ記録の effort。子は transcript の model", () => {
@@ -226,9 +236,9 @@ describe("行の model と effort (DR-0072 §2・§12・§13)", () => {
         ],
       }),
     );
-    expect(engineText(agentRow(main.children, "x"))).toBe("[carbon/medium]");
-    expect(engineText(agentRow(main.children, "子"))).toBe("[opus/low]");
-    expect(engineText(agentRow(main.children, "y"))).toBe("[gemini-3.8-flash/low]");
+    expect(engine(agentRow(main.children, "x"))).toEqual(["carbon", "medium"]);
+    expect(engine(agentRow(main.children, "子"))).toEqual(["opus", "low"]);
+    expect(engine(agentRow(main.children, "y"))).toEqual(["gemini-3.8-flash", "low"]);
   });
 
   test("main の行は ctx 行と同じ model と effort、経過時間はセッションの最後の活動から", () => {
@@ -239,13 +249,14 @@ describe("行の model と effort (DR-0072 §2・§12・§13)", () => {
       }),
       "2026-12-08T11:50:00.000Z",
     );
-    expect(engineText(main)).toBe("[fable/low]");
+    expect(engine(main)).toEqual(["fable", "low"]);
     expect(main.at).toBe(Date.parse("2026-12-08T11:50:00.000Z"));
-    expect(main.dot.class).toContain("status-teammate-dot-active");
+    expect(main.vendor).toBe("claude");
+    expect(main.end).toBe("none");
   });
 
   // DR-0072 §13: fork の transcript に assistant 行がまだ無い間は親の model と effort。
-  test("assistant 行の無い fork は親の行の model と effort、親も分からなければ [?]", () => {
+  test("assistant 行の無い fork は親の行の model と effort、親も分からなければ model は無し", () => {
     const main = tree(
       status({
         context: { model: "claude-opus-5-5", effort: "max", timestamp: "t" },
@@ -278,10 +289,10 @@ describe("行の model と effort (DR-0072 §2・§12・§13)", () => {
         },
       }),
     );
-    expect(engineText(agentRow(main.children, "f0"))).toBe("[opus/max]");
-    expect(engineText(agentRow(main.children, "f1"))).toBe("[sonnet/medium]");
-    expect(engineText(agentRow(main.children, "f2"))).toBe("[haiku/low]");
-    expect(engineText(agentRow(main.children, "f3"))).toBe("[?]");
+    expect(engine(agentRow(main.children, "f0"))).toEqual(["opus", "max"]);
+    expect(engine(agentRow(main.children, "f1"))).toEqual(["sonnet", "medium"]);
+    expect(engine(agentRow(main.children, "f2"))).toEqual(["haiku", "low"]);
+    expect(engine(agentRow(main.children, "f3"))).toEqual([undefined, undefined]);
   });
 
   test("fork の行に印を付け、それ以外には付けない", () => {
@@ -306,9 +317,10 @@ function rowOf(over: Partial<AgentRowView> & Pick<AgentRowView, "name">): AgentR
   return {
     kind: "agent",
     key: over.name,
-    dot: { class: "" },
     model: undefined,
     effort: undefined,
+    vendor: "claude",
+    end: "none",
     at: NOW,
     href: "",
     fork: false,
@@ -395,6 +407,255 @@ describe("各層の並び (DR-0072 §4・§11)", () => {
       "wf_00000002-bbb",
       "wf_00000001-aaa",
     ]);
+  });
+});
+
+// 並びは強さの順 (kawaz 2026-12-08): inactive でないものが先 → tier → effort の高い順
+// → model の系統の順 → 最後に動いた時刻の新しい順。
+describe("並びのキーの順 (DR-0072 §4)", () => {
+  test("inactive でないものが、tier によらず先", () => {
+    const rows = [
+      rowOf({ name: "mythos-ended", model: "mythos", effort: "max", activity: "ended" }),
+      rowOf({ name: "haiku-working", model: "haiku", effort: "low" }),
+    ];
+    expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
+      "haiku-working",
+      "mythos-ended",
+    ]);
+  });
+
+  test("同じ tier の中は effort の高い順を model の系統の順より先に比べ、effort の分からないものは同じ tier の最後", () => {
+    const rows = [
+      rowOf({ name: "mythos-low", model: "mythos", effort: "low" }),
+      rowOf({ name: "astra-max", model: "astra", effort: "max" }),
+      rowOf({ name: "fable-none", model: "fable" }),
+      rowOf({ name: "carbon-high", model: "carbon", effort: "high" }),
+      rowOf({ name: "fable-high", model: "fable", effort: "high" }),
+      rowOf({ name: "opus-max", model: "opus", effort: "max" }),
+    ];
+    expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
+      "astra-max",
+      "fable-high",
+      "carbon-high",
+      "mythos-low",
+      "fable-none",
+      "opus-max",
+    ]);
+  });
+
+  test("系統を読み取れない id と model の分からないものは、tier の後ろ", () => {
+    const rows = [
+      rowOf({ name: "unknown", effort: "max" }),
+      rowOf({ name: "flash", model: "gemini-3.8-flash", effort: "max" }),
+      rowOf({ name: "haiku", model: "haiku", effort: "low" }),
+    ];
+    expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
+      "haiku",
+      "flash",
+      "unknown",
+    ]);
+  });
+
+  test("同じ tier・effort・系統の中は、最後に動いた時刻の新しい順", () => {
+    const rows = [
+      rowOf({ name: "old", model: "sol", effort: "high", at: NOW - 60_000 }),
+      rowOf({ name: "new", model: "sol", effort: "high", at: NOW - 1_000 }),
+    ];
+    expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual(["new", "old"]);
+  });
+});
+
+describe("ラベルの部品 (DR-0072 §2)", () => {
+  test("tier は 金 (1) > 紫 (2) > 青 (3) > 緑灰 (4)。系統を読み取れない id と model が分からない行は無し", () => {
+    expect(MODEL_FAMILIES.map((family) => modelTier(family))).toEqual([
+      1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4,
+    ]);
+    expect(modelTier("gemini-3.8-flash")).toBeUndefined();
+    expect(modelTier(undefined)).toBeUndefined();
+  });
+
+  test("ラベルの model の名前は系統の名前、hydrogen は hydro、分からなければ ?", () => {
+    expect(modelLabel("opus")).toBe("opus");
+    expect(modelLabel("hydrogen")).toBe("hydro");
+    expect(modelLabel("gemini-3.8-flash")).toBe("gemini-3.8-flash");
+    expect(modelLabel(undefined)).toBe("?");
+  });
+
+  test("effort の目盛りの点灯数は low 1 〜 max 5、分からない effort は無し", () => {
+    expect(["low", "medium", "high", "xhigh", "max"].map(effortLevel)).toEqual([1, 2, 3, 4, 5]);
+    expect(effortLevel(undefined)).toBeUndefined();
+    expect(effortLevel("odd")).toBeUndefined();
+  });
+
+  test("提供元は model の id の先頭の語、無ければ系統の表", () => {
+    expect(modelVendor("claude-opus-5-5")).toBe("claude");
+    expect(modelVendor("gemini-4-neon-high")).toBe("gemini");
+    expect(modelVendor("gemini-3.8-flash")).toBe("gemini");
+    expect(modelVendor("claude-opus-5-5-high")).toBe("claude");
+    expect(modelVendor("gpt-6-sol")).toBe("codex");
+    expect(modelVendor("opus")).toBe("claude");
+    expect(modelVendor("luna")).toBe("codex");
+    expect(modelVendor("odd-model")).toBeUndefined();
+    expect(modelVendor(undefined)).toBeUndefined();
+  });
+
+  test("行の提供元: agent は model から決まらなければ claude、fork は親、agy の子は model が無ければ親の会話", () => {
+    const main = tree(
+      status({
+        agent_tree: {
+          agents: [
+            node({ agent_id: "a", description: "sol", running_model: "gpt-6-sol", effort: "high" }),
+            node({ agent_id: "b", description: "starting" }),
+            node({
+              agent_id: "p",
+              description: "p",
+              running_model: "gpt-6-luna",
+              children: [node({ agent_id: "f", agent_type: "fork", description: "fork" })],
+            }),
+          ],
+          workflows: [],
+        },
+        agy_conversations: [
+          conversation({
+            description: "agy",
+            model: "claude-sonnet-5-5-low",
+            descendants: [child({ agyid: "k1", role: "子" })],
+          }),
+        ],
+      }),
+    );
+    expect(agentRow(main.children, "sol").vendor).toBe("codex");
+    expect(agentRow(main.children, "starting").vendor).toBe("claude");
+    expect(agentRow(main.children, "fork").vendor).toBe("codex");
+    expect(agentRow(main.children, "agy").vendor).toBe("claude");
+    expect(agentRow(main.children, "子").vendor).toBe("claude");
+  });
+
+  test("終わった行 (§5 の終わったもの) と error / failed の行。分からない state は終わった行にしない", () => {
+    const states = ["completed", "done", "stopped", "killed", "failed", "error", "odd", "idle"];
+    const main = tree(
+      status({
+        agent_tree: {
+          agents: states.map((state) => node({ agent_id: state, description: state, state })),
+          workflows: [],
+        },
+        agy_conversations: [
+          conversation({
+            agyid: "c1",
+            description: "agy-none",
+            process: "none",
+            descendants: [
+              child({ agyid: "k1", role: "killed-child", state: "SUBAGENT_STATE_KILLED" }),
+            ],
+          }),
+        ],
+      }),
+    );
+    expect(states.map((s) => agentRow(main.children, s).end)).toEqual([
+      "ended",
+      "ended",
+      "ended",
+      "ended",
+      "error",
+      "error",
+      "none",
+      "none",
+    ]);
+    expect(agentRow(main.children, "agy-none").end).toBe("ended");
+    expect(agentRow(main.children, "killed-child").end).toBe("ended");
+  });
+});
+
+describe("カウンターとラベルの幅 (DR-0072 §2)", () => {
+  /** main の下に、親 1 つと子 3 つ (動いている子、終わった子、終わった子の下の動いている孫)。 */
+  function family(): AgentRowView {
+    return tree(
+      status({
+        agent_tree: {
+          agents: [
+            node({
+              agent_id: "p",
+              description: "parent",
+              running_model: "claude-opus-5-5",
+              children: [
+                node({ agent_id: "c1", description: "c1", running_model: "gemini-4-hydrogen" }),
+                node({ agent_id: "c2", description: "c2", state: "completed", model: "haiku" }),
+                node({
+                  agent_id: "c3",
+                  description: "c3",
+                  state: "completed",
+                  children: [node({ agent_id: "g", description: "g", running_model: "gpt-6-sol" })],
+                }),
+              ],
+            }),
+          ],
+          workflows: [],
+        },
+      }),
+    );
+  }
+
+  test("カウンターは子孫の総数。inactive を表示しない間は表示する行のみを数える", () => {
+    const main = family();
+    const parent = agentRow(main.children, "parent");
+    const inactive = inactiveKeys(main.children, NOW);
+    expect(descendantCount(parent, inactive, true)).toEqual({ count: 4, dormant: false });
+    // c2 は表示しない。c3 は動いている孫を持つので表示する。
+    expect(descendantCount(parent, inactive, false)).toEqual({ count: 3, dormant: false });
+    expect(descendantCount(main, inactive, true).count).toBe(5);
+  });
+
+  test("子孫がすべて inactive なら、inactive を表示している間のみ dormant", () => {
+    const main = tree(
+      status({
+        agent_tree: {
+          agents: [
+            node({
+              agent_id: "p",
+              description: "parent",
+              children: [node({ agent_id: "c", description: "c", state: "completed" })],
+            }),
+          ],
+          workflows: [],
+        },
+      }),
+    );
+    const parent = agentRow(main.children, "parent");
+    const inactive = inactiveKeys(main.children, NOW);
+    expect(descendantCount(parent, inactive, true)).toEqual({ count: 1, dormant: true });
+    expect(descendantCount(parent, inactive, false)).toEqual({ count: 0, dormant: false });
+  });
+
+  test("ラベルの幅は、表示中の行のラベルの model の名前のうち最長の文字数", () => {
+    const main = family();
+    const inactive = inactiveKeys(main.children, NOW);
+    const open = (): boolean => true;
+    // main (?)・parent (opus)・c1 (hydro)・c3 (?)・g (sol)。c2 (haiku) は表示しない。
+    expect(labelChars(main, inactive, false, open)).toBe(5);
+    // 子孫を表示しない行は数えない: parent を閉じると main (?) と parent (opus) のみ。
+    const parentClosed = (row: TreeRowView): boolean => nameOf(row) !== "parent";
+    expect(labelChars(main, inactive, false, parentClosed)).toBe(4);
+    // inactive を表示すると c2 (haiku) も表示する。c1 を sol に替えても haiku の 5 文字。
+    const solChild = tree(
+      status({
+        agent_tree: {
+          agents: [
+            node({
+              agent_id: "p",
+              description: "parent",
+              running_model: "gpt-6-sol",
+              children: [
+                node({ agent_id: "c2", description: "c2", state: "completed", model: "haiku" }),
+              ],
+            }),
+          ],
+          workflows: [],
+        },
+      }),
+    );
+    const solInactive = inactiveKeys(solChild.children, NOW);
+    expect(labelChars(solChild, solInactive, false, open)).toBe(3);
+    expect(labelChars(solChild, solInactive, true, open)).toBe(5);
   });
 });
 

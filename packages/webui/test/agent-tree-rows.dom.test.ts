@@ -1,7 +1,7 @@
 // エージェントツリーのパネル (DR-0072): main を根とした 1 本の木、行の形
-// `{statusdot} [{model}/{effort}] {dur} {name}` (fork は名前の前に印)、木の上の
-// `[ ] inactive を表示` (既定 off) と `(N live / M)`。区画・model の見出し・
-// 節は無い。
+// `{ラベル} {dur} {fork の印} {name}` (ラベルは提供元のアイコン・effort の目盛り・
+// model の名前)、木の上の `[ ] inactive を表示` (既定 off) と `(N live / M)`。
+// 区画・model の見出し・節は無い。
 import { afterEach, beforeEach, describe, expect, jest, setSystemTime, test } from "bun:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
@@ -56,16 +56,36 @@ async function mount(
   return root;
 }
 
-/** 行の部品の並び (caret を除く)。 */
+/** 行の部品の並び。 */
 function partsOf(row: Element | null | undefined): string[] {
   const parts: string[] = [];
   for (const el of row?.children ?? []) {
-    if (el.classList.contains("status-teammate-dot")) parts.push("dot");
     for (const p of ["engine", "elapsed", "fork", "label"]) {
       if (el.classList.contains(`agent-tree-${p}`)) parts.push(p);
     }
   }
   return parts;
+}
+
+/** 行のラベルの提供元・model の名前・effort の目盛りの点灯数 (目盛りが無ければ無し)。 */
+function engineOf(row: Element | null | undefined): {
+  vendor: string | undefined;
+  model: string | undefined;
+  effort: number | undefined;
+} {
+  const label = row?.querySelector(":scope > .agent-tree-engine");
+  const vendor = [...(label?.querySelector(".agent-tree-vendor")?.classList ?? [])]
+    .find((c) => c.startsWith("agent-tree-vendor-"))
+    ?.slice("agent-tree-vendor-".length);
+  const ticks = label?.querySelector(".agent-tree-ticks");
+  return {
+    vendor,
+    model: label?.querySelector(".agent-tree-model")?.textContent ?? undefined,
+    effort:
+      ticks === null || ticks === undefined
+        ? undefined
+        : ticks.querySelectorAll(".agent-tree-tick-on").length,
+  };
 }
 
 function rows(root: HTMLElement): Element[] {
@@ -83,7 +103,7 @@ function checkbox(root: HTMLElement): HTMLInputElement {
 }
 
 describe("行の形 (DR-0072 §2)", () => {
-  test("どの行も 点・[model/effort]・経過時間・名前 の順で、最上段と配下で同じ形", async () => {
+  test("どの行も ラベル・経過時間・名前 の順で、最上段と配下で同じ形", async () => {
     const root = await mount(
       withAgents([
         sub({
@@ -105,17 +125,17 @@ describe("行の形 (DR-0072 §2)", () => {
       ]),
     );
     const [, parent, child] = rows(root);
-    expect(partsOf(parent)).toEqual(["dot", "engine", "elapsed", "label"]);
-    expect(partsOf(child)).toEqual(["dot", "engine", "elapsed", "label"]);
-    expect(parent?.querySelector(".agent-tree-engine")?.textContent).toBe("[opus/high]");
+    expect(partsOf(parent)).toEqual(["engine", "elapsed", "label"]);
+    expect(partsOf(child)).toEqual(["engine", "elapsed", "label"]);
+    expect(engineOf(parent)).toEqual({ vendor: "claude", model: "opus", effort: 3 });
     expect(parent?.querySelector(".agent-tree-elapsed")?.textContent).toBe("3m");
-    expect(child?.querySelector(".agent-tree-engine")?.textContent).toBe("[haiku/low]");
+    expect(engineOf(child)).toEqual({ vendor: "claude", model: "haiku", effort: 1 });
     expect(child?.querySelector(".agent-tree-elapsed")?.textContent).toBe("2h");
     expect(root.querySelector(".agent-tree-model-heading")).toBeNull();
     expect(root.querySelector(".agent-tree-completed-toggle")).toBeNull();
   });
 
-  test("根の main の行も同じ形: セッションの state の点、ctx 行の model と effort、最後の活動からの経過", async () => {
+  test("根の main の行も同じ形: ctx 行の model と effort、最後の活動からの経過", async () => {
     const root = await mount(
       status({
         context: { model: "claude-fable-5-2", effort: "low", timestamp: "t" },
@@ -124,10 +144,9 @@ describe("行の形 (DR-0072 §2)", () => {
       { lastActivityAt: new Date(NOW - 45_000).toISOString() },
     );
     const [main] = rows(root);
-    expect(partsOf(main)).toEqual(["dot", "engine", "elapsed", "label"]);
-    expect(main?.querySelector(".agent-tree-engine")?.textContent).toBe("[fable/low]");
+    expect(partsOf(main)).toEqual(["engine", "elapsed", "label"]);
+    expect(engineOf(main)).toEqual({ vendor: "claude", model: "fable", effort: 1 });
     expect(main?.querySelector(".agent-tree-elapsed")?.textContent).toBe("45s");
-    expect(main?.querySelector(".status-teammate-dot-active")).not.toBeNull();
     expect(main?.querySelector(".agent-tree-label")?.getAttribute("href")).toBe(
       "/s/s1/timeline/head",
     );
@@ -145,7 +164,7 @@ describe("行の形 (DR-0072 §2)", () => {
     );
     const byName = (name: string) =>
       rows(root).find((r) => r.querySelector(".agent-tree-label")?.textContent === name);
-    expect(partsOf(byName("forked"))).toEqual(["dot", "engine", "elapsed", "fork", "label"]);
+    expect(partsOf(byName("forked"))).toEqual(["engine", "elapsed", "fork", "label"]);
     expect(byName("forked")?.querySelector(".agent-tree-fork")?.textContent).toBe("⑂");
     expect(byName("plain")?.querySelector(".agent-tree-fork")).toBeNull();
   });
@@ -175,15 +194,13 @@ describe("行の形 (DR-0072 §2)", () => {
     });
     expect(labels(root)).toEqual(["main", "設計の確認", "調査"]);
     const [, agy, kid] = rows(root);
-    expect(agy?.querySelector(".agent-tree-engine")?.textContent).toBe("[neon/high]");
-    expect(kid?.querySelector(".agent-tree-engine")?.textContent).toBe("[hydrogen/low]");
-    expect(partsOf(kid)).toEqual(["dot", "engine", "elapsed", "label"]);
+    expect(engineOf(agy)).toEqual({ vendor: "gemini", model: "neon", effort: 3 });
+    expect(engineOf(kid)).toEqual({ vendor: "gemini", model: "hydro", effort: 1 });
+    expect(partsOf(kid)).toEqual(["engine", "elapsed", "label"]);
     expect(kid?.querySelector("a")?.getAttribute("href")).toBe(
       "/s/s1/timeline/agent/agy/kkkkkkkk-0000-4000-8000-000000000001",
     );
     expect(rows(root).map((r) => r.getAttribute("aria-current"))).toEqual([null, null, "true"]);
-    expect(agy?.querySelector(".status-teammate-dot-active")).not.toBeNull();
-    expect(kid?.querySelector(".status-teammate-dot-active")).not.toBeNull();
   });
 });
 
@@ -299,7 +316,7 @@ describe("inactive を表示 (DR-0072 §5・§9・§18)", () => {
 });
 
 describe("workflow の run と phase (DR-0072 の追加の決定 1)", () => {
-  test("run は点・run 名・進行状況、phase は index・title・進行状況で、member は agent の形", async () => {
+  test("run は開閉の三角・点・run 名・進行状況、phase は index・title・進行状況で、member は agent の形", async () => {
     const root = await mount(
       status({
         agent_tree: {
@@ -339,6 +356,8 @@ describe("workflow の run と phase (DR-0072 の追加の決定 1)", () => {
     expect(run?.querySelector(".agent-tree-workflow-run-id")?.textContent).toBe("wf_00000001-aaa");
     expect(run?.querySelector(".agent-tree-workflow-run-progress")?.textContent).toBe("1/2");
     expect(run?.querySelector(".agent-tree-engine")).toBeNull();
+    expect(run?.querySelector(".agent-tree-caret")?.getAttribute("aria-expanded")).toBe("false");
+    expect(run?.querySelector(".status-teammate-dot")).not.toBeNull();
     // run と phase は既定で閉じる。
     await act(() => run?.querySelector<HTMLButtonElement>(".agent-tree-caret")?.click());
     const phase = root.querySelector(".agent-tree-phase-row");
@@ -348,8 +367,8 @@ describe("workflow の run と phase (DR-0072 の追加の決定 1)", () => {
     const member = rows(root).find(
       (r) => r.querySelector(".agent-tree-label")?.textContent === "member",
     );
-    expect(partsOf(member)).toEqual(["dot", "engine", "elapsed", "label"]);
-    expect(member?.querySelector(".agent-tree-engine")?.textContent).toBe("[sonnet/medium]");
+    expect(partsOf(member)).toEqual(["engine", "elapsed", "label"]);
+    expect(engineOf(member)).toEqual({ vendor: "claude", model: "sonnet", effort: 2 });
     expect(member?.querySelector("a")?.getAttribute("href")).toBe(
       "/s/s1/timeline/agent/wf/wf_00000001-aaa/m1",
     );
@@ -404,5 +423,148 @@ describe("workflow の run と phase (DR-0072 の追加の決定 1)", () => {
     expect(root.querySelector(".agent-tree-workflow-run")).toBeNull();
     await act(() => checkbox(root).click());
     expect(root.querySelector(".agent-tree-workflow-run")).not.toBeNull();
+  });
+});
+
+describe("ラベル (DR-0072 §2)", () => {
+  const FAMILY = withAgents([
+    sub({
+      agent_id: "p",
+      description: "parent",
+      running_model: "claude-opus-5-5",
+      effort: "xhigh",
+      last_activity_ms: NOW,
+      children: [
+        sub({
+          agent_id: "c1",
+          description: "child-working",
+          running_model: "gemini-4-hydrogen-high",
+          effort: "high",
+          last_activity_ms: NOW,
+        }),
+        sub({
+          agent_id: "c2",
+          description: "child-done",
+          state: "completed",
+          model: "haiku",
+          last_activity_ms: NOW,
+        }),
+      ],
+    }),
+  ]);
+
+  function rowNamed(root: HTMLElement, name: string): Element {
+    const row = rows(root).find((r) => r.querySelector(".agent-tree-label")?.textContent === name);
+    if (row === undefined) throw new Error(`no row ${name}`);
+    return row;
+  }
+
+  test("子を持つ行のラベルは開閉の button で、押すと子を閉じ、閉じたラベルの class を付ける", async () => {
+    const root = await mount(FAMILY);
+    const label = rowNamed(root, "parent").querySelector(":scope > .agent-tree-engine");
+    if (!(label instanceof HTMLButtonElement)) throw new Error("the label is not a button");
+    expect(label.getAttribute("aria-expanded")).toBe("true");
+    expect(labels(root)).toEqual(["main", "parent", "child-working"]);
+    await act(() => label.click());
+    expect(label.getAttribute("aria-expanded")).toBe("false");
+    expect(label.classList.contains("agent-tree-engine-closed")).toBe(true);
+    expect(labels(root)).toEqual(["main", "parent"]);
+    await act(() => label.click());
+    expect(labels(root)).toEqual(["main", "parent", "child-working"]);
+    // 子の無い行のラベルは button ではない (押すと行のリンクの遷移)。
+    const leaf = rowNamed(root, "child-working").querySelector(":scope > .agent-tree-engine");
+    expect(leaf?.tagName).toBe("SPAN");
+    expect(leaf?.hasAttribute("aria-expanded")).toBe(false);
+  });
+
+  test("子を持つ行のラベルに子孫の総数のカウンター。inactive を表示しない間は表示する行のみを数える", async () => {
+    const root = await mount(FAMILY);
+    const counter = (name: string) => rowNamed(root, name).querySelector(".agent-tree-descendants");
+    expect(counter("main")?.textContent).toBe("2");
+    expect(counter("parent")?.textContent).toBe("1");
+    expect(counter("child-working")).toBeNull();
+    await act(() => checkbox(root).click());
+    expect(counter("main")?.textContent).toBe("3");
+    expect(counter("parent")?.textContent).toBe("2");
+    expect(counter("parent")?.classList.contains("agent-tree-descendants-dormant")).toBe(false);
+  });
+
+  test("子孫がすべて inactive の行のカウンターは、inactive を表示している間 dormant の class", async () => {
+    const root = await mount(
+      withAgents([
+        sub({
+          agent_id: "p",
+          description: "parent",
+          last_activity_ms: NOW,
+          children: [sub({ agent_id: "c", description: "c", state: "completed" })],
+        }),
+      ]),
+    );
+    await act(() => checkbox(root).click());
+    const counter = rowNamed(root, "parent").querySelector(".agent-tree-descendants");
+    expect(counter?.textContent).toBe("1");
+    expect(counter?.classList.contains("agent-tree-descendants-dormant")).toBe(true);
+  });
+
+  test("色相の tier の class、effort の目盛りの点灯数、model の title", async () => {
+    const root = await mount(FAMILY);
+    await act(() => checkbox(root).click());
+    const label = (name: string) =>
+      rowNamed(root, name).querySelector(":scope > .agent-tree-engine");
+    expect(label("parent")?.classList.contains("agent-tree-tier-2")).toBe(true);
+    expect(label("child-working")?.classList.contains("agent-tree-tier-3")).toBe(true);
+    expect(label("child-done")?.classList.contains("agent-tree-tier-4")).toBe(true);
+    expect(label("parent")?.querySelectorAll(".agent-tree-tick")).toHaveLength(5);
+    expect(engineOf(rowNamed(root, "parent")).effort).toBe(4);
+    expect(label("child-working")?.getAttribute("title")).toBe("hydrogen / high");
+    expect(engineOf(rowNamed(root, "child-working")).model).toBe("hydro");
+    // effort の分からない行は目盛りを表示しない。
+    expect(label("child-done")?.querySelector(".agent-tree-ticks")).toBeNull();
+  });
+
+  test("model が分からない行は ? (提供元のアイコンは表示する)、tier の class は無し", async () => {
+    const root = await mount(withAgents([sub({ agent_id: "a", description: "starting" })]));
+    const row = rowNamed(root, "starting");
+    expect(engineOf(row)).toEqual({ vendor: "claude", model: "?", effort: undefined });
+    const label = row.querySelector(":scope > .agent-tree-engine");
+    expect(label?.querySelector(".agent-tree-model-unknown")).not.toBeNull();
+    expect([...(label?.classList ?? [])].some((c) => c.startsWith("agent-tree-tier-"))).toBe(false);
+  });
+
+  test("inactive の行・終了した行・error の行の class。動作中と待機中は区別しない", async () => {
+    const root = await mount(
+      withAgents([
+        sub({ agent_id: "w", description: "working", state: "active", last_activity_ms: NOW }),
+        sub({ agent_id: "i", description: "idle", state: "idle", last_activity_ms: NOW }),
+        sub({ agent_id: "d", description: "done", state: "completed", last_activity_ms: NOW }),
+        sub({ agent_id: "e", description: "failed", state: "failed", last_activity_ms: NOW }),
+      ]),
+    );
+    await act(() => checkbox(root).click());
+    const cls = (name: string) =>
+      [...rowNamed(root, name).classList].filter((c) => c !== "agent-tree-row").toSorted();
+    expect(cls("working")).toEqual([]);
+    expect(cls("idle")).toEqual([]);
+    expect(cls("done")).toEqual(["agent-tree-row-ended", "agent-tree-row-inactive"]);
+    expect(cls("failed")).toEqual([
+      "agent-tree-row-ended",
+      "agent-tree-row-error",
+      "agent-tree-row-inactive",
+    ]);
+    expect(root.querySelector(".agent-tree-row .status-teammate-dot")).toBeNull();
+  });
+
+  test("ラベルの幅の文字数は、表示中の行の model の名前のうち最長のもの", async () => {
+    const root = await mount(FAMILY);
+    const panel = root.querySelector<HTMLElement>(".agent-tree-panel");
+    const chars = () => panel?.style.getPropertyValue("--agent-tree-model-ch");
+    // main (?)・parent (opus)・child-working (hydro)。
+    expect(chars()).toBe("5");
+    const label = rowNamed(root, "parent").querySelector<HTMLButtonElement>(
+      ":scope > .agent-tree-engine",
+    );
+    await act(() => label?.click());
+    // 閉じた子の行は表示中ではない: main (?)・parent (opus)。
+    expect(chars()).toBe("4");
   });
 });

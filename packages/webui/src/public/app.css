@@ -10402,8 +10402,40 @@ a.tl-attachment-file-path {
   display: contents;
 }
 
-/* セッションツリーパネル。各ノードは ▶︎/▽ caret + live dot + label (TL リンク) の
- * 固定 3 要素とし、子なしノードにも同幅のスペーサを置いてインデントを揃える。 */
+/* エージェントツリー (DR-0072、AgentTreePanel.tsx)。agent の形の行は
+ * `{ラベル} {経過時間} {fork の印} {名前}` で、ラベルは提供元のアイコン・effort の
+ * 目盛り・model の名前をまとめた部品 (§2)。workflow の run と phase の行は開閉の
+ * 三角・点・名前・進行状況。
+ *
+ * 寸法は名前の文字の大きさ (--agent-tree-u) を基準にする。@property で長さとして
+ * 登録し、文字の大きさの違うラベル・カウンターの中でも名前の文字の大きさを指す
+ * ようにする。1px の線 (枠線・目盛り・カウンターの輪) と、カウンターの輪の太さ・
+ * 位置は px で指定する。 */
+@property --agent-tree-u {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+/* ラベルの色: 色相が model の tier (金 > 紫 > 青 > 緑灰)、終了した行は灰色。
+ * 提供元のアイコンは提供元ごとの固定の色で、配色によらず同じ色にする。 */
+:root {
+  --agent-tree-tier-1-color: oklch(0.78 0.16 78);
+  --agent-tree-tier-2-color: oklch(0.66 0.21 305);
+  --agent-tree-tier-3-color: oklch(0.68 0.16 245);
+  --agent-tree-tier-4-color: oklch(0.7 0.06 150);
+  --agent-tree-ended-color: #9ca3af;
+  --agent-tree-vendor-claude: #d97757;
+  --agent-tree-vendor-gemini: #4285f4;
+  --agent-tree-vendor-codex: #10a37f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --agent-tree-ended-color: #6b7280;
+  }
+}
+
 .agent-tree-root,
 .agent-tree-children {
   list-style: none;
@@ -10411,28 +10443,231 @@ a.tl-attachment-file-path {
   padding: 0;
 }
 
-/* 子行のインデントは親子段差が判別できる最小限の 0.5rem に抑える。 */
+/* 子の行の字下げと、親子をつなぐ縦の線。 */
 .agent-tree-children {
-  padding-left: var(--space-8);
+  margin-left: calc(0.35 * var(--agent-tree-u));
+  padding-left: calc(0.35 * var(--agent-tree-u));
+  border-left: 1px solid var(--border);
 }
 
 .agent-tree-node {
   font-size: var(--font-size-lg);
+  --agent-tree-u: 1em;
 }
 
+/* 行とラベルの高さを偶数の px に丸め、1px の線 (枠線・目盛り) が行ごとに違う太さに
+ * 見えないよう、ラベルの位置を整数のピクセルにそろえる。 */
 .agent-tree-row {
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-5);
-  padding: var(--space-1) 0;
+  gap: calc(0.3 * var(--agent-tree-u));
+  padding: calc(0.07 * var(--agent-tree-u)) 0;
+  min-height: round(up, calc(1.64 * var(--agent-tree-u)), 2px);
+  white-space: nowrap;
+  border-radius: 4px;
 }
 
-/* caret の枠は ▽ / ▶ (font-size-sm) がちょうど収まる幅。子の無い行も同じ幅の
- * 空の枠を置いて点の位置を揃えるので、この幅がそのまま字下げになる。 */
+/* ラベル: 幅は表示中の行に現れる model の名前のうち最長の文字数
+ * (--agent-tree-model-ch、AgentTreePanel が設定する) に合わせ、model によらず一定に
+ * する。地は tier の色を薄めたもの、枠線は inactive でない行は tier の色、inactive
+ * の行は tier の色を薄めたもの。 */
+.agent-tree-engine {
+  --agent-tree-tier: var(--fg-muted);
+  --agent-tree-bw: 1px;
+  position: relative;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.25em;
+  width: calc(var(--agent-tree-model-ch, 8) * 1ch + 1.3em + 0.6 * var(--agent-tree-u));
+  height: round(calc(1.25 * var(--agent-tree-u)), 2px);
+  margin: 0;
+  padding: 0 calc(0.3 * var(--agent-tree-u));
+  border: 0;
+  border-radius: calc(0.3 * var(--agent-tree-u));
+  background: none;
+  color: var(--fg);
+  font:
+    calc(0.57 * var(--agent-tree-u)) / 1.1 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  text-align: left;
+  isolation: isolate;
+}
+
+.agent-tree-engine::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  border-radius: inherit;
+  background: color-mix(in oklch, var(--agent-tree-tier) 14%, var(--bg-alt));
+  box-shadow: inset 0 0 0 var(--agent-tree-bw) var(--agent-tree-tier);
+}
+
+.agent-tree-row-inactive > .agent-tree-engine::before {
+  box-shadow: inset 0 0 0 var(--agent-tree-bw)
+    color-mix(in oklch, var(--agent-tree-tier) 45%, var(--bg-alt));
+}
+
+.agent-tree-tier-1 {
+  --agent-tree-tier: var(--agent-tree-tier-1-color);
+}
+.agent-tree-tier-2 {
+  --agent-tree-tier: var(--agent-tree-tier-2-color);
+}
+.agent-tree-tier-3 {
+  --agent-tree-tier: var(--agent-tree-tier-3-color);
+}
+.agent-tree-tier-4 {
+  --agent-tree-tier: var(--agent-tree-tier-4-color);
+}
+
+/* 終了した行 (DR-0072 §5 の終わったもの) は、tier と effort によらず灰色。 */
+.agent-tree-row-ended > .agent-tree-engine {
+  --agent-tree-tier: var(--agent-tree-ended-color);
+}
+
+/* 子を持つ行のラベルは開閉の button。行全体を覆う名前のリンク (下の
+ * .agent-tree-label::after) より上に置く。右に、カウンターの張り出し (桁数ごとの
+ * 幅 + 位置 + 輪 + 隙間) と同じ余白を置き、カウンターから次の部品までを行の
+ * 間隔にそろえる。 */
+button.agent-tree-engine {
+  z-index: 1;
+  cursor: pointer;
+  margin-right: max(
+    0px,
+    calc(
+      max(1.45, 0.6 * var(--agent-tree-count-digits, 1) + 0.6) * 0.5 * var(--agent-tree-u) - 6px +
+        1.5px + 0.5px
+    )
+  );
+}
+
+button.agent-tree-engine:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 子を畳んだラベル: 後ろにラベルが重なって見える影。 */
+.agent-tree-engine-closed {
+  box-shadow:
+    3px 2px 0 -1px var(--bg-alt),
+    3px 2px 0 0 color-mix(in oklch, var(--agent-tree-tier) 70%, var(--bg-alt));
+}
+
+/* 提供元のアイコン。 */
+.agent-tree-vendor {
+  flex: 0 0 auto;
+  width: 1.05em;
+  height: 1.05em;
+}
+.agent-tree-vendor-claude {
+  color: var(--agent-tree-vendor-claude);
+}
+.agent-tree-vendor-gemini {
+  color: var(--agent-tree-vendor-gemini);
+}
+.agent-tree-vendor-codex {
+  color: var(--agent-tree-vendor-codex);
+}
+
+/* model の名前は、文字そのものの高さ (ベースライン〜大文字の上端) の箱にして縦の
+ * 中央にそろえる (下へのはみ出しのある文字の有無で上下にずれて見えるのを防ぐ)。
+ * model が分からない行の `?` は、アイコンを除いた残りの幅の中央に置く。 */
+.agent-tree-model {
+  position: relative;
+  z-index: 1;
+  text-box: trim-both cap alphabetic;
+}
+.agent-tree-model-unknown {
+  flex: 1;
+  text-align: center;
+}
+
+/* effort の目盛り: ラベルの上辺の枠線と同じ位置に、枠線の 3 倍の太さで上下対称に
+ * 重ねた 5 つの目盛り。点灯した目盛りは地の色の 1px の縁取りで枠線から浮かせ、
+ * 点灯していない目盛りは下の枠線がそのまま見える。 */
+.agent-tree-ticks {
+  position: absolute;
+  left: calc(0.3 * var(--agent-tree-u));
+  right: calc(0.3 * var(--agent-tree-u));
+  top: calc(-1 * var(--agent-tree-bw));
+  height: calc(3 * var(--agent-tree-bw));
+  display: flex;
+  gap: 1px;
+}
+.agent-tree-tick {
+  flex: 1;
+}
+.agent-tree-tick-on {
+  background: var(--agent-tree-tier);
+  box-shadow: 0 0 0 1px var(--bg-alt);
+}
+
+/* 子孫の総数のカウンター: ラベルの右の辺の上に重ね、ラベルの幅は広げない。地は
+ * 文字色、数は背景色の反転。ラベルの枠と同じ色の輪で囲み、その外にペインの地の
+ * 色の隙間を空けてラベルの枠線から切り離す。 */
+.agent-tree-descendants {
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  transform: translate(-6px, -50%);
+  z-index: 1;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45em;
+  height: 1.45em;
+  padding: 0 0.3em;
+  border-radius: 999px;
+  font:
+    700 calc(0.5 * var(--agent-tree-u)) / 1 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--bg);
+  background: var(--fg);
+  box-shadow:
+    0 0 0 1.5px var(--agent-tree-tier),
+    0 0 0 2px var(--bg-alt);
+}
+
+/* inactive を表示している時、子孫がすべて inactive なら、地をラベルの地と同じ色に
+ * し、数を経過時間と同じ弱い文字色にする。 */
+.agent-tree-descendants-dormant {
+  background: color-mix(in oklch, var(--agent-tree-tier) 14%, var(--bg-alt));
+  color: var(--fg-muted);
+}
+
+.agent-tree-descendants > span {
+  text-box: trim-both cap alphabetic;
+}
+
+/* inactive の行は名前 (と fork の印) を薄くする。 */
+.agent-tree-row-inactive > .agent-tree-label,
+.agent-tree-row-inactive > .agent-tree-fork {
+  opacity: 0.55;
+}
+
+/* error / failed の行は、model の名前と名前の文字色を赤にする (ラベルの枠線は終了
+ * した行と同じ灰色)。 */
+.agent-tree-row-error > .agent-tree-engine > .agent-tree-model,
+.agent-tree-row-error > .agent-tree-label {
+  color: var(--danger);
+}
+
+/* workflow の run と phase の行の開閉の三角。子の無い phase も同じ幅の空の枠を
+ * 置いて位置を揃える。 */
 .agent-tree-caret {
-  /* 行全体を覆う名前のリンク (下の .agent-tree-label::after) より上に置き、
-   * 開閉は今まで通り caret で押せるようにする。 */
   position: relative;
   z-index: 1;
   flex: 0 0 auto;
@@ -10496,14 +10731,6 @@ a.tl-attachment-file-path {
 
 .agent-tree-count {
   font-variant-numeric: tabular-nums;
-}
-
-/* 行の `[model/effort]`。 */
-.agent-tree-engine {
-  font-size: var(--font-size-xs);
-  color: var(--fg-muted);
-  flex: 0 0 auto;
-  white-space: nowrap;
 }
 
 /* fork で起こした agent の印 (DR-0072 §6)。目立たない薄い 1 字。 */
@@ -10597,12 +10824,17 @@ a.tl-attachment-file-path {
   text-decoration: underline;
 }
 
-/* 行の最後に動いてからの経過時間。ラベル本文と区別できるよう控えめなサイズ・淡色に
- * し、nowrap とする (全文はツリーの横スクロールで参照)。 */
+/* 行の最後に動いてからの経過時間 (ラベルの横)。名前と区別できるよう控えめな大きさ・
+ * 淡色の等幅の数字にする。 */
 .agent-tree-elapsed {
-  font-size: var(--font-size-xs);
-  color: var(--fg-muted);
   flex: 0 0 auto;
+  font:
+    calc(0.7125 * var(--agent-tree-u)) / 1 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  color: var(--fg-muted);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }

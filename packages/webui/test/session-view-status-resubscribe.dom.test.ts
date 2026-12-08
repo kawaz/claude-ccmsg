@@ -193,14 +193,14 @@ describe("SessionView re-subscribing the session's status when peers names its t
     const mark = defined(root.querySelector(".tl-elapsed[data-tl-marker='idle']"), "the mark");
     const agentsLine = defined(mark.querySelector(".tl-elapsed-agents"), "the agents' line");
     expect(agentsLine.getAttribute("data-label")).toBe("2 active agents");
-    // The writer's row is closed by the person: its child goes.
-    const caret = instanceOf(
-      writer.querySelector(".agent-tree-caret"),
+    // The writer's row is closed by the person (its label): its child goes.
+    const writerLabel = instanceOf(
+      writer.querySelector(".agent-tree-engine"),
       HTMLButtonElement,
-      "the writer's caret",
+      "the writer's label",
     );
-    await act(() => caret.click());
-    expect(caret.getAttribute("aria-expanded")).toBe("false");
+    await act(() => writerLabel.click());
+    expect(writerLabel.getAttribute("aria-expanded")).toBe("false");
     expect(childRowCount(tree)).toBe(2);
 
     // peers names the session's transcript: the status is subscribed again.
@@ -211,7 +211,7 @@ describe("SessionView re-subscribing the session's status when peers names its t
     expect(store.getState().sessionStatuses.has(SID)).toBe(true);
     expect(agentRow(tree, "writer")).toBe(writer);
     expect(agentRow(tree, "helper")).toBe(helper);
-    expect(helper.querySelector(".agent-tree-engine")?.textContent).toBe("[?]");
+    expect(helper.querySelector(".agent-tree-model")?.textContent).toBe("?");
     expect(writer.isConnected).toBe(true);
     expect(root.querySelector(".tl-elapsed[data-tl-marker='idle']")).toBe(mark);
     expect(mark.querySelector(".tl-elapsed-agents")).toBe(agentsLine);
@@ -222,13 +222,13 @@ describe("SessionView re-subscribing the session's status when peers names its t
       sid: SID,
       ...status("claude-fable-5-1"),
     });
-    expect(helper.querySelector(".agent-tree-engine")?.textContent).toBe("[fable]");
+    expect(helper.querySelector(".agent-tree-model")?.textContent).toBe("fable");
     expect(agentRow(tree, "writer")).toBe(writer);
     expect(agentRow(tree, "helper")).toBe(helper);
     expect(writer.isConnected).toBe(true);
     expect(helper.isConnected).toBe(true);
-    expect(caret.isConnected).toBe(true);
-    expect(caret.getAttribute("aria-expanded")).toBe("false");
+    expect(writerLabel.isConnected).toBe(true);
+    expect(writerLabel.getAttribute("aria-expanded")).toBe("false");
     expect(childRowCount(tree)).toBe(2);
     expect(root.querySelector(".tl-elapsed[data-tl-marker='idle']")).toBe(mark);
     expect(mark.querySelector(".tl-elapsed-agents")).toBe(agentsLine);

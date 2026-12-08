@@ -4,15 +4,17 @@
 //
 // - 木の上に `[ ] inactive を表示` (既定 off、状態は保持しない) と
 //   `(N live / M)` を配置する。main 以外の行が無い間は配置しない
-// - agent の形の行はどれも `{statusdot} [{model}/{effort}] {dur} {name}`。fork の
-//   行は名前の前に薄い印 `⑂` を付ける
-// - run の行は点・run 名・進行状況、phase の行は index・title・進行状況。run と
-//   phase は既定で閉じる
+// - agent の形の行はどれも `{ラベル} {経過時間} {fork の印} {名前}`。ラベルは
+//   提供元のアイコン・model の名前・effort の目盛りをまとめたもので、色相が
+//   model の tier。子を持つ行はラベルを押すと開閉し、ラベルの右の辺に子孫の
+//   総数のカウンターを重ねる
+// - run の行は開閉の三角・点・run 名・進行状況、phase の行は index・title・
+//   進行状況。run と phase は既定で閉じる
 // - 経過時間は最も大きい単位 1 つ (`28m`)。パネルが 1 本の秒 tick を配り、30 分
 //   の idle の判定もこの tick で行う
 import type { SessionStatusSnapshot } from "@ccmsg/protocol";
 import { createContext } from "preact";
-import { useContext, useId, useMemo, useState } from "preact/hooks";
+import { useCallback, useContext, useId, useMemo, useState } from "preact/hooks";
 import type { AgentRef } from "../locator.ts";
 import { useSecondTick } from "../useSecondTick.ts";
 import { formatCoarseDuration } from "../utils.ts";
@@ -20,22 +22,38 @@ import {
   type AgentRowView,
   buildAgentTree,
   countRows,
-  engineText,
+  descendantCount,
+  effortLevel,
   inactiveKeys,
+  isAgentRow,
   isShown,
+  labelChars,
+  modelLabel,
+  modelTier,
   type PhaseRowView,
   type RunRowView,
   sortTree,
   type TreeRowView,
+  type Vendor,
 } from "./agent-tree-rows.ts";
 
-/** 描画の時刻、その時刻で inactive な行の key、inactive の行を表示するか。行
- * ごとに interval を張らず、パネルが 1 本の秒 tick を配る。 */
+/** 描画の時刻、その時刻で inactive な行の key、inactive の行を表示するか、行が
+ * 開いているかと開閉の操作。行ごとに interval を張らず、パネルが 1 本の秒 tick を
+ * 配る。開閉の状態は、ラベルの幅 (表示中の行の model の名前の最長の文字数) を
+ * 決めるためにパネルが持つ。 */
 const ViewContext = createContext<{
   now: number;
   inactive: ReadonlySet<string>;
   showInactive: boolean;
-}>({ now: 0, inactive: new Set(), showInactive: false });
+  isOpen: (row: TreeRowView) => boolean;
+  toggle: (key: string) => void;
+}>({
+  now: 0,
+  inactive: new Set(),
+  showInactive: false,
+  isOpen: () => true,
+  toggle: () => undefined,
+});
 
 function Elapsed({ at }: { at: number | undefined }) {
   const { now } = useContext(ViewContext);
@@ -53,6 +71,7 @@ function ErrorBadge({ count }: { count: number }) {
   );
 }
 
+/** workflow の run と phase の行の開閉の三角。 */
 function Caret({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
     <button
@@ -69,6 +88,123 @@ function Caret({ open, onToggle }: { open: boolean; onToggle: () => void }) {
 
 function EmptyCaret() {
   return <span class="agent-tree-caret agent-tree-caret-empty" aria-hidden="true" />;
+}
+
+/** 提供元のアイコン: claude は放射状の印、gemini は 4 つの先端を持つ星、codex は
+ * 六角形。色は提供元ごとの固定の色 (app.css)。 */
+function VendorIcon({ vendor }: { vendor: Vendor }) {
+  return (
+    <svg
+      class={`agent-tree-vendor agent-tree-vendor-${vendor}`}
+      viewBox="0 0 10 10"
+      role="img"
+      aria-label={vendor}
+    >
+      <title>{vendor}</title>
+      {vendor === "gemini" ? (
+        <path
+          fill="currentColor"
+          d="M5 0C5.3 3.1 6.9 4.7 10 5C6.9 5.3 5.3 6.9 5 10C4.7 6.9 3.1 5.3 0 5C3.1 4.7 4.7 3.1 5 0Z"
+        />
+      ) : vendor === "codex" ? (
+        <>
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+            d="M5 0.9L8.6 2.95V7.05L5 9.1L1.4 7.05V2.95Z"
+          />
+          <circle cx="5" cy="5" r="1.2" fill="currentColor" />
+        </>
+      ) : (
+        <path
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linecap="round"
+          d="M5 0.7V9.3M0.7 5H9.3M1.95 1.95L8.05 8.05M8.05 1.95L1.95 8.05"
+        />
+      )}
+    </svg>
+  );
+}
+
+/** ラベルの先頭のアイコン。error / failed の行も提供元のアイコンを表示する
+ * (❌ / ⚠️ への差し替えは未決: docs/issue/2026-12-08-agent-tree-row-redesign.md)。 */
+function RowIcon({ row }: { row: AgentRowView }) {
+  return <VendorIcon vendor={row.vendor} />;
+}
+
+const EFFORT_TICKS = [1, 2, 3, 4, 5] as const;
+
+/** effort の目盛り: ラベルの上辺の枠線に重ねた 5 つの目盛りのうち、effort の数
+ * (low 1 〜 max 5) を点灯する。 */
+function EffortTicks({ level }: { level: number }) {
+  return (
+    <span class="agent-tree-ticks" data-effort={level} aria-hidden="true">
+      {EFFORT_TICKS.map((tick) => (
+        <span key={tick} class={"agent-tree-tick" + (tick <= level ? " agent-tree-tick-on" : "")} />
+      ))}
+    </span>
+  );
+}
+
+/** 子を持つ行のラベルの開閉と、ラベルの右の辺に重ねるカウンター。 */
+interface LabelToggle {
+  open: boolean;
+  onToggle: () => void;
+  count: number;
+  /** 子孫がすべて inactive (inactive を表示している間)。 */
+  dormant: boolean;
+}
+
+/** ラベル: 提供元のアイコン・effort の目盛り・model の名前 (DR-0072 §2)。色相は
+ * model の tier で、子を持つ行は押すと開閉する button。 */
+function EngineLabel({ row, toggle }: { row: AgentRowView; toggle: LabelToggle | undefined }) {
+  const tier = modelTier(row.model);
+  const level = effortLevel(row.effort);
+  const cls =
+    "agent-tree-engine" +
+    (tier !== undefined ? ` agent-tree-tier-${tier}` : "") +
+    (toggle !== undefined && !toggle.open ? " agent-tree-engine-closed" : "");
+  const title = `${row.model ?? "?"}${row.effort !== undefined ? ` / ${row.effort}` : ""}`;
+  const parts = (
+    <>
+      <RowIcon row={row} />
+      {level !== undefined ? <EffortTicks level={level} /> : null}
+      <span
+        class={"agent-tree-model" + (row.model === undefined ? " agent-tree-model-unknown" : "")}
+      >
+        {modelLabel(row.model)}
+      </span>
+    </>
+  );
+  if (toggle === undefined) {
+    return (
+      <span class={cls} title={title}>
+        {parts}
+      </span>
+    );
+  }
+  const count = String(toggle.count);
+  return (
+    <button
+      type="button"
+      class={cls}
+      title={title}
+      aria-expanded={toggle.open}
+      onClick={toggle.onToggle}
+      style={{ "--agent-tree-count-digits": String(count.length) }}
+    >
+      {parts}
+      <span
+        class={"agent-tree-descendants" + (toggle.dormant ? " agent-tree-descendants-dormant" : "")}
+      >
+        <span>{count}</span>
+      </span>
+    </button>
+  );
 }
 
 /** 表示する子の行。表示しない行は、その子孫も表示しない。 */
@@ -97,19 +233,27 @@ function Row({ row }: { row: TreeRowView }) {
 }
 
 function AgentRow({ row }: { row: AgentRowView }) {
-  const [open, setOpen] = useState(true);
-  const hasChildren = row.children.length > 0;
+  const { inactive, showInactive, isOpen, toggle } = useContext(ViewContext);
+  const open = isOpen(row);
+  const counter =
+    row.children.length > 0 ? descendantCount(row, inactive, showInactive) : undefined;
+  const cls =
+    "agent-tree-row" +
+    (row.current ? " agent-tree-row-current" : "") +
+    (inactive.has(row.key) ? " agent-tree-row-inactive" : "") +
+    (row.end !== "none" ? " agent-tree-row-ended" : "") +
+    (row.end === "error" ? " agent-tree-row-error" : "");
   return (
     <li class="agent-tree-node">
-      <div
-        class={"agent-tree-row" + (row.current ? " agent-tree-row-current" : "")}
-        aria-current={row.current ? "true" : undefined}
-      >
-        {hasChildren ? <Caret open={open} onToggle={() => setOpen((v) => !v)} /> : <EmptyCaret />}
-        <span {...row.dot} aria-hidden="true">
-          ●
-        </span>
-        <span class="agent-tree-engine">{engineText(row)}</span>
+      <div class={cls} aria-current={row.current ? "true" : undefined}>
+        <EngineLabel
+          row={row}
+          toggle={
+            counter === undefined
+              ? undefined
+              : { open, onToggle: () => toggle(row.key), ...counter }
+          }
+        />
         <Elapsed at={row.at} />
         {row.fork ? (
           <span class="agent-tree-fork" title="fork" aria-label="fork">
@@ -126,12 +270,12 @@ function AgentRow({ row }: { row: AgentRowView }) {
 }
 
 function RunRow({ row }: { row: RunRowView }) {
-  // workflow の配下は既定で閉じる。
-  const [open, setOpen] = useState(false);
+  const { isOpen, toggle } = useContext(ViewContext);
+  const open = isOpen(row);
   return (
     <li class={"agent-tree-workflow-run" + (row.errorCount > 0 ? " agent-tree-has-error" : "")}>
       <div class="agent-tree-workflow-run-row">
-        <Caret open={open} onToggle={() => setOpen((v) => !v)} />
+        <Caret open={open} onToggle={() => toggle(row.key)} />
         <span {...row.dot} aria-hidden="true">
           ●
         </span>
@@ -151,8 +295,9 @@ function RunRow({ row }: { row: RunRowView }) {
 }
 
 function PhaseRow({ row }: { row: PhaseRowView }) {
-  // workflow の配下は既定で閉じる。宣言済みで未開始の phase は淡色で、開閉を持たない。
-  const [open, setOpen] = useState(false);
+  // 宣言済みで未開始の phase は淡色で、開閉を持たない。
+  const { isOpen, toggle } = useContext(ViewContext);
+  const open = isOpen(row);
   const cls =
     "agent-tree-phase" +
     (row.empty ? " agent-tree-phase-empty" : "") +
@@ -163,7 +308,7 @@ function PhaseRow({ row }: { row: PhaseRowView }) {
         {row.empty || row.children.length === 0 ? (
           <EmptyCaret />
         ) : (
-          <Caret open={open} onToggle={() => setOpen((v) => !v)} />
+          <Caret open={open} onToggle={() => toggle(row.key)} />
         )}
         {row.index !== undefined ? <span class="agent-tree-phase-index">{row.index}</span> : null}
         <span class="agent-tree-phase-title">{row.title}</span>
@@ -199,6 +344,9 @@ export function AgentTreePanel({
   const now = useSecondTick();
   // 開くたびに off から始める (DR-0072 §18)。
   const [showInactive, setShowInactive] = useState(false);
+  // 既定の開閉 (agent の形の行は開く、workflow の run と phase は閉じる) から
+  // ユーザが切り替えた行の key。
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(() => new Set());
   const checkboxId = useId();
   // 木の構築・並び・数は、入力か inactive の行が変わった時のみ計算する。秒の
   // tick に依存するのは inactive の判定のみ。
@@ -220,12 +368,34 @@ export function AgentTreePanel({
     () => new Set(inactiveKey === "" ? [] : inactiveKey.split("\n")),
     [inactiveKey],
   );
-  const rows = useMemo(() => sortTree(main.children, inactive), [main, inactive]);
-  const count = useMemo(() => countRows(rows, inactive), [rows, inactive]);
-  const view = useMemo(() => ({ now, inactive, showInactive }), [now, inactive, showInactive]);
+  const root = useMemo(
+    () => ({ ...main, children: sortTree(main.children, inactive) }),
+    [main, inactive],
+  );
+  const count = useMemo(() => countRows(root.children, inactive), [root, inactive]);
+  const isOpen = useCallback(
+    (row: TreeRowView) => toggled.has(row.key) !== isAgentRow(row),
+    [toggled],
+  );
+  const toggle = useCallback((key: string) => {
+    setToggled((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+  const chars = useMemo(
+    () => labelChars(root, inactive, showInactive, isOpen),
+    [root, inactive, showInactive, isOpen],
+  );
+  const view = useMemo(
+    () => ({ now, inactive, showInactive, isOpen, toggle }),
+    [now, inactive, showInactive, isOpen, toggle],
+  );
   return (
     <ViewContext.Provider value={view}>
-      <div class="agent-tree-panel">
+      <div class="agent-tree-panel" style={{ "--agent-tree-model-ch": String(chars) }}>
         {count.total > 0 ? (
           <div class="agent-tree-header">
             <input
@@ -241,7 +411,7 @@ export function AgentTreePanel({
           </div>
         ) : null}
         <ul class="agent-tree-root">
-          <AgentRow row={{ ...main, children: rows }} />
+          <AgentRow row={root} />
         </ul>
       </div>
     </ViewContext.Provider>

@@ -21,27 +21,37 @@ import {
   countNodeErrors,
   countPhaseErrors,
   countRunErrors,
-  dotProps,
+  isErrorState,
   isRunLive,
   type NodeStateResolver,
   runDotProps,
 } from "./agent-tree-view.ts";
 
-/** model の系統 (DR-0072 §4 の表の順)。tier ごとに claude → gemini → codex。
- * 新しい model が出るたびに更新する。 */
-export const MODEL_FAMILIES = [
-  "mythos",
-  "fable",
-  "carbon",
-  "astra",
-  "opus",
-  "neon",
-  "sol",
-  "sonnet",
-  "hydrogen",
-  "luna",
-  "haiku",
-] as const;
+/** model の提供元。ラベルの先頭のアイコンで表す (DR-0072 §2)。 */
+export type Vendor = "claude" | "gemini" | "codex";
+
+/** model の tier (1 が最も強い)。ラベルの色相で表し、並びの 2 番目のキー
+ * (DR-0072 §2・§4)。 */
+export type Tier = 1 | 2 | 3 | 4;
+
+/** model の系統の表 (DR-0072 §4 の表の順)。tier ごとに claude → gemini →
+ * codex。新しい model が出るたびに更新する。 */
+const MODEL_FAMILY_TABLE: readonly { name: string; tier: Tier; vendor: Vendor }[] = [
+  { name: "mythos", tier: 1, vendor: "claude" },
+  { name: "fable", tier: 1, vendor: "claude" },
+  { name: "carbon", tier: 1, vendor: "gemini" },
+  { name: "astra", tier: 1, vendor: "codex" },
+  { name: "opus", tier: 2, vendor: "claude" },
+  { name: "neon", tier: 2, vendor: "gemini" },
+  { name: "sol", tier: 2, vendor: "codex" },
+  { name: "sonnet", tier: 3, vendor: "claude" },
+  { name: "hydrogen", tier: 3, vendor: "gemini" },
+  { name: "luna", tier: 3, vendor: "codex" },
+  { name: "haiku", tier: 4, vendor: "claude" },
+];
+
+/** model の系統の名前 (DR-0072 §4 の表の順)。 */
+export const MODEL_FAMILIES: readonly string[] = MODEL_FAMILY_TABLE.map((f) => f.name);
 
 /** effort の高い順。 */
 const EFFORTS = ["max", "xhigh", "high", "medium", "low"];
@@ -58,16 +68,63 @@ export function modelFamily(id: string | undefined): string | undefined {
   return MODEL_FAMILIES.find((family) => words.includes(family)) ?? id;
 }
 
+/** model の id の先頭の語が示す提供元 (`claude-opus-5-5`、`gemini-4-neon-high`、
+ * `gpt-6-sol`)。 */
+const ID_PREFIX_VENDORS: ReadonlyMap<string, Vendor> = new Map([
+  ["claude", "claude"],
+  ["gemini", "gemini"],
+  ["gpt", "codex"],
+]);
+
+/** model の id の提供元: id の先頭の語、無ければ系統の表の提供元。どちらでも
+ * 決まらない id と、model の無い場合は無し (呼び出し側が行の種類で決める)。 */
+export function modelVendor(id: string | undefined): Vendor | undefined {
+  if (id === undefined) return undefined;
+  const byPrefix = ID_PREFIX_VENDORS.get(id.split("-")[0] ?? "");
+  if (byPrefix !== undefined) return byPrefix;
+  const family = modelFamily(id);
+  return MODEL_FAMILY_TABLE.find((f) => f.name === family)?.vendor;
+}
+
+/** 行の model の tier。系統を読み取れない id と、model が分からない行は無し
+ * (ラベルの色は中立、並びは tier の後ろ)。 */
+export function modelTier(model: string | undefined): Tier | undefined {
+  return MODEL_FAMILY_TABLE.find((f) => f.name === model)?.tier;
+}
+
+/** ラベルに表示する model の名前で、短くするもの (title には完全な名前)。 */
+const MODEL_LABELS: ReadonlyMap<string, string> = new Map([["hydrogen", "hydro"]]);
+
+/** ラベルに表示する model の名前: 系統の名前 (`hydrogen` は `hydro`)、系統を
+ * 読み取れない id はそのまま、model が分からなければ `?` (DR-0072 §2)。 */
+export function modelLabel(model: string | undefined): string {
+  if (model === undefined) return "?";
+  return MODEL_LABELS.get(model) ?? model;
+}
+
+/** effort の目盛りの点灯数 (low 1 〜 max 5)。effort が分からなければ無し
+ * (目盛りを表示しない)。 */
+export function effortLevel(effort: string | undefined): number | undefined {
+  const rank = effort === undefined ? -1 : EFFORTS.indexOf(effort);
+  return rank === -1 ? undefined : EFFORTS.length - rank;
+}
+
+/** 並びの tier の順: tier の順、系統を読み取れない id と model が分からない
+ * ものはその後。 */
+function tierRank(model: string | undefined): number {
+  return modelTier(model) ?? 5;
+}
+
 /** 並びの model の順: 表の系統はその順、系統を読み取れない id はその後、
  * model が分からないものは最後。 */
 function modelRank(model: string | undefined): number {
   if (model === undefined) return MODEL_FAMILIES.length + 1;
-  const rank = MODEL_FAMILIES.findIndex((family) => family === model);
+  const rank = MODEL_FAMILIES.indexOf(model);
   return rank === -1 ? MODEL_FAMILIES.length : rank;
 }
 
-/** 並びの effort の順: 高い順、分からないものは同じ model の中で最後
- * (DR-0072 §11)。 */
+/** 並びの effort の順: 高い順、分からないものは同じ tier の中で最後
+ * (DR-0072 §4・§11)。 */
 function effortRank(effort: string | undefined): number {
   const rank = effort === undefined ? -1 : EFFORTS.indexOf(effort);
   return rank === -1 ? EFFORTS.length : rank;
@@ -77,18 +134,34 @@ function effortRank(effort: string | undefined): number {
  * 終わった (分からない state を含む)。 */
 export type Activity = "working" | "idle" | "ended";
 
-/** 点 (statusdot) の class と色。 */
+/** 点 (statusdot) の class と色 (workflow の run の行)。 */
 export type DotView = { class: string; style?: string };
 
-/** `{statusdot} [{model}/{effort}] {dur} {name}` の形の行 (DR-0072 §2):
- * main・agent・agy の会話・agy の子孫。 */
+/** 終わった state (DR-0072 §5 の「終わったもの」)。分からない state は含めない。 */
+const ENDED_STATES = new Set(["completed", "done", "stopped", "killed", "failed", "error"]);
+
+/** 行が終わったか: 終わっていない、終わった、error / failed で終わった。終わった
+ * 行のラベルは tier と effort によらず灰色、error / failed の行は model の名前と
+ * 名前の文字色を赤にする (DR-0072 §2)。 */
+export type RowEnd = "none" | "ended" | "error";
+
+function endOf(state: string): RowEnd {
+  if (isErrorState(state)) return "error";
+  return ENDED_STATES.has(state) ? "ended" : "none";
+}
+
+/** `{ラベル} {dur} {fork の印} {name}` の形の行 (DR-0072 §2): main・agent・agy の
+ * 会話・agy の子孫。ラベルは提供元のアイコン・model・effort の目盛りをまとめた
+ * もの。 */
 export interface AgentRowView {
   kind: "main" | "agent" | "agy" | "agy_child";
   key: string;
-  dot: DotView;
   /** 系統の名前 (`opus`) か、系統を読み取れない id。分からなければ無し。 */
   model: string | undefined;
   effort: string | undefined;
+  /** 提供元。model が分からない行も必ず決まる。 */
+  vendor: Vendor;
+  end: RowEnd;
   /** 最後に動いた時刻 (ms)。 */
   at: number | undefined;
   name: string;
@@ -135,6 +208,11 @@ export interface PhaseRowView {
 }
 
 export type TreeRowView = AgentRowView | RunRowView | PhaseRowView;
+
+/** 行が agent の形の行 (run と phase 以外) か。 */
+export function isAgentRow(row: TreeRowView): row is AgentRowView {
+  return row.kind !== "run" && row.kind !== "phase";
+}
 
 /** idle として 30 分の規則に掛ける state。pending はまだ始まっていない
  * workflow の member。 */
@@ -185,9 +263,7 @@ function hasLiveDescendant(row: TreeRowView, inactive: ReadonlySet<string>): boo
 
 /** 行か子孫が選択中の TL の行か。 */
 function holdsCurrent(row: TreeRowView): boolean {
-  return (
-    (row.kind !== "run" && row.kind !== "phase" && row.current) || row.children.some(holdsCurrent)
-  );
+  return (isAgentRow(row) && row.current) || row.children.some(holdsCurrent);
 }
 
 /** 行を表示するか: inactive を表示する時、inactive でない時、inactive でない
@@ -214,7 +290,7 @@ export function countRows(
   let total = 0;
   const walk = (list: readonly TreeRowView[]): void => {
     for (const row of list) {
-      if (row.kind !== "run" && row.kind !== "phase") {
+      if (isAgentRow(row)) {
         total++;
         if (!inactive.has(row.key)) live++;
       }
@@ -225,39 +301,81 @@ export function countRows(
   return { live, total };
 }
 
-/** 各層の並び (DR-0072 §4): agent の形の行を model の tier → effort の高い順
- * → inactive でないもの → 最後に動いた時刻の新しい順で並べ、その後に run と
- * phase の行を最後に動いた時刻の新しい順で並べる (追加の決定 1)。同じ順位は
- * 渡された順 (daemon の並び) のまま。 */
+/** ラベルの右の辺に重ねるカウンター (DR-0072 §2): 子孫の agent の形の行の数と、
+ * 子孫がすべて inactive か。inactive を表示しない間は、表示する行 (`isShown`、
+ * 表示しない行の子孫も表示しない) のみを数える。`dormant` は inactive を表示
+ * している間のみ真にする。 */
+export function descendantCount(
+  row: TreeRowView,
+  inactive: ReadonlySet<string>,
+  showInactive: boolean,
+): { count: number; dormant: boolean } {
+  let count = 0;
+  let live = false;
+  const walk = (list: readonly TreeRowView[], shown: boolean): void => {
+    for (const child of list) {
+      const childShown = shown && isShown(child, inactive, showInactive);
+      if (isAgentRow(child)) {
+        if (childShown) count++;
+        if (!inactive.has(child.key)) live = true;
+      }
+      walk(child.children, childShown);
+    }
+  };
+  walk(row.children, true);
+  return { count, dormant: showInactive && !live };
+}
+
+/** ラベルの幅を決める文字数 (DR-0072 §2): 表示中の行のラベルに表示する model の
+ * 名前のうち最長の文字数。表示中の行は、開いている行の子のうち表示する行
+ * (`isShown`)。 */
+export function labelChars(
+  root: AgentRowView,
+  inactive: ReadonlySet<string>,
+  showInactive: boolean,
+  isOpen: (row: TreeRowView) => boolean,
+): number {
+  let chars = 0;
+  const walk = (row: TreeRowView): void => {
+    if (isAgentRow(row)) chars = Math.max(chars, modelLabel(row.model).length);
+    if (!isOpen(row)) return;
+    for (const child of row.children) {
+      if (isShown(child, inactive, showInactive)) walk(child);
+    }
+  };
+  walk(root);
+  return chars;
+}
+
+/** 各層の並び (DR-0072 §4): agent の形の行を inactive でないもの → model の
+ * tier → effort の高い順 → model の系統の順 → 最後に動いた時刻の新しい順で
+ * 並べ、その後に run と phase の行を最後に動いた時刻の新しい順で並べる (追加の
+ * 決定 1)。同じ順位は渡された順 (daemon の並び) のまま。 */
 export function sortLayer(
   rows: readonly TreeRowView[],
   inactive: ReadonlySet<string>,
 ): TreeRowView[] {
-  const agentRows = rows.filter(
-    (row): row is AgentRowView => row.kind !== "run" && row.kind !== "phase",
-  );
-  const workflowRows = rows.filter((row) => row.kind === "run" || row.kind === "phase");
+  const agentRows = rows.filter(isAgentRow);
+  const workflowRows = rows.filter((row) => !isAgentRow(row));
   const byTime = (a: TreeRowView, b: TreeRowView): number => {
     if (a.at === undefined || b.at === undefined) {
       return Number(a.at === undefined) - Number(b.at === undefined);
     }
     return b.at - a.at;
   };
-  const sortedAgents = agentRows.toSorted((a, b) => {
-    const byModel =
-      modelRank(a.model) - modelRank(b.model) ||
-      (modelRank(a.model) === MODEL_FAMILIES.length &&
-      a.model !== undefined &&
-      b.model !== undefined
-        ? a.model.localeCompare(b.model)
-        : 0);
-    if (byModel !== 0) return byModel;
-    const byEffort = effortRank(a.effort) - effortRank(b.effort);
-    if (byEffort !== 0) return byEffort;
-    const byInactive = Number(inactive.has(a.key)) - Number(inactive.has(b.key));
-    if (byInactive !== 0) return byInactive;
-    return byTime(a, b);
-  });
+  const byModel = (a: AgentRowView, b: AgentRowView): number =>
+    modelRank(a.model) - modelRank(b.model) ||
+    (modelRank(a.model) === MODEL_FAMILIES.length && a.model !== undefined && b.model !== undefined
+      ? a.model.localeCompare(b.model)
+      : 0);
+  const sortedAgents = agentRows.toSorted(
+    (a, b) =>
+      Number(inactive.has(a.key)) - Number(inactive.has(b.key)) ||
+      tierRank(a.model) - tierRank(b.model) ||
+      effortRank(a.effort) - effortRank(b.effort) ||
+      byModel(a, b) ||
+      byTime(a, b),
+  );
   return [...sortedAgents, ...workflowRows.toSorted(byTime)];
 }
 
@@ -344,9 +462,11 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
   const main: AgentRowView = {
     kind: "main",
     key: "main",
-    dot: dotProps(turn === "responding" ? "active" : turn === "idle" ? "idle" : "unknown"),
     model: modelFamily(status?.context?.model),
     effort: status?.context?.effort,
+    // セッションは Claude Code なので、model から決まらなければ claude。
+    vendor: modelVendor(status?.context?.model) ?? "claude",
+    end: "none",
     at: parseTime(input.lastActivityAt),
     name: "main",
     href: timelineHref(sid),
@@ -363,20 +483,22 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
     // fork の transcript に assistant 行がまだ無い間は、親の model と effort
     // (DR-0072 §13)。
     const inherited = fork && node.running_model === undefined;
-    const model = inherited
-      ? parent.model
-      : modelFamily(node.running_model ?? node.model ?? drill?.model);
+    const id = node.running_model ?? node.model ?? drill?.model;
+    const model = inherited ? parent.model : modelFamily(id);
     const effort = inherited
       ? parent.effort
       : node.running_model !== undefined
         ? node.effort
         : undefined;
+    // Claude Code の agent なので、model から決まらなければ claude。
+    const vendor = inherited ? parent.vendor : (modelVendor(id) ?? "claude");
     const row: AgentRowView = {
       kind: "agent",
       key: `agent:${node.agent_id}`,
-      dot: dotProps(state),
       model: model,
       effort: effort,
+      vendor,
+      end: endOf(state),
       at: node.last_activity_ms,
       name: agentName(node),
       href: agentNodeHref(sid, node),
@@ -465,17 +587,24 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
   return main;
 }
 
+/** agy の会話の model の id から提供元が決まらない場合の提供元。agy の model の
+ * 一覧 (`agy models`) と記録の model の id は、どれも `gemini-` か `claude-` で
+ * 始まる (2026-12-08 の確認)。 */
+const AGY_DEFAULT_VENDOR: Vendor = "gemini";
+
 /** agy の会話の行 (DR-0072 §7・§14): 結果の無い依頼があれば動いている、
  * プロセスだけが居れば idle、プロセスが無ければ inactive。名前は description、
  * 無ければ `agyid:<先頭 8 字>`。 */
 function agyRow(sid: string, c: AgyConversationSummary, current: AgentRef | null): AgentRowView {
   const activity: Activity = c.pending > 0 ? "working" : c.process === "running" ? "idle" : "ended";
+  const vendor = modelVendor(c.model) ?? AGY_DEFAULT_VENDOR;
   return {
     kind: "agy",
     key: `agy:${c.agyid}`,
-    dot: dotProps(activity === "working" ? "active" : activity === "idle" ? "idle" : "completed"),
     model: modelFamily(c.model),
     effort: idEffort(c.model) ?? c.effort,
+    vendor,
+    end: activity === "ended" ? "ended" : "none",
     at: parseTime(c.last_at),
     name: c.description ?? agyName(c.agyid),
     href: agentTimelineHref(sid, { agyid: c.agyid }),
@@ -483,7 +612,7 @@ function agyRow(sid: string, c: AgyConversationSummary, current: AgentRef | null
     current: current?.agyid === c.agyid,
     activity,
     children: (c.descendants ?? []).map((d) =>
-      agyChildRow(sid, d, c.process === "running", current),
+      agyChildRow(sid, d, c.process === "running", vendor, current),
     ),
   };
 }
@@ -497,33 +626,30 @@ function agyChildActivity(d: AgyDescendant, rootRunning: boolean): Activity {
 }
 
 /** agy の子孫の行 (DR-0072 §8・§15): 名前は `role`、model と effort は子の
- * transcript の model。 */
+ * transcript の model。model の無い子 (transcript に model の行がまだ無い子) の
+ * 提供元は親の行の提供元 (記録の 90 件の子は、どれも親と同じ提供元だった)。 */
 function agyChildRow(
   sid: string,
   d: AgyDescendant,
   rootRunning: boolean,
+  parentVendor: Vendor,
   current: AgentRef | null,
 ): AgentRowView {
   const activity = agyChildActivity(d, rootRunning);
+  const vendor = modelVendor(d.model) ?? parentVendor;
   return {
     kind: "agy_child",
     key: `agy:${d.agyid}`,
-    dot: dotProps(activity === "working" ? "active" : activity === "idle" ? "idle" : "killed"),
     model: modelFamily(d.model),
     effort: idEffort(d.model),
+    vendor,
+    end: activity === "ended" ? "ended" : "none",
     at: parseTime(d.last_at),
     name: d.role ?? agyName(d.agyid),
     href: agentTimelineHref(sid, { agyid: d.agyid }),
     fork: false,
     current: current?.agyid === d.agyid,
     activity,
-    children: d.children.map((child) => agyChildRow(sid, child, rootRunning, current)),
+    children: d.children.map((child) => agyChildRow(sid, child, rootRunning, vendor, current)),
   };
-}
-
-/** `[opus/high]`、effort が分からなければ `[opus]`、model が分からなければ
- * `[?]` (DR-0072 §2・§11)。 */
-export function engineText(row: AgentRowView): string {
-  if (row.model === undefined) return "[?]";
-  return row.effort !== undefined ? `[${row.model}/${row.effort}]` : `[${row.model}]`;
 }
