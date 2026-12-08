@@ -112,7 +112,8 @@ Status タブは「セッションが何で、今何で動いているか」と�
    - `MODEL` / `EFFORT`: クリックで変更可能な選択 UI ([DR-0041](./DR-0041-request-model-effort-override.md) §6.4)
    - `CONTEXT`: 使用率テキストと `<meter>` のみ (window / 使用量不明時は非表示。model / effort は上段に出るため併記しない。hover 説明は ctx 行と同一)
    - `LIVE` / `MODEL` / `EFFORT` の 3 セルはラベル同士・値同士の高さを揃える (`LIVE` の文字サイズや 📌 / ⏱️ 絵文字の行高で高さがぶれないようにする)
-2. **セッション情報** (見出し付き区画): 1 つの表に `NAME` (常時入力欄、[DR-0047](./DR-0047-session-rename-via-command-run.md) §4) / `CWD` / `REPOSITORY` / `HYOUI_SESSION_ID` / `SESSION_ID` / `PID` / `CCMSG` / `KIND` / `ENTRYPOINT` / `STARTED` / `UPTIME` をこの順で並べ、続けて `ENV` の折りたたみ (展開時に取得、機微値は伏せ字) を置く
+2. **セッション情報** (見出し付き区画): 1 つの表に `NAME` (常時入力欄、[DR-0047](./DR-0047-session-rename-via-command-run.md) §4) / `CWD` / `REPOSITORY` / `HYOUI_SESSION_ID` / `SESSION_ID` / `PID` / `BOOTSESSIONUUID` / `ASID` / `CCMSG` / `KIND` / `ENTRYPOINT` / `STARTED` / `UPTIME` をこの順で並べ、続けて `ENV` の折りたたみ (展開時に取得、機微値は伏せ字) を置く
+   - `BOOTSESSIONUUID` / `ASID`: セッションのプロセスが属する macOS のログイン (peer 行の `login`、無ければ `—`)。現在のログインと異なる場合のみ、2 つの値を `--danger` にし、表の直後に警告を表示する ([DR-0074](./DR-0074-macos-login-identity.md) §14)
    - `ENTRYPOINT`: `<config dir>/sessions/<pid>.json` の `entrypoint` (`cli` / `claude-desktop` / `claude-vscode` 等、未知値も原文のまま、無ければ `—`)
    - `REPOSITORY`: peer 行の `repository.url` (GitHub / GitLab / Bitbucket / 自前等の forge 非依存) をそのままリンク表示する。daemon がセッションの cwd から導出する (origin または唯一の remote から認証情報・`.git`・末尾 `/` を除き、ssh / git / scp 形式は `https://<host>/<path>` へ変換。ssh port は除外、ssh config 別名は維持。remote 不在時は `repos/<host>/<owner>/<repo>` から生成。いずれも無ければ `—`)
 3. **セッション操作** ([DR-0028](./DR-0028-session-kill.md) の restart 等)

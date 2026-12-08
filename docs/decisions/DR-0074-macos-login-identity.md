@@ -1,6 +1,6 @@
 # DR-0074: セッションと daemon が属する macOS のログイン (`bootsessionuuid` と `asid`) を保持し、「現在のログイン」との違いを警告し、daemon を現在のログインで起動し直す
 
-- Status: Accepted (2026-12-08) — §1〜§5 と Q1〜Q7 は kawaz 裁定済み (2026-12-08) — 🟡 部分実装 (済み: §6〜§13、§16。残り: §14・§15 の Web UI)
+- Status: Accepted (2026-12-08) — §1〜§5 と Q1〜Q7 は kawaz 裁定済み (2026-12-08) — ✅ 実装済み (Web UI の §14・§15: `login-warning.ts` の `loginWarningOf`、`components/LoginWarning.tsx` の `StatusLoginWarning` / `TimelineLoginNotice`、store の `daemonLogins`、app.css の `.status-login-elsewhere` / `.status-login-warning` / `.tl-login-notice`)
 - Date: 2026-12-08
 
 「Decision」は kawaz 2026-12-08 の要件をそのまま記載したものと、未決の問いへの裁定 (「裁定」)。「Decision の細部 (起草者 2026-12-08)」は、要件を実現するために起草者が設計したもので、裁定で確定した部分はその節に記載する。調査の記録は [findings 2026-12-08-macos-login-identity](../findings/2026-12-08-macos-login-identity.md) (以下 findings) にある。本 DR で「ログイン」は `bootsessionuuid` と `asid` の組を指し、「現在のログイン」は daemon と同じ利用者の GUI のログインを指す (§9)。
@@ -191,7 +191,7 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 ### 15. Timeline の最下部のメッセージ
 
 - セッション本体の Timeline の末尾に、§14 の警告の条件が成り立つ間のみ、メッセージを 1 行表示する。文: 「このセッションのプロセスは、現在のログインとは別のログインで起動しています。再起動してください。」。daemon も以前のログインの場合は §14 と同じ文を併記する
-- 配置は [DR-0054](./DR-0054-timeline-day-bands.md) §1 の末尾の並びの `Waiting...` ([DR-0059](./DR-0059-timeline-waiting-notice.md)) の後、`↑最新のプロンプトへ移動↑` の前とする。部品と扱いは `Waiting...` と同じ (`timeline/bubbles.tsx` の `WaitingNotice` に並ぶ新しい部品)。会話の行として扱わない (既読・検索・選択・位置・ブックマークのいずれも対象にしない)。色は `--danger`
+- 配置は [DR-0054](./DR-0054-timeline-day-bands.md) §1 の末尾の並びの `Waiting...` ([DR-0059](./DR-0059-timeline-waiting-notice.md)) の後、`↑最新のプロンプトへ移動↑` の前とする。部品と扱いは `Waiting...` と同じ (`timeline/bubbles.tsx` の `WaitingNotice` と同じ形の行、`components/LoginWarning.tsx` の `TimelineLoginNotice`)。会話の行として扱わない (既読・検索・選択・位置・ブックマークのいずれも対象にしない)。色は `--danger`
 - subagent・teammate・agy の会話の Timeline、Files・Status・Terminal タブには表示しない (DR-0059 §1 と同じ範囲)
 - 表示の有無は Web UI が store の `peers` と `current_login` から描画時に導出する
 
@@ -212,7 +212,7 @@ daemon は自分自身を現在のログインの session へ移せない (findi
   - `server.ts` の `startLaunch` と `session_restart` (起動の直前の読み取り、§9)
 - CLI: `packages/cli/src/client.ts` (`ensureDaemon` の経路 A)、`packages/cli/src/service.ts` (`ccmsg service`)、`packages/cli/src/index.ts` (`peers`・`status`・`service` の help)
 - protocol: `packages/protocol/src/paths.ts` (`PATH_ENV_KEYS`)
-- Web UI: `packages/webui/src/client/store.ts` (`current_login`、`daemonInfo.login`)、`utils.ts` (`PeerInfo` の取り込み)、`components/StatusPanel.tsx` (§14)、`components/timeline/Timeline.tsx` と `timeline/bubbles.tsx` (§15)、`app.css`
+- Web UI: `packages/webui/src/client/store.ts` (`daemonLogins`: daemon の `login` と `current_login`)、`ws.ts` (hello・ping の応答と `ev:"current_login"` の取り込み)、`login-warning.ts` (警告の条件と文)、`components/LoginWarning.tsx` (§14 の警告と §15 の行)、`components/StatusPanel.tsx` (§14)、`components/timeline/Timeline.tsx` (§15)、`app.css`
 - テスト: 各パッケージの対応するテスト (`packages/daemon/test/module-hello.test.ts`、`packages/cli/test/cli.test.ts`、`packages/cli/test/version-mismatch.test.ts` など)
 - docs: [DR-0002](./DR-0002-daemon-supervision.md) §2・§4、[DR-0054](./DR-0054-timeline-day-bands.md) §1、[DR-0020](./DR-0020-session-status-tab.md) の表、README の Web UI の機能一覧と `ccmsg service`、CHANGELOG
 
