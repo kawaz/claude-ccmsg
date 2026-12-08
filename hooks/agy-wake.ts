@@ -29,16 +29,25 @@
 // request に含まれる (C10)。
 //
 // 起床待ち: 起床メッセージを送信してから、その loop の turn.start を受け取るまでの間に
-// 到達した応答では、追加の起床メッセージを送信しない。turn の間に無い loop に追加した
-// 行は、次に開始する turn の最初の request に含まれる (C10、K15) ため、1 回の起床で
-// 開始する turn が全てを読む。送信の失敗が分かった時点で起床待ちを解除し、送信に
-// 成功しても turn が開始しない場合は、応答ごとの期限で起床メッセージを再送する。
+// 到達した応答では、追加の起床メッセージを送信しない。起床メッセージの送信より前に追加
+// した応答は、起床で開始する turn の最初の request に含まれる (C10) ため、turn.start で
+// 監視から外す。起床待ちの間に到達した応答は、subagent / teammate では最初の request
+// に含まれる (最初の request は turn.start の hook を待機してから組み立てられる、K15)
+// が、本体では turn.start の hook より前に最初の request が組み立てられることがある
+// (C17) ため、turn の中の応答と同様に監視を継続し、含まれたと確認できないまま turn が
+// 終了すれば起床させる (1 回過剰に送信することがある)。送信の失敗が分かった時点で
+// 起床待ちを解除し、送信の後に到達した応答があれば 1 回のみ改めて送信する。
 //
-// 追加ごとに AGY_WAKE_DEADLINE_MS の期限を設定し、module が受け取れない終了に備える:
-// 期限の時点で、含まれたと確認できない応答の loop が turn の間に無ければ (本体の
-// turn.start / turn.complete、subagent / teammate の status)、起床させる。turn の間に
-// ある loop は、その turn.complete に任せる。応答は module の 1 回の読み込みの間のみ
-// 保持する。
+// 期限: 応答ごとに AGY_WAKE_DEADLINE_MS の期限を設定し、その loop へ起床メッセージを
+// 送信した時点で設定し直す。期限の時点で、含まれたと確認できない応答の loop が turn の
+// 間に無ければ (本体の turn.start / turn.complete、subagent / teammate の status)、その
+// 応答を監視から外して起床させる。送信が失敗した場合と、送信しても turn が開始しな
+// かった場合の再送となる。turn の間にある loop は、その turn.complete に任せる。
+//
+// 本体のセッションの id が変わった場合 (`/clear`、セッション内の `/resume`) は、module
+// が読み込み直されず状態が残るため、本体の監視と起床待ちを解除する (findings
+// 2026-10-15-mods-event-matrix-startup-resume-clear-compact)。応答は module の 1 回の
+// 読み込みの間のみ保持する。
 import * as v from "valibot";
 import { AgyWakeResponseTextSchema } from "@ccmsg/protocol/agy";
 import { errorText, type Output, parseWith } from "@ccmsg/protocol/parse";
@@ -67,9 +76,9 @@ interface Unread extends WakeTo {
   /** 応答を含む request が、何の後に組み立てられるか。無し: 追加の後に loop の
    * ものをまだ受け取っていない。数値: 追加の後に受け取った turn.step の index
    * (その次の request)。`any`: 追加の後に loop の tool 結果を受け取った (それを返す
-   * request)。`turnStart`: 起床待ちの loop に到達した (loop の次の turn の最初の
-   * request)。 */
-  builtAfter?: number | "any" | "turnStart";
+   * request)。`wake`: 起床メッセージの送信より前に追加した、または K15 で保持した
+   * (起床で開始する loop の turn の最初の request)。 */
+  builtAfter?: number | "any" | "wake";
   deadline: { cancel(): void };
 }
 
@@ -80,8 +89,9 @@ export interface AgyWakeState {
    * turn.complete で false。この読み込みで turn を受け取っていない loop では無し。 */
   agyAgentTurns: Map<string, boolean>;
   /** 起床待ちの loop (キーは agentId、本体は undefined): 起床メッセージを送信し、
-   * その loop の turn.start をまだ受け取っていない。値は送信ごとの識別で、送信の
-   * 失敗はその送信の起床待ちのみを解除する。 */
+   * その loop の turn.start / turn.complete をまだ受け取っていない。値は送信ごとの
+   * 識別で、送信の失敗はその送信の起床待ちのみを解除する。本体の起床待ちは、セッション
+   * の id が変わった時にも解除する。 */
   agyWoken: Map<string | undefined, symbol>;
 }
 
@@ -116,7 +126,8 @@ type WakeHost = AgyWakeState & PipeState & TurnAbortState;
 /** 応答を loop `to` に追加した (`appended`): turn の間に無い loop は起床させ、turn の
  * 間にある loop は応答を含む request を監視する。agent への追加が成功したことは、その
  * 時点で loop が実行中だった証拠: その後に turn.complete を受け取った loop (turn の
- * 終了と同時に追加された) は turn の間に無い。 */
+ * 終了と同時に追加された) は turn の間に無い。いずれの場合も応答を監視し、期限を
+ * 設定する。 */
 export function responseAppended($: Engine, state: WakeHost, to: WakeTo): void {
   const isBetweenTurns =
     to.agentId === undefined
@@ -135,25 +146,34 @@ export function responseHeld($: Engine, state: WakeHost, to: WakeTo): void {
   wakeOrAwait($, state, to);
 }
 
-/** turn の間に無い loop を起床させる。起床待ちの loop には送信せず、応答を起床で
- * 開始する turn の最初の request に任せ、期限を設定する。 */
+/** turn の間に無い loop に到達した応答: 監視に加え、起床待ちでなければ起床メッセージを
+ * 送信する。起床待ちの loop には送信しない。その応答は、subagent / teammate では起床で
+ * 開始する turn の最初の request に含まれる (agent の最初の request は turn.start の
+ * hook を待機してから組み立てられる、K15)。本体では、起床で開始する turn の request
+ * が既に組み立てられた後に追加された可能性がある (C17) ため、turn の中の応答と同様に
+ * 監視する。 */
 function wakeOrAwait($: Engine, state: WakeHost, to: WakeTo): void {
   if (!state.agyWoken.has(to.agentId)) {
-    void sendWake($, state, to);
+    watch($, state, { ...to });
+    void sendWake($, state, to, { retryOnFailure: true });
     return;
   }
-  watch($, state, { ...to, builtAfter: "turnStart" });
+  watch($, state, to.agentId === undefined ? { ...to } : { ...to, builtAfter: "wake" });
 }
 
-/** 応答を監視に加え、期限を 1 つ設定する。 */
+/** 応答を監視に加え、期限を設定する。 */
 function watch($: Engine, state: WakeHost, unread: Omit<Unread, "deadline">): void {
-  const watched: Unread = {
-    ...unread,
-    deadline: $.clock.after(AGY_WAKE_DEADLINE_MS, () => {
-      void deadlinePassed($, state, watched);
-    }),
-  };
+  const watched: Unread = { ...unread, deadline: { cancel: () => {} } };
+  arm($, state, watched);
   state.agyUnread.push(watched);
+}
+
+/** 応答の期限を、今から AGY_WAKE_DEADLINE_MS 後に設定し直す。 */
+function arm($: Engine, state: WakeHost, unread: Unread): void {
+  unread.deadline.cancel();
+  unread.deadline = $.clock.after(AGY_WAKE_DEADLINE_MS, () => {
+    void deadlinePassed($, state, unread);
+  });
 }
 
 /** loop の turn.step: 追加の後に loop のものを受け取っていた応答はこの request に
@@ -169,10 +189,10 @@ export function loopStepped(state: AgyWakeState, input: Output<typeof AgyStepInp
       unread.deadline.cancel();
       return false;
     }
-    // 起床待ちの応答で turn.start を受け取らないまま turn.step を受け取った: その
-    // turn がいつ開始したかは分からないため、追加の後に何も受け取っていない応答と
-    // 同様に扱う。
-    if ((after === undefined || after === "turnStart") && index !== undefined) {
+    // 起床で開始する turn を待つ応答で turn.start を受け取らないまま turn.step を
+    // 受け取った: その turn がいつ開始したかは分からないため、追加の後に何も受け取って
+    // いない応答と同様に扱う。
+    if ((after === undefined || after === "wake") && index !== undefined) {
       unread.builtAfter = index;
     }
     return true;
@@ -190,8 +210,9 @@ export function toolResultHeard(
   }
 }
 
-/** loop が turn を開始した: 起床待ちを解除する。起床待ちの間に到達した応答は、この
- * turn の最初の request に含まれる。 */
+/** loop が turn を開始した: 起床待ちを解除する。起床メッセージの送信より前に追加した
+ * 応答 (`wake`) は、この turn の最初の request に含まれるため監視から外す。それ以外の
+ * 応答は監視を継続する。 */
 export function loopTurnStarted(
   state: AgyWakeState,
   input: Output<typeof AgyLoopInputSchema>,
@@ -200,14 +221,15 @@ export function loopTurnStarted(
   if (agentId !== undefined) state.agyAgentTurns.set(agentId, true);
   state.agyWoken.delete(agentId);
   state.agyUnread = state.agyUnread.filter((unread) => {
-    if (unread.agentId !== agentId || unread.builtAfter !== "turnStart") return true;
+    if (unread.agentId !== agentId || unread.builtAfter !== "wake") return true;
     unread.deadline.cancel();
     return false;
   });
 }
 
 /** loop の turn が終了した: 含まれたと確認できない応答があれば、それらをまとめて
- * 1 回起床させる。ユーザの中断で終了した場合は起床させず、期限も取り消す。 */
+ * 1 回起床させ、起床で開始する turn まで監視を継続する。ユーザの中断で終了した場合は
+ * 起床させず、監視から外して期限も取り消す。 */
 export function loopTurnEnded(
   $: Engine,
   state: WakeHost,
@@ -218,24 +240,45 @@ export function loopTurnEnded(
   state.agyWoken.delete(agentId);
   const ended = state.agyUnread.filter((unread) => unread.agentId === agentId);
   if (ended.length === 0) return;
-  state.agyUnread = state.agyUnread.filter((unread) => unread.agentId !== agentId);
-  for (const unread of ended) unread.deadline.cancel();
   // 停止させたのはユーザ: 追加済みの応答は会話に残り、次にユーザが入力した時の turn の
   // 最初の request に含まれる。
-  if (input.reason === ABORTED) return;
+  if (input.reason === ABORTED) {
+    state.agyUnread = state.agyUnread.filter((unread) => unread.agentId !== agentId);
+    for (const unread of ended) unread.deadline.cancel();
+    return;
+  }
   for (const sid of new Set(ended.map((unread) => unread.sid))) {
-    void sendWake($, state, { sid, ...(agentId !== undefined ? { agentId } : {}) });
+    void sendWake(
+      $,
+      state,
+      { sid, ...(agentId !== undefined ? { agentId } : {}) },
+      { retryOnFailure: true },
+    );
   }
 }
 
-/** 応答の期限: まだ含まれたと確認できず、loop が turn の間に無ければ起床させる。
- * 起床待ちの loop にも送信する (起床で turn が開始しなかった場合の再送)。 */
+/** 本体のセッションの id が変わった (`/clear`、セッション内の `/resume`): module は
+ * 読み込み直されず状態が残るが、旧 id の会話に追加した応答は新しい会話に含まれず、
+ * 旧 id への起床メッセージも送信できない。本体の監視と起床待ちを解除し、新しい id への
+ * 応答の起床を妨げない。 */
+export function mainSessionLeft(state: AgyWakeState): void {
+  state.agyWoken.delete(undefined);
+  state.agyUnread = state.agyUnread.filter((unread) => {
+    if (unread.agentId !== undefined) return true;
+    unread.deadline.cancel();
+    return false;
+  });
+}
+
+/** 応答の期限: まだ含まれたと確認できず、loop が turn の間に無ければ、その応答を監視
+ * から外して起床させる。起床待ちの loop にも送信する (起床で turn が開始しなかった場合
+ * の再送)。期限による送信は応答ごとに 1 回のみ。 */
 async function deadlinePassed($: Engine, state: WakeHost, unread: Unread): Promise<void> {
   if (!state.agyUnread.includes(unread)) return;
   if (await isInTurn($, state, unread.agentId)) return;
   if (!state.agyUnread.includes(unread)) return;
   state.agyUnread = state.agyUnread.filter((u) => u !== unread);
-  await sendWake($, state, unread);
+  await sendWake($, state, unread, { retryOnFailure: true });
 }
 
 /** loop が今 turn の間にあるか: 本体は turn.start から turn.complete まで。agent は
@@ -253,13 +296,33 @@ async function isInTurn($: Engine, state: TurnAbortState, agentId?: string): Pro
   }
 }
 
-/** loop `to` に起床メッセージを送信し、その loop を起床待ちにする。送信の失敗が
- * 分かった場合は、この送信の起床待ちを解除する (後続の応答が改めて起床させる)。 */
-async function sendWake($: Engine, state: AgyWakeState & PipeState, to: WakeTo): Promise<void> {
+/** loop `to` (セッション `to.sid` の会話) に起床メッセージを送信し、その loop を起床待ちに
+ * する。送信の時点で監視中のその loop の応答は、起床で開始する turn の最初の request に
+ * 含まれる (`wake`) ものとし、期限を送信の時点から設定し直す (送信が失敗した場合と、
+ * turn が開始しなかった場合は期限の時点で再送する)。送信の失敗が分かった場合は、この
+ * 送信の起床待ちを解除し、送信の後に到達した応答があれば 1 回のみ改めて送信する。 */
+async function sendWake(
+  $: Engine,
+  state: WakeHost,
+  to: WakeTo,
+  options: { retryOnFailure: boolean },
+): Promise<void> {
   const sent = Symbol("agy wake");
   state.agyWoken.set(to.agentId, sent);
+  const covered = state.agyUnread.filter(
+    (unread) => unread.agentId === to.agentId && unread.sid === to.sid,
+  );
+  for (const unread of covered) {
+    unread.builtAfter = "wake";
+    arm($, state, unread);
+  }
   const isSent = await wakeLoop($, state, to);
-  if (!isSent && state.agyWoken.get(to.agentId) === sent) state.agyWoken.delete(to.agentId);
+  if (isSent || state.agyWoken.get(to.agentId) !== sent) return;
+  state.agyWoken.delete(to.agentId);
+  const arrived = state.agyUnread.some(
+    (unread) => unread.agentId === to.agentId && unread.sid === to.sid && !covered.includes(unread),
+  );
+  if (arrived && options.retryOnFailure) await sendWake($, state, to, { retryOnFailure: false });
 }
 
 /** 本文の無い起床メッセージで loop `to` を開始させる (K17): 本体は daemon が、

@@ -5168,7 +5168,10 @@ describe("notice.append", () => {
     await turnComplete(fake, RUNNING);
     await append(fake, { agentId: RUNNING, mark: MARK, text: "a" });
     expect(fake.agentSends).toEqual([{ agentId: RUNNING, text: "." }]);
-    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS)).toEqual([]);
+    // 最初の応答にも期限を設定し、起床で開始した turn で監視から外す。
+    expect(activeDeadlines(fake)).toHaveLength(1);
+    await turnStart(fake, RUNNING);
+    expect(activeDeadlines(fake)).toEqual([]);
   });
 
   test("a waiting agent's is kept and the agent woken; it goes in at its next turn.start before the turn goes on (K15)", async () => {
@@ -5193,6 +5196,24 @@ describe("notice.append", () => {
     await fire(fake, "turn.start", { text: "", turnId: "t2", agentId: WAITING }, async () => ({}));
     expect(fake.agentAppends).toHaveLength(1);
   });
+
+  /** The deadlines not cancelled. */
+  function activeDeadlines(fake: Fake): Timer[] {
+    return fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS && !t.cancelled);
+  }
+
+  /** A deadline passing: the fake clock's timer runs once. */
+  function fired(deadline: Timer): void {
+    deadline.cancelled = true;
+    deadline.fn();
+  }
+
+  /** The deadline set last, of the response appended last. */
+  function lastDeadlineOf(fake: Fake): Timer {
+    const deadline = activeDeadlines(fake).at(-1);
+    if (deadline === undefined) throw new Error("no deadline");
+    return deadline;
+  }
 
   /** The one deadline the append of a response set. */
   function deadlineOf(fake: Fake): Timer {
@@ -5307,21 +5328,43 @@ describe("notice.append", () => {
   // 起床待ち: 起床メッセージを送信してから、その loop の turn の開始を受け取るまでに
   // 到達した応答では送信しない。起床で開始する turn の最初の request が、追加済みの
   // 応答を全て含む (C10)。
-  test("responses reaching a stopped main loop already woken wake it once", async () => {
+  test("responses reaching a stopped main loop already woken send no wake before its turn starts", async () => {
     const fake = await started();
     await append(fake, { mark: MARK, text: "a" });
     await append(fake, { mark: MARK, text: "b" });
     await append(fake, { mark: MARK, text: "c" });
     expect(mainWakes(fake)).toHaveLength(1);
-    // 起床で開始した turn: 1 回の request で終了しても、送信しない。
+    // 起床で開始した turn の後続の request が含む: 送信しない。
     await turnStart(fake);
     await step(fake, 0);
+    await step(fake, 1);
     await turnComplete(fake);
     expect(mainWakes(fake)).toHaveLength(1);
-    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS && !t.cancelled)).toEqual([]);
+    expect(activeDeadlines(fake)).toEqual([]);
     // 起床待ちは turn の開始で解除される: 次に停止中に到達した応答では送信する。
     await append(fake, { mark: MARK, text: "d" });
     expect(mainWakes(fake)).toHaveLength(2);
+  });
+
+  // 起床の要求 → B の追加 → turn.start → 1 回の request で終了: 本体の最初の request は
+  // turn.start の hook より前に組み立てられることがある (C17) ため、B は含まれたと確認
+  // できず、起床させる。起床の要求より前に追加した A は、起床で開始した turn の最初の
+  // request に含まれる。
+  test("a response reaching the main loop after its wake was asked is woken when the woken turn ends with one request", async () => {
+    const fake = await started();
+    await append(fake, { mark: MARK, text: "a" });
+    await append(fake, { mark: MARK, text: "b" });
+    expect(mainWakes(fake)).toHaveLength(1);
+    await turnStart(fake);
+    await step(fake, 0);
+    await turnComplete(fake);
+    expect(mainWakes(fake)).toHaveLength(2);
+    // B の起床で開始した turn: B は起床の要求より前に追加したため、最初の request に含まれる。
+    await turnStart(fake);
+    await step(fake, 0);
+    await turnComplete(fake);
+    expect(mainWakes(fake)).toHaveLength(2);
+    expect(activeDeadlines(fake)).toEqual([]);
   });
 
   test("responses kept for a waiting agent already woken wake it once (K15)", async () => {
@@ -5377,7 +5420,7 @@ describe("notice.append", () => {
     await append(fake, { mark: MARK, text: "a" });
     await append(fake, { mark: MARK, text: "b" });
     expect(mainWakes(fake)).toHaveLength(1);
-    deadlineOf(fake).fn();
+    lastDeadlineOf(fake).fn();
     await settle();
     expect(mainWakes(fake)).toHaveLength(2);
   });
@@ -5387,7 +5430,7 @@ describe("notice.append", () => {
     await append(fake, { agentId: WAITING, mark: MARK, text: "a" });
     await append(fake, { agentId: WAITING, mark: MARK, text: "b" });
     expect(fake.agentSends).toHaveLength(1);
-    deadlineOf(fake).fn();
+    lastDeadlineOf(fake).fn();
     await settle();
     expect(fake.agentSends).toHaveLength(2);
   });
@@ -5401,12 +5444,129 @@ describe("notice.append", () => {
     await append(fake, { agentId: RUNNING, mark: MARK, text: "a" });
     await append(fake, { agentId: RUNNING, mark: MARK, text: "b" });
     expect(fake.agentSends).toHaveLength(1);
-    deadlineOf(fake).fn();
+    lastDeadlineOf(fake).fn();
     await settle();
     expect(fake.agentSends).toHaveLength(1);
     await turnComplete(fake, RUNNING);
     expect(fake.agentSends).toHaveLength(2);
   });
+
+  // 最初の応答の起床: 送信は成功したが turn が開始しなかった場合も、送信が失敗した場合も、
+  // 後続の応答が無くとも、その応答の期限で再送する。
+  test("the first response's wake that started no turn is sent again at its deadline", async () => {
+    const fake = await started();
+    await append(fake, { mark: MARK, text: "a" });
+    expect(mainWakes(fake)).toHaveLength(1);
+    fired(deadlineOf(fake));
+    await settle();
+    expect(mainWakes(fake)).toHaveLength(2);
+    // 期限による送信は応答ごとに 1 回のみ。
+    expect(activeDeadlines(fake)).toEqual([]);
+  });
+
+  test("the first response's wake that failed is sent again at its deadline", async () => {
+    const fake = fakeEngine({ daemon: async () => ({ ok: true, woken: false }) });
+    await startedSession(fake);
+    await append(fake, { mark: MARK, text: "a" });
+    expect(mainWakes(fake)).toHaveLength(1);
+    fired(deadlineOf(fake));
+    await settle();
+    expect(mainWakes(fake)).toHaveLength(2);
+  });
+
+  test("an agent's first wake not delivered is sent again at its deadline", async () => {
+    const fake = await started();
+    let isRefused = true;
+    fake.$.session = {
+      ...fake.$.session,
+      send: async ({ to, text }) => {
+        if (isRefused) {
+          isRefused = false;
+          return { isDelivered: false, reason: "busy" };
+        }
+        fake.agentSends.push({ agentId: to.agentId, text });
+        return { isDelivered: true };
+      },
+    };
+    await append(fake, { agentId: WAITING, mark: MARK, text: "a" });
+    expect(fake.agentSends).toEqual([]);
+    fired(deadlineOf(fake));
+    await settle();
+    expect(fake.agentSends).toEqual([{ agentId: WAITING, text: "." }]);
+  });
+
+  // 最初の応答の期限と後続の応答の期限で、二重に起床させない: 期限で再送した時点で、
+  // 監視中の応答の期限を設定し直す。
+  test("the first response's deadline and a later one's do not wake the loop twice", async () => {
+    const fake = await started();
+    await append(fake, { mark: MARK, text: "a" });
+    await append(fake, { mark: MARK, text: "b" });
+    const [first, later] = activeDeadlines(fake);
+    if (first === undefined || later === undefined) throw new Error("two deadlines expected");
+    fired(first);
+    await settle();
+    expect(mainWakes(fake)).toHaveLength(2);
+    expect(later.cancelled).toBe(true);
+    expect(activeDeadlines(fake)).toHaveLength(1);
+    await turnStart(fake);
+    expect(activeDeadlines(fake)).toEqual([]);
+  });
+
+  // 起床の送信の結果が判明する前に到達した応答: 失敗が判明した時点で 1 回のみ送信する。
+  test("responses reaching the main loop before its wake failed are woken once when it fails", async () => {
+    const answers: ((answer: JsonObject) => void)[] = [];
+    const fake = fakeEngine({
+      daemon: (body): Promise<JsonObject> =>
+        body.op === "agy_wake"
+          ? new Promise((resolve) => answers.push(resolve))
+          : Promise.resolve({ ok: false, error: { code: "x", msg: "x" } }),
+    });
+    await startedSession(fake);
+    await append(fake, { mark: MARK, text: "a" });
+    await append(fake, { mark: MARK, text: "b" });
+    expect(mainWakes(fake)).toHaveLength(1);
+    answers[0]?.({ ok: true, woken: false });
+    for (let i = 0; i < 5 && mainWakes(fake).length < 2; i++) await settle();
+    expect(mainWakes(fake)).toHaveLength(2);
+    // 改めての送信も失敗した: それ以上は送信せず、期限に任せる。
+    answers[1]?.({ ok: true, woken: false });
+    await settle();
+    await settle();
+    expect(mainWakes(fake)).toHaveLength(2);
+    expect(activeDeadlines(fake)).toHaveLength(2);
+  });
+
+  test("responses kept for an agent before its wake failed are woken once when it fails", async () => {
+    const fake = await started();
+    const answers: ((sent: { isDelivered: false; reason: string }) => void)[] = [];
+    fake.$.session = {
+      ...fake.$.session,
+      send: ({ to, text }) => {
+        fake.agentSends.push({ agentId: to.agentId, text });
+        return new Promise((resolve) => answers.push(resolve));
+      },
+    };
+    await append(fake, { agentId: WAITING, mark: MARK, text: "a" });
+    await append(fake, { agentId: WAITING, mark: MARK, text: "b" });
+    expect(fake.agentSends).toHaveLength(1);
+    answers[0]?.({ isDelivered: false, reason: "busy" });
+    await settle();
+    expect(fake.agentSends).toHaveLength(2);
+  });
+
+  // セッションの id が変わった (/clear、セッション内の /resume): module は読み込み直され
+  // ないため、旧 id への起床待ちが新しい id への応答の起床を止めないよう解除する。
+  for (const reason of ["clear", "resume"]) {
+    test(`a main wake waiting from before /${reason} does not hold back the next session's`, async () => {
+      const fake = await started();
+      await append(fake, { mark: MARK, text: "a" });
+      expect(mainWakes(fake)).toHaveLength(1);
+      await fire(fake, "session.end", { reason }, async () => ({}));
+      expect(activeDeadlines(fake)).toEqual([]);
+      await append(fake, { mark: MARK, text: "b" });
+      expect(mainWakes(fake)).toHaveLength(2);
+    });
+  }
 
   // turn.complete の next が失敗しても、判定は event の前に完了している。
   test("the turn's end wakes the loop even when the event beneath fails", async () => {

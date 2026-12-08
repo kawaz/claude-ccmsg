@@ -49,6 +49,7 @@ import {
   loopStepped,
   loopTurnEnded,
   loopTurnStarted,
+  mainSessionLeft,
   toolResultHeard,
 } from "./agy-wake.ts";
 import {
@@ -288,6 +289,11 @@ export function registerBus(on: On, state: BusState): void {
       concern("request-override", SessionEndInputSchema, {
         when: (input) => changesSessionId(input.reason),
         before: () => overridesDropped($, state),
+      }),
+      // 旧 id の会話への agy の応答の監視と起床待ちを解除する (DR-0066 K16、agy-wake.ts)。
+      concern("agy-wake", SessionEndInputSchema, {
+        when: (input) => changesSessionId(input.reason),
+        before: () => mainSessionLeft(state),
       }),
     ]),
   ).catch(async (_$, e, next) => next(e));

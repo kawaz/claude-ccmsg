@@ -3181,19 +3181,22 @@ function responseHeld($, state, to) {
 }
 function wakeOrAwait($, state, to) {
   if (!state.agyWoken.has(to.agentId)) {
-    sendWake($, state, to);
+    watch($, state, { ...to });
+    sendWake($, state, to, { retryOnFailure: true });
     return;
   }
-  watch($, state, { ...to, builtAfter: "turnStart" });
+  watch($, state, to.agentId === undefined ? { ...to } : { ...to, builtAfter: "wake" });
 }
 function watch($, state, unread) {
-  const watched = {
-    ...unread,
-    deadline: $.clock.after(AGY_WAKE_DEADLINE_MS, () => {
-      deadlinePassed($, state, watched);
-    })
-  };
+  const watched = { ...unread, deadline: { cancel: () => {} } };
+  arm($, state, watched);
   state.agyUnread.push(watched);
+}
+function arm($, state, unread) {
+  unread.deadline.cancel();
+  unread.deadline = $.clock.after(AGY_WAKE_DEADLINE_MS, () => {
+    deadlinePassed($, state, unread);
+  });
 }
 function loopStepped(state, input) {
   const { index } = input;
@@ -3206,7 +3209,7 @@ function loopStepped(state, input) {
       unread.deadline.cancel();
       return false;
     }
-    if ((after === undefined || after === "turnStart") && index !== undefined) {
+    if ((after === undefined || after === "wake") && index !== undefined) {
       unread.builtAfter = index;
     }
     return true;
@@ -3224,7 +3227,7 @@ function loopTurnStarted(state, input) {
     state.agyAgentTurns.set(agentId, true);
   state.agyWoken.delete(agentId);
   state.agyUnread = state.agyUnread.filter((unread) => {
-    if (unread.agentId !== agentId || unread.builtAfter !== "turnStart")
+    if (unread.agentId !== agentId || unread.builtAfter !== "wake")
       return true;
     unread.deadline.cancel();
     return false;
@@ -3238,14 +3241,24 @@ function loopTurnEnded($, state, input) {
   const ended = state.agyUnread.filter((unread) => unread.agentId === agentId);
   if (ended.length === 0)
     return;
-  state.agyUnread = state.agyUnread.filter((unread) => unread.agentId !== agentId);
-  for (const unread of ended)
-    unread.deadline.cancel();
-  if (input.reason === ABORTED)
+  if (input.reason === ABORTED) {
+    state.agyUnread = state.agyUnread.filter((unread) => unread.agentId !== agentId);
+    for (const unread of ended)
+      unread.deadline.cancel();
     return;
-  for (const sid of new Set(ended.map((unread) => unread.sid))) {
-    sendWake($, state, { sid, ...agentId !== undefined ? { agentId } : {} });
   }
+  for (const sid of new Set(ended.map((unread) => unread.sid))) {
+    sendWake($, state, { sid, ...agentId !== undefined ? { agentId } : {} }, { retryOnFailure: true });
+  }
+}
+function mainSessionLeft(state) {
+  state.agyWoken.delete(undefined);
+  state.agyUnread = state.agyUnread.filter((unread) => {
+    if (unread.agentId !== undefined)
+      return true;
+    unread.deadline.cancel();
+    return false;
+  });
 }
 async function deadlinePassed($, state, unread) {
   if (!state.agyUnread.includes(unread))
@@ -3255,7 +3268,7 @@ async function deadlinePassed($, state, unread) {
   if (!state.agyUnread.includes(unread))
     return;
   state.agyUnread = state.agyUnread.filter((u) => u !== unread);
-  await sendWake($, state, unread);
+  await sendWake($, state, unread, { retryOnFailure: true });
 }
 async function isInTurn($, state, agentId) {
   if (agentId === undefined)
@@ -3267,12 +3280,21 @@ async function isInTurn($, state, agentId) {
     return false;
   }
 }
-async function sendWake($, state, to) {
+async function sendWake($, state, to, options) {
   const sent = Symbol("agy wake");
   state.agyWoken.set(to.agentId, sent);
+  const covered = state.agyUnread.filter((unread) => unread.agentId === to.agentId && unread.sid === to.sid);
+  for (const unread of covered) {
+    unread.builtAfter = "wake";
+    arm($, state, unread);
+  }
   const isSent = await wakeLoop($, state, to);
-  if (!isSent && state.agyWoken.get(to.agentId) === sent)
-    state.agyWoken.delete(to.agentId);
+  if (isSent || state.agyWoken.get(to.agentId) !== sent)
+    return;
+  state.agyWoken.delete(to.agentId);
+  const arrived = state.agyUnread.some((unread) => unread.agentId === to.agentId && unread.sid === to.sid && !covered.includes(unread));
+  if (arrived && options.retryOnFailure)
+    await sendWake($, state, to, { retryOnFailure: false });
 }
 async function wakeLoop($, state, to) {
   if (to.agentId !== undefined) {
@@ -4677,6 +4699,10 @@ function registerBus(on, state) {
     concern("request-override", SessionEndInputSchema, {
       when: (input) => changesSessionId(input.reason),
       before: () => overridesDropped($, state)
+    }),
+    concern("agy-wake", SessionEndInputSchema, {
+      when: (input) => changesSessionId(input.reason),
+      before: () => mainSessionLeft(state)
     })
   ])).catch(async (_$, e, next) => next(e));
   on("command.run", async ($, e, next) => fanOut($, e, next, "command.run", [
