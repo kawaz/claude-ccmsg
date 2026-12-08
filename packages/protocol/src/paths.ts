@@ -132,6 +132,20 @@ export function sidecarSocketName(sid: string, runId: string): string {
   return `${sid}.${runId}.sock`;
 }
 
+/** The environment variables resolvePaths reads, besides the home directory
+ * the OS gives: the ones that decide where the daemon's socket, state, config
+ * and data are. A process that is to find the same daemon as another has to
+ * have the same values of these (and none where the other has none), which
+ * is what the launchd job of `ccmsg service register` keeps (DR-0074 §10). */
+export const PATH_ENV_KEYS = [
+  "CCMSG_STATE_DIR",
+  "XDG_STATE_HOME",
+  "CCMSG_CONFIG_DIR",
+  "XDG_CONFIG_HOME",
+  "CCMSG_DATA_DIR",
+  "XDG_DATA_HOME",
+] as const;
+
 function home(): string {
   return os.homedir();
 }

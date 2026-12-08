@@ -5,16 +5,20 @@
 // the current one (client-driven upgrade, DR-0002 §4, newer-wins policy per
 // docs/issue/archive/2026-07-10-daemon-version-flapping-on-gradual-rollout.md:
 // a same-or-newer daemon is left alone so old and new clients don't fight over
-// which version should run during a gradual plugin rollout).
+// which version should run during a gradual plugin rollout). A daemon left in
+// an earlier macOS login is replaced the same way by a client of the login
+// the user is logged in at now (DR-0074 §10).
 import * as fs from "node:fs";
 import type { Socket } from "bun";
 import {
   compareVersions,
   PROTOCOL_VERSION,
   readDaemonFrame,
+  sameLogin,
   VERSION,
   type DaemonFrame,
   type Identity,
+  type LoginIdentity,
   type Paths,
   type ReplyOf,
   type RequestInput,
@@ -25,6 +29,7 @@ import {
   withoutEnvPatterns,
 } from "@ccmsg/daemon/env-patterns";
 import { userTempDir, withTmpdir } from "@ccmsg/daemon/user-temp-dir";
+import { type GuiAsidRead, ownLogin, readUsersGuiAsid } from "@ccmsg/daemon/login-identity";
 
 type ReplyFrame = Extract<DaemonFrame, { kind: "reply" }>;
 
@@ -247,7 +252,8 @@ function daemonSpawnCmd(): string[] {
   return [exec, "daemon", "run"];
 }
 
-function spawnDaemon(): Bun.Subprocess<"ignore", "ignore", "ignore"> {
+/** Spawn the daemon with `env` as the environment it starts from. */
+function spawnDaemon(env: NodeJS.ProcessEnv): Bun.Subprocess<"ignore", "ignore", "ignore"> {
   const cmd = daemonSpawnCmd();
   const proc = Bun.spawn(cmd, {
     stdin: "ignore",
@@ -262,10 +268,7 @@ function spawnDaemon(): Bun.Subprocess<"ignore", "ignore", "ignore"> {
     // repos) are its own, while the daemon outlives it, keeps attachments
     // under its TMPDIR (DR-0015 §2.1) and hands its environment to every
     // launch, say command and `claude update`.
-    env: withTmpdir(
-      withoutEnvPatterns(process.env, SESSION_ENV_CLEAN, SESSION_ENV_KEEP),
-      userTempDir(),
-    ),
+    env: withTmpdir(withoutEnvPatterns(env, SESSION_ENV_CLEAN, SESSION_ENV_KEEP), userTempDir()),
     // Without this, the child inherits the spawning process's process group
     // (verified empirically: Bun.spawn does not setpgid by default). The
     // daemon is meant to outlive whichever session happened to spawn it —
@@ -319,12 +322,12 @@ export const SPAWN_RETRY_DELAYS_MS = [25, 50, 100, 150, 250, 400, 600, 800, 1000
  * an invalid CCMSG_HTTP_ALLOW) is reported with the lines it logged, since its
  * own stderr goes nowhere. One that exits cleanly lost the startup lock to
  * another daemon coming up, which the retries then reach. */
-async function connectWithSpawn(paths: Paths): Promise<Client> {
+async function connectWithSpawn(paths: Paths, env: NodeJS.ProcessEnv): Promise<Client> {
   const c = await tryConnect(paths.sock);
   if (c) return c;
   const logFrom = logSize(paths.log);
   const spawned: { exitCode: number | null } = { exitCode: null };
-  void spawnDaemon().exited.then((code) => {
+  void spawnDaemon(env).exited.then((code) => {
     spawned.exitCode = code;
   });
   for (const delay of SPAWN_RETRY_DELAYS_MS) {
@@ -389,8 +392,14 @@ async function daemonVersionOf(
  * update that moves the protocol's major (DR-0002 §4) leaves running a daemon
  * that refuses every hello of the new major, and replacing it is what makes
  * the new clients work. */
-export async function ensureDaemon(paths: Paths, identity: Identity): Promise<Client> {
-  let client = await connectWithSpawn(paths);
+export async function ensureDaemon(
+  paths: Paths,
+  identity: Identity,
+  /** The environment a daemon this spawns starts from: this process's, or
+   * the one `ccmsg service run` read from the login shell. */
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Client> {
+  let client = await connectWithSpawn(paths, env);
   let hello = await client.request(helloRequest(identity));
   const daemonVersion = await daemonVersionOf(client, hello);
   if (daemonVersion !== undefined && compareVersions(VERSION, daemonVersion) > 0) {
@@ -403,11 +412,49 @@ export async function ensureDaemon(paths: Paths, identity: Identity): Promise<Cl
     }
     client.close();
     await waitDaemonGone(paths.sock);
-    client = await connectWithSpawn(paths);
+    client = await connectWithSpawn(paths, env);
+    hello = await client.request(helloRequest(identity));
+  }
+  if (hello.ok && (await replacesForLogin(hello.login))) {
+    // The daemon runs in another login than this process, which runs in the
+    // login the user is logged in at now: it is replaced by one this process
+    // starts, in that login (DR-0074 §10).
+    try {
+      await client.request({ op: "shutdown", reason: "login" });
+    } catch {
+      // it may close the connection without replying; that's fine
+    }
+    client.close();
+    await waitDaemonGone(paths.sock);
+    client = await connectWithSpawn(paths, env);
     hello = await client.request(helloRequest(identity));
   }
   if (!hello.ok) throw new Error(`ccmsg: hello handshake failed: ${hello.error.msg}`);
   return client;
+}
+
+/** Whether a client in login `own` replaces a daemon in login `daemon`
+ * (DR-0074 §10): when the two differ and `own` is the login the user is
+ * logged in at now (`current`, the GUI login's asid). A client left in an
+ * earlier login, or one of a remote terminal, leaves the daemon as it is, so
+ * that it never puts a daemon of the current login back into an earlier one.
+ * A daemon that says no login (an OS other than macOS, a build before
+ * DR-0074, which the version check replaces) is left as it is. */
+export function replacesDaemonForLogin(
+  daemon: LoginIdentity | undefined,
+  own: LoginIdentity | undefined,
+  current: GuiAsidRead,
+): boolean {
+  if (daemon === undefined || own === undefined || sameLogin(daemon, own)) return false;
+  return current.state === "known" && current.asid === own.asid;
+}
+
+/** replacesDaemonForLogin for this process, the GUI login read (launchctl)
+ * only when the daemon's login is not this process's. */
+async function replacesForLogin(daemon: LoginIdentity | undefined): Promise<boolean> {
+  const own = ownLogin();
+  if (daemon === undefined || own === undefined || sameLogin(daemon, own)) return false;
+  return replacesDaemonForLogin(daemon, own, await readUsersGuiAsid());
 }
 
 /** Connect only if a daemon is already running (does not spawn). Used by `daemon stop`/`status`. */

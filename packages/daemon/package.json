@@ -8,6 +8,8 @@
     ".": "./src/server.ts",
     "./env-patterns": "./src/env-patterns.ts",
     "./launch-context": "./src/launch-context.ts",
+    "./log": "./src/log.ts",
+    "./login-identity": "./src/login-identity.ts",
     "./run": "./src/run.ts",
     "./session-dump": "./src/session-dump.ts",
     "./user-temp-dir": "./src/user-temp-dir.ts"

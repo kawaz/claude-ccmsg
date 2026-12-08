@@ -40,7 +40,7 @@ flowchart TD
 - **ensure-daemon の基本フロー**: daemon と通信する CLI コマンドは接続前に `ensureDaemon` (`packages/cli/src/client.ts`) を通る。connect に成功すればそのまま使い、失敗すれば spawn 手順へ進む。正常時のコストは connect 試行 1 回で済む [kawaz「軽量静寂にチェック+自動起動」]。稼働中の daemon にだけ用があるコマンド (`status`、`daemon stop`、`secret`) は自動起動しない
 - **起動トリガ**: CLI を呼ぶのはユーザ (端末や justfile の `ccmsg notify` 等) と hooks module である。hooks module が daemon を起動しうる CLI を呼ぶのは、セッション開始時および `/clear`・`/resume` 時の `ccmsg sidecar begin` のみ (state file を書き込み、daemon を起動し、古ければ置き換える。[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §2)
 - **セッション常駐経路は daemon を起動しない**: module と daemon のやりとり (`send` / `peers` / `launch` / `permit` / `comment_reply` の各 tool、セッション事実、会話行、案内、daemon からの依頼と返答) は、module が常駐させる中継プロセス (`ccmsg sidecar pipe`) 経由で行う ([DR-0071](./DR-0071-module-pipe-connection.md))。daemon 不在時、中継プロセスは接続できずに終了し、module は daemon を起動せず再接続を繰り返す。その間の tool は何もせず不在エラーを返す ([DR-0046](./DR-0046-module-op-over-http.md) §6 の文)。ユーザが手動停止した daemon を、セッション存続中の常駐経路が蘇らせないためである
-- **外部 supervisor 不使用**: launchd / systemd への登録は行わない。[保留] 将来必要性が観測されたら opt-in で追加する
+- **外部 supervisor 不使用**: launchd / systemd に daemon を常駐させて監視させること (`KeepAlive` 等) は行わない。macOS では、ログイン時に daemon を 1 回起動するジョブを opt-in で登録できる (`ccmsg service register`、[DR-0074](./DR-0074-macos-login-identity.md) §10)。ジョブは daemon を常駐させず、停止した daemon の起動と版の入れ替えは本節と §4 のクライアントが行う
 - **spawn する daemon の環境変数** (実装: `packages/daemon/src/env-patterns.ts`、`packages/daemon/src/user-temp-dir.ts`):
   - CLI は自身の環境から `CLAUDE*`・`ANTHROPIC_*`・`AI_AGENT` に一致するキー (`CLAUDE_CONFIG_DIR` を除く) を除外し、`TMPDIR` を OS の利用者ごとの一時ディレクトリに置き換えて daemon へ渡す。除外パターンは起動コマンドの `clean_env` / `keep_env` の既定 ([DR-0018](./DR-0018-session-launcher.md) §3.1) と同一である
   - **Claude / Anthropic 系を除外する理由**: セッション内で CLI が呼ばれた場合、環境にはそのセッション固有の変数 (session id、messaging socket / token、`CLAUDE_CODE_CHILD_SESSION` 等) や config dir の settings の `env` が含まれる。daemon は生存中ずっとそれを保持して起動コマンド・say コマンド・`claude update` へ継承させるため、起動先が起動元セッションを名乗ったり、対話の claude が transcript とセッション記録を書かなくなる問題が生じる ([findings 2026-11-25-daemon-inherited-env](../findings/2026-11-25-daemon-inherited-env.md))。daemon 自身はこれらを参照しない
@@ -60,6 +60,7 @@ flowchart TD
 
 - daemon は `hello` / `pong` 応答に自身の `version` を含める
 - **newer-wins アップグレード**: クライアントは自身の version と daemon の version を `@ccmsg/protocol` の `compareVersions` で比較し、**クライアントの方が厳密に新しい場合のみ** `{op:"shutdown", reason:"upgrade"}` を送って graceful stop させ、ensure 手順で新 version を spawn する。daemon が同じか新しければ何もしない。newer-wins にするのは、gradual rollout で新旧クライアントが同時接触した際に降格し合うフラッピングを防ぐためである
+- **ログインの入れ替え**: 版の比較の後に、クライアントは daemon の macOS のログイン (`hello` 応答の `login`) と自身のログインを比較し、異なり、かつ自身が現在のログインに属する場合に `{op:"shutdown", reason:"login"}` で入れ替える ([DR-0074](./DR-0074-macos-login-identity.md) §10 の経路 A)
 - **major 変更時の version 取得**: daemon の version は通常 `hello` 応答から読むが、`hello` が拒否された場合 (protocol の major が異なる旧 daemon) は `hello` 不要の `ping` 応答から読む。protocol major を上げた plugin へ更新した直後は旧 daemon が新クライアントの `hello` をすべて拒否するため、`ping` で読まないと入れ替えられない
 - **graceful stop の手順**: 新規受付停止 → 接続中クライアントへ `{ev:"restarting"}` 送信 → 後継 daemon と競合する全資源 (listen port、pid file、lock 等) の解放 → UDS listener 停止 → exit。UDS 接続不能が旧 daemon 停止完了の唯一の境界であるため、UDS close は競合資源の解放の最後に行う。socket pathname の削除はロックを獲得した後継 daemon の起動時 cleanup に委ねる。module は中継プロセスを開き直し、後継 daemon へ名乗り直す ([DR-0071](./DR-0071-module-pipe-connection.md) §3)
 - **plugin 更新後の反映タイミング**: 新 CLI と旧常駐 daemon の差は、新版の CLI が次に daemon へ接触した時点 (次のセッション開始時の `sidecar begin`、またはユーザの CLI 実行) で解消される。module の中継プロセスは daemon を置き換えない (§2) ため、それまでは旧 daemon が動き続ける。即座に揃えたい場合はユーザが `ccmsg daemon restart` を実行する
@@ -110,7 +111,7 @@ daemon とクライアント間の契約 (`packages/protocol` のスキーマ) �
 
 | 案 | 判定・理由 |
 |---|---|
-| launchd / systemd 常駐 | 不採用 (MVP)。インストール手順が増えて「意識せず使える」要件に反する。lazy spawn (§2) で回復性は十分 |
+| launchd / systemd 常駐 (`KeepAlive` による監視、または登録を必須にする) | 不採用。インストール手順が増えて「意識せず使える」要件に反し、launchd が旧い版を起動し直すとクライアントによる版の入れ替え (§4) と競合する。lazy spawn (§2) で回復性は十分。ログイン時に 1 回起動する opt-in の登録 (`ccmsg service`、[DR-0074](./DR-0074-macos-login-identity.md) §10) は常駐の監視ではなく、この判断と両立する |
 | daemon の自己 version 監視 (バイナリ mtime watch 等) | 不採用。更新は必ずクライアント接触を伴うため、クライアント主導の比較の方が単純かつ確実 |
 | version 不一致を等値比較で判定 | 不採用。gradual rollout で新旧クライアントが同時接触するとフラッピングする ([docs/issue/archive/2026-07-10-daemon-version-flapping-on-gradual-rollout.md](../issue/archive/2026-07-10-daemon-version-flapping-on-gradual-rollout.md))。newer-wins (§4) を採用 |
 | daemon 更新時に subscribe を自動再起動 / 張り直し案内を出す | 不採用。通知と再接続が毎回セッションのコンテキストを浪費する (§4) |

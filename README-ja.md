@@ -70,6 +70,20 @@ just install-launcher <dest>     # 任意のパスに配置
 - launchd など `CLAUDE_CONFIG_DIR` を引き継がない環境で `~/.claude` 以外を使う場合は、`CLAUDE_CONFIG_DIR` を明示する
 - `install-launcher` は既存のランチャー以外を上書きしない。プラグイン自身の `bin/ccmsg` は自バージョンの CLI のみを起動し、`PATH` 上の `ccmsg` は参照しない（[DR-0032](./docs/decisions/DR-0032-repo-split-protocol-first.md) §2.2-4）
 
+### ログイン時に daemon を起動する（macOS、opt-in）
+
+登録しない場合、daemon はセッションまたは `ccmsg` コマンドが最初に必要とした時点で起動する。macOS にログインした時点から daemon を動作させる場合（再起動の後、および以前のログインに残った daemon の入れ替え）は、launchd のジョブを登録する。ジョブは上記の PATH ランチャーを経由するため、先にランチャーを配置する。
+
+```bash
+ccmsg service register           # ~/Library/LaunchAgents/com.github.kawaz.claude-ccmsg.daemon.plist を書いて読み込む
+ccmsg service status             # {registered, loaded}
+ccmsg service unregister         # ジョブを解除して plist を削除する
+```
+
+- ログインのたびに、ジョブはログインシェルの環境を 1 回取得し（`$SHELL -lic`、10 秒で打ち切る）、その環境で daemon を起動する。常駐の監視はしない（`KeepAlive` を設定しない）。停止した daemon は次のクライアントが起動し、新しい版の daemon への入れ替えも従来どおりクライアントが行う
+- plist には、登録したシェルの `CLAUDE_CONFIG_DIR` と、daemon のファイルの場所を決める変数（`CCMSG_STATE_DIR`・`CCMSG_CONFIG_DIR`・`CCMSG_DATA_DIR`・`XDG_STATE_HOME`・`XDG_CONFIG_HOME`・`XDG_DATA_HOME`）を記載する。異なる値のシェルから登録し直すと差分を示して拒否し、`--force` で置き換える
+- 登録の時点でジョブが 1 回実行される。このログインで動作中の daemon は、同じ版か新しい版であればそのまま残る。詳細は [DR-0074](./docs/decisions/DR-0074-macos-login-identity.md) §10
+
 ## Web UI
 
 daemon は既定で `http://127.0.0.1:8642` に Web UI を配信する。

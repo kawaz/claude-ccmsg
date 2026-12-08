@@ -70,6 +70,20 @@ just install-launcher <dest>     # install to a custom path
 - Callers that do not inherit `CLAUDE_CONFIG_DIR` (such as launchd) must set it explicitly if using a config directory other than `~/.claude`.
 - `install-launcher` refuses to overwrite anything other than a previous copy of itself. The plugin's own `bin/ccmsg` always runs its matching CLI version and never invokes the `PATH` launcher ([DR-0032](./docs/decisions/DR-0032-repo-split-protocol-first.md) §2.2-4).
 
+### Starting the daemon at login (macOS, opt-in)
+
+Without this, the daemon starts when a session or a `ccmsg` command first needs it. To have it running from the moment you log in to macOS (after a reboot, and in place of a daemon left in an earlier login), register a launchd job. The job goes through the PATH launcher above, so install that first.
+
+```bash
+ccmsg service register           # write ~/Library/LaunchAgents/com.github.kawaz.claude-ccmsg.daemon.plist and load it
+ccmsg service status             # {registered, loaded}
+ccmsg service unregister         # unload the job and remove the plist
+```
+
+- At each login the job reads your login shell's environment once (`$SHELL -lic`, given up after 10 seconds) and starts the daemon in it. It is not kept alive (`KeepAlive` is not set): a daemon that stops is started again by the next client, and newer builds replace older daemons as usual.
+- The plist keeps the registering shell's `CLAUDE_CONFIG_DIR` and the variables that decide where the daemon's files are (`CCMSG_STATE_DIR`, `CCMSG_CONFIG_DIR`, `CCMSG_DATA_DIR`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`). Registering again from a shell with other values is refused with the difference; `--force` replaces the plist.
+- Registering runs the job once right away; a daemon already running in this login, of the same build or a newer one, is left as it is. See [DR-0074](./docs/decisions/DR-0074-macos-login-identity.md) §10.
+
 ## Web UI
 
 The daemon serves the web UI at `http://127.0.0.1:8642` by default.

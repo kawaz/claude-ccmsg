@@ -161,6 +161,22 @@ flags=0x6030
 - 3 節の `login -flp` の試験は、`last` に端末のログインの記録を 1 件残した (`Last login: … on ttys027` と表示された)
 - 2 節・6 節・9 節の launchd のジョブは試験の直後に `bootout` した
 
+### 13. ログイン時のジョブ (`ccmsg service`、DR-0074 §10) の隔離した観測
+
+実装した `ccmsg service run` を、本番と別のラベル (`com.github.kawaz.claude-ccmsg.verify-<pid>`)・別の状態ディレクトリ・`CCMSG_HTTP_BIND=off`・`CCMSG_AGENTS_POLL=off`・`CCMSG_NETWORK_WATCH=off` の plist で `launchctl bootstrap gui/<uid>` し、観測した (2026-12-08、1 回)。ジョブの実行ファイルは、作業コピーの CLI を実行する PATH ランチャーの形のスクリプト。
+
+| 観測 | 結果 |
+|---|---|
+| ジョブの終了 | `launchctl print` で `runs = 1`・`last exit code = 0`・`state = not running` |
+| ジョブの終了後の daemon | 生存。ppid 1、pgid は自身の pid (`AbandonProcessGroup` を真とした plist) |
+| daemon の `asid` | 100023 (GUI のログイン)。daemon.log に `current login: asid 100023 (the daemon's own asid 100023)` |
+| daemon の環境 | ログインシェル (`zsh -lic`) の値 (設定ファイルが設定する `XDG_BIN_HOME`・`SSH_AUTH_SOCK`・`CLAUDE_CONFIG_DIR`)、plist の値 (`CCMSG_HTTP_BIND=off` など)、plist に固定した `CCMSG_STATE_DIR` 等、`TMPDIR` は `getconf DARWIN_USER_TEMP_DIR` の値 |
+| ジョブの再実行 (`launchctl kickstart`) | `runs = 2`。daemon の pid は変化しない (同じログイン・同じ版の daemon はそのまま) |
+| `zsh -lic` の所要時間 | 1.02 秒 (`env -i` に近い環境から実行、別に 0.79 秒) |
+
+- 本番のラベル (`com.github.kawaz.claude-ccmsg.daemon`) では、何もしないランチャーの形のスクリプトで `ccmsg service register`・`status`・`unregister` を実行し、登録・読み込み・差分のある再登録の拒否・解除を確認した。解除の後、`~/Library/LaunchAgents` に plist は無く、`launchctl print gui/<uid>/<label>` は 113 (見つからない) を返した。稼働中の daemon の pid は変化しなかった
+- 未確認: 実際のログアウト・ログインでのジョブの実行と、ログアウトの時に launchd が旧ログインの daemon を終了させるか
+
 ## 未確認の事項
 
 - 実際のログアウト・ログインで、(a) daemon とセッションのプロセスが生存するか (所有者の観測「ccmsg 起動中に mac のログアウト/ログインを行うと色々動作がおかしくなる」は生存を示唆する)、(b) 新しい GUI のログインが別の `asid` を取得するか、(c) 旧ログインの session の `flags` が変化するか、(d) 旧ログインのプロセスから `launchctl print`・`scutil`・`launchctl bootstrap gui/<uid>` が動作するか、(e) `State:/Users/ConsoleUser` の変化の通知が届くか

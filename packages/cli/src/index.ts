@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 // ccmsg CLI. Subcommand style, long options, no-args prints help (per kawaz CLI
 // conventions). These go through ensure-daemon, which starts the daemon when
-// none runs: `peers`, `agents`, `notify`, `stop`, `daemon start` / `restart`
-// and `sidecar begin`. `status`, `daemon stop`, `secret` and `sidecar pipe`
-// only reach a running one, and `dump`, `origins`,
-// `launch-context` and `version` do not reach the daemon (DR-0002 §2).
+// none runs: `peers`, `agents`, `notify`, `stop`, `daemon start` / `restart`,
+// `sidecar begin` and `service run`. `status`, `daemon stop`, `secret` and
+// `sidecar pipe` only reach a running one, and `dump`, `origins`,
+// `launch-context`, `service register` / `unregister` / `status` and
+// `version` do not reach the daemon (DR-0002 §2).
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -43,6 +44,14 @@ import { runPipe } from "./pipe.ts";
 import { type AgentsFormat, agentsTable } from "./agents.ts";
 import { runSecretCommand } from "./secret.ts";
 import { runLaunchContext } from "./launch-context.ts";
+import {
+  registerService,
+  runServiceJob,
+  SERVICE_LABEL,
+  serviceStatus,
+  systemServiceDeps,
+  unregisterService,
+} from "./service.ts";
 
 // --- arg parsing -----------------------------------------------------------
 
@@ -524,6 +533,71 @@ async function runAgents(format: AgentsFormat): Promise<never> {
   process.exit(0);
 }
 
+const SERVICE_HELP = `ccmsg service — start the daemon when you log in to macOS (a launchd job, opt-in)
+
+Usage:
+  ccmsg service <command> [options]
+
+Commands:
+  register [--force]   Write ~/Library/LaunchAgents/${SERVICE_LABEL}.plist and
+                       load it into your GUI login (launchctl bootstrap). At each
+                       login the job reads your login shell's environment
+                       ($SHELL -lic) and starts the daemon in it, replacing one
+                       left in an earlier login. It is not kept alive: the next
+                       client starts a daemon that stops. The job runs ccmsg
+                       through the PATH launcher (just install-launcher), with
+                       this shell's CLAUDE_CONFIG_DIR and the variables that
+                       decide where the daemon's files are. Loading it runs the
+                       job once now, which leaves a daemon of this login as it
+                       is. A plist registered with other values is kept unless
+                       --force
+  unregister           Unload the job (launchctl bootout) and remove its plist
+  status               Whether the plist is there (registered) and launchd holds
+                       the job (loaded)
+  run                  What the job runs. Not for direct use
+
+Options:
+  --force              register: replace a plist registered with other values
+  -h, --help           Show this help
+
+macOS only: on another OS each command exits 1 with the reason.
+`;
+
+/** `ccmsg service <register|unregister|status|run>` (service.ts). */
+async function runServiceCommand(
+  positionals: string[],
+  opts: Record<string, string | boolean>,
+): Promise<void> {
+  const sub = positionals[0];
+  if (sub === undefined || opts.help === true) {
+    process.stdout.write(SERVICE_HELP);
+    return;
+  }
+  if (positionals[1] !== undefined) {
+    throw new Error(`unexpected argument "${positionals[1]}"\n  usage: ccmsg service ${sub}`);
+  }
+  const deps = systemServiceDeps();
+  switch (sub) {
+    case "register":
+      process.exit(output(await registerService(deps, opts.force === true)));
+      return;
+    case "unregister":
+      process.exit(output(await unregisterService(deps)));
+      return;
+    case "status":
+      process.exit(output(await serviceStatus(deps)));
+      return;
+    case "run":
+      process.exit(output(await runServiceJob()));
+      return;
+    default:
+      process.stderr.write(`ccmsg: unknown service command '${sub}'\n\n`);
+      process.stderr.write(SERVICE_HELP);
+      process.exitCode = 1;
+      return;
+  }
+}
+
 async function handleDaemon(
   positionals: string[],
   opts: Record<string, string | boolean>,
@@ -646,6 +720,11 @@ Commands:
                                takes effect, since configuration is read once
                                at startup. Starts the daemon if none was running.
                                Live sessions and webui tabs reattach on their own
+  service register             macOS: start the daemon when you log in, through
+                               a launchd job (opt-in). See ccmsg service --help
+  service unregister           macOS: remove that launchd job
+  service status               macOS: whether that launchd job is registered
+                               and loaded
 
 Command Options:
   --since <value>              dump: inclusive lower bound — an ISO 8601 timestamp with
@@ -674,7 +753,9 @@ Command Options:
   --text <text>                notify: notification text
   --foreground                 daemon run: also log to stderr
   --force                      stop: escalate to a single SIGKILL instead of
-                               the graceful two-shot SIGTERM sequence
+                               the graceful two-shot SIGTERM sequence.
+                               service register: replace a plist registered
+                               with other values
   --continue                   launch-context: the launch is claude --continue
   --print                      launch-context: with --continue, claude -p --continue
   --resume <session-id>        launch-context: the launch is claude --resume <id>
@@ -757,6 +838,13 @@ async function main(): Promise<void> {
   // The same for `ccmsg secret --help`, and its id is taken as it stands.
   if (argv[0] === "secret") {
     await runSecretCommand(argv.slice(1));
+    return;
+  }
+  // The same for `ccmsg service --help`. It reads no session identity: the
+  // launchd job it registers runs as no session.
+  if (argv[0] === "service") {
+    const { positionals, opts } = parseArgs(argv.slice(1));
+    await runServiceCommand(positionals, opts);
     return;
   }
   // The same for `ccmsg launch-context --help`. It reads no session identity

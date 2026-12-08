@@ -1,6 +1,6 @@
 # DR-0074: セッションと daemon が属する macOS のログイン (`bootsessionuuid` と `asid`) を保持し、「現在のログイン」との違いを警告し、daemon を現在のログインで起動し直す
 
-- Status: Accepted (2026-12-08) — §1〜§5 と Q1〜Q4・Q7 は kawaz 裁定済み (2026-12-08)。Q5・Q6 (§10) は未決 — 🟡 部分実装 (済み: §6〜§9、§12 (shutdown の `reason: "login"` を除く)、§13。残り: §10、§12 の shutdown の `reason: "login"`、§14・§15 の Web UI)
+- Status: Accepted (2026-12-08) — §1〜§5 と Q1〜Q7 は kawaz 裁定済み (2026-12-08) — 🟡 部分実装 (済み: §6〜§13、§16。残り: §14・§15 の Web UI)
 - Date: 2026-12-08
 
 「Decision」は kawaz 2026-12-08 の要件をそのまま記載したものと、未決の問いへの裁定 (「裁定」)。「Decision の細部 (起草者 2026-12-08)」は、要件を実現するために起草者が設計したもので、裁定で確定した部分はその節に記載する。調査の記録は [findings 2026-12-08-macos-login-identity](../findings/2026-12-08-macos-login-identity.md) (以下 findings) にある。本 DR で「ログイン」は `bootsessionuuid` と `asid` の組を指し、「現在のログイン」は daemon と同じ利用者の GUI のログインを指す (§9)。
@@ -86,17 +86,19 @@ kawaz 2026-12-08 の要件。原文:
 
 ### 裁定 (kawaz 2026-12-08)
 
-起草時の「未決」のうち次を裁定した。各項目の比較は Alternatives Considered に記載する。
+起草時の「未決」を次のとおり裁定した。各項目の比較は Alternatives Considered に記載する。
 
 - **Q1 = A (各セッションの `asid` の取得経路)**: daemon が run の接続の相手から `getsockopt(SOL_LOCAL, LOCAL_PEERTOKEN)` で読み取る。§7 の設計が確定した
 - **Q2 = C (「現在のログイン」の定義)**: daemon と同じ利用者の GUI のログイン (launchd の `gui/<uid>`) とする。§9 の定義が確定した
 - **Q3 = A (「現在のログイン」の読み取り手段)**: `launchctl print user/<uid>` の `gui asid` の行から読み取る。§9 の 3 つの結果 (既知・ログインなし・不明) とともに確定した
 - **Q4 = A (変化の検出の方式)**: §9 の契機 (daemon と別の `asid` の接続、Web UI の接続、セッションの起動の直前) と 60 秒ごとの読み取りとする
+- **Q5 (daemon を入れ替える経路)**: 経路 A (クライアントによる入れ替え) と、launchd でのログイン時の daemon の起動 (`ccmsg service`) とする。原文: 「そもそも再起動後に手動で起動しなきゃならないのが不便だったのですが、ユーザがログイン時にlaunchdでdaemon起動するのはだめなん？」。起草時の経路 B (daemon が登録する一時ジョブ) は採用しない。§10 が確定した
+- **Q6 (一時ジョブの環境変数から除く値)**: 経路 B を採用しないため不要。ログイン時のジョブの環境変数は、ユーザのログインシェルを介して取得する (§10)
 - **Q7 (GUI のログイン以外で起動したセッション)**: 遠隔接続の端末などで起動したセッションも警告の対象とする。警告の文は、ログアウト・ログインで旧ログインに残ったセッションにも、遠隔接続のセッションにも成立する文にする (基本形: 「このセッションのプロセスは、現在のログインとは別のログインで起動しています」)。§14・§15 の文はこの形とする
 
 ## Decision の細部 (起草者 2026-12-08)
 
-この節のうち、§7 の取得経路 (Q1)、§9 の「現在のログイン」の定義・読み取り手段・3 つの結果・契機と 60 秒の読み取り (Q2〜Q4)、§14・§15 の警告の対象と文の形 (Q7) は裁定で確定した。それ以外 (§6 の値の形、§8 の読み取り手段、§9 の実装の細部、§11、§12 の項目名、§13 の出力の形、§14・§15 の配置と表示の細部、§16) は起草者の設計である。§10 は未決 (Q5・Q6)。
+この節のうち、§7 の取得経路 (Q1)、§9 の「現在のログイン」の定義・読み取り手段・3 つの結果・契機と 60 秒の読み取り (Q2〜Q4)、§10 の経路 A と launchd でのログイン時の起動 (Q5・Q6)、§14・§15 の警告の対象と文の形 (Q7) は裁定で確定した。それ以外 (§6 の値の形、§8 の読み取り手段、§9 の実装の細部、§10 のジョブの登録・plist・環境変数の細部、§11、§12 の項目名、§13 の出力の形、§14・§15 の配置と表示の細部、§16) は起草者の設計である。
 
 ### 6. ログインの値の形と対象の OS
 
@@ -138,18 +140,22 @@ kawaz 2026-12-08 の要件。原文:
 
 ### 10. daemon を現在のログインで起動し直す
 
-daemon は自分自身を現在のログインの session へ移せない (findings 9 節: `launchctl asuser` は `Operation not permitted`)。そのため、現在のログインに属するプロセスに新しい daemon を起動させる。経路は次の 2 つ (採否は Q5):
+daemon は自分自身を現在のログインの session へ移せない (findings 9 節: `launchctl asuser` は `Operation not permitted`)。そのため、現在のログインに属するプロセスに新しい daemon を起動させる。経路は次の 2 つ (裁定 Q5)。
 
-- **経路 A (クライアントが入れ替える)**: `ensureDaemon` (`packages/cli/src/client.ts`) が、版の比較 (DR-0002 §4) の後に、daemon のログイン (hello の応答の `login`、§12) と自分自身のログイン (`getaudit_addr`) を比較する。異なり、かつ自分自身の `asid` が「現在のログイン」(§9 と同じ読み取り) と一致する場合に、`{ op: "shutdown", reason: "login" }` を送信し、旧 daemon の終了を待ってから daemon を起動する (版の入れ替えと同じ手順)。自分自身が現在のログインでない場合 (旧ログインに残ったセッションの Bash から実行した CLI、遠隔接続の端末の CLI) は入れ替えない。これにより、旧ログインのクライアントが新しい daemon を旧ログインの daemon で置き換えることは起きない。hello の応答に `login` を含まない daemon (本 DR の実装前の版) は版の比較で入れ替わるため、ログインの比較は行わない
-- **経路 B (daemon が launchd の一時ジョブで入れ替える)**: daemon が §9 の読み取りで「現在のログイン」が既知かつ自分自身と異なることを検出した場合、`gui/<uid>` ドメインに一時ジョブを登録する (`launchctl bootstrap gui/<uid> <state dir>/relogin.plist`)。ジョブは `ccmsg daemon restart` を 1 回実行する (`RunAtLoad`、`KeepAlive` なし、`AbandonProcessGroup` を真)。ジョブのプロセスは現在のログインの session で実行されるため (findings 9 節)、`daemon restart` が起動する新しい daemon は現在のログインに属する。新しい daemon は起動時に同じラベルのジョブが残っていれば `launchctl bootout` で削除する
-  - ジョブの環境変数は、旧 daemon の環境から、ログインに結び付いた値 (`SECURITYSESSIONID`、`LaunchInstanceID`、および `/var/run/com.apple.launchd.` または `/private/var/run/com.apple.launchd.` で始まる `SSH_AUTH_SOCK`) を除いたものを plist の `EnvironmentVariables` に記載する。除いた値は launchd の `gui/<uid>` ドメインの値が補う。旧 daemon の環境をそのまま渡さない理由は、ログインに結び付いた値が旧ログインのまま新しい daemon と、それが起動するセッションに継承されるため。launchd の環境のみにしない理由は、`PATH` や `CLAUDE_CONFIG_DIR` が欠け、起動コマンドや say コマンドが動作しなくなるため ([DR-0002](./DR-0002-daemon-supervision.md) §2 の環境変数の扱い)。除く変数の一覧は Q6
-  - 同じ「現在のログイン」の値に対しては 1 回のみ試行する。`bootstrap` が失敗した場合は daemon.log に記録し、daemon は旧ログインのまま動作を続ける。その間は Status 画面と Timeline の警告に、daemon も旧ログインのままである旨と、現在のログインの端末で `ccmsg daemon restart` を実行する手順を併記する (§14)。経路 A は引き続き有効
-- 2 つの経路は独立した契機であり、どちらも DR-0002 §4 の graceful stop と spawn の手順で完了する。経路 A は shutdown の理由に `login` を追加して daemon.log に記録する。経路 B は旧 daemon がジョブを登録する時点で、検出した値と登録の結果を daemon.log に記録する (ジョブの `ccmsg daemon restart` は既存の `reason: "restart"` で停止を依頼する)
+- **経路 A (クライアントが入れ替える)**: `ensureDaemon` (`packages/cli/src/client.ts`) が、版の比較 (DR-0002 §4) の後に、daemon のログイン (hello の応答の `login`、§12) と自分自身のログイン (`getaudit_addr`) を比較する。異なり、かつ自分自身の `asid` が「現在のログイン」(§9 と同じ `launchctl print user/<uid>` の読み取り。daemon のログインが自分と異なる場合のみ読む) と一致する場合に、`{ op: "shutdown", reason: "login" }` を送信し、旧 daemon の終了を待ってから daemon を起動する (版の入れ替えと同じ手順)。自分自身が現在のログインでない場合 (旧ログインに残ったセッションの Bash から実行した CLI、遠隔接続の端末の CLI) は入れ替えない。これにより、旧ログインのクライアントが新しい daemon を旧ログインの daemon で置き換えることは起きない。hello の応答に `login` を含まない daemon (macOS 以外、本 DR の実装前の版) は入れ替えない (実装前の版は版の比較で入れ替わる)
+- **launchd でのログイン時の起動 (`ccmsg service`)**: 利用者が `ccmsg service register` で登録した場合、ログインのたびに launchd が GUI のログインのドメイン (`gui/<uid>`) でジョブを 1 回実行する。ジョブのプロセスは現在のログインの session に属するため (findings 9 節)、ジョブが経路 A の `ensureDaemon` を実行すると、旧ログインの daemon は入れ替わり、daemon が無ければ現在のログインで起動する。登録は opt-in であり、登録しない場合は経路 A のみが動作する
+  - 登録: `~/Library/LaunchAgents/com.github.kawaz.claude-ccmsg.daemon.plist` を書き、`launchctl bootstrap gui/<uid>` で読み込む (ログインのたびに launchd が読み込む)。解除は `launchctl bootout` と plist の削除。macOS 以外では、原因と代わりの起動方法 (`ccmsg daemon start`) を記載したエラーを返す
+  - plist: `RunAtLoad` を真、`KeepAlive` を設定しない。版の入れ替えはクライアントが行い (DR-0002 §4)、停止した daemon は次のクライアントが起動するため、launchd に daemon を常駐させない。`AbandonProcessGroup` を真とする (daemon は detached で自分のプロセスグループを持つが、ジョブの終了で launchd が子を終了させないため)。読み込みの時点でもジョブは 1 回実行されるが、daemon が現在のログインの同じ版であれば何もしない
+  - ジョブが実行するもの: PATH ランチャー (`packages/cli/path-launcher.sh`、`just install-launcher` で配置する) 経由の `ccmsg service run`。plugin の更新でパスが変わらない実行ファイルがランチャーのみのため。登録時に PATH 上でランチャーが見つからない場合は、配置の手順を記載したエラーを返す。plist の `EnvironmentVariables` には、ランチャーが必要とする `PATH` (`jq` と `bun` のディレクトリと基本のコマンドのディレクトリのみ。登録のたびに長くならない)、登録したシェルの `CLAUDE_CONFIG_DIR` (ランチャーがどの config dir の plugin を実行するか)、daemon のファイルの場所を決める変数 (`PATH_ENV_KEYS`: `CCMSG_STATE_DIR`・`XDG_STATE_HOME`・`CCMSG_CONFIG_DIR`・`XDG_CONFIG_HOME`・`CCMSG_DATA_DIR`・`XDG_DATA_HOME` のうち値のあるもの) を記載する。値の無い変数は記載しないことで「無い」状態も固定する。既に別の値で登録された plist がある場合は差分を示して置き換えず、`--force` で置き換える (登録したシェルと今のシェルで daemon の場所が異なる可能性があるため)
+  - 環境変数: launchd が起動するプロセスはシェルの環境を持たないため、`ccmsg service run` はユーザのログインシェル (`SHELL`、無ければパスワードデータベースの値) を `-lic` で 1 回実行し (標準入力は `/dev/null`)、その環境を読む。出力は印 (実行ごとに作る値) で区切った `env -0` の形で読み、設定ファイルが出力する他の文字列と区別する。daemon の環境は、launchd の環境 (plist の値を含む) の上にログインシェルの環境を重ね、`PATH_ENV_KEYS` は plist の値とする (登録したシェルと同じ daemon に到達するため)。シェルが 10 秒以内に完了しない場合と環境を出力せずに終了した場合は、launchd の環境のまま起動する (`zsh -lic` の実測 1.02〜1.12 秒に余裕を持たせた値)。どちらの環境を使ったかは daemon.log に記録する。daemon を起動する時の既存の環境変数の扱い (DR-0002 §2 の `env-patterns.ts` と `TMPDIR` の置き換え) はそのまま適用する
+  - 状態の確認: `ccmsg service status` は plist の有無 (`registered`) と launchd がジョブを保持しているか (`loaded`) を返す
+- 経路 A は shutdown の理由に `login` を記録する (daemon.log の `graceful shutdown (login)`)
 - daemon の再起動はセッションの会話に何も投入しない (DR-0002 §4「更新通知も会話へ投入しない」と同じ)
+- 未確認: ログアウトの時に launchd が旧ログインの daemon を終了させるか (daemon は launchd のジョブではなく、detached で起動したプロセスである)。終了させない場合は、ログイン時のジョブの経路 A で入れ替わる
 
 ### 11. 中継プロセスの扱い (kawaz 2026-12-08 の問いへの回答)
 
-- daemon が停止すると (§10 のどちらの経路でも)、中継プロセスは接続を閉じられて終了し、module が 250 ms から倍にしつつ最大 5 秒の間隔で起動し直して、新しい daemon に名乗り直す (`hooks/module-pipe.ts` の `readPipe`・`reopenLater`・`keepPipe`、DR-0071 §3)。daemon が中継プロセスを終了させた場合も同じ経路で起動し直す。そのため、daemon の再起動に加えて中継プロセスを終了させる手順は不要
+- daemon が停止すると (§10 の経路 A でも、ログイン時のジョブでも)、中継プロセスは接続を閉じられて終了し、module が 250 ms から倍にしつつ最大 5 秒の間隔で起動し直して、新しい daemon に名乗り直す (`hooks/module-pipe.ts` の `readPipe`・`reopenLater`・`keepPipe`、DR-0071 §3)。daemon が中継プロセスを終了させた場合も同じ経路で起動し直す。そのため、daemon の再起動に加えて中継プロセスを終了させる手順は不要
 - 中継プロセスを起動し直しても、ログインの問題は解消しない。中継プロセスは Claude Code のプロセスの子として起動され、Claude Code のプロセスの `asid` を継承するため、起動し直した後も旧ログインのままである。また、症状 (ssh が使用できない等) が起きるのは Claude Code のプロセスとその子 (Bash の tool が起動するコマンド) であり、中継プロセスは daemon の Unix socket との中継のみを行い、ログインに結び付いた資源を使用しない
 - 新しい daemon は、名乗り直した中継プロセスの接続から各セッションの `asid` を読み取る (§7)。旧ログインのセッションは旧ログインの値のまま記録され、§14・§15 の警告の対象になる
 
@@ -160,14 +166,14 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 - op `peer_list` の応答 (tool `peers`) には追加しない (§2)
 - hello の応答と ping の応答: `login` (daemon 自身の値、§8) と `current_login` (§9 の結果。既知なら `LoginIdentity`、ログインなしなら `null`、不明なら項目なし)
 - stream event `{ ev: "current_login", current_login }`: §9 の読み取り結果が変化した時に Web UI の購読者へ push する (`claude_version` の push と同じ形)
-- shutdown の `reason` に `login` を追加する
+- shutdown の `reason` に `login` を使う (`reason` は文字列のため、protocol の変更は無い)
 - hooks module の bundle は変わらないため、`PROTOCOL_VERSION` の更新が必要かは実装時に `just check-protocol-bumped` で確認する (DR-0002 §4)。CLI と Web UI のみが読む項目は、plugin の更新で同時に入れ替わる
 
 ### 13. CLI
 
 - `ccmsg peers`: 応答をそのまま JSON で出力する既存の形のため、各セッションの `login` が出力される。help の `peers` の説明に `login` を追記する
 - `ccmsg status`: ping の応答を出力する既存の形のため、daemon 自身の `login` と `current_login` が出力される
-- 補完の定義に変更は無い (サブコマンドとオプションを追加しないため)
+- `ccmsg service register [--force] | unregister | status | run` を追加する (§10)。help (`ccmsg service --help` と `--help-full`) に記載する。リポジトリに補完の定義は無い
 
 ### 14. Status 画面
 
@@ -175,7 +181,7 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 - `PeerInfo.login` と `current_login` がともに既知で、値が異なる場合のみ:
   - 2 つの行の値を警告の色 (`--danger`、`CCMSG` の行の古い client の表示と同じ) にし、title に現在のログインの値を表示する
   - 表の直後に警告のメッセージを表示する。文: 「このセッションのプロセスは、現在のログインとは別のログインで起動しています (現在のログインの asid は `<asid>`)。ssh や認証の操作が失敗することがあります。プロセスを再起動すると回復します。」。続けて、同じ画面の「セッション操作」の再起動のボタン ([DR-0028](./DR-0028-session-kill.md)) を案内する
-  - daemon 自身のログインも現在のログインと異なる場合 (§10 の入れ替えがまだ行われていない場合) は、「daemon も現在のログインとは別のログインで動作しているため、このまま再起動しても同じログインで起動します。現在のログインの端末で `ccmsg daemon restart` を実行してから再起動してください。」を併記する
+  - daemon 自身のログインも現在のログインと異なる場合 (§10 の入れ替えがまだ行われていない場合。ログイン時のジョブを登録していない場合に、現在のログインのクライアントが接続するまでの間) は、「daemon も現在のログインとは別のログインで動作しているため、このまま再起動しても同じログインで起動します。現在のログインの端末で `ccmsg daemon restart` を実行してから再起動してください。」を併記する
 - `current_login` がログインなしまたは不明の場合は、警告を表示しない
 
 ### 15. Timeline の最下部のメッセージ
@@ -199,33 +205,16 @@ daemon は自分自身を現在のログインの session へ移せない (findi
   - `login-identity.ts` (自分の `asid` と `bootsessionuuid` の読み取り、`launchctl print user/<uid>` の解釈、現在のログインの読み取りと 60 秒の読み取り)
   - `server.ts` (接続時の `asid` の読み取り、`peerInfoOf` と `peersCompareKey`、hello と ping の応答、`current_login` の push、§9 の契機と 60 秒の読み取り、shutdown の `reason`)
   - `sidecar-runs.ts` (run の記録に `asid`)
-  - `session-launch.ts`・`session-restart.ts` (起動の直前の読み取り、§9)
-  - `daemon-shutdown.ts` (`reason: "login"` の記録)
-- CLI: `packages/cli/src/client.ts` (`ensureDaemon` の経路 A)、`packages/cli/src/index.ts` (`peers` の help)
+  - `server.ts` の `startLaunch` と `session_restart` (起動の直前の読み取り、§9)
+- CLI: `packages/cli/src/client.ts` (`ensureDaemon` の経路 A)、`packages/cli/src/service.ts` (`ccmsg service`)、`packages/cli/src/index.ts` (`peers`・`status`・`service` の help)
+- protocol: `packages/protocol/src/paths.ts` (`PATH_ENV_KEYS`)
 - Web UI: `packages/webui/src/client/store.ts` (`current_login`、`daemonInfo.login`)、`utils.ts` (`PeerInfo` の取り込み)、`components/StatusPanel.tsx` (§14)、`components/timeline/Timeline.tsx` と `timeline/bubbles.tsx` (§15)、`app.css`
 - テスト: 各パッケージの対応するテスト (`packages/daemon/test/module-hello.test.ts`、`packages/cli/test/cli.test.ts`、`packages/cli/test/version-mismatch.test.ts` など)
-- docs: [DR-0002](./DR-0002-daemon-supervision.md) §2・§4、[DR-0054](./DR-0054-timeline-day-bands.md) §1、[DR-0020](./DR-0020-session-status-tab.md) の表、README の Web UI の機能一覧、CHANGELOG
-
-## 未決
-
-### Q5. daemon を入れ替える経路 (§10)
-
-推奨: B。所有者の実機確認で経路 B が旧ログインの daemon から動作しないと判明した場合は A とする。
-
-| 軸 | A: 経路 A のみ | B: 経路 A と経路 B |
-|---|---|---|
-| 入れ替わる時点 | 現在のログインのクライアントが daemon に接続した時 (新しいセッションの起動、端末での CLI の実行)。Web UI のみを使用している間は入れ替わらない | 経路 A の時点に加え、§9 の検出から数秒以内 |
-| 要件 5 (daemon は自動で再起動する) | Web UI のみの操作では満たさない。Web UI から再起動したセッションは旧ログインで起動する | 満たす (経路 B が動作する場合) |
-| DR-0002 §2「launchd / systemd への登録は行わない」 | 変更なし | 一時ジョブの登録を例外として追記する。常駐の登録ではない |
-| 未確認の前提 | なし | 旧ログインの daemon から `launchctl bootstrap gui/<uid>` が成功すること、`AbandonProcessGroup` で新しい daemon がジョブの削除後も生存すること |
-
-### Q6. 経路 B のジョブの環境変数から除く値
-
-推奨: §10 の 3 つ (`SECURITYSESSIONID`、`LaunchInstanceID`、launchd のディレクトリを指す `SSH_AUTH_SOCK`)。`LaunchInstanceID` の意味は未確認のため、所有者の実機確認でログインの前後に値が変化するかを確認してから決める。
+- docs: [DR-0002](./DR-0002-daemon-supervision.md) §2・§4、[DR-0054](./DR-0054-timeline-day-bands.md) §1、[DR-0020](./DR-0020-session-status-tab.md) の表、README の Web UI の機能一覧と `ccmsg service`、CHANGELOG
 
 ## 影響を受ける既存の記述
 
-- [DR-0002](./DR-0002-daemon-supervision.md) §2「外部 supervisor 不使用: launchd / systemd への登録は行わない」: §10 の経路 B を採用する場合、一時ジョブの登録を例外として追記する
+- [DR-0002](./DR-0002-daemon-supervision.md) §2「外部 supervisor 不使用」: ログイン時の起動の opt-in の登録 (`ccmsg service`、§10) を持つ。常駐の監視 (`KeepAlive`) は行わない
 - [DR-0002](./DR-0002-daemon-supervision.md) §4: クライアントが daemon を入れ替える条件に、版の比較に加えてログインの比較 (§10 の経路 A) が加わる。shutdown の `reason` に `login` が加わる
 - [DR-0054](./DR-0054-timeline-day-bands.md) §1 の末尾の並び: `Waiting...` の後にログインのメッセージ (§15) が加わる
 - [DR-0020](./DR-0020-session-status-tab.md) の identity の表: `BOOTSESSIONUUID` と `ASID` の行が加わる (§14)
@@ -247,7 +236,9 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 | 環境変数 `SECURITYSESSIONID` で各プロセスのログインを判定する | 親から継承される値であり、プロセスの実際の session と一致しない場合がある (findings 10 節)。daemon の環境を継承して起動したセッションは daemon の値を継承する |
 | daemon が自分自身を現在のログインの session に移して再起動する (`launchctl asuser`) | 別の session のプロセスからは `Operation not permitted` (findings 9 節) |
 | 「現在のログイン」が変化したら daemon がその場で終了し、次のクライアントの `ensureDaemon` に起動を任せる | 新しいログインのクライアントが接続するまで daemon が不在になり、Web UI と各セッションの tool が使用できなくなる。旧ログインのまま動作を続け、§10 の経路で入れ替える方が停止時間が短い |
-| daemon を launchd の常駐サービスとして登録し、ログインごとに launchd に起動させる | DR-0002 §2 の「意識せず使える」要件と、インストール手順を増やさない方針に反する |
+| daemon を launchd の常駐サービスとして登録し、launchd に監視させる (`KeepAlive`、または登録を必須にする) | 版の入れ替えはクライアントが行う (DR-0002 §4) ため、launchd が旧い版を起動し直すと入れ替えと競合する。登録を必須にすると DR-0002 §2 の「意識せず使える」要件と、インストール手順を増やさない方針に反する。採用したのは opt-in の登録によるログイン時の 1 回の起動であり、常駐の監視ではない |
+| daemon が「現在のログイン」の変化を検出したら、`gui/<uid>` ドメインに一時ジョブを登録し (`launchctl bootstrap`)、ジョブに `ccmsg daemon restart` を実行させる (起草時の経路 B、Q5 の B) | ログイン時に launchd で daemon を起動する方 (`ccmsg service`) が同じ目的をより単純に満たす。旧ログインの daemon から `launchctl bootstrap gui/<uid>` が成功するかが未確認で、ジョブに渡す環境変数から旧ログインに結び付いた値 (`SECURITYSESSIONID`・`LaunchInstanceID`・launchd の `SSH_AUTH_SOCK`) を除く一覧 (Q6) も未確認の前提に依存していた。ログイン時のジョブはログインシェルの環境で起動するため、除く一覧が不要になる (裁定: kawaz 2026-12-08) |
+| ログイン時のジョブの環境変数を登録時のシェルの環境で固定する | 登録の後にシェルの設定を変更しても反映されない。plist に固定するのは、ランチャーに到達するための値と daemon のファイルの場所を決める値のみとし、それ以外はログインのたびにログインシェルから読む |
 | 「現在のログイン」が変化したら各セッションを自動で再起動する | 要件 5 (kawaz 2026-12-08) |
 | ログインの変化をセッションの会話に通知する | 要件 4 (kawaz 2026-12-08) |
 | daemon の再起動時に中継プロセスを明示的に終了させる | daemon の停止で中継プロセスは終了し、module が起動し直すため不要。起動し直しても `asid` は変わらない (§11) |
@@ -255,7 +246,8 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 ## Consequences
 
 - ログアウト・ログインの後、旧ログインに残ったセッションは Status 画面と Timeline の末尾で識別できる。回復は利用者がセッションを再起動して行う
-- daemon は、現在のログインのクライアントが接続した時点 (経路 A) と、§9 の検出の時点 (経路 B を採用した場合) で、現在のログインで起動し直す。その間、Web UI と各セッションの tool は数秒停止し、中継プロセスは自動で名乗り直す
+- daemon は、現在のログインのクライアントが接続した時点 (経路 A) と、ログイン時のジョブ (`ccmsg service register` で登録した場合) で、現在のログインで起動し直す。その間、Web UI と各セッションの tool は数秒停止し、中継プロセスは自動で名乗り直す
+- ログイン時のジョブを登録すると、OS の再起動の後もセッションを開く前から daemon が動作する。ジョブは PATH ランチャーを前提とする
 - daemon が旧ログインのままの間に Web UI から再起動したセッションは、旧ログインで起動する。§14・§15 の文で daemon の再起動を先に行うよう案内する
 - `PeerInfo` と ping の応答に項目が増える。tool `peers` の応答は変わらない
 - daemon は 60 秒ごとと、利用者の hello・別のログインの接続・セッションの起動の直前に `launchctl` を 1 回起動する
