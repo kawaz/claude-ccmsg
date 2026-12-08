@@ -637,10 +637,12 @@ function forEachSearchableMessage(
   // ツールの実行中にユーザが入力したプロンプトは `type:"user"` の行を持たず、
   // `queued_command` の attachment の行としてのみ記録される (DR-0035 §5)。
   // Timeline がユーザの吹き出しとして表示する行と同じ判定
-  // (`queuedPersonPrompt`) で、ユーザのメッセージとして検索する。
+  // (`queuedPersonPrompt`) で、ユーザのメッセージとして検索する。画像のみ
+  // (text のブロックが無い) または本文が空のプロンプトは、text を持たない
+  // user の行と同じく検索の対象にしない。
   if (row.type === "attachment") {
     const text = queuedPersonPrompt(row);
-    if (text !== null && targetUser) visit("user", text, row.timestamp);
+    if (text !== null && text !== "" && targetUser) visit("user", text, row.timestamp);
     return;
   }
   if (row.type === "assistant") {

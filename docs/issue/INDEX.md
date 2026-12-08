@@ -8,7 +8,6 @@
 | 2026-07-10 | design | idea | [webui-bun-fullstack-serving](./2026-07-10-webui-bun-fullstack-serving.md) | Bun 1.3 fullstack 機能への webui 配信経路置換検討 |  |
 | 2026-12-08 | task | open | [agent-tree-row-redesign](./2026-12-08-agent-tree-row-redesign.md) | エージェントツリーの行のデザインの変更 (model / effort / 状態 / 開閉を 1 つのラベルにまとめる) |  |
 | 2026-12-08 | bug | open | [agy-old-daemon-writes-after-successor-load](./2026-12-08-agy-old-daemon-writes-after-successor-load.md) | daemon の入れ替わりで、旧 daemon の agy の記録の書き込みが後継の daemon の load の後に起きうる |  |
-| 2026-12-08 | bug | open | [queued-human-prompt-not-in-search-or-last-input](./2026-12-08-queued-human-prompt-not-in-search-or-last-input.md) | ツールの実行中に入力したユーザのプロンプト (queued_command の attachment) が、セッション内の検索とサイドバーの並び順の対象にならない |  |
 | 2026-12-08 | bug | open | [search-ccmsg-messages-not-searched](./2026-12-08-search-ccmsg-messages-not-searched.md) | セッション内の検索が、ccmsg 経由で届いたメッセージを対象にしていない (DR-0021 の検索対象の記述と実装の不一致) |  |
 | 2026-12-08 | design | open | [watch-tool-command-output-to-context](./2026-12-08-watch-tool-command-output-to-context.md) | コマンドの出力の変化をセッションのコンテキストに追加する tool の設計 |  |
 | 2026-12-07 | task | open | [dr0071-stage6-remove-old-ports](./2026-12-07-dr0071-stage6-remove-old-ports.md) | DR-0071 段 6 — 古い版の module のための口を、古い版のセッションが居なくなったのを確かめてから消す |  |

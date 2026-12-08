@@ -455,13 +455,15 @@ describe("session_search three-stage filtering", () => {
   // `queued_command` の attachment の行 (origin.kind が human) としてのみ
   // 記録される (DR-0035 §5)。Timeline がユーザの吹き出しとして表示するこの行を、
   // 通常のプロンプトと同じくユーザのメッセージとして検索することを保証する。
-  // 同じ本文の queue-operation の enqueue の行は検索の対象にしない。
+  // 同じ本文の queue-operation の enqueue の行は検索の対象にしない。enqueue の
+  // 行の timestamp は実物と同じく attachment の行とずらし、同じメッセージの
+  // 重複の除去に頼らずに enqueue の行を検索しないことを確認する。
   test("a prompt the user entered while a tool ran is searched as the user's", async () => {
     const config = configDir();
     writeSession(config, sid(1), [
       queueOperationRow({
         content: "queued needle prompt",
-        timestamp: "2026-07-16T01:02:05.000Z",
+        timestamp: "2026-07-16T01:02:04.600Z",
       }),
       queuedHumanPrompt("queued needle prompt"),
     ]);
@@ -483,6 +485,44 @@ describe("session_search three-stage filtering", () => {
     expect(
       strictMatch(queued, { queryWords: ["image", "needle"], targetUser: true, targetAgent: true }),
     ).toMatchObject({ role: "user" });
+  });
+
+  // 画像のみ (text のブロックが無い) または本文が空のプロンプトは、text を
+  // 持たない user の行と同じく検索の対象にしない。空の本文に一致する regex
+  // (`.*`、`^$`) でも一致しないことを確認する。
+  test("a queued prompt without text is not searched", () => {
+    for (const prompt of [[imageBlock()], ""]) {
+      const queued = line(queuedHumanPrompt(prompt));
+      for (const pattern of [".*", "^$"]) {
+        expect(
+          strictMatch(queued, {
+            queryWords: [pattern],
+            regex: true,
+            targetUser: true,
+            targetAgent: true,
+          }),
+        ).toBeUndefined();
+      }
+    }
+  });
+
+  // `origin` を持たない古い形式の queued_command (Claude Code 2.1.97〜2.1.181)
+  // は、ユーザの入力かどうかを区別する手段が無い。Timeline と並び順と同じく、
+  // ユーザのメッセージとして検索しない。
+  test("a queued_command without origin is not searched", () => {
+    const queued = line(
+      attachmentRow(
+        { type: "queued_command", prompt: "queued legacy needle", commandMode: "prompt" },
+        { timestamp: "2026-07-16T01:02:05.000Z" },
+      ),
+    );
+    expect(
+      strictMatch(queued, {
+        queryWords: ["legacy", "needle"],
+        targetUser: true,
+        targetAgent: true,
+      }),
+    ).toBeUndefined();
   });
 
   // タスクの完了の通知の queued_command はユーザの入力でないため、user の行に

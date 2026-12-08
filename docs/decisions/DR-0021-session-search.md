@@ -42,6 +42,10 @@ flowchart LR
 
 ([DR-0020](./DR-0020-session-status-tab.md) の `session_status` と同じ `grep → parse → strict` パターン)
 
+#### ツールの実行中に入力したプロンプト (2026-12-08)
+
+ツールの実行中にユーザが入力したプロンプトは、transcript に `type:"user"` の行を持たず、`queued_command` の attachment の行 (`attachment.origin.kind` が `human`) としてのみ記録される ([DR-0035](./DR-0035-user-input-via-composer-fill.md) §5)。strict 段はこの行を、Timeline がユーザの吹き出しとして表示する判定 (protocol の `queuedPersonPrompt`) と同じ判定でユーザメッセージとして検索し、行の `timestamp` をメッセージの時刻とする。画像のみ (text のブロックが無い) または本文が空のプロンプトは検索しない。同じ本文の `queue-operation` の enqueue の行は検索しない
+
 #### 読む範囲 (kawaz 2026-11-24)
 
 メタデータ段では `until` より新しいファイルも開く前に更新時刻で除外する。残った候補を更新時刻の新しい順に走査し、次のいずれかで終了する:

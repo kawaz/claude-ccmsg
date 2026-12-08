@@ -68,6 +68,11 @@ export function isUserInputCandidate(line: string): boolean {
  *     200 most recently written transcripts: every genuine prompt has it, and
  *     nothing else does (interrupt markers, `! <cmd>` rows, slash-command
  *     plumbing, teammate relays and tool_result echoes all lack `origin`).
+ *   - ツールの実行中にユーザが入力したプロンプト: `type:"user"` の行を持たず、
+ *     `queued_command` の attachment の行 (`attachment.origin.kind` が
+ *     `human`) としてのみ記録される (DR-0035 §5)。Timeline がユーザの吹き出し
+ *     として表示する行と同じ判定 (protocol の `queuedPersonPrompt`) で数え、
+ *     画像のみのプロンプトも数える。
  *   - a standalone-ccmsg envelope with `ccmsg-from="user"` in a
  *     system-injected row is a person speaking through that route. The
  *     queue-operation copy of the same envelope is not a `type:"user"` row, so
@@ -82,18 +87,16 @@ export function isUserInputCandidate(line: string): boolean {
  *
  * The row's own `timestamp` is credited: the question is when the message
  * landed in *this* session's timeline, which is what the reader is ordering
- * by. */
+ * by. ただし `queued_command` の attachment の行の `timestamp` は、モデルへの
+ * 配送の時刻ではなくキューへの投入の時刻 (ユーザが入力した時刻、DR-0062) で
+ * あり、ファイル上で後に書かれる行 (ツールの結果など) より前の時刻になる場合がある。 */
 export function classifyUserInputRow(row: TranscriptRow): string | undefined {
   if (!isKnownTranscriptRow(row)) return undefined;
   if (row.type !== "user" && row.type !== "attachment") return undefined;
   if (row.isSidechain) return undefined;
   const timestamp = row.timestamp;
   if (timestamp === "") return undefined;
-  // ツールの実行中にユーザが入力したプロンプトは `type:"user"` の行を持たず、
-  // `queued_command` の attachment の行としてのみ記録される (DR-0035 §5)。
-  // Timeline がユーザの吹き出しとして表示する行と同じ判定
-  // (`queuedPersonPrompt`) で、通常のプロンプトと同じく数える。行の
-  // timestamp はキューへの投入の時刻 (DR-0062) で、ユーザが入力した時刻に当たる。
+  // ツールの実行中にユーザが入力したプロンプト (上の JSDoc を参照)。
   if (queuedPersonPrompt(row) !== null) return timestamp;
   const queued = queuedCommandPrompt(row);
   if (queued !== null) return isFromUser(queued) ? timestamp : undefined;
