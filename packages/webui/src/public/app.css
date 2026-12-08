@@ -298,9 +298,7 @@
   --search-hl-fg: #000000;
   --search-current-color: #111827;
 
-  /* floating "+" FAB とポップアップパネルの位置・寸法を SessionView の入力欄と
-   * RoomView (通常 / broadcast) の Composer で共通化する。両ビューは App.tsx で
-   * 排他表示のため、同じ右下 (--composer-fab-offset) に配置しても重ならない。 */
+  /* floating "+" FAB とポップアップパネルの位置・寸法 (SessionView の入力欄)。 */
   --composer-fab-size: 3.2rem;
   --composer-fab-offset: 1.2rem;
   /* PC / iPad では 24rem は狭すぎるため広めの既定幅にする。
@@ -484,7 +482,7 @@ a {
   font-size: var(--font-size-2xl);
   margin: 0;
   flex: 1;
-  /* TopbarTitle: avatar + テキストの横並び。長い room title / repo 名は
+  /* TopbarTitle: avatar + テキストの横並び。長い repo 名は
    * 1 行のまま ellipsis で切る (スマホ幅で topbar が縦に膨れないように)。 */
   display: flex;
   align-items: center;
@@ -654,7 +652,7 @@ a {
  * しており (下の pointer: coarse)、overflow を切ると外半分が削れて掴めなくなる
  * (実測 43px → 25px)。iPad D&D 等でサイドバー全体が横ずれする防止は内側の
  * #sidebar-lists / #sidebar-form の overflow-x で担い、長い行の横スクロールは
- * さらに内側の #session-list / #room-list に集約する。overflow を持たないことで
+ * さらに内側の #session-list に集約する。overflow を持たないことで
  * 片軸 hidden による縦スクロールコンテナ化も避けられる。 */
 #sidebar {
   /* 記憶している幅 (--sidebar-width、JS) が一覧の幅の下限 (--pane-list-min)
@@ -720,17 +718,14 @@ a {
   flex: none;
 }
 
-/* 開いている一覧の区画 (SESSIONS・ROOMS) は、見出しの残りの高さを分け
- * 合う。中身の高さを起点に縮むので、短い一覧は余白を取らず、長い一覧ほど
- * 多く縮んで本体の中でスクロールする — 長い SESSIONS が GLOBALS を画面の外へ
- * 押し出さない。 */
-#sidebar-sessions:has(> .sidebar-fold-body:not([hidden])),
-#sidebar-rooms:has(> .sidebar-fold-body:not([hidden])) {
+/* 開いている SESSIONS の区画は、見出しの残りの高さを取る。中身の高さを
+ * 起点に縮むので、短い一覧は余白を取らず、長い一覧ほど多く縮んで本体の中で
+ * スクロールする — 長い SESSIONS が GLOBALS を画面の外へ押し出さない。 */
+#sidebar-sessions:has(> .sidebar-fold-body:not([hidden])) {
   flex: 0 1 auto;
 }
 
-#sidebar-sessions > .sidebar-fold-body,
-#sidebar-rooms > .sidebar-fold-body {
+#sidebar-sessions > .sidebar-fold-body {
   min-height: 0;
   overflow-y: auto;
 }
@@ -1162,7 +1157,6 @@ select.sidebar-globals-endpoint {
   color: var(--fg-muted);
 }
 
-#room-list,
 #session-list,
 .session-section-list {
   list-style: none;
@@ -1170,14 +1164,11 @@ select.sidebar-globals-endpoint {
   padding: 0;
 }
 
-/* サイドバーの Rooms / Sessions リストは長いリポ名・パス・タイトルを ellipsis で
+/* サイドバーの Sessions リストは長いリポ名・パス・タイトルを ellipsis で
  * 切らず、リスト単位で横スクロールさせる (DR-0024 の .tree-root / .tree-row と同様)。
  * hover / active 背景がスクロール幅全体に伸びるよう行側は width: max-content +
  * min-width: 100% とし、サイドバー全体の横ずれ防止は親側の overflow-x に任せて
  * 実際の横スクロールをここに集約する。 */
-#room-list,
-#room-list-1on1 > ul,
-#room-list-archived > ul,
 #session-list {
   overflow-x: auto;
   overscroll-behavior-x: contain;
@@ -1187,9 +1178,6 @@ select.sidebar-globals-endpoint {
   container-type: inline-size;
 }
 
-#room-list > li,
-#room-list-1on1 > ul > li,
-#room-list-archived > ul > li,
 .session-row {
   width: max-content;
   min-width: 100%;
@@ -1334,58 +1322,6 @@ details[open] > summary > .session-tree-badges {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* Room 行の `<li><a>` は #room-list (通常) だけでなく #room-list-archived /
- * #room-list-1on1 (折り畳みグループ内、同じ RoomRow を描画) にも現れる。
- * 後者をセレクタから漏らすとデフォルトの青下線リンクになるため併記する。 */
-#room-list li a,
-#room-list-archived li a,
-#room-list-1on1 li a {
-  display: block;
-  padding: var(--space-7) var(--space-8);
-  border-radius: 0.4rem;
-  text-decoration: none;
-  color: var(--fg);
-}
-
-#room-list li.active a,
-#room-list-archived li.active a,
-#room-list-1on1 li.active a {
-  background: var(--accent);
-  color: var(--accent-fg);
-}
-
-/* Collapsed group `<details>` below the flat room list ("アーカイブ (N)" and
- * "1on1 (N)", default-closed). Rows inside render the same RoomRow as
- * #room-list (styled by the shared selectors above), so only the
- * `<details>`/`<summary>` chrome needs its own rules here. */
-#room-list-archived,
-#room-list-1on1 {
-  margin-top: var(--space-8);
-  font-size: var(--font-size-md);
-}
-
-/* 開閉トグル (▶/▽ の details marker) を表示する。marker を消すと開閉状態が
- * 視覚的に分かりにくいため、SessionList の .session-section-summary と同じく
- * デフォルトの marker を活かす。 */
-#room-list-archived summary,
-#room-list-1on1 summary {
-  cursor: pointer;
-  padding: var(--space-5) var(--space-8);
-  color: var(--fg-muted);
-}
-
-#room-list-archived summary::-webkit-details-marker,
-#room-list-1on1 summary::-webkit-details-marker {
-  color: var(--fg-muted);
-}
-
-#room-list-archived ul,
-#room-list-1on1 ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
 }
 
 /* Each Sessions-list row is stacked lines (avatar+badges+repo@ws, title,
@@ -1818,28 +1754,10 @@ details[open] > summary > .session-tree-badges {
   opacity: 0.85;
 }
 
-.room-title {
-  display: block;
-  font-weight: 600;
-  font-size: var(--font-size-xl);
-  white-space: nowrap;
-}
-
-.room-meta {
-  display: block;
-  font-size: var(--font-size-sm);
-  opacity: 0.75;
-}
-
-/* Broadcast room badge in the sidebar RoomList. Sits to the left of
- * the title text so ellipsis truncates the title tail (not the badge). Uses
- * the accent chip that .session-badge already established for the sessions
- * list — same visual grammar for "this row is a special kind of thing".
- * `.active a` reverses the row background/foreground; we override so the
- * badge stays a chip in either state (light/dark and active/inactive).
- * The Timeline's btw badge (.tl-btw-badge, DR-0062 §12) is the same chip: it
- * says the question and the answer are a special kind of thing too. */
-.room-kind-badge,
+/* The Timeline's btw badge (DR-0062 §12). Uses the accent chip that
+ * .session-badge already established for the sessions list — same visual
+ * grammar for "this is a special kind of thing": the question and the answer
+ * are one. */
 .tl-btw-badge {
   display: inline-block;
   flex-shrink: 0;
@@ -1853,13 +1771,6 @@ details[open] > summary > .session-tree-badges {
   color: var(--accent-fg);
   margin-right: var(--space-4);
   vertical-align: 0.05em;
-}
-
-#room-list li.active a .room-kind-badge,
-#room-list-archived li.active a .room-kind-badge,
-#room-list-1on1 li.active a .room-kind-badge {
-  background: var(--accent-fg);
-  color: var(--accent);
 }
 
 /* DR-0021 Phase 2: SessionSearchPanel.tsx, shown in #sidebar-form while the
@@ -2532,7 +2443,7 @@ details[open] > summary > .session-tree-badges {
   }
 }
 
-#room-view {
+#home-view {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -2545,223 +2456,6 @@ details[open] > summary > .session-tree-badges {
   color: var(--fg-muted);
 }
 
-.room-header h2 {
-  margin: 0 0 var(--space-7);
-}
-
-.room-title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-7);
-}
-
-.room-title h2 {
-  margin: 0 0 var(--space-7);
-}
-
-.new-room-confirm-btn {
-  background: var(--accent);
-  color: var(--accent-fg);
-  border: none;
-  border-radius: 0.4rem;
-  padding: var(--space-5) var(--space-11);
-  font-size: var(--font-size-lg);
-  cursor: pointer;
-}
-
-.new-room-cancel-btn {
-  background: none;
-  border: 1px solid var(--border);
-  border-radius: 0.4rem;
-  color: var(--fg-muted);
-  padding: var(--space-5) var(--space-11);
-  font-size: var(--font-size-lg);
-  cursor: pointer;
-}
-
-.new-room-cancel-btn:hover {
-  color: var(--fg);
-  border-color: var(--fg-muted);
-}
-
-.new-room-confirm-btn:disabled,
-.new-room-cancel-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-/* Room header's archived marker, beside the title. Same pill shape as
- * .room-kind-badge, muted tone since it states a state, not a kind. */
-.room-archived-badge {
-  display: inline-block;
-  flex-shrink: 0;
-  align-self: center;
-  font-size: var(--font-size-3xs);
-  line-height: 1;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  padding: var(--space-2) var(--space-6);
-  border-radius: 999px;
-  background: var(--bg-alt);
-  color: var(--fg-muted);
-  border: 1px solid var(--border);
-}
-
-/* One-line loading / failure notes: in RoomView's timeline (history fetch)
- * and in the sidebar room list. */
-.room-history-status,
-.room-list-status {
-  margin: var(--space-5) 0;
-  font-size: var(--font-size-lg);
-  color: var(--fg-muted);
-}
-
-/* DR-0035 §2: a 1on1 room is read-only; this line replaces its composer and
- * points at the session's input box. */
-.room-readonly-note {
-  margin: var(--space-5) 0 0;
-  font-size: var(--font-size-lg);
-  color: var(--fg-muted);
-}
-
-/* Room header's top line: the title takes the remaining width, with the
- * archived badge beside it. */
-.room-header-top {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-8);
-}
-
-.room-header-top .room-title {
-  flex: 1;
-  min-width: 0;
-}
-.member-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-6);
-  margin-bottom: var(--space-11);
-}
-
-.chip {
-  border: 1px solid var(--border);
-  background: var(--bg-alt);
-  color: var(--fg);
-  border-radius: 999px;
-  padding: var(--space-2) var(--space-9);
-  font-size: var(--font-size-sm);
-  /* avatar と名前の間隔。Avatar 自身の margin は使わず、AvatarLabel 側のコンテナ gap で統一管理する。 */
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-4);
-}
-
-.chip-user {
-  font-weight: 600;
-}
-
-/* Member chip whose session isn't in the live `peers` roster (disconnected,
- * distinct from `left` — see MemberChip.tsx / isMemberConnected). Muted +
- * strikethrough to mark inactive sessions without changing border/background. */
-.chip-offline {
-  opacity: 0.55;
-  text-decoration: line-through;
-}
-
-/* Wraps a member's <span class="chip"> + its adjacent timeline link so
- * they lay out as one inline unit inside .member-chips' flex-wrap row. */
-.chip-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-/* Timeline jump link for connected members (MemberChip.tsx) — hidden
- * until the chip pair is hovered/focused so chips stay quiet at rest (opacity,
- * not display:none, keeps it keyboard-focusable), with an @media (hover: none)
- * always-on fallback for touch devices. */
-.chip-timeline-link {
-  opacity: 0;
-  font-size: var(--font-size-2xs);
-  line-height: 1;
-  padding: var(--space-2) var(--space-4);
-  border-radius: 999px;
-  color: var(--accent);
-  text-decoration: none;
-  border: 1px solid var(--border);
-}
-
-.chip-wrap:hover .chip-timeline-link,
-.chip-timeline-link:focus-visible {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .chip-timeline-link {
-    opacity: 1;
-  }
-}
-
-.chip-timeline-link:hover {
-  background: var(--bg-alt);
-}
-
-.timeline {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-7);
-  /* 末尾に composer パネル高相当の余白を確保 (.tl-lines の padding-bottom と同意図)。
-   * スマホで浮動 composer が末尾メッセージを隠すのを防ぐ。 */
-  padding-bottom: 12rem;
-}
-
-.msg {
-  border-radius: 0.5rem;
-  padding: var(--space-7) var(--space-9);
-  background: var(--bg-alt);
-  --md-surface: var(--bg-alt);
-  max-width: 90%;
-}
-
-/* agent 同士の発言カードを送信者ごとの `--member-hue` (0..359、room id 起点の
- * 等分割色相、詳細は TimelineItem.tsx の `bubbleHue`) で色分けする。背景・
- * 左ボーダー 3px・上ボーダー 1px を oklch の 1 系統に統一し、テキストの可読性を
- * 保つ薄いトーンに抑える。.msg-user (u1) は --member-hue を持たないため
- * --user-bubble-bg を維持する。 */
-.msg[style*="--member-hue"] {
-  background: oklch(0.96 0.03 var(--member-hue));
-  --md-surface: oklch(0.96 0.03 var(--member-hue));
-  border-left: 3px solid oklch(0.65 0.15 var(--member-hue));
-  border-top: 1px solid oklch(0.65 0.15 var(--member-hue));
-}
-@media (prefers-color-scheme: dark) {
-  .msg[style*="--member-hue"] {
-    background: oklch(0.24 0.025 var(--member-hue));
-    --md-surface: oklch(0.24 0.025 var(--member-hue));
-    border-left: 3px solid oklch(0.65 0.12 var(--member-hue));
-    border-top: 1px solid oklch(0.65 0.12 var(--member-hue));
-  }
-}
-
-/* u1 (User) 発言は右寄せ + 緑系背景 (--user-bubble-bg) で他の ROOM 参加者と
- * 一目で区別する。Timeline のユーザ発話 (.tl-bubble-right) と同じトークンに揃え、
- * エージェント吹き出しとの識別性を保つ。 */
-.msg-user {
-  align-self: flex-end;
-  background: var(--user-bubble-bg);
-  --md-surface: var(--user-bubble-bg);
-}
-
-.msg-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  font-size: var(--font-size-xs);
-  color: var(--fg-muted);
-  margin-bottom: var(--space-2);
-}
-
 /* アイコン + 名前ラベルの一体コンポーネント (avatar.tsx AvatarLabel)。両者の間隔はこの gap だけで管理する。 */
 .avatar-label {
   display: inline-flex;
@@ -2770,7 +2464,7 @@ details[open] > summary > .session-tree-badges {
   min-width: 0;
 }
 
-/* mention 先リスト全体も inline-flex の baseline 揃えに寄せる。囲み側が
+/* ccmsg の宛先リスト全体も inline-flex の baseline 揃えに寄せる。囲み側が
  * 通常の inline text baseline のままだと、中に置いた .msg-to-item
  * (inline-flex) の先頭に来る avatar SVG は baseline を持たないため
  * ペア全体が持ち上がってしまい "→" やカンマとアイコンが縦にズレて見える。
@@ -2783,7 +2477,7 @@ details[open] > summary > .session-tree-badges {
   gap: 3px;
 }
 
-/* mention 先の (avatar + name) 1 ペアを inline-flex でまとめ、カンマ区切りの
+/* 宛先の (avatar + name) 1 ペアを inline-flex でまとめ、カンマ区切りの
  * 途中で改行しても avatar と name が分断されないようにする。 */
 .msg-to-item {
   display: inline-flex;
@@ -2791,19 +2485,7 @@ details[open] > summary > .session-tree-badges {
   gap: 3px;
 }
 
-.msg-anchor {
-  margin-left: auto;
-  color: var(--fg-muted);
-  text-decoration: none;
-}
-
-.msg-body {
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-size: var(--font-size-xl);
-}
-
-/* say の発話バブル。人間向けの呼びかけをエージェント間 msg と形で区別するため、
+/* say の発話バブル。人間向けの呼びかけをエージェント間の msg と形で区別するため、
  * 角丸カード左に丸アイコンを配し琥珀の面と 2px 枠で囲む。未読・既読の区別は
  * 背景色ではなくアイコン (🔔 / 🔕) と既読ボタンの有無で行う (PushNotification も共通)。 */
 .say {
@@ -2812,7 +2494,7 @@ details[open] > summary > .session-tree-badges {
   column-gap: var(--space-8);
   border-radius: 0.9rem;
   padding: var(--space-7) var(--space-11) var(--space-7) var(--space-7);
-  /* 親 (.timeline / .tl-item) が flex-direction: column で既定 stretch になるため、
+  /* 親 (.tl-item) が flex-direction: column で既定 stretch になるため、
    * fit-content + align-self: flex-start で中身幅に収め、上限も .tl-bubble と同じ 85% にする。 */
   align-self: flex-start;
   width: fit-content;
@@ -3594,8 +3276,8 @@ a.composer-attachment-label:hover {
   cursor: not-allowed;
 }
 
-/* Rooms tab is a <button>, not an <a> like Files/Timeline (no locator form of
- * its own — see SessionView.tsx) — reset button chrome so it matches link tabs. */
+/* A tab rendered as a <button> (Tabs.tsx) rather than an <a> — reset button
+ * chrome so it matches link tabs. */
 button.session-tab {
   background: none;
   border: none;
@@ -3632,45 +3314,6 @@ button.session-tab {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-fg);
-}
-
-/* アーカイブ済み room 行の淡色化。折り畳みを開いた状態でも active と一目で
- * 区別できるようにする (sidebar 側 RoomList でも共通利用できるグローバルクラス)。 */
-.room-archived {
-  opacity: 0.55;
-}
-
-.new-room-btn {
-  background: none;
-  border: 1px dashed var(--border);
-  border-radius: 0.4rem;
-  color: var(--fg-muted);
-  cursor: pointer;
-  padding: var(--space-7) var(--space-11);
-  font-size: var(--font-size-md);
-}
-
-.new-room-btn:hover {
-  color: var(--fg);
-  border-color: var(--fg-muted);
-}
-
-.new-room-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-6);
-}
-
-.new-room-form input {
-  font: inherit;
-  width: 100%;
-  max-width: 24rem;
-  padding: var(--space-5) var(--space-8);
-  border-radius: 0.3rem;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--fg);
 }
 
 .session-panes {
@@ -4645,7 +4288,7 @@ button.session-tab {
 }
 
 /* Failure states — unified layout for missing/unreadable targets (missing file
- * or route, denied path, deleted session/room, failed transcript load). They
+ * or route, denied path, deleted session, failed transcript load). They
  * differ only in glyph, wording, and recovery action.
  *
  * All of them sit beside the sidebar rather than replacing the screen so the
@@ -5631,8 +5274,7 @@ button.session-tab {
   word-break: break-word;
 }
 
-/* チャット吹き出し (.tl-bubble-*)。ROOM チャット (.msg) に寄せた角丸・背景・
- * メタ行を独自定義する。対象はユーザプロンプト (右寄せ・緑 .tl-bubble-right)、
+/* チャット吹き出し (.tl-bubble-*)。角丸・背景・メタ行を独自定義する。対象はユーザプロンプト (右寄せ・緑 .tl-bubble-right)、
  * メインのアシスタント最終応答 (左寄せ .tl-bubble-left・紫 .tl-bubble-assistant)、ccmsg 等システム
  * メッセージ (左寄せ・青 .tl-bubble-peer) の 3 種。.tl-item が縦 flex なので
  * align-self だけで左右に振り分けられる。 */
@@ -5679,7 +5321,7 @@ button.session-tab {
   white-space: pre-wrap;
 }
 
-/* user-authored msg (u1) は restricted markdown で描画する。見出しやリスト等は
+/* 人が書いた ccmsg のメッセージは restricted markdown で描画する。見出しやリスト等は
  * 解釈せず verbatim のため、非 code / 非 blockquote テキストを包む .md-restricted-text に
  * white-space: pre-wrap を当てて改行をそのまま表示する。 */
 .md-restricted .md-restricted-text {
@@ -7523,8 +7165,8 @@ a.md-prose-file-link {
  *
  * この余白はトップレベル配置に固有なので `:not(.tl-fold-group *)` に限定する。
  * fold group 内 (peer 発のみの ccmsg 行) では FoldGuide が既にインデントを与えており、
- * さらに 1.5rem 足すと他行より一段深くネストして見える。u1 発を含む行はトップレベルのため
- * そのまま左から離す。 */
+ * さらに 1.5rem 足すと他行より一段深くネストして見える。人から届いたメッセージを含む行は
+ * トップレベルのためそのまま左から離す。 */
 .tl-ccmsg-fold:not(.tl-fold-group *) {
   margin-left: var(--space-15);
   max-width: calc(100% - 1.5rem);
@@ -7583,25 +7225,6 @@ a.md-prose-file-link {
   font-size: var(--font-size-md);
   color: var(--fg-muted);
   margin-top: var(--space-4);
-}
-
-/* CcmsgBubble (peer 側) の送信者ごとの色分け。ROOM 側 `.msg[style*="--member-hue"]`
- * と同じ oklch 配色 (背景・左ボーダー 3px・上ボーダー 1px) と同一の hue seed 導出
- * (`room.membersById.get(from)?.sid ?? from`) を使い、同一発言者が ROOM と TL で
- * 同色になるようにする。u1 は `.tl-bubble-ccmsg-user` で `--user-bubble-bg` を維持する。 */
-.tl-bubble-ccmsg-peer[style*="--member-hue"] .tl-bubble-body {
-  background: oklch(0.96 0.03 var(--member-hue));
-  --md-surface: oklch(0.96 0.03 var(--member-hue));
-  border-left: 3px solid oklch(0.65 0.15 var(--member-hue));
-  border-top: 1px solid oklch(0.65 0.15 var(--member-hue));
-}
-@media (prefers-color-scheme: dark) {
-  .tl-bubble-ccmsg-peer[style*="--member-hue"] .tl-bubble-body {
-    background: oklch(0.24 0.025 var(--member-hue));
-    --md-surface: oklch(0.24 0.025 var(--member-hue));
-    border-left: 3px solid oklch(0.65 0.12 var(--member-hue));
-    border-top: 1px solid oklch(0.65 0.12 var(--member-hue));
-  }
 }
 
 .tl-agent-card-head,
@@ -8509,10 +8132,6 @@ a.tl-attachment-file-path {
       top: -18px;
       bottom: -18px;
     }
-  }
-
-  .msg {
-    max-width: 100%;
   }
 }
 
@@ -12650,7 +12269,7 @@ circle.cache-ring-shape {
   gap: var(--space-8);
 }
 
-/* say_read 失敗表示。TL の say 既読は RoomView と同じ非楽観更新のため、
+/* say_read 失敗表示。TL の say 既読は非楽観更新のため、
  * 失敗を明示しないと操作が無反応に見える。次の試行まで残る 1 行。 */
 .tl-say-error {
   color: var(--danger);

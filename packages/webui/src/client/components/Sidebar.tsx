@@ -12,7 +12,6 @@ import {
 } from "../utils.ts";
 import { StackedLabels } from "./StackedLabels.tsx";
 import { writeStorage } from "../storage.ts";
-import { RoomList } from "./RoomList.tsx";
 import { SORT_KEY_STORAGE } from "../sidebar-url.ts";
 import { toggleSidebarPanel, type SidebarPanelKind } from "../sidebar-panel.ts";
 import { switchSidebarPanel } from "../navigation.ts";
@@ -135,7 +134,7 @@ function sidebarSlice(state: AppState) {
   };
 }
 
-/** サイドバーの SESSIONS / ROOMS / GLOBALS の区画 (DR-0043) と、SESSIONS の
+/** サイドバーの SESSIONS / GLOBALS の区画 (DR-0043) と、SESSIONS の
  * 見出しから開く 2 つのフォームパネル (新規セッション / Session Search) の
  * トグル。
  *
@@ -234,9 +233,8 @@ export function Sidebar() {
        * splitter はこの外なので、軸が変わるのはこの中だけ。 */}
       <div id="sidebar-panes" ref={panesRef}>
         {/* 一覧の段は開閉できる区画の列 (DR-0043 §1)。SESSIONS が日常の主動線
-         * なので上で、開いて始まる。ROOMS は過去の読み取り専用のログで参照頻度が
-         * 低いので閉じて始まり、開いた時に一覧を取る。GLOBALS はセッションに属さ
-         * ないものの置き場で、下端に付く (app.css)。 */}
+         * なので上で、開いて始まる。GLOBALS はセッションに属さないものの置き場
+         * で、下端に付く (app.css)。 */}
         <div id="sidebar-lists">
           <SidebarFold
             id="sidebar-sessions"
@@ -268,7 +266,6 @@ export function Sidebar() {
           >
             <SessionList peers={sortedPeers} currentSid={slice.currentSid} />
           </SidebarFold>
-          <RoomList />
           <SidebarFold id="sidebar-globals" title="Globals" remembered>
             <SidebarGlobals />
           </SidebarFold>

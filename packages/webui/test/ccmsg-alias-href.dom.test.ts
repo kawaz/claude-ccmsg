@@ -39,12 +39,16 @@ test("a markdown link to the head name opens at the current origin, with its tex
         AppContext.Provider,
         { value: { store, ws } },
         h(CcmsgBubble, {
-          message: { from: "peer", room: "r1", msg: `見て: [TL](${url})`, ts: "" },
+          message: {
+            from: "peer",
+            msg: `見て: [TL](${url})`,
+            ts: "",
+            direct: { direction: "in", id: "a1b2/1" },
+          },
           rawText: "",
           now: 0,
           searchKey: "k",
           searchCtx: undefined,
-          room: undefined,
           peers: [],
         }),
       ),

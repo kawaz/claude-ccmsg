@@ -326,15 +326,11 @@ export function useInViewSearch({
         pushLine(group.offset, group.line);
       }
     }
-    // ccmsg messages (💬 toggle): 描画されるバブルそのもの (boundary 側 = u1 発、
-    // fold group 内 = peer 発) を分類フェーズの確定結果から document 順に拾う。
-    // render 側と同じ key 集合を使うので、💬 toggle の [N/M] と実 DOM 数が
-    // 乖離しない (dedup で落ちた message が幽霊マッチとして数に残らない)。
-    // A bubble whose body was truncated on the wire renders the full message
-    // CcmsgBubble fetches on mount, so its rendered text can outrun `msg`.
-    // Counting the extracted body keeps the unit's membership decidable from
-    // the transcript alone; a match that exists only in the lazily-fetched
-    // remainder is not counted (and gets no highlight either way).
+    // ccmsg messages (💬 toggle): 描画されるバブルそのもの (boundary 側 = 人から
+    // 届いたもの、fold group 内 = セッション発) を分類フェーズの確定結果から
+    // document 順に拾う。render 側と同じ key 集合を使うので、💬 toggle の
+    // [N/M] と実 DOM 数が乖離しない (dedup で落ちた message が幽霊マッチとして
+    // 数に残らない)。
     if (targetCcmsg) {
       for (const target of ccmsgTargets) {
         units.push({ key: target.key, texts: [target.message.msg] });

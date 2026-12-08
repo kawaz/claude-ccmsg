@@ -6,7 +6,7 @@ import { afterEach, describe, expect, jest, setSystemTime, test } from "bun:test
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import type { SessionStatusSnapshot } from "@ccmsg/protocol";
-import { TurnRespondingRow } from "../src/client/components/TimelineItem.tsx";
+import { TurnRespondingRow } from "../src/client/components/timeline/TurnResponding.tsx";
 import { respondingSince } from "../src/client/session-status-view.ts";
 import { instanceOf } from "./helpers.ts";
 import { withDom } from "./dom.ts";

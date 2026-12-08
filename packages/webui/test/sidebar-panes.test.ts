@@ -220,12 +220,8 @@ describe("opensOnMain", () => {
     expect(opensOnMain({ view: "session", tab: "files", sid: "s1", path: null })).toBe(true);
   });
 
-  test("ルームを名指す URL は本文から", () => {
-    expect(opensOnMain({ view: "room", room: "r1", mid: null })).toBe(true);
-  });
-
   test("何も名指していない URL は一覧から", () => {
-    expect(opensOnMain({ view: "room", room: null, mid: null })).toBe(false);
+    expect(opensOnMain({ view: "home" })).toBe(false);
     expect(opensOnMain({ view: "usage", tab: "quota" })).toBe(false);
     expect(opensOnMain({ view: "catalog" })).toBe(false);
     expect(opensOnMain({ view: "unknown", pathname: "/nope" })).toBe(false);

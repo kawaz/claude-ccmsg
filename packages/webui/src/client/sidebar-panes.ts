@@ -154,7 +154,7 @@ export function nextSidebarSnapLeft(scrollLeft: number, maxScrollPx: number): nu
   return scrollLeft < maxScrollPx / 2 ? maxScrollPx : 0;
 }
 
-/** 窓を開いた直後にどちらを見せるか。見る対象 (セッション / ルーム) を URL が
+/** 窓を開いた直後にどちらを見せるか。見る対象 (セッション) を URL が
  * 名指しているなら、その本文を見に来たということなので本文側から始める。
  * 名指していない (一覧だけの URL) なら、次に何を開くかを選ぶところから
  * 始まるので一覧側。
@@ -168,8 +168,6 @@ export function opensOnMain(locator: Locator): boolean {
     case "timeline":
     case "session-root":
       return true;
-    case "room":
-      return locator.room !== null;
     default:
       return false;
   }

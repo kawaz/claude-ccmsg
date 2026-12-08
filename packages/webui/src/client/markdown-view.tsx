@@ -618,7 +618,8 @@ function renderProseRun(value: string, key: string, ctx: MarkdownRenderCtx): VNo
             key={pieceKey}
             class="md-issue-link"
             href={p.href}
-            {...(p.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+            target="_blank"
+            rel="noopener noreferrer"
           >
             {body}
           </a>
@@ -2089,7 +2090,8 @@ function renderRestrictedText(
         key={`${keyPrefix}i${i}`}
         class="md-issue-link"
         href={p.href}
-        {...(p.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+        target="_blank"
+        rel="noopener noreferrer"
       >
         {p.text}
       </a>

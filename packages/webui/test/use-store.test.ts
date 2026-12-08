@@ -95,9 +95,11 @@ describe("selectionReader", () => {
 
 describe("shallowEqual", () => {
   test("compares each key's value by identity", () => {
-    const rooms = new Map<string, number>();
-    expect(shallowEqual({ a: 1, rooms }, { a: 1, rooms })).toBe(true);
-    expect(shallowEqual({ a: 1, rooms }, { a: 1, rooms: new Map<string, number>() })).toBe(false);
+    const entries = new Map<string, number>();
+    expect(shallowEqual({ a: 1, entries }, { a: 1, entries })).toBe(true);
+    expect(shallowEqual({ a: 1, entries }, { a: 1, entries: new Map<string, number>() })).toBe(
+      false,
+    );
     expect(shallowEqual({ a: 1 }, { a: 2 })).toBe(false);
   });
 

@@ -94,14 +94,14 @@ describe("withSidebarState / round-trip", () => {
     const url = withSidebarState(href, filled);
     expect(new URL(url, "http://x").hash).toBe("#3344-Q3");
     expect(parseSidebarUrl(new URL(url, "http://x").search)).toEqual(filled);
-    expect(withSidebarState("/r/room-1?sb.search=x#x", EMPTY_SIDEBAR_URL)).toBe("/r/room-1#x");
+    expect(withSidebarState("/catalog?sb.search=x#x", EMPTY_SIDEBAR_URL)).toBe("/catalog#x");
   });
 
   test("空の状態を書けば sb.* が消える (ページ固有 query は残る)", () => {
     expect(withSidebarState("/usage/stats/daily?days=7&sb.cwd=/a", EMPTY_SIDEBAR_URL)).toBe(
       "/usage/stats/daily?days=7",
     );
-    expect(withSidebarState("/r/room-1?sb.search=x", EMPTY_SIDEBAR_URL)).toBe("/r/room-1");
+    expect(withSidebarState("/catalog?sb.search=x", EMPTY_SIDEBAR_URL)).toBe("/catalog");
   });
 
   // 同じ状態が常に同じ文字列になる (欄は LAUNCH_FORM_FIELDS の順)。

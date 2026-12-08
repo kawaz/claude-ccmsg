@@ -33,7 +33,7 @@ setupNavigation(store, ws);
 ws.connect();
 
 // Wire the message-body path linkifier's cache to the WS
-// so TimelineItem's `enqueueFilePathProbe` calls flush into fs_stat_batch.
+// so the Timeline's `enqueueFilePathProbe` calls flush into fs_stat_batch.
 // Kept out of ws.ts / store.ts to keep those modules unaware of the linker
 // — this is the one place both dependencies are known simultaneously. The
 // error path collapses to per-path null so a daemon-side failure never

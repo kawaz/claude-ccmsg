@@ -1086,12 +1086,11 @@ export function isUserTextTurn(line: ParsedLine): boolean {
   return line.segments.some((s) => s.kind === "text");
 }
 
-/** ユーザの発話の行: 人間のユーザプロンプトに加え、ccmsg 経由の admin (from:"u1") 発
- * メッセージも含める (1on1 運用では指示が ccmsg で届くため、prompt だけでは実質の
- * ユーザ発話を拾えない)。TL の auto open の U の対象。 */
+/** ユーザの発話の行: 人間のユーザプロンプトに加え、ccmsg で人 (Web UI) から
+ * 届いたメッセージも含める。TL の auto open の U の対象。 */
 export function isUserUtterance(line: ParsedLine): boolean {
   if (isUserTextTurn(line)) return true;
-  return extractCcmsgMessages(line).some((m) => m.from === "u1");
+  return extractCcmsgMessages(line).some(isFromPerson);
 }
 
 /** ユーザ自身が書いた文章として扱う `UserMessageKind` — 素のプロンプトと、
@@ -1178,7 +1177,7 @@ export function segmentSearchText(segment: Segment): string {
 
 /** The three checkboxes SearchBar's TL-only target toggles expose: whether
  * a real human utterance, an assistant text/thinking response, and a ccmsg
- * room message respectively count as in-view search units. */
+ * message respectively count as in-view search units. */
 export interface SearchTargets {
   user: boolean;
   ai: boolean;
@@ -1260,8 +1259,8 @@ export type TimelineGroup =
 
 /** One ccmsg bubble the Timeline mounts, identified by the line it came from
  * (`offset`) and its index within that line's `extractCcmsgMessages` output.
- * `placement` says which renderer draws it: `"boundary"` = a u1 発 line that
- * `classifyBoundaryLine` kept standalone (Timeline() 直下の CcmsgBubble),
+ * `placement` says which renderer draws it: `"boundary"` = a line carrying a
+ * person's message that `classifyBoundaryLine` kept standalone (Timeline() 直下の CcmsgBubble),
  * `"fold"` = a peer 発 line inside a fold group (LineView →
  * PeerCcmsgLineView). */
 export interface CcmsgRenderTarget {
@@ -1366,10 +1365,9 @@ export type BoundaryKind =
  * answers, or only says it has nothing to tell the person
  * (`isNothingToReplyLine`, DR-0062 §12), which folds as an item too
  * (`foldedAssistantReplyLabel`); a system-origin "type:user" line that itself
- * carries at least one **u1 (ADMIN)-発** ccmsg room message (treated as
- * primary user speech like a real prompt, whereas peer-発 ccmsg folds into
- * the surrounding fold group like thinking/agent items) is
- * `"ccmsg"`. Anything else — including an assistant turn with only thinking/
+ * carries at least one ccmsg message from a person (treated as primary user
+ * speech like a real prompt, whereas a session's ccmsg folds into the
+ * surrounding fold group like thinking/agent items) is `"ccmsg"`. Anything else — including an assistant turn with only thinking/
  * tool_use segments (no text yet), and system-origin lines that carry only
  * peer-発 ccmsg (which fold into the surrounding fold group where CcmsgBubble
  * still renders each one as a direct entry with thinking-style summary) —
@@ -1406,11 +1404,9 @@ export function classifyBoundaryLine(line: ParsedLine): BoundaryKind | null {
   if (reply !== null) return { kind: "comment-reply", ...reply };
   const ccmsgMessages = extractCcmsgMessages(line);
   if (ccmsgMessages.length === 0) return null;
-  // peer 発 ccmsg のみの line は boundary にせず fold group へ流す。
-  // u1 発を 1 件でも含む line は boundary として standalone にする。
-  // "u1" は protocol の ADMIN_ID。この module は pure で外部 import を持たない (unit-test 容易性のため) ことから、リテラルで揃える。
-  const hasU1 = ccmsgMessages.some((m) => m.from === "u1");
-  return hasU1 ? { kind: "ccmsg", messages: ccmsgMessages } : null;
+  // セッション発の ccmsg のみの line は boundary にせず fold group へ流す。
+  // 人からのメッセージを 1 件でも含む line は boundary として standalone にする。
+  return ccmsgMessages.some(isFromPerson) ? { kind: "ccmsg", messages: ccmsgMessages } : null;
 }
 
 /** True for a line that should render on its own (never folded into a tools
@@ -1644,7 +1640,7 @@ export function agentCommunicationCount(entry: TimelineEntry): number {
   return line.segments.filter(isAgentCommunicationSegment).length;
 }
 
-/** Number of ccmsg room messages carried by this entry (0 if none). ccmsg
+/** Number of ccmsg messages carried by this entry (0 if none). ccmsg
  * boundary lines are normally emitted as their own top-level bubbles rather
  * than folded, but the count is exposed here so the fold-group summary and
  * `isDirectFoldEntry` can treat them symmetrically with thinking / agent
@@ -1737,29 +1733,22 @@ export function classifyAssistantMessage(row: AssistantRow): AssistantMessageKin
   return row.isApiErrorMessage === true ? "api-error" : "assistant-response";
 }
 
-/** One ccmsg room message recovered from inside a `teammate-message`/
- * `task-notification` system line — a trimmed-down `MsgEvent` (`@ccmsg/protocol`): `room` is that
- * event's `r` field (room id), renamed here since this module has no
- * dependency on `@ccmsg/protocol`'s wire types and `extractCcmsgMessages`
- * only needs the fields the bubble UI renders. */
+/** One ccmsg message: an envelope the standalone ccmsg delivered into this
+ * session, or a send the session made with it (`@ccmsg/protocol`'s
+ * ccmsg-direct-transcript). `from` is the sender as the envelope names it
+ * (`DIRECT_DELIVERY_USER_SENDER` for a person, a sid otherwise) and empty
+ * for this session's own sends; `msg` is the full body. */
 export interface CcmsgMessage {
   from: string;
   to?: string[];
-  room: string;
   msg: string;
   ts: string;
-  /** DR-0027 §2: canonical (room, mid) pair to look the daemon-stored full
-   * message up with (webui's `ws.read(room, [mid])` — CcmsgBubble does this
-   * lazily on mount). Present for every wire-format ccmsg extraction the
-   * daemon actually emitted a mid for (subscribe teammate-message relay,
-   * task-notification `<event>` body, tool_result `{ok:true,room,mid}` post/
-   * reply response). Absent for an event that carried none. */
-  mid?: number;
-  /** Present for a message the standalone ccmsg delivered or the session sent
-   * with it (`@ccmsg/protocol`'s ccmsg-direct-transcript). Such a message has
-   * no room: `room` is `""`, `mid` is absent, and `msg` is already the full
-   * body, so nothing is looked up. */
-  direct?: CcmsgDirect;
+  direct: CcmsgDirect;
+}
+
+/** Whether a person (the web UI) sent `m`. */
+export function isFromPerson(m: CcmsgMessage): boolean {
+  return m.direct.direction === "in" && m.from === DIRECT_DELIVERY_USER_SENDER;
 }
 
 /** The standalone-ccmsg half of a `CcmsgMessage`.
@@ -1783,84 +1772,25 @@ export type CcmsgDirect =
       command: string;
     };
 
-/** Dedup key for a `CcmsgMessage` (the same room event can
- * be extracted twice from one transcript — a `queue-operation` enqueue line
- * and its `task-notification` Monitor tool_result echo both carry it,
- * DR-0027 §2.2 extends this to also cover the sender-side echo: an AI post/
- * reply's tool_result `{ok:true,room,mid}` response, and the same message
- * arriving back through the subscribe teammate-message relay, are the same
- * canonical `(room, mid)`). Shared by the bubble-list render (components/timeline/Timeline.tsx) and
- * the in-view search unit list (useInViewSearch.ts) so the two dedup identically — a message the
- * render side drops as a duplicate must never still count toward the search
- * "[N/M]" total (a ghost match with no bubble to highlight/scroll to).
- *
- * When `mid` is present the key is `${room}|m${mid}` — canonical per daemon
- * (rooms/*.jsonl mid is unique per room), so two extractions of the same
- * message from different transcript wrappers collapse regardless of whether
- * their transcript body copies still match verbatim (XML entity escaping
- * differences, DR-0027 §2 lazy-read replacement). Falls back to the
- * `${room}|${ts}|${from}|${msg}` form for an event that carried no mid. */
+/** Dedup key for a `CcmsgMessage`: its direction and id. Shared by the
+ * bubble-list render (components/timeline/Timeline.tsx) and the in-view
+ * search unit list (useInViewSearch.ts) so the two dedup identically — a
+ * message the render side drops as a duplicate must never still count toward
+ * the search "[N/M]" total (a ghost match with no bubble to highlight/scroll
+ * to). */
 export function ccmsgDedupKey(m: CcmsgMessage): string {
-  if (m.direct) return `direct-${m.direct.direction}|${m.direct.id}`;
-  if (m.mid !== undefined) return `${m.room}|m${m.mid}`;
-  return `${m.room}|${m.ts}|${m.from}|${m.msg}`;
+  return `direct-${m.direct.direction}|${m.direct.id}`;
 }
 
-/** Matches Claude Code's Task-tool teammate relay wrapper (see
- * `classifyUserMessage`'s "Another Claude session sent a message:" prefix,
- * `peer-message` kind) — one tag per relayed teammate turn, body is normally
- * one JSON object. Global so a single line carrying several relays (observed
- * in practice: a session going idle twice in a row) yields one match per tag. */
-const TEAMMATE_MESSAGE_RE = /<teammate-message[^>]*>([\s\S]*?)<\/teammate-message>/g;
-
-/** Matches the `<event>...</event>` body Claude Code's Monitor-tool
- * `task-notification` wrapper carries (see `classifyUserMessage`'s
- * `task-notification` kind) — a ccmsg `subscribe` Monitor prints one JSON
- * event per stdout line, so this tag's body can itself be multi-line jsonl,
- * not a single JSON value like `teammate-message`'s. */
-const EVENT_TAG_RE = /<event>([\s\S]*?)<\/event>/g;
-
-/** A ccmsg `MsgEvent` delivered over `subscribe` (wire shape: `{type:"msg",
- * mid, from, to?, ts, msg|msg_via, r}` — `r` is the room id DeliveredEvent
- * flattening adds. `msg_via` is accepted only with a mid, producing a
- * placeholder that the existing daemon read path hydrates). Any other event
- * shape this line might carry (`idle_notification`, `ev:"notify"`,
- * member/leave/title/... — anything whose `type` isn't exactly `"msg"`) does
- * not read, which is the whole point: only a real room message becomes a chat
- * bubble, everything else stays inside the fold. */
-const CcmsgMsgEventSchema = v.pipe(
-  v.looseObject({
-    type: v.literal("msg"),
-    // `mid` is surfaced (DR-0027 §2 lazy-read key), still not required for
-    // shape validity — pre-DR-0027 fixtures without mid must keep flowing
-    // through (they degrade to no read-fallback, see CcmsgMessage.mid doc).
-    mid: v.optional(v.number()),
-    from: v.string(),
-    to: v.optional(v.array(v.string())),
-    r: v.string(),
-    msg: v.optional(v.string()),
-    msg_via: v.optional(v.string()),
-    ts: v.string(),
-  }),
-  v.check(
-    (event) => event.msg !== undefined || (event.msg_via !== undefined && event.mid !== undefined),
-    "a msg event carries its body, or msg_via with a mid",
-  ),
-);
-
 /** Reverses the entity escaping Claude Code's harness applies to text it
- * embeds in a tag body — a `<task-notification><event>` block (so a literal
- * `>` in a room message doesn't show as `&gt;`) and a
- * `<bash-stdout>`/`<bash-stderr>` body (so `! <cmd>` output doesn't show
- * `&lt;`). The daemon's stored jsonl carries the raw text — the escaping exists
- * only inside the transcript copy — so unescaping here restores the original.
+ * embeds in a `<bash-stdout>`/`<bash-stderr>` body (so `! <cmd>` output
+ * doesn't show `&lt;`).
  *
  * The escape set is `&`, `<`, `>` — the XML *text-content* minimum, not the
  * five predefined entities. Measured on CC 2.1.220 by feeding a known payload
  * through `! head payload.txt`: `<`/`>`/`&` came back as `&lt;`/`&gt;`/`&amp;`
- * while `"` and `'` came back verbatim, and 4472 real `<event>` bodies contain
- * zero `&quot;`/`&apos;`/numeric references. Decoding quotes would therefore
- * only ever corrupt output that genuinely printed "&quot;".
+ * while `"` and `'` came back verbatim. Decoding quotes would therefore only
+ * ever corrupt output that genuinely printed "&quot;".
  *
  * Because `&` is escaped too, this is an exact inverse rather than a guess:
  * a literal "&lt;" in the source is stored as "&amp;lt;", and decoding &amp;
@@ -1870,60 +1800,15 @@ function unescapeHarnessEntities(text: string): string {
   return text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 }
 
-/** Parses one candidate fragment (a `teammate-message` tag body, or one line
- * of a `task-notification`'s `<event>` jsonl body) into a `CcmsgMessage`.
- * Returns null — never throws — for text that is not JSON or a value that
- * isn't a ccmsg `type:"msg"` event (non-msg events like `idle_notification`
- * must NOT become a bubble). A line the harness cut short ("...(truncated)")
- * is not JSON and is not read in part (DR-0038 §6): the line it sits in
- * renders the ordinary way, cut marker included. */
-function tryParseCcmsgMessage(fragment: string): CcmsgMessage | null {
-  const json = parseWith(JsonTextSchema, fragment.trim());
-  if (!json.ok) return null;
-  const read = parseWith(CcmsgMsgEventSchema, json.value);
-  if (!read.ok) return null;
-  const event = read.value;
-  return {
-    from: event.from,
-    ...(event.to !== undefined ? { to: [...event.to] } : {}),
-    room: event.r,
-    msg: event.msg !== undefined ? unescapeHarnessEntities(event.msg) : "",
-    ts: event.ts,
-    ...(event.mid !== undefined ? { mid: event.mid } : {}),
-  };
-}
-
 /**
- * Recovers every ccmsg room message (`type:"msg"` events) embedded in a
- * `role:"user"` line's text, regardless of which system-injection wrapper
- * carries it — a `teammate-message` relay (Task-tool teammate turn) or a
- * `task-notification`'s `<event>` body (a ccmsg `subscribe` Monitor's stdout,
- * which is itself jsonl and can hold several events per notification). Both
- * patterns are scanned unconditionally rather than gating on
- * `classifyUserMessage`'s verdict first: a tag that doesn't match either
- * regex contributes nothing, so the result is the same either way, and this
- * keeps the function self-contained (works on a hand-built `ParsedLine` too,
- * not only ones that went through `parseTranscriptLine`/`classifyUserMessage`).
+ * The ccmsg messages a line carries: on a `role:"user"` line, the envelope
+ * the standalone ccmsg delivered (`parseDirectDeliveries`); on an assistant
+ * line, the session's own sends (`extractDirectSends`).
  *
- * Non-turn lines, assistant turns, and any fragment that isn't a `type:"msg"`
- * event (an `idle_notification` teammate-message body, a `task-notification`
- * `<event>` with no ccmsg activity at all, ...) all yield `[]` — the caller
- * (the chat-bubble rendering in components/timeline/, and `isBoundaryLine` above) treats
- * an empty result as "render this line the ordinary way", not as an error.
- *
- * Known false-negative (accepted, not fixed here — same category as
- * `classifyUserMessage`'s documented false-negative above): `TEAMMATE_MESSAGE_RE`/
- * `EVENT_TAG_RE` are non-greedy, so if a `msg` field's *value* itself contains
- * the literal closing-tag text (e.g. someone pastes `</event>` into a ccmsg
- * message), the regex closes early at that literal occurrence instead of the
- * wrapper's real closing tag. The truncated fragment fails `JSON.parse`
- * (`tryParseCcmsgMessage` returns `null`, never throws), so that one message
- * silently falls back to the ordinary fold-line rendering instead of becoming
- * a chat bubble — degrades safely, doesn't crash or corrupt other messages in
- * the same line. No JSON-escaping trick can hide the literal (the value is
- * substring-matched against the raw wrapper text, not the JSON-decoded
- * string), so fixing this for real would need tag-aware scanning (e.g.
- * last-closing-tag-wins) rather than a regex tweak.
+ * Non-turn lines and lines carrying neither yield `[]` — the caller (the
+ * chat-bubble rendering in components/timeline/, and `isBoundaryLine` above)
+ * treats an empty result as "render this line the ordinary way", not as an
+ * error.
  */
 export function extractCcmsgMessages(line: ParsedLine): CcmsgMessage[] {
   if (line.kind !== "turn") return [];
@@ -1932,46 +1817,19 @@ export function extractCcmsgMessages(line: ParsedLine): CcmsgMessage[] {
     .filter((s): s is Extract<Segment, { kind: "text" }> => s.kind === "text")
     .map((s) => s.text)
     .join("\n");
-  if (!text) return [];
-  // 早期 return: どちらのタグも含まない (大半の user 行、システム注入行は
-  // 本文が巨大になりがち) なら matchAll を 2 本走らせるまでもない — join
-  // コスト自体は避けられないが、この関数は classifyBoundaryLine 経由で
-  // groups が変わるたび (load older / tail 追記 / refresh, components/timeline/useTranscriptModel.ts)
-  // に呼ばれるので、軽いほど再分類コストが下がる。
-  const direct = mayContainDirectDelivery(text);
-  if (!direct && !text.includes("<teammate-message") && !text.includes("<event>")) return [];
-  const results: CcmsgMessage[] = [];
   // The queued copy of an envelope is the same message as the delivered row
   // that follows it; only the delivered one counts.
-  if (direct && line.queuedContent === undefined) {
-    for (const envelope of parseDirectDeliveries(text)) {
-      results.push({
-        from: envelope.from === DIRECT_DELIVERY_USER_SENDER ? "u1" : envelope.from,
-        room: "",
-        msg: envelope.text,
-        ts: line.ts ?? "",
-        direct: {
-          direction: "in",
-          id: envelope.mid,
-          ...(envelope.replyTo !== undefined ? { replyTo: envelope.replyTo } : {}),
-        },
-      });
-    }
-  }
-  for (const [, body] of text.matchAll(TEAMMATE_MESSAGE_RE)) {
-    const parsed = body === undefined ? null : tryParseCcmsgMessage(body);
-    if (parsed) results.push(parsed);
-  }
-  for (const [, block] of text.matchAll(EVENT_TAG_RE)) {
-    if (block === undefined) continue;
-    for (const eventLine of block.split("\n")) {
-      const trimmed = eventLine.trim();
-      if (!trimmed) continue;
-      const parsed = tryParseCcmsgMessage(trimmed);
-      if (parsed) results.push(parsed);
-    }
-  }
-  return results;
+  if (!text || line.queuedContent !== undefined) return [];
+  return parseDirectDeliveries(text).map((envelope) => ({
+    from: envelope.from,
+    msg: envelope.text,
+    ts: line.ts ?? "",
+    direct: {
+      direction: "in",
+      id: envelope.mid,
+      ...(envelope.replyTo !== undefined ? { replyTo: envelope.replyTo } : {}),
+    },
+  }));
 }
 
 /** This session's own `send` tool call as an outgoing bubble (DR-0039 §3):
@@ -1989,7 +1847,6 @@ function toolSend(
   return {
     from: "",
     ...(to.length > 0 ? { to } : {}),
-    room: "",
     msg: send.text,
     ts: line.ts ?? "",
     direct: {
@@ -2005,8 +1862,7 @@ function toolSend(
 
 /** This session's own sends on an assistant line, as outgoing bubbles: its
  * `ccmsg post|reply|notify` Bash calls and its `send` tool calls. A Bash call
- * answered by the room CLI's `{ok:…}` is left alone: that message reaches the
- * timeline through the room path. */
+ * that sent nothing (`not-a-send`) is left alone and reads as a Bash call. */
 function extractDirectSends(line: TurnLine): CcmsgMessage[] {
   const out: CcmsgMessage[] = [];
   for (const segment of line.segments) {
@@ -2021,13 +1877,12 @@ function extractDirectSends(line: TurnLine): CcmsgMessage[] {
     const outcome = segment.result
       ? classifyCcmsgSendResult(segment.result.text, segment.result.isError)
       : null;
-    if (outcome?.status === "other-ccmsg") continue;
-    const to =
-      send.verb === "post" ? send.to : send.verb === "reply" ? (send.to ?? "u1") : undefined;
+    if (outcome?.status === "not-a-send") continue;
+    // A reply without `--to` answers a person, whom the bubble names no one for.
+    const to = send.verb === "post" || send.verb === "reply" ? send.to : undefined;
     out.push({
       from: "",
       ...(to !== undefined ? { to: [to] } : {}),
-      room: "",
       msg: send.text,
       ts: line.ts ?? "",
       direct: {
@@ -2843,7 +2698,7 @@ function queuePairingKey(text: string): string {
  * guesses at content and mislabels a human who writes the same sentence),
  * this pass keeps the copy that has the metadata and drops the one that
  * doesn't — the same "one event, one rendering" rule `ccmsgDedupKey` applies
- * to doubly-extracted room messages.
+ * to doubly-extracted ccmsg messages.
  *
  * Only the queued copy is dropped, and only when a matching delivered row
  * actually follows it: a message the user queued and then cancelled (no

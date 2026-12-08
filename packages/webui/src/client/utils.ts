@@ -28,8 +28,7 @@ import { ccmsgChangelogUrl, claudeCodeChangelogUrl } from "./changelog-url.ts";
 import type { LinePart } from "./session-status-view.ts";
 import type { PeerSortKey } from "./sidebar-url.ts";
 import { numberText, readStorage, removeStorage, writeStorage } from "./storage.ts";
-import type { AppState, RoomState } from "./store.ts";
-import { ADMIN_ID } from "./store.ts";
+import type { AppState } from "./store.ts";
 import { parseUrl } from "./locator.ts";
 import { isHomePath, viewerPathForAbsolute } from "./filepath-ref.ts";
 import {
@@ -164,57 +163,6 @@ export function formatMsgTime(iso: string | null, now: number = Date.now()): str
   return `${ymd} ${hms} · ${formatDuration(now - d.getTime())}`;
 }
 
-/** ROOM 内メンバー表示ラベル。
- * Sidebar の `sessionLabel` と異なり、ROOM 内では owner/org 部分 (`owner/`) を落として
- * `repo/ws` の短い形で示す (同一 owner 配下のメンバーが並ぶ chip 一覧での反復を避けるため)。
- * `m.repo` が空なら sid 先頭 8 桁にフォールバックする。 */
-export function memberLabel(id: string, room: RoomState | undefined): string {
-  if (id === ADMIN_ID) return "User";
-  const m = room?.membersById.get(id);
-  if (!m) return id;
-  const short = m.sid ? m.sid.slice(0, 8) : id;
-  if (!m.repo) return short;
-  const repoName = lastPathSegment(m.repo);
-  return m.ws ? `${repoName}/${m.ws}` : repoName;
-}
-
-export function activeRoomsSorted(rooms: Map<string, RoomState>): RoomState[] {
-  return [...rooms.values()].sort((a, b) => (b.lastTs ?? "").localeCompare(a.lastTs ?? ""));
-}
-
-/** Splits an already-sorted room list (see `activeRoomsSorted`) into
- * non-archived / archived buckets, each keeping the input's relative order
- * (RoomList folds the archived ones into a bottom "アーカイブ (N)"
- * `<details>`). A plain `.filter()`
- * twice would work too, but doing it in one pass keeps the "which bucket"
- * decision (`archived === true`) in exactly one place. */
-export function splitRoomsByArchived(rooms: RoomState[]): {
-  active: RoomState[];
-  archived: RoomState[];
-} {
-  const active: RoomState[] = [];
-  const archived: RoomState[] = [];
-  for (const room of rooms) (room.archived ? archived : active).push(room);
-  return { active, archived };
-}
-
-/** Further splits a non-archived room list (the `active` bucket from
- * `splitRoomsByArchived`) into 1on1 rooms and everything else, keeping each
- * bucket's relative order — same one-pass-single-decision shape as
- * `splitRoomsByArchived` (1on1 rooms get folded into a collapsed
- * "1on1 (N)" `<details>`, mirroring the "アーカイブ (N)" group). Run this
- * *after* `splitRoomsByArchived` so an archived 1on1 room lands in the
- * archived group, not duplicated into both. */
-export function splitRoomsByKind(rooms: RoomState[]): {
-  flat: RoomState[];
-  oneOnOne: RoomState[];
-} {
-  const flat: RoomState[] = [];
-  const oneOnOne: RoomState[] = [];
-  for (const room of rooms) (room.kind === "1on1" ? oneOnOne : flat).push(room);
-  return { flat, oneOnOne };
-}
-
 /** Unread say count per session sid (DR-0045 §7), for the Sessions list's 🔔
  * marker. A sid with nothing unread is absent. */
 export function sayUnreadBySid(says: readonly UnreadSay[]): Map<string, number> {
@@ -231,16 +179,6 @@ export function permitUnreadBySid(unread: readonly UnreadPermit[]): Map<string, 
     out.set(request.session_id, (out.get(request.session_id) ?? 0) + 1);
   }
   return out;
-}
-
-/** Whether a room member (by sid) is currently reachable over an open ws
- * connection — the `peers` op response only ever lists connected sessions,
- * so "not present" means offline (MemberChip links only a connected
- * member's session). Pure over the narrow `{sid}` shape (mirrors
- * `ownWorkspaceSegment`'s narrowing) so it doesn't need the full MemberInfo
- * import just to read one field. */
-export function isMemberConnected(member: { sid: string }, peers: readonly PeerInfo[]): boolean {
-  return peers.some((p) => p.sid === member.sid);
 }
 
 /** Sidebar Sessions-section label: `repo · ws · branch` (the repository's
@@ -491,8 +429,7 @@ export function isMarkdownPath(path: string): boolean {
 // --- Sidebar Sessions-list: peers x agents merge (U1) --- //
 
 /** Number of leading hex chars a Sessions-list row shows for its sid —
- * matches the truncation `sessionLabel`'s sid fallback and `memberLabel` use
- * elsewhere. */
+ * matches the truncation `sessionLabel`'s sid fallback uses. */
 export const SID_SHORT_LEN = 8;
 
 /** Truncates a sid to its Sessions-list display length. */
@@ -1425,8 +1362,8 @@ export function editorLineCount(value: string): number {
  * exist.
  *
  * Deliberately a pathname test only: routing lives entirely in the hash, and a
- * hash locator always resolves to *some* view (an unknown room or session id
- * is an ordinary empty state, not a 404). */
+ * hash locator always resolves to *some* view (an unknown session id is an
+ * ordinary empty state, not a 404). */
 export function isUnknownAppPath(pathname: string): boolean {
   return parseUrl(pathname).view === "unknown";
 }
@@ -1442,7 +1379,7 @@ const DOCUMENT_TITLE_BASE = "ccmsg";
  * first and the app name last (`"<repo ▸ ws> - ccmsg"`) because a browser
  * tab only ever shows the leading characters of its title — with multiple
  * ccmsg tabs open (one per session), a fixed leading "ccmsg" made every tab
- * look identical until hovered. Session/room labels reuse the exact fallback
+ * look identical until hovered. Session labels reuse the exact fallback
  * chains `TopbarTitle`/`resolveSessionTopbar` already use, so the tab title
  * can never disagree with what's shown in the topbar itself. Any other view
  * (usage, or nothing selected) keeps the plain app name — there's no single
@@ -1459,10 +1396,6 @@ export function documentTitleFor(state: AppState): string {
             : repo || ws || (cwd ? lastPathSegment(cwd) : "") || sid.slice(0, 8);
         return `${label} - ${DOCUMENT_TITLE_BASE}`;
       }
-    } else if (state.currentRoomId !== null) {
-      const room = state.rooms.get(state.currentRoomId);
-      const label = room?.title || state.currentRoomId;
-      return `${label} - ${DOCUMENT_TITLE_BASE}`;
     }
   }
   return DOCUMENT_TITLE_BASE;

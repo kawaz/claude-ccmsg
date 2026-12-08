@@ -1,4 +1,4 @@
-// FAB + floating popup panel の共通配管 (RoomComposerFab / SessionInputComposer 共通)。
+// FAB + floating popup panel の共通配管 (SessionInputComposer が使う)。
 // 見た目 (fab button / panel markup) は各所で構造が異なるため統合せず、
 // open state / openTicket / 外側クリック close のイベント配管だけを担う。
 //
@@ -9,7 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preac
 export interface FabPopup {
   open: boolean;
   /** fab クリックのたびにインクリメントされるカウンタ。0 は「まだ開かれて
-   * いない」sentinel。Composer への focusOnOpen 伝搬に使う (RoomComposerFab)。
+   * いない」sentinel。Composer への focusOnOpen 伝搬に使う。
    * 使わない呼び出し側は無視してよい。 */
   openTicket: number;
   openPanel: () => void;
@@ -19,8 +19,7 @@ export interface FabPopup {
 }
 
 /** `blocked` が true の間は外側クリック listener を張らない (送信中の
- * 誤操作による中断を避ける用途、RoomComposerFab / SessionInputComposer の
- * sending ガード)。常時 listener で構わない呼び出し側は `false` を渡す。
+ * 誤操作による中断を避ける用途、SessionInputComposer の sending ガード)。常時 listener で構わない呼び出し側は `false` を渡す。
  *
  * `onClose` は close (外側クリック / 明示 close 呼び出しの両方) のたびに
  * 呼ばれる — close と同時に片付けたい state (エラー表示等) がある呼び出し側用。 */

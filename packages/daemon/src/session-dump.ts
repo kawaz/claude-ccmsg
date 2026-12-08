@@ -539,8 +539,7 @@ function directReceivedEntries(
 }
 
 /** A standalone-ccmsg `post|reply|notify` Bash call with its result, or null
- * when the call is not one (or was answered by the room CLI, which the
- * canonical room path records). */
+ * when the call is not one, or sent nothing (`not-a-send`). */
 function directSentEntry(
   session: string,
   use: BashUse,
@@ -550,7 +549,7 @@ function directSentEntry(
   const send = parseCcmsgSendCommand(command);
   if (!send) return null;
   const outcome = classifyCcmsgSendResult(toolResultText(result), result.is_error === true);
-  if (outcome.status === "other-ccmsg") return null;
+  if (outcome.status === "not-a-send") return null;
   const to =
     send.verb === "post"
       ? (send.to ?? null)

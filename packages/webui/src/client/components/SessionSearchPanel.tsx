@@ -63,7 +63,7 @@ function SearchResultRow({
   bookmarkable: boolean;
   /** This hit's sid is the sidebar's current selection (keeps the opened hit
    * highlighted after clicking through to its Timeline) — same source of truth
-   * SessionList/RoomList use (`selectedSid`, see store.ts's doc comment), so a
+   * SessionList uses (`selectedSid`, see store.ts's doc comment), so a
    * hit stays marked as long as its Timeline is what's open, and moves the
    * moment another row is. */
   active: boolean;

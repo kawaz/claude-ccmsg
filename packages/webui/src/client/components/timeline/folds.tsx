@@ -109,12 +109,12 @@ export function FoldSummary({
 // fold group 内 (非境界) の 1 entry を描画する — thinking/tool_use-only の
 // assistant turn、tool-result-only の user turn、meta 行、broken 行、
 // そしてシステム由来 user メッセージ (ccmsg メッセージを含まないもの、含む
-// 場合は u1 発なら境界として CcmsgBubble 側、peer 発なら本関数内
-// PeerCcmsgLineView 経由で CcmsgBubble を直接描画) を扱う。u1 発本物の
-// ユーザ発話 / アシスタント最終応答 / u1 発 ccmsg は Timeline() 側の
+// 場合は人から届いたものなら境界として CcmsgBubble 側、セッション発なら本関数内
+// PeerCcmsgLineView 経由で CcmsgBubble を直接描画) を扱う。本物のユーザ発話 /
+// アシスタント最終応答 / 人から届いた ccmsg は Timeline() 側の
 // UserPromptBubble/AssistantBubble/CcmsgBubble が担当する (fold group 内に
 // isUserTextTurn な行は来ない — classifyBoundaryLine が boundary として弾く
-// ため、u1 発 ccmsg も同様)。
+// ため、人から届いた ccmsg も同様)。
 export function LineView({
   line,
   offset,
@@ -194,9 +194,9 @@ export function LineView({
       line.uuid,
     );
   }
-  // peer 発 (u1 以外) の ccmsg は SystemMessageFold に落とさず、fold group
-  // 内で thinking/agent と同格の CcmsgBubble として描画する。u1 発を含む行は
-  // classifyBoundaryLine で boundary に格上げされるためここには来ない。
+  // セッション発の ccmsg は SystemMessageFold に落とさず、fold group 内で
+  // thinking/agent と同格の CcmsgBubble として描画する。人から届いたものを
+  // 含む行は classifyBoundaryLine で boundary に格上げされるためここには来ない。
   const peerCcmsgMessages = extractCcmsgMessages(line);
   if (peerCcmsgMessages.length > 0) {
     return (

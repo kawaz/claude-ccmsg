@@ -1,7 +1,7 @@
 import { jsonText, type Output, parseWith, TranscriptRowUuidLineSchema } from "@ccmsg/protocol";
 import * as v from "valibot";
 import type { Store } from "./useStore.ts";
-import type { AppState, MissingTarget } from "./store.ts";
+import type { AppState } from "./store.ts";
 import type { createWsClient } from "./ws.ts";
 import { parseUrl, positionHref, timelineHref, type Locator } from "./locator.ts";
 import {
@@ -213,19 +213,6 @@ function sessionLocated(state: AppState, sid: string): boolean {
   );
 }
 
-/** The target `locator` names that is already known not to exist. Only a
- * room can be: its log's fetch said so. Whether a session exists is the
- * daemon's to say (`unlocatedSession`, lookUpSession), never inferred from
- * what is live here — a session that ended is a past one to open. */
-export function missingTarget(state: AppState, locator: Locator): MissingTarget | null {
-  if (locator.view === "room" && locator.room) {
-    if (state.rooms.get(locator.room)?.history === "missing") {
-      return { kind: "room", id: locator.room };
-    }
-  }
-  return null;
-}
-
 /** The session `locator` names when nothing loaded here locates it — no peer,
  * no agents row, no bookmark, no opened search hit — so only the daemon can
  * say whether it exists (lookUpSession). Null when it names no session, names
@@ -266,18 +253,11 @@ export function isSameTimeline(current: Locator, target: Locator): boolean {
 
 export function initialLocatorReady(state: AppState, locator: Locator): boolean {
   // Readiness here means "the registry that could prove this URL names
-  // nothing has arrived". /usage and /catalog name no session and no room, so
-  // there is nothing to wait for and nothing missingTarget could ever report.
-  if (locator.view === "usage" || locator.view === "catalog") return true;
-  if (locator.view === "room") return locator.room === null || roomSettled(state, locator.room);
+  // nothing has arrived". The top page, /usage and /catalog name no session,
+  // so there is nothing to wait for.
+  if (locator.view === "home" || locator.view === "usage" || locator.view === "catalog")
+    return true;
   return state.peersLoaded && state.agentsLoaded;
-}
-
-/** Whether the room view's fetch of `room`'s log has answered: a room is
- * known to be missing only once the daemon said so (`room_history`). */
-function roomSettled(state: AppState, room: string): boolean {
-  const history = state.rooms.get(room)?.history;
-  return history === "loaded" || history === "missing" || history === "error";
 }
 
 export async function resolveSessionRootTarget(
@@ -294,7 +274,7 @@ export async function resolveSessionRootTarget(
 
 /** The URL to actually navigate to, given a caller that named a path. With no
  * `sidebar` argument the open panel travels along unchanged — a session link,
- * a room link, a search hit's Timeline all mean "show me this", not "and close
+ * a file link, a search hit's Timeline all mean "show me this", not "and close
  * what I have open", and DR-0021 relies on the search panel surviving the
  * navigation it triggers. Callers that do mean to change the panel pass the
  * state they want, `EMPTY_SIDEBAR_URL` included; nothing is inferred from whether
@@ -567,20 +547,9 @@ export function setupNavigation(store: Store, ws: WsClient): void {
 
     const seq = ++navigations;
 
-    // A target known to be missing is not let in, so the screen it was left
-    // from stays to return to. A back / forward is never taken back: it lands
-    // on the entry and the 404 goes over it.
-    const missing = missingTarget(store.getState(), target);
-    if (missing && event.navigationType !== "traverse") {
-      event.preventDefault();
-      store.dispatch({ type: "navigation/missing", target: missing });
-      return;
-    }
-
     // A session nothing here locates (one that ended) is asked of the daemon
     // before the URL is let in, so one that names nothing gets the 404 with
-    // the screen it was left from still there to return to, as a missing room
-    // does. One found is let in as the past session it is (lookUpSession put
+    // the screen it was left from still there to return to. One found is let in as the past session it is (lookUpSession put
     // its transcript in the store). No answer lets it in as well: the session
     // view asks again once connected. A back/forward can't be re-issued as it
     // came, so it goes in at once and the 404 follows if the daemon says so.
@@ -629,10 +598,7 @@ export function setupNavigation(store: Store, ws: WsClient): void {
     if (currentSid && currentSid !== targetSid) saveRecent(currentSid, currentUrl());
 
     event.intercept({
-      handler: () => {
-        apply(targetUrl, target, !panelsKept);
-        if (missing) store.dispatch({ type: "navigation/missing", target: missing });
-      },
+      handler: () => apply(targetUrl, target, !panelsKept),
     });
   });
 
@@ -681,11 +647,6 @@ export function setupNavigation(store: Store, ws: WsClient): void {
       const state = store.getState();
       if (!initialLocatorReady(state, initial)) return;
       unsubscribe();
-      const missing = missingTarget(state, initial);
-      if (missing) {
-        store.dispatch({ type: "navigation/missing", target: missing });
-        return;
-      }
       const unlocated = unlocatedSession(state, initial);
       if (unlocated !== null) reportIfMissing(unlocated, navigations);
     });

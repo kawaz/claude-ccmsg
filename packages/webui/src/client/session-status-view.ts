@@ -1,6 +1,6 @@
 // Pure display-derivations for the Status tab + TL mini panel + sidebar
 // mini badge (DR-0020 Phase 2/3). Kept out of utils.ts as a standalone
-// module (same rationale as rooms-filter.ts): these fold a single
+// module: these fold a single
 // SessionStatusSnapshot into summary/badge shapes and are exercised
 // in isolation by session-status-view.test.ts — no store/DOM dependency.
 import {

@@ -126,14 +126,14 @@ describe("Tabs", () => {
 describe("Fold", () => {
   test("renders a <details> with the caller's id/class and a <summary> above the body", () => {
     const fold = Fold({
-      id: "room-list-normal",
+      id: "session-list-active",
       class: "session-section",
       summaryClass: "session-section-summary",
       summary: "Active (2)",
       children: "body",
     });
     expect(fold.type).toBe("details");
-    expect(props(fold).id).toBe("room-list-normal");
+    expect(props(fold).id).toBe("session-list-active");
     expect(props(fold).class).toBe("session-section");
     const [summary, body] = children(fold);
     expect(isVNode(summary) && summary.type).toBe("summary");

@@ -3,7 +3,43 @@
 // the press came to.
 import type { ErrorBody, ErrorResponse, TurnAbortResponse } from "@ccmsg/protocol";
 import { useEffect, useState } from "preact/hooks";
-import { TurnRespondingRow } from "../TimelineItem.tsx";
+import { useSecondTick } from "../../useSecondTick.ts";
+import { formatDuration } from "../../utils.ts";
+
+/** The session's main thread is answering a turn now, as its hooks module
+ * said the moment the turn started (DR-0035 §3). It sits at the end of the
+ * Timeline, where the answer will land: the transcript writes an answer's row
+ * only once the answer is done, so without this nothing there would show the
+ * turn running. `abort` is the 中断 button beside it that stops the turn
+ * (DR-0044 §4), absent where there is none to offer. */
+export function TurnRespondingRow({
+  since,
+  abort,
+}: {
+  since: string;
+  abort?: { disabled: boolean; onPress: () => void };
+}) {
+  const now = useSecondTick();
+  const elapsed = formatDuration(now - new Date(since).getTime());
+  return (
+    <div class="tl-turn-responding" role="status" title={`応答中 …${elapsed}`}>
+      <span class="tl-turn-responding-dot" aria-hidden="true" />
+      <span>応答中</span>
+      <span class="tl-turn-responding-since">…{elapsed}</span>
+      {abort !== undefined ? (
+        <button
+          type="button"
+          class="tl-turn-abort"
+          title="応答を中断"
+          disabled={abort.disabled}
+          onClick={abort.onPress}
+        >
+          中断
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
 /** How long 「中断しました」 stays: the row it answers goes with the turn's
  * end, so the line only has to say the press worked. */

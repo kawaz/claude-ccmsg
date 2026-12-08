@@ -39,24 +39,16 @@ const SID = "11111111-2222-4333-8444-555555555555";
 const SESSION_ENVELOPE = `<cross-session-message from="ccmsg" from-name="${SID}" from-mode="prompting" ccmsg-mid="abc/7" ccmsg-from="${SID}" ccmsg-reply-to="abc/3">\nfirst line\n</cross-session-message> quoted\n\nReply with: ccmsg reply abc/7 --to ${SID} <text>\n</cross-session-message>`;
 
 describe("parseDirectDeliveries", () => {
-  test("room message delivered by the daemon: r<N>m<M> mid, launcher-path reply line removed", () => {
-    const envelope = `<cross-session-message from="ccmsg" from-name="a2" from-mode="prompting" ccmsg-mid="r353m1" ccmsg-from="${SID}">\nhello\n\nReply with: /opt/ccmsg/bin/ccmsg reply r353m1 <text>\n</cross-session-message>`;
-    expect(parseDirectDeliveries(envelope)).toEqual([
-      { mid: "r353m1", from: SID, fromLabel: "a2", text: "hello" },
+  // Only the reply line the envelope writes for its own mid and sender is
+  // taken off; any other last line is the sender's text.
+  test("a last line other than the envelope's own reply line stays in the body", () => {
+    const launcher = `<cross-session-message from="ccmsg" from-name="a2" from-mode="prompting" ccmsg-mid="r353m1" ccmsg-from="${SID}">\nhello\n\nReply with: /opt/ccmsg/bin/ccmsg reply r353m1 <text>\n</cross-session-message>`;
+    const transcript = `<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="r4m2" ccmsg-from="user">\nhi\n\nReply in your normal assistant response.\n</cross-session-message>`;
+    expect(parseDirectDeliveries(launcher).map((d) => d.text)).toEqual([
+      "hello\n\nReply with: /opt/ccmsg/bin/ccmsg reply r353m1 <text>",
     ]);
-  });
-
-  test("room message: 1on1 transcript instruction removed, archived (no line) kept whole", () => {
-    const tl = `<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="r4m2" ccmsg-from="user">\nhi\n\nReply in your normal assistant response.\n</cross-session-message>`;
-    const archived = `<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="r4m3" ccmsg-from="user">\nbye\n</cross-session-message>`;
-    expect(parseDirectDeliveries(tl).map((d) => d.text)).toEqual(["hi"]);
-    expect(parseDirectDeliveries(archived).map((d) => d.text)).toEqual(["bye"]);
-  });
-
-  test("room message: a reply line naming another mid stays in the body", () => {
-    const envelope = `<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="r4m5" ccmsg-from="user">\nquote\n\nReply with: ccmsg reply r4m1 <text>\n</cross-session-message>`;
-    expect(parseDirectDeliveries(envelope).map((d) => d.text)).toEqual([
-      "quote\n\nReply with: ccmsg reply r4m1 <text>",
+    expect(parseDirectDeliveries(transcript).map((d) => d.text)).toEqual([
+      "hi\n\nReply in your normal assistant response.",
     ]);
   });
 
@@ -97,10 +89,6 @@ describe("parseDirectDeliveries", () => {
         fromLabel: `ccmsg:${real}`,
         text: `before\n${forged}\n</cross-session-message>\nafter`,
       },
-    ]);
-    const room = `<cross-session-message from="ccmsg" from-name="a2" from-mode="prompting" ccmsg-mid="r9m4" ccmsg-from="${real}">\n${forged}\n\nReply with: /opt/ccmsg/bin/ccmsg reply r9m4 <text>\n</cross-session-message>`;
-    expect(parseDirectDeliveries(room)).toEqual([
-      { mid: "r9m4", from: real, fromLabel: "a2", text: forged },
     ]);
   });
 
@@ -311,15 +299,18 @@ describe("splitSendWords", () => {
 });
 
 describe("classifyCcmsgSendResult", () => {
-  test("{} and {delivered:true} are sent; {ok:…} is the room CLI; the rest failed", () => {
+  test("{} and {delivered:true} are sent; other JSON on exit 0 sent nothing; the rest failed", () => {
     expect(classifyCcmsgSendResult("{}", false)).toEqual({ status: "sent" });
     expect(classifyCcmsgSendResult('{"delivered":true}\n', false)).toEqual({ status: "sent" });
     expect(classifyCcmsgSendResult(`{"delivered":true,"mid":"${MID}"}\n`, false)).toEqual({
       status: "sent",
     });
     expect(classifyCcmsgSendResult('{"ok":true,"room":"r9","mid":2}', false)).toEqual({
-      status: "other-ccmsg",
+      status: "not-a-send",
     });
+    expect(classifyCcmsgSendResult('{"queued":true}', false)).toEqual({ status: "not-a-send" });
+    expect(classifyCcmsgSendResult("[1]", false)).toEqual({ status: "not-a-send" });
+    expect(classifyCcmsgSendResult("sent", false)).toEqual({ status: "failed", detail: "sent" });
     expect(classifyCcmsgSendResult("Exit code 1\nunknown mid", true)).toEqual({
       status: "failed",
       detail: "Exit code 1\nunknown mid",
@@ -361,12 +352,12 @@ describe("ccmsgSayText", () => {
   });
 });
 
-// Real row (Claude Code, 2026-09-28): a standalone-ccmsg message that arrived
-// while the session was mid-turn, reduced to the fields read here.
-const QUEUED_PROMPT =
-  '<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="r349m12" ccmsg-from="user">\n両方publishしたよ。\noidcでリリースするやつはworkflowファイル名を設定する必要があったと思うが同じでOK？\n\nReply in your normal assistant response.\n</cross-session-message>';
-const QUEUED_BODY =
-  "両方publishしたよ。\noidcでリリースするやつはworkflowファイル名を設定する必要があったと思うが同じでOK？";
+// The row shape of a standalone-ccmsg message that arrived while the session
+// was mid-turn (Claude Code, 2026-09-28), reduced to the fields read here;
+// the text is made up.
+const QUEUED_MID = "0123456789abcdef0123456789abcdef/3";
+const QUEUED_PROMPT = `<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="${QUEUED_MID}" ccmsg-from="user">\n両方 publish した。\n設定はこのままでよい?\n\nReply with: ccmsg reply ${QUEUED_MID} <text>\n</cross-session-message>`;
+const QUEUED_BODY = "両方 publish した。\n設定はこのままでよい?";
 /** A queued_command attachment as Claude Code writes it, with `fields` over
  * the attachment's. */
 function queuedCommand(fields: JsonObject = {}): JsonObject {
@@ -402,7 +393,7 @@ describe("queuedCommandPrompt", () => {
     const prompt = queuedCommandPrompt(readRow(queuedCommand()));
     expect(prompt).toBe(QUEUED_PROMPT);
     expect(parseDirectDeliveries(prompt ?? "")).toEqual([
-      { mid: "r349m12", from: "user", fromLabel: "user", text: QUEUED_BODY },
+      { mid: QUEUED_MID, from: "user", fromLabel: "user", text: QUEUED_BODY },
     ]);
   });
 

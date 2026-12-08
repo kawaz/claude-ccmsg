@@ -1,7 +1,7 @@
 // Top-level "session" screen (DR-0008 Files pane, DR-0009 Timeline pane,
 // DR-0020 Status tab). Selected via the `#s<sid>[:<path>]` (Files) or
-// `#t<sid>` (Timeline) locator (App.tsx routes here instead of RoomView when
-// state.view is "session" or "timeline"). Files/Timeline/Status all
+// `#t<sid>` (Timeline) locator (App.tsx routes here when state.view is
+// "session" or "timeline"). Files/Timeline/Status all
 // share one sid-keyed SessionTreeState cache so switching tabs never
 // refetches what's already loaded.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "preact/hooks";

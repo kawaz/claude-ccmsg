@@ -6,7 +6,6 @@ import { Avatar } from "../avatar.tsx";
 import { documentTitleFor, lastPathSegment, resolveSessionTopbar } from "../utils.ts";
 import { ConnectionStatus } from "./ConnectionStatus.tsx";
 import { Sidebar } from "./Sidebar.tsx";
-import { RoomView } from "./RoomView.tsx";
 import { SessionView } from "./SessionView.tsx";
 import { ImageLightboxHost } from "./ImageLightbox.tsx";
 import { UserscriptFailureNotice } from "./UserscriptGlobals.tsx";
@@ -30,7 +29,7 @@ import { useCanGoBack, useCanGoForward } from "../useNavigationHistory.ts";
 import { scrollBehaviorFor } from "../scroll-motion.ts";
 import { useVisibleAreaFit } from "../visible-area.ts";
 
-/** topbar のタイトル — 固定アプリ名ではなく選択中の SESSION (repo ▸ ws) / ROOM (title) を表示する。
+/** topbar のタイトル — 固定アプリ名ではなく選択中の SESSION (repo ▸ ws) を表示する。
  * スマホでは topbar が常に最前面に見えるため、固定 "ccmsg" だと他リポの
  * セッションを見ながら ccmsg リポと取り違えやすい。未選択の初期状態だけアプリ名を出す。 */
 function TopbarTitle() {
@@ -44,19 +43,11 @@ function TopbarTitle() {
       </h1>
     );
   }
-  if (title.kind === "room") {
-    return (
-      <h1 class="topbar-title">
-        <span class="topbar-title-text">{title.label}</span>
-      </h1>
-    );
-  }
   return <h1 class="topbar-title">{title.label}</h1>;
 }
 
 type TopbarTitleModel =
   | { kind: "plain"; label: string }
-  | { kind: "room"; label: string }
   | { kind: "session"; sid: string; label: string };
 
 function topbarTitle(state: AppState): TopbarTitleModel {
@@ -87,9 +78,6 @@ function topbarTitle(state: AppState): TopbarTitleModel {
           : repo || ws || lastPathSegment(cwd ?? "") || sid.slice(0, 8);
       return { kind: "session", sid, label };
     }
-  } else if (state.currentRoomId !== null) {
-    const room = state.rooms.get(state.currentRoomId);
-    return { kind: "room", label: room?.title || state.currentRoomId };
   }
   return { kind: "plain", label: "ccmsg" };
 }
@@ -123,13 +111,13 @@ function UnknownPathView({ pathname }: { pathname: string }) {
       mark="404"
       title="このページはありません"
       detail={pathname}
-      hint="左の一覧からセッションやルームを選んでください。"
+      hint="左の一覧からセッションを選んでください。"
       action={{ label: "トップに戻る", href: "/" }}
     />
   );
 }
 
-/** A URL naming a session or room that is gone. This is a 404 like any other —
+/** A URL naming a session that is gone. This is a 404 like any other —
  * the address resolved to nothing — so it says so in the same words and the
  * same shape as the rest, rather than reporting itself as a generic navigation
  * failure. The recovery differs only because the URL was never
@@ -145,7 +133,7 @@ function MissingTargetView({
     <ErrorView
       fill
       mark="404"
-      title={target.kind === "room" ? "このルームはありません" : "このセッションはありません"}
+      title="このセッションはありません"
       detail={target.id}
       hint="終了・削除された可能性があります。左の一覧から選び直してください。"
       action={{ label: "元の画面に戻る", onClick: onDismiss }}
@@ -213,7 +201,7 @@ export function App() {
     initialSnapRef.current = true;
     layout.scrollLeft = opensOnMain(parseUrl(location.pathname, location.search)) ? max : 0;
   });
-  // Tab title tracks the selected session/room: opening several sessions in
+  // Tab title tracks the selected session: opening several sessions in
   // separate tabs otherwise leaves every tab reading the fixed "ccmsg" title,
   // indistinguishable until clicked.
   useEffect(() => {
@@ -360,8 +348,10 @@ export function App() {
           <UsageView />
         ) : frame.view === "catalog" ? (
           <CatalogView />
-        ) : frame.view === "room" ? (
-          <RoomView />
+        ) : frame.view === "home" ? (
+          <main id="home-view">
+            <p id="empty-state">セッションを選んでください</p>
+          </main>
         ) : null}
       </div>
       <ImageLightboxHost />

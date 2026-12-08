@@ -177,29 +177,12 @@ function isLauncherWord(word: string, absolute = false): boolean {
   return word.endsWith("/ccmsg") && (!absolute || word.startsWith("/"));
 }
 
-/** The reply instruction a room message delivered into a session ends with:
- * `Reply with: <path>/ccmsg reply r<N>m<M> <text>`, or the instruction to
- * answer in the transcript for a 1on1 message from the User. */
-const ROOM_REPLY_LINE_RE =
-  /^(?:Reply with: (?:\S*\/)?ccmsg reply r\d+m\d+ <text>|Reply in your normal assistant response\.)$/;
-
-function isRoomMid(mid: string): boolean {
-  return /^r\d+m\d+$/.test(mid);
-}
-
 /** The sender's text, with the reply line the envelope added removed. */
 function stripReplyLine(body: string, mid: string, from: string): string {
   const cut = body.lastIndexOf("\n\n");
   const last = cut === -1 ? body : body.slice(cut + 2);
   if (isDirectReplyLine(last, mid, from)) return cut === -1 ? "" : body.slice(0, cut);
-  if (!isRoomMid(mid)) return body;
-  if (
-    !ROOM_REPLY_LINE_RE.test(last) ||
-    (last.startsWith("Reply with:") && !last.includes(` ${mid} `))
-  ) {
-    return body;
-  }
-  return cut === -1 ? "" : body.slice(0, cut);
+  return body;
 }
 
 /** Cheap test before `parseDirectDeliveries`: true for any text that could
@@ -493,16 +476,16 @@ export function parseCcmsgSendCommand(command: string): CcmsgSendCommand | null 
  * - `unconfirmed`: this plugin's direct send exited
  *   DIRECT_SEND_UNCONFIRMED_EXIT saying `(unconfirmed)` — the message may or
  *   may not have arrived — with the result text as `detail`
+ * - `not-a-send`: the call exited 0 printing JSON that is not a direct
+ *   send's answer — another program answered it, so it sent no message and
+ *   reads as the Bash call it is
  * - `failed`: anything else, with the result text as `detail` (this plugin's
- *   direct send reports a message that did not arrive as text on stderr,
- *   never as JSON carrying `ok`)
- * - `other-ccmsg`: `{"ok":…}` — the web UI's own room CLI answering, whose
- *   message reaches the timeline through the room path instead */
+ *   direct send reports a message that did not arrive as text on stderr) */
 export type CcmsgSendOutcome =
   | { status: "sent" }
   | { status: "failed"; detail: string }
   | { status: "unconfirmed"; detail: string }
-  | { status: "other-ccmsg" };
+  | { status: "not-a-send" };
 
 /** The exit status of a transcript's `ccmsg post` / `ccmsg reply` call for a
  * direct message whose arrival could not be told: it may have arrived, so it
@@ -511,9 +494,6 @@ export const DIRECT_SEND_UNCONFIRMED_EXIT = 3;
 
 /** How a Bash tool_result of a non-zero exit begins, with the status. */
 const UNCONFIRMED_RESULT_RE = new RegExp(`^Exit code ${DIRECT_SEND_UNCONFIRMED_EXIT}\\n`);
-
-/** The room CLI's answer to a send: an object carrying `ok`. */
-const RoomCliAnswerSchema = v.looseObject({ ok: JsonValueSchema });
 
 /** A direct send's answer when the message arrived: `{}`, or an object
  * carrying `delivered`. */
@@ -529,9 +509,10 @@ export function classifyCcmsgSendResult(text: string, isError: boolean): CcmsgSe
   }
   const json = parseWith(JsonTextSchema, trimmed);
   if (!json.ok) return { status: "failed", detail: trimmed };
-  if (parseWith(RoomCliAnswerSchema, json.value).ok) return { status: "other-ccmsg" };
-  if (!isError && parseWith(DirectSendAnswerSchema, json.value).ok) return { status: "sent" };
-  return { status: "failed", detail: trimmed };
+  if (isError) return { status: "failed", detail: trimmed };
+  return parseWith(DirectSendAnswerSchema, json.value).ok
+    ? { status: "sent" }
+    : { status: "not-a-send" };
 }
 
 /** The input of a PushNotification call, read for its text. */

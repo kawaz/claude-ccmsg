@@ -132,9 +132,9 @@ export function parseFilePathRef(token: string): ParsedFilePathRef | null {
 }
 
 /** Resolver context. Only the fields we actually consult are required — the
- * caller in TimelineItem passes a `MemberInfo` (which extends `MemberEvent`,
- * carrying `sid`+`cwd`) merged with the matching `PeerInfo` for `repo_root`.
- * Both are optional so tests don't need to invent a full peer. */
+ * Timeline builds it from the session's own `PeerInfo` (`sid`, `cwd`,
+ * `repo_root`). The optional ones are optional so tests don't need to invent
+ * a full peer. */
 export interface FilePathResolveCtx {
   /** Session sid to link to (owner of the file view). Required. */
   sid: string;

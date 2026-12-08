@@ -2,7 +2,6 @@
 import { createContext } from "preact";
 import { useCallback, useContext, useEffect, useLayoutEffect, useState } from "preact/hooks";
 import { type PeerInfo } from "@ccmsg/protocol";
-import { type RoomState } from "../../store.ts";
 import { useResettableState } from "../../useKeyedState.ts";
 import { type FilePathResolveCtx } from "../../filepath-ref.ts";
 import { FoldOpenStore } from "../../fold-open-store.ts";
@@ -114,13 +113,12 @@ export function useFoldOpen(
  * thinking/agent と同格に扱う)。
  *
  * - now: 相対時刻の再描画 tick (useNow)
- * - rooms/peers: CcmsgBubble の rich 表示 (identicon / hue / filepath-linker) に必要な投影
+ * - peers: CcmsgBubble の送信者ラベル (repo / ws) に必要な投影
  * - visibleCcmsgKeys: `ccmsgRenderTargets` で確定済みの描画対象 key 集合
  *   (boundary 側と共有し、同一 ccmsg の二重表示を防ぐ)
  */
 export interface CcmsgRenderCtxValue {
   now: number;
-  rooms: ReadonlyMap<string, RoomState>;
   peers: readonly PeerInfo[];
   visibleCcmsgKeys: ReadonlySet<string>;
 }

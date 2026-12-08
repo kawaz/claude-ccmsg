@@ -1,8 +1,8 @@
 // The sidebar as a column of folds (DR-0043), mounted: it starts with only
-// SESSIONS open; SESSIONS and ROOMS start there again on every load, while
-// GLOBALS comes back as the window left it (sessionStorage); the buttons on SESSIONS' heading never open or close it because they sit beside
-// the toggle rather than inside it, ROOMS fetches its list on the first open,
-// and GLOBALS carries the endpoint, the daemon's version (which the Status tab
+// SESSIONS open; SESSIONS starts there again on every load, while GLOBALS
+// comes back as the window left it (sessionStorage); the buttons on SESSIONS'
+// heading never open or close it because they sit beside the toggle rather
+// than inside it, and GLOBALS carries the endpoint, the daemon's version (which the Status tab
 // no longer repeats), the host's Claude Code version and the userscript's
 // line (DR-0057, whose own test is userscript-globals.dom.test.ts).
 import { afterEach, describe, expect, test } from "bun:test";
@@ -37,7 +37,7 @@ import { defined, instanceOf, stubProperty } from "./helpers.ts";
 withDom();
 
 const SID = "aaaaaaaa-0000-4000-8000-000000000001";
-const FOLDS = ["sidebar-sessions", "sidebar-rooms", "sidebar-globals"] as const;
+const FOLDS = ["sidebar-sessions", "sidebar-globals"] as const;
 
 let roots: HTMLElement[] = [];
 let restores: (() => void)[] = [];
@@ -59,7 +59,6 @@ afterEach(async () => {
 /** What the mounted sidebar asked the daemon and the navigation for. Each
  * claude_update waits on its own entry of `updates` until the test answers. */
 interface Calls {
-  rooms: number;
   peers: number;
   navigations: string[];
   assigned: string[];
@@ -81,16 +80,12 @@ function agentRow(startedAt: number, version?: string): AgentInfo {
 async function mountSidebar(
   prepare: (store: Store) => void = () => {},
 ): Promise<{ root: HTMLElement; calls: Calls; store: Store }> {
-  const calls: Calls = { rooms: 0, peers: 0, navigations: [], assigned: [], updates: [] };
+  const calls: Calls = { peers: 0, navigations: [], assigned: [], updates: [] };
   const store = createStore(initialState());
   store.dispatch({ type: "launch/availability", available: true });
   prepare(store);
   const ws: WsHandle = {
     ...createWsClient((action) => store.dispatch(action)),
-    rooms: (): Promise<ReplyOf<"rooms">> => {
-      calls.rooms++;
-      return Promise.resolve({ ok: true, rooms: [] });
-    },
     peers: (): Promise<ReplyOf<"peers">> => {
       calls.peers++;
       return Promise.resolve({ ok: true, peers: [] });
@@ -177,7 +172,6 @@ describe("the sidebar's folds", () => {
       expect(body.getAttribute("aria-labelledby")).toBe(toggle.id);
     }
     expect(toggleOf(root, "sidebar-sessions").textContent).toBe("Sessions");
-    expect(toggleOf(root, "sidebar-rooms").textContent).toBe("Rooms (読み取り専用)");
     expect(toggleOf(root, "sidebar-globals").textContent).toBe("Globals");
   });
 
@@ -187,17 +181,14 @@ describe("the sidebar's folds", () => {
     expect(openFolds(root)).toEqual(["sidebar-sessions", "sidebar-globals"]);
     await click(toggleOf(root, "sidebar-sessions"));
     expect(openFolds(root)).toEqual(["sidebar-globals"]);
-    await click(toggleOf(root, "sidebar-rooms"));
-    expect(openFolds(root)).toEqual(["sidebar-rooms", "sidebar-globals"]);
   });
 
-  // SESSIONS and ROOMS are not kept: a reload starts them from the first
-  // view whatever was left.
-  test("SESSIONS and ROOMS start from the first view again on the next mount", async () => {
+  // SESSIONS is not kept: a reload starts it from the first view whatever
+  // was left.
+  test("SESSIONS starts from the first view again on the next mount", async () => {
     const first = await mountSidebar();
     await click(toggleOf(first.root, "sidebar-sessions"));
-    await click(toggleOf(first.root, "sidebar-rooms"));
-    expect(openFolds(first.root)).toEqual(["sidebar-rooms"]);
+    expect(openFolds(first.root)).toEqual([]);
     const second = await mountSidebar();
     expect(openFolds(second.root)).toEqual(["sidebar-sessions"]);
   });
@@ -259,16 +250,6 @@ describe("the sidebar's folds", () => {
     const tools = defined(root.querySelector(".sidebar-fold-tools"), "SESSIONS' tools");
     expect(toggleOf(root, "sidebar-sessions").contains(tools)).toBe(false);
     expect(tools.parentElement?.className).toBe("sidebar-fold-head");
-  });
-
-  test("ROOMS fetches its list on the first open only", async () => {
-    const { root, calls } = await mountSidebar();
-    expect(calls.rooms).toBe(0);
-    await click(toggleOf(root, "sidebar-rooms"));
-    expect(calls.rooms).toBe(1);
-    await click(toggleOf(root, "sidebar-rooms"));
-    await click(toggleOf(root, "sidebar-rooms"));
-    expect(calls.rooms).toBe(1);
   });
 
   // Find-in-page opens a closed body by itself and fires beforematch first;

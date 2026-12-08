@@ -6,7 +6,6 @@ import {
   initialLocatorReady,
   isAgentTimelineUrl,
   isSameTimeline,
-  missingTarget,
   navigationTarget,
   recentIsValid,
   rememberTimelinePosition,
@@ -74,7 +73,7 @@ describe("Navigation API routing decisions", () => {
   test("session-root redirects push when moving from another resource and replace within the same session", () => {
     expect(sessionRootHistory(files("s1"), "s1")).toBe("replace");
     expect(sessionRootHistory(files("s1"), "s2")).toBe("push");
-    expect(sessionRootHistory({ view: "room", room: "r1", mid: null }, "s1")).toBe("push");
+    expect(sessionRootHistory({ view: "home" }, "s1")).toBe("push");
   });
 
   test("the last visible UUID is substituted only for recent persistence, and bottom clears it back to head", () => {
@@ -149,19 +148,6 @@ describe("Navigation API routing decisions", () => {
     );
   });
 
-  test("existence checks wait for catalogs, then reject only missing targets", () => {
-    const loading = initialState();
-    expect(missingTarget(loading, files("missing"))).toBeNull();
-    expect(missingTarget(loading, { view: "room", room: "missing", mid: null })).toBeNull();
-
-    const ready = hydratedState();
-    // A session nothing live names is not missing by that: it may have ended
-    // and be opened as a past one. Only the daemon's lookup says a sid names
-    // nothing (unlocatedSession, lookUpSession).
-    expect(missingTarget(ready, files("missing"))).toBeNull();
-    expect(missingTarget(stateWithSession(), files("s1"))).toBeNull();
-  });
-
   test("a session is asked of the daemon only once the live lists are in and none of them locates it", () => {
     // Before the peers and agents rows arrive, a live session without a
     // transcript yet would read as missing: nothing is asked.
@@ -189,20 +175,8 @@ describe("Navigation API routing decisions", () => {
       search: { queryText: "", caseSensitive: false, regex: false },
     });
     expect(unlocatedSession(opened, timeline("ended"))).toBeNull();
-    // A room names no session.
-    expect(unlocatedSession(hydratedState(), { view: "room", room: "r1", mid: null })).toBeNull();
-  });
-
-  // A room is known to be missing only once the daemon answered its log's
-  // fetch with room_not_found: there is no room list to check against first.
-  test("a room is missing once its log's fetch said so", () => {
-    const room = { view: "room", room: "r9", mid: null } as const;
-    const fetching = reducer(initialState(), { type: "room-history/loading", room: "r9" });
-    expect(missingTarget(fetching, room)).toBeNull();
-    const failed = reducer(fetching, { type: "room-history/failed", room: "r9", missing: false });
-    expect(missingTarget(failed, room)).toBeNull();
-    const gone = reducer(fetching, { type: "room-history/failed", room: "r9", missing: true });
-    expect(missingTarget(gone, room)).toEqual({ kind: "room", id: "r9" });
+    // The top page names no session.
+    expect(unlocatedSession(hydratedState(), { view: "home" })).toBeNull();
   });
 
   test("a successful session locator clears a previous blocked-navigation error", () => {
@@ -226,23 +200,7 @@ describe("Navigation API routing decisions", () => {
     expect(
       initialLocatorReady({ ...state, peersLoaded: true, agentsLoaded: true }, files("s1")),
     ).toBe(true);
-    const room = { view: "room", room: "r1", mid: null } as const;
-    expect(initialLocatorReady(state, room)).toBe(false);
-    const loading = reducer(state, { type: "room-history/loading", room: "r1" });
-    expect(initialLocatorReady(loading, room)).toBe(false);
-    expect(
-      initialLocatorReady(
-        reducer(loading, { type: "room-history/loaded", room: "r1", events: [] }),
-        room,
-      ),
-    ).toBe(true);
-    expect(
-      initialLocatorReady(
-        reducer(loading, { type: "room-history/failed", room: "r1", missing: true }),
-        room,
-      ),
-    ).toBe(true);
-    expect(initialLocatorReady(state, { view: "room", room: null, mid: null })).toBe(true);
+    expect(initialLocatorReady(state, { view: "home" })).toBe(true);
   });
 });
 
@@ -386,7 +344,7 @@ describe("navigationTarget", () => {
   // パネルを変える側は明示する。「閉じる」と「触らない」が同じ引数にならない
   // ように、url が sb.* を持つかどうかからは何も推測しない。
   test("sidebar を渡した側が勝つ (閉じる指定を含む)", () => {
-    expect(navigationTarget("/r/room-1", "?sb.cwd=/a", EMPTY_SIDEBAR_URL)).toBe("/r/room-1");
+    expect(navigationTarget("/catalog", "?sb.cwd=/a", EMPTY_SIDEBAR_URL)).toBe("/catalog");
     expect(navigationTarget("/s/s1/timeline/head", "", parseSidebarUrl("?sb.resume=x"))).toBe(
       "/s/s1/timeline/head?sb.resume=x",
     );

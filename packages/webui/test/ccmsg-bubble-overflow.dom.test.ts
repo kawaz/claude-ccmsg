@@ -63,12 +63,16 @@ async function mountPeerNotice(): Promise<HTMLElement> {
         AppContext.Provider,
         { value: { store, ws } },
         h(CcmsgBubble, {
-          message: { from: "daemon", room: "r1", msg: NOTICE, ts: "" },
+          message: {
+            from: "daemon",
+            msg: NOTICE,
+            ts: "",
+            direct: { direction: "in", id: "a1b2/1" },
+          },
           rawText: "",
           now: 0,
           searchKey: "k",
           searchCtx: undefined,
-          room: undefined,
           peers: [],
         }),
       ),

@@ -88,8 +88,7 @@ export function AgentCard({
   // CcmsgBubble と同じ左寄せの rich バブル形式に統一する (max-width 85% で
   // 右端のユーザ領域に触れさせない)。hue seed はアイコンと同じ `agent:${name}`
   // で色を揃える。ヘッダは direction marker (🤖← / 🤖→) → icon + 名前 の順。
-  // peer-message はルーム経由ではないため room 表記は付けない。方向は marker で
-  // 表すため、送信 / 受信等の方向バッジも付与しない。
+  // 方向は marker で表すため、送信 / 受信等の方向バッジは付与しない。
   // body は LinkedMarkdownView で描画し、prompt 内の `path:line` もリンク化する。
   const filePathCtx = useContext(SessionFilePathCtxContext);
   const hue = hueForSeed(`agent:${name}`);

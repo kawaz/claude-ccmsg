@@ -304,7 +304,7 @@ describe("brotli after gzip", () => {
 });
 
 describe("isUnknownAppPath", () => {
-  test("root, session tabs, agent timelines, and room messages are known", () => {
+  test("root, session tabs, and agent timelines are known", () => {
     for (const path of [
       "/",
       "/index.html",
@@ -314,8 +314,6 @@ describe("isUnknownAppPath", () => {
       "/s/s1/timeline/agent/sub/a1",
       "/s/s1/terminal",
       "/s/s1/status",
-      "/r/r1",
-      "/r/r1/m42",
     ]) {
       expect(isUnknownAppPath(path)).toBe(false);
     }
@@ -327,6 +325,8 @@ describe("isUnknownAppPath", () => {
       "/does-not-exist",
       "/s/s1/nope",
       "/s/s1/rooms",
+      "/r/r1",
+      "/r/r1/m42",
       "/r/r1/nope",
     ]) {
       expect(isUnknownAppPath(path)).toBe(true);

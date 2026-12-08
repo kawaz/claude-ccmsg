@@ -251,7 +251,7 @@ describe("parseMarkdownSource / CommonMark intraword underscores", () => {
   // The reported message fragment has one intraword underscore. It must remain
   // literal on its own and must not become an opener when a later snake_case
   // token supplies another underscore for the dependency parser to pair with.
-  test("reported Room message keeps intraword underscores literal across the full sentence", () => {
+  test("reported message keeps intraword underscores literal across the full sentence", () => {
     const sources = [
       "type:help_catepory を作るか",
       "type:help_catepory を作るか?内部的には string_value で...",

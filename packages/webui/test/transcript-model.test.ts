@@ -29,6 +29,7 @@ import {
   agentCommunicationCount,
   isSearchableSegment,
   isUserTextTurn,
+  isUserUtterance,
   itemRawSourceOffsets,
   lineByteOffsets,
   parseBashInputText,
@@ -1547,19 +1548,19 @@ describe("isSearchableSegment", () => {
 // list): must be shared verbatim between render-side dedup and search-side
 // dedup so the two never disagree about which ccmsg messages exist.
 describe("ccmsgDedupKey", () => {
-  test("built from room|ts|from|msg", () => {
-    const m: CcmsgMessage = {
-      from: "u1",
-      room: "general",
-      msg: "hello",
-      ts: "2026-07-17T00:00:00Z",
-    };
-    expect(ccmsgDedupKey(m)).toBe("general|2026-07-17T00:00:00Z|u1|hello");
+  const message = (id: string): CcmsgMessage => ({
+    from: "user",
+    msg: "hello",
+    ts: "2026-07-17T00:00:00Z",
+    direct: { direction: "in", id },
   });
 
-  test("two messages differing only in msg get distinct keys", () => {
-    const base = { from: "u1", room: "general", ts: "2026-07-17T00:00:00Z" };
-    expect(ccmsgDedupKey({ ...base, msg: "a" })).not.toBe(ccmsgDedupKey({ ...base, msg: "b" }));
+  test("built from the direction and the id", () => {
+    expect(ccmsgDedupKey(message("abc/1"))).toBe("direct-in|abc/1");
+  });
+
+  test("two messages differing only in id get distinct keys", () => {
+    expect(ccmsgDedupKey(message("abc/1"))).not.toBe(ccmsgDedupKey(message("abc/2")));
   });
 });
 
@@ -2796,7 +2797,7 @@ describe("isUserTextTurn / groupTimelineLines — system-origin user messages fo
   // the same code path the Timeline (components/timeline/) sees for a live transcript.
   function parsedTeammateMessage(): ParsedLine {
     return parseTranscriptLine(
-      jsonl(userContentRow("Another Claude session sent a message: hi from room")),
+      jsonl(userContentRow("Another Claude session sent a message: hi there")),
     );
   }
 
@@ -2997,27 +2998,22 @@ describe("isDirectFoldEntry / foldGroupLabel", () => {
     expect(foldGroupLabel(entries)).toBe("3 agent messages + 4 items");
   });
 
-  // subscribe 通知で届く peer 発のルームメッセージ (`<task-notification>` 内に
-  // `<event>` JSONL を含む形) は summary で ccmsg として数える。
-  // u1 発を含まないため classifyBoundaryLine は null (トップレベルバブルにしない)。
-  test("a peer-sent ccmsg room message is named as ccmsg, not counted as an item", () => {
-    const event = {
-      type: "msg",
-      mid: 2,
-      from: "a2",
-      ts: "2026-07-28T12:00:00.000Z",
-      to: ["a1"],
-      r: "r90",
-      seq: 7,
-      msg: "届いています",
-    };
+  // fold 内の ccmsg (このセッションの send の呼び出し) は summary で ccmsg
+  // として数える。人からのメッセージではないため classifyBoundaryLine は null
+  // (トップレベルバブルにしない)。
+  test("a ccmsg message in a fold is named as ccmsg, not counted as an item", () => {
     const peerCcmsg: TimelineEntry = {
       offset: 2,
       line: parseTranscriptLine(
         jsonl(
-          userContentRow(
-            `<task-notification>\n<event>${JSON.stringify(event)}</event>\n</task-notification>`,
-          ),
+          assistantContentRow([
+            {
+              type: "tool_use",
+              id: "s1",
+              name: CCMSG_TOOLS.send,
+              input: { session_id: "x", text: "届いています" },
+            },
+          ]),
         ),
       ),
     };
@@ -3116,257 +3112,36 @@ describe("foldGroupLabel of a lone entry and of several", () => {
   });
 });
 
-// extractCcmsgMessages (webui Timeline chat-bubble task, kawaz spec):
-// recovers ccmsg room messages (`type:"msg"` events) embedded inside a
-// system-injected "type:user" line, regardless of which wrapper carries them
-// — a Task-tool `teammate-message` relay, or a Monitor-tool
-// `task-notification`'s `<event>` jsonl body. Fixtures below use
-// parseTranscriptLine (not hand-built ParsedLine) so the text actually goes
-// through parseSegments/classifyUserMessage the same way a live transcript
-// line would.
+// extractCcmsgMessages reads the standalone ccmsg's envelope on a
+// system-injected "type:user" line and the session's own sends on an
+// assistant line (the "standalone ccmsg in the transcript" describe below).
+// Fixtures use parseTranscriptLine (not hand-built ParsedLine) so the text
+// goes through parseSegments/classifyUserMessage as a live line would.
 describe("extractCcmsgMessages", () => {
-  // DR-0038 §6: Claude Code が Monitor の通知の <event> を「...(truncated)」で
-  // 切った行は JSON として読めないので、ccmsg のメッセージにしない (途中まで
-  // 読み直して本文を拾わない)。行はふつうの表示のまま残り、harness が付けた
-  // 「(truncated)」もその本文に見える。fixture の message.content は実際の
-  // transcript の行から採った。
-  test("a task-notification <event> line cut by the harness is not a ccmsg message", () => {
-    const line = parseTranscriptLine(
-      jsonl(
-        userContentRow(
-          '<task-notification>\n<task-id>baxep3rq2</task-id>\n<summary>Monitor event: "ccmsg 新着メッセージ監視"</summary>\n<event>{"type":"msg","mid":99,"from":"u1","ts":"2026-07-17T04:33:44.888Z","msg":"あるセッションが、Read/Write/Editしたcwd外のファイルを見たい。\\n自由にプロジェクト外のパスをブラウズしたいわけではない。\\nRead/Write/Editツールで触ったファイルリストからcwd内のものを除外したフルパスリストを表示するセクションがFileツリーに欲しいということです。\\n\\n現在、おきにいり、プロジェクトという2つのセクションがあるが、ここにプロジェクト外というセクションを設けて、セッションが触ったプロジェクト外ファイルのフルパスリストを表示して選択できるようにしたい。\\n当然横幅が足りなくなると思うが、横スクロールバーを付けてくれたら良い。そもそも現在も深いディレクトリや長いファイル名の際に右側が隠れる問題は存在する。スプリッタを右にずらせば広くはできるが限界はあるのでシンプルにセクション内のリストごとに横スクロールができればよいと思う。\\nお気に入り追加も可能となるようにしたい。","seq":102...(truncated)</event>\nIf this event is something the user would act on now, send a PushNotification. Routine or benign output doesn\'t need one.\n</task-notification>',
-          { timestamp: "2026-07-17T04:33:45.105Z", origin: { kind: "task-notification" } },
-        ),
-      ),
-    );
-    expect(extractCcmsgMessages(line)).toEqual([]);
-    expect(line.kind === "turn" ? line.segments.map(segmentSearchText).join("\n") : "").toContain(
-      '"seq":102...(truncated)</event>',
-    );
-  });
-
-  // 切れた行はその行だけが読めない: 同じ <event> の読める msg event は
-  // メッセージになり、room はその event 自身の r から取る。
-  test("a cut event line does not take the readable events of its block with it", () => {
-    const whole = JSON.stringify({
-      type: "msg",
-      mid: 7,
-      from: "a1",
-      ts: "2026-07-17T04:33:44.000Z",
-      r: "r30",
-      seq: 41,
-      msg: "short",
-    });
-    const cut =
-      '{"type":"msg","mid":8,"from":"a1","ts":"2026-07-17T04:33:44.888Z","r":"r30","seq":42,"msg":"a very long message body that keeps going and going...(truncated)';
-    const line = parseTranscriptLine(
-      jsonl(
-        userContentRow(
-          `<task-notification>\n<event>${whole}\n${cut}</event>\n</task-notification>`,
-        ),
-      ),
-    );
-    expect(extractCcmsgMessages(line)).toEqual([
-      { from: "a1", room: "r30", msg: "short", ts: "2026-07-17T04:33:44.000Z", mid: 7 },
-    ]);
-  });
-
   function userLine(content: string): ParsedLine {
     return parseTranscriptLine(jsonl(userContentRow(content)));
   }
 
-  test("msg_via frame becomes a lazy-read placeholder keyed by room and mid", () => {
-    const msgEvent = {
-      type: "msg",
-      mid: 38,
-      from: "a3",
-      r: "r35",
-      ts: "2026-07-19T01:00:00.000Z",
-      reply_via: "Use `ccmsg reply r35m38 <msg>`",
-      msg_via: "Use `ccmsg read r35m38`",
-    };
-    const line = userLine(
-      `<task-notification>\n<event>${JSON.stringify(msgEvent)}</event>\n</task-notification>`,
-    );
-    expect(extractCcmsgMessages(line)).toEqual([
-      {
-        from: "a3",
-        to: undefined,
-        room: "r35",
-        msg: "",
-        ts: "2026-07-19T01:00:00.000Z",
-        mid: 38,
-      },
-    ]);
+  // A msg event in a Monitor task-notification or in a teammate-message relay
+  // is no ccmsg message: the line renders as the general line it is.
+  test("a msg event inside a task-notification or a teammate-message -> empty", () => {
+    const event = JSON.stringify({ type: "msg", mid: 1, from: "u1", r: "r1", ts: "t1", msg: "hi" });
+    for (const content of [
+      `<task-notification>\n<event>${event}</event>\n</task-notification>`,
+      `Another Claude session sent a message:\n<teammate-message teammate_id="u1">\n${event}\n</teammate-message>`,
+    ]) {
+      const line = userLine(content);
+      expect(extractCcmsgMessages(line)).toEqual([]);
+      expect(classifyBoundaryLine(line)).toBeNull();
+    }
   });
 
-  // DR-0003 §5 Addendum: 自分の post は本文なしの軽量エコー (msg_via + echo:true、
-  // reply_via なし) として自分の subscribe stream に返る。TL の自 post バブルは
-  // これを拾って描画し、本文は CcmsgBubble が (room, mid) で lazy read する
-  // (2026-07-29-self-ccmsg-post-bubbles-missing)。msg_via 経路と同じ placeholder
-  // を作れば足りるので、echo フィールド自体は抽出側では読まない。
-  test("self-post echo frame (msg_via + echo, no reply_via) becomes a lazy-read placeholder", () => {
-    const echoEvent = {
-      type: "msg",
-      r: "r40",
-      mid: 5,
-      from: "a2",
-      seq: 11,
-      msg_via: "Use `ccmsg read r40m5`",
-      echo: true,
-      ts: "2026-07-29T01:00:00.000Z",
-    };
-    const line = userLine(
-      `<task-notification>\n<event>${JSON.stringify(echoEvent)}</event>\n</task-notification>`,
-    );
-    expect(extractCcmsgMessages(line)).toEqual([
-      {
-        from: "a2",
-        to: undefined,
-        room: "r40",
-        msg: "",
-        ts: "2026-07-29T01:00:00.000Z",
-        mid: 5,
-      },
-    ]);
-  });
-
-  test("teammate-message body is a ccmsg type:msg event -> one CcmsgMessage", () => {
-    const msgEvent = {
-      type: "msg",
-      mid: 12,
-      from: "a3",
-      r: "r7",
-      ts: "2026-07-12T01:00:00.000Z",
-      msg: "レビュー終わりました",
-    };
-    const line = userLine(
-      `Another Claude session sent a message:\n<teammate-message teammate_id="reviewer" color="blue">\n${JSON.stringify(msgEvent)}\n</teammate-message>\n\nThis came from another Claude session...`,
-    );
-    expect(extractCcmsgMessages(line)).toEqual([
-      {
-        from: "a3",
-        to: undefined,
-        room: "r7",
-        msg: "レビュー終わりました",
-        ts: "2026-07-12T01:00:00.000Z",
-        mid: 12,
-      },
-    ]);
-  });
-
-  // idle_notification (実観測パターン) は type:"msg" ではないので除外 — 従来
-  // 通り fold されるべき (吹き出し化しない)。
-  test("teammate-message body is an idle_notification -> excluded (not a msg event)", () => {
-    const idleEvent = {
-      type: "idle_notification",
-      from: "a3",
-      timestamp: "2026-07-12T01:00:00.000Z",
-      idleReason: "available",
-    };
-    const line = userLine(
-      `Another Claude session sent a message:\n<teammate-message teammate_id="a3" color="blue">\n${JSON.stringify(idleEvent)}\n</teammate-message>\n\nThis came from another Claude session...`,
-    );
-    expect(extractCcmsgMessages(line)).toEqual([]);
-  });
-
-  test("task-notification <event> jsonl body with a single type:msg line -> one CcmsgMessage", () => {
-    const msgEvent = {
-      type: "msg",
-      mid: 3,
-      from: "u1",
-      to: ["a1"],
-      r: "r2",
-      ts: "2026-07-12T02:00:00.000Z",
-      msg: "確認して",
-    };
-    const line = userLine(
-      `<task-notification>\n<task-id>x</task-id>\n<summary>Monitor event</summary>\n<event>${JSON.stringify(msgEvent)}</event>\nIf this event is something the user would act on now...\n</task-notification>`,
-    );
-    expect(extractCcmsgMessages(line)).toEqual([
-      {
-        from: "u1",
-        to: ["a1"],
-        room: "r2",
-        msg: "確認して",
-        ts: "2026-07-12T02:00:00.000Z",
-        mid: 3,
-      },
-    ]);
-  });
-
-  // ccmsg subscribe の Monitor は stdout 1 行 = 1 event の jsonl を出す —
-  // 複数行 (複数 msg) が同じ <event> ブロックにまとまって来ることがある。
-  test("task-notification <event> body with multiple type:msg jsonl lines -> multiple CcmsgMessages", () => {
-    const e1 = {
-      type: "msg",
-      mid: 1,
-      from: "a1",
-      r: "r1",
-      ts: "t1",
-      msg: "one",
-    };
-    const e2 = {
-      type: "msg",
-      mid: 2,
-      from: "a2",
-      r: "r1",
-      ts: "t2",
-      msg: "two",
-    };
-    const line = userLine(
-      `<task-notification>\n<event>${JSON.stringify(e1)}\n${JSON.stringify(e2)}</event>\n</task-notification>`,
-    );
-    expect(extractCcmsgMessages(line)).toEqual([
-      { from: "a1", to: undefined, room: "r1", msg: "one", ts: "t1", mid: 1 },
-      { from: "a2", to: undefined, room: "r1", msg: "two", ts: "t2", mid: 2 },
-    ]);
-  });
-
-  // ccmsg と無関係な task-notification (通常の Monitor イベント文言、JSON
-  // ですらない) は空 — 従来通り fold される。
-  test("a task-notification unrelated to ccmsg (plain event text) -> empty", () => {
-    const line = userLine(
-      "<task-notification>\n<task-id>x</task-id>\n<event>[run:change] workflow:CI status:success</event>\nIf this event is something the user would act on now...\n</task-notification>",
-    );
-    expect(extractCcmsgMessages(line)).toEqual([]);
-  });
-
-  // <event> の中身が JSON として壊れている場合は例外を投げず空 fallback。
-  test("malformed JSON inside <event> -> empty, no throw", () => {
-    const line = userLine("<task-notification>\n<event>{not json\n</event>\n</task-notification>");
-    expect(() => extractCcmsgMessages(line)).not.toThrow();
-    expect(extractCcmsgMessages(line)).toEqual([]);
-  });
-
-  // タグそのものが無い通常のユーザ発話は当然空。
-  test("a real user prompt with no teammate-message/task-notification tag -> empty", () => {
+  test("a real user prompt with no envelope -> empty", () => {
     expect(extractCcmsgMessages(userLine("hello"))).toEqual([]);
   });
 
-  // 既知の false-negative (extractCcmsgMessages doc comment 参照): msg 値
-  // 自体が閉じタグと同じ literal 文字列を含むと、非貪欲 regex がそこで
-  // マッチを終えてしまい、切り詰められた fragment の JSON.parse が失敗
-  // する。仕様限界として固定 — throw せず空 fallback (行ごと従来 fold) に
-  // なることだけを保証する。
-  test("msg value containing the literal closing tag text truncates the match -> falls back to empty, no throw", () => {
-    const msgEvent = {
-      type: "msg",
-      from: "u1",
-      r: "r1",
-      ts: "t1",
-      msg: "見て </event> ここ",
-    };
-    const line = userLine(
-      `<task-notification>\n<event>${JSON.stringify(msgEvent)}</event>\n</task-notification>`,
-    );
-    expect(() => extractCcmsgMessages(line)).not.toThrow();
-    expect(extractCcmsgMessages(line)).toEqual([]);
-  });
-
-  // assistant turn / meta / broken line は role:"user" ではない (or turn です
-  // らない) ので常に空。
-  test("assistant turn -> empty (not role:user)", () => {
+  // assistant turn / meta / broken line は送信も封筒も持たないので常に空。
+  test("assistant turn with text only -> empty", () => {
     const line = parseTranscriptLine(jsonl(assistantContentRow([{ type: "text", text: "done" }])));
     expect(extractCcmsgMessages(line)).toEqual([]);
   });
@@ -3378,123 +3153,34 @@ describe("extractCcmsgMessages", () => {
   test("broken line -> empty", () => {
     expect(extractCcmsgMessages(parseTranscriptLine("{not json"))).toEqual([]);
   });
-
-  // DR-0027 §2: 抽出は (r, mid, from, ts) の同定に軽量化されたので、subscribe/
-  // teammate-message wrappers 由来の CcmsgMessage は mid を含む (isCcmsgMsgEventLike
-  // で拾えている限り)。components/timeline/ccmsg.tsx の useCcmsgBody が (room, mid) で ws.read → 完全版を lazy
-  // 取得する経路のキーになる — 抽出段で mid を落とすと read-fallback が動かない。
-  test("DR-0027: wrapper-parsed CcmsgMessage carries `mid` from the source event", () => {
-    const msgEvent = {
-      type: "msg",
-      mid: 77,
-      from: "a1",
-      r: "r10",
-      ts: "2026-07-18T00:00:00Z",
-      msg: "carry mid",
-    };
-    const line = parseTranscriptLine(
-      jsonl(
-        userContentRow(
-          `<task-notification>\n<event>${JSON.stringify(msgEvent)}</event>\n</task-notification>`,
-        ),
-      ),
-    );
-    const msgs = extractCcmsgMessages(line);
-    expect(msgs).toHaveLength(1);
-    expect(defined(msgs[0], "the extracted message").mid).toBe(77);
-  });
 });
 
-// ccmsgDedupKey が (room, mid) canonical キーを返すので、同じ msg が別経路で
-// 2 度抽出されても (自 post の軽量エコーと、同じ行に載った完全 event 等)
-// 1 件に collapse される (kawaz dedup の拡張、DR-0027 §2.2)。
-describe("DR-0027 dedup: (room, mid) canonical key collapses duplicate extractions", () => {
-  test("ccmsgDedupKey uses `${room}|m${mid}` when mid is present", () => {
-    const m: CcmsgMessage = {
-      from: "a1",
-      room: "r5",
-      msg: "",
-      ts: "",
-      mid: 42,
-    };
-    expect(ccmsgDedupKey(m)).toBe("r5|m42");
-  });
+/** A line carrying one standalone-ccmsg envelope from `from` (a sid, or
+ * "user" for a person) with message id `mid`. */
+function envelopeLine(from: string, mid: string, body: string): ParsedLine {
+  const envelope = `<cross-session-message from="ccmsg:${from}" from-name="ccmsg:${from}" from-mode="prompting" ccmsg-mid="${mid}" ccmsg-from="${from}">\n${body}\n</cross-session-message>`;
+  return parseTranscriptLine(
+    jsonl(
+      userContentRow(`Another Claude session sent a message:\n${envelope}`, {
+        isMeta: true,
+        promptSource: "system",
+        origin: { kind: "peer" },
+        timestamp: "2026-07-18T00:00:00Z",
+      }),
+    ),
+  );
+}
 
-  test("ccmsgDedupKey falls back to the ts|from|msg form when mid is absent (pre-DR-0027 shape)", () => {
-    const m: CcmsgMessage = { from: "u1", room: "r5", msg: "hi", ts: "t" };
-    expect(ccmsgDedupKey(m)).toBe("r5|t|u1|hi");
-  });
+const PEER_SID = "11111111-2222-4333-8444-555555555555";
 
-  test("bodyless echo placeholder and wrapper-parsed message with same (room, mid) collapse", () => {
-    const placeholder: CcmsgMessage = {
-      from: "a1",
-      room: "r5",
-      msg: "",
-      ts: "ts1",
-      mid: 42,
-    };
-    const wrapperParsed: CcmsgMessage = {
-      from: "a1",
-      room: "r5",
-      msg: "hello",
-      ts: "ts2",
-      mid: 42,
-    };
-    expect(ccmsgDedupKey(placeholder)).toBe(ccmsgDedupKey(wrapperParsed));
-  });
-});
-
-// classifyBoundaryLine (webui Timeline chat-bubble task, kawaz spec): the
-// single source of truth both `isBoundaryLine` (fold/no-fold split) and
-// components/timeline/Timeline.tsx (which bubble to render) key off of. Only the "ccmsg" branch
-// is new here — "user-prompt"/"assistant-response" are already covered by
-// the isUserTextTurn/groupTimelineLines describe blocks above via
-// isBoundaryLine's behavior.
-// ccmsgRenderTargets: 「どの ccmsg バブルを描画するか」の唯一の決定点。
-// dedup を render の副作用から追い出したのがこの関数の存在理由なので、
-// 「同じ groups なら何度呼んでも同じ答え」を明示的に固定する — 旧実装は
-// render 中に共有 Set を mutate していたため、fold group の開閉 (子局所
-// re-render) で 2 回目以降の判定が変わり、peer 発バブルが消えていた
-// (docs/issue/2026-07-29-fold-toggle-drops-peer-ccmsg-bubble)。
 describe("ccmsgRenderTargets", () => {
-  // 1 行が複数の <teammate-message> を運ぶ形 (実観測: 相手が続けて idle に
-  // なった等) も扱えるよう、events を可変長で受ける。
-  function ccmsgLine(...events: (CcmsgMessage & { mid: number })[]): ParsedLine {
-    const tags = events
-      .map((message) => {
-        const event = {
-          type: "msg",
-          mid: message.mid,
-          from: message.from,
-          r: message.room,
-          ts: message.ts,
-          msg: message.msg,
-        };
-        return `<teammate-message teammate_id="${message.from}">\n${JSON.stringify(event)}\n</teammate-message>`;
-      })
-      .join("\n");
-    return parseTranscriptLine(
-      jsonl(userContentRow(`Another Claude session sent a message:\n${tags}`)),
-    );
-  }
-
-  test("peer 発は fold placement、u1 発は boundary placement で document 順に並ぶ", () => {
-    const peer = {
-      from: "a1",
-      room: "r1",
-      ts: "t1",
-      msg: "peer message",
-      mid: 1,
-    };
-    const user = {
-      from: "u1",
-      room: "r1",
-      ts: "t2",
-      msg: "user message",
-      mid: 2,
-    };
+  test("a session's message is fold placement, a person's is boundary placement, in document order", () => {
     const groups = groupTimelineLines(
-      [ccmsgLine(peer), ccmsgLine(user), assistantText("done")],
+      [
+        envelopeLine(PEER_SID, "abc/1", "peer message"),
+        envelopeLine("user", "abc/2", "user message"),
+        assistantText("done"),
+      ],
       [10, 20, 30],
     );
 
@@ -3511,29 +3197,17 @@ describe("ccmsgRenderTargets", () => {
     ]);
   });
 
-  // 同じ (room, mid) が fold group 内と boundary の両方から抽出される場面:
-  // peer 発 event が単独行にも、後続の u1 発 event と同じ行にも載っている
-  // (task-notification の echo)。残るのは transcript で先に現れた fold 側で、
-  // Preact が boundary を先に render することには引きずられない (render 順
-  // ではなく document 順が正 — in-view search の unit 列と同じ規則)。
-  // boundary 側で index 0 が落ちても index 1 の key は 1 のまま = messageIndex
-  // は「その行の message 配列上の位置」であって描画順の連番ではない。
-  test("経路をまたぐ重複は document 順で先の 1 件だけが残る", () => {
-    const peer = {
-      from: "a1",
-      room: "r1",
-      ts: "t1",
-      msg: "peer message",
-      mid: 7,
-    };
-    const user = {
-      from: "u1",
-      room: "r1",
-      ts: "t2",
-      msg: "user message",
-      mid: 8,
-    };
-    const groups = groupTimelineLines([ccmsgLine(peer), ccmsgLine(peer, user)], [10, 20]);
+  // The same message delivered twice keeps only the copy that comes first in
+  // the transcript (document order — the same rule as the in-view search's
+  // unit list).
+  test("a message delivered twice keeps only its first copy", () => {
+    const groups = groupTimelineLines(
+      [
+        envelopeLine("user", "abc/7", "user message"),
+        envelopeLine("user", "abc/7", "user message"),
+      ],
+      [10, 20],
+    );
 
     expect(
       ccmsgRenderTargets(groups).map(({ key, messageIndex, placement }) => ({
@@ -3541,31 +3215,18 @@ describe("ccmsgRenderTargets", () => {
         messageIndex,
         placement,
       })),
-    ).toEqual([
-      { key: "10-ccmsg-0", messageIndex: 0, placement: "fold" },
-      { key: "20-ccmsg-1", messageIndex: 1, placement: "boundary" },
-    ]);
+    ).toEqual([{ key: "10-ccmsg-0", messageIndex: 0, placement: "boundary" }]);
   });
 
   // 本命の回帰: fold の開閉は Timeline 本体を再実行しないので、判定関数は
   // 同じ入力に対して何度でも同じ答えを返さなければならない。
   test("同じ groups で繰り返し呼んでも結果が変わらない (fold 開閉で消えない)", () => {
-    const peer = {
-      from: "a1",
-      room: "r1",
-      ts: "t1",
-      msg: "peer message",
-      mid: 1,
-    };
-    const user = {
-      from: "u1",
-      room: "r1",
-      ts: "t2",
-      msg: "user message",
-      mid: 2,
-    };
     const groups = groupTimelineLines(
-      [userText("prompt"), ccmsgLine(peer), ccmsgLine(user)],
+      [
+        userText("prompt"),
+        envelopeLine(PEER_SID, "abc/1", "peer message"),
+        envelopeLine("user", "abc/2", "user message"),
+      ],
       [10, 20, 30],
     );
 
@@ -3577,68 +3238,32 @@ describe("ccmsgRenderTargets", () => {
 });
 
 describe("classifyBoundaryLine", () => {
-  // u1 (ADMIN) 発 ccmsg は本物のユーザ発話と同格に扱う — boundary。
-  test("a system-origin line carrying a u1-sent ccmsg -> {kind:'ccmsg', messages:[...]}", () => {
-    const msgEvent = {
-      type: "msg",
-      mid: 1,
-      from: "u1",
-      r: "r1",
-      ts: "t1",
-      msg: "hi",
-    };
-    const line = parseTranscriptLine(
-      jsonl(
-        userContentRow(
-          `Another Claude session sent a message:\n<teammate-message teammate_id="u1">\n${JSON.stringify(msgEvent)}\n</teammate-message>`,
-        ),
-      ),
-    );
+  // 人から届いた ccmsg は本物のユーザ発話と同格に扱う — boundary。
+  test("a system-origin line carrying a person's ccmsg -> {kind:'ccmsg', messages:[...]}", () => {
+    const line = envelopeLine("user", "abc/1", "hi");
     expect(classifyBoundaryLine(line)).toEqual({
       kind: "ccmsg",
-      messages: [{ from: "u1", to: undefined, room: "r1", msg: "hi", ts: "t1", mid: 1 }],
+      messages: [
+        {
+          from: "user",
+          msg: "hi",
+          ts: "2026-07-18T00:00:00Z",
+          direct: { direction: "in", id: "abc/1" },
+        },
+      ],
     });
   });
 
-  // peer 発 (u1 以外) ccmsg は boundary にせず fold group 内で
-  // thinking/agent と同格の direct 要素として描画する。
-  test("a system-origin line carrying a peer-sent ccmsg -> null (folds)", () => {
-    const msgEvent = {
-      type: "msg",
-      mid: 1,
-      from: "a1",
-      r: "r1",
-      ts: "t1",
-      msg: "hi",
-    };
-    const line = parseTranscriptLine(
-      jsonl(
-        userContentRow(
-          `Another Claude session sent a message:\n<teammate-message teammate_id="a1">\n${JSON.stringify(msgEvent)}\n</teammate-message>`,
-        ),
-      ),
-    );
-    expect(classifyBoundaryLine(line)).toBeNull();
+  // セッション発の ccmsg は boundary にせず fold group 内で thinking/agent と
+  // 同格の direct 要素として描画する。
+  test("a system-origin line carrying a session's ccmsg -> null (folds)", () => {
+    expect(classifyBoundaryLine(envelopeLine(PEER_SID, "abc/1", "hi"))).toBeNull();
   });
 
-  // u1 ccmsg-carrying line は境界として standalone、peer ccmsg-carrying line
+  // 人の ccmsg を運ぶ行は境界として standalone、セッションの ccmsg を運ぶ行
   // は fold group に入る。
-  test("u1 ccmsg-carrying line stands alone as a boundary in groupTimelineLines", () => {
-    const msgEvent = {
-      type: "msg",
-      mid: 1,
-      from: "u1",
-      r: "r1",
-      ts: "t1",
-      msg: "hi",
-    };
-    const ccmsgLine = parseTranscriptLine(
-      jsonl(
-        userContentRow(
-          `Another Claude session sent a message:\n<teammate-message teammate_id="u1">\n${JSON.stringify(msgEvent)}\n</teammate-message>`,
-        ),
-      ),
-    );
+  test("a person's ccmsg-carrying line stands alone as a boundary in groupTimelineLines", () => {
+    const ccmsgLine = envelopeLine("user", "abc/1", "hi");
     const lines = [userText("go"), ccmsgLine, assistantText("done")] as const;
     const offsets = [0, 1, 2];
     expect(groupTimelineLines(lines, offsets)).toEqual([
@@ -3648,22 +3273,8 @@ describe("classifyBoundaryLine", () => {
     ]);
   });
 
-  test("peer ccmsg-carrying line folds into surrounding group, not boundary", () => {
-    const msgEvent = {
-      type: "msg",
-      mid: 1,
-      from: "a1",
-      r: "r1",
-      ts: "t1",
-      msg: "hi",
-    };
-    const ccmsgLine = parseTranscriptLine(
-      jsonl(
-        userContentRow(
-          `Another Claude session sent a message:\n<teammate-message teammate_id="a1">\n${JSON.stringify(msgEvent)}\n</teammate-message>`,
-        ),
-      ),
-    );
+  test("a session's ccmsg-carrying line folds into surrounding group, not boundary", () => {
+    const ccmsgLine = envelopeLine(PEER_SID, "abc/1", "hi");
     const lines = [userText("go"), ccmsgLine, assistantText("done")] as const;
     const offsets = [0, 1, 2];
     expect(groupTimelineLines(lines, offsets)).toEqual([
@@ -4818,12 +4429,11 @@ describe("standalone ccmsg in the transcript", () => {
     );
   const parse = (rows: string[]) => resolveToolResults(parseTranscriptLines(rows));
 
-  test("a person's envelope is a u1 bubble on the boundary, with the full body", () => {
+  test("a person's envelope is a person's bubble on the boundary, with the full body", () => {
     const line = defined(parse([deliveredRow(ENVELOPE)])[0], "the delivered envelope line");
     expect(extractCcmsgMessages(line)).toEqual([
       {
-        from: "u1",
-        room: "",
+        from: "user",
         msg: BODY,
         ts: "2026-09-26T07:46:39.054Z",
         direct: { direction: "in", id: MID },
@@ -4877,7 +4487,6 @@ describe("standalone ccmsg in the transcript", () => {
       {
         from: "",
         to: [SID, OTHER],
-        room: "",
         msg: "こんにちは",
         ts: "2026-09-26T07:47:00.000Z",
         direct: {
@@ -4936,8 +4545,6 @@ describe("standalone ccmsg in the transcript", () => {
     expect(extractCcmsgMessages(replyLine)).toEqual([
       {
         from: "",
-        to: ["u1"],
-        room: "",
         msg: "サンプル受領。確認した",
         ts: "2026-09-26T07:47:00.000Z",
         direct: {
@@ -5005,7 +4612,6 @@ describe("standalone ccmsg in the transcript", () => {
     const message = defined(extractCcmsgMessages(line)[0], "the peer bubble");
     expect(message).toEqual({
       from: SID,
-      room: "",
       msg: "結果です",
       ts: "2026-09-26T07:46:39.054Z",
       direct: {
@@ -5050,12 +4656,18 @@ describe("standalone ccmsg in the transcript", () => {
     expect(direct.error).toContain("届かなかった (refused)");
   });
 
-  test("the room CLI's own post ({ok:…}) is left to the room path", () => {
+  // A call that exited 0 printing JSON that is not a direct send's answer sent
+  // no message: it reads as the Bash call it is, whatever the JSON says (the
+  // `{"ok":…}` answer of a CLI from before the direct send among them).
+  test("a call answered with JSON that is not a direct send's answer is no bubble", () => {
     const lines = parse([
       bashUse("t5", "/plugin/bin/ccmsg post r9 'canonical'"),
       bashResult("t5", '{"ok":true,"room":"r9","mid":2}'),
+      bashUse("t6", `ccmsg post ${SID} 'hello'`),
+      bashResult("t6", '{"queued":true}'),
     ]);
-    expect(extractCcmsgMessages(defined(lines[0], "the room CLI post"))).toEqual([]);
+    expect(extractCcmsgMessages(defined(lines[0], "the first call"))).toEqual([]);
+    expect(extractCcmsgMessages(defined(lines[2], "the second call"))).toEqual([]);
   });
 
   test("PushNotification is its own boundary with the notified text", () => {
@@ -5153,12 +4765,12 @@ describe("standalone ccmsg in the transcript", () => {
   });
 });
 
-// Real row (Claude Code, 2026-09-28): a standalone-ccmsg message that arrived
-// while the session was mid-turn, reduced to the fields read here.
-const QUEUED_PROMPT =
-  '<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="r349m12" ccmsg-from="user">\n両方publishしたよ。\noidcでリリースするやつはworkflowファイル名を設定する必要があったと思うが同じでOK？\n\nReply in your normal assistant response.\n</cross-session-message>';
-const QUEUED_BODY =
-  "両方publishしたよ。\noidcでリリースするやつはworkflowファイル名を設定する必要があったと思うが同じでOK？";
+// The row shape of a standalone-ccmsg message that arrived while the session
+// was mid-turn (Claude Code, 2026-09-28), reduced to the fields read here;
+// the text is made up.
+const QUEUED_MID = "0123456789abcdef0123456789abcdef/3";
+const QUEUED_PROMPT = `<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="${QUEUED_MID}" ccmsg-from="user">\n両方 publish した。\n設定はこのままでよい?\n\nReply with: ccmsg reply ${QUEUED_MID} <text>\n</cross-session-message>`;
+const QUEUED_BODY = "両方 publish した。\n設定はこのままでよい?";
 const queuedAttachmentRow = jsonl(
   attachmentRow(
     {
@@ -5187,16 +4799,15 @@ const queuedEnqueueRow = jsonl(
 );
 
 describe("standalone ccmsg delivered mid-turn (queued_command attachment)", () => {
-  test("the attachment is the u1 bubble on the boundary; the enqueue copy is dropped", () => {
+  test("the attachment is the person's bubble on the boundary; the enqueue copy is dropped", () => {
     const lines = resolveToolResults(parseTranscriptLines([queuedEnqueueRow, queuedAttachmentRow]));
     expect(lines[0]).toMatchObject({ kind: "meta", type: "queue-operation" });
     expect(extractCcmsgMessages(defined(lines[1], "the attachment line"))).toEqual([
       {
-        from: "u1",
-        room: "",
+        from: "user",
         msg: QUEUED_BODY,
         ts: "2026-09-28T06:44:03.962Z",
-        direct: { direction: "in", id: "r349m12" },
+        direct: { direction: "in", id: QUEUED_MID },
       },
     ]);
     const targets = ccmsgRenderTargets(groupTimelineLines(lines, [0, 100]));
@@ -5458,5 +5069,125 @@ describe("isNothingToReplyLine / a response with nothing to tell folds", () => {
         reply("LLMGW-KEEPALIVE-Ab3-_xY9Ab3-_xY9Ab3-_xY9Ab3-_xY9Ab3-_xY9Ab3"),
       ),
     ).toBe(CACHE_KEEPALIVE_FOLD_LABEL);
+  });
+});
+
+// The rows a one-time migration rewrote from deliveries of a person's
+// messages (docs/findings/2026-12-08-room-1on1-transcript-migration.md): the
+// delivered row, the queued_command attachment and the enqueue now hold the
+// plain text with a human origin, and read as the person's prompts. The rows
+// it left as they were (redeliveries, deliveries mixed with other messages)
+// read as the general lines they are. Every text here is made up.
+describe("rows converted to plain prompts, and the delivery rows left as they were", () => {
+  const BODY = "設定を見直して、結果を教えて";
+  const converted = jsonl(
+    userContentRow(BODY, {
+      promptSource: "typed",
+      origin: { kind: "human" },
+      timestamp: "2026-08-01T00:00:01.000Z",
+    }),
+  );
+
+  test("a converted delivery row is the person's prompt: a boundary, an utterance, searchable", () => {
+    const line = parseTranscriptLine(converted);
+    expect(classifyBoundaryLine(line)).toEqual({ kind: "user-prompt" });
+    expect(isUserTextTurn(line)).toBe(true);
+    expect(isUserUtterance(line)).toBe(true);
+    expect(line.kind === "turn" ? line.segments.map(segmentSearchText).join("") : "").toBe(BODY);
+  });
+
+  test("a converted enqueue followed by its converted delivery row is one prompt, in transcript order", () => {
+    const lines = parseTranscriptLines([
+      jsonl(assistantContentRow([{ type: "text", text: "前の応答" }])),
+      jsonl(
+        queueOperationRow({
+          operation: "enqueue",
+          timestamp: "2026-08-01T00:00:00.000Z",
+          content: BODY,
+        }),
+      ),
+      converted,
+    ]);
+    const kinds = lines.map((line) => classifyBoundaryLine(line)?.kind ?? null);
+    expect(kinds).toEqual(["assistant-response", null, "user-prompt"]);
+  });
+
+  test("a converted queued_command attachment is the person's prompt", () => {
+    const lines = parseTranscriptLines([
+      jsonl(
+        attachmentRow(
+          {
+            type: "queued_command",
+            prompt: BODY,
+            commandMode: "prompt",
+            origin: { kind: "human" },
+          },
+          { timestamp: "2026-08-01T00:00:02.000Z" },
+        ),
+      ),
+    ]);
+    expect(lines.map((line) => classifyBoundaryLine(line)?.kind ?? null)).toEqual(["user-prompt"]);
+  });
+
+  test("a task-notification delivery left as it was folds as a task-notification", () => {
+    const event = JSON.stringify({
+      type: "msg",
+      mid: 3,
+      from: "u1",
+      ts: "2026-08-01T00:00:00.000Z",
+      r: "r12",
+      msg: BODY,
+    });
+    const line = parseTranscriptLine(
+      jsonl(
+        userContentRow(
+          `<task-notification>\n<task-id>t1</task-id>\n<summary>Monitor event</summary>\n<event>${event}</event>\n</task-notification>`,
+          { promptSource: "system", origin: { kind: "task-notification" } },
+        ),
+      ),
+    );
+    expect(line.kind === "turn" ? line.userMessageKind : null).toBe("task-notification");
+    expect(classifyBoundaryLine(line)).toBeNull();
+    expect(extractCcmsgMessages(line)).toEqual([]);
+    expect(isUserUtterance(line)).toBe(false);
+  });
+
+  test("a peer delivery left as it was reads through the general envelope path, its reply line kept", () => {
+    const envelope = `<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="r12m3" ccmsg-from="user">\n${BODY}\n\nReply in your normal assistant response.\n</cross-session-message>`;
+    const line = parseTranscriptLine(
+      jsonl(
+        userContentRow(`Another Claude session sent a message:\n${envelope}`, {
+          isMeta: true,
+          promptSource: "system",
+          origin: { kind: "peer" },
+          timestamp: "2026-08-01T00:00:00.000Z",
+        }),
+      ),
+    );
+    expect(extractCcmsgMessages(line)).toEqual([
+      {
+        from: "user",
+        msg: `${BODY}\n\nReply in your normal assistant response.`,
+        ts: "2026-08-01T00:00:00.000Z",
+        direct: { direction: "in", id: "r12m3" },
+      },
+    ]);
+  });
+
+  test("a queued_command attachment of a task-notification left as it was is a meta line", () => {
+    const lines = parseTranscriptLines([
+      jsonl(
+        attachmentRow(
+          {
+            type: "queued_command",
+            prompt: "<task-notification>\n<event>{}</event>\n</task-notification>",
+            commandMode: "task-notification",
+          },
+          { timestamp: "2026-08-01T00:00:00.000Z" },
+        ),
+      ),
+    ]);
+    expect(lines.map((line) => line.kind)).toEqual(["meta"]);
+    expect(lines.map((line) => classifyBoundaryLine(line))).toEqual([null]);
   });
 });

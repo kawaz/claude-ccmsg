@@ -1415,12 +1415,12 @@ describe("the send tool in the dump", () => {
   });
 });
 
-// Real row (Claude Code, 2026-09-28): a standalone-ccmsg message that arrived
-// while the session was mid-turn, reduced to the fields read here.
-const QUEUED_PROMPT =
-  '<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="r349m12" ccmsg-from="user">\n両方publishしたよ。\noidcでリリースするやつはworkflowファイル名を設定する必要があったと思うが同じでOK？\n\nReply in your normal assistant response.\n</cross-session-message>';
-const QUEUED_BODY =
-  "両方publishしたよ。\noidcでリリースするやつはworkflowファイル名を設定する必要があったと思うが同じでOK？";
+// The row shape of a standalone-ccmsg message that arrived while the session
+// was mid-turn (Claude Code, 2026-09-28), reduced to the fields read here;
+// the text is made up.
+const QUEUED_MID = "0123456789abcdef0123456789abcdef/3";
+const QUEUED_PROMPT = `<cross-session-message from="ccmsg" from-name="user" from-mode="prompting" ccmsg-mid="${QUEUED_MID}" ccmsg-from="user">\n両方 publish した。\n設定はこのままでよい?\n\nReply with: ccmsg reply ${QUEUED_MID} <text>\n</cross-session-message>`;
+const QUEUED_BODY = "両方 publish した。\n設定はこのままでよい?";
 const queuedAttachmentRow = line(
   attachmentRow(
     {
@@ -1453,7 +1453,7 @@ describe("standalone ccmsg delivered mid-turn in the dump", () => {
       {
         from: "user",
         text: QUEUED_BODY,
-        meta: { source: "direct", mid: "r349m12", transcript_line: 2 },
+        meta: { source: "direct", mid: QUEUED_MID, transcript_line: 2 },
       },
     ]);
   });

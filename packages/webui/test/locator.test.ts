@@ -3,12 +3,10 @@ import {
   agentTimelineHref,
   fileHref,
   filesHref,
-  messageHref,
   parseTimelineFilter,
   parseTimelineSeek,
   parseUrl,
   positionHref,
-  roomHref,
   sessionHref,
   statusHref,
   terminalHref,
@@ -19,17 +17,18 @@ import {
 } from "../src/client/locator.ts";
 
 describe("real-path locators", () => {
-  test("the app root selects no room", () => {
-    expect(parseUrl("/")).toEqual({ view: "room", room: null, mid: null });
+  test("the app root is the top page", () => {
+    expect(parseUrl("/")).toEqual({ view: "home" });
   });
 
-  test("room and message paths round-trip without sharing the session namespace", () => {
-    expect(parseUrl(roomHref("r/7"))).toEqual({ view: "room", room: "r/7", mid: null });
-    expect(parseUrl(messageHref("r7", 9))).toEqual({ view: "room", room: "r7", mid: 9 });
+  test("a path under /r names no screen", () => {
+    for (const path of ["/r/r7", "/r/r7/m9"]) {
+      expect(parseUrl(path)).toEqual({ view: "unknown", pathname: path });
+    }
   });
 
-  // /usage belongs to the host, not to a session or a room, so it sits at the
-  // root beside /r and /s and survives a reload like any other screen.
+  // /usage belongs to the host, not to a session, so it sits at the root
+  // beside /s and survives a reload like any other screen.
   test("the quota tab is the usage root", () => {
     expect(parseUrl(usageHref())).toEqual({ view: "usage", tab: "quota" });
     expect(usageHref()).toBe("/usage");
@@ -118,7 +117,7 @@ describe("real-path locators", () => {
     expect(parseUrl("/usage/anything")).toEqual({ view: "unknown", pathname: "/usage/anything" });
   });
 
-  // Sessions and rooms live under /s and /r, so a session literally named
+  // Sessions live under /s, so a session literally named
   // "usage" cannot collide with the screen.
   test("a session named usage is unaffected", () => {
     expect(parseUrl(sessionHref("usage"))).toEqual({ view: "session-root", sid: "usage" });
@@ -302,7 +301,7 @@ describe("real-path locators", () => {
   });
 
   // An agy conversation's position is a step_index, spelled one way: a path
-  // with anything else there names no Timeline (as `/r/<room>/m<mid>` does).
+  // with anything else there names no Timeline.
   // A Claude Code agent's is a row's uuid, which is not checked, as the
   // session's own is not.
   test("an agy conversation's position is a step number, one spelling of it", () => {

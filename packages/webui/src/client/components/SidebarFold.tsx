@@ -1,4 +1,4 @@
-// One fold of the sidebar's column (SESSIONS / ROOMS / GLOBALS, DR-0043 §3):
+// One fold of the sidebar's column (SESSIONS / GLOBALS, DR-0043 §3):
 // a heading line and a body shown only while open.
 //
 // Use this rather than `Fold` when the heading carries buttons of its own
@@ -38,7 +38,6 @@ export function SidebarFold({
   tools,
   defaultOpen = false,
   remembered = false,
-  onToggle,
   children,
 }: {
   /** The section's id; the toggle and the body take ids derived from it. */
@@ -53,9 +52,6 @@ export function SidebarFold({
    * a phone's) keeps its own. Without it every page load starts on
    * `defaultOpen`. */
   remembered?: boolean;
-  /** Fires on every open/close (the toggle, or find-in-page opening it).
-   * ROOMS fetches its list on the first open. */
-  onToggle?: (open: boolean) => void;
   children: ComponentChildren;
 }) {
   const [open, setOpen] = useState(() => (remembered ? storedOpen(id, defaultOpen) : defaultOpen));
@@ -65,7 +61,6 @@ export function SidebarFold({
   const change = (next: boolean): void => {
     setOpen(next);
     if (remembered) writeSessionStorage(sidebarFoldStorageKey(id), next ? "open" : "closed");
-    onToggle?.(next);
   };
   // Find-in-page reveals a match inside a closed body by removing its
   // `hidden="until-found"` itself and firing `beforematch` first. The state

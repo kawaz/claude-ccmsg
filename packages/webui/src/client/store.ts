@@ -7,18 +7,13 @@
 // components and dispatch actions here; nothing in this file touches the
 // network or the DOM.
 import {
-  ADMIN_ID,
   type AgentInfo,
   type AutoModeSections,
   type FsEntry,
   type FsReadResponse,
   type LlmRequestInfo,
   type LlmStatusReport,
-  type MemberEvent,
-  type MsgEvent,
   type PeerInfo,
-  type RoomKind,
-  type RoomSummary,
   type PermitItemMark,
   type PermitRuleSet,
   type SessionPermit,
@@ -33,7 +28,6 @@ import {
   type ForkOrigin,
   type SessionSearchHit,
   type SessionStatusSnapshot,
-  type StorageEvent,
   type TranscriptReadResponse,
   type AgentSay,
   type CommentRecord,
@@ -103,39 +97,12 @@ import type { StatsPeriod } from "./llm-stats-view.ts";
 import type { ObservedClaudeVersion } from "./sidebar-globals.ts";
 import { withCurrentLogin, type DaemonLogins } from "./login-warning.ts";
 
-export { ADMIN_ID };
-
-export interface MemberInfo extends MemberEvent {
-  left: boolean;
-}
-
-/** One room log, read-only (DR-0036 §2). The room list fills the metadata
- * from the `rooms` reply; opening the room fetches its log (`room_history`)
- * and refolds everything from the events. */
-export interface RoomState {
-  id: string;
-  title?: string;
-  membersById: Map<string, MemberInfo>;
-  memberOrder: string[];
-  msgs: Map<number, MsgEvent>;
-  timeline: StorageEvent[];
-  lastMid: number;
-  lastTs: string | null;
-  /** archived flag, last archive event wins. */
-  archived?: boolean;
-  /** room kind (broadcast / 1on1). */
-  kind: RoomKind;
-  /** Whether this room's log has been fetched (`room_history`): "idle" until
-   * the room is opened, "missing" when the daemon has no such room. */
-  history: "idle" | "loading" | "loaded" | "error" | "missing";
-}
-
 export type ConnStatus = "connecting" | "connected" | "disconnected" | "restarting";
 
-export type View = "room" | "session" | "timeline" | "usage" | "catalog";
+export type View = "home" | "session" | "timeline" | "usage" | "catalog";
 
-/** A URL that named a session or room which is not there. */
-export type MissingTarget = { kind: "session" | "room"; id: string };
+/** A URL that named a session which is not there. */
+export type MissingTarget = { kind: "session"; id: string };
 
 /** Selected-file state within a SessionTreeState (DR-0008): mirrors the
  * loading/loaded/error lifecycle of a single fs_read round trip. `path` lets
@@ -279,11 +246,6 @@ export interface UserscriptView {
 }
 
 export interface AppState {
-  rooms: Map<string, RoomState>;
-  /** Whether the room list has been fetched (`rooms`). Fetched when the
-   * sidebar's room list is first opened, not on connect: the logs no longer
-   * change, so nothing has to be kept current. */
-  roomList: "idle" | "loading" | "loaded" | "error";
   peers: readonly PeerInfo[];
   peersLoaded: boolean;
   /** agents rows, merged with `peers` by sessionId in the
@@ -397,14 +359,11 @@ export interface AppState {
   currentTab: SessionTab | null;
   /** Structurally invalid SPA path shown inside the content area. */
   unknownPath: string | null;
-  /** Session or room named by the URL that does not exist, shown in the
-   * content area without changing the URL (`missingTarget()` in navigation.ts
+  /** Session named by the URL that does not exist, shown in the
+   * content area without changing the URL (navigation.ts's lookUpSession
    * decides). Held as the pair rather than as a finished sentence so the view
    * can present it as the 404 it is, with the id in its own monospace slot. */
   missingTarget: MissingTarget | null;
-  currentRoomId: string | null;
-  /** message anchor requested by the URL locator (`#room-mNN`), if any. */
-  currentMid: number | null;
   /** session selected via the `#s<sid>` locator (DR-0008), if any. */
   currentSid: string | null;
   /** DR-0025 §7: agent-transcript sub-selection under `currentSid`,
@@ -571,8 +530,6 @@ export interface AppState {
 
 export function initialState(): AppState {
   return {
-    rooms: new Map(),
-    roomList: "idle",
     peers: [],
     peersLoaded: false,
     agents: [],
@@ -600,12 +557,10 @@ export function initialState(): AppState {
     usageTab: "quota",
     usagePeriod: DEFAULT_STATS_PERIOD,
     usageDays: null,
-    view: "room",
+    view: "home",
     currentTab: null,
     unknownPath: null,
     missingTarget: null,
-    currentRoomId: null,
-    currentMid: null,
     currentSid: null,
     currentAgent: null,
     timelinePosition: null,
@@ -641,14 +596,6 @@ export function initialState(): AppState {
 
 export type Action =
   | { type: "conn/status"; status: ConnStatus }
-  | { type: "rooms/loading" }
-  | { type: "rooms/loaded"; rooms: readonly RoomSummary[] }
-  | { type: "rooms/failed" }
-  // One room's `room_history` round trip (RoomView opens a room). `missing`
-  // is the daemon having no such room.
-  | { type: "room-history/loading"; room: string }
-  | { type: "room-history/loaded"; room: string; events: readonly StorageEvent[] }
-  | { type: "room-history/failed"; room: string; missing: boolean }
   | { type: "peers/loaded"; peers: readonly PeerInfo[] }
   // Both the one-shot `op:"agents"` reply (initial paint) and the pushed
   // `ev:"agents"` stream event (subsequent changes) fold in here — the
@@ -911,40 +858,15 @@ export type Action =
   | { type: "session-bookmarks/removed"; key: string }
   | { type: "session-bookmarks/toggled"; bookmark: SessionBookmark };
 
-/** Which room the sidebar's RoomList should highlight as "active".
- * `currentRoomId`/`currentSid` are independently-updated fields —
- * `applyLocatorChanged`'s room branch never clears `currentSid`, and its
- * session/timeline branch never clears `currentRoomId` — deliberately, since
- * each still backs its own per-view state (SessionTreeState caching, the
- * room-mid anchor-scroll effect, etc.) across a view switch. Because both can
- * remain non-null simultaneously, the sidebar's active highlight must follow
- * `state.view` via `selectedRoomId`/`selectedSid` rather than reading
- * `currentRoomId`/`currentSid` directly. */
-export function selectedRoomId(state: AppState): string | null {
-  return state.view === "room" ? state.currentRoomId : null;
-}
-
-/** Sidebar SessionList counterpart to `selectedRoomId` — see its doc comment
- * for the shared root-cause analysis. Active for both "session" (Files tab)
- * and "timeline" views, since SessionRowItem's href picks whichever of the
- * two a row leads to and both represent "this session is selected". */
+/** Which session the sidebar's SessionList highlights as "active".
+ * `currentSid` outlives a switch to a view that names no session (the top
+ * page, usage, catalog) so the session's per-view state stays cached, so the
+ * highlight follows `state.view` rather than reading `currentSid` directly.
+ * Active for both "session" (Files tab) and "timeline" views, since
+ * SessionRowItem's href picks whichever of the two a row leads to and both
+ * represent "this session is selected". */
 export function selectedSid(state: AppState): string | null {
   return state.view === "session" || state.view === "timeline" ? state.currentSid : null;
-}
-
-function newRoom(id: string): RoomState {
-  return {
-    id,
-    title: undefined,
-    membersById: new Map(),
-    memberOrder: [],
-    msgs: new Map(),
-    timeline: [],
-    lastMid: 0,
-    lastTs: null,
-    kind: "normal",
-    history: "idle",
-  };
 }
 
 function newTimelineState(): TimelineState {
@@ -985,80 +907,8 @@ function withSessionTree(
   return [existing, next];
 }
 
-function applyRoomsLoaded(state: AppState, summaries: readonly RoomSummary[]): AppState {
-  const rooms = new Map(state.rooms);
-  for (const summary of summaries) {
-    const room = rooms.get(summary.id) ?? newRoom(summary.id);
-    // A room whose log is already open was folded from the log itself, which
-    // says everything the summary does.
-    if (room.history === "loaded") continue;
-    const membersById = new Map(summary.members.map((m) => [m.id, { ...m, left: false }]));
-    rooms.set(summary.id, {
-      ...room,
-      title: summary.title,
-      membersById,
-      memberOrder: summary.members.map((m) => m.id),
-      lastMid: summary.last_mid,
-      lastTs: summary.last_ts,
-      archived: summary.archived,
-      kind: summary.kind ?? "normal",
-    });
-  }
-  return { ...state, rooms, roomList: "loaded" };
-}
-
-function setRoomHistory(state: AppState, roomId: string, history: RoomState["history"]): AppState {
-  const rooms = new Map(state.rooms);
-  rooms.set(roomId, { ...(rooms.get(roomId) ?? newRoom(roomId)), history });
-  return { ...state, rooms };
-}
-
-/** A room as its log says it is. Every event refreshes `lastTs` from its own
- * timestamp (member's `joined_at`, everything else's `ts`), as the daemon's
- * room summary does. A `say_read` is state, not conversation, so it has no
- * line in the timeline; a msg seen twice keeps its first line. */
-export function foldRoomLog(id: string, events: readonly StorageEvent[]): RoomState {
-  const room: RoomState = { ...newRoom(id), history: "loaded" };
-  const membersById = new Map<string, MemberInfo>();
-  const msgs = new Map<number, MsgEvent>();
-  const timeline: StorageEvent[] = [];
-  for (const ev of events) {
-    room.lastTs = ev.type === "member" ? ev.joined_at : ev.ts;
-    switch (ev.type) {
-      case "member":
-        if (!membersById.has(ev.id)) room.memberOrder.push(ev.id);
-        membersById.set(ev.id, { ...ev, left: false });
-        break;
-      case "leave": {
-        const m = membersById.get(ev.id);
-        if (m) membersById.set(ev.id, { ...m, left: true });
-        break;
-      }
-      case "msg":
-        room.lastMid = Math.max(room.lastMid, ev.mid);
-        if (msgs.has(ev.mid)) continue;
-        msgs.set(ev.mid, ev);
-        break;
-      case "title":
-        room.title = ev.title;
-        break;
-      case "archive":
-        room.archived = ev.archived;
-        break;
-      case "kind":
-        room.kind = ev.kind;
-        break;
-      case "say_read":
-        continue;
-    }
-    timeline.push(ev);
-  }
-  return { ...room, membersById, msgs, timeline };
-}
-
-/** Fold a URL-locator change (DR-0008: `#rXXXX[-mNN]` or `#s<sid>[:<path>]`;
- * DR-0009: `#t<sid>`) into which top-level view is shown and which
- * room/session(+path) it points at. This only records *what's selected*; it
+/** Fold a URL-locator change into which top-level view is shown and which
+ * session(+path) it points at. This only records *what's selected*; it
  * doesn't fetch anything — FileTree/FileViewer/Timeline own the
  * fs_list/fs_read/transcript_read round trips their own useEffects trigger
  * off `currentSid`/`selectedPath`/`timeline.status` (DR-0005 §1: reducer
@@ -1096,7 +946,7 @@ function applyLocatorChanged(state: AppState, locator: Locator): AppState {
     };
   }
   if (locator.view === "usage") {
-    // Leaves currentSid/currentRoomId alone: the usage screen is a detour, and
+    // Leaves currentSid alone: the usage screen is a detour, and
     // keeping the selection means the sidebar still shows where the user came
     // from and the back button returns to a live view.
     return {
@@ -1115,15 +965,14 @@ function applyLocatorChanged(state: AppState, locator: Locator): AppState {
       timelineSeek: false,
     };
   }
-  if (locator.view === "room") {
+  if (locator.view === "home") {
+    // Leaves currentSid alone, as the usage screen does.
     return {
       ...state,
-      view: "room",
+      view: "home",
       currentTab: null,
       unknownPath: null,
       missingTarget: null,
-      currentRoomId: locator.room,
-      currentMid: locator.mid,
       currentAgent: null,
       timelinePosition: null,
       timelineFilter: null,
@@ -1336,27 +1185,6 @@ export function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case "conn/status":
       return { ...state, connStatus: action.status };
-    case "rooms/loading":
-      return { ...state, roomList: "loading" };
-    case "rooms/loaded":
-      return applyRoomsLoaded(state, action.rooms);
-    case "rooms/failed":
-      return { ...state, roomList: "error" };
-    case "room-history/loading":
-      return setRoomHistory(state, action.room, "loading");
-    case "room-history/loaded": {
-      const rooms = new Map(state.rooms);
-      rooms.set(action.room, foldRoomLog(action.room, action.events));
-      return { ...state, rooms };
-    }
-    case "room-history/failed": {
-      const next = setRoomHistory(state, action.room, action.missing ? "missing" : "error");
-      // The room on screen turned out not to exist: the same 404 a URL
-      // naming a gone session gets (navigation.ts missingTarget).
-      return action.missing && state.view === "room" && state.currentRoomId === action.room
-        ? { ...next, missingTarget: { kind: "room", id: action.room } }
-        : next;
-    }
     case "peers/loaded":
       return {
         ...state,

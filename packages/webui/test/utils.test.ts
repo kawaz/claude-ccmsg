@@ -6,14 +6,12 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type {
   AgentInfo,
   SessionTurn,
-  MemberEvent,
   PeerInfo,
   SessionSearchHit,
   UnreadSay,
 } from "@ccmsg/protocol";
-import type { RoomState } from "../src/client/store.ts";
 import type { AppState } from "../src/client/store.ts";
-import { ADMIN_ID, DEFAULT_TIMELINE_SEARCH, initialState } from "../src/client/store.ts";
+import { DEFAULT_TIMELINE_SEARCH, initialState } from "../src/client/store.ts";
 import { createStore } from "../src/client/useStore.ts";
 import type { SessionBookmark } from "../src/client/session-bookmarks.ts";
 import { stubProperty, peerLocation } from "./helpers.ts";
@@ -39,10 +37,8 @@ import {
   isExternalFilePath,
   isWorkspaceFilePath,
   isMarkdownPath,
-  isMemberConnected,
   lastPathSegment,
   matchRoleBadge,
-  memberLabel,
   nextPeerSortKey,
   offlineAgentRows,
   paneRatioFromPointer,
@@ -70,8 +66,6 @@ import {
   sortPeers,
   treeRootPath,
   summarizeUserAgent,
-  splitRoomsByArchived,
-  splitRoomsByKind,
   toggleFavorite,
   protocolSkewWarning,
   staleClientWarning,
@@ -159,35 +153,6 @@ describe("sessionLabel", () => {
   });
 });
 
-// --- ROOM member chip / from-display label (U2) --- //
-
-function member(overrides: Partial<MemberEvent>): MemberEvent {
-  return {
-    type: "member",
-    id: "m1",
-    sid: "s1234567890abcdef",
-    repo: "kawaz/claude-ccmsg",
-    ws: "main",
-    cwd: "/repos/claude-ccmsg/main",
-    joined_at: "2026-07-10T00:00:00.000Z",
-    ...overrides,
-  };
-}
-
-function roomWithMember(m: MemberEvent): RoomState {
-  return {
-    id: "r1",
-    membersById: new Map([[m.id, { ...m, left: false }]]),
-    memberOrder: [m.id],
-    msgs: new Map(),
-    timeline: [],
-    lastMid: 0,
-    lastTs: null,
-    kind: "normal",
-    history: "loaded",
-  };
-}
-
 describe("permitUnreadBySid", () => {
   // 未読の許可依頼は依頼したセッションに帰属する。未読ゼロの sid は出さない。
   test("counts each sid's unread requests", () => {
@@ -219,143 +184,6 @@ describe("sayUnreadBySid", () => {
 
   test("no unread says, no entries", () => {
     expect([...sayUnreadBySid([]).keys()]).toEqual([]);
-  });
-});
-
-describe("memberLabel", () => {
-  test("ADMIN_ID always renders as 'User', regardless of room state", () => {
-    expect(memberLabel(ADMIN_ID, undefined)).toBe("User");
-  });
-
-  // Core U2 behavior: repo's owner/org segment (`kawaz/`) is cut, and ws is
-  // appended after a "/" — e.g. repo:"kawaz/claude-ccmsg", ws:"main" reads as
-  // "claude-ccmsg/main". This is deliberately different from sessionLabel
-  // (Sidebar Sessions list keeps the owner-qualified repo, per kawaz's
-  // explicit "SESSIONS 側は今のまま" instruction) — see memberLabel's doc
-  // comment for the rationale.
-  test("strips the owner/org segment from repo and appends ws", () => {
-    const room = roomWithMember(member({ id: "m1", repo: "kawaz/claude-ccmsg", ws: "main" }));
-    expect(memberLabel("m1", room)).toBe("claude-ccmsg/main");
-  });
-
-  // A repo with more than one leading segment (nested org path) still
-  // collapses to just its final segment — only the last "/"-separated part
-  // is the repo's own name, everything before it is ownership/grouping.
-  test("collapses a multi-segment repo path to its final segment", () => {
-    const room = roomWithMember(member({ id: "m1", repo: "org/team/claude-ccmsg", ws: "main" }));
-    expect(memberLabel("m1", room)).toBe("claude-ccmsg/main");
-  });
-
-  // ws empty: shows the repo name alone, no trailing "/" — an empty ws
-  // segment must not leave a dangling separator.
-  test("shows repo name alone when ws is empty", () => {
-    const room = roomWithMember(member({ id: "m1", repo: "kawaz/claude-ccmsg", ws: "" }));
-    expect(memberLabel("m1", room)).toBe("claude-ccmsg");
-  });
-
-  // repo empty: falls back to the pre-existing behavior (first 8 chars of
-  // sid) — a session that hasn't announced VCS metadata is still
-  // distinguishable in the chip list, same fallback as before this change.
-  test("falls back to the first 8 chars of sid when repo is empty", () => {
-    const room = roomWithMember(
-      member({ id: "m1", sid: "s1234567890abcdef", repo: "", ws: "main" }),
-    );
-    expect(memberLabel("m1", room)).toBe("s1234567");
-  });
-
-  // Unknown member id (not in membersById, e.g. a stale mention target) or
-  // no room at all: falls back to the raw id so callers never render "".
-  test("falls back to the raw id when the member isn't found in the room", () => {
-    const room = roomWithMember(member({ id: "other" }));
-    expect(memberLabel("missing", room)).toBe("missing");
-    expect(memberLabel("missing", undefined)).toBe("missing");
-  });
-});
-
-// --- room archive folding + member connectivity --- //
-
-function makeRoom(overrides: Partial<RoomState> = {}): RoomState {
-  return {
-    id: "r1",
-    membersById: new Map(),
-    memberOrder: [],
-    msgs: new Map(),
-    timeline: [],
-    lastMid: 0,
-    lastTs: null,
-    kind: "normal",
-    history: "loaded",
-    ...overrides,
-  };
-}
-
-describe("splitRoomsByArchived", () => {
-  test("buckets by the archived flag, preserving each bucket's relative input order", () => {
-    const rooms = [
-      makeRoom({ id: "r1", archived: false }),
-      makeRoom({ id: "r2", archived: true }),
-      makeRoom({ id: "r3", archived: false }),
-      makeRoom({ id: "r4", archived: true }),
-    ];
-    const { active, archived } = splitRoomsByArchived(rooms);
-    expect(active.map((r) => r.id)).toEqual(["r1", "r3"]);
-    expect(archived.map((r) => r.id)).toEqual(["r2", "r4"]);
-  });
-
-  // absent `archived` (never toggled, or an older daemon's RoomSummary) is
-  // treated as not-archived — same "falsy = active" rule the reducer's
-  // `room.archived ? ... : ...` ternary in RoomView/RoomList relies on.
-  test("a room with archived left undefined lands in the active bucket", () => {
-    const { active, archived } = splitRoomsByArchived([makeRoom({ id: "r1" })]);
-    expect(active.map((r) => r.id)).toEqual(["r1"]);
-    expect(archived).toEqual([]);
-  });
-
-  test("empty input yields two empty buckets", () => {
-    expect(splitRoomsByArchived([])).toEqual({ active: [], archived: [] });
-  });
-});
-
-// 1on1 rooms fold into a collapsed "1on1 (N)" group, same pattern as
-// splitRoomsByArchived's アーカイブ group — this split runs on whatever
-// splitRoomsByArchived left in `active`.
-describe("splitRoomsByKind", () => {
-  test("buckets kind:1on1 rooms separately, preserving each bucket's relative input order", () => {
-    const rooms = [
-      makeRoom({ id: "r1", kind: "normal" }),
-      makeRoom({ id: "r2", kind: "1on1" }),
-      makeRoom({ id: "r3", kind: "broadcast" }),
-      makeRoom({ id: "r4", kind: "1on1" }),
-    ];
-    const { flat, oneOnOne } = splitRoomsByKind(rooms);
-    expect(flat.map((r) => r.id)).toEqual(["r1", "r3"]);
-    expect(oneOnOne.map((r) => r.id)).toEqual(["r2", "r4"]);
-  });
-
-  test("a room with no 1on1 rooms present leaves oneOnOne empty", () => {
-    const { flat, oneOnOne } = splitRoomsByKind([makeRoom({ id: "r1", kind: "normal" })]);
-    expect(flat.map((r) => r.id)).toEqual(["r1"]);
-    expect(oneOnOne).toEqual([]);
-  });
-
-  test("empty input yields two empty buckets", () => {
-    expect(splitRoomsByKind([])).toEqual({ flat: [], oneOnOne: [] });
-  });
-});
-
-describe("isMemberConnected", () => {
-  test("true when a peer with the member's sid is present", () => {
-    const peers: PeerInfo[] = [peer({ sid: "s1" }), peer({ sid: "s2" })];
-    expect(isMemberConnected({ sid: "s1" }, peers)).toBe(true);
-  });
-
-  test("false when no peer matches the member's sid (session disconnected)", () => {
-    const peers: PeerInfo[] = [peer({ sid: "s2" })];
-    expect(isMemberConnected({ sid: "s1" }, peers)).toBe(false);
-  });
-
-  test("false against an empty peers list", () => {
-    expect(isMemberConnected({ sid: "s1" }, [])).toBe(false);
   });
 });
 
@@ -1176,16 +1004,6 @@ describe("documentTitleFor", () => {
       currentSid: "0123456789abcdef",
     };
     expect(documentTitleFor(state)).toBe("01234567 - ccmsg");
-  });
-
-  test("uses the room's title for a selected room", () => {
-    const state: AppState = {
-      ...initialState(),
-      view: "room",
-      currentRoomId: "r1",
-      rooms: new Map([["r1", makeRoom({ id: "r1", title: "planning" })]]),
-    };
-    expect(documentTitleFor(state)).toBe("planning - ccmsg");
   });
 
   // Non-session views (usage, or a 404 detour) have no single identifying

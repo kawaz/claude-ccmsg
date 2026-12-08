@@ -693,50 +693,6 @@ describe("createWsClient pending queue on close/reconnect", () => {
     expect(instanceOf(caught, Error, "the rejection").message).toBe("ws connection closed");
   });
 
-  // The room logs are read-only (DR-0036 §2): the list and one log are the
-  // two reads the room views make.
-  test("rooms sends {op:'rooms'} and resolves the summaries", async () => {
-    const handle = createWsClient(() => {});
-    openHandles.push(handle);
-    handle.connect();
-    const ws1 = defined(instances[0], "the first socket");
-    ws1.readyState = MockWebSocket.OPEN;
-
-    const req = handle.rooms();
-    expect(sentBody(ws1, "rooms")).toEqual({ op: "rooms" });
-    ws1.triggerMessage(
-      JSON.stringify({
-        ok: true,
-        rooms: [{ id: "r1", members: [], last_mid: 2, last_ts: "2026-10-01T00:00:00.000Z" }],
-      }),
-    );
-    const res = await req;
-    expect(res.ok).toBe(true);
-    if (res.ok) expect(res.rooms.map((r) => r.id)).toEqual(["r1"]);
-  });
-
-  test("roomHistory sends {op:'room_history', room} and resolves the log's events", async () => {
-    const handle = createWsClient(() => {});
-    openHandles.push(handle);
-    handle.connect();
-    const ws1 = defined(instances[0], "the first socket");
-    ws1.readyState = MockWebSocket.OPEN;
-
-    const req = handle.roomHistory("r1");
-    expect(sentBody(ws1, "room_history")).toEqual({ op: "room_history", room: "r1" });
-    const msg = {
-      type: "msg" as const,
-      mid: 1,
-      from: "a1",
-      ts: "2026-10-01T00:00:00.000Z",
-      msg: "hi",
-    };
-    ws1.triggerMessage(JSON.stringify({ ok: true, room: "r1", events: [msg] }));
-    const res = await req;
-    expect(res.ok).toBe(true);
-    if (res.ok) expect(res.events).toEqual([msg]);
-  });
-
   test("stale socket's delayed close does not re-trigger disconnect/reconnect for the new connection", async () => {
     const actions: Action[] = [];
     const handle = createWsClient((a) => actions.push(a));
@@ -934,8 +890,8 @@ describe("createWsClient agents/ping (U1)", () => {
     expect(await req).toEqual({ ok: true, title: "新しいタイトル", outcome: "queued" });
   });
 
-  // DR-0035 §1: the input panel sends the text verbatim as user_prompt (no
-  // room is created or posted to) and the daemon's answer pairs by request_id.
+  // DR-0035 §1: the input panel sends the text verbatim as user_prompt and
+  // the daemon's answer pairs by request_id.
   test("userPrompt sends user_prompt with the text and resolves from the reply", async () => {
     const handle = createWsClient(() => {});
     openHandles.push(handle);
@@ -1438,10 +1394,8 @@ describe("createWsClient agents/ping (U1)", () => {
     }
   });
 
-  // Subscribe carries no room traffic and the room list is read only when the
-  // sidebar's room fold is opened (DR-0036 §2), so the handshake goes straight
-  // from hello to a bare subscribe, and never asks for the rooms.
-  test("onOpen subscribes with no cursor and does not read the room list", async () => {
+  // The handshake goes straight from hello to a bare subscribe.
+  test("onOpen subscribes with no cursor", async () => {
     const handle = createWsClient(() => {});
     openHandles.push(handle);
     handle.connect();
@@ -1454,7 +1408,6 @@ describe("createWsClient agents/ping (U1)", () => {
     await tick();
 
     expect(sentBody(ws1, "subscribe")).toEqual({ op: "subscribe" });
-    expect(ws1.sent.map((raw) => jsonObjectOf(raw).op)).not.toContain("rooms");
   });
 
   test("ev:'agents' push dispatches agents/loaded (live update, no request needed)", () => {

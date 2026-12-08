@@ -1,6 +1,5 @@
 // AgentTreePanel の描画から切り出した純関数 (リンク先の組み立てと dot 色語彙の
-// 正規化)。JSX を含まないので bun test から直接叩ける
-// (timeline-item-markdown.ts と同じ分離)。
+// 正規化)。JSX を含まないので bun test から直接叩ける。
 import type {
   AgentTreeGroups,
   AgyConversationSummary,

@@ -108,9 +108,8 @@ export function useTranscriptModel(
     [groups],
   );
 
-  // 同一 ccmsg event (room + ts + from、DR-0027 以降は room + mid) が transcript
-  // の複数箇所から抽出される場合 (queue-operation enqueue と task-notification
-  // 経由の Monitor tool_result 両方に載っているケース) の二重表示を避ける。
+  // 同一 ccmsg メッセージ (方向 + id) が transcript の複数箇所から抽出される
+  // 場合の二重表示を避ける。
   // どれを描画するかは分類フェーズで確定させ、render は key の在否を読むだけ
   // にする — boundary 側と fold-group 側 (CcmsgRenderContext 経由の
   // PeerCcmsgLineView) は別コンポーネントなので、render 中に共有 Set を mutate

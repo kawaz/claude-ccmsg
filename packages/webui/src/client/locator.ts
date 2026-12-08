@@ -63,16 +63,17 @@ function parseFilesSection(value: string | null): FilesSection | null {
 }
 
 export type Locator =
-  | { view: "room"; room: string | null; mid: number | null }
-  /** Host-wide LLM credentials — the one screen that belongs to no session and
-   * no room, so it sits at the URL root next to /r and /s. Quota and spend are
+  /** The top page: no session selected. */
+  | { view: "home" }
+  /** Host-wide LLM credentials — the one screen that belongs to no session,
+   * so it sits at the URL root next to /s. Quota and spend are
    * separate tabs because they answer different questions (what is left vs
    * what it cost), and the spend tab's span rides the URL too so a reload, a
    * bookmark and the back button all land on what was being read. */
   | { view: "usage"; tab: "quota" }
   /** The component catalog — every shared part of this UI rendered in its real
-   * CSS, on the same host as the app it documents. It belongs to no session and
-   * no room for the same reason /usage does, and it deliberately reads nothing
+   * CSS, on the same host as the app it documents. It belongs to no session
+   * for the same reason /usage does, and it deliberately reads nothing
    * from the daemon: a catalog that needed live data could not be opened to
    * diagnose a UI that is broken because the data is wrong. */
   | { view: "catalog" }
@@ -126,7 +127,7 @@ function sessionLocator(
 
 export function parseUrl(pathname: string, search = ""): Locator {
   if (pathname === "/" || pathname === "/index.html") {
-    return { view: "room", room: null, mid: null };
+    return { view: "home" };
   }
 
   const segments = pathname.split("/").filter(Boolean);
@@ -142,13 +143,6 @@ export function parseUrl(pathname: string, search = ""): Locator {
     return isStatsPeriod(period)
       ? { view: "usage", tab: "stats", period, days: parseStatsDays(search, period) }
       : { view: "unknown", pathname };
-  }
-  if (segments[0] === "r" && segments.length >= 2) {
-    const room = decodeNonEmpty(segments[1] ?? "");
-    if (!room || segments.length > 3) return { view: "unknown", pathname };
-    if (segments.length === 2) return { view: "room", room, mid: null };
-    const match = segments[2]?.match(/^m(\d+)$/);
-    return match ? { view: "room", room, mid: Number(match[1]) } : { view: "unknown", pathname };
   }
 
   if (segments[0] !== "s" || segments.length < 2) {
@@ -259,18 +253,6 @@ function parseStatsDays(search: string, period: StatsPeriod): number | null {
   const days = Number(raw);
   if (days < LLM_STATS_DAYS_MIN || days > LLM_STATS_DAYS_MAX) return null;
   return days === periodDays(period) ? null : days;
-}
-
-export function anchorId(roomId: string, mid: number): string {
-  return `msg-${roomId}-${mid}`;
-}
-
-export function messageHref(roomId: string, mid: number): string {
-  return `${roomHref(roomId)}/m${mid}`;
-}
-
-export function roomHref(roomId: string): string {
-  return `/r/${encodeURIComponent(roomId)}`;
 }
 
 /** The span the spend tab opens on when the URL names none: a month of days,

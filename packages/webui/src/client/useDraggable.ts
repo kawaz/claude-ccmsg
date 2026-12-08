@@ -1,4 +1,4 @@
-// Floating element (SessionInputComposer / RoomComposerFab の FAB とパネル) の D&D 移動。
+// Floating element (SessionInputComposer の FAB とパネル) の D&D 移動。
 // 位置は永続化しない (リロードで初期位置に戻る)。
 //
 // クリック vs ドラッグ判別:
@@ -506,8 +506,8 @@ const NEAR_INSET = 4;
  * パネルを動かして閉じるとその近傍に FAB が戻る (両者の右下角を `alignBottomRight` で揃える)。
  *
  * 移動済み (`position !== null`) の場合のみ同期し、未移動時は CSS 初期配置に任せる。
- * RoomComposerFab のようにパネル常時 mount (`display: none`) で非表示時に rect が 0 になる
- * ケースがあるため、開閉遷移時にサイズを再測定する。 */
+ * パネルを常時 mount (`display: none`) にすると非表示時に rect が 0 になるため、
+ * 開閉遷移時にサイズを再測定する。 */
 export interface UseFabPanelPositionLinkArgs {
   open: boolean;
   fabDrag: UseDraggableResult;

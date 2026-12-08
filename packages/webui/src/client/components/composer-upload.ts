@@ -1,6 +1,5 @@
-// DR-0015 §2.2 attachment upload helper. Extracted from Composer.tsx so both
-// the room Composer and SessionView's SessionInputComposer share the same XHR
-// upload path.
+// DR-0015 §2.2 attachment upload helper: the XHR upload path of
+// SessionView's SessionInputComposer.
 //
 // `fetch` には upload progress hook がないため、`xhr.upload.onprogress` で
 // 送信済みバイト数を chip に反映する用途では XHR を使う。

@@ -227,13 +227,6 @@ export interface WsHandle {
     dismissed: boolean,
   ): Promise<ReplyOf<"permit_dismiss">>;
   peers(): Promise<ReplyOf<"peers">>;
-  /** The msgs of a room log by mid (`read`): the Timeline's full text of a
-   * room message a past transcript shows. */
-  read(room: string, mids: string | number[]): Promise<ReplyOf<"read">>;
-  /** A summary of every room log (`rooms`), for the sidebar's room list. */
-  rooms(): Promise<ReplyOf<"rooms">>;
-  /** Every event of one room log (`room_history`), for the room view. */
-  roomHistory(room: string): Promise<ReplyOf<"room_history">>;
   /** List a directory under a connected session's cwd (DR-0008 fs_list, "" / absent = root). */
   fsList(sid: string, path?: string): Promise<ReplyOf<"fs_list">>;
   /** Read a file under a connected session's cwd (DR-0008 fs_read). */
@@ -1432,9 +1425,6 @@ export function createWsClient(
       send({ op: "permit_dismiss", sid, tool_use_id, kind, index, dismissed }),
     permitGrant: (sid, tool_use_id, items) => send({ op: "permit_grant", sid, tool_use_id, items }),
     peers: () => send({ op: "peers" }),
-    read: (room, mids) => send({ op: "read", room, mids }),
-    rooms: () => send({ op: "rooms" }),
-    roomHistory: (room) => send({ op: "room_history", room }),
     fsList: (sid, path) => send({ op: "fs_list", sid, ...(path !== undefined ? { path } : {}) }),
     fsRead: (sid, path) => send({ op: "fs_read", sid, path }),
     fsReadExternal: (sid, path) => send({ op: "fs_read_external", sid, path }),

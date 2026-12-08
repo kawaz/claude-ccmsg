@@ -1,5 +1,5 @@
 // Pure derivations for SessionCreator (DR-0018 §3.9). Kept out of utils.ts as
-// a standalone module, same convention as rooms-filter.ts / in-view-search.ts —
+// a standalone module, same convention as in-view-search.ts —
 // the form model and its projection onto a launch are exercised in isolation
 // by session-creator.test.ts, and nothing here does I/O (that's
 // SessionCreator.tsx's job, per DR-0005 §1).

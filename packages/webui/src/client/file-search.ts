@@ -2,8 +2,8 @@
 // daemon owns the matching itself (fs_find walks the tree and applies the
 // whitespace-AND filter); what's left on the client is deciding which roots to
 // ask and how to present several roots' replies as one list. Kept out of
-// utils.ts as its own module — same convention as cwd-tree.ts / rooms-filter.ts
-// — so it is exercised without mounting the component or a fake WsHandle.
+// utils.ts as its own module — same convention as cwd-tree.ts — so it is
+// exercised without mounting the component or a fake WsHandle.
 import {
   type FsFindHit,
   matchesFileSearchQuery,

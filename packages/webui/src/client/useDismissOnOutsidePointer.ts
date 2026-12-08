@@ -1,9 +1,8 @@
-// Shared "click outside to cancel" behavior for inline edit/create forms
-// (RoomTitle's rename editor, SessionRooms's new-room form). Both forms used
-// to cancel on the input's `onBlur`, but that fires on `mousedown` — before a
-// [保存]/[作成] button's own `click` handler gets a chance to run — so a
-// literal button click inside the form was indistinguishable from a click
-// truly outside it, and the confirm button was unpressable. Listening for
+// Shared "click outside to cancel" behavior for inline forms and popovers.
+// Cancelling on the input's `onBlur` does not work: it fires on `mousedown` —
+// before a confirm button's own `click` handler gets a chance to run — so a
+// literal button click inside the form is indistinguishable from a click
+// truly outside it, and the confirm button is unpressable. Listening for
 // `pointerdown`/`pointerup` on `document` instead
 // and testing `contains()` against a ref around the *whole* form (input +
 // buttons) fixes that: a pointerdown/pointerup inside the ref'd container is
@@ -35,7 +34,7 @@ export function useDismissOnOutsidePointer<T extends HTMLElement>(
   active: boolean,
   onDismiss: () => void,
 ): void {
-  // 呼び出し元 (RoomTitle/SessionRooms) の onDismiss は毎レンダー新規関数
+  // 呼び出し元の onDismiss は毎レンダー新規関数
   // になりがちなので ref に落とす — 依存配列から外すことで、editing 中の
   // 無関係な再レンダーのたびに listener を張り替えなくて済む (動作自体は
   // どちらでも同じ、churn を消すだけ)。

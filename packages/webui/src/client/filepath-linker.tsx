@@ -1,9 +1,8 @@
 /** @jsxImportSource preact */
 /**
- * Shared filepath-linkifier wiring used by both the ROOM chat's message
- * bubbles (`TimelineItem.tsx`'s `MsgItem`) and the session's own transcript
- * (`components/timeline/segments.tsx`'s ThinkingSegment / assistant text). Both surfaces need
- * the exact same two pieces:
+ * Shared filepath-linkifier wiring used by the session's transcript
+ * (`components/timeline/segments.tsx`'s ThinkingSegment / assistant text, the
+ * ccmsg bubbles). Every surface needs the exact same two pieces:
  *
  *   1. `useFilePathProbe` — ask the fs_stat_batch cache about the paths the
  *      body names (in an effect, so a re-render does not ask again), and
@@ -234,8 +233,8 @@ function useSameFilePathCtx(ctx: FilePathResolveCtx | undefined): FilePathResolv
  * so React's call-order stays stable regardless of whether `ctx` resolved.
  *
  * `probeSource` defaults to `source` — override only when the probe target
- * differs from what's rendered (e.g. ROOM's `MsgItem` skips probing for
- * user-authored plaintext by passing `undefined`). */
+ * differs from what's rendered (e.g. a translated body probes the original
+ * text). */
 export function LinkedMarkdownView({
   source,
   ctx,
@@ -243,7 +242,6 @@ export function LinkedMarkdownView({
   highlightWords,
   onMatchClick,
   restricted = false,
-  issueRepo,
 }: {
   source: string;
   ctx: FilePathResolveCtx | undefined;
@@ -252,15 +250,11 @@ export function LinkedMarkdownView({
   onMatchClick?: () => void;
   /** Forward MarkdownView's restricted mode. In restricted
    * mode we skip filepath probing entirely — user-authored inline code isn't
-   * a session-scoped path reference (that channel is agent-only per DR-0028
-   * / TimelineItem's existing pattern), and the linker's cache would be
+   * a session-scoped path reference (that channel is agent-only per
+   * DR-0028), and the linker's cache would be
    * churned by noise. Hooks stay called unconditionally so React's call
    * order is stable regardless of the flag. */
   restricted?: boolean;
-  /** Repository for `#N` issue links when the sender has none to derive it
-   * from (a user-authored room message, `ctx` undefined). Falls back to
-   * `ctx.repo` when omitted. */
-  issueRepo?: string;
 }) {
   const sameCtx = useSameFilePathCtx(ctx);
   const probeTarget = restricted ? undefined : probeSource === undefined ? source : probeSource;
@@ -288,7 +282,7 @@ export function LinkedMarkdownView({
       filePathLinker={linker}
       pathLinker={pathLinker}
       restricted={restricted}
-      issueRepo={issueRepo ?? ctx?.repo}
+      issueRepo={ctx?.repo}
     />
   );
 }

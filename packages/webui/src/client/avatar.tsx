@@ -41,7 +41,7 @@ interface IdenticonSpec {
 
 /** seed 文字列から identicon の基調色相 (0-359) を導出する。
  * buildSpec と同じ導出式 (mulberry32 の第 1 出力) を使うため Avatar の色と一致する。
- * TimelineItem でメッセージカードを送信者ごとにアイコン色ベースで色分けするために export している。 */
+ * 吹き出しをアイコンと同じ色相で色分けするために export している。 */
 export function hueForSeed(seed: string): number {
   return Math.floor(mulberry32(fnv1a(seed))() * 360);
 }

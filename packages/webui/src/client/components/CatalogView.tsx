@@ -12,9 +12,6 @@
 // A table of numbers can drift from the stylesheet — a bar drawn with
 // `width: var(--space-9)` cannot.
 import type { ComponentChildren } from "preact";
-import type { MemberInfo, RoomState } from "../store.ts";
-import { ADMIN_ID } from "../store.ts";
-import type { PeerInfo } from "@ccmsg/protocol";
 import { Avatar, AvatarLabel, UserAvatar, hueForSeed } from "../avatar.tsx";
 import { CodeBlock } from "./CodeBlock.tsx";
 import { ConnectionStatus } from "./ConnectionStatus.tsx";
@@ -23,7 +20,6 @@ import { FileTypeIcon, type FileIconKind } from "./FileIcon.tsx";
 import { MarkdownView } from "../markdown-view.tsx";
 import { MdAllSection, MdColorSection } from "./CatalogMdColors.tsx";
 import { ColorSystemSection } from "./CatalogColorSystem.tsx";
-import { MemberChip } from "./MemberChip.tsx";
 import { NO_TRANSCRIPT_MESSAGE } from "./SessionView.tsx";
 import { Fold } from "./Fold.tsx";
 import { SidebarFold } from "./SidebarFold.tsx";
@@ -54,7 +50,6 @@ const SECTIONS: SectionDef[] = [
     title: "アバター",
     note: "seed から色を決める identicon と、User 固定アイコン。",
   },
-  { id: "chip", title: "メンバーチップ", note: "ルーム参加者。接続状態と選択状態を持つ。" },
   { id: "fold", title: "折り畳み", note: "見出しで畳める区画。開閉は browser 側が持つ。" },
   {
     id: "sidebar-fold",
@@ -353,7 +348,7 @@ function AvatarSection() {
           ))}
         </div>
       </Specimen>
-      <Specimen name="<UserAvatar size />" note="u1 (User) 固定。seed を取らない">
+      <Specimen name="<UserAvatar size />" note="User 固定。seed を取らない">
         <div class="catalog-row">
           <UserAvatar size={16} />
           <UserAvatar size={20} />
@@ -367,71 +362,6 @@ function AvatarSection() {
         </div>
       </Specimen>
     </>
-  );
-}
-
-/** A chip needs a room to name its member and a peer roster to decide whether
- * that member is connected, so the catalog supplies both as literals. Nothing
- * here is registered anywhere: the sids are invented, which is also why the
- * chip's own links lead to a 404 — a specimen of a chip, not a live one. */
-const CATALOG_ROOM: RoomState = {
-  id: "catalog-demo",
-  title: "カタログ見本",
-  membersById: new Map<string, MemberInfo>([
-    [
-      "a1",
-      {
-        type: "member",
-        id: "a1",
-        sid: "a3f1c204-0000-4000-8000-000000000001",
-        repo: "/repos/claude-ccmsg",
-        ws: "main",
-        cwd: "/repos/claude-ccmsg/main",
-        joined_at: "2026-08-12T00:00:00.000Z",
-        left: false,
-      },
-    ],
-    [
-      "a2",
-      {
-        type: "member",
-        id: "a2",
-        sid: "b8e07d55-0000-4000-8000-000000000002",
-        repo: "/repos/claude-ccmsg",
-        ws: "review",
-        cwd: "/repos/claude-ccmsg/review",
-        joined_at: "2026-08-12T00:00:00.000Z",
-        left: false,
-      },
-    ],
-  ]),
-  memberOrder: [ADMIN_ID, "a1", "a2"],
-  msgs: new Map(),
-  timeline: [],
-  lastMid: 0,
-  lastTs: null,
-  kind: "normal",
-  history: "loaded",
-};
-
-/** Only a1 is present, so a1 renders connected and a2 renders offline. */
-const CATALOG_PEERS: PeerInfo[] = [
-  {
-    sid: "a3f1c204-0000-4000-8000-000000000001",
-    cwd: "/repos/claude-ccmsg/main",
-    vcs: { type: "jj", workspace: "main", remotes: [] },
-  },
-];
-
-function ChipSection() {
-  return (
-    <Specimen name="<MemberChip />" note="接続中 / 未接続 / User (u1)">
-      <div class="catalog-row">
-        <MemberChip id="a1" room={CATALOG_ROOM} peers={CATALOG_PEERS} />
-        <MemberChip id="a2" room={CATALOG_ROOM} peers={CATALOG_PEERS} />
-        <MemberChip id={ADMIN_ID} room={CATALOG_ROOM} peers={CATALOG_PEERS} />
-      </div>
-    </Specimen>
   );
 }
 
@@ -815,7 +745,6 @@ const SECTION_BODIES: Record<string, () => ComponentChildren> = {
   space: SpaceSection,
   type: TypeSection,
   avatar: AvatarSection,
-  chip: ChipSection,
   fold: FoldSection,
   "sidebar-fold": SidebarFoldSection,
   tabs: TabsSection,

@@ -26,10 +26,9 @@ describe("isAtBottom (kawaz 2026-07-13: 末尾条件付き auto-scroll)", () => 
     expect(isAtBottom({ scrollTop: 800, clientHeight: 100, scrollHeight: 1000 })).toBe(false);
   });
 
-  // スクロール不要な短い timeline (空 room の初回や、直近数件しか無い room)
-  // は `scrollTop === 0 && scrollHeight === clientHeight` の状態。次に post
-  // されたときに末尾追随してほしいので true を返す (= append 後の
-  // scrollTop = scrollHeight で最新に張り付く)。
+  // スクロール不要な短い timeline (直近数件しか無いもの) は
+  // `scrollTop === 0 && scrollHeight === clientHeight` の状態。伸び始めた時に
+  // 末尾扱いになってほしいので true を返す。
   test("scrollHeight === clientHeight (スクロール不要な短い timeline) でも末尾扱い", () => {
     expect(isAtBottom({ scrollTop: 0, clientHeight: 500, scrollHeight: 500 })).toBe(true);
   });

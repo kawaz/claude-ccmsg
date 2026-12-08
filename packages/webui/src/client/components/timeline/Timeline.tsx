@@ -16,7 +16,7 @@ import { commentFoldKey, responseFoldKey, toolFoldKey, type FoldSubject } from "
 import { type AgentRef, type TimelineFilter, timelineHref } from "../../locator.ts";
 import { useApp } from "../../context.ts";
 import { sameJson, useStoreState } from "../../useStore.ts";
-import { SayBubble, SayCallBubble } from "../TimelineItem.tsx";
+import { SayBubble, SayCallBubble } from "./SayBubble.tsx";
 import { TurnResponding } from "./TurnResponding.tsx";
 import { useNow } from "../../useNow.ts";
 import { centerTop, useScrollHold } from "../../useScrollHold.ts";
@@ -309,7 +309,6 @@ export function Timeline({
     },
     sameJson,
   );
-  const rooms = useStoreState(store, (s) => s.rooms);
   const agentActive = !!(agent && (agent.agentId || agent.teammate));
   // The agent as one reference per agent: the store's locator gives a new
   // object for each URL, and the position hooks depend on it.
@@ -1778,7 +1777,7 @@ export function Timeline({
 
   // filepath 解決 ctx にはこの pane のセッション自身の cwd/repo_root を使う。
   // peer 行が未着の間は undefined になり LinkedMarkdownView がプレーン表示に
-  // フォールバックする (ROOM 側の filePathCtxForSender と同挙動)。
+  // フォールバックする。
   // Keyed on the fields it is made of, not on the peer row: the peers list is
   // pushed again whenever a session's activity moves (DR-0053 §5), and a new
   // context value re-renders every bubble that reads it, past their memo.
@@ -1799,8 +1798,8 @@ export function Timeline({
   // a new object here re-renders every ccmsg bubble in the transcript, past
   // the memoized fold groups that would otherwise have been skipped.
   const ccmsgRenderValue = useMemo<CcmsgRenderCtxValue>(
-    () => ({ now, rooms, peers, visibleCcmsgKeys }),
-    [now, rooms, peers, visibleCcmsgKeys],
+    () => ({ now, peers, visibleCcmsgKeys }),
+    [now, peers, visibleCcmsgKeys],
   );
   // What one row draws as, by its boundary kind: the item's content, whether
   // it is a bubble (`.tl-bubble` with a BubbleFooter, which takes the jsonl
@@ -2010,7 +2009,7 @@ export function Timeline({
       case "ccmsg": {
         // raw タブ用の「この行に何が書いてあったか」:
         // extractCcmsgMessages が読むのと同じ text segment 結合
-        // (subscribe / teammate-message wrapper の原文はそこにある)。
+        // (直送の封筒の原文はそこにある)。
         const rawText = line.segments
           .filter((s): s is Extract<Segment, { kind: "text" }> => s.kind === "text")
           .map((s) => s.text)
@@ -2029,7 +2028,6 @@ export function Timeline({
                     now={now}
                     searchKey={ccmsgUnitKey(offset ?? -1, j)}
                     searchCtx={search}
-                    room={rooms.get(m.room)}
                     peers={peers}
                   />
                 ),

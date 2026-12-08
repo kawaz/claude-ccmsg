@@ -87,7 +87,6 @@ describe("a hidden SessionView", () => {
 
     await act(() => {
       store.dispatch({ type: "peers/loaded", peers: [PEER, OTHER] });
-      store.dispatch({ type: "rooms/loaded", rooms: [] });
       store.dispatch({ type: "conn/status", status: "disconnected" });
       store.dispatch({ type: "conn/status", status: "connected" });
     });

@@ -1,6 +1,5 @@
 // Pure tree-merge derivations and the local-state reducer for CwdTree (DR-0018
-// §2.2/§3.2). Kept out of utils.ts as a standalone module (same convention as
-// rooms-filter.ts) so the nested-splice logic and the stale-answer handling are
+// §2.2/§3.2). Kept out of utils.ts as a standalone module so the nested-splice logic and the stale-answer handling are
 // exercised in isolation by cwd-tree.test.ts without mounting the component or
 // a fake WsHandle.
 //

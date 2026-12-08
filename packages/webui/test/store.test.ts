@@ -3,21 +3,12 @@
 // tests exercise that fold directly (no WS, no DOM) — the whole point of
 // making the reducer pure is that its contract is testable this way.
 import { describe, expect, test } from "bun:test";
-import type {
-  MemberEvent,
-  RoomSummary,
-  SessionSearchHit,
-  StorageEvent,
-  TranscriptReadResponse,
-  UnreadSay,
-} from "@ccmsg/protocol";
+import type { SessionSearchHit, TranscriptReadResponse, UnreadSay } from "@ccmsg/protocol";
 import {
-  ADMIN_ID,
   type Action,
   type AppState,
   initialState,
   reducer,
-  selectedRoomId,
   selectedSid,
 } from "../src/client/store.ts";
 import type { ProbeRecord } from "../src/client/llm-usage-view.ts";
@@ -68,171 +59,6 @@ function readFile(
   return dispatch(asked, { type: "fs/file-loaded", sid, path, generation, ...answer });
 }
 
-const member: MemberEvent = {
-  type: "member",
-  id: "a1",
-  sid: "sid-abcdefgh",
-  repo: "kawaz/claude-ccmsg",
-  ws: "main",
-  cwd: "/repo",
-  joined_at: "2026-07-09T00:00:00.000Z",
-};
-
-describe("reducer / rooms/loaded", () => {
-  // The `rooms` reply seeds every room's metadata and present members in one
-  // shot, when the sidebar's room fold is first opened.
-  test("creates rooms with members from RoomSummary[]", () => {
-    const summaries: RoomSummary[] = [
-      {
-        id: "r1",
-        title: "hello",
-        members: [member],
-        last_mid: 3,
-        last_ts: "2026-07-09T00:01:00.000Z",
-        archived: true,
-        kind: "broadcast",
-      },
-    ];
-    const state = dispatch(initialState(), { type: "rooms/loaded", rooms: summaries });
-    const room = state.rooms.get("r1");
-    expect(room?.title).toBe("hello");
-    expect(room?.lastMid).toBe(3);
-    expect(room?.lastTs).toBe("2026-07-09T00:01:00.000Z");
-    expect(room?.archived).toBe(true);
-    expect(room?.kind).toBe("broadcast");
-    expect(room?.membersById.get("a1")?.repo).toBe("kawaz/claude-ccmsg");
-    expect(room?.membersById.get("a1")?.left).toBe(false);
-    expect(room?.memberOrder).toEqual(["a1"]);
-    expect(room?.history).toBe("idle");
-    expect(state.roomList).toBe("loaded");
-  });
-
-  test("an absent kind is a normal room", () => {
-    const state = dispatch(initialState(), {
-      type: "rooms/loaded",
-      rooms: [{ id: "r1", members: [], last_mid: 0, last_ts: null }],
-    });
-    expect(state.rooms.get("r1")?.kind).toBe("normal");
-  });
-
-  // A room already opened was folded from its whole log, which knows
-  // everything a summary says; the summary must not overwrite it (it would
-  // drop the left members the log keeps).
-  test("leaves a room whose log is already loaded as the log folded it", () => {
-    const opened = dispatch(initialState(), {
-      type: "room-history/loaded",
-      room: "r1",
-      events: [member, { type: "leave", id: "a1", ts: "2026-07-09T00:02:00.000Z" }],
-    });
-    const listed = dispatch(opened, {
-      type: "rooms/loaded",
-      rooms: [{ id: "r1", title: "other", members: [], last_mid: 0, last_ts: null }],
-    });
-    expect(listed.rooms.get("r1")).toBe(opened.rooms.get("r1"));
-  });
-
-  test("does not mutate the previous state (reducer purity)", () => {
-    const before = initialState();
-    const summaries: RoomSummary[] = [{ id: "r1", members: [], last_mid: 0, last_ts: null }];
-    const after = dispatch(before, { type: "rooms/loaded", rooms: summaries });
-    expect(before.rooms.size).toBe(0);
-    expect(after.rooms.size).toBe(1);
-    expect(after).not.toBe(before);
-  });
-
-  test("rooms/loading and rooms/failed move only the list's status", () => {
-    const loading = dispatch(initialState(), { type: "rooms/loading" });
-    expect(loading.roomList).toBe("loading");
-    const failed = dispatch(loading, { type: "rooms/failed" });
-    expect(failed.roomList).toBe("error");
-    expect(failed.rooms.size).toBe(0);
-  });
-});
-
-describe("reducer / room-history/loaded folds the whole log", () => {
-  const log = (events: StorageEvent[]): AppState =>
-    dispatch(initialState(), { type: "room-history/loaded", room: "r1", events });
-
-  test("msgs go to the timeline and msgs by mid; lastMid and lastTs follow the log", () => {
-    const state = log([
-      member,
-      { type: "msg", mid: 5, from: ADMIN_ID, ts: "t1", msg: "a" },
-      { type: "msg", mid: 2, from: "a1", ts: "t2", msg: "b" },
-    ]);
-    const room = state.rooms.get("r1");
-    expect(room?.history).toBe("loaded");
-    expect(room?.msgs.get(5)?.msg).toBe("a");
-    expect(room?.msgs.get(2)?.msg).toBe("b");
-    expect(room?.timeline.map((ev) => ev.type)).toEqual(["member", "msg", "msg"]);
-    expect(room?.lastMid).toBe(5);
-    expect(room?.lastTs).toBe("t2");
-  });
-
-  // A log can hold the same msg twice (two daemons appended to one file); the
-  // view shows it once.
-  test("a mid seen twice keeps its first line", () => {
-    const first = { type: "msg" as const, mid: 1, from: ADMIN_ID, ts: "t1", msg: "first" };
-    const room = log([first, { ...first, ts: "t2", msg: "again" }]).rooms.get("r1");
-    expect(room?.timeline).toEqual([first]);
-    expect(room?.msgs.get(1)).toEqual(first);
-  });
-
-  test("leave flips left without removing the member (history preserved)", () => {
-    const room = log([member, { type: "leave", id: "a1", ts: "t2" }]).rooms.get("r1");
-    expect(room?.membersById.get("a1")?.left).toBe(true);
-    expect(room?.memberOrder).toEqual(["a1"]);
-    expect(room?.timeline).toHaveLength(2);
-  });
-
-  test("a leave for an unknown id changes no member but keeps its line", () => {
-    const room = log([{ type: "leave", id: "a99", ts: "t" }]).rooms.get("r1");
-    expect(room?.membersById.has("a99")).toBe(false);
-    expect(room?.timeline).toHaveLength(1);
-  });
-
-  // title / archive / kind are last-wins, and each keeps
-  // its line in the timeline.
-  test("title, archive and kind take the log's last value", () => {
-    const room = log([
-      { type: "title", title: "first", ts: "t1" },
-      { type: "kind", kind: "broadcast", ts: "t2" },
-      { type: "archive", archived: true, ts: "t3" },
-      { type: "title", title: "renamed", ts: "t4" },
-      { type: "archive", archived: false, ts: "t5" },
-    ]).rooms.get("r1");
-    expect(room?.title).toBe("renamed");
-    expect(room?.archived).toBe(false);
-    expect(room?.kind).toBe("broadcast");
-    expect(room?.timeline).toHaveLength(5);
-  });
-
-  test("next / prev are lines that change no other room state", () => {
-    const room = log([
-      { type: "prev", room: "r0", ts: "t1" },
-      { type: "next", room: "r2", ts: "t2" },
-    ]).rooms.get("r1");
-    expect(room?.timeline).toHaveLength(2);
-    expect(room?.lastMid).toBe(0);
-    expect(room?.kind).toBe("normal");
-  });
-
-  // A 1on1 room's say rows show as bubbles; the ack is state, not
-  // conversation, so it adds no line. The daemon's unread says stay apart.
-  test("a 1on1 room's say joins its timeline, its say_read adds no line, unread says stay apart", () => {
-    const say: StorageEvent = {
-      type: "say",
-      sid: "sid-abcdefgh",
-      text: "hi",
-      ts: "2026-08-31T00:00:00.000Z",
-      seq: 7,
-    };
-    const state = log([say, { type: "say_read", ref: 7, ts: "2026-08-31T00:00:01.000Z", seq: 8 }]);
-    expect(state.rooms.get("r1")?.timeline).toEqual([say]);
-    expect(state.rooms.get("r1")?.lastTs).toBe("2026-08-31T00:00:01.000Z");
-    expect(state.unreadSays).toEqual([]);
-  });
-});
-
 describe("reducer / say-unread (DR-0045 §7)", () => {
   const unread = (id: string): UnreadSay => ({
     session_id: "sid-abcdefgh",
@@ -273,28 +99,6 @@ describe("reducer / translator availability (DR-0023)", () => {
     expect(available.hostTranslatorAvailable).toBe(true);
     const unavailable = dispatch(available, { type: "translator/availability", host: false });
     expect(unavailable.hostTranslatorAvailable).toBe(false);
-  });
-});
-
-describe("reducer / locator/changed (room view, DR-0004 §5)", () => {
-  test("sets currentRoomId + currentMid", () => {
-    const state = dispatch(initialState(), {
-      type: "locator/changed",
-      locator: { view: "room", room: "r1", mid: 4 },
-      sidebar: EMPTY_SIDEBAR_URL,
-    });
-    expect(state.view).toBe("room");
-    expect(state.currentRoomId).toBe("r1");
-    expect(state.currentMid).toBe(4);
-  });
-
-  test("room-only locator (#rXXXX, no message anchor) leaves currentMid null", () => {
-    const state = dispatch(initialState(), {
-      type: "locator/changed",
-      locator: { view: "room", room: "r1", mid: null },
-      sidebar: EMPTY_SIDEBAR_URL,
-    });
-    expect(state.currentMid).toBeNull();
   });
 });
 
@@ -374,7 +178,7 @@ describe("reducer / locator/changed (session view, DR-0008)", () => {
     const awayAndBack = dispatch(
       dispatch(loaded, {
         type: "locator/changed",
-        locator: { view: "room", room: "r1", mid: null },
+        locator: { view: "home" },
         sidebar: EMPTY_SIDEBAR_URL,
       }),
       {
@@ -599,15 +403,15 @@ describe("reducer / peers/loaded and sidebar/set", () => {
 // 押し出し方式では本文がサイドバーに隠れないので、セッションを選んだから
 // 引っ込める、という理由が無くなった。
 describe("reducer / locator/changed (サイドバーは遷移で動かない)", () => {
-  const atRoom = (state: AppState, sidebar = EMPTY_SIDEBAR_URL) =>
+  const atHome = (state: AppState, sidebar = EMPTY_SIDEBAR_URL) =>
     dispatch(state, {
       type: "locator/changed",
-      locator: { view: "room", room: "r1", mid: null },
+      locator: { view: "home" },
       sidebar,
     });
 
   test("行き先が変わっても在るまま", () => {
-    const moved = dispatch(atRoom(initialState()), {
+    const moved = dispatch(atHome(initialState()), {
       type: "locator/changed",
       locator: { view: "timeline", sid: "s1", position: "head" },
       sidebar: EMPTY_SIDEBAR_URL,
@@ -627,7 +431,7 @@ describe("reducer / locator/changed (サイドバーは遷移で動かない)", 
 
   // フォームパネルの開閉 (sidebar-panel/set) でも動かない。
   test("パネルの開閉でも動かない", () => {
-    const opened = dispatch(atRoom(initialState()), {
+    const opened = dispatch(atHome(initialState()), {
       type: "sidebar-panel/set",
       panel: "session-creator",
     });
@@ -829,7 +633,7 @@ describe("reducer / locator/changed (timeline view, DR-0009)", () => {
 
     const leaving: Locator[] = [
       { view: "session", sid: "sess-1", path: null },
-      { view: "room", room: "r1", mid: null },
+      { view: "home" },
       { view: "usage", tab: "quota" },
       { view: "catalog" },
       { view: "unknown", pathname: "/nope" },
@@ -865,7 +669,7 @@ describe("reducer / locator/changed (timeline view, DR-0009)", () => {
     const awayAndBack = dispatch(
       dispatch(loaded, {
         type: "locator/changed",
-        locator: { view: "room", room: "r1", mid: null },
+        locator: { view: "home" },
         sidebar: EMPTY_SIDEBAR_URL,
       }),
       {
@@ -1647,93 +1451,54 @@ describe("reducer / stale responses are ignored", () => {
   });
 });
 
-// selectedRoomId/selectedSid (kawaz 2026-07-12): the sidebar's RoomList and
-// SessionList must highlight exactly the row the locator (state.view)
-// currently points at, never a leftover id from a previously-visited view.
-// `currentRoomId`/`currentSid` themselves are NOT cleared on a cross-view
-// locator change (they keep backing per-view state like sessionTrees/anchor
-// scroll independently of each other) — these selectors are the one place
-// that derives "what's actually selected right now" from state.view, so
-// RoomList/SessionList read active-ness through them instead of the raw
-// fields directly.
-describe("reducer / selectedRoomId and selectedSid (selection one-source-of-truth)", () => {
-  test("room view: selectedRoomId is the room, selectedSid is null", () => {
-    const state = dispatch(initialState(), {
-      type: "locator/changed",
-      locator: { view: "room", room: "r1", mid: null },
-      sidebar: EMPTY_SIDEBAR_URL,
-    });
-    expect(selectedRoomId(state)).toBe("r1");
-    expect(selectedSid(state)).toBeNull();
-  });
-
-  test("session (Files) view: selectedSid is the sid, selectedRoomId is null", () => {
+// selectedSid (kawaz 2026-07-12): the sidebar's SessionList must highlight
+// exactly the row the locator (state.view) currently points at, never a
+// leftover id from a previously-visited view. `currentSid` itself is NOT
+// cleared on a cross-view locator change (it keeps backing per-view state
+// like sessionTrees) — this selector is the one place that derives "what's
+// actually selected right now" from state.view, so SessionList reads
+// active-ness through it instead of the raw field directly.
+describe("reducer / selectedSid (selection one-source-of-truth)", () => {
+  test("session (Files) view: selectedSid is the sid", () => {
     const state = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "session", sid: "sess-1", path: null },
       sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(selectedSid(state)).toBe("sess-1");
-    expect(selectedRoomId(state)).toBeNull();
   });
 
-  test("timeline view: selectedSid is the sid (same as session view), selectedRoomId is null", () => {
+  test("timeline view: selectedSid is the sid (same as session view)", () => {
     const state = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "timeline", sid: "sess-1" },
       sidebar: EMPTY_SIDEBAR_URL,
     });
     expect(selectedSid(state)).toBe("sess-1");
-    expect(selectedRoomId(state)).toBeNull();
   });
 
-  // The regression this pins: selecting a session then a room used to leave
-  // SessionList's row for that session still highlighted, because
-  // currentSid was never cleared by the room-view branch of
-  // applyLocatorChanged. selectedSid must reflect the *current* view, not
-  // whatever sid was last visited.
-  test("session -> room: selectedSid clears even though currentSid is still retained on state", () => {
+  // selectedSid must reflect the *current* view, not whatever sid was last
+  // visited: the top page selects no session.
+  test("session -> top page: selectedSid clears even though currentSid is still retained on state", () => {
     const onSession = dispatch(initialState(), {
       type: "locator/changed",
       locator: { view: "session", sid: "sess-1", path: null },
       sidebar: EMPTY_SIDEBAR_URL,
     });
-    const onRoom = dispatch(onSession, {
+    const onHome = dispatch(onSession, {
       type: "locator/changed",
-      locator: { view: "room", room: "r1", mid: null },
+      locator: { view: "home" },
       sidebar: EMPTY_SIDEBAR_URL,
     });
     // currentSid itself is untouched (still backs sess-1's cached tree) ...
-    expect(onRoom.currentSid).toBe("sess-1");
-    // ... but the selector — what RoomList/SessionList must actually read —
-    // reports no session selected while a room is the active view.
-    expect(selectedSid(onRoom)).toBeNull();
-    expect(selectedRoomId(onRoom)).toBe("r1");
+    expect(onHome.currentSid).toBe("sess-1");
+    // ... but the selector — what SessionList must actually read — reports
+    // no session selected while the top page is the active view.
+    expect(selectedSid(onHome)).toBeNull();
   });
 
-  // Symmetric case: room -> session leaves currentRoomId on state (so a
-  // later back-to-room doesn't need a refetch) but selectedRoomId must
-  // reflect the session view is now active, not the stale room.
-  test("room -> session: selectedRoomId clears even though currentRoomId is still retained on state", () => {
-    const onRoom = dispatch(initialState(), {
-      type: "locator/changed",
-      locator: { view: "room", room: "r1", mid: null },
-      sidebar: EMPTY_SIDEBAR_URL,
-    });
-    const onSession = dispatch(onRoom, {
-      type: "locator/changed",
-      locator: { view: "session", sid: "sess-1", path: null },
-      sidebar: EMPTY_SIDEBAR_URL,
-    });
-    expect(onSession.currentRoomId).toBe("r1");
-    expect(selectedRoomId(onSession)).toBeNull();
-    expect(selectedSid(onSession)).toBe("sess-1");
-  });
-
-  test("initial state (no locator applied yet): both selectors report nothing selected", () => {
-    const state = initialState();
-    expect(selectedRoomId(state)).toBeNull();
-    expect(selectedSid(state)).toBeNull();
+  test("initial state (no locator applied yet): nothing is selected", () => {
+    expect(selectedSid(initialState())).toBeNull();
   });
 });
 
@@ -1870,8 +1635,8 @@ describe("reducer / session-bookmarks/hydrated, session-bookmarks/added, session
     expect(state.sessionBookmarks.get(dir("a"))).toEqual(bookmark("a"));
   });
 
-  // A later hydrate is a full replace, not a merge — matches rooms/loaded's
-  // own "the daemon's/localStorage's snapshot wins" convention.
+  // A later hydrate is a full replace, not a merge — the localStorage
+  // snapshot wins.
   test("a later hydrated call fully replaces (not merges) the map", () => {
     const first = dispatch(initialState(), {
       type: "session-bookmarks/hydrated",
@@ -2170,71 +1935,6 @@ describe("reducer / session-bookmarks/hydrated, session-bookmarks/added, session
   });
 });
 
-// Subscribe stopped carrying every room's history, so the
-// store now distinguishes "a room I know of" from "a room I have the events
-// for". These tests pin both halves: what a listed-but-unfetched room does with
-// events that reach it, and what marks it fetched.
-describe("reducer / room history fetch state", () => {
-  const listed = (): AppState =>
-    dispatch(initialState(), {
-      type: "rooms/loaded",
-      rooms: [{ id: "r1", members: [], last_mid: 2, last_ts: null }],
-    });
-
-  test("a room from rooms/loaded starts unfetched", () => {
-    expect(listed().rooms.get("r1")?.history).toBe("idle");
-  });
-
-  test("loading, then the log replaces the room with its fold", () => {
-    const loading = dispatch(listed(), { type: "room-history/loading", room: "r1" });
-    expect(loading.rooms.get("r1")?.history).toBe("loading");
-    const loaded = dispatch(loading, {
-      type: "room-history/loaded",
-      room: "r1",
-      events: [{ type: "msg", mid: 1, from: ADMIN_ID, ts: "t1", msg: "old" }],
-    });
-    const room = loaded.rooms.get("r1");
-    expect(room?.history).toBe("loaded");
-    expect(room?.timeline).toHaveLength(1);
-    expect(room?.lastMid).toBe(1);
-  });
-
-  test("a room never listed can be fetched directly (a link to it)", () => {
-    const loading = dispatch(initialState(), { type: "room-history/loading", room: "r9" });
-    expect(loading.rooms.get("r9")?.history).toBe("loading");
-  });
-
-  test("a failed fetch is recorded as an error, not as loaded", () => {
-    const state = dispatch(dispatch(listed(), { type: "room-history/loading", room: "r1" }), {
-      type: "room-history/failed",
-      room: "r1",
-      missing: false,
-    });
-    expect(state.rooms.get("r1")?.history).toBe("error");
-    expect(state.missingTarget).toBeNull();
-  });
-
-  // The room on screen turned out not to exist: the view shows the 404 a gone
-  // session gets. A room fetched while another view is on screen does not.
-  test("room_not_found for the room on screen is the room's 404", () => {
-    const onScreen = dispatch(initialState(), {
-      type: "locator/changed",
-      locator: { view: "room", room: "r9", mid: null },
-      sidebar: EMPTY_SIDEBAR_URL,
-    });
-    const gone = dispatch(onScreen, { type: "room-history/failed", room: "r9", missing: true });
-    expect(gone.rooms.get("r9")?.history).toBe("missing");
-    expect(gone.missingTarget).toEqual({ kind: "room", id: "r9" });
-
-    const elsewhere = dispatch(initialState(), {
-      type: "room-history/failed",
-      room: "r9",
-      missing: true,
-    });
-    expect(elsewhere.missingTarget).toBeNull();
-  });
-});
-
 // Retained probe results. The gateway's cached document carries no limits, so
 // what a `?refresh=true` probe found has to survive in the store or the screen
 // loses it at the next poll.
@@ -2443,7 +2143,7 @@ describe("フォームパネルの開閉と sb.* の反映", () => {
 });
 
 describe("peers/sort-key", () => {
-  test("並び順は store が持つ (一覧と RoomCreator が同じ順で並ぶ)", () => {
+  test("並び順は store が持つ", () => {
     expect(initialState().peerSortKey).toBe("prompt");
     expect(dispatch(initialState(), { type: "peers/sort-key", key: "name" }).peerSortKey).toBe(
       "name",
