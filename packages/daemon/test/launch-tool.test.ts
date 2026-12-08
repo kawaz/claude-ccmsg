@@ -112,8 +112,7 @@ describe("launch_tool", () => {
     });
   });
 
-  // 何を保証するか: prompt の無い起動 (新規・resume・fork) も受け付け、起動コマンドの入力に
-  // prompt を付けない (kawaz 2026-12-08: hooks module は起動時に名乗るため、prompt は必須ではない)。
+  // 何を保証するか: prompt の無い起動も受け付け、起動コマンドの入力に prompt を付けない (kawaz 2026-12-08: hooks module は起動時に名乗るため、prompt は必須ではない)。
   test("a launch without a prompt is taken, and the command reads no prompt", async () => {
     const dir = fs.realpathSync(tmp("ccmsg-launch-tool-"));
     const ctx = await daemon(launcherConfig(echoCommand(dir), dir));

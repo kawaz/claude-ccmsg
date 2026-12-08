@@ -107,6 +107,22 @@ flowchart LR
 - **信頼境界**: クライアント入力は完全 UUID の `sid` のみ、採用対象は basename が `<sid>.jsonl` のファイルのみで、探索範囲も `projects/` 配下の実ディレクトリ (symlink 除外) に限定される。申告経路より**狭い**
 - **hello 層で採用する理由**: `transcript_path` は Timeline (`transcript_read` / live tail) だけでなく `session_status_subscribe` 可否 ([DR-0020](./DR-0020-session-status-tab.md) §3.1) と webui のタブ活性判定の源でもある。`resolveTranscript` の `allowVirtual` 側で救済すると read しか通らず症状の一部しか消えないうえ、「接続中セッションを historical 解決で答えない」不変条件も崩れる
 
+### 8. 追補: transcript をまだ名乗らない接続中セッションの Timeline (kawaz 2026-12-08)
+
+prompt なしで起動したセッションは、hooks module が起動時に名乗るため peers に登場するが、Claude Code は transcript を最初の prompt で作るため、それまで `transcript_path` を名乗らない (§7 の探索でも見つからない)。このセッションの Timeline は次のとおり表示する (webui の `sessionTimelineSource`)。
+
+| セッション | Timeline タブ | Timeline に表示するもの |
+|---|---|---|
+| peers に居て `transcript_path` あり | 選択可 | transcript (`transcript_read` と live tail) |
+| peers に居て `transcript_path` 無し | 選択可 | 空の Timeline (読み込みも購読もしない) |
+| peers に居ない (agents の行、栞・検索のヒットのいずれかあり) | 選択可 | transcript (sid からの解決、[DR-0021](./DR-0021-session-search.md)) |
+| 上のどれにも無い sid | 無効 (`title` に理由) | 「transcript が見つかりません (ccmsg 未接続 + 実行中セッション一覧にも無し)。Session Search から開き直してください」 |
+
+- **空の Timeline から内容の表示へ**: 最初の prompt で transcript が作られると、daemon が §7 と同じ探索で採用し (agents の行の確認の回ごとに未採用のセッションを探索する `resolvePendingTranscripts`、[DR-0034](./DR-0034-peer-socket-injection.md) §5。名乗り直しの hello でも探索する)、peers を配信する。webui はその配信で `transcript_path` を受け取り、Timeline の読み込みと live tail の購読を始める。webui 側にリロードも定期確認も要らない
+- **transcript が既にある場合**: resume など transcript が起動前からあるセッションは、起動時の hello で採用されるため最初から内容を表示する
+- **Status タブ**: `session_status_subscribe` を送るかは従来どおり transcript を名乗っているか (`hasSessionTranscript`) で決める。peers の行から取得できる値は購読なしで表示する
+- **daemon の `transcript_read` は変えない**: 接続中で transcript 未採用のセッションには従来どおり `not_found` を返す。空の Timeline は peers の行だけで決まるため、daemon に「未作成なら空」を返させる必要がない。daemon 側で空を返すと、「まだ作られていない」と「探索範囲の外にあって見つからない」を区別できない応答を契約に加えることになる
+
 ## Alternatives considered
 
 | 案 | 判定・理由 |

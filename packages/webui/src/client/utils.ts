@@ -639,9 +639,10 @@ export function offlineAgentRows(
     }));
 }
 
-/** Whether a session has a transcript the daemon can serve — the single gate
- * behind SessionView's Timeline and Status tabs, derived from one session's
- * three possible transcript sources. Both ops resolve the same way for a
+/** Whether a session has a transcript the daemon can serve — the gate behind
+ * SessionView's session_status subscription (the Status tab's values), derived
+ * from one session's three possible transcript sources. What the Timeline tab
+ * shows is sessionTimelineSource's. Both ops resolve the same way for a
  * user-role conn (transcript.ts's `TranscriptResolveOptions` virtualConfigDirs):
  * the announced `transcript_path` of a connected session first, else
  * `resolveVirtualTranscript`'s `<configDir>/projects/<project>/<sid>.jsonl`
@@ -660,6 +661,33 @@ export function hasSessionTranscript(
   inAgentsList: boolean,
 ): boolean {
   return !!peer?.transcript_path || !!storedFile || (!peer && inAgentsList);
+}
+
+/** What SessionView's Timeline tab shows for a session (kawaz 2026-12-08):
+ *
+ * - `"transcript"`: the transcript the daemon serves: a connected session's
+ *   announced `transcript_path`, or, for a session not connected, its stored
+ *   file or its agents row (the daemon resolves it from the sid,
+ *   hasSessionTranscript).
+ * - `"pending"`: an empty Timeline. The session is connected to ccmsg (its
+ *   hooks module names itself as it starts) but names no transcript yet:
+ *   Claude Code creates the file with the first prompt, and the daemon adopts
+ *   it (each round of its agents poll looks for the transcript of a session
+ *   that names none, as a hello does) and pushes the peers row with it, which
+ *   turns this into `"transcript"` without a reload. A connected session is
+ *   resolved as itself alone (transcript.ts), so a stored file does not make
+ *   it readable.
+ * - `"none"`: nothing names the sid (no peer, no agents row, no stored file):
+ *   the Timeline tab is disabled and says NO_TRANSCRIPT_MESSAGE. */
+export type SessionTimelineSource = "transcript" | "pending" | "none";
+
+export function sessionTimelineSource(
+  peer: { transcript_path?: string } | undefined,
+  storedFile: string | undefined,
+  inAgentsList: boolean,
+): SessionTimelineSource {
+  if (peer !== undefined) return peer.transcript_path ? "transcript" : "pending";
+  return storedFile || inAgentsList ? "transcript" : "none";
 }
 
 /** Sessions-list row label (U1 first line): `{repo, ws}` when the row has

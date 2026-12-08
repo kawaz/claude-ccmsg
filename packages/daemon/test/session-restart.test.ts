@@ -913,9 +913,7 @@ describe("restartSession", () => {
   test("another model named alone leaves the effort to the launch command", async () => {
     const calls: { launches: LaunchInput[]; stopped: number } = { launches: [], stopped: 0 };
     await restartSession(SID, { model: "haiku" }, restartDeps(fakeKill(false, []), calls));
-    expect(calls.launches).toEqual([
-      { cwd: "/w", resume: SID, model: "haiku", name: "n" },
-    ]);
+    expect(calls.launches).toEqual([{ cwd: "/w", resume: SID, model: "haiku", name: "n" }]);
   });
 
   // 何を保証するか: 再起動の model がフルモデル名なら、そのまま resume へ渡す
@@ -929,9 +927,7 @@ describe("restartSession", () => {
         runsAs: () => Promise.resolve({ model: "opus" as const, effort: "high" as const }),
       };
       await restartSession(SID, { model }, deps);
-      expect(calls.launches).toEqual([
-        { cwd: "/w", resume: SID, model, name: "n" },
-      ]);
+      expect(calls.launches).toEqual([{ cwd: "/w", resume: SID, model, name: "n" }]);
     }
   });
 

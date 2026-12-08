@@ -218,7 +218,10 @@ describe("the built-in launch command, run as the daemon runs it", () => {
   // No prompt is no prompt (kawaz 2026-12-08): claude starts on /dev/null
   // and waits for the first input, as a new session and as a continue.
   test("no prompt: claude's standard input is /dev/null, with nothing to read", async () => {
-    for (const input of [{ model: "haiku", effort: "low", session_id: NEW_SID }, { continue: true }]) {
+    for (const input of [
+      { model: "haiku", effort: "low", session_id: NEW_SID },
+      { continue: true },
+    ]) {
       const mock = mockPath();
       const run = await runDefault(JSON.stringify({ cwd: mock.cwd, ...input }), {
         PATH: mock.PATH,

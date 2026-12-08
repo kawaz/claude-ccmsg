@@ -18,7 +18,7 @@ import {
   type SessionTab,
 } from "../locator.ts";
 import { replaceNavigation } from "../navigation.ts";
-import { hasSessionTranscript } from "../utils.ts";
+import { hasSessionTranscript, sessionTimelineSource } from "../utils.ts";
 import {
   isSessionBookmarked,
   type SessionBookmark,
@@ -47,28 +47,32 @@ import { Tabs, type TabItem } from "./Tabs.tsx";
 import { StarMark } from "./StarMark.tsx";
 import { SessionPaneToggle } from "./PaneTreeToggle.tsx";
 
-/** The Timeline's, wherever `hasTranscript` is false (the Status tab draws
- * its usual frame instead, DR-0020). Names all three sources that came
- * up empty (see hasSessionTranscript) and the one way left to open the
- * session, since a sid with no peer, no bookmarked/searched file and no agents row
- * is one nothing on this screen can resolve to a jsonl (its lookup by sid
- * found nothing either, or is still out). Exported so the style
- * catalog's disabled-tab specimen shows the same words the app does. */
+/** The Timeline's, wherever sessionTimelineSource is `"none"` (the Status
+ * tab draws its usual frame instead, DR-0020). Names all three sources that
+ * came up empty and the one way left to open the session, since a sid with no
+ * peer, no bookmarked/searched file and no agents row is one nothing on this
+ * screen can resolve to a jsonl (its lookup by sid found nothing either, or is
+ * still out). A session connected to ccmsg that names no transcript yet is not
+ * one of these: its Timeline is empty until the transcript comes. Exported so
+ * the style catalog's disabled-tab specimen shows the same words the app
+ * does. */
 export const NO_TRANSCRIPT_MESSAGE =
   "transcript が見つかりません (ccmsg 未接続 + 実行中セッション一覧にも無し)。Session Search から開き直してください";
 
 /** Terminal appears only for sessions that have one — an always-present but
  * dead Terminal tab would invite clicks that do nothing. Timeline instead
- * stays and goes disabled, because a session without a transcript is the
- * unusual case and saying so is more useful than hiding it. */
+ * stays, and goes disabled only for a sid nothing names
+ * (sessionTimelineSource `"none"`), because that is the unusual case and
+ * saying so is more useful than hiding it. A running session is never one of
+ * these, its transcript there yet or not (kawaz 2026-12-08). */
 export function sessionTabItems(
   sid: string,
-  hasTranscript: boolean,
+  timelineOpens: boolean,
   hasTerminal: boolean,
 ): TabItem<SessionTab>[] {
   return [
     { id: "files", label: "Files", href: filesHref(sid) },
-    hasTranscript
+    timelineOpens
       ? { id: "timeline", label: "Timeline", href: timelineHref(sid) }
       : {
           id: "timeline",
@@ -207,9 +211,9 @@ export function SessionView({
   // つかない。
   const terminalAbsence = terminalAbsenceNotice(sessionInputReadiness(peer, slice.sessionStatus));
   const hasTerminal = !!terminalGatewayUrl && (!!hyouiSessionId || terminalAbsence !== null);
-  // Timeline / Status が使えるかの単一ゲート (DR-0021 §2.4/§3.1) — 導出は
+  // Status の購読のゲート (DR-0021 §2.4/§3.1) — 導出は
   // hasSessionTranscript を見る。agent-only 行 (peer 無し、agents の行
-  // --json` に居る) でも jsonl は読めるので両タブとも出す。Timeline の live
+  // --json` に居る) でも jsonl は読めるので両タブとも表示する。Timeline の live
   // tail だけは transcript_subscribe が接続中セッションを要求するため静的
   // read になる (Timeline 自身の refresh ボタンで読み直す)。Status の fold は
   // daemon 側が jsonl を直接 tail するので未接続でも更新が届く。接続したら
@@ -219,6 +223,10 @@ export function SessionView({
     ? (sessionBookmarkForSid(slice.sessionBookmarks, sid) ?? tree.searchHit)
     : undefined;
   const hasTranscript = hasSessionTranscript(peer, storedHit?.file, !!agentForSid);
+  // Timeline タブが表示するもの (sessionTimelineSource、kawaz 2026-12-08)。
+  // ccmsg に接続済みで transcript をまだ名乗らないセッション (prompt なしで起動した直後) は、空の Timeline を表示し、タブを無効にしない。
+  // 最初の prompt で transcript が作られると daemon が peers の行に transcript_path を載せて配信し、この値が "transcript" に変わって TimelinePanes が読み込みと購読を始める。
+  const timelineSource = sessionTimelineSource(peer, storedHit?.file, !!agentForSid);
   // The bookmark button acts on this session's directory (bookmarkCandidate). No
   // directory means nothing to bookmark, so the button is not shown.
   const bookmarkTarget = bookmarkCandidate(slice.sessionBookmarks, sid, tree, peer, agentForSid);
@@ -375,9 +383,9 @@ export function SessionView({
             <SessionPaneToggle tab={tab} />
             {/* Every tab is a location (`#s<sid>...`), so they are links — a tab
              * you can middle-click into a second window is worth more here than
-             * one that only flips state. Timeline stays present-but-disabled when
-             * the session declares no transcript: its absence would silently
-             * change the shape of the row between sessions.
+             * one that only flips state. Timeline stays present-but-disabled for
+             * a sid nothing names (sessionTimelineSource "none"): its absence
+             * would silently change the shape of the row between sessions.
              *
              * Status stays a link even while a sub-agent TL is open
              * (`state.currentAgent` set) — navigating to `statusHref(sid)`
@@ -387,7 +395,7 @@ export function SessionView({
               tabClass="session-tab"
               label="セッションの表示"
               selected={tab}
-              items={sessionTabItems(sid, hasTranscript, hasTerminal)}
+              items={sessionTabItems(sid, timelineSource !== "none", hasTerminal)}
             />
             {bookmarkTarget ? (
               <button
@@ -417,7 +425,7 @@ export function SessionView({
           ) : null}
           {visitedTabs.has("timeline") ? (
             <div class="session-tab-panel" hidden={tab !== "timeline"} data-session-tab="timeline">
-              {hasTranscript ? (
+              {timelineSource === "transcript" ? (
                 <OpenComposerContext.Provider value={openComposer}>
                   <EditDraftContext.Provider value={editDraft}>
                     <TimelinePanes
@@ -434,6 +442,9 @@ export function SessionView({
                     />
                   </EditDraftContext.Provider>
                 </OpenComposerContext.Provider>
+              ) : timelineSource === "pending" ? (
+                // 空の Timeline: transcript が作られるまで表示する行が無い。
+                <div class="timeline-view" data-timeline-pending="" />
               ) : (
                 <p id="empty-state">{NO_TRANSCRIPT_MESSAGE}</p>
               )}

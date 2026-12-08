@@ -180,16 +180,17 @@ describe("session_launch: what the launch command reads", () => {
     const dir = tmp("ccmsg-launch-");
     await withDaemon(launcherConfig([echoCommand(dir)], dir), async (ctx) => {
       const client = await userConn(ctx);
-      for (const asked of [
-        { model: "opus", effort: "high" },
-        { resume: RESUME_SID, model: "opus", effort: "high" },
-        { resume: RESUME_SID, fork_session: true, model: "opus", effort: "high" },
-      ]) {
-        const reply = await launch(client, { cwd: dir, ...asked });
+      const launches: readonly LaunchInput[] = [
+        { cwd: dir, model: "opus", effort: "high" },
+        { cwd: dir, resume: RESUME_SID, model: "opus", effort: "high" },
+        { cwd: dir, resume: RESUME_SID, fork_session: true, model: "opus", effort: "high" },
+      ];
+      for (const asked of launches) {
+        const reply = await launch(client, asked);
         expect(reply.exit_code).toBe(0);
         expect(commandInput(reply)).toEqual({
-          cwd: fs.realpathSync(dir),
           ...asked,
+          cwd: fs.realpathSync(dir),
           ...(reply.session_id !== undefined ? { session_id: reply.session_id } : {}),
         });
         expect(Object.hasOwn(commandInput(reply), "prompt")).toBe(false);

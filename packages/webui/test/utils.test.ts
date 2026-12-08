@@ -60,6 +60,7 @@ import {
   sessionSearchHitLabel,
   sessionStatus,
   hasSessionTranscript,
+  sessionTimelineSource,
   sayUnreadBySid,
   permitUnreadBySid,
   PANE_MIN_PX,
@@ -957,6 +958,33 @@ describe("hasSessionTranscript", () => {
   // because `claude agents --json` lists the sid) would only render an error.
   test("a connected session without transcript_path is not widened by the agents row", () => {
     expect(hasSessionTranscript({}, undefined, true)).toBe(false);
+  });
+});
+
+// 何を保証するか (kawaz 2026-12-08): ccmsg に接続済みのセッションは、transcript をまだ名乗らなくても (prompt なしで起動した直後) Timeline を開ける (空の Timeline)。
+// 何も名指さない sid だけが Timeline を開けない。
+describe("sessionTimelineSource", () => {
+  test("a connected session announcing a transcript_path shows its transcript", () => {
+    expect(sessionTimelineSource({ transcript_path: "/p/s1.jsonl" }, undefined, true)).toBe(
+      "transcript",
+    );
+  });
+
+  test("a connected session with no transcript_path yet shows an empty Timeline", () => {
+    expect(sessionTimelineSource({}, undefined, false)).toBe("pending");
+    expect(sessionTimelineSource({}, undefined, true)).toBe("pending");
+    // The daemon resolves a connected session as itself alone (transcript.ts).
+    expect(sessionTimelineSource({}, "/p/s1.jsonl", true)).toBe("pending");
+  });
+
+  test("a session not connected shows the transcript of its stored file or agents row", () => {
+    expect(sessionTimelineSource(undefined, "/p/s1.jsonl", false)).toBe("transcript");
+    expect(sessionTimelineSource(undefined, undefined, true)).toBe("transcript");
+  });
+
+  test("a sid with no peer, no stored file and no agents row has none", () => {
+    expect(sessionTimelineSource(undefined, undefined, false)).toBe("none");
+    expect(sessionTimelineSource(undefined, "", false)).toBe("none");
   });
 });
 
