@@ -171,11 +171,10 @@ async function startedByAnother(agyDir: string, id: string, sid: string): Promis
 
 /** The subagents conversation `id` started, by agy's records of them under
  * `brainRoot`: each a file in `subagents/` named by the id of the child it
- * names, the id naming one directory right under `brainRoot`. A record file
- * that is a symbolic link is not read, as the agent files of a Claude Code
- * session are not (DR-0025 §5: the entry's type alone decides, with no
- * realpath per file). A child the daemon has a record of as another
- * session's is left out. */
+ * names, the id naming one directory right under `brainRoot`. A record that
+ * is a symbolic link is read through, as every read of the brain is
+ * (DR-0008: the path is judged as named). A child the daemon has a record of
+ * as another session's is left out. */
 async function subagentsOf(
   brainRoot: string,
   id: string,
@@ -191,7 +190,7 @@ async function subagentsOf(
   }
   const found: string[] = [];
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    if (!(entry.isFile() || entry.isSymbolicLink()) || !entry.name.endsWith(".json")) continue;
     const child = entry.name.slice(0, -".json".length);
     if (child === "" || conversationDir(brainRoot, child) === null) continue;
     const text = await readText(path.join(dir, entry.name));
@@ -308,17 +307,9 @@ export async function readAgyStepOutput(
     if (!brain.ok) return brain;
     dir = brain.value.dir;
   }
-  const steps = path.join(dir, ".system_generated", "steps");
-  const file = path.join(steps, String(step), "output.txt");
+  const file = path.join(dir, ".system_generated", "steps", String(step), "output.txt");
   try {
-    const [realSteps, realFile] = await Promise.all([
-      fs.promises.realpath(steps),
-      fs.promises.realpath(file),
-    ]);
-    if (!realFile.startsWith(realSteps + path.sep)) {
-      return { ok: false, code: "bad_request", msg: `agyid ${agyid} の step ${String(step)}` };
-    }
-    return { ok: true, value: await fs.promises.readFile(realFile, "utf8") };
+    return { ok: true, value: await fs.promises.readFile(file, "utf8") };
   } catch (error) {
     if (isNotFound(error)) {
       return {

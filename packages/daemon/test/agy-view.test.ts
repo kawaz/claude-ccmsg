@@ -316,7 +316,9 @@ describe("the conversations a session's Timeline reads", () => {
     }
   });
 
-  test("a subagent record that is a link is not followed", async () => {
+  // DR-0073 §1 (kawaz 2026-12-08): 読み取りは symlink を辿る (DR-0008)。子の記録が
+  // symlink でも読み、その子を辿る。
+  test("a subagent record that is a link is followed", async () => {
     const daemon = daemonWith({
       "agy/c1/conversation.json": record("c1"),
       "../elsewhere/k1.json": JSON.stringify({ conversationId: "k1" }),
@@ -328,8 +330,45 @@ describe("the conversations a session's Timeline reads", () => {
     );
     fs.mkdirSync(path.dirname(link), { recursive: true });
     fs.symlinkSync(path.join(daemon.paths.stateDir, "../elsewhere/k1.json"), link);
-    const reply = await requestError(daemon, USER, subscribe("s1", "k1"));
-    expect(reply.error.code).toBe(ErrorCode.not_found);
+    expect(await requestOk(daemon, USER, subscribe("s1", "k1"))).toMatchObject({ ok: true });
+  });
+
+  // 子の記録が symlink でも、別のセッションが開始した会話は子として辿らない。
+  test("a subagent record that is a link to another session's conversation is not followed", async () => {
+    const daemon = daemonWith({
+      ...tree,
+      "../c2-record.json": JSON.stringify({ conversationId: "c2" }),
+    });
+    fs.symlinkSync(
+      path.join(daemon.paths.stateDir, "../c2-record.json"),
+      path.join(daemon.paths.stateDir, `${BRAIN}/c1/.system_generated/subagents/c2.json`),
+    );
+    for (const agyid of ["c2", "k2"]) {
+      const reply = await requestError(daemon, USER, subscribe("s1", agyid));
+      expect(reply.error.code).toBe(ErrorCode.not_found);
+    }
+  });
+
+  // 会話のディレクトリが symlink でも、要求のパスの字面で判定して読む。
+  test("a conversation whose directory is a link is read", async () => {
+    const daemon = daemonWith({
+      "agy/c1/conversation.json": record("c1"),
+      ...subagent("c1", "k1"),
+      "../elsewhere/k1/.system_generated/logs/transcript_full.jsonl": LINE,
+      "../elsewhere/k1/.system_generated/steps/2/output.txt": "リンク先の出力",
+    });
+    fs.symlinkSync(
+      path.join(daemon.paths.stateDir, "../elsewhere/k1"),
+      path.join(daemon.paths.stateDir, `${BRAIN}/k1`),
+    );
+    const read = {
+      op: "agy_step_output_read" as const,
+      request_id: "r1",
+      sid: "s1",
+      agyid: "k1",
+      step: 2,
+    };
+    expect(await requestOk(daemon, USER, read)).toEqual({ ok: true, text: "リンク先の出力" });
   });
 
   test("a step's output of a descendant is read, and of another session's is not", async () => {
@@ -471,7 +510,9 @@ describe("agy_step_output_read", () => {
     expect(reply.error.code).toBe(ErrorCode.not_found);
   });
 
-  test("an output that links out of the conversation's steps is not read", async () => {
+  // DR-0073 §1 (kawaz 2026-12-08): 読み取りは symlink を辿る (DR-0008)。要求の
+  // パスの字面 (`steps/<step>/output.txt`) が範囲内なら、実体が steps/ の外でも読む。
+  test("an output that is a link out of the conversation's steps is read", async () => {
     const daemon = daemonWith({
       "agy/c1/conversation.json": record("c1"),
       [steps("c1", "2")]: "x",
@@ -480,14 +521,36 @@ describe("agy_step_output_read", () => {
     const file = path.join(daemon.paths.stateDir, steps("c1", "4"));
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.symlinkSync(path.join(daemon.paths.stateDir, "../outside.txt"), file);
-    const reply = await requestError(daemon, USER, {
+    const reply = await requestOk(daemon, USER, {
       op: "agy_step_output_read",
       request_id: "r1",
       sid: "s1",
       agyid: "c1",
       step: 4,
     });
-    expect(reply.error.code).toBe(ErrorCode.bad_request);
+    expect(reply).toEqual({ ok: true, text: "steps の外" });
+  });
+
+  // `steps/` 自体が symlink でも読む。
+  test("an output under a steps directory that is a link is read", async () => {
+    const daemon = daemonWith({
+      "agy/c1/conversation.json": record("c1"),
+      "../kept-steps/3/output.txt": "リンク先の steps",
+    });
+    const stepsDir = path.join(
+      daemon.paths.stateDir,
+      "../home/.gemini/antigravity-cli/brain/c1/.system_generated/steps",
+    );
+    fs.mkdirSync(path.dirname(stepsDir), { recursive: true });
+    fs.symlinkSync(path.join(daemon.paths.stateDir, "../kept-steps"), stepsDir);
+    const reply = await requestOk(daemon, USER, {
+      op: "agy_step_output_read",
+      request_id: "r1",
+      sid: "s1",
+      agyid: "c1",
+      step: 3,
+    });
+    expect(reply).toEqual({ ok: true, text: "リンク先の steps" });
   });
 
   test("an agyid of .. and a session are refused", async () => {
