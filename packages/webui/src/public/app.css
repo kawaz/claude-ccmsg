@@ -6042,7 +6042,8 @@ button.session-tab {
 
 /* セッションのプロセスが現在のログインとは別のログインにある間の TL の末尾の行
  * (DR-0074 §15)。Waiting... の行と同じ形を danger の色で描く。daemon も別のログイン
- * にある場合の文は次の行に置く。 */
+ * にある場合の文は次の行に置き、長文のため本文の色にする (danger の文字は light で
+ * 薄い danger の背景とのコントラスト比が 3.8 に留まる)。 */
 .tl-login-notice {
   display: flex;
   flex-direction: column;
@@ -6058,7 +6059,7 @@ button.session-tab {
 }
 
 .tl-login-notice-daemon {
-  color: var(--danger);
+  color: var(--fg);
 }
 
 /* TL 末尾の「↑最新のプロンプトへ移動↑」(DR-0054 §10)。行の列のフローに高さを
@@ -9162,7 +9163,8 @@ a.tl-attachment-file-path {
 }
 
 /* BOOTSESSIONUUID と ASID の値は、セッションが現在のログインとは別のログインに
- * ある間 danger の色にし、表の直後に警告を置く (DR-0074 §14)。 */
+ * ある間 danger の色にし、表の直後に警告を置く (DR-0074 §14)。警告は罫線と背景を
+ * danger にし、文は読みやすさのため本文の色にする。 */
 .status-login-elsewhere {
   color: var(--danger);
 }
@@ -9173,7 +9175,7 @@ a.tl-attachment-file-path {
   border-left: 3px solid var(--danger);
   background: color-mix(in srgb, var(--danger) 10%, transparent);
   font-size: var(--font-size-lg);
-  color: var(--danger);
+  color: var(--fg);
 }
 
 .status-login-warning > p {
