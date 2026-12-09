@@ -20,7 +20,32 @@
 
 ## 裁定待ち
 
-(なし)
+### WT-Q6 `when: always` のコマンドが異常終了した時の次の起動
+
+通知の tool ([issue](issue/2026-12-08-watch-tool-command-output-to-context.md)) で、`restart.when: always` (定期実行) のコマンドが終了コード 0 以外で終わった時に、次の起動をいつにするか。`on_error` の異常終了は「1 秒から倍々、上限 5 分」で決定済み。
+
+- [ ] a: `interval` のまま次を起動する (推し)。定期実行は次の回がそのまま再試行になり、続く失敗は `fail_after` で通知されるため、別の間隔の規則を足す理由が無い
+- [ ] b: `on_error` と同じく 1 秒から倍々に延ばし、上限を `interval` にする。失敗が続く間も `interval` より頻繁には起動しないが、直後の再試行が速くなる。規則が 2 種類混ざる
+
+### WT-Q7 項目と値の名前の最終確認
+
+通知の tool のスキーマの項目と値を、次の名前で DR にする。変えたいものがあれば指定してほしい。
+
+| 項目 | 値 |
+|---|---|
+| `op` | `run` / `abort` / `status` |
+| `restart.when` | `never` / `on_error` / `always` |
+| `restart.scope` | `process` / `session` / `cwd` |
+| `restart.handoff_delay` / `interval` / `timeout` | 期間 (`5m` 等) |
+| `message.unit` | `chunk` (実行中の出力を随時) / `run` (1 回の実行の出力全体) |
+| `message.notify` | `changed` / `nonempty` |
+| `message.matcher` / `ignores` | 正規表現の配列 |
+| `message.debounce` | 期間 |
+| `message.queue` | `all` / `last` |
+| `message.fail_after` | 回数 |
+
+- [ ] a: このままでよい
+- [ ] b: `message.unit` の `chunk` を `stream` にする。`chunk` は出力の切れ目の大きさに見えるが、実際は「実行中に届いた出力を debounce で区切って随時通知する」動作で、`run` との対比は「流れながら / 実行ごと」であるため (統括はどちらでもよいが、b の方が意味が伝わると考える)
 
 ## 確認待ち
 
