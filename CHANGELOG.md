@@ -2,6 +2,14 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.505.0 <a id="v0.505.0"></a>
+
+2026-12-09
+
+- イベントの見本を、hooks module が `<state dir>/sessions/<sid>.event-samples/<種別>.jsonl` に直接保存するようにした。`/exit` や Ctrl+D でプロセスが終了する時の見本も保存される。`http.fetch` の要求の本文は先頭 4 KiB で切り詰め、認証のヘッダの値は伏せる
+- daemon は、起動の後に旧い形式の見本 (`<sid>.event-samples.json`) を新しい形式に 1 回変換して削除する。古い版の module からの見本も新しい形式で保存する
+- protocol の版を 2.39 にした
+
 ## v0.504.0 <a id="v0.504.0"></a>
 
 2026-12-09
