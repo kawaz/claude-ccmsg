@@ -47,6 +47,14 @@
 - [ ] a: このままでよい
 - [ ] b: `message.unit` の `chunk` を `stream` にする。`chunk` は出力の切れ目の大きさに見えるが、実際は「実行中に届いた出力を debounce で区切って随時通知する」動作で、`run` との対比は「流れながら / 実行ごと」であるため (統括はどちらでもよいが、b の方が意味が伝わると考える)
 
+### NS-Q1 エージェントツリーで、subagent が動作中か・終了したかを何で決めるか
+
+孫以下の subagent が、時間のかかる tool の実行中に 2 分で「終了」と表示される問題 ([issue](issue/2026-12-08-nested-subagent-stopped-by-mtime.md))。イベントを確認した結果 ([findings](findings/2026-12-09-subagent-start-stop-events.md))、`SubagentStop` は kill で届かず 1 回の run で 2 回来ることもあるため終了の合図に使えない。一方、module は既に「いま turn を実行中の subagent」の一覧 (agentId 付きの `turn.start` / `turn.complete` から作る。kill でも外れる) を daemon に送っており、エージェントツリーだけがそれを使っていない。
+
+- [ ] a: 動作中かは module が送る実行中の一覧だけで決め、transcript の更新時刻は使わない。一覧に無い agent は、終了の記録 (meta.json の `finished`、`<task-notification>` の状態、深さ 0 は fold の background の状態) があれば終了 (灰色に打ち消し線)、無ければ inactive (灰色のみ)。完了の後に再開した agent は一覧に戻るので動作中になる。深さ 0 も同じ規則にする (推し)。「いま動いているか」はイベント、「どう終わったか」は記録と、問いごとに正しい情報源が 1 つずつで、新しい合図を足さずに既存の経路だけで済む。module の無いセッションでは動作中を示せない (module 前提の方針どおり)
+- [ ] b: a に加えて、module の一覧が無いセッションだけ transcript の更新から 2 分を動作中とみなす。module の無いセッションでも動作中が出るが、そこでは今回の誤表示がそのまま残り、判定の経路が 2 つになる
+- [ ] c: 終了の状態もイベントから取る (module が送る一覧に終了の状態を足す)。記録より数秒早く反映されるが、module と facts の型の変更が要り、workflow の member と teammate では終了の状態のイベントが来ないため記録も結局要る
+
 ### HP-Q1 接続相手の pid の再利用による、セッションの取り違えへの対処
 
 daemon は接続相手の pid (またはその親の pid) を `sessions/<pid>.json` と突き合わせて、どのセッションからの接続かを決めている。終了したセッションの記録が残ったまま、同じ pid が別のプロセスに再利用されると、悪意が無くても別のセッションと取り違えうる ([issue](issue/2026-11-27-http-op-peer-pid-reuse.md))。古い版の口 (`http.sock`) だけでなく、今の版の module の接続 (`module_hello`) も同じ突き合わせをしている。

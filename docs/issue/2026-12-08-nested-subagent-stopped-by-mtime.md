@@ -87,7 +87,18 @@ Claude Code 2.1.301 以降は、agent の終了時に meta.json へ `finished: t
 
 記録 (meta.json の `finished`・`<task-notification>`) による判定の実装には着手しない。先にイベントで取れるかを確認する (kawaz「実装に着手する前にイベントの確認からやれ」)。
 
-- hooks module には `classic.SubagentStart` と `classic.SubagentStop` が届き、どちらも `agent_id`・`agent_type`・`agent_transcript_path` を持つ (イベントの見本で確認)
+- hooks module には `classic.SubagentStart` と `classic.SubagentStop` が届く。どちらも `agent_id`・`agent_type` を持ち、`agent_transcript_path` を持つのは `SubagentStop` のみ (下記のイベントの確認の結果で訂正)
 - 孫以下の agent でも届く: 見本の agent_id を meta.json の `parentAgentId` で深さに分けると、`SubagentStart` は深さ 0 が 170 件・深さ 1 以上が 5 件、`SubagentStop` は 166 件・5 件 (見本は種別ごとに最新 10 件のため比率は全体を表さない)
 - 次に行うこと: イベントの確認 (background の agent・kill された agent・fork・Skill で起動された agent・workflow の member で発火するか、発火の順序、daemon の起動の前や module の無いセッションで取れない分の扱い) をしてから、イベントを主にする判定を設計する
 - 記録による判定の途中の実装は、jj workspace `nested-ended` の change `sqssnmuv` に残っている (main に取り込んでいない、レビュー前)。参考にするか破棄するかは後継が判断する
+
+## イベントの確認の結果 (2026-12-09)
+
+詳細は [findings](../findings/2026-12-09-subagent-start-stop-events.md)。要点:
+
+- `SubagentStop` は終了の合図に使えない。1 回の run で 2 回来ることがある (Stop hook が turn の終わりを止めた場合)、kill (TaskStop) では module に届かない、終了の状態と親の agent id を持たない、teammate では turn ごとに来る、engine 内部の agent の分も来る
+- run の終わりの合図として最も広いのは agentId 付きの `turn.complete` で、kill でも届く (`isAborted`)。完了の後に再開した agent は、再び `turn.start` から始まる
+- module は既に、agentId 付きの `turn.start` / `turn.complete` から「いま turn を実行中の subagent」の一覧を facts の `subagents` として daemon に送っている (`hooks/subagents.ts`、module の読み込み時は `$.agent.list()` で取り直す)。daemon は Status の `subagents` に使っているが、エージェントツリー (`readAgentTree`) は使っていない
+- イベントで取れない状況: daemon の停止中・接続の切断中、module の無いセッション、Claude Code のプロセスが agent の動作中に終了した場合、daemon の起動の前に終わった過去の agent。終了の状態 (completed / failed / killed) もイベントの側には揃っていない
+
+判定の設計は QUESTIONS の NS-Q1 で裁定を待つ。
