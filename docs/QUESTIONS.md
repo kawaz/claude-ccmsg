@@ -57,4 +57,9 @@ daemon は接続相手の pid (またはその親の pid) を `sessions/<pid>.js
 
 ## 確認待ち
 
-(なし)
+### BT-C1 btw の過去の問答の写しと TL の表示
+
+btw の実環境の確認項目 ([issue](issue/2026-11-23-btw-leftovers-after-fork-migration.md)) のうち、実データでは判定できず、実物の daemon の状態を変える (または画面を見る) 必要がある 2 点。旧方式の btw を使ったセッションが 3 つ残っている (2026-11-22 に btw を使ったもの)。
+
+- [ ] a: 2026-11-22 に btw を使ったセッションのどれかを webui で開くと、過去の btw の問答が TL に質問と回答として出る (開いた後に統括が `daemon.log` の `btw_copy` と `<sid>.btw.jsonl` の削除を確かめる)
+- [ ] b: btw を使ったことのあるセッションの TL に、btw の fork の終了の行 (task-notification 等) が出ていない
