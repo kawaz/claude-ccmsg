@@ -74,3 +74,11 @@ Claude Code 2.1.301 以降は、agent の終了時に meta.json へ `finished: t
 
 - 上記の選択肢の裁定を受けて、DR-0025 §2 を変更し、失敗するテストを追加してから実装する
 - fork の親の決定 (`findParent` が fork 自身の transcript を親とする) は、[別の issue](archive/2026-12-08-fork-parent-is-itself.md) で修正した。選択肢 2 の前提の 1 つは満たされた
+
+## 決定 (kawaz 2026-12-09)
+
+選択肢 1 (記録による判定) で直す。終了したものは inactive で灰色に打ち消し線、更新が無いだけのものは inactive の灰色のみとする (kawaz「終了としたものはインアクティブでグレーな上に打ち消し線で、時間がたっただけのものはただの idle というか inactive でグレーになるだけで良い」)。
+
+- 深さ 1 以上: transcript の更新が 2 分以内なら `active`。それ以外は、終了の記録があればその状態 (`<task-notification>` の最新の `<status>`、通知が無く meta.json に `finished: true` があれば `completed`)、無ければ `unknown`
+- 終了の記録より後に transcript が更新されている場合 (完了の後に再開した agent) は、その記録を使わない
+- DR-0025 §2 の深い段の規則・Alternatives・Consequences を変更する

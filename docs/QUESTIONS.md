@@ -20,12 +20,7 @@
 
 ## 裁定待ち
 
-### AS-Q1: 孫以下の subagent の終了の判定 (DR-0025 §2 の変更)
-
-今は transcript の更新が 2 分無いと「終了」と判定し、長い tool の実行中の孫の agent が灰色 (打ち消し線) になる。実データの調査で、終了は meta.json の `finished: true` (Claude Code 2.1.301 以降) とセッションの transcript の `<task-notification>` で判定できると分かった ([issue](issue/2026-12-08-nested-subagent-stopped-by-mtime.md))。DR-0025 (kawaz 裁定) の決定の変更になる。統括の推しは a。
-
-- [ ] a: 更新が 2 分以内なら動作中、それ以外は終了の記録があれば終了、無ければ「不明」(灰色にしない)
-- [x] b: 今のまま (2 分で終了)
+(なし)
 
 ## 確認待ち
 
