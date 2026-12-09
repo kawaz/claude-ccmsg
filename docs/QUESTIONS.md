@@ -102,14 +102,18 @@ interface RunArgs {
     matcher?: string[];
     /** changed の比較の前に置換して除く正規表現。既定: なし */
     ignores?: string[];
-    /** 出力が途切れるまで待ち、最後の 1 回分だけを送る。待ちの上限は 60 秒。unit によらず効く。既定は未決 (d で問う。推し: "5000ms") */
-    debounce?: Duration;
     /**
-     * debounce の待ちの間に来た複数の回分をどう送るか。debounce を使わない時は効かない。既定は未決 (d で問う。推し: "all")
-     * - "all":  待ちの間に来た回分をすべてまとめて送る
-     * - "last": 待ちの間に来た回分のうち最後の 1 つだけを送る
+     * 回分が来るたびに待ちを延ばし、回分が途切れて debounce の時間が経ったら送る。待ちの上限は 60 秒。
+     * unit によらず効く。既定 "0ms" (待たずに送る)
      */
-    queue?: "all" | "last";
+    debounce?: Duration;
+    /** 送ってから次を送るまでの最短の間隔。間隔の中に来た回分は次の送れる時に送る。既定 "0ms" (間隔を空けない) (kawaz 2026-12-09 の案) */
+    throttle?: Duration;
+    /**
+     * debounce と throttle の待ちの間に来た回分のうち、新しい方から何個を 1 回の通知にまとめて送るか。
+     * それより古い回分は捨てる。既定 1 (最新の 1 つだけ) (kawaz 2026-12-09 の案)
+     */
+    queue?: number;
     /** 何回続けて失敗したら失敗を通知するか。失敗を通知した時だけ復旧も通知する。既定は未決 (d で問う。推し: 3) */
     fail_after?: number;
   };
@@ -138,8 +142,6 @@ interface StatusArgs {
   - `restart.scope`: `process`
   - `message.unit`: `run`
   - `message.notify`: `changed` (tool の目的が「変化を知らせる」であるため)
-  - `message.debounce`: `5000ms`
-  - `message.queue`: `all` (通知を落とさない側)
   - `message.fail_after`: `3`
 
 ### NS-Q1 エージェントツリーで、subagent が動作中か・終了したかを何で決めるか
