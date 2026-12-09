@@ -716,7 +716,8 @@ for (const engine of BROWSERS) {
           await listRow("many").waitFor({ timeout: SETTLE_MS });
           await page.mouse.move(0, 0);
 
-          /** 行のラベルのカウンターの文字列・見た目の種類と、ラベルの右の余白。 */
+          /** 行のラベルのカウンターの文字列・灰色の部分の文字列・見た目の種類と、
+           * ラベルの右の余白。 */
           const counterOf = (name: string) =>
             listRow(name)
               .locator(":scope > .agent-tree-engine")
@@ -724,6 +725,9 @@ for (const engine of BROWSERS) {
                 const counter = label.querySelector(":scope > .agent-tree-descendants");
                 return {
                   text: counter?.textContent ?? null,
+                  rest:
+                    counter?.querySelector(":scope > span > .agent-tree-descendants-rest")
+                      ?.textContent ?? null,
                   kind:
                     counter === null
                       ? null
@@ -737,9 +741,13 @@ for (const engine of BROWSERS) {
           const shoot = async (name: string): Promise<void> => {
             if (SHOTS === undefined) return;
             fs.mkdirSync(SHOTS, { recursive: true });
-            await page.locator(".agent-tree-panel").screenshot({
-              path: path.join(SHOTS, `${engine.name()}-counter-${name}.png`),
-            });
+            for (const scheme of ["light", "dark"] as const) {
+              await page.emulateMedia({ colorScheme: scheme });
+              await page.locator(".agent-tree-panel").screenshot({
+                path: path.join(SHOTS, `${engine.name()}-counter-${name}-${scheme}.png`),
+              });
+            }
+            await page.emulateMedia({ colorScheme: null });
           };
           const leafMargin = await listRow("y1")
             .locator(":scope > .agent-tree-engine")
@@ -753,7 +761,7 @@ for (const engine of BROWSERS) {
             many: await counterOf("many"),
           };
           await shoot("off");
-          expect(off.none).toEqual({ text: null, kind: null, margin: leafMargin });
+          expect(off.none).toEqual({ text: null, rest: null, kind: null, margin: leafMargin });
           expect([off.inactive.text, off.inactive.kind]).toEqual(["2", "inactive"]);
           expect([off.active.text, off.active.kind]).toEqual(["1", "active"]);
           expect([off.both.text, off.both.kind]).toEqual(["1", "active"]);
@@ -774,11 +782,13 @@ for (const engine of BROWSERS) {
             many: await counterOf("many"),
           };
           await shoot("on");
-          expect(on.none).toEqual({ text: null, kind: null, margin: leafMargin });
+          expect(on.none).toEqual({ text: null, rest: null, kind: null, margin: leafMargin });
           expect(on.inactive).toEqual(off.inactive);
           expect(on.active).toEqual(off.active);
-          expect([on.both.text, on.both.kind]).toEqual(["1+1", "active"]);
-          expect([on.many.text, on.many.kind]).toEqual(["12+3", "active"]);
+          expect([on.both.text, on.both.rest, on.both.kind]).toEqual(["1+1", "+1", "active"]);
+          expect([on.many.text, on.many.rest, on.many.kind]).toEqual(["12+3", "+3", "active"]);
+          expect(off.both.rest).toBeNull();
+          expect(on.active.rest).toBeNull();
           expect(on.both.margin).toBeGreaterThan(off.both.margin);
           expect(on.many.margin).toBeGreaterThan(on.both.margin);
 
@@ -795,6 +805,27 @@ for (const engine of BROWSERS) {
           });
           expect(looks.inactive).not.toBeNull();
           expect(looks.inactive).not.toBe(looks.active);
+
+          // 両方の数の表示の `+{inactive}` (kawaz 2026-12-09) は別の要素で、文字の色は
+          // active の数の色とも地の色とも異なる灰色 (ライトとダークの両方)。
+          for (const scheme of ["light", "dark"] as const) {
+            await page.emulateMedia({ colorScheme: scheme });
+            const both = await listRow("both")
+              .locator(":scope > .agent-tree-engine > .agent-tree-descendants")
+              .evaluate((counter) => {
+                const rest = counter.querySelector(".agent-tree-descendants-rest");
+                const style = getComputedStyle(counter);
+                return {
+                  number: style.color,
+                  ground: style.backgroundColor,
+                  rest: rest === null ? null : getComputedStyle(rest).color,
+                };
+              });
+            expect(both.rest).not.toBeNull();
+            expect(both.rest).not.toBe(both.number);
+            expect(both.rest).not.toBe(both.ground);
+          }
+          await page.emulateMedia({ colorScheme: null });
           await page.locator(".agent-tree-header input[type='checkbox']").uncheck();
         },
         E2E_TIMEOUT_MS,

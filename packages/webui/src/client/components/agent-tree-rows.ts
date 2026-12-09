@@ -362,15 +362,20 @@ export function descendantCounts(
 }
 
 /** ラベルの右の辺に重ねるカウンターの表示。`none` はカウンターを表示しない (余白も
- * 取らない)。`active` は通常の見た目、`inactive` は inactive の見た目。 */
-export type CounterView = { kind: "none" } | { kind: "active" | "inactive"; text: string };
+ * 取らない)。`active` は通常の見た目、`inactive` は inactive の見た目。`both` は
+ * 通常の見た目に active の数 (`active`) と灰色の `+{inactive}` (`inactive`) を並べる。 */
+export type CounterView =
+  | { kind: "none" }
+  | { kind: "active" | "inactive"; text: string }
+  | { kind: "both"; active: string; inactive: string };
 
 /** カウンターの表示の規則 (DR-0072 §2、kawaz 2026-12-09):
  * - active も inactive も 0: 表示しない
  * - active が 0 で inactive が 1 以上: inactive の見た目に inactive の数
  * - active が 1 以上で inactive が 0: active の見た目に active の数
  * - 両方 1 以上で inactive を表示しない: active の見た目に active の数
- * - 両方 1 以上で inactive を表示する: active の見た目に `{active}+{inactive}` */
+ * - 両方 1 以上で inactive を表示する: active の見た目に `{active}+{inactive}`。
+ *   `+{inactive}` は灰色 (kawaz 2026-12-09) */
 export function counterView(count: DescendantCount, showInactive: boolean): CounterView {
   if (count.active === 0) {
     return count.inactive === 0
@@ -378,9 +383,21 @@ export function counterView(count: DescendantCount, showInactive: boolean): Coun
       : { kind: "inactive", text: String(count.inactive) };
   }
   if (count.inactive > 0 && showInactive) {
-    return { kind: "active", text: `${count.active}+${count.inactive}` };
+    return { kind: "both", active: String(count.active), inactive: `+${count.inactive}` };
   }
   return { kind: "active", text: String(count.active) };
+}
+
+/** カウンターに表示する文字列全体 (余白の文字数の基準)。 */
+export function counterText(view: CounterView): string {
+  switch (view.kind) {
+    case "none":
+      return "";
+    case "both":
+      return view.active + view.inactive;
+    default:
+      return view.text;
+  }
 }
 
 /** ラベルの幅を決める文字数 (DR-0072 §2): 表示中の行のラベルに表示する model の

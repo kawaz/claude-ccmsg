@@ -79,7 +79,7 @@ agent の形の行 (agent・fork・workflow の member・agy の会話・agy の
 | 0 | 1 以上 | on / off | inactive のカウンターに inactive の数 |
 | 1 以上 | 0 | on / off | active のカウンターに active の数 |
 | 1 以上 | 1 以上 | off | active のカウンターに active の数 |
-| 1 以上 | 1 以上 | on | active のカウンターに `{active}+{inactive}` (長さは制限しない) |
+| 1 以上 | 1 以上 | on | active のカウンターに `{active}+{inactive}` (長さは制限しない)。`+{inactive}` は灰色 (kawaz 2026-12-09) |
 
 - ラベルの幅は、表示中の行 (開いている行の子のうち表示する行) のラベルに表示する model の名前のうち、最長の文字数に合わせる (model ごとに幅を変えない)
 - `{dur}` (経過時間) はラベルの横に置く

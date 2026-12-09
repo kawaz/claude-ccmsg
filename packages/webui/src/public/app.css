@@ -10656,6 +10656,12 @@ button.agent-tree-engine:focus-visible {
   text-box: trim-both cap alphabetic;
 }
 
+/* active と inactive の両方の数の表示の `+{inactive}`: active の見た目の地 (文字色)
+ * の上で読める灰色 (地と数の色の中間)。 */
+.agent-tree-descendants-rest {
+  color: color-mix(in oklch, var(--fg) 50%, var(--bg));
+}
+
 /* inactive の行は名前 (と fork の印) を薄くする。 */
 .agent-tree-row-inactive > .agent-tree-label,
 .agent-tree-row-inactive > .agent-tree-fork {

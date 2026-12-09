@@ -22,6 +22,7 @@ import {
   type AgentRowView,
   buildAgentTree,
   type CounterView,
+  counterText,
   counterView,
   countRows,
   descendantCounts,
@@ -197,7 +198,7 @@ function EngineLabel({ row, toggle }: { row: AgentRowView; toggle: LabelToggle |
       style={
         counter.kind === "none"
           ? undefined
-          : { "--agent-tree-count-chars": String(counter.text.length) }
+          : { "--agent-tree-count-chars": String(counterText(counter).length) }
       }
     >
       {parts}
@@ -208,7 +209,14 @@ function EngineLabel({ row, toggle }: { row: AgentRowView; toggle: LabelToggle |
             (counter.kind === "inactive" ? " agent-tree-descendants-inactive" : "")
           }
         >
-          <span>{counter.text}</span>
+          {counter.kind === "both" ? (
+            <span>
+              {counter.active}
+              <span class="agent-tree-descendants-rest">{counter.inactive}</span>
+            </span>
+          ) : (
+            <span>{counter.text}</span>
+          )}
         </span>
       )}
     </button>

@@ -533,13 +533,15 @@ describe("ラベル (DR-0072 §2)", () => {
     },
   });
 
-  /** 行のラベル (button か) と、カウンターの文字列・見た目の種類・余白の文字数。 */
+  /** 行のラベル (button か) と、カウンターの文字列・灰色の部分の文字列・見た目の
+   * 種類・余白の文字数。 */
   function counterOf(root: HTMLElement, name: string) {
     const label = rowNamed(root, name).querySelector(":scope > .agent-tree-engine");
     const counter = label?.querySelector(":scope > .agent-tree-descendants");
     return {
       tag: label?.tagName,
       text: counter?.textContent ?? undefined,
+      rest: counter?.querySelector(".agent-tree-descendants-rest")?.textContent ?? undefined,
       kind:
         counter === null || counter === undefined
           ? undefined
@@ -564,29 +566,39 @@ describe("ラベル (DR-0072 §2)", () => {
       "mixed",
       "mixed-a",
     ]);
-    const none = { tag: "BUTTON", text: undefined, kind: undefined, chars: undefined };
+    const none = {
+      tag: "BUTTON",
+      text: undefined,
+      rest: undefined,
+      kind: undefined,
+      chars: undefined,
+    };
     expect(counterOf(root, "none")).toEqual(none);
     expect(counterOf(root, "dormant")).toEqual({
       tag: "BUTTON",
       text: "2",
+      rest: undefined,
       kind: "inactive",
       chars: "1",
     });
     expect(counterOf(root, "working")).toEqual({
       tag: "BUTTON",
       text: "1",
+      rest: undefined,
       kind: "active",
       chars: "1",
     });
     expect(counterOf(root, "mixed")).toEqual({
       tag: "BUTTON",
       text: "1",
+      rest: undefined,
       kind: "active",
       chars: "1",
     });
     expect(counterOf(root, "main")).toEqual({
       tag: "BUTTON",
       text: "6",
+      rest: undefined,
       kind: "active",
       chars: "1",
     });
@@ -595,29 +607,39 @@ describe("ラベル (DR-0072 §2)", () => {
   test("カウンターの表示: inactive を表示する間", async () => {
     const root = await mount(COUNTERS);
     await act(() => checkbox(root).click());
-    const none = { tag: "BUTTON", text: undefined, kind: undefined, chars: undefined };
+    const none = {
+      tag: "BUTTON",
+      text: undefined,
+      rest: undefined,
+      kind: undefined,
+      chars: undefined,
+    };
     expect(counterOf(root, "none")).toEqual(none);
     expect(counterOf(root, "dormant")).toEqual({
       tag: "BUTTON",
       text: "2",
+      rest: undefined,
       kind: "inactive",
       chars: "1",
     });
     expect(counterOf(root, "working")).toEqual({
       tag: "BUTTON",
       text: "1",
+      rest: undefined,
       kind: "active",
       chars: "1",
     });
     expect(counterOf(root, "mixed")).toEqual({
       tag: "BUTTON",
       text: "1+1",
+      rest: "+1",
       kind: "active",
       chars: "3",
     });
     expect(counterOf(root, "main")).toEqual({
       tag: "BUTTON",
       text: "6+3",
+      rest: "+3",
       kind: "active",
       chars: "3",
     });
@@ -626,6 +648,7 @@ describe("ラベル (DR-0072 §2)", () => {
     expect(counterOf(root, "mixed")).toEqual({
       tag: "BUTTON",
       text: "1",
+      rest: undefined,
       kind: "active",
       chars: "1",
     });

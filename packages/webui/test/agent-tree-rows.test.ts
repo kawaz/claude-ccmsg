@@ -11,7 +11,9 @@ import { describe, expect, test } from "bun:test";
 import {
   type AgentRowView,
   buildAgentTree,
+  type CounterView,
   countRows,
+  counterText,
   counterView,
   descendantCount,
   descendantCounts,
@@ -855,12 +857,34 @@ describe("カウンターとラベルの幅 (DR-0072 §2)", () => {
     { active: 2, inactive: 0, showInactive: false, view: { kind: "active", text: "2" } },
     { active: 2, inactive: 0, showInactive: true, view: { kind: "active", text: "2" } },
     { active: 2, inactive: 4, showInactive: false, view: { kind: "active", text: "2" } },
-    { active: 2, inactive: 4, showInactive: true, view: { kind: "active", text: "2+4" } },
-    { active: 12, inactive: 34, showInactive: true, view: { kind: "active", text: "12+34" } },
+    {
+      active: 2,
+      inactive: 4,
+      showInactive: true,
+      view: { kind: "both", active: "2", inactive: "+4" },
+    },
+    {
+      active: 12,
+      inactive: 34,
+      showInactive: true,
+      view: { kind: "both", active: "12", inactive: "+34" },
+    },
   ])(
     "カウンターの表示: active $active・inactive $inactive・inactive を表示 $showInactive",
     ({ active, inactive, showInactive, view }) => {
       expect(counterView({ active, inactive }, showInactive)).toEqual(view);
+    },
+  );
+
+  test.each([
+    { view: { kind: "none" }, text: "" },
+    { view: { kind: "inactive", text: "4" }, text: "4" },
+    { view: { kind: "active", text: "2" }, text: "2" },
+    { view: { kind: "both", active: "12", inactive: "+34" }, text: "12+34" },
+  ] satisfies { view: CounterView; text: string }[])(
+    "カウンターに表示する文字列全体: $view.kind",
+    ({ view, text }) => {
+      expect(counterText(view)).toBe(text);
     },
   );
 
