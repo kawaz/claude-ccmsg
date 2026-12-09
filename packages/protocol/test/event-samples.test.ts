@@ -5,7 +5,9 @@
 // sample, which reads back as the sample, and the cut of http.fetch.
 import { describe, expect, test } from "bun:test";
 import {
+  CUT_EVENT,
   cutHttpFetch,
+  eventOfKind,
   EVENT_SAMPLE_BODY_MAX_BYTES,
   EVENT_SAMPLES_KEPT_NEWEST,
   EVENT_SAMPLES_MAX_BYTES,
@@ -172,6 +174,15 @@ function fetchEvent(e: object) {
   return read.value;
 }
 
+describe("the event a kind is of", () => {
+  test("the kind's name before its first `:`", () => {
+    expect(eventOfKind("http.fetch")).toBe("http.fetch");
+    expect(eventOfKind("http.fetch:POST")).toBe("http.fetch");
+    expect(eventOfKind("session.state:waiting:permission prompt")).toBe("session.state");
+    expect(CUT_EVENT).toBe("http.fetch");
+  });
+});
+
 describe("the cut of http.fetch", () => {
   test("a body past 4 KiB is cut to its head of 4 KiB, its size kept", () => {
     const body = `${"x".repeat(5000)}日本`;
@@ -261,18 +272,18 @@ describe("kindFileWrite", () => {
   const small = (n: number): number[] => Array.from({ length: n }, () => 100);
 
   test("lines that fit go after the file's", () => {
-    expect(kindFileWrite([], false, small(3))).toEqual({ kind: "append", added: 3 });
-    expect(kindFileWrite(small(7), false, small(3))).toEqual({ kind: "append", added: 3 });
+    expect(kindFileWrite([], small(3))).toEqual({ kind: "append", added: 3 });
+    expect(kindFileWrite(small(7), small(3))).toEqual({ kind: "append", added: 3 });
   });
 
   test("past 10 lines the oldest go: the file is rewritten from the ones kept", () => {
-    expect(kindFileWrite(small(10), false, small(1))).toEqual({
+    expect(kindFileWrite(small(10), small(1))).toEqual({
       kind: "rewrite",
       skip: 1,
       keep: 9,
       added: 1,
     });
-    expect(kindFileWrite(small(8), false, small(5))).toEqual({
+    expect(kindFileWrite(small(8), small(5))).toEqual({
       kind: "rewrite",
       skip: 3,
       keep: 5,
@@ -282,14 +293,14 @@ describe("kindFileWrite", () => {
 
   test("past 2 MB the older go, but the 2 newest stay whatever their size", () => {
     const MBs = (n: number): number => n * MB;
-    expect(kindFileWrite([MBs(1), MBs(1)], false, [MBs(1)])).toEqual({
+    expect(kindFileWrite([MBs(1), MBs(1)], [MBs(1)])).toEqual({
       kind: "rewrite",
       skip: 1,
       keep: 1,
       added: 1,
     });
     // Two of 5 MB: the 2 newest, the new ones; nothing of the file.
-    expect(kindFileWrite([100, 100], false, [MBs(5), MBs(5), MBs(5)])).toEqual({
+    expect(kindFileWrite([100, 100], [MBs(5), MBs(5), MBs(5)])).toEqual({
       kind: "rewrite",
       skip: 2,
       keep: 0,
@@ -298,15 +309,6 @@ describe("kindFileWrite", () => {
   });
 
   test("new lines past the rule alone are cut to the newest kept", () => {
-    expect(kindFileWrite([], false, small(12))).toEqual({ kind: "append", added: 10 });
-  });
-
-  test("a file ending in a line a write cut short is rewritten without it", () => {
-    expect(kindFileWrite(small(2), true, small(1))).toEqual({
-      kind: "rewrite",
-      skip: 0,
-      keep: 2,
-      added: 1,
-    });
+    expect(kindFileWrite([], small(12))).toEqual({ kind: "append", added: 10 });
   });
 });

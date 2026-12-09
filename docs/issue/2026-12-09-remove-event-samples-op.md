@@ -25,7 +25,7 @@ op `event_samples` を送る module は、DR-0070 §5 を含む版 (CHANGELOG �
 
 - 中継プロセス: `ps -axo command | grep 'sidecar pipe'` の各行のパス (`plugins/cache/ccmsg-v1/ccmsg-v1/<版>/bin/...`) に、該当の版より前の版が無いこと。`--plugin-dir` で起動したセッションはパスに版を含まないため、作業コピーの更新の時期で判断する
 - protocol の版: module の名乗り (`module_hello`) は protocol の版を運び、DR-0070 §5 を含む版の module は 2.39 以上を名乗る。webui で ccmsg の版が黄色 (`△ ... (protocol 2.38)` 等) で表示されるセッションが無いこと。ただし `PeerInfo.protocol` は同じ sid の最後に受理した hello の版であり、`ccmsg sidecar begin` 等の CLI の hello でも上書きされるため、中継プロセスの確認と併用する
-- daemon.log: 受け口が受理した op は記録されない。拒否した op は `event_samples: session_id=<sid> ... not taken` として記録される
+- daemon.log: 受け口が受理した op は `event_samples: session_id=<sid> taken from an older module` として記録される (拒否した op は `... not taken`)。古い版の module は 1 時間ごとと `session.end` に送るため、最後の受信からの日数 (`grep -h 'taken from an older module' daemon.log.1 daemon.log | tail -1` の日時から数える。daemon.log は大きくなると `daemon.log.1` に移されるため両方を見る) が数日以上あれば、古い版の module のセッションは居ないとみなせる
 
 ## 受け入れ条件
 

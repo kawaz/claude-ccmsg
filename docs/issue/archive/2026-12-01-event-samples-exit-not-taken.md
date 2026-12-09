@@ -69,9 +69,9 @@ mod が見本のマージと保存まで行う (QUESTIONS ES-Q1 の d、kawaz �
 
 [DR-0070](../../decisions/DR-0070-mods-event-samples.md) §2〜§7 を書き直し、次を実装した。
 
-- hooks module (`hooks/event-samples.ts`): 1 時間ごとと `session.end` に、`$.process.run` で保存先に書く。1 回目のプロセスで書き込む種別のファイルの各行のバイト数とファイルの大きさを計測し、protocol の `kindFileWrite` で追記か書き直しかを決め、2 回目のプロセスで書く。書き直しは一時ディレクトリに書いてから `mv` で置き換える。書き込んだ見本はメモリから除く。中継プロセスの接続は使わない
+- hooks module (`hooks/event-samples.ts`): 1 時間ごとと `session.end` に、`$.process.run` で保存先に書く。1 回目のプロセスで書き込む種別のファイルの各行のバイト数とファイルの大きさを計測し、protocol の `kindFileWrite` で追記か書き直しかを決め、2 回目のプロセスで書く。書き直しは一時ディレクトリに書いてから `mv` で置き換える。書き出しを始めた見本は成否にかかわらずメモリから除く (失敗や競合への備えは置かない、kawaz 2026-12-09)。中継プロセスの接続は使わない
 - protocol (`packages/protocol/src/event-samples.ts`): 種別のファイル名 (`eventSamplesKindFile`)、行 (`eventSampleLineText`、`kind` を持つ)、保持の規則の判定 (`kindFileWrite`、行の数とバイト数のみ)、`http.fetch` の切り詰めと認証のヘッダの値の置き換え (`cutHttpFetch`)。mod と daemon で共有する
-- daemon (`packages/daemon/src/event-samples.ts`): op `event_samples` で受けたファイルを新しい形式で既存の行の後に書く (同一の行は書かない)。起動の後に旧い形式のファイルを順に変換して削除する (既存のディレクトリがある場合は旧い件を前に置いて保持の規則でまとめる。失敗したファイルは残して daemon.log に warn を出力する)
+- daemon (`packages/daemon/src/event-samples.ts`): op `event_samples` で受けたファイルを新しい形式で既存の行の後に書き (同一の行は書かない)、受理を daemon.log に記録する。起動の後に旧い形式のファイルを順に変換して削除する (既存のディレクトリがある場合は旧い件を前に置いて保持の規則でまとめる。失敗したファイルは残して daemon.log に warn を出力する)
 - CLI (`pruneOldSessionFiles`): `<sid>.event-samples/` を、ディレクトリ自体と中のファイルのうち最も新しい mtime が 30 日を超えたらディレクトリごと削除する
 - `PROTOCOL_VERSION` を 2.39 に上げた (module が op `event_samples` を送らなくなり、protocol の `event-samples.ts` が変わったため。受け口は残すため古い版の module はそのまま動く)
 

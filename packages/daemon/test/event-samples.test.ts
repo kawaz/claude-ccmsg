@@ -167,11 +167,16 @@ describe("takeEventSamples", () => {
     ]);
   });
 
-  test("a kind's file that ends in a line cut short is written again without it", async () => {
-    await take(samplesFile({ k: [sample(1, { n: 1 })] }));
-    fs.appendFileSync(path.join(dirOf(), "k.jsonl"), '{"kind":"k","rece');
-    await take(samplesFile({ k: [sample(2, { n: 2 })] }));
-    expect(linesOf("k.jsonl").map((l) => l.event)).toEqual([{ n: 1 }, { n: 2 }]);
+  test("an http.fetch kind told apart by a separator is cut the same", async () => {
+    const event = { init: { headers: { Cookie: "c=1" }, body: "z".repeat(5000) } };
+    await take(samplesFile({ "http.fetch:POST": [sample(1, event)] }));
+    expect(linesOf("http.fetch_POST.jsonl")).toEqual([
+      {
+        kind: "http.fetch:POST",
+        ...sample(1, { init: { headers: { Cookie: "<redacted>" }, body: "z".repeat(4096) } }),
+        truncated: { "init.body": 5000 },
+      },
+    ]);
   });
 
   test("a file that is not JSON is refused, and the session's samples stay", async () => {
@@ -210,6 +215,10 @@ describe("op event_samples", () => {
         samplesFile({ "session.append:prompt": [sample(1, { door: "prompt" })] }),
       );
       expect(await c.requestOk({ op: "event_samples", path: from })).toEqual({ ok: true });
+      // Each one taken is logged: the receiver goes once none comes.
+      expect(fs.readFileSync(ctx.daemon.paths.log, "utf8")).toContain(
+        `event_samples: session_id=${SID} taken from an older module`,
+      );
       const file = path.join(
         eventSamplesDirOf(ctx.daemon.paths.stateDir, SID),
         "session.append_prompt.jsonl",

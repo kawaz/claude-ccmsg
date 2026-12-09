@@ -38,9 +38,9 @@ export const EventSampleSchema = v.object({
 });
 export type EventSample = Output<typeof EventSampleSchema>;
 
-/** One line of a kind's file: a sample with the kind it is of (a file may be
- * shared by kinds whose names differ only in the characters a file name
- * replaces), and, when a part of the event was cut, the parts cut with the
+/** One line of a kind's file: a sample with the kind it is of (kinds whose
+ * names differ only in the characters a file name replaces share a file),
+ * and, when a part of the event was cut, the parts cut with the
  * UTF-8 size each had (`truncated`, by its path in the event). */
 export const EventSampleLineSchema = v.object({
   kind: v.string(),
@@ -122,10 +122,18 @@ export function eventSamplesKindFile(kind: string): string {
   return `${kind.replace(/[^A-Za-z0-9._-]/gu, "_")}.jsonl`;
 }
 
-/** The kind whose events are cut before they are kept: http.fetch, the
+/** The event a kind is of: a kind is the event's name, or the name and what
+ * tells the event's shapes apart after a `:` (`tool.call:Bash`). An event's
+ * name has no `:`. */
+export function eventOfKind(kind: string): string {
+  const sep = kind.indexOf(":");
+  return sep < 0 ? kind : kind.slice(0, sep);
+}
+
+/** The event whose samples are cut before they are kept: http.fetch, the
  * requests the engine sends, whose body is the whole conversation (a sample
  * of 10 MB was seen) and whose headers carry the credentials. */
-export const CUT_EVENT_KIND = "http.fetch";
+export const CUT_EVENT = "http.fetch";
 
 /** How much of an http.fetch body is kept, in UTF-8 bytes. The samples are
  * for the event's shape, which the head of the body shows. */
@@ -225,7 +233,7 @@ export function eventSampleLineText(
  * - `append`: the newest `added` of the new lines go after the file's lines
  * - `rewrite`: the file becomes `keep` of its lines from the `skip`th
  *   (0-based) on, then the newest `added` of the new lines; written to a file
- *   that then replaces it, so a write cut short leaves the file as it was */
+ *   that then replaces it */
 export type KindFileWrite =
   | { readonly kind: "append"; readonly added: number }
   | {
@@ -237,22 +245,18 @@ export type KindFileWrite =
 
 /** How a kind's file takes new lines of the sizes `added` (UTF-8 bytes
  * without the newline, oldest first): by the keeping rule (keptSamples) over
- * the file's lines and the new ones together, from the count of the lines
- * and their sizes, no line read as JSON. `held` are the sizes of the file's
- * lines, oldest first; `unfinished` says the file ends in a line with no
- * newline (a write cut short), which is dropped. A file that keeps every
- * line it has is appended to; one that drops any is rewritten. */
-export function kindFileWrite(
-  held: readonly number[],
-  unfinished: boolean,
-  added: readonly number[],
-): KindFileWrite {
+ * the file's lines (`held`, their sizes, oldest first) and the new ones
+ * together, from the count of the lines and their sizes, no line read as
+ * JSON. A file that keeps every line it has is appended to; one that drops
+ * any is rewritten. The file is the unit: kinds that share a file are kept
+ * as one. */
+export function kindFileWrite(held: readonly number[], added: readonly number[]): KindFileWrite {
   const newestFirst = [...held, ...added].reverse();
   const kept = keptSamples(newestFirst, (bytes) => bytes).length;
   const keptAdded = Math.min(kept, added.length);
   const keep = kept - keptAdded;
   const skip = held.length - keep;
-  return skip === 0 && !unfinished
+  return skip === 0
     ? { kind: "append", added: keptAdded }
     : { kind: "rewrite", skip, keep, added: keptAdded };
 }

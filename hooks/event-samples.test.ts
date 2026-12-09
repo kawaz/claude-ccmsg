@@ -497,18 +497,12 @@ describe("what is written", () => {
     ]);
   });
 
-  test("the sizes are applied: past 2 MB the older are dropped, from the memory too", async () => {
+  test("the sizes are applied: past 2 MB the older are dropped", async () => {
     const fake = fakeEngine();
-    const state = newEventSamplesState();
-    const { hook } = registered(state);
-    fake.run = async () => ({ exitCode: 1, stdout: "", stderr: "not now" });
+    const { hook } = registered(newEventSamplesState());
     for (let n = 1; n <= 3; n++) await fire(fake, hook, "turn.step", { n, body: "x".repeat(MB) });
     await fire(fake, hook, "session.end", { sessionId: SID });
-    // Not written: the memory holds what is kept, 1 MB + 1 MB and a bit
-    // being past 2 MB, the 2 newest anyway.
-    expect(state.eventSamples.kinds.get("turn.step")?.map((r) => r.at)).toHaveLength(2);
-    fake.run = undefined;
-    await fire(fake, hook, "session.end", { sessionId: SID });
+    // 1 MB + 1 MB and a bit is past 2 MB: the 2 newest are kept anyway.
     expect(eventsOf("turn.step.jsonl")).toEqual([
       { n: 2, body: "x".repeat(MB) },
       { n: 3, body: "x".repeat(MB) },
@@ -585,6 +579,23 @@ describe("what is written", () => {
  * after a rewrite (a new file renamed over it). */
 const inodeOf = (name: string): number => fs.statSync(path.join(dirOf(), name)).ino;
 
+describe("the cut goes by the event a kind is of", () => {
+  test("an http.fetch kind told apart by a separator is cut the same", async () => {
+    const fake = fakeEngine();
+    const state = newEventSamplesState();
+    const { hook } = registered(state);
+    state.eventSamples.kinds.set("http.fetch:POST", [
+      { event: { init: { headers: { "X-Api-Key": "sk-z" }, body: "b".repeat(5000) } }, at: T0 },
+    ]);
+    await fire(fake, hook, "session.end", { sessionId: SID });
+    expect(linesOf("http.fetch_POST.jsonl")[0]).toMatchObject({
+      kind: "http.fetch:POST",
+      truncated: { "init.body": 5000 },
+      event: { init: { headers: { "X-Api-Key": "<redacted>" }, body: "b".repeat(4096) } },
+    });
+  });
+});
+
 describe("how a kind's file is kept", () => {
   test("lines that fit are appended; past 10 the file is rewritten with the 10 newest", async () => {
     const fake = fakeEngine();
@@ -638,22 +649,8 @@ describe("how a kind's file is kept", () => {
     ]);
   });
 
-  test("a file ending in a line a write cut short is rewritten without it", async () => {
-    fs.mkdirSync(dirOf(), { recursive: true });
-    fs.writeFileSync(
-      path.join(dirOf(), "k.jsonl"),
-      '{"kind":"k","received_at":"2026-11-01T00:00:00.000Z","event":{"old":0}}\n{"kind":"k","rec',
-    );
-    const fake = fakeEngine();
-    const { hook } = registered(newEventSamplesState());
-    await fire(fake, hook, "k", { n: 1 });
-    await fire(fake, hook, "session.end", { sessionId: SID });
-    expect(eventsOf("k.jsonl")).toEqual([{ old: 0 }, { n: 1 }]);
-  });
-
-  // A rewrite goes to a file of its own, renamed over the kind's once whole:
-  // one cut short leaves the kind's file as it was, and nothing beside it.
-  test("a rewrite cut short leaves the file as it was; an append before it in the same write is named written", async () => {
+  // A rewrite goes to a file of its own, renamed over the kind's once whole.
+  test("a rewrite cut short leaves the file as it was; an append before it in the same write stays", async () => {
     fs.mkdirSync(dirOf(), { recursive: true });
     const held = '{"kind":"k","received_at":"2026-11-01T00:00:00.000Z","event":{"old":0}}\n';
     fs.writeFileSync(path.join(dirOf(), "k.jsonl"), held);
@@ -662,24 +659,25 @@ describe("how a kind's file is kept", () => {
     const input = 'a.jsonl\ta\t0\t0\t1\n{"a":1}\nk.jsonl\tr\t0\t1\t2\n{"k":1}\n';
     const ran = await runReal(writeArgv(dirOf()), input);
     expect(ran.exitCode).not.toBe(0);
-    expect(ran.stdout).toBe("a.jsonl\n");
     expect(ran.stderr).toContain("k.jsonl");
     expect(fs.readFileSync(path.join(dirOf(), "k.jsonl"), "utf8")).toBe(held);
     expect(fs.readFileSync(path.join(dirOf(), "a.jsonl"), "utf8")).toBe('{"a":1}\n');
     expect(fs.readdirSync(dirOf()).sort()).toEqual(["a.jsonl", "k.jsonl"]);
   });
 
-  test("a rewrite whole replaces the file and is named written", async () => {
+  test("a rewrite replaces the file with the lines kept and the new ones", async () => {
     fs.mkdirSync(dirOf(), { recursive: true });
     fs.writeFileSync(path.join(dirOf(), "k.jsonl"), "1\n2\n3\n");
     const ran = await runReal(writeArgv(dirOf()), "k.jsonl\tr\t1\t1\t2\n4\n5\n");
-    expect(ran).toEqual({ exitCode: 0, stdout: "k.jsonl\n", stderr: "" });
+    expect(ran).toEqual({ exitCode: 0, stdout: "", stderr: "" });
     expect(fs.readFileSync(path.join(dirOf(), "k.jsonl"), "utf8")).toBe("2\n4\n5\n");
   });
 });
 
+// The samples are a sampling: a write that fails is logged, and its samples
+// are not kept to be written again.
 describe("a write that fails", () => {
-  test("not measured: nothing written, said in the log, the samples kept for the next write", async () => {
+  test("not measured: nothing written, said in the log, the samples gone from the memory", async () => {
     const fake = fakeEngine();
     const state = newEventSamplesState();
     const { hook } = registered(state);
@@ -688,24 +686,38 @@ describe("a write that fails", () => {
     await fire(fake, hook, "session.end", { sessionId: SID });
     expect(writes(fake)).toEqual([]);
     expect(fake.logs.some((l) => l.includes("not measured: exit 1: denied"))).toBe(true);
+    expect(state.eventSamples.kinds.size).toBe(0);
     fake.run = undefined;
     await fire(fake, hook, "session.end", { sessionId: SID });
-    expect(eventsOf("turn.start.jsonl")).toEqual([{ n: 1 }]);
+    expect(eventsOf("turn.start.jsonl")).toEqual([]);
   });
 
-  test("the files the write names written leave the memory; the others stay", async () => {
+  test("not written: said in the log, the samples gone from the memory", async () => {
     const fake = fakeEngine();
     const state = newEventSamplesState();
     const { hook } = registered(state);
     fake.run = async (argv) =>
       argv[2] === WRITE_SCRIPT
-        ? { exitCode: 3, stdout: "a.jsonl\n", stderr: "mv failed" }
+        ? { exitCode: 3, stdout: "", stderr: "mv failed" }
         : { exitCode: 0, stdout: "", stderr: "" };
     await fire(fake, hook, "a", { n: 1 });
-    await fire(fake, hook, "b", { n: 1 });
     await fire(fake, hook, "session.end", { sessionId: SID });
-    expect([...state.eventSamples.kinds.keys()].sort()).toEqual(["b", "session.end"]);
-    expect(fake.logs.some((l) => l.includes("not all written") && l.includes("exit 3"))).toBe(true);
+    expect(state.eventSamples.kinds.size).toBe(0);
+    expect(
+      fake.logs.some((l) => l.includes("not written") && l.includes("exit 3: mv failed")),
+    ).toBe(true);
+  });
+
+  test("a process.run that throws: said in the log, the samples gone from the memory", async () => {
+    const fake = fakeEngine();
+    const state = newEventSamplesState();
+    const { hook } = registered(state);
+    fake.run = async () => {
+      throw new Error("no shell");
+    };
+    await fire(fake, hook, "a", { n: 1 });
+    await fire(fake, hook, "session.end", { sessionId: SID });
+    expect(state.eventSamples.kinds.size).toBe(0);
   });
 });
 

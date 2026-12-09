@@ -5521,6 +5521,9 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         takeEventSamples(daemon.paths.stateDir, sid, req.path),
       );
       if (taken.ok) {
+        // Each one taken says an older module is still running: the
+        // receiver goes once none comes (issue 2026-12-09-remove-event-samples-op).
+        daemon.log.info(`event_samples: session_id=${sid} taken from an older module`);
         send(conn, { ok: true });
         return;
       }

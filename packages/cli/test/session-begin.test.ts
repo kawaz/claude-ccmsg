@@ -332,10 +332,15 @@ describe("pruneOldSessionFiles", () => {
     age(samples("appended"), 31 * DAY_MS);
     age(path.join(samples("fresh"), "turn.start.jsonl"), 29 * DAY_MS);
     age(samples("fresh"), 29 * DAY_MS);
+    // 見本のディレクトリ以外のディレクトリは古くても削除しない。
+    const other = path.join(dir, "sessions", "other");
+    fs.mkdirSync(other);
+    age(other, 31 * DAY_MS);
     pruneOldSessionFiles(dir, NOW);
     expect(fs.existsSync(samples("old"))).toBe(false);
     expect(fs.existsSync(samples("appended"))).toBe(true);
     expect(fs.existsSync(samples("fresh"))).toBe(true);
+    expect(fs.existsSync(other)).toBe(true);
   });
 
   // sessions/ ディレクトリ自体が存在しない場合も例外を投げず何もしない

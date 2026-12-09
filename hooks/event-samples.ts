@@ -7,8 +7,9 @@
 // kind, by the rules of @ccmsg/protocol's event-samples. It writes by
 // `$.process.run`, which session.end still runs when the process is ending
 // (the module's pipe to the daemon is gone by then, and `$.process.open`
-// refused). What is written leaves the memory. A session without a composer
-// keeps and writes none (DR-0071 §7).
+// refused). What a write takes leaves the memory, written or not: the samples
+// are a sampling, and a write that fails is not made again. A session without
+// a composer keeps and writes none (DR-0071 §7).
 //
 // The hook is on every event, several times a turn, so what it does per
 // event is kept to a reference and a time: the event is held as the engine
@@ -16,8 +17,9 @@
 // when the samples are written.
 import * as v from "valibot";
 import {
-  CUT_EVENT_KIND,
+  CUT_EVENT,
   cutHttpFetch,
+  eventOfKind,
   eventSampleLineText,
   eventSamplesDirName,
   eventSamplesKindFile,
@@ -51,7 +53,7 @@ interface Received {
 
 export interface EventSamplesState {
   eventSamples: {
-    /** Each kind's events not written yet, newest first, at most
+    /** Each kind's events since the last write, newest first, at most
      * EVENT_SAMPLES_MAX_COUNT (the sizes are applied when written). */
     kinds: Map<string, Received[]>;
     /** When the last write began, or when the module loaded (Date.now). */
@@ -169,8 +171,8 @@ const SessionEndIdSchema = v.object({ sessionId: v.string() });
 /** The script that measures the kinds' files the samples are to go to:
  * `$1` the session's directory, the rest the files' names. For each file
  * there with lines, `F ./<name>`, then the UTF-8 size of each of its lines
- * (without the newline), one a line; after them, `wc -c` of the files (the
- * size of each whole). Nothing for a directory or a file not there.
+ * (without the newline), one a line. Nothing for a directory or a file not
+ * there.
  *
  * Design rationale: the sizes are read by a process rather than by
  * `$.fs.read`, which would hand the module every line of the file (a kind's
@@ -184,7 +186,7 @@ for f in "$@"; do
 done
 shift "$n"
 [ "$#" -gt 0 ] || exit 0
-LC_ALL=C awk 'FNR == 1 { print "F " FILENAME } { print length($0) }' "$@" && LC_ALL=C wc -c "$@"`;
+LC_ALL=C exec awk 'FNR == 1 { print "F " FILENAME } { print length($0) }' "$@"`;
 
 /** The script that writes the samples into the session's directory `$1`
  * (made when missing; the directory and the files readable by the user
@@ -192,10 +194,9 @@ LC_ALL=C awk 'FNR == 1 { print "F " FILENAME } { print length($0) }' "$@" && LC_
  * <skip> TAB <keep> TAB <count>` and then `count` lines. `a` appends the
  * lines to the file; `r` writes, into a directory of its own beside the
  * files, `keep` of the file's lines after the first `skip` and then the
- * lines (one already among those kept is left out: a write cut short in the
- * middle of an append is not written twice), and the file is replaced with
- * it by a rename, so a write cut short leaves the file as it was. Each file
- * written is named on standard output, one a line. */
+ * lines, and the file is replaced with it by a rename. Nothing guards a write
+ * that fails or meets another's: the samples are a sampling, and a sample
+ * lost or a line left broken is let be. */
 export const WRITE_SCRIPT = `umask 077
 mkdir -p "$1" && cd "$1" || exit 1
 t=".tmp-$$"
@@ -208,38 +209,25 @@ function fail(msg) { print msg > "/dev/stderr"; exit 2 }
   if (mode == "r") {
     out = t "/" name
     printf "" > out
-    split("", seen)
     k = 0
     while (k < skip + keep && (getline line < ("./" name)) > 0) {
       k++
-      if (k > skip) { print line > out; seen[line] = 1 }
+      if (k > skip) print line > out
     }
     close("./" name)
   } else out = "./" name
   for (i = 0; i < count; i++) {
     if ((getline line) <= 0) fail("the lines of " name " end early")
     if (mode == "a") print line >> out
-    else if (!(line in seen)) print line > out
+    else print line > out
   }
   close(out)
-  print mode " " name
+  if (mode == "r") print name
 }')
 st=$?
-staged=
-while read -r m n; do
-  case "$m" in
-    a) printf '%s\\n' "$n" ;;
-    r) staged="$staged $n" ;;
-  esac
-done <<EOF
-$res
-EOF
-if [ -n "$staged" ]; then
-  set --
-  for n in $staged; do set -- "$@" "$t/$n"; done
-  mv -f "$@" . || st=3
-  for n in $staged; do [ -e "$t/$n" ] || printf '%s\\n' "$n"; done
-fi
+set --
+for n in $res; do set -- "$@" "$t/$n"; done
+[ "$#" -eq 0 ] || mv -f "$@" . || st=3
 rm -rf "$t"
 exit "$st"`;
 
@@ -372,54 +360,45 @@ function remember(state: EventSamplesState, kind: string, event: unknown, at: nu
   if (list.length > EVENT_SAMPLES_MAX_COUNT) list.length = EVENT_SAMPLES_MAX_COUNT;
 }
 
-/** The samples of a kind's file to write: the events they are of, and their
- * lines, oldest first. */
+/** The samples of a kind's file to write: their lines, oldest first, and the
+ * UTF-8 size of each (without the newline). */
 export interface FileSamples {
-  readonly received: readonly Received[];
   readonly lines: readonly string[];
+  readonly bytes: readonly number[];
 }
 
-/** The samples to write, by the file of their kind (kinds whose files are
- * one go into it by time), each kind's samples cut to what is kept, and the
- * memory cut to the same. An event that has no JSON text (the engine handed
- * something JSON does not hold) is dropped. */
-export function samplesToWrite(
+/** Take the samples out of the memory to write, by the file of their kind
+ * (kinds whose files are one go into it by time), each kind's samples cut to
+ * what is kept. An event that has no JSON text (the engine handed something
+ * JSON does not hold) is dropped. */
+export function takeSamples(
   state: EventSamplesState,
   engineVersion: string | undefined,
 ): Map<string, FileSamples> {
   const kinds = state.eventSamples.kinds;
-  const byFile = new Map<string, { received: Received; text: string }[]>();
+  const byFile = new Map<string, { at: number; text: string; bytes: number }[]>();
   for (const [kind, list] of kinds) {
     const texts = list.flatMap((received) => {
       const text = lineOf(kind, received, engineVersion);
-      return text === undefined ? [] : [{ received, text, bytes: utf8ByteLength(text) }];
+      return text === undefined ? [] : [{ at: received.at, text, bytes: utf8ByteLength(text) }];
     });
     const kept = keptSamples(texts, (t) => t.bytes);
-    if (kept.length === 0) {
-      kinds.delete(kind);
-      continue;
-    }
-    kinds.set(
-      kind,
-      kept.map((t) => t.received),
-    );
     const name = eventSamplesKindFile(kind);
     byFile.set(name, [...(byFile.get(name) ?? []), ...kept.reverse()]);
   }
+  kinds.clear();
   const out = new Map<string, FileSamples>();
   for (const name of [...byFile.keys()].sort()) {
     // Oldest first; the sort keeps the order of the samples of one time.
-    const samples = (byFile.get(name) ?? []).sort((a, b) => a.received.at - b.received.at);
-    out.set(name, {
-      received: samples.map((s) => s.received),
-      lines: samples.map((s) => s.text),
-    });
+    const samples = (byFile.get(name) ?? []).sort((a, b) => a.at - b.at);
+    if (samples.length === 0) continue;
+    out.set(name, { lines: samples.map((s) => s.text), bytes: samples.map((s) => s.bytes) });
   }
   return out;
 }
 
-/** The line of `received`, of `kind`: an http.fetch cut (its body to its
- * head, its credentials hidden). Undefined when the event has no JSON
+/** The line of `received`, of `kind`: the event of an http.fetch kind cut
+ * (its body to its head, its credentials hidden). Undefined when the event has no JSON
  * text. */
 function lineOf(
   kind: string,
@@ -427,7 +406,7 @@ function lineOf(
   engineVersion: string | undefined,
 ): string | undefined {
   const read =
-    kind === CUT_EVENT_KIND ? parseWith(HttpFetchEventSchema, received.event) : undefined;
+    eventOfKind(kind) === CUT_EVENT ? parseWith(HttpFetchEventSchema, received.event) : undefined;
   const cut = read?.ok === true ? cutHttpFetch(read.value) : undefined;
   const eventText = jsonOf(cut === undefined ? received.event : cut.event);
   if (eventText === undefined) return undefined;
@@ -449,49 +428,25 @@ function jsonOf(event: unknown): string | undefined {
   }
 }
 
-/** What a kind's file holds, as the measure tells it: the size of each line
- * and whether the file ends in a line with no newline. */
-export interface MeasuredFile {
-  readonly held: readonly number[];
-  readonly unfinished: boolean;
-}
-
 const MEASURED_FILE = /^F \.\/([A-Za-z0-9._-]+)$/u;
 const MEASURED_LINE = /^(\d+)$/u;
-const MEASURED_SIZE = /^\s*(\d+) \.\/([A-Za-z0-9._-]+)$/u;
-const MEASURED_TOTAL = /^\s*\d+ total$/u;
 
-/** The measure's output (MEASURE_SCRIPT), by file; undefined when it is not
- * of that form. A file not in it is not there. A file whose size is not that
- * of its lines and their newlines ends in a line a write cut short, which is
- * not among its lines. */
-export function measuredFiles(stdout: string): Map<string, MeasuredFile> | undefined {
-  const lines = new Map<string, number[]>();
-  const sizes = new Map<string, number>();
+/** The measure's output (MEASURE_SCRIPT): the size of each line of each
+ * file, by file; undefined when it is not of that form. A file not in it is
+ * not there, or empty. */
+export function measuredFiles(stdout: string): Map<string, number[]> | undefined {
+  const out = new Map<string, number[]>();
   let current: number[] | undefined;
   for (const line of stdout.split("\n")) {
-    if (line === "" || MEASURED_TOTAL.test(line)) continue;
+    if (line === "") continue;
     const file = MEASURED_FILE.exec(line)?.[1];
     const length = MEASURED_LINE.exec(line)?.[1];
-    const size = MEASURED_SIZE.exec(line);
     if (file !== undefined) {
       current = [];
-      lines.set(file, current);
+      out.set(file, current);
     } else if (length !== undefined && current !== undefined) {
       current.push(Number(length));
-    } else if (size?.[1] !== undefined && size[2] !== undefined) {
-      current = undefined;
-      sizes.set(size[2], Number(size[1]));
     } else return undefined;
-  }
-  const out = new Map<string, MeasuredFile>();
-  for (const [name, size] of sizes) {
-    const held = lines.get(name) ?? [];
-    const whole = held.reduce((sum, bytes) => sum + bytes + 1, 0);
-    out.set(
-      name,
-      size === whole ? { held, unfinished: false } : { held: held.slice(0, -1), unfinished: true },
-    );
   }
   return out;
 }
@@ -500,12 +455,11 @@ export function measuredFiles(stdout: string): Map<string, MeasuredFile> | undef
  * its measured file takes it (kindFileWrite). */
 export function writeInput(
   files: ReadonlyMap<string, FileSamples>,
-  measured: ReadonlyMap<string, MeasuredFile>,
+  measured: ReadonlyMap<string, readonly number[]>,
 ): string {
   const parts: string[] = [];
-  for (const [name, { lines }] of files) {
-    const file = measured.get(name) ?? { held: [], unfinished: false };
-    const write = kindFileWrite(file.held, file.unfinished, lines.map(utf8ByteLength));
+  for (const [name, { lines, bytes }] of files) {
+    const write = kindFileWrite(measured.get(name) ?? [], bytes);
     const newest = lines.slice(lines.length - write.added);
     const how =
       write.kind === "append" ? "a\t0\t0" : `r\t${String(write.skip)}\t${String(write.keep)}`;
@@ -516,9 +470,9 @@ export function writeInput(
 
 /** Write the samples into the session's directory, as `sid` (the session's
  * id now when undefined: session.end's for /clear writes as the session that
- * ends). The kinds' files are measured, then written; the samples of each
- * file written leave the memory, and the others stay for the next write.
- * Never rejects: what fails is logged. */
+ * ends). The samples are taken out of the memory, then the kinds' files are
+ * measured and written. A write that fails is logged and its samples are
+ * lost. Never rejects. */
 export async function writeSamples(
   $: Engine,
   state: EventSamplesHost,
@@ -528,7 +482,7 @@ export async function writeSamples(
   try {
     const [id, stateDir] = await Promise.all([sid ?? $.session.id(), moduleStateDir($)]);
     s.engineVersion ??= await engineVersion($);
-    const files = samplesToWrite(state, s.engineVersion);
+    const files = takeSamples(state, s.engineVersion);
     if (files.size === 0) return;
     const dir = `${stateDir}/sessions/${eventSamplesDirName(id)}`;
     const measure = await $.process.run(measureArgv(dir, [...files.keys()]));
@@ -541,13 +495,9 @@ export async function writeSamples(
       return;
     }
     const ran = await $.process.run(writeArgv(dir), { stdin: writeInput(files, measured) });
-    const written = new Set(ran.stdout.split("\n"));
-    for (const [name, { received }] of files) {
-      if (written.has(name)) forget(state, received);
-    }
     if (ran.exitCode !== 0) {
       $.ui.log(
-        `ccmsg: event samples not all written to ${dir}: exit ${String(ran.exitCode)}: ${ran.stderr}`,
+        `ccmsg: event samples not written to ${dir}: exit ${String(ran.exitCode)}: ${ran.stderr}`,
         { to: "debug" },
       );
     }
@@ -557,16 +507,6 @@ export async function writeSamples(
     } catch {
       // Nothing more to tell it by.
     }
-  }
-}
-
-/** Drop `received` from the memory: written, they are not written again. */
-function forget(state: EventSamplesState, received: readonly Received[]): void {
-  const gone = new Set(received);
-  for (const [kind, list] of state.eventSamples.kinds) {
-    const left = list.filter((r) => !gone.has(r));
-    if (left.length === 0) state.eventSamples.kinds.delete(kind);
-    else state.eventSamples.kinds.set(kind, left);
   }
 }
 

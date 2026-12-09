@@ -13,8 +13,9 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as v from "valibot";
 import {
-  CUT_EVENT_KIND,
+  CUT_EVENT,
   cutHttpFetch,
+  eventOfKind,
   type EventSample,
   EventSampleSchema,
   eventSampleLineText,
@@ -170,9 +171,11 @@ async function readSamples(
   return { ok: true, lines: out };
 }
 
-/** The line of `sample` of `kind`, cut as the hooks module cuts it. */
+/** The line of `sample` of `kind`, cut as the hooks module cuts it (by the
+ * event the kind is of). */
 function lineOf(kind: string, sample: EventSample): string {
-  const read = kind === CUT_EVENT_KIND ? parseWith(HttpFetchEventSchema, sample.event) : undefined;
+  const read =
+    eventOfKind(kind) === CUT_EVENT ? parseWith(HttpFetchEventSchema, sample.event) : undefined;
   const cut = read?.ok === true ? cutHttpFetch(read.value) : undefined;
   return eventSampleLineText(
     kind,
@@ -211,19 +214,16 @@ async function keepFileLines(
   } catch (e) {
     if (!(e instanceof Error && "code" in e && e.code === "ENOENT")) throw e;
   }
-  // A file that does not end in a newline ends in a line a write cut short,
-  // which is dropped.
-  const unfinished = content !== "" && !content.endsWith("\n");
-  const held = content.split("\n").slice(0, -1);
+  const held = content === "" ? [] : content.replace(/\n$/u, "").split("\n");
   const seen = new Set(held);
   const added = texts.filter((text) => {
     if (seen.has(text)) return false;
     seen.add(text);
     return true;
   });
-  if (added.length === 0 && !unfinished) return;
+  if (added.length === 0) return;
   if (place === "after") {
-    const write = kindFileWrite(held.map(byteLength), unfinished, added.map(byteLength));
+    const write = kindFileWrite(held.map(byteLength), added.map(byteLength));
     const newest = added.slice(added.length - write.added);
     if (write.kind === "append") {
       if (newest.length > 0) await fs.appendFile(file, linesText(newest), { mode: 0o600 });
@@ -234,7 +234,7 @@ async function keepFileLines(
     return;
   }
   const kept = keptSamples([...added, ...held].reverse(), byteLength).reverse();
-  if (!unfinished && kept.length === held.length && kept.every((t, i) => t === held[i])) return;
+  if (kept.length === held.length && kept.every((t, i) => t === held[i])) return;
   await writeReplacing(file, linesText(kept), 0o600);
 }
 

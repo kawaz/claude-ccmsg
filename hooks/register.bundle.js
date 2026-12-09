@@ -4971,7 +4971,11 @@ function eventSamplesDirName(sid) {
 function eventSamplesKindFile(kind) {
   return `${kind.replace(/[^A-Za-z0-9._-]/gu, "_")}.jsonl`;
 }
-var CUT_EVENT_KIND = "http.fetch";
+function eventOfKind(kind) {
+  const sep = kind.indexOf(":");
+  return sep < 0 ? kind : kind.slice(0, sep);
+}
+var CUT_EVENT = "http.fetch";
 var EVENT_SAMPLE_BODY_MAX_BYTES = 4 * 1024;
 var EVENT_SAMPLE_HIDDEN_HEADERS = new Set([
   "authorization",
@@ -5019,13 +5023,13 @@ function eventSampleLineText(kind, claudeCodeVersion, receivedAt, truncated, eve
   const cut = truncated === undefined ? "" : `"truncated":${JSON.stringify(truncated)},`;
   return `{"kind":${JSON.stringify(kind)},${version}"received_at":${JSON.stringify(receivedAt)},${cut}"event":${eventText}}`;
 }
-function kindFileWrite(held, unfinished, added) {
+function kindFileWrite(held, added) {
   const newestFirst = [...held, ...added].reverse();
   const kept = keptSamples(newestFirst, (bytes) => bytes).length;
   const keptAdded = Math.min(kept, added.length);
   const keep = kept - keptAdded;
   const skip = held.length - keep;
-  return skip === 0 && !unfinished ? { kind: "append", added: keptAdded } : { kind: "rewrite", skip, keep, added: keptAdded };
+  return skip === 0 ? { kind: "append", added: keptAdded } : { kind: "rewrite", skip, keep, added: keptAdded };
 }
 var EventSamplesRequestSchema = object({
   op: literal("event_samples"),
@@ -5108,7 +5112,7 @@ for f in "$@"; do
 done
 shift "$n"
 [ "$#" -gt 0 ] || exit 0
-LC_ALL=C awk 'FNR == 1 { print "F " FILENAME } { print length($0) }' "$@" && LC_ALL=C wc -c "$@"`;
+LC_ALL=C exec awk 'FNR == 1 { print "F " FILENAME } { print length($0) }' "$@"`;
 var WRITE_SCRIPT = `umask 077
 mkdir -p "$1" && cd "$1" || exit 1
 t=".tmp-$$"
@@ -5121,38 +5125,25 @@ function fail(msg) { print msg > "/dev/stderr"; exit 2 }
   if (mode == "r") {
     out = t "/" name
     printf "" > out
-    split("", seen)
     k = 0
     while (k < skip + keep && (getline line < ("./" name)) > 0) {
       k++
-      if (k > skip) { print line > out; seen[line] = 1 }
+      if (k > skip) print line > out
     }
     close("./" name)
   } else out = "./" name
   for (i = 0; i < count; i++) {
     if ((getline line) <= 0) fail("the lines of " name " end early")
     if (mode == "a") print line >> out
-    else if (!(line in seen)) print line > out
+    else print line > out
   }
   close(out)
-  print mode " " name
+  if (mode == "r") print name
 }')
 st=$?
-staged=
-while read -r m n; do
-  case "$m" in
-    a) printf '%s\\n' "$n" ;;
-    r) staged="$staged $n" ;;
-  esac
-done <<EOF
-$res
-EOF
-if [ -n "$staged" ]; then
-  set --
-  for n in $staged; do set -- "$@" "$t/$n"; done
-  mv -f "$@" . || st=3
-  for n in $staged; do [ -e "$t/$n" ] || printf '%s\\n' "$n"; done
-fi
+set --
+for n in $res; do set -- "$@" "$t/$n"; done
+[ "$#" -eq 0 ] || mv -f "$@" . || st=3
 rm -rf "$t"
 exit "$st"`;
 function measureArgv(dir, names) {
@@ -5224,35 +5215,30 @@ function remember(state, kind, event, at) {
   if (list.length > EVENT_SAMPLES_MAX_COUNT)
     list.length = EVENT_SAMPLES_MAX_COUNT;
 }
-function samplesToWrite(state, engineVersion) {
+function takeSamples(state, engineVersion) {
   const kinds = state.eventSamples.kinds;
   const byFile = new Map;
   for (const [kind, list] of kinds) {
     const texts = list.flatMap((received) => {
       const text = lineOf(kind, received, engineVersion);
-      return text === undefined ? [] : [{ received, text, bytes: utf8ByteLength(text) }];
+      return text === undefined ? [] : [{ at: received.at, text, bytes: utf8ByteLength(text) }];
     });
     const kept = keptSamples(texts, (t) => t.bytes);
-    if (kept.length === 0) {
-      kinds.delete(kind);
-      continue;
-    }
-    kinds.set(kind, kept.map((t) => t.received));
     const name = eventSamplesKindFile(kind);
     byFile.set(name, [...byFile.get(name) ?? [], ...kept.reverse()]);
   }
+  kinds.clear();
   const out = new Map;
   for (const name of [...byFile.keys()].sort()) {
-    const samples = (byFile.get(name) ?? []).sort((a, b) => a.received.at - b.received.at);
-    out.set(name, {
-      received: samples.map((s) => s.received),
-      lines: samples.map((s) => s.text)
-    });
+    const samples = (byFile.get(name) ?? []).sort((a, b) => a.at - b.at);
+    if (samples.length === 0)
+      continue;
+    out.set(name, { lines: samples.map((s) => s.text), bytes: samples.map((s) => s.bytes) });
   }
   return out;
 }
 function lineOf(kind, received, engineVersion) {
-  const read = kind === CUT_EVENT_KIND ? parseWith(HttpFetchEventSchema, received.event) : undefined;
+  const read = eventOfKind(kind) === CUT_EVENT ? parseWith(HttpFetchEventSchema, received.event) : undefined;
   const cut = read?.ok === true ? cutHttpFetch(read.value) : undefined;
   const eventText = jsonOf(cut === undefined ? received.event : cut.event);
   if (eventText === undefined)
@@ -5269,43 +5255,29 @@ function jsonOf(event) {
 }
 var MEASURED_FILE = /^F \.\/([A-Za-z0-9._-]+)$/u;
 var MEASURED_LINE = /^(\d+)$/u;
-var MEASURED_SIZE = /^\s*(\d+) \.\/([A-Za-z0-9._-]+)$/u;
-var MEASURED_TOTAL = /^\s*\d+ total$/u;
 function measuredFiles(stdout) {
-  const lines = new Map;
-  const sizes = new Map;
+  const out = new Map;
   let current;
   for (const line of stdout.split(`
 `)) {
-    if (line === "" || MEASURED_TOTAL.test(line))
+    if (line === "")
       continue;
     const file = MEASURED_FILE.exec(line)?.[1];
     const length = MEASURED_LINE.exec(line)?.[1];
-    const size = MEASURED_SIZE.exec(line);
     if (file !== undefined) {
       current = [];
-      lines.set(file, current);
+      out.set(file, current);
     } else if (length !== undefined && current !== undefined) {
       current.push(Number(length));
-    } else if (size?.[1] !== undefined && size[2] !== undefined) {
-      current = undefined;
-      sizes.set(size[2], Number(size[1]));
     } else
       return;
-  }
-  const out = new Map;
-  for (const [name, size] of sizes) {
-    const held = lines.get(name) ?? [];
-    const whole = held.reduce((sum, bytes) => sum + bytes + 1, 0);
-    out.set(name, size === whole ? { held, unfinished: false } : { held: held.slice(0, -1), unfinished: true });
   }
   return out;
 }
 function writeInput(files, measured) {
   const parts = [];
-  for (const [name, { lines }] of files) {
-    const file = measured.get(name) ?? { held: [], unfinished: false };
-    const write = kindFileWrite(file.held, file.unfinished, lines.map(utf8ByteLength));
+  for (const [name, { lines, bytes }] of files) {
+    const write = kindFileWrite(measured.get(name) ?? [], bytes);
     const newest = lines.slice(lines.length - write.added);
     const how = write.kind === "append" ? "a\t0\t0" : `r	${String(write.skip)}	${String(write.keep)}`;
     parts.push(`${name}	${how}	${String(newest.length)}
@@ -5319,7 +5291,7 @@ async function writeSamples($, state, sid) {
   try {
     const [id, stateDir] = await Promise.all([sid ?? $.session.id(), moduleStateDir($)]);
     s.engineVersion ??= await engineVersion($);
-    const files = samplesToWrite(state, s.engineVersion);
+    const files = takeSamples(state, s.engineVersion);
     if (files.size === 0)
       return;
     const dir = `${stateDir}/sessions/${eventSamplesDirName(id)}`;
@@ -5330,29 +5302,13 @@ async function writeSamples($, state, sid) {
       return;
     }
     const ran = await $.process.run(writeArgv(dir), { stdin: writeInput(files, measured) });
-    const written = new Set(ran.stdout.split(`
-`));
-    for (const [name, { received }] of files) {
-      if (written.has(name))
-        forget(state, received);
-    }
     if (ran.exitCode !== 0) {
-      $.ui.log(`ccmsg: event samples not all written to ${dir}: exit ${String(ran.exitCode)}: ${ran.stderr}`, { to: "debug" });
+      $.ui.log(`ccmsg: event samples not written to ${dir}: exit ${String(ran.exitCode)}: ${ran.stderr}`, { to: "debug" });
     }
   } catch (error) {
     try {
       $.ui.log(`ccmsg: event samples not written: ${errorText(error)}`, { to: "debug" });
     } catch {}
-  }
-}
-function forget(state, received) {
-  const gone = new Set(received);
-  for (const [kind, list] of state.eventSamples.kinds) {
-    const left = list.filter((r) => !gone.has(r));
-    if (left.length === 0)
-      state.eventSamples.kinds.delete(kind);
-    else
-      state.eventSamples.kinds.set(kind, left);
   }
 }
 async function engineVersion($) {

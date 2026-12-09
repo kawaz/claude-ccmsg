@@ -8,7 +8,7 @@
 //       can put its posts into the session.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { SessionStateFile } from "@ccmsg/protocol";
+import { eventSamplesDirName, type SessionStateFile } from "@ccmsg/protocol";
 
 /** Raw VCS facts `getVcsLocation` reads via `bump-semver vcs get <key>`, and
  *  the input to the pure `deriveRepoRoot` below. Empty string means
@@ -207,15 +207,20 @@ export function writeSessionFile(stateDir: string, sid: string, data: SessionSta
 
 const SESSION_FILE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
+/** The end of the name of a session's directory of event samples
+ * (`<sid>.event-samples`, DR-0070 §2). */
+const EVENT_SAMPLES_DIR_SUFFIX = eventSamplesDirName("");
+
 /** Best-effort GC for every entry of `<stateDir>/sessions/` (the state file,
  *  and the daemon's per-session files: comments, queue; and the directory of
  *  the event samples of DR-0070): nothing removes a session's file when the
  *  session ends (a process that dies says nothing), so left unchecked they'd
  *  accumulate forever. Age is judged by mtime (the last write), not by
  *  whether the session is still alive, so a stale entry survives at most ~30
- *  days past its last begin. A directory's last write is the newest of its
- *  own and its files' (a line appended to a file leaves the directory's
- *  mtime as it was), and it goes whole. Missing sessions/ dir, unreadable
+ *  days past its last begin. Of the directories, only the event samples' are
+ *  pruned: a directory's last write is the newest of its own and its files'
+ *  (a line appended to a file leaves the directory's mtime as it was), and
+ *  it goes whole. Missing sessions/ dir, unreadable
  *  dir, or a single entry's stat/removal failing are all swallowed — this
  *  must never be the thing that breaks a session start. */
 export function pruneOldSessionFiles(stateDir: string, now: number = Date.now()): void {
@@ -234,6 +239,8 @@ export function pruneOldSessionFiles(stateDir: string, now: number = Date.now())
         if (now - stat.mtimeMs > SESSION_FILE_MAX_AGE_MS) fs.unlinkSync(entry);
         continue;
       }
+      // The one directory a session has here: its event samples.
+      if (!name.endsWith(EVENT_SAMPLES_DIR_SUFFIX)) continue;
       const written = fs
         .readdirSync(entry)
         .reduce(
