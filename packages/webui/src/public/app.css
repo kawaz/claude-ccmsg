@@ -10538,14 +10538,15 @@ button.agent-tree-engine {
   cursor: pointer;
 }
 
-/* カウンターを表示するラベルは、右に、カウンターの張り出し (桁数ごとの幅 + 位置 +
+/* カウンターを表示するラベルは、右に、カウンターの張り出し (文字数ごとの幅 + 位置 +
  * 輪 + 隙間) と同じ余白を置き、カウンターから次の部品までを行の間隔にそろえる。
- * カウンターを表示しない (数が 0 の) ラベルは、子の無い行のラベルと同じ間隔にする。 */
+ * 文字数は表示する文字列 (`+` を含む) の文字数。カウンターを表示しないラベルは、
+ * 子の無い行のラベルと同じ間隔にする。 */
 button.agent-tree-engine:has(> .agent-tree-descendants) {
   margin-right: max(
     0px,
     calc(
-      max(1.45, 0.6 * var(--agent-tree-count-digits, 1) + 0.6) * 0.5 * var(--agent-tree-u) - 6px +
+      max(1.45, 0.6 * var(--agent-tree-count-chars, 1) + 0.6) * 0.5 * var(--agent-tree-u) - 6px +
         1.5px + 0.5px
     )
   );
@@ -10612,9 +10613,10 @@ button.agent-tree-engine:focus-visible {
   box-shadow: 0 0 0 1px var(--bg-alt);
 }
 
-/* 子孫の総数のカウンター: ラベルの右の辺の上に重ね、ラベルの幅は広げない。地は
- * 文字色、数は背景色の反転。ラベルの枠と同じ色の輪で囲み、その外にペインの地の
- * 色の隙間を空けてラベルの枠線から切り離す。 */
+/* 子孫の数のカウンター (表示の規則は agent-tree-rows.ts の counterView): ラベルの
+ * 右の辺の上に重ね、ラベルの幅は広げない。active の見た目は、地が文字色、数が
+ * 背景色の反転。ラベルの枠と同じ色の輪で囲み、その外にペインの地の色の隙間を
+ * 空けてラベルの枠線から切り離す。 */
 .agent-tree-descendants {
   position: absolute;
   left: 100%;
@@ -10643,9 +10645,9 @@ button.agent-tree-engine:focus-visible {
     0 0 0 2px var(--bg-alt);
 }
 
-/* inactive を表示している時、子孫がすべて inactive なら、地をラベルの地と同じ色に
- * し、数を経過時間と同じ弱い文字色にする。 */
-.agent-tree-descendants-dormant {
+/* inactive の見た目: 地をラベルの地と同じ色にし、数を経過時間と同じ弱い文字色に
+ * する。 */
+.agent-tree-descendants-inactive {
   background: color-mix(in oklch, var(--agent-tree-tier) 14%, var(--bg-alt));
   color: var(--fg-muted);
 }

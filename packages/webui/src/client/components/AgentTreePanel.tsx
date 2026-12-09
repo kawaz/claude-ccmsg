@@ -21,8 +21,9 @@ import { formatCoarseDuration } from "../utils.ts";
 import {
   type AgentRowView,
   buildAgentTree,
+  type CounterView,
+  counterView,
   countRows,
-  type DescendantCount,
   descendantCounts,
   effortLevel,
   engineTitle,
@@ -47,14 +48,14 @@ const ViewContext = createContext<{
   now: number;
   inactive: ReadonlySet<string>;
   showInactive: boolean;
-  counts: ReadonlyMap<string, DescendantCount>;
+  counters: ReadonlyMap<string, CounterView>;
   isOpen: (row: TreeRowView) => boolean;
   toggle: (key: string) => void;
 }>({
   now: 0,
   inactive: new Set(),
   showInactive: false,
-  counts: new Map(),
+  counters: new Map(),
   isOpen: () => true,
   toggle: () => undefined,
 });
@@ -149,9 +150,10 @@ function EffortTicks({ level }: { level: number }) {
 }
 
 /** 子を持つ行のラベルの開閉と、ラベルの右の辺に重ねるカウンター。 */
-interface LabelToggle extends DescendantCount {
+interface LabelToggle {
   open: boolean;
   onToggle: () => void;
+  counter: CounterView;
 }
 
 /** ラベル: 提供元のアイコン・effort の目盛り・model の名前 (DR-0072 §2)。色相は
@@ -182,8 +184,8 @@ function EngineLabel({ row, toggle }: { row: AgentRowView; toggle: LabelToggle |
       </span>
     );
   }
-  // 表示する数が 0 の場合はカウンターを表示せず、その分の余白も取らない (app.css)。
-  const count = toggle.count > 0 ? String(toggle.count) : undefined;
+  // カウンターを表示しない場合は、その分の余白も取らない (app.css)。
+  const { counter } = toggle;
   return (
     <button
       type="button"
@@ -193,19 +195,22 @@ function EngineLabel({ row, toggle }: { row: AgentRowView; toggle: LabelToggle |
       aria-expanded={toggle.open}
       onClick={toggle.onToggle}
       style={
-        count !== undefined ? { "--agent-tree-count-digits": String(count.length) } : undefined
+        counter.kind === "none"
+          ? undefined
+          : { "--agent-tree-count-chars": String(counter.text.length) }
       }
     >
       {parts}
-      {count !== undefined ? (
+      {counter.kind === "none" ? null : (
         <span
           class={
-            "agent-tree-descendants" + (toggle.dormant ? " agent-tree-descendants-dormant" : "")
+            "agent-tree-descendants" +
+            (counter.kind === "inactive" ? " agent-tree-descendants-inactive" : "")
           }
         >
-          <span>{count}</span>
+          <span>{counter.text}</span>
         </span>
-      ) : null}
+      )}
     </button>
   );
 }
@@ -236,9 +241,9 @@ function Row({ row }: { row: TreeRowView }) {
 }
 
 function AgentRow({ row }: { row: AgentRowView }) {
-  const { inactive, counts, isOpen, toggle } = useContext(ViewContext);
+  const { inactive, counters, isOpen, toggle } = useContext(ViewContext);
   const open = isOpen(row);
-  const counter = counts.get(row.key);
+  const counter = counters.get(row.key);
   const cls =
     "agent-tree-row" +
     (row.current ? " agent-tree-row-current" : "") +
@@ -251,9 +256,7 @@ function AgentRow({ row }: { row: AgentRowView }) {
         <EngineLabel
           row={row}
           toggle={
-            counter === undefined
-              ? undefined
-              : { open, onToggle: () => toggle(row.key), ...counter }
+            counter === undefined ? undefined : { open, onToggle: () => toggle(row.key), counter }
           }
         />
         <Elapsed at={row.at} />
@@ -401,13 +404,17 @@ export function AgentTreePanel({
     () => labelChars(root, inactive, showInactive, isOpen),
     [root, inactive, showInactive, isOpen],
   );
-  const counts = useMemo(
-    () => descendantCounts(root, inactive, showInactive),
-    [root, inactive, showInactive],
+  // 子孫の数は inactive を表示するかによらない。表示 (有無・見た目・文字列) は
+  // key ごとに `counterView` で決める。
+  const counts = useMemo(() => descendantCounts(root, inactive), [root, inactive]);
+  const counters = useMemo(
+    () =>
+      new Map([...counts].map(([key, count]) => [key, counterView(count, showInactive)] as const)),
+    [counts, showInactive],
   );
   const view = useMemo(
-    () => ({ now, inactive, showInactive, counts, isOpen, toggle }),
-    [now, inactive, showInactive, counts, isOpen, toggle],
+    () => ({ now, inactive, showInactive, counters, isOpen, toggle }),
+    [now, inactive, showInactive, counters, isOpen, toggle],
   );
   return (
     <ViewContext.Provider value={view}>

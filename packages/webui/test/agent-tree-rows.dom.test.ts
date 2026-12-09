@@ -484,64 +484,151 @@ describe("ラベル (DR-0072 §2)", () => {
     expect(leaf?.hasAttribute("aria-expanded")).toBe(false);
   });
 
-  test("子を持つ行のラベルに子孫の総数のカウンター。inactive を表示しない間は表示する行のみを数える", async () => {
-    const root = await mount(FAMILY);
-    const counter = (name: string) => rowNamed(root, name).querySelector(".agent-tree-descendants");
-    expect(counter("main")?.textContent).toBe("2");
-    expect(counter("parent")?.textContent).toBe("1");
-    expect(counter("child-working")).toBeNull();
-    await act(() => checkbox(root).click());
-    expect(counter("main")?.textContent).toBe("3");
-    expect(counter("parent")?.textContent).toBe("2");
-    expect(counter("parent")?.classList.contains("agent-tree-descendants-dormant")).toBe(false);
-  });
-
-  test("子孫がすべて inactive の行のカウンターは、inactive を表示している間 dormant の class", async () => {
-    const root = await mount(
-      withAgents([
+  /** 表示の規則 (DR-0072 §2、kawaz 2026-12-09) の表の各行に当たる行を並べた木。
+   * - none: 子が member の無い workflow の run のみ (active 0・inactive 0)
+   * - dormant: 子が終わった 2 つ (active 0・inactive 2)
+   * - working: 子が動いている 1 つ (active 1・inactive 0)
+   * - mixed: 子が動いている 1 つと終わった 1 つ (active 1・inactive 1)
+   * - main: active 6 (none・dormant・working・mixed と動いている子 2 つ)・inactive 3 */
+  const COUNTERS = status({
+    agent_tree: {
+      agents: [
+        sub({ agent_id: "p0", description: "none", last_activity_ms: NOW }),
         sub({
-          agent_id: "p",
-          description: "parent",
-          last_activity_ms: NOW,
-          children: [sub({ agent_id: "c", description: "c", state: "completed" })],
-        }),
-      ]),
-    );
-    await act(() => checkbox(root).click());
-    const counter = rowNamed(root, "parent").querySelector(".agent-tree-descendants");
-    expect(counter?.textContent).toBe("1");
-    expect(counter?.classList.contains("agent-tree-descendants-dormant")).toBe(true);
-  });
-
-  test("表示する数が 0 の行はカウンターを表示せず、カウンターの分の余白も取らない", async () => {
-    const root = await mount(
-      withAgents([
-        sub({
-          agent_id: "p",
-          description: "parent",
+          agent_id: "p1",
+          description: "dormant",
           last_activity_ms: NOW,
           children: [
-            sub({ agent_id: "c1", description: "c1", state: "completed" }),
-            sub({ agent_id: "c2", description: "c2", state: "completed" }),
+            sub({ agent_id: "p1a", description: "dormant-a", state: "completed" }),
+            sub({ agent_id: "p1b", description: "dormant-b", state: "completed" }),
           ],
         }),
-      ]),
-    );
-    const label = () => rowNamed(root, "parent").querySelector(":scope > .agent-tree-engine");
-    // inactive を表示しない間は、子がすべて inactive の行の数は 0。ラベルは開閉の
-    // button のまま、カウンターを表示しない。
-    expect(label()?.tagName).toBe("BUTTON");
-    expect(label()?.querySelector(".agent-tree-descendants")).toBeNull();
-    // カウンターの分の余白 (app.css の margin-right) は、カウンターの要素を持つ
-    // ラベルのみに付き、その幅は桁数の変数で決める。
-    expect(label()?.getAttribute("style") ?? "").not.toContain("--agent-tree-count-digits");
-    // 数が 1 以上の行は今のまま表示する。
-    expect(rowNamed(root, "main").querySelector(".agent-tree-descendants")?.textContent).toBe("1");
+        sub({
+          agent_id: "p2",
+          description: "working",
+          last_activity_ms: NOW,
+          children: [sub({ agent_id: "p2a", description: "working-a", last_activity_ms: NOW })],
+        }),
+        sub({
+          agent_id: "p3",
+          description: "mixed",
+          last_activity_ms: NOW,
+          children: [
+            sub({ agent_id: "p3a", description: "mixed-a", last_activity_ms: NOW }),
+            sub({ agent_id: "p3b", description: "mixed-b", state: "completed" }),
+          ],
+        }),
+      ],
+      workflows: [
+        {
+          workflow_id: "wf_00000002-bbb",
+          parent_agent_id: "p0",
+          done: 0,
+          total: 0,
+          phases: [],
+          unassigned: [],
+          last_activity_ms: NOW,
+        },
+      ],
+    },
+  });
+
+  /** 行のラベル (button か) と、カウンターの文字列・見た目の種類・余白の文字数。 */
+  function counterOf(root: HTMLElement, name: string) {
+    const label = rowNamed(root, name).querySelector(":scope > .agent-tree-engine");
+    const counter = label?.querySelector(":scope > .agent-tree-descendants");
+    return {
+      tag: label?.tagName,
+      text: counter?.textContent ?? undefined,
+      kind:
+        counter === null || counter === undefined
+          ? undefined
+          : counter.classList.contains("agent-tree-descendants-inactive")
+            ? "inactive"
+            : "active",
+      chars:
+        label instanceof HTMLElement
+          ? label.style.getPropertyValue("--agent-tree-count-chars") || undefined
+          : undefined,
+    };
+  }
+
+  test("カウンターの表示: inactive を表示しない間", async () => {
+    const root = await mount(COUNTERS);
+    expect(labels(root)).toEqual([
+      "main",
+      "none",
+      "dormant",
+      "working",
+      "working-a",
+      "mixed",
+      "mixed-a",
+    ]);
+    const none = { tag: "BUTTON", text: undefined, kind: undefined, chars: undefined };
+    expect(counterOf(root, "none")).toEqual(none);
+    expect(counterOf(root, "dormant")).toEqual({
+      tag: "BUTTON",
+      text: "2",
+      kind: "inactive",
+      chars: "1",
+    });
+    expect(counterOf(root, "working")).toEqual({
+      tag: "BUTTON",
+      text: "1",
+      kind: "active",
+      chars: "1",
+    });
+    expect(counterOf(root, "mixed")).toEqual({
+      tag: "BUTTON",
+      text: "1",
+      kind: "active",
+      chars: "1",
+    });
+    expect(counterOf(root, "main")).toEqual({
+      tag: "BUTTON",
+      text: "6",
+      kind: "active",
+      chars: "1",
+    });
+  });
+
+  test("カウンターの表示: inactive を表示する間", async () => {
+    const root = await mount(COUNTERS);
     await act(() => checkbox(root).click());
-    expect(label()?.querySelector(".agent-tree-descendants")?.textContent).toBe("2");
-    expect(label()?.getAttribute("style")).toContain("--agent-tree-count-digits");
+    const none = { tag: "BUTTON", text: undefined, kind: undefined, chars: undefined };
+    expect(counterOf(root, "none")).toEqual(none);
+    expect(counterOf(root, "dormant")).toEqual({
+      tag: "BUTTON",
+      text: "2",
+      kind: "inactive",
+      chars: "1",
+    });
+    expect(counterOf(root, "working")).toEqual({
+      tag: "BUTTON",
+      text: "1",
+      kind: "active",
+      chars: "1",
+    });
+    expect(counterOf(root, "mixed")).toEqual({
+      tag: "BUTTON",
+      text: "1+1",
+      kind: "active",
+      chars: "3",
+    });
+    expect(counterOf(root, "main")).toEqual({
+      tag: "BUTTON",
+      text: "6+3",
+      kind: "active",
+      chars: "3",
+    });
+    // off に戻すと active の数のみ。
     await act(() => checkbox(root).click());
-    expect(label()?.querySelector(".agent-tree-descendants")).toBeNull();
+    expect(counterOf(root, "mixed")).toEqual({
+      tag: "BUTTON",
+      text: "1",
+      kind: "active",
+      chars: "1",
+    });
   });
 
   test("色相の tier の class、effort の目盛りの点灯数、model の title", async () => {

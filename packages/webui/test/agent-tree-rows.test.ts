@@ -12,6 +12,7 @@ import {
   type AgentRowView,
   buildAgentTree,
   countRows,
+  counterView,
   descendantCount,
   descendantCounts,
   effortLevel,
@@ -772,14 +773,13 @@ describe("カウンターとラベルの幅 (DR-0072 §2)", () => {
     );
   }
 
-  test("カウンターは子孫の総数。inactive を表示しない間は表示する行のみを数える", () => {
+  test("子孫の数は、子孫の agent の形の行を active と inactive に分けて数える", () => {
     const main = family();
     const parent = agentRow(main.children, "parent");
     const inactive = inactiveKeys(main.children, NOW);
-    expect(descendantCount(parent, inactive, true)).toEqual({ count: 4, dormant: false });
-    // c2 は表示しない。c3 は動いている孫を持つので表示する。
-    expect(descendantCount(parent, inactive, false)).toEqual({ count: 3, dormant: false });
-    expect(descendantCount(main, inactive, true).count).toBe(5);
+    // c1・g は active、c2・c3 (終わった子) は inactive。
+    expect(descendantCount(parent, inactive)).toEqual({ active: 2, inactive: 2 });
+    expect(descendantCount(main, inactive)).toEqual({ active: 3, inactive: 2 });
   });
 
   test("カウンターは run と phase の行を数えず、表示しない行の配下を数えない", () => {
@@ -815,19 +815,18 @@ describe("カウンターとラベルの幅 (DR-0072 §2)", () => {
     );
     const parent = agentRow(main.children, "parent");
     const inactive = inactiveKeys(main.children, NOW);
-    // run・phase は数えず member (m) のみ。done と done-child は表示しない。
-    expect(descendantCount(parent, inactive, false)).toEqual({ count: 1, dormant: false });
-    // on では done・done-child・m。
-    expect(descendantCount(parent, inactive, true)).toEqual({ count: 3, dormant: false });
+    // run・phase は数えず member (m) を数える。表示しない done と、その配下の
+    // done-child も inactive として数える。
+    expect(descendantCount(parent, inactive)).toEqual({ active: 1, inactive: 2 });
     // 子を持つ agent の形の行ごとの数。
-    expect([...descendantCounts(main, inactive, false).keys()].toSorted()).toEqual([
+    expect([...descendantCounts(main, inactive).keys()].toSorted()).toEqual([
       "agent:d",
       "agent:p",
       "main",
     ]);
   });
 
-  test("子孫がすべて inactive なら、inactive を表示している間のみ dormant", () => {
+  test("子孫がすべて inactive の行は、active が 0", () => {
     const main = tree(
       status({
         agent_tree: {
@@ -844,9 +843,26 @@ describe("カウンターとラベルの幅 (DR-0072 §2)", () => {
     );
     const parent = agentRow(main.children, "parent");
     const inactive = inactiveKeys(main.children, NOW);
-    expect(descendantCount(parent, inactive, true)).toEqual({ count: 1, dormant: true });
-    expect(descendantCount(parent, inactive, false)).toEqual({ count: 0, dormant: false });
+    expect(descendantCount(parent, inactive)).toEqual({ active: 0, inactive: 1 });
   });
+
+  // 表示の規則 (kawaz 2026-12-09) の表の 5 行。
+  test.each([
+    { active: 0, inactive: 0, showInactive: false, view: { kind: "none" } },
+    { active: 0, inactive: 0, showInactive: true, view: { kind: "none" } },
+    { active: 0, inactive: 4, showInactive: false, view: { kind: "inactive", text: "4" } },
+    { active: 0, inactive: 4, showInactive: true, view: { kind: "inactive", text: "4" } },
+    { active: 2, inactive: 0, showInactive: false, view: { kind: "active", text: "2" } },
+    { active: 2, inactive: 0, showInactive: true, view: { kind: "active", text: "2" } },
+    { active: 2, inactive: 4, showInactive: false, view: { kind: "active", text: "2" } },
+    { active: 2, inactive: 4, showInactive: true, view: { kind: "active", text: "2+4" } },
+    { active: 12, inactive: 34, showInactive: true, view: { kind: "active", text: "12+34" } },
+  ])(
+    "カウンターの表示: active $active・inactive $inactive・inactive を表示 $showInactive",
+    ({ active, inactive, showInactive, view }) => {
+      expect(counterView({ active, inactive }, showInactive)).toEqual(view);
+    },
+  );
 
   test("ラベルの幅は、表示中の行のラベルの model の名前のうち最長の文字数", () => {
     const main = family();

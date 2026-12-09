@@ -320,52 +320,67 @@ export function countRows(
   return { live, total };
 }
 
-/** カウンターの数と、子孫がすべて inactive か。 */
+/** 子孫の agent の形の行のうち、inactive でないもの (active) と inactive のもの
+ * (inactive) の数。 */
 export interface DescendantCount {
-  count: number;
-  dormant: boolean;
+  active: number;
+  inactive: number;
 }
 
-/** ラベルの右の辺に重ねるカウンター (DR-0072 §2): 子孫の agent の形の行の数と、
- * 子孫がすべて inactive か。inactive を表示しない間は、表示する行 (`isShown`、
- * 表示しない行の子孫も表示しない) のみを数える。run と phase の行は数えない。
- * `dormant` は inactive を表示している間のみ真にする。 */
-export function descendantCount(
-  row: TreeRowView,
-  inactive: ReadonlySet<string>,
-  showInactive: boolean,
-): DescendantCount {
-  let count = 0;
-  let live = false;
-  const walk = (list: readonly TreeRowView[], shown: boolean): void => {
+/** 子孫の数 (DR-0072 §2): 子孫 (子・孫…) の agent の形の行を、inactive でないもの
+ * と inactive のものに分けて数える。run と phase の行は数えない。表示しない行も
+ * 数える (数は inactive を表示するかによらない)。 */
+export function descendantCount(row: TreeRowView, inactive: ReadonlySet<string>): DescendantCount {
+  const count = { active: 0, inactive: 0 };
+  const walk = (list: readonly TreeRowView[]): void => {
     for (const child of list) {
-      const childShown = shown && isShown(child, inactive, showInactive);
       if (isAgentRow(child)) {
-        if (childShown) count++;
-        if (!inactive.has(child.key)) live = true;
+        if (inactive.has(child.key)) count.inactive++;
+        else count.active++;
       }
-      walk(child.children, childShown);
+      walk(child.children);
     }
   };
-  walk(row.children, true);
-  return { count, dormant: showInactive && !live };
+  walk(row.children);
+  return count;
 }
 
-/** 子を持つ agent の形の行の key → その行のカウンター (`descendantCount`)。 */
+/** 子を持つ agent の形の行の key → その行の子孫の数 (`descendantCount`)。 */
 export function descendantCounts(
   root: AgentRowView,
   inactive: ReadonlySet<string>,
-  showInactive: boolean,
 ): Map<string, DescendantCount> {
   const counts = new Map<string, DescendantCount>();
   const walk = (row: TreeRowView): void => {
     if (isAgentRow(row) && row.children.length > 0) {
-      counts.set(row.key, descendantCount(row, inactive, showInactive));
+      counts.set(row.key, descendantCount(row, inactive));
     }
     for (const child of row.children) walk(child);
   };
   walk(root);
   return counts;
+}
+
+/** ラベルの右の辺に重ねるカウンターの表示。`none` はカウンターを表示しない (余白も
+ * 取らない)。`active` は通常の見た目、`inactive` は inactive の見た目。 */
+export type CounterView = { kind: "none" } | { kind: "active" | "inactive"; text: string };
+
+/** カウンターの表示の規則 (DR-0072 §2、kawaz 2026-12-09):
+ * - active も inactive も 0: 表示しない
+ * - active が 0 で inactive が 1 以上: inactive の見た目に inactive の数
+ * - active が 1 以上で inactive が 0: active の見た目に active の数
+ * - 両方 1 以上で inactive を表示しない: active の見た目に active の数
+ * - 両方 1 以上で inactive を表示する: active の見た目に `{active}+{inactive}` */
+export function counterView(count: DescendantCount, showInactive: boolean): CounterView {
+  if (count.active === 0) {
+    return count.inactive === 0
+      ? { kind: "none" }
+      : { kind: "inactive", text: String(count.inactive) };
+  }
+  if (count.inactive > 0 && showInactive) {
+    return { kind: "active", text: `${count.active}+${count.inactive}` };
+  }
+  return { kind: "active", text: String(count.active) };
 }
 
 /** ラベルの幅を決める文字数 (DR-0072 §2): 表示中の行のラベルに表示する model の

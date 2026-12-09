@@ -650,6 +650,156 @@ for (const engine of BROWSERS) {
         E2E_TIMEOUT_MS,
       );
 
+      // ラベルのカウンター (DR-0072 §2、kawaz 2026-12-09): 子孫の active と inactive
+      // の数と `inactive を表示` の状態から、表示の有無・見た目・文字列を決める。表の
+      // 各行に当たる行を並べ、off と on で確認する。`AGENT_TREE_SHOTS` にディレクトリ
+      // を指定すると、それぞれの状態のエージェントツリーのスクリーンショットを書き出す。
+      test(
+        "the counter on a label shows the active and the inactive descendants by the rule of the table",
+        async () => {
+          await page.goto(`${webui.url}s/${SID}/timeline/head`);
+          await page.getByText("走らせた。結果を待っている。").waitFor({ timeout: SETTLE_MS });
+          const now = Date.now();
+          const at = (id: string, description: string): AgentTreeNode => ({
+            ...agentNode(id, "active"),
+            running_model: "claude-opus-5-5",
+            effort: "high",
+            description,
+            last_activity_ms: now,
+          });
+          const ended = (id: string, description: string): AgentTreeNode => ({
+            ...agentNode(id, "completed"),
+            running_model: "claude-haiku-5-5",
+            effort: "low",
+            description,
+            last_activity_ms: now - 60_000,
+          });
+          await status.set({
+            ...IDLE,
+            agent_tree: {
+              agents: [
+                // active 0・inactive 0 (子は member の無い workflow の run のみ)。
+                at("n0", "none-counter"),
+                // active 0・inactive 2。
+                {
+                  ...at("n1", "only-inactive"),
+                  children: [ended("n1a", "x1"), ended("n1b", "x2")],
+                },
+                // active 1・inactive 0。
+                { ...at("n2", "only-active"), children: [at("n2a", "y1")] },
+                // active 1・inactive 1。
+                { ...at("n3", "both"), children: [at("n3a", "z1"), ended("n3b", "z2")] },
+                // active 12・inactive 3 (2 桁の数と `+` の余白)。
+                {
+                  ...at("n4", "many"),
+                  children: [
+                    ...Array.from({ length: 12 }, (_, i) => at(`n4a${String(i)}`, `w${String(i)}`)),
+                    ...Array.from({ length: 3 }, (_, i) =>
+                      ended(`n4b${String(i)}`, `v${String(i)}`),
+                    ),
+                  ],
+                },
+              ],
+              workflows: [
+                {
+                  workflow_id: "wf_e2ec0000-0000",
+                  parent_agent_id: "n0",
+                  done: 0,
+                  total: 0,
+                  phases: [],
+                  unassigned: [],
+                  last_activity_ms: now,
+                },
+              ],
+            },
+          });
+          await listRow("many").waitFor({ timeout: SETTLE_MS });
+          await page.mouse.move(0, 0);
+
+          /** 行のラベルのカウンターの文字列・見た目の種類と、ラベルの右の余白。 */
+          const counterOf = (name: string) =>
+            listRow(name)
+              .locator(":scope > .agent-tree-engine")
+              .evaluate((label) => {
+                const counter = label.querySelector(":scope > .agent-tree-descendants");
+                return {
+                  text: counter?.textContent ?? null,
+                  kind:
+                    counter === null
+                      ? null
+                      : counter.classList.contains("agent-tree-descendants-inactive")
+                        ? "inactive"
+                        : "active",
+                  margin: Number.parseFloat(getComputedStyle(label).marginRight),
+                };
+              });
+          const SHOTS = process.env.AGENT_TREE_SHOTS;
+          const shoot = async (name: string): Promise<void> => {
+            if (SHOTS === undefined) return;
+            fs.mkdirSync(SHOTS, { recursive: true });
+            await page.locator(".agent-tree-panel").screenshot({
+              path: path.join(SHOTS, `${engine.name()}-counter-${name}.png`),
+            });
+          };
+          const leafMargin = await listRow("y1")
+            .locator(":scope > .agent-tree-engine")
+            .evaluate((label) => Number.parseFloat(getComputedStyle(label).marginRight));
+
+          const off = {
+            none: await counterOf("none-counter"),
+            inactive: await counterOf("only-inactive"),
+            active: await counterOf("only-active"),
+            both: await counterOf("both"),
+            many: await counterOf("many"),
+          };
+          await shoot("off");
+          expect(off.none).toEqual({ text: null, kind: null, margin: leafMargin });
+          expect([off.inactive.text, off.inactive.kind]).toEqual(["2", "inactive"]);
+          expect([off.active.text, off.active.kind]).toEqual(["1", "active"]);
+          expect([off.both.text, off.both.kind]).toEqual(["1", "active"]);
+          expect([off.many.text, off.many.kind]).toEqual(["12", "active"]);
+          // 余白は表示する文字列の文字数で決める (1 文字の行は同じ、2 文字は広い)。
+          expect(off.inactive.margin).toBe(off.active.margin);
+          expect(off.both.margin).toBe(off.active.margin);
+          expect(off.many.margin).toBeGreaterThan(off.active.margin);
+
+          await page.locator(".agent-tree-header input[type='checkbox']").check();
+          await listRow("x1").waitFor({ timeout: SETTLE_MS });
+          await page.mouse.move(0, 0);
+          const on = {
+            none: await counterOf("none-counter"),
+            inactive: await counterOf("only-inactive"),
+            active: await counterOf("only-active"),
+            both: await counterOf("both"),
+            many: await counterOf("many"),
+          };
+          await shoot("on");
+          expect(on.none).toEqual({ text: null, kind: null, margin: leafMargin });
+          expect(on.inactive).toEqual(off.inactive);
+          expect(on.active).toEqual(off.active);
+          expect([on.both.text, on.both.kind]).toEqual(["1+1", "active"]);
+          expect([on.many.text, on.many.kind]).toEqual(["12+3", "active"]);
+          expect(on.both.margin).toBeGreaterThan(off.both.margin);
+          expect(on.many.margin).toBeGreaterThan(on.both.margin);
+
+          // inactive の見た目の地はラベルの地の色、active の見た目の地は文字色。
+          const looks = await page.evaluate(() => {
+            const bg = (sel: string): string | null => {
+              const el = document.querySelector(sel);
+              return el === null ? null : getComputedStyle(el).backgroundColor;
+            };
+            return {
+              inactive: bg(".agent-tree-descendants-inactive"),
+              active: bg(".agent-tree-descendants:not(.agent-tree-descendants-inactive)"),
+            };
+          });
+          expect(looks.inactive).not.toBeNull();
+          expect(looks.inactive).not.toBe(looks.active);
+          await page.locator(".agent-tree-header input[type='checkbox']").uncheck();
+        },
+        E2E_TIMEOUT_MS,
+      );
+
       // The line opens and closes the agent list as the ☰ does (DR-0054 §4).
       // It is a button of the accessibility tree, named by its words, beside
       // the end's separator (the time), which a separator's presentational
