@@ -9,7 +9,6 @@
 | 2026-12-09 | task | open | [remove-event-samples-op](./2026-12-09-remove-event-samples-op.md) | 古い版の module のための op event_samples の受け口を、古い版のセッションが居なくなったことを確認してから削除する |  |
 | 2026-12-09 | bug | open | [task-notification-before-result-dropped](./2026-12-09-task-notification-before-result-dropped.md) | background の task の終了の通知が、起動の結果の行より前に書かれると、fold が通知を破棄し、task が running のまま残る |  |
 | 2026-12-08 | bug | open | [nested-subagent-stopped-by-mtime](./2026-12-08-nested-subagent-stopped-by-mtime.md) | 深さ 1 以上の subagent は、transcript の更新が 2 分無いと stopped (終了) と判定され、エージェントツリーで灰色に表示される |  |
-| 2026-12-08 | bug | open | [search-ccmsg-messages-not-searched](./2026-12-08-search-ccmsg-messages-not-searched.md) | セッション内の検索が、ccmsg 経由で届いたメッセージを対象にしていない (DR-0021 の検索対象の記述と実装の不一致) |  |
 | 2026-12-08 | design | open | [watch-tool-command-output-to-context](./2026-12-08-watch-tool-command-output-to-context.md) | コマンドの出力の変化をセッションのコンテキストに追加する tool の設計 |  |
 | 2026-12-07 | task | open | [dr0071-stage6-remove-old-ports](./2026-12-07-dr0071-stage6-remove-old-ports.md) | DR-0071 段 6 — 古い版の module のための口を、古い版のセッションが居なくなったのを確かめてから消す |  |
 | 2026-12-02 | bug | open | [compose-keys-e2e-fails-first-in-full-run](./2026-12-02-compose-keys-e2e-fails-first-in-full-run.md) | just e2e 全体の先頭で compose-keys.e2e.ts の FAB の Tab の試験が 1 回落ちた (単独では通る、原因未特定) |  |

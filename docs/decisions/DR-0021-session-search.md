@@ -46,6 +46,15 @@ flowchart LR
 
 ツールの実行中にユーザが入力したプロンプトは、transcript に `type:"user"` の行を持たず、`queued_command` の attachment の行 (`attachment.origin.kind` が `human`) としてのみ記録される ([DR-0035](./DR-0035-user-input-via-composer-fill.md) §5)。strict 段はこの行を、Timeline がユーザの吹き出しとして表示する判定 (protocol の `queuedPersonPrompt`) と同じ判定でユーザメッセージとして検索し、行の `timestamp` をメッセージの時刻とする。画像のみ (text のブロックが無い) または本文が空のプロンプトは検索しない。同じ本文の `queue-operation` の enqueue の行は検索しない
 
+#### ccmsg 経由で届いたメッセージ (2026-12-09)
+
+§2.1 の検索対象トグルの「ccmsg 経由」は、ccmsg の封筒 (`<cross-session-message … ccmsg-mid="…" ccmsg-from="…">`) が届いた次の 2 つの形の行を指す。
+
+- 待機中のセッションに届いた行: `type:"user"` で `isMeta:true` の行。`isMeta:true` の行のうち検索するのはこの封筒だけで、他の harness の挿入 (skill の本文等) は検索しない
+- 作業中のセッションに届いた行: `queued_command` の attachment の行 (protocol の `queuedCommandPrompt` が読む行、`origin.kind` が `peer`)
+
+strict 段は封筒を protocol の `parseDirectDeliveries` で読み、封筒の本文だけを照合する。タグ名・属性 (mid・送り手・宛名)・harness が封筒の前後に足す文には一致させない。分類は Timeline の吹き出しと同じく、送り手が人 (`ccmsg-from="user"`) ならユーザメッセージ、それ以外の送り手 (別セッション、daemon の通知) ならエージェントメッセージとし、それぞれのトグルに従う。時刻は行の `timestamp` とする。本文が空の封筒と、同じ封筒の `queue-operation` の enqueue の行は検索しない
+
 #### 読む範囲 (kawaz 2026-11-24)
 
 メタデータ段では `until` より新しいファイルも開く前に更新時刻で除外する。残った候補を更新時刻の新しい順に走査し、次のいずれかで終了する:

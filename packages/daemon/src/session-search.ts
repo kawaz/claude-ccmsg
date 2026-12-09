@@ -6,6 +6,7 @@ import {
   AssistantMessageSchema,
   AssistantRowSchema,
   CustomTitleRowSchema,
+  DIRECT_DELIVERY_USER_SENDER,
   ErrorCode,
   isKnownContentBlock,
   isKnownTranscriptRow,
@@ -17,7 +18,9 @@ import {
   SESSION_SEARCH_RESULT_MAX,
   SESSION_SEARCH_TIMEOUT_DEFAULT_MS,
   clampSessionSearchTimeout,
+  parseDirectDeliveries,
   parseSearchQueryPatterns,
+  queuedCommandPrompt,
   queuedPersonPrompt,
   type ErrorCode as ErrorCodeType,
   type SearchQueryPattern,
@@ -597,14 +600,11 @@ function snippet(text: string, patterns: readonly CompiledQueryPattern[]): strin
   return `${start > 0 ? "…" : ""}${source.slice(start, end)}${end < source.length ? "…" : ""}`;
 }
 
-/** Extract the human-authored text of a user row. Claude Code writes plain
- * prompts as a content string, and attachment-bearing prompts (images pasted
- * into the terminal) as a content array whose text blocks carry the typed
- * words — both observed in real transcripts. `isMeta:true` rows are excluded:
- * those text blocks are harness injections (skill bodies, command caveats),
- * not something the user said. tool_result-only arrays yield no text. */
-function userText(row: UserRow): string | undefined {
-  if (row.isMeta === true) return undefined;
+/** The text of a user row. Claude Code writes plain prompts as a content
+ * string, and attachment-bearing prompts (images pasted into the terminal) as
+ * a content array whose text blocks carry the typed words — both observed in
+ * real transcripts. tool_result-only arrays yield no text. */
+function userRowText(row: UserRow): string | undefined {
   const content = row.message.content;
   if (typeof content === "string") return content;
   const texts = content.flatMap((block) =>
@@ -613,10 +613,33 @@ function userText(row: UserRow): string | undefined {
   return texts.length > 0 ? texts.join("\n") : undefined;
 }
 
-/** Strict-stage field extraction: the text a person typed and the agent's
- * text answers. A task-notification landing in a user row is a harness
- * delivery, not something the user typed, so it is not read as a user
- * message. */
+/** The ccmsg envelope `text` carries (one row's content, or one queued
+ * command's prompt), visited as the Timeline draws it (`isFromPerson`): a
+ * person's message (`ccmsg-from="user"`) as the user's, any other sender's
+ * as the agent's. Only the body is matched, not the tags, their attributes or
+ * the text the harness puts around the envelope. An empty body is not
+ * searched, as an empty prompt is not. */
+function visitDirectDeliveries(
+  text: string,
+  timestamp: string | undefined,
+  targetUser: boolean,
+  targetAgent: boolean,
+  visit: (role: "user" | "agent", text: string, timestamp: string | undefined) => void,
+): void {
+  for (const envelope of parseDirectDeliveries(text)) {
+    if (envelope.text === "") continue;
+    const role = envelope.from === DIRECT_DELIVERY_USER_SENDER ? "user" : "agent";
+    if (role === "user" ? targetUser : targetAgent) visit(role, envelope.text, timestamp);
+  }
+}
+
+/** Strict-stage field extraction: the text a person typed, the agent's text
+ * answers, and the messages that arrived through ccmsg (DR-0021 §2.1). A
+ * task-notification landing in a user row is a harness delivery, not
+ * something the user typed, so it is not read as a user message. Other
+ * `isMeta:true` user rows are harness injections (skill bodies, command
+ * caveats), not something the user said, except the ccmsg envelope one
+ * delivers into an idle session. */
 function forEachSearchableMessage(
   line: string,
   targetUser: boolean,
@@ -629,8 +652,13 @@ function forEachSearchableMessage(
   if (!isKnownTranscriptRow(row)) return;
 
   if (row.type === "user") {
-    const text = userText(row);
-    if (text === undefined || text.startsWith("<task-notification>")) return;
+    const text = userRowText(row);
+    if (text === undefined) return;
+    if (row.isMeta === true) {
+      visitDirectDeliveries(text, row.timestamp, targetUser, targetAgent, visit);
+      return;
+    }
+    if (text.startsWith("<task-notification>")) return;
     if (targetUser) visit("user", text, row.timestamp);
     return;
   }
@@ -643,6 +671,13 @@ function forEachSearchableMessage(
   if (row.type === "attachment") {
     const text = queuedPersonPrompt(row);
     if (text !== null && text !== "" && targetUser) visit("user", text, row.timestamp);
+    // 作業中のセッションに ccmsg で届いたメッセージは、peer の `queued_command`
+    // の attachment の行で届く (`queuedCommandPrompt`、Timeline の吹き出しと
+    // 同じ判定)。
+    const delivered = queuedCommandPrompt(row);
+    if (delivered !== null) {
+      visitDirectDeliveries(delivered, row.timestamp, targetUser, targetAgent, visit);
+    }
     return;
   }
   if (row.type === "assistant") {

@@ -3,6 +3,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+  DIRECT_DELIVERY_DAEMON_SENDER,
+  DIRECT_DELIVERY_USER_SENDER,
+  renderAddressedDelivery,
   SESSION_SEARCH_MATCH_SUMMARY_MAX,
   SESSION_SEARCH_RESULT_MAX,
   type JsonObject,
@@ -542,6 +545,169 @@ describe("session_search three-stage filtering", () => {
     expect(
       strictMatch(queued, { queryWords: ["other", "needle"], targetUser: true, targetAgent: true }),
     ).toBeUndefined();
+  });
+
+  // ccmsg 経由で届いたメッセージ (DR-0021 §2.1 の検索対象トグル「それぞれ
+  // ccmsg 経由を含む」)。封筒は待機中のセッションには `type:"user"` +
+  // `isMeta:true` の行、作業中のセッションには `queued_command` の
+  // attachment の行 (`origin.kind:"peer"`) で届く。Timeline と同じく、
+  // 送り手が人 (`ccmsg-from="user"`) ならユーザのメッセージ、それ以外
+  // (別セッション) ならエージェントのメッセージとして、封筒の本文だけを
+  // 照合する。行の形はここで読むフィールドのみに絞った。
+  describe("a message delivered through ccmsg", () => {
+    const MID = `${"0".repeat(31)}1/7`;
+    const PEER = sid(9);
+    const TIMESTAMP = "2026-07-16T01:02:07.000Z";
+
+    /** 待機中のセッションに届いた封筒の行。harness は封筒の前後に案内の文を
+     * 足す (前に 1 行、後に 1 段落)。 */
+    function idleDelivery(from: string, body: string): JsonObject {
+      return userContentRow(
+        `Banner line before the envelope:\n${renderAddressedDelivery({ mid: MID, from, text: body })}\n\nTrailer paragraph after the envelope.`,
+        {
+          isMeta: true,
+          promptSource: "system",
+          origin: { kind: "peer" },
+          timestamp: TIMESTAMP,
+          cwd: "/workspace/repos/github.com/owner/project/main",
+        },
+      );
+    }
+
+    /** 作業中のセッションに届いた封筒の行。 */
+    function midTurnDelivery(from: string, body: string): JsonObject {
+      return attachmentRow(
+        {
+          type: "queued_command",
+          prompt: renderAddressedDelivery({ mid: MID, from, text: body }),
+          commandMode: "prompt",
+          origin: { kind: "peer" },
+        },
+        { timestamp: TIMESTAMP, cwd: "/workspace/repos/github.com/owner/project/main" },
+      );
+    }
+
+    const shapes = [
+      { shape: "an idle delivery (type:user, isMeta)", row: idleDelivery },
+      { shape: "a mid-turn delivery (queued_command, peer origin)", row: midTurnDelivery },
+    ];
+    const senders = [
+      { sender: "a person", from: DIRECT_DELIVERY_USER_SENDER, role: "user" },
+      { sender: "another session", from: PEER, role: "agent" },
+    ] as const;
+
+    for (const { shape, row } of shapes) {
+      for (const { sender, from, role } of senders) {
+        // 本文に一致し、Timeline の吹き出しと同じ側 (人ならユーザ、別
+        // セッションならエージェント) のメッセージとして返ることを保証する。
+        test(`${shape} from ${sender} is searched as the ${role}'s`, async () => {
+          const config = configDir();
+          writeSession(config, sid(1), [row(from, "envelope body needle")]);
+
+          const result = await search(config, { query: "body needle" });
+          expect(result.hits[0]?.matches).toEqual([
+            { role, text: "envelope body needle", timestamp: TIMESTAMP },
+          ]);
+        });
+
+        // 検索対象トグルに従うこと: 送り手の側のトグルを外すと一致せず、
+        // もう一方のトグルだけでも一致しない。
+        test(`${shape} from ${sender} follows the ${role} target toggle`, () => {
+          const delivered = line(row(from, "envelope body needle"));
+          const query = { queryWords: ["body", "needle"] };
+          expect(
+            strictMatch(delivered, {
+              ...query,
+              targetUser: role === "user",
+              targetAgent: role === "agent",
+            }),
+          ).toMatchObject({ role });
+          expect(
+            strictMatch(delivered, {
+              ...query,
+              targetUser: role !== "user",
+              targetAgent: role !== "agent",
+            }),
+          ).toBeUndefined();
+        });
+
+        // 照合するのは封筒の本文だけで、タグ名・属性名・属性値 (mid、送り手、
+        // 宛名) と harness が封筒の前後に足した文には一致しないことを保証する。
+        test(`${shape} from ${sender} matches its body only`, () => {
+          const delivered = line(row(from, "envelope body needle"));
+          for (const word of [
+            "cross-session-message",
+            "ccmsg-mid",
+            "from-mode",
+            "prompting",
+            MID,
+            from,
+            "Banner",
+            "Trailer",
+          ]) {
+            expect(
+              strictMatch(delivered, { queryWords: [word], targetUser: true, targetAgent: true }),
+            ).toBeUndefined();
+          }
+        });
+      }
+    }
+
+    // daemon 自身の通知 (`ccmsg-from="daemon"`) は、Timeline が人以外の送り手
+    // として左寄せの吹き出しで表示するため、エージェントのメッセージとして
+    // 検索する。
+    test("a notice from the daemon is searched as the agent's", () => {
+      for (const row of [idleDelivery, midTurnDelivery]) {
+        const delivered = line(row(DIRECT_DELIVERY_DAEMON_SENDER, "daemon notice needle"));
+        expect(
+          strictMatch(delivered, {
+            queryWords: ["notice", "needle"],
+            targetUser: false,
+            targetAgent: true,
+          }),
+        ).toMatchObject({ role: "agent", text: "daemon notice needle" });
+        expect(
+          strictMatch(delivered, {
+            queryWords: ["notice", "needle"],
+            targetUser: true,
+            targetAgent: false,
+          }),
+        ).toBeUndefined();
+      }
+    });
+
+    // 本文が空の封筒は、本文が空のプロンプトと同じく検索しない。空の本文に
+    // 一致する regex でも一致しないことを確認する。
+    test("an envelope with an empty body is not searched", () => {
+      for (const row of [idleDelivery, midTurnDelivery]) {
+        const delivered = line(row(PEER, ""));
+        for (const pattern of [".*", "^$"]) {
+          expect(
+            strictMatch(delivered, {
+              queryWords: [pattern],
+              regex: true,
+              targetUser: true,
+              targetAgent: true,
+            }),
+          ).toBeUndefined();
+        }
+      }
+    });
+
+    // 同じ封筒の queue-operation の enqueue の行は、配送した行の複製であり
+    // 検索しない (Timeline も配送した行だけを表示する)。
+    test("the queue-operation copy of an envelope is not searched", async () => {
+      const config = configDir();
+      writeSession(config, sid(1), [
+        queueOperationRow({
+          content: renderAddressedDelivery({ mid: MID, from: PEER, text: "copied needle" }),
+          timestamp: "2026-07-16T01:02:06.500Z",
+        }),
+      ]);
+
+      const result = await search(config, { query: "copied needle" });
+      expect(result.hits).toHaveLength(0);
+    });
   });
 
   // Guarantees literal-mode prefilter finds escape-bearing needles: a tab /
