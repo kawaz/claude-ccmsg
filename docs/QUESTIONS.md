@@ -32,39 +32,102 @@
 
 ### WT-Q7 項目と値の名前の最終確認
 
-通知の tool ([issue](issue/2026-12-08-watch-tool-command-output-to-context.md)) の名前をすべて、次のとおり DR にする。変えたいものがあれば指定してほしい。「既定値」の列の「未決」は、issue で決まっていないもの (下の b〜d で問う)。
+通知の tool ([issue](issue/2026-12-08-watch-tool-command-output-to-context.md)) の引数を TypeScript の型で書くと次になる。この名前と値で DR にする。「未決」は issue で決まっていないもの (下の b〜d で問う)。
 
-| 名前 | 値 | 意味 | 既定値 |
-|---|---|---|---|
-| tool の名前 | 未決 | | |
-| `op` | `run` | 登録して実行を始める。結果は登録の `id` | 必須 |
-| | `abort` | `id` の登録を止めて消す | |
-| | `status` | `id` の登録の状態を返す。`id` を省くと一覧 | |
-| `id` | 文字列 | `run` が返す登録の id。`abort` と `status` の対象 | |
-| `description` | 文字列 | 登録の説明。通知の封筒と Web UI に出す | 必須 |
-| `cmd` | 文字列 | 実行するコマンド。セッションの環境 (direnv 等) で実行する | 必須 |
-| `restart.when` | `never` | 1 回だけ実行する | 未決 |
-| | `on_error` | 終了コードが 0 以外なら起動し直す (1 秒から倍々、上限 5 分)。0 なら終わりを通知して終わる | |
-| | `always` | 終了コードによらず起動し直す。`interval` があれば前の起動の開始から `interval` の後 | |
-| `restart.scope` | `process` | Claude Code のプロセスの終了で終わる | 未決 |
-| | `session` | 同じセッションの resume をまたいで続く | |
-| | `cwd` | daemon に保存し、同じ cwd の次のセッションへ引き継ぐ | |
-| `restart.handoff_delay` | 期間 | `scope: cwd` の時、新しいセッションの起動から登録を移すまでの待ち | 5m |
-| `restart.interval` | 期間 | `when: always` の時の、前の起動の開始から次の起動までの間隔 | なし (即座) |
-| `restart.timeout` | 期間 | 1 回の実行の上限 | 無制限 |
-| `message.unit` | `chunk` | 実行中に届いた出力を、`debounce` で区切って随時通知する | 未決 |
-| | `run` | 1 回の実行の出力全体を、終了時に通知する | |
-| `message.notify` | `changed` | 前回の出力から変わった時に通知する (`matcher` → `ignores` → trim の後のハッシュで比べる) | 未決 |
-| | `nonempty` | 出力が空でなければ通知する。前回とは比べない | |
-| `message.matcher` | 正規表現の配列 | `changed` の比較に使う部分を切り出す | なし (全文) |
-| `message.ignores` | 正規表現の配列 | `changed` の比較の前に置換して除く | なし |
-| `message.debounce` | 期間 | 出力が途切れるまで待ち、最後の 1 回分だけを送る。待ちの上限は 60 秒 | 未決 (スキーマの案の例は `5000ms`) |
-| `message.queue` | `all` | セッションが受け取れない間に溜まった通知を、すべてまとめて送る | 未決 |
-| | `last` | 溜まった通知のうち最後の 1 つだけを送る | |
-| `message.fail_after` | 回数 | 何回続けて失敗したら失敗を通知するか | 未決 (スキーマの案の例は `3`) |
-| 状態のファイルのパスを渡す環境変数 | 未決 | 登録ごとの状態の JSON を書いたファイルのパス | |
+```ts
+/** "500ms" "5s" "5m" のような期間の文字列 */
+type Duration = string;
 
-- [ ] a: 上の名前と値のままでよい (`chunk` は b、未決の名前は c、未決の既定値は d で問う)
+/** tool の名前は未決 (c で問う。推し: watch)。op で 3 つの形に分かれる */
+type WatchArgs = RunArgs | AbortArgs | StatusArgs;
+
+/** 登録して実行を始める。実行は常に非同期で、tool の結果は登録の id */
+interface RunArgs {
+  op: "run";
+  /** 登録の説明。通知の封筒と Web UI に出す */
+  description: string;
+  /**
+   * 実行するコマンド。セッションの環境 (direnv 等) で実行する。
+   * 標準入力には何も渡さない。登録の状態の JSON を実行のたびにファイル (0600) に書き、
+   * そのパスを環境変数で渡す (環境変数の名前は未決。c で問う。推し: CCMSG_WATCH_STATE)
+   */
+  cmd: string;
+
+  /** 起動と再起動。省くと全部が既定値 */
+  restart?: {
+    /**
+     * いつ起動し直すか。既定は未決 (d で問う。推し: "never")
+     * - "never":    1 回だけ実行する
+     * - "on_error": 終了コードが 0 以外なら起動し直す (間隔は 1 秒から倍々、上限 5 分)。
+     *               0 で終わったら終了を通知して終わる
+     * - "always":   終了コードによらず起動し直す
+     */
+    when?: "never" | "on_error" | "always";
+    /**
+     * どこまで生かし続けるか。既定は未決 (d で問う。推し: "process")
+     * - "process": Claude Code のプロセスの終了で終わる
+     * - "session": 同じセッションの resume をまたいで続く
+     * - "cwd":     daemon に保存し、同じ cwd の次のセッションへ引き継ぐ
+     */
+    scope?: "process" | "session" | "cwd";
+    /** scope が "cwd" の時のみ。新しいセッションの起動から、登録をそこへ移すまでの待ち。既定: "5m" */
+    handoff_delay?: Duration;
+    /**
+     * when が "always" の時のみ。前の起動の開始から次の起動までの間隔。既定: なし (終わったら即座に起動)。
+     * 異常終了の後も interval のまま (WT-Q6 a)。interval が無い時の異常終了の後は WT-Q6 a-1 / a-2 で問う
+     */
+    interval?: Duration;
+    /** 1 回の実行の上限。既定: 無制限 */
+    timeout?: Duration;
+  };
+
+  /** 出力から通知を作る。省くと全部が既定値 */
+  message?: {
+    /**
+     * 何を 1 回分の出力とするか。既定は未決 (d で問う。推し: "run")
+     * - "chunk": 実行中に届いた出力を debounce で区切り、随時通知する (名前は b で問う。推し: "stream")
+     * - "run":   1 回の実行の出力全体を、終了時に通知する
+     */
+    unit?: "chunk" | "run";
+    /**
+     * いつ通知するか。既定は未決 (d で問う。推し: "changed")
+     * - "changed":  前回の出力から変わった時。matcher → ignores → trim の後のハッシュで比べる
+     * - "nonempty": 出力が空でない時。前回とは比べない (差分をコマンド側で管理する用途)
+     */
+    notify?: "changed" | "nonempty";
+    /** changed の比較に使う部分を切り出す正規表現。既定: なし (全文で比べる) */
+    matcher?: string[];
+    /** changed の比較の前に置換して除く正規表現。既定: なし */
+    ignores?: string[];
+    /** 出力が途切れるまで待ち、最後の 1 回分だけを送る。待ちの上限は 60 秒。unit によらず効く。既定は未決 (d で問う。推し: "5000ms") */
+    debounce?: Duration;
+    /**
+     * 溜まった通知をどう送るか。既定は未決 (d で問う。推し: "all")。いつ溜まるかの定義は DR で書く
+     * - "all":  溜まった通知をすべてまとめて送る
+     * - "last": 溜まった通知のうち最後の 1 つだけを送る
+     */
+    queue?: "all" | "last";
+    /** 何回続けて失敗したら失敗を通知するか。失敗を通知した時だけ復旧も通知する。既定は未決 (d で問う。推し: 3) */
+    fail_after?: number;
+  };
+}
+
+/** 登録を止めて消す */
+interface AbortArgs {
+  op: "abort";
+  /** run が返した登録の id */
+  id: string;
+}
+
+/** 登録の状態を返す */
+interface StatusArgs {
+  op: "status";
+  /** run が返した登録の id。省くと全部の登録の一覧を返す */
+  id?: string;
+}
+```
+
+- [ ] a: 上の型の名前と値のままでよい (`chunk` は b、未決の名前は c、未決の既定値は d で問う)
 - [ ] b: `message.unit` の `chunk` を `stream` にする。`chunk` は出力の切れ目の大きさに見えるが、実際は「実行中に届いた出力を debounce で区切って随時通知する」動作で、`run` との対比は「流れながら / 実行ごと」であるため (統括はどちらでもよいが、b の方が意味が伝わると考える)
 - [ ] c: 未決の名前を、tool は `watch`、環境変数は `CCMSG_WATCH_STATE` にする (推し)。tool は「コマンドの出力を見張って変化を知らせる」動作を 1 語で表し、環境変数は ccmsg の他の環境変数と同じ `CCMSG_` で始める
 - [ ] d: 未決の既定値を次にする (推し)。省いた時は「1 回だけ実行し、プロセスと一緒に終わり、変化を全部知らせる」最も狭い動作にし、生き残らせる・繰り返す・間引くことは指定した時だけにする
