@@ -2,6 +2,12 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.504.0 <a id="v0.504.0"></a>
+
+2026-12-09
+
+- エージェントツリーのカウンターを、子孫の active と inactive の 2 つの数から決めるようにした。どちらも 0 なら表示しない。active が 0 なら inactive の数を灰色で、active があれば active の数を表示し、inactive を表示している間は `{active}+{inactive}` を表示する
+
 ## v0.503.0 <a id="v0.503.0"></a>
 
 2026-12-09
