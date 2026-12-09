@@ -40,8 +40,8 @@ created: 2026-12-08
   "notify": "changed (前回の出力と異なる時) | nonempty (出力が空でない時)",
   "ignores": ["notify が changed の時の比較の前に置換する正規表現"],
   "matcher": ["notify が changed の時の比較に使用する部分を切り出す正規表現"],
-  "debounce": "5000ms。stream のみに適用する",
-  "queue": "stream のみ。debounce の間に溜まった分をすべて送信するか、最後の 1 回分のみか",
+  "debounce": "5000ms。stream と rerun に適用する",
+  "queue": "stream と rerun。debounce の間に溜まった分をすべて送信するか、最後の 1 回分のみか",
   "fail_after": "終了コードが 0 以外の実行が N 回連続した場合のみ失敗を通知する",
   "keep": "none | restart | persist",
   "timeout": "既定は無制限"
@@ -104,6 +104,8 @@ created: 2026-12-08
 - `rerun` で終了コードが 0 以外の回は、`fail_after` の規則でのみ通知し、変化の判定に使用しない (比較の前回の値も更新しない)
 
 ### debounce の待機の上限 (kawaz 2026-12-08、QUESTIONS WT-Q3)
+
+- `debounce` と `queue` は `stream` と `rerun` の両方に適用する (短い `interval` の `rerun` でも出力の変化が続けて起きるため。kawaz 2026-12-09)
 
 - 出力が途切れないコマンドのため、debounce の待機の上限を 60 秒とする。超えた場合はその時点の出力を送信する
 
