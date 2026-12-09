@@ -82,3 +82,12 @@ Claude Code 2.1.301 以降は、agent の終了時に meta.json へ `finished: t
 - 深さ 1 以上: transcript の更新が 2 分以内なら `active`。それ以外は、終了の記録があればその状態 (`<task-notification>` の最新の `<status>`、通知が無く meta.json に `finished: true` があれば `completed`)、無ければ `unknown`
 - 終了の記録より後に transcript が更新されている場合 (完了の後に再開した agent) は、その記録を使わない
 - DR-0025 §2 の深い段の規則・Alternatives・Consequences を変更する
+
+## 方針の変更 (kawaz 2026-12-09)
+
+記録 (meta.json の `finished`・`<task-notification>`) による判定の実装には着手しない。先にイベントで取れるかを確認する (kawaz「実装に着手する前にイベントの確認からやれ」)。
+
+- hooks module には `classic.SubagentStart` と `classic.SubagentStop` が届き、どちらも `agent_id`・`agent_type`・`agent_transcript_path` を持つ (イベントの見本で確認)
+- 孫以下の agent でも届く: 見本の agent_id を meta.json の `parentAgentId` で深さに分けると、`SubagentStart` は深さ 0 が 170 件・深さ 1 以上が 5 件、`SubagentStop` は 166 件・5 件 (見本は種別ごとに最新 10 件のため比率は全体を表さない)
+- 次に行うこと: イベントの確認 (background の agent・kill された agent・fork・Skill で起動された agent・workflow の member で発火するか、発火の順序、daemon の起動の前や module の無いセッションで取れない分の扱い) をしてから、イベントを主にする判定を設計する
+- 記録による判定の途中の実装は、jj workspace `nested-ended` の change `sqssnmuv` に残っている (main に取り込んでいない、レビュー前)。参考にするか破棄するかは後継が判断する
