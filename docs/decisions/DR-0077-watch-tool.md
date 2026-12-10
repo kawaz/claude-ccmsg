@@ -335,7 +335,7 @@ module は `$.process.open` で ccmsg CLI のサブコマンドを起動し、`c
 - agy の応答のための仕組み (`hooks/agy.ts` の `appendNotice`、`hooks/agy-wake.ts`) を、module が本体の会話に足す文に共用できる形にして使う
 - §5 の「封筒」は、この先頭の行を指すものと読む。peer 注入の封筒 (`<cross-session-message>`、DR-0034 §2) は使わない (W5)
 - §10 の「通知として届いた」は、`$.session.append` が成功したことを指す (W7、DR-0066 §7 の配送成功の判定と同じ)。読まれたかは見ない
-- 登録の終わりの文 (WT-Q14) も、登録を実行していた module が同じ経路で本体の会話に足す (W16)。daemon が止めた時 (tool の `abort`、Web UI の停止) は、実行の停止の依頼が `reason` を運ぶ。実行しているセッションが無い登録の終わりでは、足す先が無い
+- 登録の終わりの文 (WT-Q14) も、登録を実行していた module が同じ経路で本体の会話に足す。ただし起床のメッセージは送らず、turn を始めない (W16)。daemon が止めた時 (tool の `abort`、Web UI の停止) は、実行の停止の依頼が `reason` を運ぶ。実行しているセッションが無い登録の終わりでは、足す先が無い
 
 ### 17. 登録簿と、module と daemon の間の依頼 (W8・W9)
 
