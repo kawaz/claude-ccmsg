@@ -20,41 +20,17 @@
 
 ## 裁定待ち
 
-### WT-Q9 `watch` の呼び出しを permission の判定に通すか
-
-DR-0077 の起草で判明した点。今の設計では `watch` は他の ccmsg の tool と同じく permission の判定を通らずに答えるため、`cmd` は何の判定も受けずに実行される。Bash で止められるコマンドも `watch` 経由なら通る。
-
-Bash の allow / deny の規則で任意のコマンドを判定させる API は無い。使えるのは、`agy` の tool と同じく `watch` の呼び出しそのものを permission の判定に通す形 (`tool.run`、DR-0066 C15・C16) だけ。その場合 auto mode では classifier が `cmd` を含む呼び出しの入力を見て判定し、通常の mode では呼び出しのたびに確認のダイアログが出る。`Bash(...)` の allow / deny の規則は `cmd` に当たらない。settings の `permissions.allow` に `mcp__ccmsg-v1__watch` を完全一致で入れると、判定もダイアログも無しに通る。
-
-- [ ] a: `watch` の呼び出しを permission の判定に通す (推し)。auto mode では classifier が `cmd` を見て判断し、人の承認は要らない (登録に承認は不要、の意図を保てる)。登録の後の起動し直し・引き継ぎは判定しない
-- [ ] b: 通さない。Bash で止められるコマンドも `watch` で実行できることを、tool の性質として DR に書く
-
-### WT-Q13 subagent と teammate から `watch` を呼んだ時
-
-- [ ] a: 本体のセッションからの呼び出しだけを受け、subagent と teammate からの呼び出しはエラーで返す (推し)。通知を足す先の agent が先に終わると、通知の行き先が無くなるため。見張りが要る時は本体に頼む
-- [ ] b: 受け付け、通知は呼び出した agent の会話に足す (agent が終わっていれば本体の会話に足す)
-
 ### NS-Q1 エージェントツリーで、subagent が動作中か・終了したかを何で決めるか
 
 孫以下の subagent が、時間のかかる tool の実行中に 2 分で「終了」と表示される問題 ([issue](issue/2026-12-08-nested-subagent-stopped-by-mtime.md))。イベントを確認した結果 ([findings](findings/2026-12-09-subagent-start-stop-events.md))、`SubagentStop` は kill で届かず 1 回の run で 2 回来ることもあるため終了の合図に使えない。一方、module は既に「いま turn を実行中の subagent」の一覧 (agentId 付きの `turn.start` / `turn.complete` から作る。kill でも外れる) を daemon に送っており、エージェントツリーだけがそれを使っていない。
 
 - [ ] a: 動作中かは module が送る実行中の一覧だけで決め、transcript の更新時刻は使わない。一覧に無い agent は、終了の記録 (meta.json の `finished`、`<task-notification>` の状態、深さ 0 は fold の background の状態) があれば終了 (灰色に打ち消し線)、無ければ inactive (灰色のみ)。完了の後に再開した agent は一覧に戻るので動作中になる。深さ 0 も同じ規則にする (推し)。「いま動いているか」はイベント、「どう終わったか」は記録と、問いごとに正しい情報源が 1 つずつで、新しい合図を足さずに既存の経路だけで済む。module の無いセッションでは動作中を示せない (module 前提の方針どおり)
 - [ ] b: a に加えて、module の一覧が無いセッションだけ transcript の更新から 2 分を動作中とみなす。module の無いセッションでも動作中が出るが、そこでは今回の誤表示がそのまま残り、判定の経路が 2 つになる
-- [ ] c: 終了の状態もイベントから取る (module が送る一覧に終了の状態を足す)。記録より数秒早く反映されるが、module と facts の型の変更が要り、workflow の member と teammate では終了の状態のイベントが来ないため記録も結局要る
-
-### HP-Q1 接続相手の pid の再利用による、セッションの取り違えへの対処
-
-daemon は接続相手の pid (またはその親の pid) を `sessions/<pid>.json` と突き合わせて、どのセッションからの接続かを決めている。終了したセッションの記録が残ったまま、同じ pid が別のプロセスに再利用されると、悪意が無くても別のセッションと取り違えうる ([issue](issue/2026-11-27-http-op-peer-pid-reuse.md))。古い版の口 (`http.sock`) だけでなく、今の版の module の接続 (`module_hello`) も同じ突き合わせをしている。
-
-- [ ] a: プロセスの開始時刻が記録の作成時刻より前であることを確かめ、満たさない記録は使わない (推し)。偶発の取り違えを止める最小の追加で、macOS と Linux の両方で取れる。`pidversion` (b) は記録に入っていないため、b でも結局この比較が要る
-- [ ] b: macOS では `LOCAL_PEERTOKEN` の audit token から pid と `pidversion` の組を取り、照合の基準も別に決める
-- [ ] c: 対処しない。頻度が低いとみなし、DR-0046 §5 の守れない範囲として記録する
-
-## 確認待ち
+- [x] c: 終了の状態もイベントから取る (module が送る一覧に終了の状態を足す)。記録より数秒早く反映されるが、module と facts の型の変更が要り、workflow の member と teammate では終了の状態のイベントが来ないため記録も結局要る
 
 ### BT-C1 btw の過去の問答の写しと TL の表示
 
 btw の実環境の確認項目 ([issue](issue/2026-11-23-btw-leftovers-after-fork-migration.md)) のうち、実データでは判定できず、実物の daemon の状態を変える (または画面を見る) 必要がある 2 点。旧方式の btw を使ったセッションが 3 つ残っている (2026-11-22 に btw を使ったもの)。
 
-- [ ] a: 2026-11-22 に btw を使ったセッションのどれかを webui で開くと、過去の btw の問答が TL に質問と回答として出る (開いた後に統括が `daemon.log` の `btw_copy` と `<sid>.btw.jsonl` の削除を確かめる)
-- [ ] b: btw を使ったことのあるセッションの TL に、btw の fork の終了の行 (task-notification 等) が出ていない
+- [x] a: 2026-11-22 に btw を使ったセッションのどれかを webui で開くと、過去の btw の問答が TL に質問と回答として出る (開いた後に統括が `daemon.log` の `btw_copy` と `<sid>.btw.jsonl` の削除を確かめる)
+- [x] b: btw を使ったことのあるセッションの TL に、btw の fork の終了の行 (task-notification 等) が出ていない

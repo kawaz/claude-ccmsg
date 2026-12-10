@@ -3,7 +3,7 @@
 - Status: Accepted (2026-12-10、kawaz 裁定) — ⬜ 未実装
 - Date: 2026-12-10
 
-「Decision」の §1〜§12 は kawaz の裁定 ([issue 2026-12-08-watch-tool-command-output-to-context](../issue/2026-12-08-watch-tool-command-output-to-context.md)) を記載したもので、その末尾の「統括の判断 (2026-12-10)」は issue に定めの無い挙動を統括が決めたもの。「今の仕組みへの載せ方」(§13〜§21) は、それらを今の hooks module と daemon の仕組みで実現するために起草者が設計したもので、その判断は「統括の確認が要る判断」(W1〜W16) に列挙する。kawaz の裁定を待つ点は「裁定待ち」(WT-Q9、WT-Q13) に列挙する。
+「Decision」の §1〜§12 は kawaz の裁定 ([issue 2026-12-08-watch-tool-command-output-to-context](../issue/2026-12-08-watch-tool-command-output-to-context.md)) を記載したもので、その末尾の「統括の判断 (2026-12-10)」は issue に定めの無い挙動を統括が決めたもの。「今の仕組みへの載せ方」(§13〜§21) は、それらを今の hooks module と daemon の仕組みで実現するために起草者が設計したもので、その判断は「統括の確認が要る判断」(W1〜W16) に列挙する。
 
 ## Context
 
@@ -296,8 +296,8 @@ flowchart LR
 ### 14. tool の登録と答え方 (W1)
 
 - `watch` は他の tool と同じく `session.start` で deferred で登録し、入力は handler の入口で valibot のスキーマで検査する (DR-0039 §3。スキーマは protocol に 1 つ置き、型はそこから導出する、[DR-0038](./DR-0038-json-is-parsed-by-schema.md) §1)
-- handler の答え方は WT-Q9 の裁定待ちである。`tool.call` で `next` を呼ばずに `{ result }` で答える形は permission の判定 (PreToolUse、ダイアログ、auto mode の classifier) を通らず (DR-0039 §3、DR-0066 C1)、`tool.run` で答える形は判定を通った後に答える (DR-0066 C15)。§2 の「登録に、ユーザの承認は不要」をどちらで実現するかが問いである。Bash の allow / deny の規則で任意のコマンドを判定させる口は無く、`tool.run` で通るのは `watch` の呼び出しの判定 (auto mode では classifier が `cmd` を含む入力を見る) で、`Bash(...)` の規則は `cmd` に当たらない
-- subagent と teammate からの呼び出しを受けるかは WT-Q13 の裁定待ちである。§16 は本体のセッションからの呼び出しの場合を書く
+- handler は `tool.run` で答え、`watch` の呼び出しを permission の判定 (PreToolUse、ダイアログ、auto mode の classifier) に通す (kawaz 2026-12-11、WT-Q9。DR-0066 C15・C16 と同じ形)。auto mode では classifier が `cmd` を含む呼び出しの入力を見て判定し、人の承認は要らない。通常の mode では呼び出しのたびに確認のダイアログが出る。settings の `permissions.allow` に `mcp__ccmsg-v1__watch` を完全一致で入れると判定無しで通る。Bash の allow / deny の規則で任意のコマンドを判定させる口は無いため、`Bash(...)` の規則は `cmd` に当たらない。登録の後の起動し直しと引き継ぎでは判定しない
+- 本体のセッションからの呼び出しだけを受ける。subagent と teammate からの呼び出しは「main のセッションだけが使える」旨の簡潔な拒否で返す (kawaz 2026-12-11、WT-Q13。通知を足す先の agent が先に終わると通知の行き先が無くなるため)
 - daemon への依頼を待つ op は、hook の時間予算に収まるよう daemon が 8 秒 (`TOOL_REPLY_WAIT_MS`) 以内に答える (DR-0071 Q12)。daemon が居ない・繋がっていない時は、他の tool と同じく何もしていない旨を返し、daemon を起こさない (DR-0039 Consequences)
 
 ### 15. `cmd` の実行: watch の子プロセス (W2〜W4)
@@ -439,7 +439,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 
 | # | 判断 (推し) | 根拠 | 状態 |
 |---|---|---|---|
-| W1 | `watch` の handler の答え方。`tool.call` で `next` を呼ばずに答える形は permission の判定と auto mode の classifier を通らず、`tool.run` で答える形は通る | §2「登録に、ユーザの承認は不要」。前者は DR-0039 §3 の 6 つの tool の形 (`hooks/tools.ts` の `registerToolCalls`)、後者は `agy` の形 (DR-0066 C15・K12) | 裁定待ち (WT-Q9) |
+| W1 | `watch` の handler の答え方。`tool.call` で `next` を呼ばずに答える形は permission の判定と auto mode の classifier を通らず、`tool.run` で答える形は通る | §2「登録に、ユーザの承認は不要」。前者は DR-0039 §3 の 6 つの tool の形 (`hooks/tools.ts` の `registerToolCalls`)、後者は `agy` の形 (DR-0066 C15・K12) | 確定 (kawaz 2026-12-11、WT-Q9: `tool.run` で判定に通す) |
 | W2 | `cmd` は、module が `$.process.open` で起動する ccmsg CLI のサブコマンド (watch の子プロセス) が実行する。§2 の「module が実行する」は「module の子プロセスとして実行する」と読む | `$.fs.write` と `$.process.run` の 4 MiB の上限では §5 の 5 MiB のファイルを作れない。Claude Code の終了を標準入力の終わりで検知できるのは `open` の子 (DR-0071 Context・§2) | 確定 (統括 2026-12-10) |
 | W3 | 子プロセスは機械的な処理 (起動・停止・区切り・ANSI・ファイル・ハッシュ) のみを持ち、判断 (起動の時刻、`notify`、`debounce` / `throttle` / `queue`、`fail_after`、封筒) は module が持つ。通知の本文は標準出力とし、標準エラーは §6 の失敗の通知の先頭の数行にのみ使う | DR-0071 §2・§3 の分担。判断が 1 か所にあれば、通知の条件を変える時に子プロセスを変えずに済む。標準エラーは、issue が失敗の通知に限って挙げている | 確定 (統括 2026-12-10) |
 | W4 | `cmd` は `/bin/sh -c` に渡す | `$.process` は argv をそのまま実行し shell を挟まない (rules リポの reference `claude-mods/dollar-api`) ため、shell は子プロセスが選ぶ。`/bin/sh` なら利用者の shell の設定ファイルに依らず、Claude Code のプロセスの環境だけで結果が決まる | 確定 (統括 2026-12-10) |
@@ -456,18 +456,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 | W15 | Web UI の一覧は、そのセッションの分 (範囲は tool の `status` と同じ) を `session_status` に載せ、停止は `user` role の op にする。項目は `status` の返り値と同じ (§10 の状態の項目、種類と段階、登録の時刻)。通知の本文は transcript の照合で表示する (§12、WT-Q11)。配信し直す契機は §21 の 2 つ | Status 画面の購読と `user` role の操作の前例 (DR-0020、DR-0028)。範囲・種類・段階は統括の判断 | 確定 (統括 2026-12-10、WT-Q11 は kawaz 2026-12-10)。配信の契機は確認待ち |
 | W16 | 登録の終わりの文 (WT-Q14) は、登録を実行していた module が、出力の通知と同じ経路 (§16) で、実行していたセッションの本体の会話に足す。turn は始めない。`abort` を呼んだのが実行していたセッション自身なら、tool の結果で兼ねて足さない | 終わりの文のための経路を足さない (WT-Q14「特別な仕組みは足さない」)。kawaz「コンテキスト追加して終わり」 | 確定 (統括 2026-12-10) |
 
-## 裁定待ち (kawaz)
-
-[QUESTIONS](../QUESTIONS.md) に起票済みの 2 点。本文の該当箇所は、裁定が出るまで確定しない。
-
-| ラベル | 問い | 本文の該当箇所 | 統括の推し |
-|---|---|---|---|
-| WT-Q9 | `watch` の呼び出しを permission の判定に通すか | §14、W1、Consequences | `tool.run` で答え、`watch` の呼び出しを permission の判定に通す (auto mode では classifier が `cmd` を見る)。登録の後の起動し直しと引き継ぎでは判定しない |
-| WT-Q13 | subagent と teammate からの呼び出しを受けるか | §14 | 本体のセッションからの呼び出しだけを受け、subagent と teammate からの呼び出しはエラーで返す |
-
 ## 実装の段階
-
-段 3 は WT-Q9・WT-Q13 の裁定を前提にする。
 
 リスクの高いもの (プロセスの寿命、turn の開始) を先に置く。段 1 と段 2 は互いに依らない。段 3 は段 1 と段 2 に、段 4 は段 3 に、段 5 は段 4 に、段 6 は段 3 に依る。各段は単独で push できる。
 
@@ -555,7 +544,7 @@ issue の議論で退けたもの。
 
 ## Consequences
 
-- `watch` の呼び出しを permission の判定 (auto mode の classifier を含む) に通すかは WT-Q9 の裁定待ちである。どちらの場合も `Bash(...)` の allow / deny の規則は `cmd` に当たらない。通さない場合、Bash で止められるコマンドも `watch` 経由で実行できる。通知の本文には外部の文章が入りうるため、封筒でそれがユーザやピアの指示でないことを示す (§5)
+- `watch` の呼び出しは permission の判定 (auto mode の classifier を含む) を通る (WT-Q9)。`Bash(...)` の allow / deny の規則は `cmd` に当たらないため、Bash で個別に止めているコマンドでも、classifier が通せば `watch` で実行できる。通知の本文には外部の文章が入りうるため、封筒でそれがユーザやピアの指示でないことを示す (§5)
 - セッションが存在しない間は何も実行されない。セッションの不在の検知と、居なくても時刻どおりに鳴らす知らせは、利用側に残る
 - daemon が居ない間は、登録・`abort`・`status`・再開・引き継ぎ・起床ができない。実行中の登録の実行と会話への追加は続き (§16)、状態は接続し直した時に module から送り直される (§17)
 - daemon が居ない間に終わった `"session"` / `"cwd"` の登録は、終わりを報告する前に実行していたプロセスが終了すると、保存に残り、次の再開でもう一度実行される (`until` を過ぎた登録は再開しない)

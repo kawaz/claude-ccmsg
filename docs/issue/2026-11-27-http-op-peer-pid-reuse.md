@@ -30,6 +30,10 @@ DR-0046 §5 はこの認証を「偶然の名乗り間違いや雑ななりす�
 - 今の版の module の中継プロセスの接続 (`daemon.sock` の `module_hello`、`packages/daemon/src/server.ts` の `nameModuleRun`) も、接続相手 (中継プロセス) の pid の親を `sessions/<pid>.json` と突き合わせてセッションを決める。親は生きている Claude Code のプロセスだが、同じ pid の終了したセッションの記録が残っていて、新しいセッションの記録が書かれる前に `module_hello` が届いた場合は、古い記録のセッションと取り違えうる (コードの読解による。実機では未確認)
 - したがって判断の対象は `http.sock` に限らず `module_hello` の経路を含む
 
+## 決定 (kawaz 2026-12-11、QUESTIONS HP-Q1)
+
+案 3: プロセスの開始時刻が記録 (`sessions/<pid>.json`) の作成時刻より前であることを確かめ、満たさない記録は使わない。`http.sock` と `module_hello` の両方の経路に入れる。
+
 ## 受け入れ条件
 
 - [ ] 上記 3 案のいずれを採るか決定し、DR-0046 (または新規 DR) に反映する
