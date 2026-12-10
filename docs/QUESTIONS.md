@@ -20,19 +20,14 @@
 
 ## 裁定待ち
 
-### WT-Q9 `watch` の `cmd` を Bash と同じ許可の判定に通すか
+### WT-Q9 `watch` の呼び出しを permission の判定に通すか
 
-DR-0077 の起草で判明した点。今の設計では `watch` の `cmd` は、Bash の permission の規則と auto mode の classifier を通らずに実行される (issue の「登録にユーザの承認は不要」をそのまま実装した形)。そのため、Bash で止められるコマンドも `watch` 経由なら通る。
+DR-0077 の起草で判明した点。今の設計では `watch` は他の ccmsg の tool と同じく permission の判定を通らずに答えるため、`cmd` は何の判定も受けずに実行される。Bash で止められるコマンドも `watch` 経由なら通る。
 
-- [ ] a: 登録の時に、`cmd` を Bash の呼び出しと同じ判定に通す (推し)。auto mode では classifier の判定だけで人の承認は要らず、「承認不要」の意図はそのまま保てる。通常の permission mode では Bash と同じ確認が出る。登録の後の起動し直し・引き継ぎは、登録の時の判定で通ったものとして判定しない
+Bash の allow / deny の規則で任意のコマンドを判定させる API は無い。使えるのは、`agy` の tool と同じく `watch` の呼び出しそのものを permission の判定に通す形 (`tool.run`、DR-0066 C15・C16) だけ。その場合 auto mode では classifier が `cmd` を含む呼び出しの入力を見て判定し、通常の mode では呼び出しのたびに確認のダイアログが出る。`Bash(...)` の allow / deny の規則は `cmd` に当たらない。settings の `permissions.allow` に `mcp__ccmsg-v1__watch` を完全一致で入れると、判定もダイアログも無しに通る。
+
+- [ ] a: `watch` の呼び出しを permission の判定に通す (推し)。auto mode では classifier が `cmd` を見て判断し、人の承認は要らない (登録に承認は不要、の意図を保てる)。登録の後の起動し直し・引き継ぎは判定しない
 - [ ] b: 通さない。Bash で止められるコマンドも `watch` で実行できることを、tool の性質として DR に書く
-
-### WT-Q10 `restart: "never"` の 1 回が失敗した時
-
-失敗は `fail_after` 回 (既定 3) 続いた時だけ通知する決定のため、`"never"` (1 回だけ実行) の回が失敗すると何も通知されない。
-
-- [ ] a: 登録が終わる時 (`"never"` の実行の後、`until` に達した時) に、通知していない失敗があれば、`fail_after` に達していなくても失敗を通知する (推し)
-- [ ] b: そのままにする (`"never"` で失敗を知りたい時は `fail_after: 1` を指定する)
 
 ### WT-Q11 Web UI の一覧に出す「最後の通知」
 
