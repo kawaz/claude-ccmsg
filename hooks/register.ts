@@ -32,10 +32,10 @@
 //   tools.ts              the send / say / peers / launch / permit /
 //                         comment_reply / agy tools
 //   agy.ts                the agy tool, and agy's responses appended
-//                         (notice.append), kept for an agent's turn.start;
-//                         the append and wake the module's other texts
-//                         share (appendToConversation)
-//   agy-wake.ts           whether a request carried an appended response,
+//                         (notice.append)
+//   conversation-append.ts  a text the module puts into a conversation
+//                         (agy's responses, watch's notices), kept for an
+//                         agent's turn.start; whether a request carried it,
 //                         and the wake of a loop that stopped without one
 //   event-samples.ts      samples of every event (`*`), the latest few of
 //                         each kind, written for the daemon to keep
@@ -56,13 +56,8 @@
 // out as `$.noun.method(...)` with literal arguments where the engine
 // requires them, each hook is a function literal, and `$` is passed only to
 // functions declared at the top of a file, which the bundle keeps at its top.
-import {
-  type AgyNoticeState,
-  type AgyToolState,
-  newAgyNoticeState,
-  newAgyToolState,
-} from "./agy.ts";
-import { type AgyWakeState, newAgyWakeState } from "./agy-wake.ts";
+import { type AgyToolState, newAgyToolState } from "./agy.ts";
+import { type ConversationAppendState, newConversationAppendState } from "./conversation-append.ts";
 import { registerBus, registerForkReports } from "./bus.ts";
 import type { On } from "./engine.ts";
 import {
@@ -90,8 +85,7 @@ import { newTurnAbortState, type TurnAbortState } from "./turn-abort.ts";
  * read, so what a concern touches is still stated by its types. */
 export type ModuleState = LifecycleState &
   PipeState &
-  AgyNoticeState &
-  AgyWakeState &
+  ConversationAppendState &
   AgyToolState &
   PromptSendState &
   FactsState &
@@ -105,8 +99,7 @@ export function newState(): ModuleState {
   return {
     ...newLifecycleState(),
     ...newPipeState(),
-    ...newAgyNoticeState(),
-    ...newAgyWakeState(),
+    ...newConversationAppendState(),
     ...newAgyToolState(),
     ...newPromptSendState(),
     ...newFactsState(),

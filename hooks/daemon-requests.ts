@@ -25,8 +25,8 @@ import {
   type SidecarRequest,
   SidecarRequestSchema,
 } from "@ccmsg/protocol/sidecar";
-import { type AgyNoticeState, appendNotice } from "./agy.ts";
-import type { AgyWakeState } from "./agy-wake.ts";
+import { appendNotice } from "./agy.ts";
+import type { ConversationAppendState } from "./conversation-append.ts";
 import type { Engine } from "./engine.ts";
 import { currentFacts, type FactsHost } from "./facts.ts";
 import { askFork, type ForkState, stopFork } from "./fork-ask.ts";
@@ -40,8 +40,7 @@ import { appendToAgent, sendToAgent } from "./subagents.ts";
 import { abortMainTurn, type TurnAbortState } from "./turn-abort.ts";
 
 /** What the ops a request runs read and write. */
-export type RequestsHost = AgyNoticeState &
-  AgyWakeState &
+export type RequestsHost = ConversationAppendState &
   PipeState &
   LifecycleState &
   PromptSendState &

@@ -1,7 +1,7 @@
 // The module's one engine registration per event it observes. Each concern
 // (session-lifecycle, module-pipe, session-facts, subagents, prompt-send,
 // request-override, turn-abort, fork-ask, guidance, idle-note, tools, agy,
-// agy-wake) states its part in an event here: the fields it reads,
+// conversation-append) states its part in an event here: the fields it reads,
 // which inputs concern it, and what it runs ahead of the event and once it
 // went through. The hook of the event reads the input for each concern, runs
 // their parts in the order listed around one `next`, and passes the event on
@@ -34,24 +34,20 @@
 // left, `next` failing or the budget running out.
 import type * as v from "valibot";
 import { errorText, type Output, parseWith } from "@ccmsg/protocol/parse";
+import { type AgyToolState, AgyTurnInputSchema } from "./agy.ts";
 import {
-  type AgyNoticeState,
-  type AgyToolState,
-  AgyTurnInputSchema,
-  agyTurnStarted,
-} from "./agy.ts";
-import {
-  AgyLoopInputSchema,
-  AgyRowInputSchema,
-  AgyStepInputSchema,
-  AgyTurnEndInputSchema,
-  type AgyWakeState,
+  appendHeldTexts,
+  type ConversationAppendState,
+  LoopInputSchema,
+  LoopRowInputSchema,
+  LoopStepInputSchema,
+  LoopTurnEndInputSchema,
   loopStepped,
   loopTurnEnded,
   loopTurnStarted,
   mainSessionLeft,
   toolResultHeard,
-} from "./agy-wake.ts";
+} from "./conversation-append.ts";
 import {
   AnyInputSchema,
   CommandRunInputSchema,
@@ -232,8 +228,7 @@ export async function fanOut<E, R>(
 /** What the concerns observing the events read and write. */
 type BusState = LifecycleState &
   PipeState &
-  AgyNoticeState &
-  AgyWakeState &
+  ConversationAppendState &
   AgyToolState &
   ForkState &
   PromptSendState &
@@ -290,8 +285,8 @@ export function registerBus(on: On, state: BusState): void {
         when: (input) => changesSessionId(input.reason),
         before: () => overridesDropped($, state),
       }),
-      // 旧 id の会話への agy の応答の監視と起床待ちを解除する (DR-0066 K16、agy-wake.ts)。
-      concern("agy-wake", SessionEndInputSchema, {
+      // 旧 id の会話に足した文の監視と起床待ちを解除する (DR-0066 K16、conversation-append.ts)。
+      concern("conversation-append", SessionEndInputSchema, {
         when: (input) => changesSessionId(input.reason),
         before: () => mainSessionLeft(state),
       }),
@@ -366,9 +361,9 @@ export function registerBus(on: On, state: BusState): void {
       concern("fork-ask", ForkStepInputSchema, {
         before: (input) => forkStepRequested(state, input),
       }),
-      // Whether this request, or the loop's next, carries an agy response
-      // appended into the loop (DR-0066 K16, agy-wake.ts).
-      concern("agy-wake", AgyStepInputSchema, {
+      // Whether this request, or the loop's next, carries a text appended
+      // into the loop (DR-0066 K16, conversation-append.ts).
+      concern("conversation-append", LoopStepInputSchema, {
         before: (input) => loopStepped(state, input),
       }),
     ]);
@@ -397,16 +392,16 @@ export function registerBus(on: On, state: BusState): void {
         when: subagent,
         before: (input) => subagentTurnStarted($, state, input),
       }),
-      // loop の turn: この後に追加する agy の応答は起床させずに監視する。起床待ちを
-      // 解除する (起床待ちの間に追加した応答はこの turn が読む。DR-0066 K16、agy-wake.ts)。
-      concern("agy-wake", AgyLoopInputSchema, {
+      // loop の turn: この後に足す文は起床させずに監視する。起床待ちを解除する (起床
+      // 待ちの間に足した文はこの turn が読む。DR-0066 K16、conversation-append.ts)。
+      concern("conversation-append", LoopInputSchema, {
         before: (input) => loopTurnStarted(state, input),
       }),
-      // Ahead of the turn, awaited: an agy response kept for this agent goes
-      // into the turn's first request, ahead of the wake (DR-0066 K15).
-      concern("agy", AgyTurnInputSchema, {
+      // Ahead of the turn, awaited: a text kept for this agent goes into the
+      // turn's first request, ahead of the wake (DR-0066 K15).
+      concern("conversation-append", LoopInputSchema, {
         when: subagent,
-        before: (input) => agyTurnStarted($, state, input),
+        before: (input) => appendHeldTexts($, state, input),
       }),
       // The tool's choices follow the daemon's list (DR-0066 §3); the turn
       // does not wait for it.
@@ -441,10 +436,10 @@ export function registerBus(on: On, state: BusState): void {
         when: subagent,
         before: (input) => forkTurnEnded(state, input),
       }),
-      // `next` が失敗しても判定するよう event の前に置く: 追加した agy の応答を含む
-      // request を送信しないまま停止した loop を起床させる (DR-0066 K16)。ユーザの
-      // 中断 (abort) で終了した loop は起床させない。turn はこれを待機しない。
-      concern("agy-wake", AgyTurnEndInputSchema, {
+      // `next` が失敗しても判定するよう event の前に置く: 足した文を含む request を
+      // 送信しないまま停止した loop を起床させる (DR-0066 K16)。ユーザの中断 (abort) で
+      // 終了した loop は起床させない。turn はこれを待機しない。
+      concern("conversation-append", LoopTurnEndInputSchema, {
         before: (input) => loopTurnEnded($, state, input),
       }),
     ]),
@@ -464,8 +459,8 @@ export function registerBus(on: On, state: BusState): void {
         after: (input) => noteIdleNotifications($, input),
       }),
       // As it is heard: the request that sends a tool result back is built
-      // after it, and carries an agy response appended before (agy-wake.ts).
-      concern("agy-wake", AgyRowInputSchema, {
+      // after it, and carries a text appended before (conversation-append.ts).
+      concern("conversation-append", LoopRowInputSchema, {
         when: (input) => input.door === "tool-result",
         before: (input) => toolResultHeard(state, input),
       }),

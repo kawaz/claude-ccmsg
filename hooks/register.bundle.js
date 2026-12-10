@@ -3198,37 +3198,95 @@ async function nameRun($, state, open, sid, attempt) {
   }
 }
 
-var AGY_WAKE_DEADLINE_MS = 5 * 60000;
-function newAgyWakeState() {
-  return { agyUnread: [], agyAgentTurns: new Map, agyWoken: new Map };
+var WAKE_DEADLINE_MS = 5 * 60000;
+function newConversationAppendState() {
+  return {
+    unreadAppends: [],
+    agentLoopTurns: new Map,
+    wokenLoops: new Map,
+    heldAppends: new Map
+  };
 }
-var AgyLoopInputSchema = looseObject({ agentId: optional(string()) });
-var AgyTurnEndInputSchema = looseObject({
+var LoopInputSchema = looseObject({ agentId: optional(string()) });
+var LoopTurnEndInputSchema = looseObject({
   agentId: optional(string()),
   reason: optional(string())
 });
-var AgyStepInputSchema = looseObject({
+var LoopStepInputSchema = looseObject({
   agentId: optional(string()),
   index: optional(number())
 });
-var AgyRowInputSchema = looseObject({
+var LoopRowInputSchema = looseObject({
   door: string(),
   agentId: optional(string())
 });
 var ABORTED = "aborted";
-function responseAppended($, state, to) {
-  const isBetweenTurns = to.agentId === undefined ? state.mainTurnId === undefined : state.agyAgentTurns.get(to.agentId) === false;
+var AppendDenySchema = looseObject({ deny: optional(string()) });
+var NO_RUNNING_LOOP = "no running loop";
+async function appendToConversation($, state, to, text, options) {
+  const { agentId } = to;
+  try {
+    const appended = parseWith(AppendDenySchema, await $.session.append({
+      message: { type: "user", content: [{ type: "text", text }] },
+      ...agentId !== undefined ? { agentId } : {}
+    }));
+    if (appended.ok && appended.value.deny !== undefined) {
+      $.ui.log(`ccmsg: append refused: ${appended.value.deny}`, { to: "debug" });
+      return { outcome: "not_delivered", reason: "refused" };
+    }
+  } catch (e) {
+    const why = errorText(e);
+    if (agentId !== undefined && why.includes(NO_RUNNING_LOOP)) {
+      const held = state.heldAppends.get(agentId) ?? [];
+      state.heldAppends.set(agentId, [...held, text]);
+      if (options.wake)
+        textHeld($, state, { sid: to.sid, agentId });
+      return { outcome: "not_delivered", reason: "not_running" };
+    }
+    $.ui.log(`ccmsg: append refused: ${why}`, { to: "debug" });
+    return {
+      outcome: "not_delivered",
+      reason: why.includes(NO_RUNNING_LOOP) ? "not_running" : "refused"
+    };
+  }
+  if (options.wake)
+    textAppended($, state, to);
+  return { outcome: "appended" };
+}
+async function appendHeldTexts($, state, input) {
+  const agentId = input.agentId;
+  if (agentId === undefined)
+    return;
+  const held = state.heldAppends.get(agentId);
+  if (held === undefined)
+    return;
+  state.heldAppends.delete(agentId);
+  for (const text of held) {
+    try {
+      await $.session.append({
+        message: { type: "user", content: [{ type: "text", text }] },
+        agentId
+      });
+    } catch (e) {
+      $.ui.log(`ccmsg: a text kept for ${agentId} was not appended: ${errorText(e)}`, {
+        to: "debug"
+      });
+    }
+  }
+}
+function textAppended($, state, to) {
+  const isBetweenTurns = to.agentId === undefined ? state.mainTurnId === undefined : state.agentLoopTurns.get(to.agentId) === false;
   if (isBetweenTurns) {
     wakeOrAwait($, state, to);
     return;
   }
   watch($, state, { ...to });
 }
-function responseHeld($, state, to) {
+function textHeld($, state, to) {
   wakeOrAwait($, state, to);
 }
 function wakeOrAwait($, state, to) {
-  if (!state.agyWoken.has(to.agentId)) {
+  if (!state.wokenLoops.has(to.agentId)) {
     watch($, state, { ...to });
     sendWake($, state, to, { retryOnFailure: true });
     return;
@@ -3238,17 +3296,17 @@ function wakeOrAwait($, state, to) {
 function watch($, state, unread) {
   const watched = { ...unread, deadline: { cancel: () => {} } };
   arm($, state, watched);
-  state.agyUnread.push(watched);
+  state.unreadAppends.push(watched);
 }
 function arm($, state, unread) {
   unread.deadline.cancel();
-  unread.deadline = $.clock.after(AGY_WAKE_DEADLINE_MS, () => {
+  unread.deadline = $.clock.after(WAKE_DEADLINE_MS, () => {
     deadlinePassed($, state, unread);
   });
 }
 function loopStepped(state, input) {
   const { index } = input;
-  state.agyUnread = state.agyUnread.filter((unread) => {
+  state.unreadAppends = state.unreadAppends.filter((unread) => {
     if (unread.agentId !== input.agentId)
       return true;
     const after = unread.builtAfter;
@@ -3264,7 +3322,7 @@ function loopStepped(state, input) {
   });
 }
 function toolResultHeard(state, input) {
-  for (const unread of state.agyUnread) {
+  for (const unread of state.unreadAppends) {
     if (unread.agentId === input.agentId)
       unread.builtAfter = "any";
   }
@@ -3272,9 +3330,9 @@ function toolResultHeard(state, input) {
 function loopTurnStarted(state, input) {
   const { agentId } = input;
   if (agentId !== undefined)
-    state.agyAgentTurns.set(agentId, true);
-  state.agyWoken.delete(agentId);
-  state.agyUnread = state.agyUnread.filter((unread) => {
+    state.agentLoopTurns.set(agentId, true);
+  state.wokenLoops.delete(agentId);
+  state.unreadAppends = state.unreadAppends.filter((unread) => {
     if (unread.agentId !== agentId || unread.builtAfter !== "wake")
       return true;
     unread.deadline.cancel();
@@ -3284,13 +3342,13 @@ function loopTurnStarted(state, input) {
 function loopTurnEnded($, state, input) {
   const { agentId } = input;
   if (agentId !== undefined)
-    state.agyAgentTurns.set(agentId, false);
-  state.agyWoken.delete(agentId);
-  const ended = state.agyUnread.filter((unread) => unread.agentId === agentId);
+    state.agentLoopTurns.set(agentId, false);
+  state.wokenLoops.delete(agentId);
+  const ended = state.unreadAppends.filter((unread) => unread.agentId === agentId);
   if (ended.length === 0)
     return;
   if (input.reason === ABORTED) {
-    state.agyUnread = state.agyUnread.filter((unread) => unread.agentId !== agentId);
+    state.unreadAppends = state.unreadAppends.filter((unread) => unread.agentId !== agentId);
     for (const unread of ended)
       unread.deadline.cancel();
     return;
@@ -3300,8 +3358,8 @@ function loopTurnEnded($, state, input) {
   }
 }
 function mainSessionLeft(state) {
-  state.agyWoken.delete(undefined);
-  state.agyUnread = state.agyUnread.filter((unread) => {
+  state.wokenLoops.delete(undefined);
+  state.unreadAppends = state.unreadAppends.filter((unread) => {
     if (unread.agentId !== undefined)
       return true;
     unread.deadline.cancel();
@@ -3309,13 +3367,13 @@ function mainSessionLeft(state) {
   });
 }
 async function deadlinePassed($, state, unread) {
-  if (!state.agyUnread.includes(unread))
+  if (!state.unreadAppends.includes(unread))
     return;
   if (await isInTurn($, state, unread.agentId))
     return;
-  if (!state.agyUnread.includes(unread))
+  if (!state.unreadAppends.includes(unread))
     return;
-  state.agyUnread = state.agyUnread.filter((u) => u !== unread);
+  state.unreadAppends = state.unreadAppends.filter((u) => u !== unread);
   await sendWake($, state, unread, { retryOnFailure: true });
 }
 async function isInTurn($, state, agentId) {
@@ -3324,23 +3382,23 @@ async function isInTurn($, state, agentId) {
   try {
     return (await $.agent.list()).some((agent) => agent.id === agentId && (agent.status === "running" || agent.status === "waiting"));
   } catch (e) {
-    $.ui.log(`ccmsg: agy wake: agents not read: ${errorText(e)}`, { to: "debug" });
+    $.ui.log(`ccmsg: wake: agents not read: ${errorText(e)}`, { to: "debug" });
     return false;
   }
 }
 async function sendWake($, state, to, options) {
-  const sent = Symbol("agy wake");
-  state.agyWoken.set(to.agentId, sent);
-  const covered = state.agyUnread.filter((unread) => unread.agentId === to.agentId && unread.sid === to.sid);
+  const sent = Symbol("wake");
+  state.wokenLoops.set(to.agentId, sent);
+  const covered = state.unreadAppends.filter((unread) => unread.agentId === to.agentId && unread.sid === to.sid);
   for (const unread of covered) {
     unread.builtAfter = "wake";
     arm($, state, unread);
   }
   const isSent = await wakeLoop($, state, to);
-  if (isSent || state.agyWoken.get(to.agentId) !== sent)
+  if (isSent || state.wokenLoops.get(to.agentId) !== sent)
     return;
-  state.agyWoken.delete(to.agentId);
-  const arrived = state.agyUnread.some((unread) => unread.agentId === to.agentId && unread.sid === to.sid && !covered.includes(unread));
+  state.wokenLoops.delete(to.agentId);
+  const arrived = state.unreadAppends.some((unread) => unread.agentId === to.agentId && unread.sid === to.sid && !covered.includes(unread));
   if (arrived && options.retryOnFailure)
     await sendWake($, state, to, { retryOnFailure: false });
 }
@@ -3350,11 +3408,11 @@ async function wakeLoop($, state, to) {
       const sent = await $.session.send({ to: { agentId: to.agentId }, text: EMPTY_WAKE_TEXT });
       if (sent.isDelivered)
         return true;
-      $.ui.log(`ccmsg: agy wake of ${to.agentId} not delivered: ${sent.reason}`, {
+      $.ui.log(`ccmsg: wake of ${to.agentId} not delivered: ${sent.reason}`, {
         to: "debug"
       });
     } catch (e) {
-      $.ui.log(`ccmsg: agy wake of ${to.agentId} not delivered: ${errorText(e)}`, {
+      $.ui.log(`ccmsg: wake of ${to.agentId} not delivered: ${errorText(e)}`, {
         to: "debug"
       });
     }
@@ -3365,7 +3423,7 @@ async function wakeLoop($, state, to) {
   const why = mainWakeFailure(again);
   if (why === undefined)
     return true;
-  $.ui.log(`ccmsg: agy wake of ${to.sid} failed: ${why}`, { to: "debug" });
+  $.ui.log(`ccmsg: wake of ${to.sid} failed: ${why}`, { to: "debug" });
   return false;
 }
 function mainWakeFailure(asked) {
@@ -3525,9 +3583,6 @@ var AGY_DESCRIPTION = [
 ].join(`
 `);
 
-function newAgyNoticeState() {
-  return { agyHeld: new Map };
-}
 function newAgyToolState() {
   return { agyChoices: undefined };
 }
@@ -3584,65 +3639,12 @@ function agyChoicesOf(asked) {
     return `${refusal.value.error.code}: ${refusal.value.error.msg}`;
   return `ccmsg の daemon が一覧を返さなかった: ${asked.text}`;
 }
-var AppendDenySchema = looseObject({ deny: optional(string()) });
-var NO_RUNNING_LOOP = "no running loop";
 async function appendNotice($, state, sid, args) {
   const { agentId } = args;
   return appendToConversation($, state, { sid, ...agentId !== undefined ? { agentId } : {} }, `${args.mark}
 ${args.text}`, { wake: true });
 }
-async function appendToConversation($, state, to, text, options) {
-  const { agentId } = to;
-  try {
-    const appended = parseWith(AppendDenySchema, await $.session.append({
-      message: { type: "user", content: [{ type: "text", text }] },
-      ...agentId !== undefined ? { agentId } : {}
-    }));
-    if (appended.ok && appended.value.deny !== undefined) {
-      $.ui.log(`ccmsg: notice.append refused: ${appended.value.deny}`, { to: "debug" });
-      return { outcome: "not_delivered", reason: "refused" };
-    }
-  } catch (e) {
-    const why = errorText(e);
-    if (agentId !== undefined && why.includes(NO_RUNNING_LOOP)) {
-      const held = state.agyHeld.get(agentId) ?? [];
-      state.agyHeld.set(agentId, [...held, text]);
-      if (options.wake)
-        responseHeld($, state, { sid: to.sid, agentId });
-      return { outcome: "not_delivered", reason: "not_running" };
-    }
-    $.ui.log(`ccmsg: notice.append refused: ${why}`, { to: "debug" });
-    return {
-      outcome: "not_delivered",
-      reason: why.includes(NO_RUNNING_LOOP) ? "not_running" : "refused"
-    };
-  }
-  if (options.wake)
-    responseAppended($, state, to);
-  return { outcome: "appended" };
-}
 var AgyTurnInputSchema = looseObject({ agentId: optional(string()) });
-async function agyTurnStarted($, state, input) {
-  const agentId = input.agentId;
-  if (agentId === undefined)
-    return;
-  const held = state.agyHeld.get(agentId);
-  if (held === undefined)
-    return;
-  state.agyHeld.delete(agentId);
-  for (const text of held) {
-    try {
-      await $.session.append({
-        message: { type: "user", content: [{ type: "text", text }] },
-        agentId
-      });
-    } catch (e) {
-      $.ui.log(`ccmsg: an agy response for ${agentId} was not appended: ${errorText(e)}`, {
-        to: "debug"
-      });
-    }
-  }
-}
 var AgyToolCallSchema = object(AgyFieldsSchema.entries);
 var CallerSchema = object({ agentId: optional(string()) });
 var START_DAEMON = "daemon を起こす (`ccmsg daemon start`)";
@@ -4753,7 +4755,7 @@ function registerBus(on, state) {
       when: (input) => changesSessionId(input.reason),
       before: () => overridesDropped($, state)
     }),
-    concern("agy-wake", SessionEndInputSchema, {
+    concern("conversation-append", SessionEndInputSchema, {
       when: (input) => changesSessionId(input.reason),
       before: () => mainSessionLeft(state)
     })
@@ -4810,7 +4812,7 @@ function registerBus(on, state) {
       concern("fork-ask", ForkStepInputSchema, {
         before: (input) => forkStepRequested(state, input)
       }),
-      concern("agy-wake", AgyStepInputSchema, {
+      concern("conversation-append", LoopStepInputSchema, {
         before: (input) => loopStepped(state, input)
       })
     ]);
@@ -4836,12 +4838,12 @@ function registerBus(on, state) {
       when: subagent,
       before: (input) => subagentTurnStarted($, state, input)
     }),
-    concern("agy-wake", AgyLoopInputSchema, {
+    concern("conversation-append", LoopInputSchema, {
       before: (input) => loopTurnStarted(state, input)
     }),
-    concern("agy", AgyTurnInputSchema, {
+    concern("conversation-append", LoopInputSchema, {
       when: subagent,
-      before: (input) => agyTurnStarted($, state, input)
+      before: (input) => appendHeldTexts($, state, input)
     }),
     concern("agy", AgyTurnInputSchema, {
       when: mainThread,
@@ -4871,7 +4873,7 @@ function registerBus(on, state) {
       when: subagent,
       before: (input) => forkTurnEnded(state, input)
     }),
-    concern("agy-wake", AgyTurnEndInputSchema, {
+    concern("conversation-append", LoopTurnEndInputSchema, {
       before: (input) => loopTurnEnded($, state, input)
     })
   ])).catch(async (_$, e, next) => next(e));
@@ -4883,7 +4885,7 @@ function registerBus(on, state) {
       when: isMainMailboxRow,
       after: (input) => noteIdleNotifications($, input)
     }),
-    concern("agy-wake", AgyRowInputSchema, {
+    concern("conversation-append", LoopRowInputSchema, {
       when: (input) => input.door === "tool-result",
       before: (input) => toolResultHeard(state, input)
     })
@@ -5328,8 +5330,7 @@ function newState() {
   return {
     ...newLifecycleState(),
     ...newPipeState(),
-    ...newAgyNoticeState(),
-    ...newAgyWakeState(),
+    ...newConversationAppendState(),
     ...newAgyToolState(),
     ...newPromptSendState(),
     ...newFactsState(),

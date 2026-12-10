@@ -5,14 +5,12 @@
 // calls go to the daemon's `agy_run` / `agy_status` / `agy_abort`, on the
 // module's pipe as the session (module-pipe.ts, DR-0071 §6 stage 3).
 //
-// A response comes back later as the daemon's `notice.append`: appended into
-// the conversation that asked (K11, K14). A waiting teammate or an ended
-// subagent refuses the append; its text is kept here and appended at that
-// agent's next `turn.start`, before `next` (K15), which the wake sent then
-// starts. A conversation the append went into is woken once it stopped
-// without a request that carried the response (K16, agy-wake.ts). The append
-// and the wake are appendToConversation's, which the module's other texts
-// put into a conversation share (DR-0077 §16).
+// A response comes back later as the daemon's `notice.append`: appended under
+// its mark into the conversation that asked (K11, K14), and the conversation
+// woken once it stopped without a request that carried the response (K16).
+// The append, the keeping for an agent whose loop does not run (K15) and the
+// wake are conversation-append.ts's, shared with the module's other texts
+// (DR-0077 §16).
 //
 // The tool's `model` and `effort` are shown as the choices of the daemon's
 // list of agy's models (§3): the tool is registered once the daemon gives
@@ -30,25 +28,14 @@ import {
   agyRefusalText,
   readAgyCall,
 } from "@ccmsg/protocol/agy";
-import { errorText, type Output, parseWith } from "@ccmsg/protocol/parse";
+import { errorText, parseWith } from "@ccmsg/protocol/parse";
 import { RefusalTextSchema } from "@ccmsg/protocol/peer-tools";
 import type { NoticeAppendArgs, NoticeAppendResult } from "@ccmsg/protocol/sidecar";
-import { type AgyWakeState, responseAppended, responseHeld, type WakeTo } from "./agy-wake.ts";
+import { type AppendHost, appendToConversation } from "./conversation-append.ts";
 import type { Engine } from "./engine.ts";
 import { type ForkState, isBtwFork } from "./fork-ask.ts";
 import { type PipeOpOutcome, type PipeState, pipeOp } from "./module-pipe.ts";
 import { AGY_DESCRIPTION } from "./tool-descriptions.ts";
-import type { TurnAbortState } from "./turn-abort.ts";
-
-/** The texts kept for agents whose append was refused, by agent id, appended
- * in order at the agent's next turn.start (K15). */
-export interface AgyNoticeState {
-  agyHeld: Map<string, string[]>;
-}
-
-export function newAgyNoticeState(): AgyNoticeState {
-  return { agyHeld: new Map() };
-}
 
 /** The choices the tool was last registered with, as one text (§3). */
 export interface AgyToolState {
@@ -130,20 +117,13 @@ function agyChoicesOf(asked: PipeOpOutcome): AgyModelsResponse | string {
   return `ccmsg の daemon が一覧を返さなかった: ${asked.text}`;
 }
 
-/** What `$.session.append` resolves to when a plugin above refused the row:
- * `{ deny }` with the reason, and nothing stored. */
-const AppendDenySchema = v.looseObject({ deny: v.optional(v.string()) });
-
-/** What Claude Code says when the id names no running loop (C10). */
-const NO_RUNNING_LOOP = "no running loop";
-
 /** notice.append: the response under its mark, into the main conversation
  * or the agent's (of the session `sid`), and the wake of it when it stopped
- * (agy-wake.ts). An agent whose loop does not run keeps it for its next
- * turn.start and is woken, and the answer says so (`not_running`). */
+ * (conversation-append.ts). An agent whose loop does not run keeps it for its
+ * next turn.start and is woken, and the answer says so (`not_running`). */
 export async function appendNotice(
   $: Engine,
-  state: AgyNoticeState & AgyWakeState & PipeState & TurnAbortState,
+  state: AppendHost,
   sid: string,
   args: NoticeAppendArgs,
 ): Promise<NoticeAppendResult> {
@@ -157,80 +137,9 @@ export async function appendNotice(
   );
 }
 
-/** `text` as it is, into the main conversation or the agent's (`to`, of the
- * session `to.sid`): agy's responses (appendNotice) and any text the module
- * puts into a conversation itself (DR-0077 §16). With `wake`, the loop is
- * woken when it stopped without a request that carried the text, as an agy
- * response is (DR-0066 §7, agy-wake.ts). Without, the text is only put in,
- * and the next turn that starts reads it; no turn is started for it (W16).
- * An agent whose loop does not run keeps it for its next turn.start (K15),
- * and the answer says so (`not_running`). */
-export async function appendToConversation(
-  $: Engine,
-  state: AgyNoticeState & AgyWakeState & PipeState & TurnAbortState,
-  to: WakeTo,
-  text: string,
-  options: { wake: boolean },
-): Promise<NoticeAppendResult> {
-  const { agentId } = to;
-  try {
-    const appended = parseWith(
-      AppendDenySchema,
-      await $.session.append({
-        message: { type: "user", content: [{ type: "text", text }] },
-        ...(agentId !== undefined ? { agentId } : {}),
-      }),
-    );
-    // A plugin above refused it: nothing went in, so nothing is watched.
-    if (appended.ok && appended.value.deny !== undefined) {
-      $.ui.log(`ccmsg: notice.append refused: ${appended.value.deny}`, { to: "debug" });
-      return { outcome: "not_delivered", reason: "refused" };
-    }
-  } catch (e) {
-    const why = errorText(e);
-    if (agentId !== undefined && why.includes(NO_RUNNING_LOOP)) {
-      const held = state.agyHeld.get(agentId) ?? [];
-      state.agyHeld.set(agentId, [...held, text]);
-      if (options.wake) responseHeld($, state, { sid: to.sid, agentId });
-      return { outcome: "not_delivered", reason: "not_running" };
-    }
-    $.ui.log(`ccmsg: notice.append refused: ${why}`, { to: "debug" });
-    return {
-      outcome: "not_delivered",
-      reason: why.includes(NO_RUNNING_LOOP) ? "not_running" : "refused",
-    };
-  }
-  if (options.wake) responseAppended($, state, to);
-  return { outcome: "appended" };
-}
-
+/** What the tool's part of turn.start reads: which loop's turn it is (absent
+ * on main). */
 export const AgyTurnInputSchema = v.looseObject({ agentId: v.optional(v.string()) });
-
-/** An agent's turn starts: what was kept for it goes in now, so the turn's
- * first request carries it, ahead of the wake (K15, C10). */
-export async function agyTurnStarted(
-  $: Engine,
-  state: AgyNoticeState,
-  input: Output<typeof AgyTurnInputSchema>,
-): Promise<void> {
-  const agentId = input.agentId;
-  if (agentId === undefined) return;
-  const held = state.agyHeld.get(agentId);
-  if (held === undefined) return;
-  state.agyHeld.delete(agentId);
-  for (const text of held) {
-    try {
-      await $.session.append({
-        message: { type: "user", content: [{ type: "text", text }] },
-        agentId,
-      });
-    } catch (e) {
-      $.ui.log(`ccmsg: an agy response for ${agentId} was not appended: ${errorText(e)}`, {
-        to: "debug",
-      });
-    }
-  }
-}
 
 // --- the tool ------------------------------------------------------------------
 

@@ -332,7 +332,7 @@ module は `$.process.open` で ccmsg CLI のサブコマンドを起動し、`c
 - module は、封筒 (§5 の項目を書いた先頭の行) と本文を 1 つの文にして、`$.session.append` で本体の会話に足す。daemon を通さないため、daemon が居ない間も通知は会話に入る
 - 足した時に本体が turn の外に居れば、起床メッセージ (本文 `.` のみ) で turn を始める。本体へは module が daemon に依頼し、daemon が peer の socket に書く (op `agy_wake` と同じ書き込み、DR-0066 §7・K17)。daemon が居ない間は起こせず、通知は次に始まった turn の最初の request に載る
 - turn の間に足した通知は、その turn の次の request に載る。含まれたと確認できないまま turn が終わった時は起床メッセージで次の turn を始め、ユーザの中断で終わった turn では起こさない (DR-0066 §7 の判定と期限をそのまま使う、W6)
-- agy の応答のための仕組み (`hooks/agy.ts` の `appendNotice`、`hooks/agy-wake.ts`) を、module が本体の会話に足す文に共用できる形にして使う。共用の関数は `hooks/agy.ts` の `appendToConversation($, state, to, text, { wake })` で、`appendNotice` もこれを呼ぶ。通知は `wake: true`、登録の終わりの文 (W16) は `wake: false` で足す
+- agy の応答と共用の仕組みで足す。共用の関数は `hooks/conversation-append.ts` の `appendToConversation($, state, to, text, { wake })` で、agy の応答 (`hooks/agy.ts` の `appendNotice`) もこれを呼ぶ。通知は `wake: true`、登録の終わりの文 (W16) は `wake: false` で足す
 - §5 の「封筒」は、この先頭の行を指すものと読む。peer 注入の封筒 (`<cross-session-message>`、DR-0034 §2) は使わない (W5)
 - §10 の「通知として届いた」は、`$.session.append` が成功したことを指す (W7、DR-0066 §7 の配送成功の判定と同じ)。読まれたかは見ない
 - 登録の終わりの文 (WT-Q14) も、登録を実行していた module が同じ経路で本体の会話に足す。ただし起床のメッセージは送らず、turn を始めない (W16)。daemon が止めた時 (tool の `abort`、Web UI の停止) は、実行の停止の依頼が `reason` を運ぶ。実行しているセッションが無い登録の終わりでは、足す先が無い
@@ -408,7 +408,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 | W3 | 子プロセスは機械的な処理 (起動・停止・区切り・ANSI・ファイル・ハッシュ) のみを持ち、判断 (起動の時刻、`notify`、`debounce` / `throttle` / `queue`、`fail_after`、封筒) は module が持つ。通知の本文は標準出力とし、標準エラーは §6 の失敗の通知の先頭の数行にのみ使う | DR-0071 §2・§3 の分担。判断が 1 か所にあれば、通知の条件を変える時に子プロセスを変えずに済む。標準エラーは、issue が失敗の通知に限って挙げている | 確定 (統括 2026-12-10) |
 | W4 | `cmd` は `/bin/sh -c` に渡す | `$.process` は argv をそのまま実行し shell を挟まない (rules リポの reference `claude-mods/dollar-api`) ため、shell は子プロセスが選ぶ。`/bin/sh` なら利用者の shell の設定ファイルに依らず、Claude Code のプロセスの環境だけで結果が決まる | 確定 (統括 2026-12-10) |
 | W5 | 通知は module が `$.session.append` で本体の会話に足し、止まっている時だけ起床メッセージで turn を始める (DR-0066 §7 の経路)。§5 の「封筒」は本文の前の先頭の行と読み、peer 注入の封筒は使わない。§5 の「`send` と同じ」は、止まっているセッションが peer の socket への書き込みで turn を始める点が同じ、と読む | peer 注入の封筒は Claude Code の peer の枠で「別のセッションからの文」として紹介され、§5 の「ピアの指示ではない」と食い違う (DR-0066 Alternatives「本体への応答を、封筒 (peer 注入) 1 本で届ける」と同じ理由)。skill は `ccmsg:` の封筒に `send` で返すよう教えている (DR-0039 §3)。`$.session.append` の文には Claude Code が「plugin からの文で、ユーザからではない」旨の行を前置する (DR-0066 C10)。本文が daemon を通らない (§2) | 確定 (統括 2026-12-10) |
-| W6 | 起こすかの判定は DR-0066 §7 と同じにする。turn の間に足した通知が含まれたと確認できないまま turn が終われば起こし、ユーザの中断で終わった turn では起こさない (その通知は次の turn で読まれる) | `hooks/agy-wake.ts` の判定を共用する。中断の直後に起こすと、ユーザが止めた本体を再開してしまう (DR-0066 §7) | 確定 (統括 2026-12-10) |
+| W6 | 起こすかの判定は DR-0066 §7 と同じにする。turn の間に足した通知が含まれたと確認できないまま turn が終われば起こし、ユーザの中断で終わった turn では起こさない (その通知は次の turn で読まれる) | `hooks/conversation-append.ts` の判定を共用する。中断の直後に起こすと、ユーザが止めた本体を再開してしまう (DR-0066 §7) | 確定 (統括 2026-12-10) |
 | W7 | §10 の「通知として届いた」は `$.session.append` の成功を指す | DR-0066 §7 の配送成功の判定と同じ。読まれたことを module が確かめる口は、次の request を待つしかない | 確定 (統括 2026-12-10) |
 | W8 | 登録簿 (登録の内容と id) の正本と id の採番は daemon が持ち、`run` / `abort` / `status` は daemon への op にする。`scope` が `"session"` の登録も daemon が保存する。daemon が居ない間は登録できない | §2「daemon は登録の内容を保存し」。§8 の登録は複数のセッションにまたがり、§12 の一覧と停止は daemon が答える。tool は daemon を起こさない (DR-0039 Consequences)。`$.store` に置くと、§9 の判定と Web UI のために同じ内容を daemon にも持つことになる | 確定 (統括 2026-12-10) |
 | W9 | 実行中の登録の状態 (§10 の項目) と `"changed"` の比較の前回の値の正本は、実行している module が持つ。daemon は module の報告と、接続し直した時の送り直しで写しを持ち (送り直しで上書きする)、再開・引き継ぎの依頼に含める | §10 の状態は「前回の通知を受け取ったセッションの id」を含み、セッションをまたいで続く。比較の値を引き継がないと、移動のたびに §1 の「最初の回も通知する」に当たる。daemon が居ない間も module は実行と通知を続ける (§16) ため、その間の変化を知るのは module だけである | 確定 (統括 2026-12-10) |
@@ -530,7 +530,7 @@ issue の議論で退けたもの。
 - 通知は会話の行として残り、後の request のたびに載る。変化の多い出力を見張る登録は、コンテキストを消費し続ける
 - セッションごとの常駐の子プロセスが、中継プロセスに加えて増える (数は段 1 で決まる)
 - protocol の `PROTOCOL_VERSION` の minor を上げる (tool・op・`module_request` の依頼の追加、[DR-0002](./DR-0002-daemon-supervision.md) §4)。tool の一覧が変わるため、走っているセッションには再起動まで `watch` が出ない
-- **変更対象の範囲**: hooks (tool の登録と handler、登録ごとの起動と判定、通知、`agy.ts` / `agy-wake.ts` の共用化)、CLI (watch の子プロセスのサブコマンド)、protocol (tool の入力のスキーマ、op、依頼、状態の形)、daemon (登録簿と保存、実行しているプロセスとの対応、状態の写し、`"cwd"` の移動、出力のファイルの削除、`session_status` への配信)、webui (Status 画面の一覧と停止)
+- **変更対象の範囲**: hooks (tool の登録と handler、登録ごとの起動と判定、通知、会話への追加と起床の共用化 (`conversation-append.ts`))、CLI (watch の子プロセスのサブコマンド)、protocol (tool の入力のスキーマ、op、依頼、状態の形)、daemon (登録簿と保存、実行しているプロセスとの対応、状態の写し、`"cwd"` の移動、出力のファイルの削除、`session_status` への配信)、webui (Status 画面の一覧と停止)
 
 ## 関連
 

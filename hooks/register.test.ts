@@ -74,8 +74,7 @@ import { lineSplitter, PIPE_REOPEN_MIN_MS, PIPE_REPLY_WAIT_MS } from "./module-p
 import { beginArgv } from "./session-lifecycle.ts";
 import { RENAME_WAIT_MS } from "./session-rename.ts";
 import { FORK_TURN_WAIT_MS, forksForPlugins } from "./fork-ask.ts";
-import { AGY_WAKE_DEADLINE_MS } from "./agy-wake.ts";
-import { appendToConversation } from "./agy.ts";
+import { appendToConversation, WAKE_DEADLINE_MS } from "./conversation-append.ts";
 import { agentMessage } from "./subagents.ts";
 import {
   DAEMON_GONE_POLL_DELAYS_MS,
@@ -5121,7 +5120,7 @@ describe("notice.append", () => {
     await step(fake, 1);
     await turnComplete(fake);
     expect(mainWakes(fake)).toEqual([]);
-    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS && !t.cancelled)).toEqual([]);
+    expect(fake.timers.filter((t) => t.ms === WAKE_DEADLINE_MS && !t.cancelled)).toEqual([]);
   });
 
   // turn.step の request は追加前に組み立て済みの可能性があるが、その次の request
@@ -5246,7 +5245,7 @@ describe("notice.append", () => {
 
   /** The deadlines not cancelled. */
   function activeDeadlines(fake: Fake): Timer[] {
-    return fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS && !t.cancelled);
+    return fake.timers.filter((t) => t.ms === WAKE_DEADLINE_MS && !t.cancelled);
   }
 
   /** A deadline passing: the fake clock's timer runs once. */
@@ -5264,7 +5263,7 @@ describe("notice.append", () => {
 
   /** The one deadline the append of a response set. */
   function deadlineOf(fake: Fake): Timer {
-    const deadline = fake.timers.find((t) => t.ms === AGY_WAKE_DEADLINE_MS && !t.cancelled);
+    const deadline = fake.timers.find((t) => t.ms === WAKE_DEADLINE_MS && !t.cancelled);
     if (deadline === undefined) throw new Error("no deadline");
     return deadline;
   }
@@ -5336,7 +5335,7 @@ describe("notice.append", () => {
     await turnAborted(fake, RUNNING);
     expect(mainWakes(fake)).toEqual([]);
     expect(fake.agentSends).toEqual([]);
-    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS && !t.cancelled)).toEqual([]);
+    expect(fake.timers.filter((t) => t.ms === WAKE_DEADLINE_MS && !t.cancelled)).toEqual([]);
   });
 
   // 中断の後: 追加済みの応答は会話に残り (module は削除も再追加もしない)、次にユーザが
@@ -5427,7 +5426,7 @@ describe("notice.append", () => {
     ]);
     await turnComplete(fake, WAITING);
     expect(fake.agentSends).toHaveLength(1);
-    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS && !t.cancelled)).toEqual([]);
+    expect(fake.timers.filter((t) => t.ms === WAKE_DEADLINE_MS && !t.cancelled)).toEqual([]);
   });
 
   // 起床メッセージの送信の失敗が分かった場合は、起床待ちにしない: 後続の応答が改めて
@@ -5637,7 +5636,7 @@ describe("notice.append", () => {
       result: { outcome: "not_delivered", reason: "refused" },
     });
     expect(mainWakes(fake)).toEqual([]);
-    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS)).toEqual([]);
+    expect(fake.timers.filter((t) => t.ms === WAKE_DEADLINE_MS)).toEqual([]);
   });
 
   // daemon との pipe の再接続中に turn が終了した: 名乗り直し時に再度リクエストする。
@@ -5675,7 +5674,7 @@ describe("notice.append", () => {
     await startedSession(fake);
     await append(fake, { mark: MARK, text: "{}" });
     expect(fake.logs).toContain(
-      `ccmsg: agy wake of ${fake.sid.value} failed: no run of the session took it`,
+      `ccmsg: wake of ${fake.sid.value} failed: no run of the session took it`,
     );
   });
 
@@ -5686,7 +5685,7 @@ describe("notice.append", () => {
     await startedSession(fake);
     await append(fake, { mark: MARK, text: "{}" });
     expect(fake.logs).toContain(
-      `ccmsg: agy wake of ${fake.sid.value} failed: invalid_args: unknown op`,
+      `ccmsg: wake of ${fake.sid.value} failed: invalid_args: unknown op`,
     );
   });
 
@@ -5697,7 +5696,7 @@ describe("notice.append", () => {
       send: async () => ({ isDelivered: false, reason: "no such agent" }),
     };
     await append(fake, { agentId: WAITING, mark: MARK, text: "a" });
-    expect(fake.logs).toContain(`ccmsg: agy wake of ${WAITING} not delivered: no such agent`);
+    expect(fake.logs).toContain(`ccmsg: wake of ${WAITING} not delivered: no such agent`);
   });
 });
 
@@ -5745,7 +5744,7 @@ describe("a text the module appends, not agy's (DR-0077 §16)", () => {
   }
 
   function activeDeadlines(fake: Fake): Timer[] {
-    return fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS && !t.cancelled);
+    return fake.timers.filter((t) => t.ms === WAKE_DEADLINE_MS && !t.cancelled);
   }
 
   const turnStart = (fake: Fake) =>
@@ -5853,7 +5852,7 @@ describe("a text the module appends, not agy's (DR-0077 §16)", () => {
     expect(await appendMain(fake, state, "end", false)).toEqual({ outcome: "appended" });
     expect(fake.appended).toEqual(["end"]);
     expect(mainWakes(fake)).toEqual([]);
-    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS)).toEqual([]);
+    expect(fake.timers.filter((t) => t.ms === WAKE_DEADLINE_MS)).toEqual([]);
   });
 
   test("one appended with no wake wakes nothing when the turn ends without it", async () => {
@@ -5863,7 +5862,7 @@ describe("a text the module appends, not agy's (DR-0077 §16)", () => {
     await appendMain(fake, state, "end", false);
     await turnEnd(fake, "answer");
     expect(mainWakes(fake)).toEqual([]);
-    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS)).toEqual([]);
+    expect(fake.timers.filter((t) => t.ms === WAKE_DEADLINE_MS)).toEqual([]);
   });
 
   // 起こさない足し方で、loop が走っていない agent に足した文: 起床メッセージを送らずに
@@ -5880,7 +5879,7 @@ describe("a text the module appends, not agy's (DR-0077 §16)", () => {
     await settle();
     expect(result).toEqual({ outcome: "not_delivered", reason: "not_running" });
     expect(fake.agentSends).toEqual([]);
-    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS)).toEqual([]);
+    expect(fake.timers.filter((t) => t.ms === WAKE_DEADLINE_MS)).toEqual([]);
     for (const agent of fake.agents) if (agent.id === WAITING) agent.status = "running";
     await fire(fake, "turn.start", { text: "", turnId: "t1", agentId: WAITING }, async () => ({}));
     expect(fake.agentAppends).toEqual([{ agentId: WAITING, text: "end" }]);
@@ -5895,7 +5894,7 @@ describe("a text the module appends, not agy's (DR-0077 §16)", () => {
       reason: "refused",
     });
     expect(mainWakes(fake)).toEqual([]);
-    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS)).toEqual([]);
+    expect(fake.timers.filter((t) => t.ms === WAKE_DEADLINE_MS)).toEqual([]);
   });
 });
 
