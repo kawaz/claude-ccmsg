@@ -109,6 +109,7 @@ created: 2026-12-08
 ### Web UI
 
 - Status 画面に登録の一覧を表示する。tool の `status` と同じ情報を表示し、停止の操作を置く
+- Web UI で登録を止めた時は、`abort` で終わった時と同じ形の終わりの文を会話に足すだけにし、理由の値 (`reason: "user_abort"` 等) で区別する。特別な仕組みは足さない (kawaz 2026-12-10、QUESTIONS WT-Q14)
 - 通知は会話に入るので transcript に載る。Status 画面は今までどおり transcript の行の照合で通知の行を拾い、`description` を名前にした項目として並べる。通知の本文のために別の保存や経路は設けない (kawaz 2026-12-10、QUESTIONS WT-Q11)
 
 ### 終了と再起動 (kawaz 2026-12-08、QUESTIONS WT-Q2)
