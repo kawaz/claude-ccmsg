@@ -4,8 +4,8 @@
 // none runs: `peers`, `agents`, `notify`, `stop`, `daemon start` / `restart`,
 // `sidecar begin` and `service run`. `status`, `daemon stop`, `secret` and
 // `sidecar pipe` only reach a running one, and `dump`, `origins`,
-// `launch-context`, `service register` / `unregister` / `status` and
-// `version` do not reach the daemon (DR-0002 §2).
+// `launch-context`, `service register` / `unregister` / `status`,
+// `sidecar watch` and `version` do not reach the daemon (DR-0002 §2).
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -50,6 +50,7 @@ import {
   writeSessionFile,
 } from "./session-begin.ts";
 import { runPipe } from "./pipe.ts";
+import { runWatchChild } from "./watch-child.ts";
 import { type AgentsFormat, agentsTable } from "./agents.ts";
 import { runSecretCommand } from "./secret.ts";
 import { runLaunchContext } from "./launch-context.ts";
@@ -300,14 +301,17 @@ async function runNotify(identity: Identity, req: RequestInput & { op: "notify" 
 // --- sidecar ---------------------------------------------------------------
 
 const SIDECAR_HELP = `ccmsg sidecar — what the ccmsg hooks module runs for its session: its
-start, and its connection to the daemon. Not for direct use.
+start, its connection to the daemon, and the commands it watches. Not for
+direct use.
 `;
 
-/** `ccmsg sidecar begin` (DR-0039 §2) and `ccmsg sidecar pipe` (DR-0071).
- * Both are the hooks module's: it runs the first when the session starts or
- * changes its id, and keeps the second open as its connection to the daemon,
- * which carries everything else between them (its tools' requests among
- * them). The help says no more than that on purpose (DR-0035 §4). */
+/** `ccmsg sidecar begin` (DR-0039 §2), `ccmsg sidecar pipe` (DR-0071) and
+ * `ccmsg sidecar watch` (DR-0077 §15). All are the hooks module's: it runs
+ * the first when the session starts or changes its id, keeps the second open
+ * as its connection to the daemon, which carries everything else between
+ * them (its tools' requests among them), and keeps the third open to run
+ * the commands of its `watch` tool. The help says no more than that on
+ * purpose (DR-0035 §4). */
 async function runSidecarCommand(args: string[]): Promise<void> {
   const { positionals, opts } = parseArgs(args);
   if (opts.help === true) {
@@ -322,9 +326,13 @@ async function runSidecarCommand(args: string[]): Promise<void> {
     await runSidecarPipe(positionals.slice(1), opts);
     return;
   }
+  if (positionals[0] === "watch") {
+    await runSidecarWatch(positionals.slice(1), opts);
+    return;
+  }
   const given = positionals[0] === undefined ? "no subcommand" : `'${positionals[0]}'`;
   process.stderr.write(
-    `ccmsg sidecar: ${given}: the subcommands are begin and pipe (see ccmsg sidecar --help)\n`,
+    `ccmsg sidecar: ${given}: the subcommands are begin, pipe and watch (see ccmsg sidecar --help)\n`,
   );
   process.exit(2);
 }
@@ -359,6 +367,38 @@ async function runSidecarPipe(
   // What the daemon wrote last goes out before the process does.
   process.stdout.write("", () => process.exit(0));
   return new Promise<never>(() => {});
+}
+
+/** `ccmsg sidecar watch`: run the commands of the module's `watch`
+ * registrations as its requests on standard input say, and write what they
+ * output and how they ended to standard output (DR-0077 §15). Ends when
+ * standard input ends or the process is signalled, stopping every command's
+ * process group first. Reaches no daemon. */
+async function runSidecarWatch(
+  positionals: string[],
+  opts: Record<string, string | boolean>,
+): Promise<never> {
+  const option = Object.keys(opts)[0];
+  const given = positionals[0] ?? (option !== undefined ? `--${option}` : undefined);
+  if (given !== undefined) {
+    process.stderr.write(`ccmsg sidecar watch: unexpected argument '${given}'\n`);
+    process.exit(2);
+  }
+  const ended = new AbortController();
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+    process.on(signal, () => ended.abort());
+  }
+  // A reader gone from standard output (the module's process) ends it too.
+  process.stdout.on("error", () => ended.abort());
+  await runWatchChild({
+    input: process.stdin,
+    write: (line) => {
+      process.stdout.write(line);
+    },
+    env: process.env,
+    signal: ended.signal,
+  });
+  process.exit(0);
 }
 
 /** `ccmsg sidecar begin --sid <sid> --cwd <dir>`: the session `<sid>` began
@@ -735,8 +775,8 @@ Commands:
                                after a graceful stop reported
                                terminated:false)
   sidecar                      What the ccmsg hooks module runs for its session:
-                               its start, and its connection to the daemon. Not
-                               for direct use
+                               its start, its connection to the daemon, and the
+                               commands it watches. Not for direct use
   origins [list]               List persisted extra allowed Origins (webui reverse proxy)
   origins add <origin>         Allow an Origin (e.g. "https://ccmsg.example.com"), effective immediately
   origins remove <origin>      Remove a persisted Origin

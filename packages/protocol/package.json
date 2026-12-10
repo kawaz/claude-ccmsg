@@ -23,7 +23,8 @@
     "./request-override": "./src/request-override.ts",
     "./say-command": "./src/say-command.ts",
     "./session-files": "./src/session-files.ts",
-    "./sidecar": "./src/sidecar.ts"
+    "./sidecar": "./src/sidecar.ts",
+    "./watch-child": "./src/watch-child.ts"
   },
   "dependencies": {
     "valibot": "^1.5.0"

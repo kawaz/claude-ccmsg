@@ -1,7 +1,8 @@
 // `ccmsg sidecar`: the CLI the hooks module runs for its session. Its
-// subcommands are `begin` (session-begin.test.ts) and `pipe` (pipe.test.ts);
-// with none, it is refused: the module keeps no child of its own beside its
-// pipe (DR-0071 §6 stage 4), and its `permit` tool asks on the pipe (stage 5).
+// subcommands are `begin` (session-begin.test.ts), `pipe` (pipe.test.ts) and
+// `watch` (watch-child.test.ts); any other, or none, is refused: the module
+// keeps no sidecar of its own beside its pipe (DR-0071 §6 stage 4), and its
+// `permit` tool asks on the pipe (stage 5).
 import { afterAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -54,7 +55,7 @@ describe("ccmsg sidecar", () => {
       const err = await new Response(proc.stderr).text();
       expect(await proc.exited).toBe(2);
       expect(err).toContain("begin");
-      expect(err).toContain("the subcommands are begin and pipe");
+      expect(err).toContain("the subcommands are begin, pipe and watch");
     });
   }
 });
