@@ -78,6 +78,14 @@ import { wireLine } from "./wire-line.ts";
 const SCAN_CHUNK_BYTES = 4 * 1024 * 1024;
 const MAX_PENDING_TOOL_USES = 1000;
 
+/** How many terminal task notifications the fold holds for tasks it has not
+ * seen launched (SessionStatusState.earlyTaskEnds). A held end is applied by
+ * the launch result of a call already in flight when the notification was
+ * written, normally the next few rows; the notifications held meanwhile are
+ * those of tasks launched before the transcript or outside this fold's view,
+ * which never find a launch and are only dropped by this bound. */
+export const MAX_EARLY_TASK_ENDS = 64;
+
 /** String prefilter before JSON.parse. Context usage and DR-0024 file path
  * inputs appear frequently, so they weaken the filter, but transcripts are only
  * a few thousand lines and parsing happens once plus incremental tail batches. */
@@ -157,6 +165,12 @@ export interface SessionStatusState {
   context?: SessionContextUsage;
   teammates: Map<string, TeammateState>;
   pendingToolUse: Map<string, PendingToolUse>;
+  /** Terminal task notifications for a task id neither `workflows` nor
+   * `background` holds yet, by task id. Claude Code can write the
+   * notification of a task that ended at once before the result of the call
+   * that launched it; the end is applied when that result adds the task
+   * (launchTask). Oldest first, at most MAX_EARLY_TASK_ENDS. */
+  earlyTaskEnds: Map<string, { status: string; ended_at: string }>;
   /** DR-0024 containment root, realpath-normalized. Undefined disables
    * touched-file collection fail-closed when the session root cannot be
    * resolved. */
@@ -191,6 +205,7 @@ export function createSessionStatusState(
     background: new Map(),
     teammates: new Map(),
     pendingToolUse: new Map(),
+    earlyTaskEnds: new Map(),
     containmentRoot,
     touchedFiles: new Map(),
     canonicalize,
@@ -738,6 +753,31 @@ function foldSendMessage(
   return true;
 }
 
+/** Add the task a launch result names to `tasks`, with the end a notification
+ * already gave it (earlyTaskEnds) when it would otherwise be running.
+ *
+ * A result whose launch time equals that of the entry `tasks` already has for
+ * the id is that same launch seen again, and leaves the entry as it is
+ * (ended or not): Claude Code rewrites earlier rows
+ * of the conversation (same uuid and timestamp) further down the transcript,
+ * while the queue-operation rows carrying the notifications are not rewritten,
+ * so taking the rewritten result would put an ended task back to running. A
+ * result launched at another time is a new launch of that task id. */
+function launchTask<T extends { task_id: string; status: string; started_at: string }>(
+  state: SessionStatusState,
+  tasks: Map<string, T>,
+  task: T,
+): boolean {
+  if (tasks.get(task.task_id)?.started_at === task.started_at) return false;
+  const end = state.earlyTaskEnds.get(task.task_id);
+  state.earlyTaskEnds.delete(task.task_id);
+  tasks.set(
+    task.task_id,
+    end !== undefined && task.status === "running" ? { ...task, ...end } : task,
+  );
+  return true;
+}
+
 /** A subagent an Agent call ran. One that runs in the background is running
  * until its task notification says otherwise; one the call waited for is done
  * with the status its result names, at the result's time. */
@@ -753,7 +793,7 @@ function foldSubagent(
   // `Explore`, custom agent name...). Absent when Claude Code omits it from
   // the input row — keep the field optional rather than fabricate a value.
   const agentType = call.input.subagent_type;
-  state.background.set(result.agentId, {
+  return launchTask(state, state.background, {
     task_id: result.agentId,
     kind: "agent",
     description: call.input.description,
@@ -762,7 +802,6 @@ function foldSubagent(
     ...(agentType !== undefined ? { agent_type: agentType } : {}),
     ...(isAsync ? {} : { ended_at: timestamp }),
   });
-  return true;
 }
 
 function foldWorkflow(
@@ -779,7 +818,7 @@ function foldWorkflow(
   // has no `run_id` (drilldown disabled). See RUN_ID_RE for the exact
   // shape; the value is written back into `path.join` by
   // workflow-drilldown.ts, so no unvetted value ever reaches the fs.
-  state.workflows.set(taskId, {
+  return launchTask(state, state.workflows, {
     task_id: taskId,
     name: workflowName,
     summary,
@@ -787,7 +826,6 @@ function foldWorkflow(
     started_at: pending.timestamp,
     ...(RUN_ID_RE.test(runId) ? { run_id: runId } : {}),
   });
-  return true;
 }
 
 /** Fold the result of a pending call, read by the tool that was called. A
@@ -848,28 +886,26 @@ function applyToolResult(
     case "Monitor": {
       const read = parseWith(MonitorToolResultSchema, result);
       if (!read.ok || typeof read.value === "string") return false;
-      state.background.set(read.value.taskId, {
+      return launchTask(state, state.background, {
         task_id: read.value.taskId,
         kind: "monitor",
         description: call.input.description,
         status: "running",
         started_at: pending.timestamp,
       });
-      return true;
     }
     case "Bash": {
       const read = parseWith(BashToolResultSchema, result);
       if (!read.ok || typeof read.value === "string") return false;
       const taskId = read.value.backgroundTaskId;
       if (taskId === undefined) return false;
-      state.background.set(taskId, {
+      return launchTask(state, state.background, {
         task_id: taskId,
         kind: "bash",
         description: call.input.description,
         status: "running",
         started_at: pending.timestamp,
       });
-      return true;
     }
     default:
       return false;
@@ -1018,10 +1054,30 @@ function foldNotification(state: SessionStatusState, row: QueueOperationRow): bo
   }
 
   const background = state.background.get(taskId);
-  if (!background) return false;
+  if (!background) {
+    holdEarlyTaskEnd(state, taskId, { status, ended_at: timestamp });
+    return false;
+  }
   if (background.status === status && background.ended_at === timestamp) return false;
   state.background.set(taskId, { ...background, status, ended_at: timestamp });
   return true;
+}
+
+/** Hold the end of a task not launched yet as the newest of earlyTaskEnds,
+ * dropping the oldest beyond MAX_EARLY_TASK_ENDS. Held ends are not part of
+ * the snapshot, so holding one changes nothing a client sees. */
+function holdEarlyTaskEnd(
+  state: SessionStatusState,
+  taskId: string,
+  end: { status: string; ended_at: string },
+): void {
+  state.earlyTaskEnds.delete(taskId);
+  state.earlyTaskEnds.set(taskId, end);
+  while (state.earlyTaskEnds.size > MAX_EARLY_TASK_ENDS) {
+    const oldest = state.earlyTaskEnds.keys().next().value;
+    if (typeof oldest !== "string") break;
+    state.earlyTaskEnds.delete(oldest);
+  }
 }
 
 /** Fold one candidate jsonl line. A line that does not read as a row is

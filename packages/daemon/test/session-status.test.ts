@@ -23,6 +23,7 @@ import {
   createSessionStatusState,
   createSessionStatusStore,
   externalReadAllowlist,
+  MAX_EARLY_TASK_ENDS,
   MAX_PINNED_SESSIONS,
   pinnedCanonicalizer,
   foldLine,
@@ -1062,6 +1063,206 @@ describe("session status fold (DR-0020 Phase 1)", () => {
         agent_type: "Explore",
       },
     ]);
+  });
+
+  describe("起動の結果の行より前に書かれた終了の通知", () => {
+    // 実 transcript では、すぐ終わった task の終了の通知 (queue-operation) が、その task を
+    // 起動した呼び出しの tool_result の行より前に書かれることがある。その通知は捨てず、
+    // 起動の結果で task を加える時に適用する。
+    test("Monitor / Bash / Agent は、起動の結果の前に来た通知の status と時刻で終了する", async () => {
+      const NOTIFIED = "2026-07-14T16:28:10.000Z";
+      const notified = (taskId: string, status: string): string =>
+        line(
+          queueOperationRow({
+            timestamp: NOTIFIED,
+            content:
+              `<task-notification>\n<task-id>${taskId}</task-id>\n` +
+              `<status>${status}</status>\n</task-notification>`,
+          }),
+        );
+      const result = await apply([
+        toolUse("mon", "Monitor", {
+          command: "tail -f run.log",
+          description: "watch run",
+          persistent: false,
+          timeout_ms: 1000,
+        }),
+        notified("b-monitor", "completed"),
+        toolResult("mon", { taskId: "b-monitor", timeoutMs: 1000, persistent: false }),
+        toolUse("bash", "Bash", { command: "true", description: "quick", run_in_background: true }),
+        notified("b-bash", "failed"),
+        toolResult("bash", { backgroundTaskId: "b-bash", stdout: "", stderr: "" }),
+        toolUse("agent", "Agent", {
+          description: "research",
+          prompt: "inspect",
+          run_in_background: true,
+          subagent_type: "Explore",
+        }),
+        notified("a-agent", "killed"),
+        toolResult("agent", {
+          agentId: "a-agent",
+          status: "async_launched",
+          description: "research",
+          isAsync: true,
+        }),
+      ]);
+      expect(result.background).toEqual([
+        {
+          task_id: "b-monitor",
+          kind: "monitor",
+          description: "watch run",
+          status: "completed",
+          started_at: START,
+          ended_at: NOTIFIED,
+        },
+        {
+          task_id: "b-bash",
+          kind: "bash",
+          description: "quick",
+          status: "failed",
+          started_at: START,
+          ended_at: NOTIFIED,
+        },
+        {
+          task_id: "a-agent",
+          kind: "agent",
+          description: "research",
+          status: "killed",
+          started_at: START,
+          ended_at: NOTIFIED,
+          agent_type: "Explore",
+        },
+      ]);
+    });
+
+    test("Workflow も、起動の結果の前に来た通知で終了する", async () => {
+      const result = await apply([
+        toolUse("wf-tool", "Workflow", { script: "" }),
+        taskNotification("w1", "completed"),
+        toolResult("wf-tool", {
+          status: "async_launched",
+          taskId: "w1",
+          workflowName: "build-flow",
+          runId: "wf_run",
+          summary: "Build workflow",
+        }),
+      ]);
+      expect(result.workflows).toEqual([
+        {
+          task_id: "w1",
+          name: "build-flow",
+          summary: "Build workflow",
+          status: "completed",
+          started_at: START,
+          ended_at: END,
+        },
+      ]);
+    });
+
+    test("起動と結び付かない通知は、新しい順に MAX_EARLY_TASK_ENDS 件までしか保持しない", async () => {
+      // 起動が transcript に無い task の通知 (幽霊) は起動の結果と結び付かない。保持は
+      // 件数で打ち切り、溢れた古い通知は後から起動の結果が来ても適用されない。
+      const ghosts = Array.from({ length: MAX_EARLY_TASK_ENDS }, (_, i) =>
+        taskNotification(`ghost-${i}`, "completed"),
+      );
+      const result = await apply([
+        ...monitorStart("b-old", "mon-old").slice(0, 1),
+        taskNotification("b-old", "completed"),
+        ...monitorStart("b-new", "mon-new").slice(0, 1),
+        ...ghosts.slice(1),
+        taskNotification("b-new", "completed"),
+        ...ghosts.slice(0, 1),
+        ...monitorStart("b-old", "mon-old").slice(1),
+        ...monitorStart("b-new", "mon-new").slice(1),
+      ]);
+      expect(result.background.map(({ task_id, status }) => ({ task_id, status }))).toEqual([
+        { task_id: "b-old", status: "running" },
+        { task_id: "b-new", status: "completed" },
+      ]);
+    });
+  });
+
+  describe("transcript の下流に書き直された起動の行", () => {
+    // Claude Code は会話の以前の行 (同じ uuid・timestamp の tool_use と tool_result) を
+    // transcript の下流に書き直すことがある (実 transcript 観測)。queue-operation の行は
+    // 書き直されないため、書き直された起動の結果で終了した task を running に戻さない。
+    test("終了した Bash / Agent / Workflow の起動の行が再び現れても、終了のまま残す", async () => {
+      const bash = [
+        toolUse("bash", "Bash", { command: "make", description: "build", run_in_background: true }),
+        toolResult("bash", { backgroundTaskId: "b-bash", stdout: "", stderr: "" }),
+      ];
+      const agent = [
+        toolUse("agent", "Agent", {
+          description: "research",
+          prompt: "inspect",
+          run_in_background: true,
+        }),
+        toolResult("agent", { agentId: "a-agent", status: "async_launched", isAsync: true }),
+      ];
+      const workflow = [
+        toolUse("wf-tool", "Workflow", { script: "" }),
+        toolResult("wf-tool", {
+          status: "async_launched",
+          taskId: "w1",
+          workflowName: "build-flow",
+          runId: "wf_run",
+          summary: "Build workflow",
+        }),
+      ];
+      const result = await apply([
+        ...bash,
+        ...agent,
+        ...workflow,
+        taskNotification("b-bash", "completed"),
+        taskNotification("a-agent", "completed"),
+        taskNotification("w1", "failed"),
+        ...bash,
+        ...agent,
+        ...workflow,
+      ]);
+      expect(
+        result.background.map(({ task_id, status, ended_at }) => ({ task_id, status, ended_at })),
+      ).toEqual([
+        { task_id: "b-bash", status: "completed", ended_at: END },
+        { task_id: "a-agent", status: "completed", ended_at: END },
+      ]);
+      expect(result.workflows[0]).toMatchObject({ task_id: "w1", status: "failed", ended_at: END });
+    });
+
+    test("同じ task id を別の呼び出しで起動し直した結果は running にする", async () => {
+      // 書き直しは元の tool_use と同じ timestamp を持つ。起動の時刻が違う結果は、同じ
+      // task id の新しい起動として扱う。
+      const LATER = "2026-07-14T16:30:00.000Z";
+      const result = await apply([
+        toolUse("agent", "Agent", {
+          description: "research",
+          prompt: "inspect",
+          run_in_background: true,
+        }),
+        toolResult("agent", { agentId: "a-agent", status: "async_launched", isAsync: true }),
+        taskNotification("a-agent", "completed"),
+        toolUse(
+          "agent-again",
+          "Agent",
+          { description: "resume", prompt: "go on", run_in_background: true },
+          LATER,
+        ),
+        toolResult(
+          "agent-again",
+          { agentId: "a-agent", status: "async_launched", isAsync: true },
+          LATER,
+        ),
+      ]);
+      expect(result.background).toEqual([
+        {
+          task_id: "a-agent",
+          kind: "agent",
+          description: "resume",
+          status: "running",
+          started_at: LATER,
+        },
+      ]);
+    });
   });
 
   test("TaskStop の成功 result は対応する background を stopped にする", async () => {
