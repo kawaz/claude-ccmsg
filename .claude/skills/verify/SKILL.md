@@ -45,6 +45,8 @@ cwd=$(cd "$cwd" && pwd -P)
 jq -n --arg p "$cwd" '{theme:"dark",hasCompletedOnboarding:true,projects:{($p):{hasTrustDialogAccepted:true}}}' > "$config_dir/.claude.json"
 ```
 
+When deriving `$config_dir/settings.json` from a real one, drop `apiKeyHelper`, the `ANTHROPIC_*` keys of `env`, `enabledPlugins`, and `extraKnownMarketplaces`, and load the module under test with `--plugin-dir <workspace>`. Copied `enabledPlugins` / `extraKnownMarketplaces` make Claude Code install the published plugins into the test config dir in the background: the install reloads every module mid-run and the published ccmsg starts its own daemon (`docs/findings/2026-12-10-watch-child-process.md`).
+
 ### With a real (logged-in) config dir
 
 Do not overwrite the real `.claude.json`. Instead, borrow a pre-trusted cwd from the pool and release it when finished:
