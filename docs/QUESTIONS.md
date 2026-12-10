@@ -20,13 +20,6 @@
 
 ## 裁定待ち
 
-### WT-Q8 同じセッションの 2 つのプロセスのうち、`watch` の登録を実行している側が先に終わった時
-
-同じ session id を誤って 2 つのプロセスで resume した時は、後から起動した側は `watch` に関して何もしない (kawaz 2026-12-09、[issue](issue/2026-12-08-watch-tool-command-output-to-context.md))。その後、登録を実行している側が先に終わり、後から起動した側だけが残った場合。
-
-- [ ] a: 残った側へ登録を移す (推し)。その時点でもう重複ではないので、残った側を resume と同じに扱う。移さないと、残った側を閉じて resume し直すまで止まったままになる
-- [ ] b: 移さない。重複で起動した側は最後まで何もしない
-
 ### NS-Q1 エージェントツリーで、subagent が動作中か・終了したかを何で決めるか
 
 孫以下の subagent が、時間のかかる tool の実行中に 2 分で「終了」と表示される問題 ([issue](issue/2026-12-08-nested-subagent-stopped-by-mtime.md))。イベントを確認した結果 ([findings](findings/2026-12-09-subagent-start-stop-events.md))、`SubagentStop` は kill で届かず 1 回の run で 2 回来ることもあるため終了の合図に使えない。一方、module は既に「いま turn を実行中の subagent」の一覧 (agentId 付きの `turn.start` / `turn.complete` から作る。kill でも外れる) を daemon に送っており、エージェントツリーだけがそれを使っていない。
