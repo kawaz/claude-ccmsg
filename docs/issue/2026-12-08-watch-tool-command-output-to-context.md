@@ -166,6 +166,11 @@ created: 2026-12-08
 - 32 KiB を超えた出力のファイルは、登録を持つセッションが終わってから 1 時間後に消す
 - `matcher` と `ignores` は設けない。比較から除きたい部分はコマンドの側で落とす (正規表現の方言が曖昧なため)。`changed` は出力の全文 (ANSI を除いて trim したもの) で比べる
 
+### 名前の変更 (kawaz 2026-12-10)
+
+- `message.unit` を `message.boundary` にする (値は `"line"` / `{ idle: Duration }` / `"run"` のまま)
+- `timeout` は 1 回の実行の上限か登録の期限か曖昧なため名前を変える。統括の案は `run_timeout` (登録の直下、`cmd` の隣。登録の期限は `until`)
+
 ## 未決
 
 - `when: always` で `interval` を指定しないコマンドが異常終了した時の次の起動 (QUESTIONS の WT-Q6 a-1 / a-2。`interval` を指定した場合は `interval` のままとすることに決定、kawaz 2026-12-09)
