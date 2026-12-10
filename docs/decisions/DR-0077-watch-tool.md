@@ -327,6 +327,42 @@ module は `$.process.open` で ccmsg CLI のサブコマンドを起動し、`c
 
 `$.process` は argv をそのまま実行し shell を挟まないため、`cmd` は子プロセスが `/bin/sh -c` に渡して実行する (W4)。環境は Claude Code のプロセスの環境を継ぐため、セッションの起動時に適用された direnv の環境がそのまま渡る (§2)。
 
+#### 子プロセスと module の間の行 (段 1 で決めた形)
+
+サブコマンドは引数の無い `ccmsg sidecar watch` で、daemon には接続しない。module は標準入力に依頼を、子は標準出力に出来事を、それぞれ 1 行 1 JSON で書く。スキーマは `packages/protocol/src/watch-child.ts` (`WatchChildRequestSchema` / `WatchChildEventSchema`) が正本で、どの行も登録の id を持つ。1 つの子が任意の数の登録を扱え、同じ id の実行は同時に 1 つである。子をセッションに 1 つにするか登録ごとにするかは段 3 で決める。
+
+module から子へ:
+
+| `op` | 項目 | 子がすること |
+|---|---|---|
+| `start` | `id`、`cmd`、`cwd`、`dir`、`boundary` (`"line"` / `"run"` / `{ idle_ms }`)、`run_timeout_ms` (省略可)、`state` (オブジェクト) | `state` を状態のファイルに書き、`cmd` を 1 回実行する。同じ id の実行中は `refused` を返す |
+| `stop` | `id` | その id の実行を止める (実行中でなければ何もしない) |
+| `forget` | `id`、`dir` | `stop` と同じく止め、状態のファイルを消す (登録が消えた時) |
+
+子から module へ:
+
+| `ev` | 項目 | いつ |
+|---|---|---|
+| `started` | `id`、`at`、`pid` (shell の pid で process group の番号)、`state_path` | `cmd` を起動した時 |
+| `message` | `id`、`at`、`bytes`、`hash`、`body` (`{ text }` か `{ file, kept_bytes }`) | 1 回分を区切った時。1 つの実行の `message` は `started` と `exit` の間に順に並ぶ |
+| `exit` | `id`、`at`、`code`、`signal`、`killed_by` (`"run_timeout"` / `"stop"` / `null`)、`stderr_head` | 実行が終わり、最後の 1 回分を送った後 |
+| `start_failed` | `id`、`at`、`error` | 状態のファイルを書けない、または shell を起動できない時。`started` と `exit` は来ない |
+| `refused` | `id` (省略可)、`reason` | 読めない行、実行中の id への `start`、状態のファイルを消せなかった `forget` (実行は止める) |
+
+- 時間は module が `Duration` を ms に直して渡し、時刻 (`at`) は epoch ms である
+- `bytes` は ANSI のエスケープを除いた UTF-8 のバイト数、`hash` は ANSI のエスケープを除いて trim した全文の SHA-256 (16 進) である。どちらも 5 MiB で捨てた部分を含む全文から求める
+- `body` は、32 KiB (32768 バイト) 以内なら本文 (`text`)、超えたらファイルのパスと残したバイト数 (`kept_bytes`) である。ファイルは `dir` の下の `<id>-<UTC の時刻>-<8 桁の 16 進>.txt` (0600) で、先頭の 5 MiB を文字の境目で切って残す。`kept_bytes` が `bytes` より小さければ切り詰めている
+- 状態のファイルは `<dir>/<id>.state.json` (`watchStatePath`、0600) で、隣の一時ファイルに書いてから rename する。`dir` が無ければ 0700 で作る。`dir` は §19 の書いたプロセスごとのディレクトリで、module が渡す
+- `cmd` は `/bin/sh -c` で、`cwd` で、自身の process group (setsid) で実行し、標準入力は `/dev/null` である。環境は子の環境に `CCMSG_WATCH_STATE` を足したものである
+- 区切りの細則
+  - `"line"`: 改行を含めて 1 行を 1 回分にする。最後の改行の後に残った出力は、実行の終わりに 1 回分にする
+  - `"run"`: 実行の終わりに全体を 1 回分にする。出力が無くても空の 1 回分を送る
+  - `{ idle_ms }`: 出力が `idle_ms` 途切れた時、または 1 回分の始まりから 60 秒経った時に、最後の改行の後で切る。来ている途中の行は次の 1 回分に回す。ただし 32 KiB を超える 1 行は手元に溜めず、その行の途中で来た区切りはその行の終わりで切る。出力が来ても ANSI のエスケープだけなら、途切れとは数えない
+- ANSI のエスケープとして除くのは、CSI (`ESC [` と 8 bit の CSI)、文字列の制御 (OSC / DCS / SOS / PM / APC を BEL か ST まで)、その他の `ESC` の並びである。`\r`・`\t`・文字列の外の BEL 等の制御文字は残す。改行等で途切れた並びはそこで終わり、その文字は残す
+- `stderr_head` は標準エラーの先頭の 10 行 (4 KiB まで) で、ANSI のエスケープを除く。標準エラーは 1 回分にしない
+- 止め方: process group に SIGTERM を送り、shell が終わり出力が閉じるか 1 秒経ったら SIGKILL を送る。`stop` / `forget` と `run_timeout_ms` に加え、shell が自分で終わった時もその group の残り (バックグラウンドに回したもの) を同じ手順で止める。標準入力の終わり、または子への SIGTERM / SIGINT / SIGHUP では、全部の実行の group を同じ手順で止めてから終わる。`setsid` 等で group を抜けたプロセスは対象外である
+- 実機の確認 ([findings 2026-12-10-watch-child-process](../findings/2026-12-10-watch-child-process.md)): `/exit`・Claude Code の SIGKILL・hot reload のどれでも、子は終わり、`cmd` の shell とバックグラウンドの `sleep` は 50 ms 以内に残らなかった
+
 ### 16. 通知を会話に足し、turn を始める (W5〜W7)
 
 - module は、封筒 (§5 の項目を書いた先頭の行) と本文を 1 つの文にして、`$.session.append` で本体の会話に足す。daemon を通さないため、daemon が居ない間も通知は会話に入る
@@ -528,7 +564,7 @@ issue の議論で退けたもの。
 - 登録簿の記録が残ったまま同じ pid が別のプロセスに再利用された時の取り違えの性質は、DR-0071 §4 と変わらない (issue `2026-11-27-http-op-peer-pid-reuse`)
 - 待機中のセッションに通知が届くたびに、本文 `.` のみの起床メッセージが peer の文として会話に入る (DR-0066 §7 と同じ)
 - 通知は会話の行として残り、後の request のたびに載る。変化の多い出力を見張る登録は、コンテキストを消費し続ける
-- セッションごとの常駐の子プロセスが、中継プロセスに加えて増える (数は段 1 で決まる)
+- セッションごとの常駐の子プロセスが、中継プロセスに加えて増える (1 つの子が任意の数の登録を扱える形にしたため、数は段 3 で決まる)
 - protocol の `PROTOCOL_VERSION` の minor を上げる (tool・op・`module_request` の依頼の追加、[DR-0002](./DR-0002-daemon-supervision.md) §4)。tool の一覧が変わるため、走っているセッションには再起動まで `watch` が出ない
 - **変更対象の範囲**: hooks (tool の登録と handler、登録ごとの起動と判定、通知、会話への追加と起床の共用化 (`conversation-append.ts`))、CLI (watch の子プロセスのサブコマンド)、protocol (tool の入力のスキーマ、op、依頼、状態の形)、daemon (登録簿と保存、実行しているプロセスとの対応、状態の写し、`"cwd"` の移動、出力のファイルの削除、`session_status` への配信)、webui (Status 画面の一覧と停止)
 
