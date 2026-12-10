@@ -10,7 +10,9 @@
 // subagent refuses the append; its text is kept here and appended at that
 // agent's next `turn.start`, before `next` (K15), which the wake sent then
 // starts. A conversation the append went into is woken once it stopped
-// without a request that carried the response (K16, agy-wake.ts).
+// without a request that carried the response (K16, agy-wake.ts). The append
+// and the wake are appendToConversation's, which the module's other texts
+// put into a conversation share (DR-0077 §16).
 //
 // The tool's `model` and `effort` are shown as the choices of the daemon's
 // list of agy's models (§3): the tool is registered once the daemon gives
@@ -31,7 +33,7 @@ import {
 import { errorText, type Output, parseWith } from "@ccmsg/protocol/parse";
 import { RefusalTextSchema } from "@ccmsg/protocol/peer-tools";
 import type { NoticeAppendArgs, NoticeAppendResult } from "@ccmsg/protocol/sidecar";
-import { type AgyWakeState, responseAppended, responseHeld } from "./agy-wake.ts";
+import { type AgyWakeState, responseAppended, responseHeld, type WakeTo } from "./agy-wake.ts";
 import type { Engine } from "./engine.ts";
 import { type ForkState, isBtwFork } from "./fork-ask.ts";
 import { type PipeOpOutcome, type PipeState, pipeOp } from "./module-pipe.ts";
@@ -145,8 +147,32 @@ export async function appendNotice(
   sid: string,
   args: NoticeAppendArgs,
 ): Promise<NoticeAppendResult> {
-  const text = `${args.mark}\n${args.text}`;
   const { agentId } = args;
+  return appendToConversation(
+    $,
+    state,
+    { sid, ...(agentId !== undefined ? { agentId } : {}) },
+    `${args.mark}\n${args.text}`,
+    { wake: true },
+  );
+}
+
+/** `text` as it is, into the main conversation or the agent's (`to`, of the
+ * session `to.sid`): agy's responses (appendNotice) and any text the module
+ * puts into a conversation itself (DR-0077 §16). With `wake`, the loop is
+ * woken when it stopped without a request that carried the text, as an agy
+ * response is (DR-0066 §7, agy-wake.ts). Without, the text is only put in,
+ * and the next turn that starts reads it; no turn is started for it (W16).
+ * An agent whose loop does not run keeps it for its next turn.start (K15),
+ * and the answer says so (`not_running`). */
+export async function appendToConversation(
+  $: Engine,
+  state: AgyNoticeState & AgyWakeState & PipeState & TurnAbortState,
+  to: WakeTo,
+  text: string,
+  options: { wake: boolean },
+): Promise<NoticeAppendResult> {
+  const { agentId } = to;
   try {
     const appended = parseWith(
       AppendDenySchema,
@@ -165,7 +191,7 @@ export async function appendNotice(
     if (agentId !== undefined && why.includes(NO_RUNNING_LOOP)) {
       const held = state.agyHeld.get(agentId) ?? [];
       state.agyHeld.set(agentId, [...held, text]);
-      responseHeld($, state, { sid, agentId });
+      if (options.wake) responseHeld($, state, { sid: to.sid, agentId });
       return { outcome: "not_delivered", reason: "not_running" };
     }
     $.ui.log(`ccmsg: notice.append refused: ${why}`, { to: "debug" });
@@ -174,7 +200,7 @@ export async function appendNotice(
       reason: why.includes(NO_RUNNING_LOOP) ? "not_running" : "refused",
     };
   }
-  responseAppended($, state, { sid, ...(agentId !== undefined ? { agentId } : {}) });
+  if (options.wake) responseAppended($, state, to);
   return { outcome: "appended" };
 }
 

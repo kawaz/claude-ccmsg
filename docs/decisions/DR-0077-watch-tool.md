@@ -332,7 +332,7 @@ module は `$.process.open` で ccmsg CLI のサブコマンドを起動し、`c
 - module は、封筒 (§5 の項目を書いた先頭の行) と本文を 1 つの文にして、`$.session.append` で本体の会話に足す。daemon を通さないため、daemon が居ない間も通知は会話に入る
 - 足した時に本体が turn の外に居れば、起床メッセージ (本文 `.` のみ) で turn を始める。本体へは module が daemon に依頼し、daemon が peer の socket に書く (op `agy_wake` と同じ書き込み、DR-0066 §7・K17)。daemon が居ない間は起こせず、通知は次に始まった turn の最初の request に載る
 - turn の間に足した通知は、その turn の次の request に載る。含まれたと確認できないまま turn が終わった時は起床メッセージで次の turn を始め、ユーザの中断で終わった turn では起こさない (DR-0066 §7 の判定と期限をそのまま使う、W6)
-- agy の応答のための仕組み (`hooks/agy.ts` の `appendNotice`、`hooks/agy-wake.ts`) を、module が本体の会話に足す文に共用できる形にして使う
+- agy の応答のための仕組み (`hooks/agy.ts` の `appendNotice`、`hooks/agy-wake.ts`) を、module が本体の会話に足す文に共用できる形にして使う。共用の関数は `hooks/agy.ts` の `appendToConversation($, state, to, text, { wake })` で、`appendNotice` もこれを呼ぶ。通知は `wake: true`、登録の終わりの文 (W16) は `wake: false` で足す
 - §5 の「封筒」は、この先頭の行を指すものと読む。peer 注入の封筒 (`<cross-session-message>`、DR-0034 §2) は使わない (W5)
 - §10 の「通知として届いた」は、`$.session.append` が成功したことを指す (W7、DR-0066 §7 の配送成功の判定と同じ)。読まれたかは見ない
 - 登録の終わりの文 (WT-Q14) も、登録を実行していた module が同じ経路で本体の会話に足す。ただし起床のメッセージは送らず、turn を始めない (W16)。daemon が止めた時 (tool の `abort`、Web UI の停止) は、実行の停止の依頼が `reason` を運ぶ。実行しているセッションが無い登録の終わりでは、足す先が無い

@@ -3587,9 +3587,12 @@ function agyChoicesOf(asked) {
 var AppendDenySchema = looseObject({ deny: optional(string()) });
 var NO_RUNNING_LOOP = "no running loop";
 async function appendNotice($, state, sid, args) {
-  const text = `${args.mark}
-${args.text}`;
   const { agentId } = args;
+  return appendToConversation($, state, { sid, ...agentId !== undefined ? { agentId } : {} }, `${args.mark}
+${args.text}`, { wake: true });
+}
+async function appendToConversation($, state, to, text, options) {
+  const { agentId } = to;
   try {
     const appended = parseWith(AppendDenySchema, await $.session.append({
       message: { type: "user", content: [{ type: "text", text }] },
@@ -3604,7 +3607,8 @@ ${args.text}`;
     if (agentId !== undefined && why.includes(NO_RUNNING_LOOP)) {
       const held = state.agyHeld.get(agentId) ?? [];
       state.agyHeld.set(agentId, [...held, text]);
-      responseHeld($, state, { sid, agentId });
+      if (options.wake)
+        responseHeld($, state, { sid: to.sid, agentId });
       return { outcome: "not_delivered", reason: "not_running" };
     }
     $.ui.log(`ccmsg: notice.append refused: ${why}`, { to: "debug" });
@@ -3613,7 +3617,8 @@ ${args.text}`;
       reason: why.includes(NO_RUNNING_LOOP) ? "not_running" : "refused"
     };
   }
-  responseAppended($, state, { sid, ...agentId !== undefined ? { agentId } : {} });
+  if (options.wake)
+    responseAppended($, state, to);
   return { outcome: "appended" };
 }
 var AgyTurnInputSchema = looseObject({ agentId: optional(string()) });

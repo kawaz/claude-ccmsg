@@ -48,6 +48,9 @@
 // が読み込み直されず状態が残るため、本体の監視と起床待ちを解除する (findings
 // 2026-10-15-mods-event-matrix-startup-resume-clear-compact)。応答は module の 1 回の
 // 読み込みの間のみ保持する。
+//
+// ここでの「応答」は agy の応答に限らない: module が agy.ts の appendToConversation で
+// 起こす足し方をした文 (DR-0077 §16 の watch の通知など) も、同じ監視と起床待ちで扱う。
 import * as v from "valibot";
 import { AgyWakeResponseTextSchema } from "@ccmsg/protocol/agy";
 import { errorText, type Output, parseWith } from "@ccmsg/protocol/parse";
@@ -63,7 +66,7 @@ export const AGY_WAKE_DEADLINE_MS = 5 * 60_000;
 
 /** 起床メッセージの宛先: 応答を追加したセッションと、subagent / teammate の loop
  * (本体では無し)。 */
-interface WakeTo {
+export interface WakeTo {
   /** 応答を追加したセッション: 起床メッセージはこのセッションにのみ送信する。 */
   sid: string;
   /** subagent / teammate の loop。本体では無し。 */

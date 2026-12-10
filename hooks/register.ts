@@ -32,7 +32,9 @@
 //   tools.ts              the send / say / peers / launch / permit /
 //                         comment_reply / agy tools
 //   agy.ts                the agy tool, and agy's responses appended
-//                         (notice.append), kept for an agent's turn.start
+//                         (notice.append), kept for an agent's turn.start;
+//                         the append and wake the module's other texts
+//                         share (appendToConversation)
 //   agy-wake.ts           whether a request carried an appended response,
 //                         and the wake of a loop that stopped without one
 //   event-samples.ts      samples of every event (`*`), the latest few of

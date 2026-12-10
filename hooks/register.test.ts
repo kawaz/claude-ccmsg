@@ -75,6 +75,7 @@ import { beginArgv } from "./session-lifecycle.ts";
 import { RENAME_WAIT_MS } from "./session-rename.ts";
 import { FORK_TURN_WAIT_MS, forksForPlugins } from "./fork-ask.ts";
 import { AGY_WAKE_DEADLINE_MS } from "./agy-wake.ts";
+import { appendToConversation } from "./agy.ts";
 import { agentMessage } from "./subagents.ts";
 import {
   DAEMON_GONE_POLL_DELAYS_MS,
@@ -5697,6 +5698,204 @@ describe("notice.append", () => {
     };
     await append(fake, { agentId: WAITING, mark: MARK, text: "a" });
     expect(fake.logs).toContain(`ccmsg: agy wake of ${WAITING} not delivered: no such agent`);
+  });
+});
+
+// module が自身で会話に足す文 (agy の応答でない文、DR-0077 §16): appendToConversation
+// で足した文は、起こす足し方では agy の応答と同じ判定 (DR-0066 §7 の表の本体の 2 行) で
+// 扱われ、起こさない足し方 (登録の終わりの文、W16) では足すだけで turn を始めない。
+//
+// 保証内容: 起こす足し方では、待機中の本体は足した直後に起床メッセージで起こし、turn の
+// 実行中の本体は、足した文が含まれたと確認できないまま turn が終われば起こし、含まれた
+// と確認できれば起こさず、ユーザの中断で終わった turn では起こさない。agy の応答と同じ
+// 監視と起床待ちを共有する (同じ turn の両方で 1 回だけ起こす)。起こさない足し方では、
+// 待機中でも turn の終わりでも起床メッセージを送らず、期限も設定しない。
+describe("a text the module appends, not agy's (DR-0077 §16)", () => {
+  const WAITING = "w1w2w3w4w5w6w7w8w";
+  const NOTE = "watch:1 から:\nout";
+
+  async function started(): Promise<{ fake: Fake; state: ModuleState }> {
+    const fake = fakeEngine({
+      daemon: async (body): Promise<JsonObject> =>
+        body.op === "agy_wake"
+          ? { ok: true, woken: true }
+          : { ok: false, error: { code: "x", msg: "x" } },
+    });
+    fake.agents.push({ id: WAITING, description: "d", type: "t", status: "idle" });
+    const state = await startedSession(fake);
+    return { fake, state };
+  }
+
+  /** The module appends `text` into the main conversation of the session now. */
+  async function appendMain(
+    fake: Fake,
+    state: ModuleState,
+    text: string,
+    wake: boolean,
+  ): Promise<unknown> {
+    const result = await appendToConversation(fake.$, state, { sid: fake.sid.value }, text, {
+      wake,
+    });
+    await settle();
+    return result;
+  }
+
+  function mainWakes(fake: Fake): { sid: string; body: JsonObject }[] {
+    return fake.asked.filter((a) => a.body.op === "agy_wake");
+  }
+
+  function activeDeadlines(fake: Fake): Timer[] {
+    return fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS && !t.cancelled);
+  }
+
+  const turnStart = (fake: Fake) =>
+    fire(fake, "turn.start", { text: "x", turnId: "t1" }, async () => ({ turnId: "t1" }));
+  const turnEnd = async (fake: Fake, reason: string) => {
+    await fire(fake, "turn.complete", { reason, turnId: "t1" }, async () => ({ text: "" }));
+    await settle();
+  };
+  const step = (fake: Fake, index: number) =>
+    fireStep(fake, { turnId: "t1", index, model: "m", messageCount: 1 }, [], {});
+  const toolResult = (fake: Fake) =>
+    fire(
+      fake,
+      "session.append",
+      {
+        door: "tool-result",
+        origin: { kind: "tool", tool: "Bash" },
+        uuid: "u1",
+        message: { type: "user", role: "user", content: [{ type: "text", text: "ok" }] },
+      },
+      async (e) => e,
+    );
+  const agyResponse = async (fake: Fake) => {
+    const before = fake.replies.length;
+    const args = { mark: "agyid:c1 から:", text: "{}" };
+    daemonAsks(fake, `${JSON.stringify({ v: 1, op: "notice.append", id: "n1", args })}\n`);
+    await nextReply(fake, before);
+    await settle();
+  };
+
+  test("goes into the main conversation as it is given, with no mark added", async () => {
+    const { fake, state } = await started();
+    expect(await appendMain(fake, state, NOTE, true)).toEqual({ outcome: "appended" });
+    expect(await appendMain(fake, state, "end", false)).toEqual({ outcome: "appended" });
+    expect(fake.appended).toEqual([NOTE, "end"]);
+  });
+
+  // 待機中の本体: 足した直後に、足したセッションとして起こす。
+  test("the main loop between turns is woken at once, as the session it was appended in", async () => {
+    const { fake, state } = await started();
+    await appendMain(fake, state, NOTE, true);
+    expect(mainWakes(fake)).toEqual([{ sid: fake.sid.value, body: { op: "agy_wake" } }]);
+    expect(activeDeadlines(fake)).toHaveLength(1);
+    await turnStart(fake);
+    expect(activeDeadlines(fake)).toEqual([]);
+  });
+
+  // turn の実行中に足し、その後の tool 結果の後の request が含んだ: 起こさない。
+  test("the main loop at work is not woken when a request after a tool result carries it", async () => {
+    const { fake, state } = await started();
+    await turnStart(fake);
+    await step(fake, 0);
+    await appendMain(fake, state, NOTE, true);
+    await toolResult(fake);
+    await step(fake, 1);
+    await turnEnd(fake, "answer");
+    expect(mainWakes(fake)).toEqual([]);
+    expect(activeDeadlines(fake)).toEqual([]);
+  });
+
+  // turn の実行中に足し、含まれたと確認できないまま turn が終わった: 起こす。
+  test("the main loop that ends its turn with no request after the append is woken then", async () => {
+    const { fake, state } = await started();
+    await turnStart(fake);
+    await step(fake, 0);
+    await appendMain(fake, state, NOTE, true);
+    expect(mainWakes(fake)).toEqual([]);
+    await turnEnd(fake, "answer");
+    expect(mainWakes(fake)).toEqual([{ sid: fake.sid.value, body: { op: "agy_wake" } }]);
+  });
+
+  // ユーザの中断で終わった turn: 起こさず、期限も取り消す。足した文は会話に残る。
+  test("a turn the person aborted wakes nothing, then or at the deadline", async () => {
+    const { fake, state } = await started();
+    await turnStart(fake);
+    await step(fake, 0);
+    await appendMain(fake, state, NOTE, true);
+    await turnEnd(fake, "aborted");
+    expect(mainWakes(fake)).toEqual([]);
+    expect(activeDeadlines(fake)).toEqual([]);
+    expect(fake.appended).toEqual([NOTE]);
+  });
+
+  // agy の応答と同じ監視を共有する: 同じ turn で含まれなかった両方で 1 回だけ起こす。
+  test("with an agy response not carried in the same turn, the loop is woken once", async () => {
+    const { fake, state } = await started();
+    await turnStart(fake);
+    await agyResponse(fake);
+    await appendMain(fake, state, NOTE, true);
+    await turnEnd(fake, "answer");
+    expect(mainWakes(fake)).toHaveLength(1);
+  });
+
+  // 起床待ちを共有する: agy の応答で起こした後、turn の開始までに足した文では起こさない。
+  test("a text reaching the main loop already woken by an agy response sends no wake", async () => {
+    const { fake, state } = await started();
+    await agyResponse(fake);
+    await appendMain(fake, state, NOTE, true);
+    expect(mainWakes(fake)).toHaveLength(1);
+  });
+
+  // 起こさない足し方 (W16): 待機中でも起こさず、監視も期限も持たない。
+  test("one appended with no wake wakes no loop between turns", async () => {
+    const { fake, state } = await started();
+    expect(await appendMain(fake, state, "end", false)).toEqual({ outcome: "appended" });
+    expect(fake.appended).toEqual(["end"]);
+    expect(mainWakes(fake)).toEqual([]);
+    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS)).toEqual([]);
+  });
+
+  test("one appended with no wake wakes nothing when the turn ends without it", async () => {
+    const { fake, state } = await started();
+    await turnStart(fake);
+    await step(fake, 0);
+    await appendMain(fake, state, "end", false);
+    await turnEnd(fake, "answer");
+    expect(mainWakes(fake)).toEqual([]);
+    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS)).toEqual([]);
+  });
+
+  // 起こさない足し方で、loop が走っていない agent に足した文: 起床メッセージを送らずに
+  // 保持し、その agent の次の turn.start で足す (K15 と同じ置き場)。
+  test("one appended with no wake for a waiting agent is kept for its next turn.start, and the agent is not woken", async () => {
+    const { fake, state } = await started();
+    const result = await appendToConversation(
+      fake.$,
+      state,
+      { sid: fake.sid.value, agentId: WAITING },
+      "end",
+      { wake: false },
+    );
+    await settle();
+    expect(result).toEqual({ outcome: "not_delivered", reason: "not_running" });
+    expect(fake.agentSends).toEqual([]);
+    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS)).toEqual([]);
+    for (const agent of fake.agents) if (agent.id === WAITING) agent.status = "running";
+    await fire(fake, "turn.start", { text: "", turnId: "t1", agentId: WAITING }, async () => ({}));
+    expect(fake.agentAppends).toEqual([{ agentId: WAITING, text: "end" }]);
+  });
+
+  // 上位の plugin に拒否された: 何も足されていないので、起こさない。
+  test("one a plugin above refused is not delivered and wakes nothing", async () => {
+    const { fake, state } = await started();
+    fake.$.session = { ...fake.$.session, append: async () => ({ deny: "no" }) };
+    expect(await appendMain(fake, state, NOTE, true)).toEqual({
+      outcome: "not_delivered",
+      reason: "refused",
+    });
+    expect(mainWakes(fake)).toEqual([]);
+    expect(fake.timers.filter((t) => t.ms === AGY_WAKE_DEADLINE_MS)).toEqual([]);
   });
 });
 
