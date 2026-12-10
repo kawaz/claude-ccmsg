@@ -354,6 +354,31 @@ describe("nothing left running (§15)", () => {
     await child.done;
   });
 
+  test("a process that left the group and holds the output: the run still ends", async () => {
+    const dir = tmpDir("ccmsg-wc-");
+    const line = lifeline(dir);
+    const gate = path.join(dir, "gate");
+    expect(Bun.spawnSync(["mkfifo", gate]).exitCode).toBe(0);
+    const child = inProcess({ killGraceMs: 100 });
+    // A sleep in a session of its own (out of the group), holding the
+    // standard output and the line. The shell waits on the gate until it
+    // left, then ends.
+    const escape = `perl -MPOSIX -e 'POSIX::setsid(); open(G, ">", $ARGV[0]); print G "out\\n"; close G; exec "sleep", "1000"' '${gate}' &`;
+    const cmd = `exec 3>'${path.join(dir, "line")}'; ${escape} echo $! >&3; read x < '${gate}'; echo ready >&3`;
+    child.send(startOf(dir, "w1", cmd));
+    const pids = await line.ready;
+    const exit = await child.next("exit", "w1");
+    expect(exit).toMatchObject({ code: 0, killed_by: null });
+    // It is beyond the child (§15): the test stops it.
+    const escaped = pids[0];
+    if (escaped === undefined) throw new Error("no pid");
+    expect(isGone(escaped)).toBe(false);
+    process.kill(escaped, "SIGKILL");
+    await line.gone;
+    child.end();
+    await child.done;
+  });
+
   test("the input ends: every run's group is stopped, and the child is done", async () => {
     const dir = tmpDir("ccmsg-wc-");
     const lines = [lifeline(tmpDir("ccmsg-wc-")), lifeline(tmpDir("ccmsg-wc-"))];
@@ -384,6 +409,21 @@ describe("nothing left running (§15)", () => {
 });
 
 describe("requests it does not act on", () => {
+  test("a forget whose state file cannot be removed: refused, and the child goes on", async () => {
+    const dir = tmpDir("ccmsg-wc-");
+    const watchDir = path.join(dir, "watch");
+    // A directory where the state file would be: rm without recursive fails.
+    fs.mkdirSync(path.join(watchDir, "w1.state.json"), { recursive: true });
+    const child = inProcess();
+    child.send({ op: "forget", id: "w1", dir: watchDir });
+    const refused = await child.next("refused", "w1");
+    expect(refused.reason).toContain("the state file was not removed");
+    child.send(startOf(dir, "w2", "echo still"));
+    expect((await child.next("message", "w2")).body).toEqual({ text: "still\n" });
+    child.end();
+    await child.done;
+  });
+
   test("a start while a run of the id is on, and a line that is no request, are refused", async () => {
     const dir = tmpDir("ccmsg-wc-");
     const line = lifeline(dir);

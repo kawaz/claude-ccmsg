@@ -192,6 +192,9 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
   const stop = (id: string): void => {
     const run = runs.get(id);
     if (run === undefined || run.killedBy !== null) return;
+    // The shell ended on its own: its group is being stopped already, and
+    // the run was not stopped by this.
+    if (run.proc.exitCode !== null || run.proc.signalCode !== null) return;
     run.killedBy = "stop";
     void stopGroup(run);
   };
@@ -212,7 +215,15 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
         return;
       case "forget":
         stop(request.id);
-        fs.rmSync(watchStatePath(request.dir, request.id), { force: true });
+        try {
+          fs.rmSync(watchStatePath(request.dir, request.id), { force: true });
+        } catch (e) {
+          send({
+            ev: "refused",
+            id: request.id,
+            reason: `the state file was not removed: ${errorText(e)}`,
+          });
+        }
         return;
     }
   };

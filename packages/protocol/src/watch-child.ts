@@ -184,8 +184,9 @@ export const WatchStartFailedEventSchema = v.strictObject({
   error: v.string(),
 });
 
-/** `refused`: a line the child did not act on: not a request it reads, or
- * a `start` while a run of the same `id` is on. */
+/** `refused`: a line the child did not act on: not a request it reads, a
+ * `start` while a run of the same `id` is on, or a `forget` whose state file
+ * could not be removed (its run is stopped all the same). */
 export const WatchRefusedEventSchema = v.strictObject({
   ev: v.literal("refused"),
   id: v.optional(WatchIdSchema),
