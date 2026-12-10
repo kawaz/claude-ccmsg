@@ -309,4 +309,4 @@ interface StatusArgs {
 
 ## 次に行うこと
 
-- 「確定したスキーマ」を元に DR を起草し、実装する (kawaz「それで進めて」2026-12-10)
+- [DR-0077](../decisions/DR-0077-watch-tool.md) の実装の段階に沿って実装する
