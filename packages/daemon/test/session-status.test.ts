@@ -872,7 +872,8 @@ describe("session status fold (DR-0020 Phase 1)", () => {
   test("起動記録の無い task-id への通知は幽霊エントリを作らない", async () => {
     // subscribe 前の全量 scan が必ず [0, size) を読むため、起動が transcript に無い
     // 通知は「このセッション外のタスク」(例: 別経路の注入)。workflows/background の
-    // どちらにも entry を作らず黙って捨てる。
+    // どちらにも entry を作らない (起動の結果が後から来た時のために上限付きで保持し、
+    // 来なければ上限で捨てる。snapshot には出ない)。
     const result = await apply([taskNotification("ghost-task", "completed")]);
     expect(result).toEqual({
       todos: [],
