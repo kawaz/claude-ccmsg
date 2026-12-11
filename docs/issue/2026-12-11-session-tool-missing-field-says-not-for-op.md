@@ -1,6 +1,8 @@
 ---
 title: tool session で必須の field が無い時に「この op には書けない field」と逆の文言で断る
-status: open
+status: resolved
+close_reason: implemented
+close_ref: kzvxqkov (fix(session-tool): 必須の field が無い時と op が受けない field の文を分け、…)
 category: bug
 created: 2026-12-11
 ---
@@ -11,7 +13,7 @@ created: 2026-12-11
 
 tool `session` に `{ op: "restart", sid: "<id>" }` (古い版の引数名) を渡すと、module が「session の入力が形に合わないので何もしていない: session_id: この op には書けない field」と返した。実際は `session_id` が無いのであり、「書けない」は逆の意味になる。エージェントは `session_id` を書いてはいけないと読み、正しい形に辿り着けない。
 
-## 原因の見当 (コードを読んだだけ、未確認)
+## 原因 (確認済み)
 
 `packages/protocol/src/session-tool.ts` の op ごとの schema は `v.strictObject(entries, NOT_FOR_THIS_OP)` で、第 2 引数の文言が、余分な field の時だけでなく、必須の field が無い時の issue にも使われているように見える。`sid` は `SessionFieldsSchema` (`v.object`) が先に落とすので、op の schema に届くのは `session_id` が無い入力になる。
 

@@ -6,7 +6,7 @@
 | 2026-09-19 | idea | idea | [replace-chat-refs-with-quotes](./2026-09-19-replace-chat-refs-with-quotes.md) | ccmsg room/メッセージ参照を引用形式に置き換える |  |
 | 2026-07-10 | design | idea | [webrtc-datachannel-transport](./2026-07-10-webrtc-datachannel-transport.md) | WebRTC DataChannel transport 構想 |  |
 | 2026-07-10 | design | idea | [webui-bun-fullstack-serving](./2026-07-10-webui-bun-fullstack-serving.md) | Bun 1.3 fullstack 機能への webui 配信経路置換検討 |  |
-| 2026-12-11 | bug | open | [session-tool-missing-field-says-not-for-op](./2026-12-11-session-tool-missing-field-says-not-for-op.md) | tool session で必須の field が無い時に「この op には書けない field」と逆の文言で断る |  |
+| 2026-12-11 | bug | resolved | [session-tool-missing-field-says-not-for-op](./2026-12-11-session-tool-missing-field-says-not-for-op.md) | tool session で必須の field が無い時に「この op には書けない field」と逆の文言で断る |  |
 | 2026-12-11 | design | open | [watch-extends-unbounded-hold](./2026-12-11-watch-extends-unbounded-hold.md) | watch の extends.before / after を大きくすると、子プロセスと module が保持する message の数に上限が無い |  |
 | 2026-12-11 | bug | open | [watch-old-module-reports-refused](./2026-12-11-watch-old-module-reports-refused.md) | protocol 2.46 の daemon は、2.45 以前の module が実行している watch の登録の報告を断り、その登録は status と abort から外れる |  |
 | 2026-12-11 | bug | open | [watch-regex-hangs-shared-child](./2026-12-11-watch-regex-hangs-shared-child.md) | watch の破滅的な正規表現は約 400 ms で黙って一致しないになり、同じ子プロセスの他の登録も遅れる |  |
