@@ -101,4 +101,13 @@ Claude Code 2.1.301 以降は、agent の終了時に meta.json へ `finished: t
 - module は既に、agentId 付きの `turn.start` / `turn.complete` から「いま turn を実行中の subagent」の一覧を facts の `subagents` として daemon に送っている (`hooks/subagents.ts`、module の読み込み時は `$.agent.list()` で取り直す)。daemon は Status の `subagents` に使っているが、エージェントツリー (`readAgentTree`) は使っていない
 - イベントで取れない状況: daemon の停止中・接続の切断中、module の無いセッション、Claude Code のプロセスが agent の動作中に終了した場合、daemon の起動の前に終わった過去の agent。終了の状態 (completed / failed / killed) もイベントの側には揃っていない
 
-判定の設計は QUESTIONS の NS-Q1 で裁定を待つ。
+## 決定 (kawaz 2026-12-11、QUESTIONS NS-Q1)
+
+エージェントツリーの状態は、transcript と記録を読まず、イベントだけで決める (kawaz「なんでそれを第一にせずトランスクリプトで判定とかゴミなことやってんの？だったら全部イベントでいいだろが」)。
+
+- 状態は active と inactive の 2 つ。打ち消し線 (「終わった」) はやめる。完了した agent も同じ id で再開するため、「終わった」は最終の状態ではない
+- agentId 付きの `turn.start` で active。`turn.complete` から 3 分後に inactive (灰色)。3 分以内に次の `turn.start` が来たら active のまま。subagent (深さを問わず)・teammate・workflow の member に同じ規則を使う
+- 元は module が既に daemon へ送っている「いま turn を実行中の agent の一覧」(facts の `subagents`)。module が接続し直した時に送り直す一覧に無い agent は inactive
+- DR-0025 §2 と DR-0072 (終了の行の打ち消し線) を書き直す
+- 記録による判定の途中の実装 (workspace `nested-ended`) は使わずに捨てる
+
