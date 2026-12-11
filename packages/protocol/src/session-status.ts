@@ -168,6 +168,16 @@ export const SessionTeammateSchema = v.object({
 });
 export type SessionTeammate = Output<typeof SessionTeammateSchema>;
 
+/** An agent tree node's state (DR-0025 §2): an agent is `active` from the
+ * start of a turn until `AGENT_INACTIVE_AFTER_MS` after the turn ended (a
+ * turn that starts within that keeps it `active`), and `inactive` otherwise.
+ * Subagents of any depth, teammates and a workflow's members alike. */
+export const AgentTreeNodeStateSchema = v.picklist(["active", "inactive"]);
+export type AgentTreeNodeState = Output<typeof AgentTreeNodeStateSchema>;
+
+/** How long after its turn ended an agent stays `active` (DR-0025 §2). */
+export const AGENT_INACTIVE_AFTER_MS = 3 * 60 * 1000;
+
 /** The fields of one agent tree node beside its children. */
 const AgentTreeNodeFieldsSchema = v.object({
   /** stable id from the meta.json filename (`agent-<agentId>.meta.json`).
@@ -218,14 +228,11 @@ const AgentTreeNodeFieldsSchema = v.object({
   kind: v.picklist(["teammate", "subagent", "workflow_member"]),
   /** workflow_member 限定。所属 run の id (`wf_XXXXXXXX-XXX`)。 */
   workflow_id: v.optional(v.string()),
-  /** Estimated liveness state, open-set: "active" | "idle" | "spawned" |
-   * "stopped" | "completed" | "unknown". Depth-0 nodes reuse the fold's
-   * background/teammate state (transcript-observed); deeper nodes fall back
-   * to a transcript-mtime heuristic — see readAgentTree's Design rationale
-   * for the limitation. */
-  state: v.string(),
-  /** transcript file mtime (ms since epoch), used both by the UI to show
-   * relative age and by depth≥1's live heuristic. */
+  /** Whether the agent is active (AgentTreeNodeStateSchema), from the
+   * session's hooks module alone. */
+  state: AgentTreeNodeStateSchema,
+  /** transcript file mtime (ms since epoch), which the UI shows the age of
+   * and orders by. */
   last_activity_ms: v.optional(v.number()),
 });
 

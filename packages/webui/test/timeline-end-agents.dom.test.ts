@@ -6,7 +6,7 @@
 // pulse), dot and words the size of the 応答中 line's (kawaz 2026-11-25).
 // It tells a main thread waiting on its agents from one that stopped, so it
 // shows only with both: no turn answered (the mark), and something at work
-// (an idle teammate waits for work, a completed agent or run is done).
+// (an agent the tree says is active, DR-0025 §2; an inactive one is not).
 import { afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { Fragment, h } from "preact";
 import { act } from "preact/test-utils";
@@ -37,11 +37,18 @@ import { FakeTranscriptWs, Mounted, page, SID, timelineStore, uuidOf } from "./t
 withDom();
 
 function node(over: Partial<AgentTreeNode> & Pick<AgentTreeNode, "agent_id">): AgentTreeNode {
-  return { kind: "subagent", spawn_depth: 0, state: "unknown", children: [], ...over };
+  return { kind: "subagent", spawn_depth: 0, state: "inactive", children: [], ...over };
 }
 
-function run(id: string, done: number, total: number): AgentTreeWorkflowGroup {
-  return { workflow_id: id, done, total, phases: [], unassigned: [] };
+/** A run whose one member is in `state` (its records' done / total aside). */
+function run(
+  id: string,
+  done: number,
+  total: number,
+  state: AgentTreeNode["state"],
+): AgentTreeWorkflowGroup {
+  const member = node({ agent_id: `${id}-m`, kind: "workflow_member", state });
+  return { workflow_id: id, done, total, phases: [], unassigned: [member] };
 }
 
 function tree(over: Partial<AgentTreeGroups>): AgentTreeGroups {
@@ -60,51 +67,38 @@ const TWO = tree({
 });
 
 describe("workingAgentCount", () => {
-  // What the agent list's working groups hold: the top-level rows of its
-  // Agents section in its active section, and the runs on the live side of
-  // its Workflows section.
-  // A teammate spawned works on the prompt it was started with, as an active
-  // one works on a later one (kawaz 2026-11-24): both count.
-  test("counts the working teammates (spawned too), subagents and runs, not the idle or the done", () => {
+  // The top-level agents that are active (DR-0025 §2), and the runs with an
+  // active member, whatever their records' done / total say.
+  test("counts the active teammates, subagents and runs, not the inactive", () => {
     expect(
       workingAgentCount(
         tree({
           agents: [
             node({ agent_id: "t1", kind: "teammate", state: "active" }),
-            node({ agent_id: "t2", kind: "teammate", state: "idle" }),
-            node({ agent_id: "t3", kind: "teammate", state: "stopped" }),
-            node({ agent_id: "t4", kind: "teammate", state: "spawned" }),
+            node({ agent_id: "t2", kind: "teammate", state: "inactive" }),
             node({ agent_id: "a1", state: "active" }),
-            node({ agent_id: "a2", state: "completed" }),
-            node({ agent_id: "a3", state: "running" }),
-            node({ agent_id: "a4", state: "unknown" }),
+            node({ agent_id: "a2", state: "inactive" }),
           ],
-          workflows: [run("wf_1", 1, 3), run("wf_2", 0, 0), run("wf_3", 2, 2)],
+          workflows: [
+            run("wf_1", 1, 3, "active"),
+            run("wf_2", 1, 3, "inactive"),
+            run("wf_3", 2, 2, "active"),
+          ],
         }),
       ),
-    ).toBe(6);
+    ).toBe(4);
     expect(workingAgentCount(undefined)).toBe(0);
     expect(workingAgentCount(tree({}))).toBe(0);
   });
 
-  // An agent counts as working while one under it works (spawned too), as the
-  // list groups it, and the one under it is not counted again.
+  // An agent counts as working while one under it works, and the one under
+  // it is not counted again.
   test("an agent with a working agent under it counts once", () => {
     const child = node({ agent_id: "c1", spawn_depth: 1, state: "active" });
-    const spawnedChild = node({ agent_id: "c2", spawn_depth: 1, state: "spawned" });
     expect(
       workingAgentCount(
         tree({
-          agents: [
-            node({ agent_id: "t9", kind: "teammate", state: "idle", children: [spawnedChild] }),
-          ],
-        }),
-      ),
-    ).toBe(1);
-    expect(
-      workingAgentCount(
-        tree({
-          agents: [node({ agent_id: "t1", kind: "teammate", state: "idle", children: [child] })],
+          agents: [node({ agent_id: "t1", kind: "teammate", children: [child] })],
         }),
       ),
     ).toBe(1);
@@ -118,14 +112,14 @@ describe("workingAgentCount", () => {
   // A run is one, however many agents it runs.
   test("a running workflow run counts once, not by its agents", () => {
     const members = ["w1", "w2", "w3"].map((id) =>
-      node({ agent_id: id, kind: "workflow_member", state: "running" }),
+      node({ agent_id: id, kind: "workflow_member", state: "active" }),
     );
     expect(
       workingAgentCount(
         tree({
           workflows: [
             {
-              ...run("wf_1", 0, 3),
+              ...run("wf_1", 0, 3, "active"),
               phases: [{ index: 1, title: "p", done: 0, total: 3, members }],
             },
           ],
@@ -235,23 +229,26 @@ describe("the active agents at the end of the Timeline", () => {
     expect(mark?.hasAttribute("title")).toBe(false);
   });
 
-  test("not while only idle teammates and done agents are there", async () => {
+  test("not while only inactive agents and runs are there", async () => {
     const view = await open({
       ...IDLE,
       agent_tree: tree({
         agents: [
-          node({ agent_id: "t1", kind: "teammate", state: "idle" }),
-          node({ agent_id: "t2", kind: "teammate", state: "idle" }),
-          node({ agent_id: "a1", state: "completed" }),
+          node({ agent_id: "t1", kind: "teammate", state: "inactive" }),
+          node({ agent_id: "t2", kind: "teammate", state: "inactive" }),
+          node({ agent_id: "a1", state: "inactive" }),
         ],
-        workflows: [run("wf_1", 2, 2)],
+        workflows: [run("wf_1", 1, 2, "inactive")],
       }),
     });
     expect(agentsSaid(view.root)).toBe("");
   });
 
-  test("a running workflow run alone shows it", async () => {
-    const view = await open({ ...IDLE, agent_tree: tree({ workflows: [run("wf_1", 1, 4)] }) });
+  test("an active workflow run alone shows it", async () => {
+    const view = await open({
+      ...IDLE,
+      agent_tree: tree({ workflows: [run("wf_1", 1, 4, "active")] }),
+    });
     expect(agentsSaid(view.root)).toBe("1 active agent");
   });
 

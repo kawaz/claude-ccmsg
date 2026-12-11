@@ -66,10 +66,8 @@ agent の形の行 (agent・fork・workflow の member・agy の会話・agy の
 - effort は、ラベルの上辺の枠線に重ねた 5 つの目盛りの点灯数で表す (low 1・medium 2・high 3・xhigh 4・max 5)。点灯した目盛りは枠線の 3 倍の太さで、枠線に上下対称に重なる。点灯していない目盛りは枠線のままにする。effort が分からない行は目盛りを表示しない
 - 提供元のアイコンの色は提供元ごとの固定の色で、tier・effort・状態によって変えない
 - 動作中と待機中は区別しない (kawaz「謎のドットがうざい」「明滅がうざい」)
-- 終了した行 (§5 の終わったもの、プロセスの無い agy の会話、kill された agy の子) のラベルは、tier と effort によらず灰色にする
-- 終了した行は inactive の一種として扱う (`[ ] inactive を表示` が off の間は表示しない、§5)。そのうえで、ラベルの model の名前と行の名前に打ち消し線を付け、終了していない inactive の行 (30 分以上の idle など) と見分けられるようにする。線の色は文字色 (error / failed の行は赤)。fork の印と経過時間には付けない。根の main の行がセッションの終了で終了した行になる場合も同じ (kawaz 2026-12-08、[issue](../issue/archive/2026-12-08-agent-tree-row-redesign.md) の「実装の後に決定した事項」)
-- error / failed の行は、ラベルの model の名前と行の名前の文字色を赤にする。ラベルの枠線は終了した行と同じ灰色。提供元のアイコンは差し替えない (kawaz 2026-12-08)
-- inactive (§5) の行は名前を薄くし、ラベルの枠線を tier の色を薄めたものにする。inactive でない行の枠線は tier の色そのもの
+- 行の状態は inactive (§5) かどうかの 2 つで表す (kawaz 2026-12-11、[DR-0025](./DR-0025-workflow-drilldown.md) §2)
+- inactive の行のラベルは、tier と effort によらず灰色にする。名前を薄くし、ラベルの枠線を灰色を薄めたものにする。inactive でない行の枠線は tier の色そのもの
 - 子を持つ行は、ラベルを押すと子を開閉する (button として操作でき、`aria-expanded` を持つ)。子を閉じたラベルの後ろには重なりの影を付ける
 - 子を持つ行は、ラベルの右の辺にカウンターを重ねる。子孫 (子・孫…) を inactive でないもの (active) と inactive (§5) のものの 2 つの数で数え、表示はこの 2 つの数と `[ ] inactive を表示` の状態のみで決める (kawaz 2026-12-09)。数は `[ ] inactive を表示` の状態によらない (表示しない行も数える)。カウンターの見た目は 2 種類で、active のカウンターは地が文字色・数が背景色の反転、inactive のカウンターは地がラベルの地の色・数が弱い文字色。輪はどちらも tier の色
 
@@ -95,7 +93,7 @@ agent の形の行 (agent・fork・workflow の member・agy の会話・agy の
 
 各層の並びは、強さの順として次の順で比べる (kawaz 2026-12-08、[issue](../issue/archive/2026-12-08-agent-tree-row-redesign.md))。
 
-1. 動いている行 (inactive (§5) でないもの) → inactive で終了していない行 → 終了した行 (§2) の 3 段階 (kawaz 2026-12-08、[issue](../issue/archive/2026-12-08-agent-tree-row-redesign.md) の「実装の後に決定した事項」)
+1. 動いている行 (inactive (§5) でないもの) → inactive の行 の 2 段階 (kawaz 2026-12-11)
 2. model の tier (下の表)
 3. effort の高い順。effort が分からないものは同じ tier の最後
 4. model の系統の順 (下の表の順)
@@ -123,18 +121,18 @@ model の系統の順と tier は次のとおり (tier ごとに claude → gemi
 
 新しい model が出るたびにこの表を更新する。
 
-status は 1 の 3 段階だけを並びに使う。終了した行は §2 の終了した行 (§5 の終わったもの、プロセスの無い agy の会話、kill された agy の子) で、error / failed の行を含む。終了と失敗の違いは並びに使わず、error / failed の行の文字色 (§2) で示す。
+status は 1 の 2 段階だけを並びに使う。inactive になった理由 (inactive の agent、30 分以上の idle など) は並びに使わない。
 
 ### 5. inactive を表示するかのチェックボックス
 
 木の上に `[ ] inactive を表示` のチェックボックスを置く。既定は off (kawaz 2026-12-07)。
 
 - inactive は次のもの:
-  - 終わったもの (`completed`・`done`・`stopped`・`killed`・`failed`・`error`)
-  - 分からない state
-  - 最後に動いてから 30 分以上たった idle
-  - `last_activity_ms` の無い idle
-- 30 分未満の idle と、動いているものは表示する側
+  - agent tree のノード (subagent・fork・teammate・workflow の member) のうち `state` が `inactive` のもの ([DR-0025](./DR-0025-workflow-drilldown.md) §2。ノードの行は idle にならず、30 分の規則に掛けない)
+  - 終了したセッションの main の行 (§10)、プロセスの無い agy の会話 (§14)、kill された agy の子 (§15)
+  - 最後に動いてから 30 分以上たった idle (main・agy の会話・agy の子)
+  - 時刻の無い idle
+- 30 分未満の idle と、動いているもの (`state` が `active` のノードを含む) は表示する側
 - 動いている子孫を持つ行は、自分が inactive でも表示する
 - 見出しの `(N live / M)` の数は残す
 - (統括 2026-12-08) 表示する行を、inactive でない子孫を持つ行と、選択中の TL の行とその祖先に広げた (「実装で決めた点」)
@@ -253,7 +251,7 @@ kawaz 2026-12-08 は判断を統括に委任した。
 - run を開始した agent は、その run の `Workflow` の結果 (`toolUseResult.runId`) を transcript に持つ subagent / teammate とする。daemon が `agent_tree` の run に `parent_agent_id` として付ける ([DR-0025](./DR-0025-workflow-drilldown.md) §2)。main の transcript にある run と、どの transcript にも無い run は main の直下
 - member の行は他の agent と同じ形 (§2)。run と phase の行は agent ではないためラベルを持たず、run は開閉の三角・点・run 名・進行状況、phase は開閉の三角・index・title・進行状況を表示する (Workflows の節が表示していた情報を維持する)。run と phase は既定で閉じる。run と phase の行は §2 の行の形に合わせない (kawaz 2026-12-08「workflow 自体、ユーザの指示がない限り使われない。対応不要」)
 - 並び: run と phase は、同じ層の agent の行の後に配置し、その中では最後に動作した時刻の新しい順とする (phase の時刻は配下の member の最も新しい時刻)
-- `[ ] inactive を表示` が off の場合、終了した run (`done < total` でも `total === 0` でもない run) は表示しない。動作中の member を持つ run は表示する
+- `[ ] inactive を表示` が off の場合、inactive の run (`state` が `active` の member を持たない run、DR-0025 §6) は表示しない
 
 ### 追加の決定 2. agy の子孫の情報は daemon がセッションの状態として保持する
 
@@ -273,8 +271,8 @@ kawaz 2026-12-08 は判断を統括に委任した。
 
 DR に記載の無い点で、実装の時に次のとおりにした。
 
-- workflow の member の `pending` (まだ始まっていない) は idle として §5 の 30 分の規則に掛ける (時刻の無い member は inactive)
-- phase の行は、run が終了している場合に inactive とする。動作中の run の phase は、未開始でも表示する (淡色の表示は維持する)
+- workflow の member の行の状態はノードの `state` (DR-0025 §2) で、§1 の掘り下げの state (`pending`・`done` など) は使わない
+- phase の行は、run が inactive の場合に inactive とする。active の run の phase は、未開始でも表示する (淡色の表示は維持する)
 - §5 の「動いている子孫を持つ行は表示する」を、「inactive でない子孫を持つ行は表示する」とする。完了した subagent が開始し、プロセスの残る agy の会話 (30 分未満の idle) のように、inactive でない行の親が inactive の場合に、行が数 (`N live`) に入るのに表示されないことを避けるため。表示しない行の子孫も表示しない
 - 選択中の TL の行とその祖先は、inactive でも常に表示する
 - `[ ] inactive を表示` と `(N live / M)` の行は、main 以外の行が 1 つも無い間は配置しない
@@ -291,11 +289,8 @@ DR に記載の無い点で、実装の時に次のとおりにした。
 - 系統を読み取れない id (§12) は、ラベルに id を表示し、色は中立にする。ラベルに表示する文字数の上限は、系統の表の表示名の最長の文字数 (6) とし、超える id は末尾を `…` で切る。ラベルの幅の計算もこの上限を使う
 - ラベルの title と名前のリンクの title に、完全な model の名前と effort (`hydrogen / high`) を出す。リンクの title は `{name} ({model} / {effort})`。子の無い行のラベルの上は名前のリンクの当たりが覆う (行のどこを押しても遷移する) ため、ラベルの title はリンクの title で補う
 - 名前の文字の大きさは、確定したモックの値 0.875rem とする (エージェントツリーの中のみ)
-- inactive で終了していない行 (30 分以上の idle・時刻の無い idle) のラベルは tier の色のままで、枠線のみを薄くする
-- 根の main の行も他の行と同じ規則にする: セッションが終了していれば (webui が peers と Claude Code の agents の行の両方を受け取り、どちらにもセッションが居ない場合。どちらかが未着の間は終了としない。Status タブの終了の判定と同じ) 終了した行 (灰色)、応答中なら動いている行、それ以外は idle として §5 の 30 分の規則に掛け、inactive の見た目にする。main は inactive でも常に表示する (§10)
+- 根の main の行も他の行と同じ規則にする: セッションが終了していれば (webui が peers と Claude Code の agents の行の両方を受け取り、どちらにもセッションが居ない場合。どちらかが未着の間は終了としない。Status タブの終了の判定と同じ) inactive、応答中なら動いている行、それ以外は idle として §5 の 30 分の規則に掛ける。main は inactive でも常に表示する (§10)
 - カウンターが数える子孫は agent の形の行 (§9 の数と同じ単位) で、workflow の run と phase の行は数えない。active と inactive がどちらも 0 の行 (子が run の行のみで member の無い行など) はカウンターを表示せず、ラベルの右にカウンターの分の余白も取らない (子の無い行のラベルと同じ間隔にする)。カウンターを表示する行の右の余白は、表示する文字列 (`+` を含む) の文字数で決める。ラベルが開閉の button であることと、閉じた時の重なりの影はカウンターの表示によらない。表示の規則は `agent-tree-rows.ts` の `counterView` の 1 か所に置く
-- 分からない state の行は、終了した行 (灰色・打ち消し線) にしない (§5 の inactive には入る)。並びでは inactive で終了していない行の段に置く (§4)
-- 終了した行で model が分からない場合は、ラベルの `?` にも打ち消し線を付ける。行の名前の打ち消し線は、hover と選択中の行のリンクの下線と重ねて表示する
 - 系統を読み取れない id と `?` は、tier の後ろで同じ順位として effort を比べ、その後に §4 の表の 12・13 の順で比べる
 
 ## 影響を受ける既存の記述

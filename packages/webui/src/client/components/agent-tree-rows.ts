@@ -16,13 +16,11 @@ import { agyName } from "../agy-note.ts";
 import { agentTimelineHref, timelineHref, type AgentRef } from "../locator.ts";
 import { buildWorkflowDrilldown, dedupeWorkflowRunsByRunId } from "../session-status-view.ts";
 import {
-  WORKING_STATES,
   agentNodeHref,
   countNodeErrors,
   countPhaseErrors,
   countRunErrors,
-  isErrorState,
-  isRunLive,
+  isRunActive,
   type NodeStateResolver,
   runDotProps,
 } from "./agent-tree-view.ts";
@@ -148,26 +146,12 @@ function effortRank(effort: string | undefined): number {
   return rank === -1 ? EFFORTS.length : rank;
 }
 
-/** 行が inactive かを決める状態: 動いている、idle (`at` からの経過で決まる)、
- * 終わった (分からない state を含む)。 */
-export type Activity = "working" | "idle" | "ended";
+/** 行が inactive かを決める状態: 動いている、idle (`at` からの経過で決まる。
+ * main と agy の会話・子)、inactive。 */
+export type Activity = "working" | "idle" | "inactive";
 
 /** 点 (statusdot) の class と色 (workflow の run の行)。 */
 export type DotView = { class: string; style?: string };
-
-/** 終わった state (DR-0072 §5 の「終わったもの」)。分からない state は含めない。 */
-const ENDED_STATES = new Set(["completed", "done", "stopped", "killed", "failed", "error"]);
-
-/** 行が終わったか: 終わっていない、終わった、error / failed で終わった。終わった
- * 行のラベルは tier と effort によらず灰色で、model の名前と行の名前に打ち消し線を
- * 付ける。error / failed の行は model の名前と名前の文字色を赤にする (DR-0072
- * §2)。並びでは終わった行を最後の段に置く (§4)。 */
-export type RowEnd = "none" | "ended" | "error";
-
-function endOf(state: string): RowEnd {
-  if (isErrorState(state)) return "error";
-  return ENDED_STATES.has(state) ? "ended" : "none";
-}
 
 /** `{ラベル} {dur} {fork の印} {name}` の形の行 (DR-0072 §2): main・agent・agy の
  * 会話・agy の子孫。ラベルは提供元のアイコン・model・effort の目盛りをまとめた
@@ -180,7 +164,6 @@ export interface AgentRowView {
   effort: string | undefined;
   /** 提供元。model が分からない行も必ず決まる。 */
   vendor: Vendor;
-  end: RowEnd;
   /** 最後に動いた時刻 (ms)。 */
   at: number | undefined;
   name: string;
@@ -203,8 +186,8 @@ export interface RunRowView {
   total: number;
   errorCount: number;
   at: number | undefined;
-  /** run が終了している。 */
-  ended: boolean;
+  /** run の member に active のものがある。 */
+  active: boolean;
   children: TreeRowView[];
 }
 
@@ -220,8 +203,8 @@ export interface PhaseRowView {
   errorCount: number;
   /** 宣言済みで、まだ member も数も無い phase。 */
   empty: boolean;
-  /** phase の run が終了している。 */
-  runEnded: boolean;
+  /** phase の run が active (`RunRowView.active`)。 */
+  runActive: boolean;
   at: number | undefined;
   children: TreeRowView[];
 }
@@ -233,28 +216,19 @@ export function isAgentRow(row: TreeRowView): row is AgentRowView {
   return row.kind !== "run" && row.kind !== "phase";
 }
 
-/** idle として 30 分の規則に掛ける state。pending はまだ始まっていない
- * workflow の member。 */
-const IDLE_STATES = new Set(["idle", "pending"]);
-
-function activityOf(state: string): Activity {
-  if (WORKING_STATES.has(state)) return "working";
-  if (IDLE_STATES.has(state)) return "idle";
-  return "ended";
-}
-
-/** 行が inactive か (DR-0072 §5): 終わったもの・分からない state・最後に動いて
- * から 30 分以上たった idle・時刻の無い idle。run は終了したもの、phase は
- * 終了した run のもの (動作中の run の phase は、未開始でも inactive でない)。 */
+/** 行が inactive か (DR-0072 §5): inactive の agent (DR-0025 §2)・最後に動いて
+ * から 30 分以上たった idle・時刻の無い idle。run は active の member の無い
+ * もの、phase はその run のもの (active の run の phase は、未開始でも inactive
+ * でない)。 */
 export function isInactive(row: TreeRowView, now: number): boolean {
   switch (row.kind) {
     case "run":
-      return row.ended;
+      return !row.active;
     case "phase":
-      return row.runEnded;
+      return !row.runActive;
     default:
       if (row.activity === "working") return false;
-      if (row.activity === "ended") return true;
+      if (row.activity === "inactive") return true;
       return row.at === undefined || now - row.at >= IDLE_INACTIVE_MS;
   }
 }
@@ -421,19 +395,16 @@ export function labelChars(
   return chars;
 }
 
-/** 並びの最初のキー (DR-0072 §4): 動いている行 (inactive でない) → inactive で
- * 終了していない行 → 終了した行。分からない state の行は終了した行にしない
- * (inactive で終了していない行)。 */
+/** 並びの最初のキー (DR-0072 §4): 動いている行 (inactive でない) → inactive の
+ * 行。 */
 function stageRank(row: AgentRowView, inactive: ReadonlySet<string>): number {
-  if (!inactive.has(row.key)) return 0;
-  return row.end === "none" ? 1 : 2;
+  return inactive.has(row.key) ? 1 : 0;
 }
 
-/** 各層の並び (DR-0072 §4): agent の形の行を動いている行 → inactive で終了して
- * いない行 → 終了した行、その中を model の tier → effort の高い順 → model の
- * 系統の順 → 最後に動いた時刻の新しい順で並べ、その後に run と phase の行を
- * 最後に動いた時刻の新しい順で並べる (追加の決定 1)。同じ順位は渡された順
- * (daemon の並び) のまま。 */
+/** 各層の並び (DR-0072 §4): agent の形の行を動いている行 → inactive の行、その
+ * 中を model の tier → effort の高い順 → model の系統の順 → 最後に動いた時刻の
+ * 新しい順で並べ、その後に run と phase の行を最後に動いた時刻の新しい順で
+ * 並べる (追加の決定 1)。同じ順位は渡された順 (daemon の並び) のまま。 */
 export function sortLayer(
   rows: readonly TreeRowView[],
   inactive: ReadonlySet<string>,
@@ -502,7 +473,9 @@ export interface AgentTreeInput {
   current: AgentRef | null;
 }
 
-/** workflow の member の掘り下げの state と model (state json / journal)。 */
+/** workflow の member の掘り下げの state と model (state json / journal)。
+ * state は phase の進行状況と error の数に使い、行の状態には使わない
+ * (DR-0025 §2)。 */
 interface MemberDrill {
   state: string;
   model?: string;
@@ -545,10 +518,10 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
   const agentRows = new Map<string, AgentRowView>();
 
   const turn = status?.turn?.state;
-  // main の行も他の行と同じ規則: 終了したセッションは終わった行、応答中は動いて
+  // main の行も他の行と同じ規則: 終了したセッションは inactive、応答中は動いて
   // いる行、それ以外は idle として 30 分の規則に掛ける (DR-0072 §10)。
   const mainActivity: Activity =
-    input.ended === true ? "ended" : turn === "responding" ? "working" : "idle";
+    input.ended === true ? "inactive" : turn === "responding" ? "working" : "idle";
   const main: AgentRowView = {
     kind: "main",
     key: "main",
@@ -556,7 +529,6 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
     effort: status?.context?.effort,
     // セッションは Claude Code なので、model から決まらなければ claude。
     vendor: modelVendor(status?.context?.model) ?? "claude",
-    end: mainActivity === "ended" ? "ended" : "none",
     at: parseTime(input.lastActivityAt),
     name: "main",
     href: timelineHref(sid),
@@ -568,7 +540,6 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
 
   const agentRow = (node: AgentTreeNode, parent: AgentRowView): AgentRowView => {
     const drill = drills.get(node.agent_id);
-    const state = drill?.state ?? node.state;
     const fork = isFork(node);
     // fork の transcript に assistant 行がまだ無い間は、親の model と effort
     // (DR-0072 §13)。
@@ -588,13 +559,13 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
       model: model,
       effort: effort,
       vendor,
-      end: endOf(state),
       at: node.last_activity_ms,
       name: agentName(node),
       href: agentNodeHref(sid, node),
       fork,
       current: isCurrentAgent(current, node),
-      activity: activityOf(state),
+      // 行の状態は daemon の state のみ (DR-0025 §2。workflow の記録は使わない)。
+      activity: node.state === "active" ? "working" : "inactive",
       children: [],
     };
     agentRows.set(node.agent_id, row);
@@ -625,7 +596,7 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
         total: members.length,
         errorCount: countNodeErrors(members, resolveState),
         empty: false,
-        runEnded: !isRunLive(run),
+        runActive: isRunActive(run),
         at: at,
         children,
       };
@@ -639,7 +610,7 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
       total: phase.total,
       errorCount: countPhaseErrors(phase, resolveState),
       empty: phase.members.length === 0 && phase.total === 0,
-      runEnded: !isRunLive(run),
+      runActive: isRunActive(run),
       at: at,
       children,
     };
@@ -658,7 +629,7 @@ export function buildAgentTree(input: AgentTreeInput): AgentRowView {
       total: run.total,
       errorCount,
       at: run.last_activity_ms,
-      ended: !isRunLive(run),
+      active: isRunActive(run),
       children: [
         ...run.phases.map((phase) => phaseRow(run, phase, phase.members, parent)),
         ...(run.unassigned.length > 0 ? [phaseRow(run, undefined, run.unassigned, parent)] : []),
@@ -685,7 +656,8 @@ const AGY_DEFAULT_VENDOR: Vendor = "gemini";
  * プロセスだけが居れば idle、プロセスが無ければ inactive。名前は description、
  * 無ければ `agyid:<先頭 8 字>`。 */
 function agyRow(sid: string, c: AgyConversationSummary, current: AgentRef | null): AgentRowView {
-  const activity: Activity = c.pending > 0 ? "working" : c.process === "running" ? "idle" : "ended";
+  const activity: Activity =
+    c.pending > 0 ? "working" : c.process === "running" ? "idle" : "inactive";
   const vendor = modelVendor(c.model) ?? AGY_DEFAULT_VENDOR;
   return {
     kind: "agy",
@@ -693,7 +665,6 @@ function agyRow(sid: string, c: AgyConversationSummary, current: AgentRef | null
     model: modelFamily(c.model),
     effort: idEffort(c.model) ?? c.effort,
     vendor,
-    end: activity === "ended" ? "ended" : "none",
     at: parseTime(c.last_at),
     name: c.description ?? agyName(c.agyid),
     href: agentTimelineHref(sid, { agyid: c.agyid }),
@@ -710,7 +681,7 @@ function agyRow(sid: string, c: AgyConversationSummary, current: AgentRef | null
  * 根のプロセスが居て、子が kill されておらず、子の transcript の最後の行が turn
  * の途中のもの。 */
 function agyChildActivity(d: AgyDescendant, rootRunning: boolean): Activity {
-  if (d.state === "SUBAGENT_STATE_KILLED") return "ended";
+  if (d.state === "SUBAGENT_STATE_KILLED") return "inactive";
   return rootRunning && d.in_turn ? "working" : "idle";
 }
 
@@ -731,7 +702,6 @@ function agyChildRow(
     model: modelFamily(d.model),
     effort: idEffort(d.model),
     vendor,
-    end: activity === "ended" ? "ended" : "none",
     at: parseTime(d.last_at),
     name: d.role ?? agyName(d.agyid),
     href: agentTimelineHref(sid, { agyid: d.agyid }),

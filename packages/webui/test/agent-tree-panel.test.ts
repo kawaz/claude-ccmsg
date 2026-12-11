@@ -14,7 +14,7 @@ import {
   countPhaseErrors,
   countRunErrors,
   dotProps,
-  isRunLive,
+  isRunActive,
   runDotProps,
   type NodeStateResolver,
 } from "../src/client/components/agent-tree-view.ts";
@@ -23,7 +23,7 @@ function node(over: Partial<AgentTreeNode> & Pick<AgentTreeNode, "agent_id">): A
   return {
     kind: "subagent",
     spawn_depth: 0,
-    state: "unknown",
+    state: "inactive",
     children: [],
     ...over,
   };
@@ -108,24 +108,44 @@ describe("dotProps (state → dot 色語彙の正規化)", () => {
   });
 });
 
-describe("isRunLive (run 行 dot と live/完了 振り分けの共有判定)", () => {
-  test("done < total は走行中", () => {
-    expect(
-      isRunLive({ workflow_id: "wf_a1b2c3d4-e5f", done: 2, total: 6, phases: [], unassigned: [] }),
-    ).toBe(true);
+// 何を保証するか (DR-0025 §2): run が active かは member の state (daemon が
+// イベントで決めたもの) だけで決まり、run の記録の done / total は使わない。
+describe("isRunActive (run 行 dot と inactive の判定の共有判定)", () => {
+  const phaseOf = (members: AgentTreeNode[]): AgentTreeWorkflowPhase => ({
+    index: 1,
+    title: "p",
+    done: 0,
+    total: members.length,
+    members,
+  });
+  const runOf = (over: Partial<AgentTreeWorkflowGroup>): AgentTreeWorkflowGroup => ({
+    workflow_id: "wf_a1b2c3d4-e5f",
+    done: 2,
+    total: 6,
+    phases: [],
+    unassigned: [],
+    ...over,
   });
 
-  test("done === total は完了", () => {
-    expect(
-      isRunLive({ workflow_id: "wf_a1b2c3d4-e5f", done: 6, total: 6, phases: [], unassigned: [] }),
-    ).toBe(false);
+  test("phase の member に active があれば active (done < total でも done === total でも)", () => {
+    const phases = [phaseOf([node({ agent_id: "a1" }), node({ agent_id: "a2", state: "active" })])];
+    expect(isRunActive(runOf({ phases }))).toBe(true);
+    expect(isRunActive(runOf({ phases, done: 6 }))).toBe(true);
   });
 
-  // state.json 未 landing の run は total 0 で観測される (完了ではない)。
-  test("total 0 は走行中扱い", () => {
-    expect(
-      isRunLive({ workflow_id: "wf_a1b2c3d4-e5f", done: 0, total: 0, phases: [], unassigned: [] }),
-    ).toBe(true);
+  test("phase の決まっていない member に active があれば active", () => {
+    expect(isRunActive(runOf({ unassigned: [node({ agent_id: "a1", state: "active" })] }))).toBe(
+      true,
+    );
+  });
+
+  test("member がすべて inactive なら、done < total でも inactive", () => {
+    const phases = [phaseOf([node({ agent_id: "a1" })])];
+    expect(isRunActive(runOf({ phases, unassigned: [node({ agent_id: "a2" })] }))).toBe(false);
+  });
+
+  test("member の無い run は inactive (total 0 も)", () => {
+    expect(isRunActive(runOf({ done: 0, total: 0 }))).toBe(false);
   });
 });
 
@@ -133,11 +153,11 @@ describe("isRunLive (run 行 dot と live/完了 振り分けの共有判定)", 
 // 分からない」。error は最下層 member 行にしか出ていなかったので、祖先行
 // (phase / run / セクション) に伝播させる集計を純関数として検証する。
 describe("error の祖先伝播 (畳んだ行から異常が分かる)", () => {
-  // 行表示と同じ優先順位 (workflow drilldown 由来の state → node.state)。
+  // 行の組み立てと同じ (workflow drilldown 由来の state → node.state)。node の
+  // state は active / inactive だけなので、error は drilldown の state から来る。
   const byDrill = (drill: Record<string, string>): NodeStateResolver => {
     return (n) => drill[n.agent_id] ?? n.state;
   };
-  const plain: NodeStateResolver = (n) => n.state;
 
   const phase = (index: number, members: AgentTreeNode[]): AgentTreeWorkflowPhase => ({
     index,
@@ -157,69 +177,82 @@ describe("error の祖先伝播 (畳んだ行から異常が分かる)", () => {
 
   test("error / failed を数え、それ以外は数えない", () => {
     const nodes = [
-      node({ agent_id: "a1", state: "error" }),
-      node({ agent_id: "a2", state: "failed" }),
-      node({ agent_id: "a3", state: "running" }),
-      node({ agent_id: "a4", state: "done" }),
+      node({ agent_id: "a1" }),
+      node({ agent_id: "a2" }),
+      node({ agent_id: "a3", state: "active" }),
+      node({ agent_id: "a4" }),
     ];
-    expect(countNodeErrors(nodes, plain)).toBe(2);
+    const drill = byDrill({ a1: "error", a2: "failed", a3: "running", a4: "done" });
+    expect(countNodeErrors(nodes, drill)).toBe(2);
   });
 
   test("孫以下の error も数える (children を再帰)", () => {
     const nodes = [
       node({
         agent_id: "parent",
-        state: "running",
-        children: [node({ agent_id: "child", state: "error" })],
+        state: "active",
+        children: [node({ agent_id: "child" })],
       }),
     ];
-    expect(countNodeErrors(nodes, plain)).toBe(1);
+    expect(countNodeErrors(nodes, byDrill({ child: "error" }))).toBe(1);
   });
 
-  // member 行の state は drilldown 由来が優先 (node.state は fold 由来で
-  // error を持たない)。集計が node.state だけを見ると 0 件になってしまう。
+  // node.state は active / inactive だけで error を持たない。集計が node.state
+  // だけを見ると 0 件になってしまう。
   test("drilldown 由来の state で判定する", () => {
-    const members = [node({ agent_id: "a1", state: "stopped" })];
-    expect(countPhaseErrors(phase(2, members), plain)).toBe(0);
+    const members = [node({ agent_id: "a1" })];
+    expect(countPhaseErrors(phase(2, members), byDrill({}))).toBe(0);
     expect(countPhaseErrors(phase(2, members), byDrill({ a1: "error" }))).toBe(1);
   });
 
   test("run は全 phase と phase 未確定 bucket を合算する", () => {
     const r = run({
-      phases: [
-        phase(1, [node({ agent_id: "a1", state: "done" })]),
-        phase(2, [node({ agent_id: "a2", state: "error" })]),
-      ],
-      unassigned: [node({ agent_id: "a3", state: "error" })],
+      phases: [phase(1, [node({ agent_id: "a1" })]), phase(2, [node({ agent_id: "a2" })])],
+      unassigned: [node({ agent_id: "a3" })],
     });
-    expect(countRunErrors(r, plain)).toBe(2);
+    expect(countRunErrors(r, byDrill({ a1: "done", a2: "error", a3: "error" }))).toBe(2);
   });
 
   test("error が無ければ 0 (バッジ非表示の条件)", () => {
     expect(
-      countRunErrors(run({ phases: [phase(1, [node({ agent_id: "a1", state: "done" })])] }), plain),
+      countRunErrors(
+        run({ phases: [phase(1, [node({ agent_id: "a1" })])] }),
+        byDrill({ a1: "done" }),
+      ),
     ).toBe(0);
   });
 });
 
-describe("runDotProps (live と error の 2 軸を両方読ませる)", () => {
-  const live = { workflow_id: "wf_x", done: 3, total: 4, phases: [], unassigned: [] };
-  const finished = { workflow_id: "wf_x", done: 4, total: 4, phases: [], unassigned: [] };
+describe("runDotProps (active と error の 2 軸を両方読ませる)", () => {
+  const live = {
+    workflow_id: "wf_x",
+    done: 3,
+    total: 4,
+    phases: [],
+    unassigned: [node({ agent_id: "a1", state: "active" })],
+  };
+  const finished = {
+    workflow_id: "wf_x",
+    done: 3,
+    total: 4,
+    phases: [],
+    unassigned: [node({ agent_id: "a1" })],
+  };
 
-  test("error 無しは従来通り live / 完了 の色分けのみ", () => {
+  test("error 無しは active / inactive の色分けのみ", () => {
     expect(runDotProps(live, 0)).toEqual(dotProps("running"));
     expect(runDotProps(finished, 0)).toEqual(dotProps("done"));
   });
 
-  // 走行中の緑を error 色で塗り潰すと「走っているのか止まったのか」が読めなく
-  // なるので、live 色 + halo で両方出す。
-  test("live + error は live 色を保ったまま halo を足す", () => {
+  // active の緑を error 色で塗り潰すと「動いているのか止まったのか」が読めなく
+  // なるので、active の色 + halo で両方出す。
+  test("active + error は active の色を保ったまま halo を足す", () => {
     const props = runDotProps(live, 1);
     expect(props.class).toContain("status-teammate-dot-active");
     expect(props.class).toContain("status-teammate-dot-error-halo");
   });
 
-  test("完了 run の error は danger 色そのもの", () => {
+  test("inactive の run の error は danger 色そのもの", () => {
     expect(runDotProps(finished, 1)).toEqual(dotProps("error"));
   });
 });

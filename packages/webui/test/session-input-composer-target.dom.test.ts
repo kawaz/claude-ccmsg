@@ -77,7 +77,7 @@ async function openWith(
             name: "explorer",
             spawn_depth: 1,
             kind: "subagent",
-            state: "running",
+            state: "active",
             children: [],
           },
           {
@@ -85,7 +85,7 @@ async function openWith(
             agent_type: "Plan",
             spawn_depth: 1,
             kind: "subagent",
-            state: "running",
+            state: "active",
             children: [],
           },
         ],

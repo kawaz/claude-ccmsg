@@ -136,7 +136,7 @@ const SNAPSHOT: SessionStatusSnapshot = {
         description: "d",
         spawn_depth: 0,
         kind: "subagent",
-        state: "completed",
+        state: "inactive",
         last_activity_ms: 5,
         children: [
           {
@@ -170,7 +170,7 @@ const SNAPSHOT: SessionStatusSnapshot = {
                 spawn_depth: 0,
                 kind: "workflow_member",
                 workflow_id: "wf_12345678-abc",
-                state: "completed",
+                state: "inactive",
                 children: [],
               },
             ],

@@ -258,10 +258,10 @@ describe("行の model と effort (DR-0072 §2・§12・§13)", () => {
     expect(engine(main)).toEqual(["fable", "low"]);
     expect(main.at).toBe(Date.parse("2026-12-08T11:50:00.000Z"));
     expect(main.vendor).toBe("claude");
-    expect(main.end).toBe("none");
+    expect(main.activity).toBe("working");
   });
 
-  test("main の行も同じ規則: 終了したセッションは終わった行、30 分以上の idle は inactive、応答中は動いている", () => {
+  test("main の行も同じ規則: 終了したセッションは inactive、30 分以上の idle は inactive、応答中は動いている", () => {
     const at = (iso: string, over: Partial<{ ended: boolean; turn: "idle" | "responding" }>) =>
       buildAgentTree({
         sid: "s1",
@@ -271,9 +271,9 @@ describe("行の model と effort (DR-0072 §2・§12・§13)", () => {
         current: null,
       });
     const ended = at("2026-12-08T11:59:00.000Z", { ended: true });
-    expect([ended.activity, ended.end, isInactive(ended, NOW)]).toEqual(["ended", "ended", true]);
+    expect([ended.activity, isInactive(ended, NOW)]).toEqual(["inactive", true]);
     const stale = at("2026-12-08T11:00:00.000Z", { turn: "idle" });
-    expect([stale.activity, stale.end, isInactive(stale, NOW)]).toEqual(["idle", "none", true]);
+    expect([stale.activity, isInactive(stale, NOW)]).toEqual(["idle", true]);
     const recent = at("2026-12-08T11:50:00.000Z", { turn: "idle" });
     expect(isInactive(recent, NOW)).toBe(false);
     const responding = at("2026-12-08T11:00:00.000Z", { turn: "responding" });
@@ -345,7 +345,6 @@ function rowOf(over: Partial<AgentRowView> & Pick<AgentRowView, "name">): AgentR
     model: undefined,
     effort: undefined,
     vendor: "claude",
-    end: "none",
     at: NOW,
     href: "",
     fork: false,
@@ -396,11 +395,11 @@ describe("各層の並び (DR-0072 §4・§11)", () => {
     ]);
   });
 
-  test("同じ tier・effort・系統の行は、動いている行 → inactive で終了していない行 → 終了した行、その中は最後に動いた時刻の新しい順", () => {
+  test("同じ tier・effort・系統の行は、動いている行 → inactive の行、その中は最後に動いた時刻の新しい順", () => {
     const rows = [
-      rowOf({ name: "ended-new", model: "opus", activity: "ended", end: "ended", at: NOW - 1_000 }),
+      rowOf({ name: "inactive-new", model: "opus", activity: "inactive", at: NOW - 1_000 }),
       rowOf({ name: "working-old", model: "opus", activity: "working", at: NOW - 60_000 }),
-      rowOf({ name: "ended-old", model: "opus", activity: "ended", end: "ended", at: NOW - 9_000 }),
+      rowOf({ name: "inactive-old", model: "opus", activity: "inactive", at: NOW - 9_000 }),
       rowOf({ name: "working-new", model: "opus", activity: "working", at: NOW - 1_000 }),
       rowOf({
         name: "idle-staler",
@@ -413,10 +412,10 @@ describe("各層の並び (DR-0072 §4・§11)", () => {
     expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
       "working-new",
       "working-old",
+      "inactive-new",
+      "inactive-old",
       "idle-stale",
       "idle-staler",
-      "ended-new",
-      "ended-old",
     ]);
   });
 
@@ -444,37 +443,24 @@ describe("各層の並び (DR-0072 §4・§11)", () => {
   });
 });
 
-// 並びは強さの順 (kawaz 2026-12-08): 動いている行 (inactive でない) → inactive で終了
-// していない行 → 終了した行 → tier → effort の高い順 → model の系統の順 → 最後に
-// 動いた時刻の新しい順。
+// 並びは強さの順 (kawaz 2026-12-08): 動いている行 (inactive でない) → inactive の行
+// → tier → effort の高い順 → model の系統の順 → 最後に動いた時刻の新しい順。
 describe("並びのキーの順 (DR-0072 §4)", () => {
   test("inactive でないものが、tier によらず先", () => {
     const rows = [
-      rowOf({ name: "mythos-ended", model: "mythos", effort: "max", activity: "ended" }),
+      rowOf({ name: "mythos-inactive", model: "mythos", effort: "max", activity: "inactive" }),
       rowOf({ name: "haiku-working", model: "haiku", effort: "low" }),
     ];
     expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
       "haiku-working",
-      "mythos-ended",
+      "mythos-inactive",
     ]);
   });
 
-  test("終了した行は、tier によらず inactive で終了していない行の後。error / failed の行も終了した行", () => {
+  // 何を保証するか (DR-0072 §4、DR-0025 §2): inactive の行は 1 つの段で、inactive の
+  // agent・30 分以上の idle・時刻の無い idle を区別せず、その中を tier から並べる。
+  test("inactive の行は、inactive になった理由によらず 1 つの段で tier の順に並ぶ", () => {
     const rows = [
-      rowOf({
-        name: "mythos-ended",
-        model: "mythos",
-        effort: "max",
-        activity: "ended",
-        end: "ended",
-      }),
-      rowOf({
-        name: "fable-error",
-        model: "fable",
-        effort: "max",
-        activity: "ended",
-        end: "error",
-      }),
       rowOf({
         name: "haiku-stale",
         model: "haiku",
@@ -482,63 +468,46 @@ describe("並びのキーの順 (DR-0072 §4)", () => {
         activity: "idle",
         at: NOW - IDLE_INACTIVE_MS,
       }),
-      rowOf({ name: "haiku-working", model: "haiku", effort: "low" }),
-    ];
-    expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
-      "haiku-working",
-      "haiku-stale",
-      "mythos-ended",
-      "fable-error",
-    ]);
-  });
-
-  test("分からない state の行と時刻の無い idle は、inactive で終了していない行として終了した行より先", () => {
-    const rows = [
-      rowOf({ name: "opus-ended", model: "opus", effort: "max", activity: "ended", end: "ended" }),
-      rowOf({ name: "haiku-odd", model: "haiku", effort: "low", activity: "ended" }),
+      rowOf({ name: "fable-inactive", model: "fable", effort: "max", activity: "inactive" }),
       rowOf({
-        name: "haiku-no-time",
-        model: "haiku",
+        name: "opus-no-time",
+        model: "opus",
         effort: "low",
         activity: "idle",
         at: undefined,
       }),
+      rowOf({ name: "mythos-inactive", model: "mythos", effort: "max", activity: "inactive" }),
+      rowOf({ name: "haiku-working", model: "haiku", effort: "low" }),
     ];
     expect(sortLayer(rows, inactiveKeys(rows, NOW)).map(nameOf)).toEqual([
-      "haiku-odd",
-      "haiku-no-time",
-      "opus-ended",
+      "haiku-working",
+      "mythos-inactive",
+      "fable-inactive",
+      "opus-no-time",
+      "haiku-stale",
     ]);
   });
 
-  test("木の各層で、state と agy の会話のプロセスから 3 段階に並ぶ", () => {
+  test("木の各層で、state と agy の会話のプロセスから 2 段階に並ぶ", () => {
     const main = tree(
       status({
         agent_tree: {
           agents: [
             node({
-              agent_id: "d",
-              description: "done",
-              state: "completed",
+              agent_id: "m",
+              description: "mythos-inactive",
+              state: "inactive",
               running_model: "claude-mythos-5",
               effort: "max",
               last_activity_ms: NOW,
             }),
             node({
-              agent_id: "f",
-              description: "failed",
-              state: "failed",
+              agent_id: "o",
+              description: "opus-inactive",
+              state: "inactive",
               running_model: "claude-opus-5-5",
               effort: "max",
               last_activity_ms: NOW,
-            }),
-            node({
-              agent_id: "s",
-              description: "idle-stale",
-              state: "idle",
-              running_model: "claude-haiku-5-5",
-              effort: "low",
-              last_activity_ms: NOW - IDLE_INACTIVE_MS - 1,
             }),
             node({
               agent_id: "w",
@@ -548,8 +517,7 @@ describe("並びのキーの順 (DR-0072 §4)", () => {
               effort: "low",
               last_activity_ms: NOW - 60_000,
               children: [
-                node({ agent_id: "wd", description: "child-done", state: "completed" }),
-                node({ agent_id: "wo", description: "child-odd", state: "odd" }),
+                node({ agent_id: "wi", description: "child-inactive", state: "inactive" }),
                 node({ agent_id: "wa", description: "child-active", state: "active" }),
               ],
             }),
@@ -572,13 +540,14 @@ describe("並びのキーの順 (DR-0072 §4)", () => {
         ],
       }),
     );
+    // inactive の段は tier → effort → 系統 → 時刻: mythos (max)、carbon (high) の
+    // 2 つは新しい順 (agy-gone は 11:55、agy-stale は 30 分前)、opus。
     expect(names(sortTree(main.children, inactiveKeys(main.children, NOW)))).toEqual([
-      ["working", ["child-active", "child-odd", "child-done"]],
-      "agy-stale",
-      "idle-stale",
-      "done",
+      ["working", ["child-active", "child-inactive"]],
+      "mythos-inactive",
       "agy-gone",
-      "failed",
+      "agy-stale",
+      "opus-inactive",
     ]);
   });
 
@@ -711,38 +680,48 @@ describe("ラベルの部品 (DR-0072 §2)", () => {
     expect(agentRow(main.children, "子").vendor).toBe("claude");
   });
 
-  test("終わった行 (§5 の終わったもの) と error / failed の行。分からない state は終わった行にしない", () => {
-    const states = ["completed", "done", "stopped", "killed", "failed", "error", "odd", "idle"];
+  // 何を保証するか (DR-0025 §2、DR-0072 §2): agent の行は daemon の state だけで
+  // active (動いている) か inactive。workflow の member の記録の state (done・
+  // error・running) は行の状態に使わない。
+  test("agent の行は daemon の state だけで動いているか inactive、member の記録の state は使わない", () => {
     const main = tree(
       status({
-        agent_tree: {
-          agents: states.map((state) => node({ agent_id: state, description: state, state })),
-          workflows: [],
-        },
-        agy_conversations: [
-          conversation({
-            agyid: "c1",
-            description: "agy-none",
-            process: "none",
-            descendants: [
-              child({ agyid: "k1", role: "killed-child", state: "SUBAGENT_STATE_KILLED" }),
+        workflows: [
+          {
+            task_id: "w1",
+            name: "flow",
+            status: "running",
+            started_at: "2026-12-08T11:00:00.000Z",
+            run_id: "wf_00000001-aaa",
+            agents: [
+              { agent_id: "m-done", state: "done" },
+              { agent_id: "m-running", state: "running" },
+              { agent_id: "m-error", state: "error" },
             ],
-          }),
+          },
         ],
+        agent_tree: {
+          agents: [
+            node({ agent_id: "a", description: "active", state: "active" }),
+            node({ agent_id: "i", description: "inactive", state: "inactive" }),
+          ],
+          workflows: [
+            run({
+              unassigned: [
+                node({ agent_id: "m-done", description: "m-done", state: "active" }),
+                node({ agent_id: "m-running", description: "m-running", state: "inactive" }),
+                node({ agent_id: "m-error", description: "m-error", state: "inactive" }),
+              ],
+            }),
+          ],
+        },
       }),
     );
-    expect(states.map((s) => agentRow(main.children, s).end)).toEqual([
-      "ended",
-      "ended",
-      "ended",
-      "ended",
-      "error",
-      "error",
-      "none",
-      "none",
-    ]);
-    expect(agentRow(main.children, "agy-none").end).toBe("ended");
-    expect(agentRow(main.children, "killed-child").end).toBe("ended");
+    expect(
+      ["active", "inactive", "m-done", "m-running", "m-error"].map(
+        (n) => agentRow(main.children, n).activity,
+      ),
+    ).toEqual(["working", "inactive", "working", "inactive", "inactive"]);
   });
 });
 
@@ -759,11 +738,11 @@ describe("カウンターとラベルの幅 (DR-0072 §2)", () => {
               running_model: "claude-opus-5-5",
               children: [
                 node({ agent_id: "c1", description: "c1", running_model: "gemini-4-hydrogen" }),
-                node({ agent_id: "c2", description: "c2", state: "completed", model: "haiku" }),
+                node({ agent_id: "c2", description: "c2", state: "inactive", model: "haiku" }),
                 node({
                   agent_id: "c3",
                   description: "c3",
-                  state: "completed",
+                  state: "inactive",
                   children: [node({ agent_id: "g", description: "g", running_model: "gpt-6-sol" })],
                 }),
               ],
@@ -796,9 +775,9 @@ describe("カウンターとラベルの幅 (DR-0072 §2)", () => {
                 node({
                   agent_id: "d",
                   description: "done",
-                  state: "completed",
+                  state: "inactive",
                   children: [
-                    node({ agent_id: "dd", description: "done-child", state: "completed" }),
+                    node({ agent_id: "dd", description: "done-child", state: "inactive" }),
                   ],
                 }),
               ],
@@ -836,7 +815,7 @@ describe("カウンターとラベルの幅 (DR-0072 §2)", () => {
             node({
               agent_id: "p",
               description: "parent",
-              children: [node({ agent_id: "c", description: "c", state: "completed" })],
+              children: [node({ agent_id: "c", description: "c", state: "inactive" })],
             }),
           ],
           workflows: [],
@@ -907,7 +886,7 @@ describe("カウンターとラベルの幅 (DR-0072 §2)", () => {
               description: "parent",
               running_model: "gpt-6-sol",
               children: [
-                node({ agent_id: "c2", description: "c2", state: "completed", model: "haiku" }),
+                node({ agent_id: "c2", description: "c2", state: "inactive", model: "haiku" }),
               ],
             }),
           ],
@@ -924,7 +903,7 @@ describe("カウンターとラベルの幅 (DR-0072 §2)", () => {
     const status_ = status({
       agent_tree: {
         agents: [
-          node({ agent_id: "done", description: "done", state: "completed", model: "sonnet" }),
+          node({ agent_id: "done", description: "done", state: "inactive", model: "sonnet" }),
         ],
         workflows: [
           run({
@@ -982,43 +961,32 @@ describe("inactive の判定 (DR-0072 §5・§14・§15)", () => {
     expect(isInactive(rowOf({ name: "a", activity: "working", at: undefined }), NOW)).toBe(false);
   });
 
-  test("終わった state と分からない state は inactive、動いている state は inactive でない", () => {
-    const states = [
-      "completed",
-      "done",
-      "stopped",
-      "killed",
-      "failed",
-      "error",
-      "unknown",
-      "odd",
-      "active",
-      "running",
-      "progress",
-      "spawned",
-    ];
+  // DR-0025 §2: agent の行は daemon の state が inactive なら、最後に動いた時刻に
+  // よらず inactive (30 分の規則に掛けない)。active なら時刻によらず inactive でない。
+  test("agent の行は state が inactive なら inactive、active なら inactive でない (時刻によらない)", () => {
     const main = tree(
       status({
         agent_tree: {
-          agents: states.map((state) => node({ agent_id: state, description: state, state })),
+          agents: [
+            node({
+              agent_id: "i",
+              description: "inactive-now",
+              state: "inactive",
+              last_activity_ms: NOW,
+            }),
+            node({
+              agent_id: "a",
+              description: "active-old",
+              state: "active",
+              last_activity_ms: NOW - 2 * IDLE_INACTIVE_MS,
+            }),
+          ],
           workflows: [],
         },
       }),
     );
-    expect(states.map((s) => isInactive(agentRow(main.children, s), NOW))).toEqual([
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      false,
-      false,
-      false,
-      false,
-    ]);
+    expect(isInactive(agentRow(main.children, "inactive-now"), NOW)).toBe(true);
+    expect(isInactive(agentRow(main.children, "active-old"), NOW)).toBe(false);
   });
 
   test("agy の会話: 結果の無い依頼があれば動いている、プロセスのみなら idle、プロセスが無ければ inactive", () => {
@@ -1084,14 +1052,14 @@ describe("inactive の判定 (DR-0072 §5・§14・§15)", () => {
             node({
               agent_id: "p",
               description: "parent-done",
-              state: "completed",
+              state: "inactive",
               children: [node({ agent_id: "c", description: "child-active", state: "active" })],
             }),
             node({
               agent_id: "q",
               description: "parent-done-2",
-              state: "completed",
-              children: [node({ agent_id: "d", description: "child-done", state: "completed" })],
+              state: "inactive",
+              children: [node({ agent_id: "d", description: "child-done", state: "inactive" })],
             }),
           ],
           workflows: [],
@@ -1112,7 +1080,7 @@ describe("inactive の判定 (DR-0072 §5・§14・§15)", () => {
     const main = tree(
       status({
         agent_tree: {
-          agents: [node({ agent_id: "p", description: "parent-done", state: "completed" })],
+          agents: [node({ agent_id: "p", description: "parent-done", state: "inactive" })],
           workflows: [],
         },
         agy_conversations: [
@@ -1140,8 +1108,8 @@ describe("inactive の判定 (DR-0072 §5・§14・§15)", () => {
             node({
               agent_id: "p",
               description: "parent-done",
-              state: "completed",
-              children: [node({ agent_id: "c", description: "child-done", state: "completed" })],
+              state: "inactive",
+              children: [node({ agent_id: "c", description: "child-done", state: "inactive" })],
             }),
           ],
           workflows: [],
@@ -1157,16 +1125,28 @@ describe("inactive の判定 (DR-0072 §5・§14・§15)", () => {
     expect(isShown(c, inactive, false)).toBe(true);
   });
 
-  test("動作中の run の phase は、未開始でも表示する。終了した run の phase は inactive", () => {
-    const phases = [
-      { index: 1, title: "済み", done: 1, total: 1, members: [] },
+  // DR-0025 §2: run が active かは member の state だけで決まり、done / total は
+  // 使わない。
+  test("active の member を持つ run の phase は、未開始でも表示する。inactive の run の phase は inactive", () => {
+    const phases = (state: "active" | "inactive") => [
+      { index: 1, title: "済み", done: 1, total: 1, members: [node({ agent_id: "m", state })] },
       { index: 2, title: "未開始", done: 0, total: 0, members: [] },
     ];
     const live = tree(
-      status({ agent_tree: { agents: [], workflows: [run({ done: 1, total: 2, phases })] } }),
+      status({
+        agent_tree: {
+          agents: [],
+          workflows: [run({ done: 1, total: 1, phases: phases("active") })],
+        },
+      }),
     );
     const ended = tree(
-      status({ agent_tree: { agents: [], workflows: [run({ done: 1, total: 1, phases })] } }),
+      status({
+        agent_tree: {
+          agents: [],
+          workflows: [run({ done: 1, total: 2, phases: phases("inactive") })],
+        },
+      }),
     );
     const phaseRows = (main: AgentRowView) => main.children[0]?.children ?? [];
     for (const phase of phaseRows(live)) {
@@ -1181,14 +1161,26 @@ describe("inactive の判定 (DR-0072 §5・§14・§15)", () => {
     }
   });
 
-  test("終了した run は inactive、動作中の run は表示する", () => {
+  test("active の member の無い run は inactive (done < total でも)、active の member を持つ run は表示する", () => {
     const main = tree(
       status({
         agent_tree: {
           agents: [],
           workflows: [
-            run({ workflow_id: "wf_00000001-aaa", done: 2, total: 2 }),
-            run({ workflow_id: "wf_00000002-bbb", done: 1, total: 2 }),
+            run({
+              workflow_id: "wf_00000001-aaa",
+              done: 1,
+              total: 2,
+              unassigned: [node({ agent_id: "m1", state: "inactive" })],
+              last_activity_ms: NOW,
+            }),
+            run({
+              workflow_id: "wf_00000002-bbb",
+              done: 2,
+              total: 2,
+              unassigned: [node({ agent_id: "m2", state: "active" })],
+              last_activity_ms: NOW - 1,
+            }),
           ],
         },
       }),
@@ -1206,7 +1198,7 @@ describe("見出しの数 (DR-0072 §9)", () => {
         agent_tree: {
           agents: [
             node({ agent_id: "a", state: "active" }),
-            node({ agent_id: "f", agent_type: "fork", state: "completed" }),
+            node({ agent_id: "f", agent_type: "fork", state: "inactive" }),
           ],
           workflows: [
             run({
@@ -1221,7 +1213,7 @@ describe("見出しの数 (DR-0072 §9)", () => {
         ],
       }),
     );
-    // live: a, m (active)。inactive: f (completed)、agy の会話 (プロセス無し)、子 (時刻無しの idle)。
+    // live: a, m (active)。inactive: f (inactive)、agy の会話 (プロセス無し)、子 (時刻無しの idle)。
     expect(countRows(main.children, inactiveKeys(main.children, NOW))).toEqual({
       live: 2,
       total: 5,

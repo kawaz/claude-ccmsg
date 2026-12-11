@@ -1,8 +1,9 @@
 ---
 title: "深さ 1 以上の subagent は、transcript の更新が 2 分無いと stopped (終了) と判定され、エージェントツリーで灰色に表示される"
-status: open
+status: resolved
 category: bug
 created: 2026-12-08
+close_reason: ["dr/DR-0025:implemented", "dr/DR-0072:implemented"]
 ---
 
 # 深さ 1 以上の subagent は、transcript の更新が 2 分無いと stopped (終了) と判定され、エージェントツリーで灰色に表示される

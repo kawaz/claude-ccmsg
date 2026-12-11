@@ -245,6 +245,55 @@ describe("session_facts over the wire", () => {
     }
   });
 
+  // DR-0025 §2: an agent of the tree is active while the facts name it
+  // running a turn, and stays active right after the facts stop naming it (3
+  // minutes, agent-activity.test.ts); one never named is inactive.
+  test("the agents the facts name running are active in the agent tree", async () => {
+    const ctx = await startTestDaemon();
+    const transcript = path.join(ctx.base, `${SID}.jsonl`);
+    const subagents = path.join(ctx.base, SID, "subagents");
+    fs.mkdirSync(subagents, { recursive: true });
+    for (const id of ["a1", "a2"]) {
+      fs.writeFileSync(
+        path.join(subagents, `agent-${id}.meta.json`),
+        JSON.stringify({ agentType: "Explore", spawnDepth: 0 }),
+      );
+    }
+    fs.writeFileSync(transcript, `${line(assistantRow())}\n`);
+    const states = (status: SessionStatusSnapshot): Record<string, string> =>
+      Object.fromEntries((status.agent_tree?.agents ?? []).map((n) => [n.agent_id, n.state]));
+    try {
+      const session = await connect(ctx.sock);
+      await session.requestOk({
+        op: "hello",
+        role: "session",
+        protocol: PROTOCOL_VERSION,
+        sid: SID,
+        cwd: "/tmp",
+        transcript_path: transcript,
+      });
+      const user = await userConn(ctx);
+      const initial = await user.requestOk({ op: "session_status_subscribe", sid: SID });
+      expect(states(initial)).toEqual({ a1: "inactive", a2: "inactive" });
+
+      const at = Date.now();
+      await session.requestOk({ op: "session_facts", facts: { at, subagents: [{ id: "a1" }] } });
+      const started = await user.readEventUntil(
+        "session_status",
+        (ev) => states(ev).a1 === "active",
+      );
+      expect(states(started.ev)).toEqual({ a1: "active", a2: "inactive" });
+
+      await session.requestOk({ op: "session_facts", facts: { at: at + 1, subagents: [] } });
+      const ended = await user.requestOk({ op: "session_status", sid: SID });
+      expect(states(ended)).toEqual({ a1: "active", a2: "inactive" });
+      user.close();
+      session.close();
+    } finally {
+      await stopTestDaemon(ctx);
+    }
+  });
+
   test("only a session says facts of itself", async () => {
     const ctx = await startTestDaemon();
     try {

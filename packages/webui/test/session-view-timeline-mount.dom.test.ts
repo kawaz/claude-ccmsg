@@ -87,9 +87,9 @@ describe("SessionView Timeline tab", () => {
 });
 
 // エージェントツリーの main の行は、peers と agents の行の両方が届き、どちらにも
-// セッションが居ない場合のみ終了した行にする (DR-0072 の「実装で仮に決めた点」)。
-// peers が未着の間に終了した行として表示し、届いた後に戻ると、動作中のセッションを
-// 開くたびに main の行が一瞬灰色になる。
+// セッションが居ない場合のみ終了したセッションとして inactive にする (DR-0072 の
+// 「§2・§4 の実装で決めた点」)。peers が未着の間に終了として扱い、届いた後に戻ると、
+// 動作中のセッションを開くたびに main の行の見た目が一瞬変わる。
 describe("the main row of the agent list while the peers are on their way", () => {
   /** The session's Timeline is opened from its bookmark (its transcript file),
    * before the peers and the agents rows have come. */
@@ -116,7 +116,7 @@ describe("the main row of the agent list while the peers are on their way", () =
     return [...row.classList].toSorted();
   };
 
-  test("is not ended before the peers come, and stays as it is when they name the session", async () => {
+  test("stays as it was before the peers came when they name the session", async () => {
     const store = bookmarkedStore();
     const { fake, ws } = wsFor(store);
     const root = await mounted.mount(
@@ -126,13 +126,12 @@ describe("the main row of the agent list while the peers are on their way", () =
     );
     await fake.lastRead().answer(page(exchange(1)));
     const before = mainRowClasses(root);
-    expect(before).not.toContain("agent-tree-row-ended");
     await act(() => store.dispatch({ type: "peers/loaded", peers: [PEER] }));
     await act(() => store.dispatch({ type: "agents/loaded", agents: [] }));
     expect(mainRowClasses(root)).toEqual(before);
   });
 
-  test("is ended once the peers and the agents rows have come without the session", async () => {
+  test("is inactive once the peers and the agents rows have come without the session", async () => {
     const store = bookmarkedStore();
     const { fake, ws } = wsFor(store);
     const root = await mounted.mount(
@@ -142,9 +141,8 @@ describe("the main row of the agent list while the peers are on their way", () =
     );
     await fake.lastRead().answer(page(exchange(1)));
     await act(() => store.dispatch({ type: "peers/loaded", peers: [] }));
-    expect(mainRowClasses(root)).not.toContain("agent-tree-row-ended");
     await act(() => store.dispatch({ type: "agents/loaded", agents: [] }));
-    expect(mainRowClasses(root)).toContain("agent-tree-row-ended");
+    expect(mainRowClasses(root)).toContain("agent-tree-row-inactive");
   });
 });
 

@@ -10413,14 +10413,14 @@ a.tl-attachment-file-path {
   initial-value: 0px;
 }
 
-/* ラベルの色: 色相が model の tier (金 > 紫 > 青 > 緑灰)、終了した行は灰色。
+/* ラベルの色: 色相が model の tier (金 > 紫 > 青 > 緑灰)、inactive の行は灰色。
  * 提供元のアイコンは提供元ごとの固定の色で、配色によらず同じ色にする。 */
 :root {
   --agent-tree-tier-1-color: oklch(0.78 0.16 78);
   --agent-tree-tier-2-color: oklch(0.66 0.21 305);
   --agent-tree-tier-3-color: oklch(0.68 0.16 245);
   --agent-tree-tier-4-color: oklch(0.7 0.06 150);
-  --agent-tree-ended-color: #9ca3af;
+  --agent-tree-inactive-color: #9ca3af;
   --agent-tree-vendor-claude: #d97757;
   --agent-tree-vendor-gemini: #4285f4;
   --agent-tree-vendor-codex: #10a37f;
@@ -10428,7 +10428,7 @@ a.tl-attachment-file-path {
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --agent-tree-ended-color: #6b7280;
+    --agent-tree-inactive-color: #6b7280;
   }
 }
 
@@ -10526,9 +10526,9 @@ a.tl-attachment-file-path {
   --agent-tree-tier: var(--agent-tree-tier-4-color);
 }
 
-/* 終了した行 (DR-0072 §5 の終わったもの) は、tier と effort によらず灰色。 */
-.agent-tree-row-ended > .agent-tree-engine {
-  --agent-tree-tier: var(--agent-tree-ended-color);
+/* inactive の行 (DR-0072 §5) は、tier と effort によらず灰色。 */
+.agent-tree-row-inactive > .agent-tree-engine {
+  --agent-tree-tier: var(--agent-tree-inactive-color);
 }
 
 /* 子を持つ行のラベルは開閉の button。行全体を覆う名前のリンク (下の
@@ -10666,22 +10666,6 @@ button.agent-tree-engine:focus-visible {
 .agent-tree-row-inactive > .agent-tree-label,
 .agent-tree-row-inactive > .agent-tree-fork {
   opacity: 0.55;
-}
-
-/* 終了した行は、model の名前と行の名前に打ち消し線を付け、終了していない inactive
- * の行と見分けられるようにする (DR-0072 §2)。線の色は文字色 (error の行は赤)。
- * 行の名前の線はリンクの中の .agent-tree-name に付け、リンク自体の下線 (hover と
- * 選択中の行) と重ねて表示する。fork の印と経過時間には付けない。 */
-.agent-tree-row-ended > .agent-tree-engine > .agent-tree-model,
-.agent-tree-row-ended > .agent-tree-label > .agent-tree-name {
-  text-decoration-line: line-through;
-}
-
-/* error / failed の行は、model の名前と名前の文字色を赤にする (ラベルの枠線は終了
- * した行と同じ灰色)。 */
-.agent-tree-row-error > .agent-tree-engine > .agent-tree-model,
-.agent-tree-row-error > .agent-tree-label {
-  color: var(--danger);
 }
 
 /* workflow の run と phase の行の開閉の三角。子の無い phase も同じ幅の空の枠を

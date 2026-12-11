@@ -44,31 +44,20 @@ function* allAgentNodes(tree: AgentTreeGroups): Generator<AgentTreeNode> {
   }
 }
 
-/** 動いている state。spawned は起動の指令で動いている teammate で、2 回目
- * 以降の指令で動いている active と区別しない。idle (仕事待ちの teammate) と
- * 終わったものは含めない。エージェントツリーの行 (agent-tree-rows.ts) と
- * 働いている agent の数が使う。 */
-export const WORKING_STATES: ReadonlySet<string> = new Set([
-  "active",
-  "running",
-  "progress",
-  "spawned",
-]);
-
-/** agent 自身か子孫が動いているか。 */
+/** agent 自身か子孫が active (DR-0025 §2) か。 */
 function isWorking(node: AgentTreeNode): boolean {
-  return WORKING_STATES.has(node.state) || node.children.some(isWorking);
+  return node.state === "active" || node.children.some(isWorking);
 }
 
 /** セッションの agent・workflow の run のうち、今動いているものの数 (DR-0054
- * §4 の末尾の active agent の数): 最上位の agent のうち、自身か子孫が動いて
- * いるもの (`isWorking`) と、終わっていない run (`isRunLive`) を 1 つ 1 と
- * 数える。子の agent は親の行に、run の中の agent は run に含めて別に数えない。
- * 仕事待ち (idle) と完了したものは数えない。 */
+ * §4 の末尾の active agent の数): 最上位の agent のうち、自身か子孫が active
+ * のもの (`isWorking`) と、active の member を持つ run (`isRunActive`) を 1 つ
+ * 1 と数える。子の agent は親の行に、run の中の agent は run に含めて別に数え
+ * ない。inactive のものは数えない。 */
 export function workingAgentCount(tree: AgentTreeGroups | undefined): number {
   if (tree === undefined) return 0;
   const agents = tree.agents.filter(isWorking).length;
-  return agents + tree.workflows.filter(isRunLive).length;
+  return agents + tree.workflows.filter(isRunActive).length;
 }
 
 /** agy の会話の行と吹き出しが名前の右に出す model と effort の綴り
@@ -192,20 +181,22 @@ export function dotProps(state: string): { class: string; style?: string } {
   return { class: `status-teammate-dot status-teammate-dot-${canonical}` };
 }
 
-/** done < total = まだ動いている run、done === total = 完了。total 0 は
- * member 未 landing の走行中扱い。run 行の dot と Workflows セクションの
- * live/完了 振り分けが食い違わないよう 1 箇所に置く。 */
-export function isRunLive(run: AgentTreeWorkflowGroup): boolean {
-  return run.total === 0 || run.done < run.total;
+/** run の member (phase の member と phase の決まっていない member) に active
+ * (DR-0025 §2) のものがあるか。run の行の dot・inactive の判定・働いている
+ * agent の数が食い違わないよう 1 箇所に置く。 */
+export function isRunActive(run: AgentTreeWorkflowGroup): boolean {
+  return [...run.unassigned, ...run.phases.flatMap((phase) => phase.members)].some(isWorking);
 }
 
 export function isErrorState(state: string): boolean {
   return DOT_ERROR_STATES.has(state);
 }
 
-/** member 1 行の実効 state を返す解決関数。workflow member は drilldown 由来の
- * state (done/running/error/…) が node.state より正確なので、呼び出し側が
- * drillLookup を閉じ込めた resolver を渡す (行表示側と同じ優先順位)。 */
+/** member 1 行の記録の state を返す解決関数 (error の数と phase の決まって
+ * いない member の done の数に使う)。workflow member の error / done は
+ * drilldown 由来の state (done/running/error/…) にしか無い (node.state は
+ * active / inactive、DR-0025 §2) ので、呼び出し側が drillLookup を閉じ込めた
+ * resolver を渡す。 */
 export type NodeStateResolver = (node: AgentTreeNode) => string;
 
 /** 子孫を含む error 数。畳んだ祖先行 (phase / run / セクション見出し) でも
@@ -241,16 +232,16 @@ export function countRunErrors(
 
 /** run 行の dot。
  *
- * Design rationale: 走行状態 (live/完了) と異常有無は直交する軸であるため、error を
- * dot 色で塗り潰すと「走っているのか止まったのか」が読めなくなる。完了 run は
- * 走行状態の情報量が無いため danger 色に倒し、live run は live 色を維持したまま
- * danger の halo を重ねて両方読めるようにする (「畳んだ状態で異常が分かる」を
- * 満たしつつ live 表示を壊さない)。 */
+ * Design rationale: active / inactive (isRunActive) と異常有無は直交する軸である
+ * ため、error を dot 色で塗り潰すと「動いているのか止まったのか」が読めなくなる。
+ * inactive の run は動作の情報量が無いため danger 色に倒し、active の run は
+ * active の色を維持したまま danger の halo を重ねて両方読めるようにする
+ * (「畳んだ状態で異常が分かる」を満たしつつ active の表示を壊さない)。 */
 export function runDotProps(
   run: AgentTreeWorkflowGroup,
   errorCount: number,
 ): { class: string; style?: string } {
-  const live = isRunLive(run);
+  const live = isRunActive(run);
   if (errorCount === 0) return dotProps(live ? "running" : "done");
   if (!live) return dotProps("error");
   const base = dotProps("running");

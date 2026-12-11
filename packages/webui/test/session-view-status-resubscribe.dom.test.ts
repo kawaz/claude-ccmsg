@@ -60,7 +60,7 @@ const HIT: SessionSearchHit = {
 };
 
 function node(over: Partial<AgentTreeNode> & Pick<AgentTreeNode, "agent_id">): AgentTreeNode {
-  return { kind: "subagent", spawn_depth: 0, state: "unknown", children: [], ...over };
+  return { kind: "subagent", spawn_depth: 0, state: "inactive", children: [], ...over };
 }
 
 /** The main thread idle (the mark at the end of the Timeline) with a teammate

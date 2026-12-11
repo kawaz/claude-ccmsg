@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type {
+  AgentTreeGroups,
+  AgentTreeNode,
   AgentTreeWorkflowGroup,
   JsonObject,
   JsonValue,
@@ -1516,8 +1518,7 @@ describe("agent tree from meta.json", () => {
       const actualRoot = `${dir}.jsonl`;
       fs.writeFileSync(actualRoot, `${agentUse("toolu_d0")}\n`);
 
-      const state = createSessionStatusState();
-      const tree = await readAgentTree(dir, actualRoot, state);
+      const tree = await readAgentTree(dir, actualRoot);
       expect(tree).toBeDefined();
       // teammate と subagent は同じ agents の配列に並ぶ (並びは
       // last_activity_ms の新しい順で、ここでは書いた時刻の差が無いので集合で見る)。
@@ -1534,6 +1535,89 @@ describe("agent tree from meta.json", () => {
       // 未使用の変数の意図をコンパイラに教える
       void rootFile;
       void sidDir;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(`${dir}.jsonl`, { force: true });
+    }
+  });
+
+  // 何を保証するか (DR-0025 §2): ノードの state は、深さ・種類 (subagent・teammate・
+  // workflow の member) によらず、module が turn を実行中と言った agent の記録
+  // (stateOf) だけで決まる。transcript の更新時刻 (書いたばかり) も、fold の
+  // background (`running`) も、workflow の記録 (journal の `started`) も使わない。
+  // stateOf を渡さない snapshot ではすべて inactive。
+  test("state はどのノードも stateOf だけで決まり、mtime・fold・workflow の記録は使わない", async () => {
+    const dir = fixtureDir("session-status");
+    try {
+      const rootFile = `${dir}.jsonl`;
+      fs.writeFileSync(rootFile, `${agentUse("toolu_d0")}\n`);
+      writeMeta(dir, "atm-worker", {
+        agentType: "worker",
+        name: "worker",
+        spawnDepth: 0,
+        taskKind: "in_process_teammate",
+      });
+      writeMeta(dir, "as1", { agentType: "Explore", toolUseId: "toolu_d0", spawnDepth: 0 });
+      writeTranscript(dir, "as1", [agentUse("toolu_d1")]);
+      writeMeta(dir, "as2", { agentType: "Explore", toolUseId: "toolu_d1", spawnDepth: 1 });
+      writeTranscript(dir, "as2", [agentUse("toolu_d2")]);
+      writeMeta(dir, "as3", { agentType: "Explore", toolUseId: "toolu_d2", spawnDepth: 2 });
+      writeTranscript(dir, "as3", []);
+      const runId = "wf_00112233-abc";
+      const runDir = path.join(dir, "subagents", "workflows", runId);
+      fs.mkdirSync(runDir, { recursive: true });
+      for (const agentId of ["a0000000001", "a0000000002"]) {
+        fs.writeFileSync(
+          path.join(runDir, `agent-${agentId}.meta.json`),
+          JSON.stringify({ agentType: "workflow-subagent", spawnDepth: 1 }),
+        );
+        fs.writeFileSync(path.join(runDir, `agent-${agentId}.jsonl`), "");
+      }
+      fs.writeFileSync(
+        path.join(runDir, "journal.jsonl"),
+        [
+          JSON.stringify({ type: "started", key: "k1", agentId: "a0000000001" }),
+          JSON.stringify({ type: "started", key: "k2", agentId: "a0000000002" }),
+          "",
+        ].join("\n"),
+      );
+      // The fold says as1 runs in the background.
+      const fold = createSessionStatusState();
+      for (const row of [
+        toolUse("agent", "Agent", { description: "d", prompt: "x", run_in_background: true }),
+        toolResult("agent", { agentId: "as1", status: "async_launched", isAsync: true }),
+      ]) {
+        foldLine(fold, row);
+      }
+      expect(fold.background.get("as1")?.status).toBe("running");
+      const states = (tree: AgentTreeGroups | undefined): Record<string, string> => {
+        const out: Record<string, string> = {};
+        const walk = (nodes: readonly AgentTreeNode[]): void => {
+          for (const n of nodes) {
+            out[n.agent_id] = n.state;
+            walk(n.children);
+          }
+        };
+        walk(tree?.agents ?? []);
+        for (const run of tree?.workflows ?? []) walk(run.unassigned);
+        return out;
+      };
+      const active = new Set(["as2", "atm-worker", "a0000000002"]);
+      const withEvents = await snapshot(fold, dir, undefined, (id) =>
+        active.has(id) ? "active" : "inactive",
+      );
+      expect(states(withEvents.agent_tree)).toEqual({
+        "atm-worker": "active",
+        as1: "inactive",
+        as2: "active",
+        as3: "inactive",
+        a0000000001: "inactive",
+        a0000000002: "active",
+      });
+      const withoutEvents = await snapshot(fold, dir);
+      expect(new Set(Object.values(states(withoutEvents.agent_tree)))).toEqual(
+        new Set(["inactive"]),
+      );
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
       fs.rmSync(`${dir}.jsonl`, { force: true });
@@ -1561,7 +1645,7 @@ describe("agent tree from meta.json", () => {
       touch("as-new", base + 20);
       touch("atm-mid", base + 10);
       touch("as-old", base);
-      const tree = await readAgentTree(dir, rootFile, createSessionStatusState());
+      const tree = await readAgentTree(dir, rootFile);
       expect(tree?.agents.map((n) => [n.agent_id, n.kind])).toEqual([
         ["as-new", "subagent"],
         ["atm-mid", "teammate"],
@@ -1591,7 +1675,7 @@ describe("agent tree from meta.json", () => {
         toolUseId: "toolu_plugin_2",
         pluginSteered: true,
       });
-      const tree = await readAgentTree(dir, rootFile, createSessionStatusState());
+      const tree = await readAgentTree(dir, rootFile);
       expect(tree?.agents.map((n) => n.agent_id).toSorted()).toEqual(["agp", "amodel"]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -1671,7 +1755,7 @@ describe("agent tree from meta.json", () => {
           agentUse("toolu_plug_p"),
         ]);
 
-        const tree = await readAgentTree(dir, rootFile, createSessionStatusState());
+        const tree = await readAgentTree(dir, rootFile);
         expect(shape(tree)).toEqual({
           roots: ["af0", "aprobe", "as"],
           children: {
@@ -1714,7 +1798,7 @@ describe("agent tree from meta.json", () => {
         writeMeta(dir, "aa-sib", { ...FORK, toolUseId: "t-sib", spawnDepth: 1 });
         writeTranscript(dir, "aa-sib", [agentUse("t-c"), agentUse("t-f"), agentUse("t-sib")]);
 
-        const tree = await readAgentTree(dir, rootFile, createSessionStatusState());
+        const tree = await readAgentTree(dir, rootFile);
         expect(shape(tree)).toEqual({
           roots: ["as"],
           children: {
@@ -1775,7 +1859,7 @@ describe("agent tree from meta.json", () => {
         });
         writeMeta(dir, "aonlybtw", { agentType: "Explore", toolUseId: "t-onlybtw" });
 
-        const tree = await readAgentTree(dir, rootFile, createSessionStatusState());
+        const tree = await readAgentTree(dir, rootFile);
         expect(shape(tree)).toEqual({
           roots: ["aa-copy", "abtwchild", "amissing", "aonlybtw", "as", "aself"],
           children: {
@@ -1812,7 +1896,7 @@ describe("agent tree from meta.json", () => {
         writeMeta(dir, "ay", { agentType: "Explore", toolUseId: "t-y", parentAgentId: "ax" });
         writeMeta(dir, "az", { agentType: "Explore", toolUseId: "t-z", parentAgentId: "ax" });
 
-        const tree = await readAgentTree(dir, rootFile, createSessionStatusState());
+        const tree = await readAgentTree(dir, rootFile);
         expect(shape(tree)).toEqual({
           roots: ["aa", "ab", "ax", "ay"],
           children: { aa: [], ab: [], ax: ["az"], ay: [], az: [] },
@@ -1852,7 +1936,7 @@ describe("agent tree from meta.json", () => {
           JSON.stringify({ agentType: "workflow-subagent", spawnDepth: 1 }),
         );
 
-        const tree = await readAgentTree(dir, `${dir}.jsonl`, createSessionStatusState());
+        const tree = await readAgentTree(dir, `${dir}.jsonl`);
         expect(tree?.workflows.map((w) => [w.workflow_id, w.parent_agent_id])).toEqual([
           [runId, "as"],
         ]);
@@ -1908,7 +1992,7 @@ describe("agent tree from meta.json", () => {
         writeMeta(dir, "a-loop-1", { ...skill, parentAgentId: "a-loop-2" });
         writeMeta(dir, "a-loop-2", { ...skill, parentAgentId: "a-loop-1" });
 
-        const tree = await readAgentTree(dir, rootFile, createSessionStatusState());
+        const tree = await readAgentTree(dir, rootFile);
         expect(shape(tree)).toEqual({
           roots: [
             "a-loop-1",
@@ -1962,8 +2046,7 @@ describe("agent tree from meta.json", () => {
           spawnDepth: i,
         });
       }
-      const state = createSessionStatusState();
-      const tree = await readAgentTree(dir, rootFile, state);
+      const tree = await readAgentTree(dir, rootFile);
       // walk deepest chain
       let node = tree?.agents.find((n) => n.agent_id === "a0");
       let depth = 0;
@@ -2000,7 +2083,7 @@ describe("agent tree from meta.json", () => {
         toolUseId: "toolu_first",
         spawnDepth: 1,
       });
-      const before = await readAgentTree(dir, rootFile, createSessionStatusState());
+      const before = await readAgentTree(dir, rootFile);
       expect(
         before?.agents.find((n) => n.agent_id === "parent")?.children.map((c) => c.agent_id),
       ).toEqual(["first"]);
@@ -2015,7 +2098,7 @@ describe("agent tree from meta.json", () => {
         toolUseId: "toolu_second",
         spawnDepth: 1,
       });
-      const after = await readAgentTree(dir, rootFile, createSessionStatusState());
+      const after = await readAgentTree(dir, rootFile);
       // root 直下は parent だけ = どちらの子も orphan に落ちていない
       expect(after?.agents.map((n) => n.agent_id)).toEqual(["parent"]);
       expect(after?.agents[0]?.children.map((c) => c.agent_id).sort()).toEqual(["first", "second"]);
@@ -2051,7 +2134,7 @@ describe("agent tree from meta.json", () => {
         assistant("claude-sonnet-5-5", "medium"),
         assistant("<synthetic>"),
       ]);
-      const tree = await readAgentTree(dir, rootFile, createSessionStatusState());
+      const tree = await readAgentTree(dir, rootFile);
       const node = tree?.agents.find((n) => n.agent_id === "probe");
       expect(node?.name).toBe("probe");
       expect(node?.model).toBe("sonnet[1m]");
@@ -2063,7 +2146,7 @@ describe("agent tree from meta.json", () => {
         assistant("claude-sonnet-5-5", "medium"),
         JSON.stringify({ type: "user", padding: "x".repeat(200 * 1024) }),
       ]);
-      const far = await readAgentTree(dir, rootFile, createSessionStatusState());
+      const far = await readAgentTree(dir, rootFile);
       const farNode = far?.agents.find((n) => n.agent_id === "probe");
       expect(farNode?.running_model).toBeUndefined();
       expect(farNode?.effort).toBeUndefined();
@@ -2093,14 +2176,14 @@ describe("agent tree from meta.json", () => {
         toolUseId: "toolu_long_identifier_aaaa",
         spawnDepth: 1,
       });
-      const before = await readAgentTree(dir, rootFile, createSessionStatusState());
+      const before = await readAgentTree(dir, rootFile);
       expect(
         before?.agents.find((n) => n.agent_id === "parent")?.children.map((c) => c.agent_id),
       ).toEqual(["child"]);
 
       // parent の transcript を truncate (旧 id はもうどこにも無い)
       fs.writeFileSync(path.join(dir, "subagents", "agent-parent.jsonl"), "{}\n");
-      const after = await readAgentTree(dir, rootFile, createSessionStatusState());
+      const after = await readAgentTree(dir, rootFile);
       expect(after?.agents.find((n) => n.agent_id === "parent")?.children).toEqual([]);
       // 親を失った child は orphan fallback で root 直下に出る
       expect(after?.agents.map((n) => n.agent_id).sort()).toEqual(["child", "parent"]);
@@ -2131,13 +2214,13 @@ describe("agent tree from meta.json", () => {
         toolUseId: "toolu_partial",
         spawnDepth: 1,
       });
-      const partial = await readAgentTree(dir, rootFile, createSessionStatusState());
+      const partial = await readAgentTree(dir, rootFile);
       expect(
         partial?.agents.find((n) => n.agent_id === "parent")?.children.map((c) => c.agent_id),
       ).toEqual(["kid"]);
 
       fs.appendFileSync(parentTranscript, "\n");
-      const complete = await readAgentTree(dir, rootFile, createSessionStatusState());
+      const complete = await readAgentTree(dir, rootFile);
       expect(
         complete?.agents.find((n) => n.agent_id === "parent")?.children.map((c) => c.agent_id),
       ).toEqual(["kid"]);
@@ -2160,7 +2243,7 @@ describe("agent tree from meta.json", () => {
         toolUseId: "toolu_unknown",
         spawnDepth: 1,
       });
-      const tree = await readAgentTree(dir, rootFile, createSessionStatusState());
+      const tree = await readAgentTree(dir, rootFile);
       expect(tree?.agents.map((n) => n.agent_id)).toEqual(["orphan"]);
       expect(tree?.workflows).toEqual([]);
     } finally {
@@ -2173,7 +2256,9 @@ describe("agent tree from meta.json", () => {
     // 2 phase / 3 member の workflow を用意し、state.json (workflowProgress
     // の workflow_phase + workflow_agent) からフェーズ + 進捗が組み上がる
     // ことを確認する。member node は subagents/workflows/<runId>/ の meta.json
-    // から拾い、drilldown の state を採用する。
+    // から拾う。node の state は drilldown の state ではなく、他の agent と同じく
+    // stateOf (DR-0025 §2) のもの (記録が running の member も、module が turn を
+    // 実行中と言わなければ inactive)。
     const dir = fixtureDir("session-status");
     try {
       fs.writeFileSync(`${dir}.jsonl`, "");
@@ -2223,7 +2308,9 @@ describe("agent tree from meta.json", () => {
           ],
         }),
       );
-      const tree = await readAgentTree(dir, `${dir}.jsonl`, createSessionStatusState());
+      const tree = await readAgentTree(dir, `${dir}.jsonl`, (id) =>
+        id === "a0000000001" ? "active" : "inactive",
+      );
       expect(tree).toBeDefined();
       expect(tree?.workflows.length).toBe(1);
       const wf = tree?.workflows[0];
@@ -2238,11 +2325,15 @@ describe("agent tree from meta.json", () => {
       const scanMember = defined(scan?.members[0], "the first member of the Scan phase");
       expect(scanMember.kind).toBe("workflow_member");
       expect(scanMember.workflow_id).toBe(runId);
+      expect(scan?.members.map((m) => [m.agent_id, m.state]).sort()).toEqual([
+        ["a0000000001", "active"],
+        ["a0000000002", "inactive"],
+      ]);
       const report = wf?.phases[1];
       expect(report?.done).toBe(0);
       expect(report?.total).toBe(1);
       expect(defined(report?.members[0], "the first member of the Report phase").state).toBe(
-        "running",
+        "inactive",
       );
       expect(wf?.unassigned).toEqual([]);
     } finally {
@@ -2280,7 +2371,7 @@ describe("agent tree from meta.json", () => {
           path.join(dir, "workflows", `${runId}.json`),
           JSON.stringify({ phases, workflowProgress: progress }),
         );
-        const tree = await readAgentTree(dir, `${dir}.jsonl`, createSessionStatusState());
+        const tree = await readAgentTree(dir, `${dir}.jsonl`);
         return defined(tree?.workflows[0], "the run's group");
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
@@ -2422,8 +2513,9 @@ describe("agent tree from meta.json", () => {
 
   test("state.json 未 landing の run 中 workflow は journal.jsonl から member state を復元し unassigned に落ちる", async () => {
     // state.json (workflows/<runId>.json) 不在 = 現在進行中の run。journal.jsonl
-    // の started/result 行から member 状態を "running" / "done" に振り分け、
-    // フェーズ情報は取れないため unassigned bucket に流す (phases: [])。
+    // の started/result 行から run の done (result 行のある member の数) を数え、
+    // フェーズ情報は取れないため unassigned bucket に流す (phases: [])。member の
+    // state は journal ではなく stateOf (DR-0025 §2)。
     const dir = fixtureDir("session-status");
     try {
       fs.writeFileSync(`${dir}.jsonl`, "");
@@ -2446,15 +2538,15 @@ describe("agent tree from meta.json", () => {
           "",
         ].join("\n"),
       );
-      const tree = await readAgentTree(dir, `${dir}.jsonl`, createSessionStatusState());
+      const tree = await readAgentTree(dir, `${dir}.jsonl`);
       const wf = tree?.workflows[0];
       expect(wf?.workflow_id).toBe(runId);
       expect(wf?.phases).toEqual([]);
       expect(wf?.total).toBe(2);
       expect(wf?.done).toBe(1);
       const byId = new Map(wf?.unassigned.map((n) => [n.agent_id, n]));
-      expect(byId.get("a0000000010")?.state).toBe("done");
-      expect(byId.get("a0000000011")?.state).toBe("running");
+      expect(byId.get("a0000000010")?.state).toBe("inactive");
+      expect(byId.get("a0000000011")?.state).toBe("inactive");
       expect(byId.get("a0000000010")?.kind).toBe("workflow_member");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -2493,7 +2585,7 @@ describe("agent tree from meta.json", () => {
           JSON.stringify({ agentType: "workflow-subagent", spawnDepth: 1 }),
         );
       }
-      const tree = await readAgentTree(dir, `${dir}.jsonl`, createSessionStatusState());
+      const tree = await readAgentTree(dir, `${dir}.jsonl`);
       const parents = new Map(tree?.workflows.map((w) => [w.workflow_id, w.parent_agent_id]));
       expect(parents.get(fromMain)).toBeUndefined();
       expect(parents.get(fromAgent)).toBe("as1");
@@ -2508,7 +2600,7 @@ describe("agent tree from meta.json", () => {
     // spawn 前 / 個人セッションで snapshot に agent_tree フィールドを載せない条件。
     const dir = fixtureDir("session-status");
     try {
-      expect(await readAgentTree(dir, `${dir}.jsonl`, createSessionStatusState())).toBeUndefined();
+      expect(await readAgentTree(dir, `${dir}.jsonl`)).toBeUndefined();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -2529,9 +2621,7 @@ describe("agent tree from meta.json", () => {
           JSON.stringify({ taskKind: "in_process_teammate", name: "leak", model: "m" }),
         );
         fs.symlinkSync(outside, path.join(dir, "subagents"));
-        expect(
-          await readAgentTree(dir, `${dir}.jsonl`, createSessionStatusState()),
-        ).toBeUndefined();
+        expect(await readAgentTree(dir, `${dir}.jsonl`)).toBeUndefined();
         expect((await readTeammateModels(dir)).size).toBe(0);
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
@@ -2553,7 +2643,7 @@ describe("agent tree from meta.json", () => {
         );
         writeMeta(dir, "ainside1", { agentType: "general-purpose" });
         fs.symlinkSync(outside, path.join(dir, "subagents", "workflows"));
-        const tree = await readAgentTree(dir, `${dir}.jsonl`, createSessionStatusState());
+        const tree = await readAgentTree(dir, `${dir}.jsonl`);
         expect(tree?.agents.map((n) => n.agent_id)).toEqual(["ainside1"]);
         expect(tree?.workflows).toEqual([]);
       } finally {
@@ -2575,7 +2665,7 @@ describe("agent tree from meta.json", () => {
           `${JSON.stringify({ type: "assistant", message: { model: "leaked-model", content: [] } })}\n`,
         );
         fs.symlinkSync(linked, path.join(dir, "subagents", "agent-aprobe1.jsonl"));
-        const tree = await readAgentTree(dir, `${dir}.jsonl`, createSessionStatusState());
+        const tree = await readAgentTree(dir, `${dir}.jsonl`);
         const node = tree?.agents.find((n) => n.agent_id === "aprobe1");
         expect(node).toBeDefined();
         expect(node?.running_model).toBeUndefined();

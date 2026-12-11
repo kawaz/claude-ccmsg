@@ -274,6 +274,7 @@ import {
 } from "./sidecar-call.ts";
 import { type AgentRow, type SidecarRun, SidecarRuns } from "./sidecar-runs.ts";
 import { SessionFactsStore } from "./session-facts.ts";
+import { AgentActivity } from "./agent-activity.ts";
 import {
   namedFields,
   overrideOfFacts,
@@ -662,6 +663,9 @@ export interface Daemon {
   /** What each session's hooks module last said of its session
    * (session-facts.ts, session_facts). */
   sessionFacts: SessionFactsStore;
+  /** Whether each session's agents are active, from the agents its hooks
+   * module's facts name running a turn (agent-activity.ts, DR-0025 §2). */
+  agentActivity: AgentActivity;
   /** The session override a person set for each session, memory only
    * (request-override.ts, request_override, DR-0041 §3). */
   sessionOverrides: SessionOverrides;
@@ -823,6 +827,7 @@ export function createDaemon(host: DaemonHost): Daemon {
     sessionStatus: createSessionStatusStore(host.home, {
       inputReadiness: (sid) => readinessOf(daemon, sid),
       facts: (sid) => daemon.sessionFacts.get(sid),
+      agentStateOf: (sid) => daemon.agentActivity.stateOf(sid),
       agyConversations: async (sid) =>
         daemon.agyTrees.withDescendants(sid, await listAgyConversations(agyDirOf(daemon), sid)),
       // A session that is not live has its says and its requests for
@@ -887,6 +892,16 @@ export function createDaemon(host: DaemonHost): Daemon {
     userscripts: createUserscriptStore({ source: paths.userscript, built: paths.userscriptBuilt }),
     sidecarReplies: new SidecarReplies(),
     sessionFacts: new SessionFactsStore(),
+    agentActivity: new AgentActivity({
+      now: Date.now,
+      after: (ms, fn) => {
+        const timer = setTimeout(fn, ms);
+        timer.unref();
+        return { cancel: () => clearTimeout(timer) };
+      },
+      wentInactive: (sid) =>
+        refreshSessionStatus(daemon.sessionStatus, daemon.sessions, sid, daemon.log),
+    }),
     sessionOverrides: new SessionOverrides(),
     requestOverrides: new RequestOverrideStates(),
     sidecarRuns: new SidecarRuns({
@@ -1652,6 +1667,7 @@ function registerSession(daemon: Daemon, id: SessionIdentity, client: ClientBuil
 function forgetSession(daemon: Daemon, sid: string): void {
   if (!daemon.sessions.delete(sid)) return;
   daemon.sessionFacts.forget(sid);
+  daemon.agentActivity.forget(sid);
   daemon.requestOverrides.forget(sid);
   refreshReadiness(daemon);
 }
@@ -1665,6 +1681,10 @@ const SESSION_FACTS_ASK_MS = 5_000;
 function takeSessionFacts(daemon: Daemon, sid: string, facts: SessionFacts): void {
   const before = daemon.sessionFacts.get(sid)?.turn;
   if (!daemon.sessionFacts.take(sid, facts)) return;
+  daemon.agentActivity.take(
+    sid,
+    (facts.subagents ?? []).map((agent) => agent.id),
+  );
   // A turn ended: what was sent before it began and is not seen in the
   // transcript is unconfirmed (DR-0062 P35).
   if (before?.state === "responding" && facts.turn?.state === "idle") {
@@ -6054,6 +6074,7 @@ export async function shutdownDaemon(daemon: Daemon, reason?: string): Promise<v
   stopAgentsPoller(daemon.agentsPoller);
   daemon.watchFiles.stop();
   daemon.settingsDiffNotifier.stop();
+  daemon.agentActivity.stop();
   daemon.secrets.stop();
   daemon.translator.stop();
   stopAllRelays(daemon.transcriptRelay);

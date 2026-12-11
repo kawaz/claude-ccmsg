@@ -205,42 +205,56 @@ describe("行の形 (DR-0072 §2)", () => {
 });
 
 describe("inactive を表示 (DR-0072 §5・§9・§18)", () => {
-  const MIXED = withAgents([
-    sub({ agent_id: "s1", description: "working", state: "active", last_activity_ms: NOW }),
-    sub({ agent_id: "s2", description: "done", state: "completed", last_activity_ms: NOW }),
-    sub({
-      agent_id: "s3",
-      description: "idle-recent",
-      state: "idle",
-      last_activity_ms: NOW - 29 * 60_000,
-    }),
-    sub({
-      agent_id: "s4",
-      description: "idle-old",
-      state: "idle",
-      last_activity_ms: NOW - 30 * 60_000,
-    }),
-    sub({ agent_id: "s5", description: "odd", state: "odd", last_activity_ms: NOW }),
-  ]);
+  /** プロセスだけが居る agy の会話 (idle、30 分の規則に掛ける。DR-0072 §14)。 */
+  const idleAgy = (agyid: string, description: string, ago: number): AgyConversationSummary => ({
+    agyid,
+    description,
+    created_at: "2026-12-08T11:00:00.000Z",
+    last_at: new Date(NOW - ago).toISOString(),
+    model: "x",
+    process: "running",
+    pending: 0,
+  });
+  // 並びの tier・effort・系統がどの行も同じになるよう、model は系統を読み取れない
+  // 同じ id。
+  const MIXED = withAgents(
+    [
+      sub({ agent_id: "s1", description: "working", model: "x", last_activity_ms: NOW }),
+      sub({
+        agent_id: "s2",
+        description: "done",
+        state: "inactive",
+        model: "x",
+        last_activity_ms: NOW,
+      }),
+    ],
+    {
+      agy_conversations: [
+        idleAgy("c1", "idle-recent", 29 * 60_000),
+        idleAgy("c2", "idle-old", 30 * 60_000),
+      ],
+    },
+  );
 
   test("既定は off で inactive の行を表示せず、数は (N live / M)。on で全部の行を表示する", async () => {
     const root = await mount(MIXED);
     expect(checkbox(root).checked).toBe(false);
     expect(root.querySelector(".agent-tree-header")?.textContent).toContain("inactive を表示");
-    expect(root.querySelector(".agent-tree-count")?.textContent).toBe("(2 live / 5)");
+    expect(root.querySelector(".agent-tree-count")?.textContent).toBe("(2 live / 4)");
     expect(labels(root)).toEqual(["main", "working", "idle-recent"]);
     await act(() => checkbox(root).click());
     expect(checkbox(root).checked).toBe(true);
     expect(labels(root).toSorted()).toEqual(
-      ["main", "working", "done", "idle-recent", "idle-old", "odd"].toSorted(),
+      ["main", "working", "done", "idle-recent", "idle-old"].toSorted(),
     );
   });
 
-  test("on の間の並びは、動いている行 → inactive で終了していない行 → 終了した行 (DR-0072 §4)", async () => {
+  test("on の間の並びは、動いている行 → inactive の行 (DR-0072 §4)", async () => {
     const root = await mount(MIXED);
     await act(() => checkbox(root).click());
-    // done と odd は同じ時刻で、done が先に渡されるが、終了した done は最後。
-    expect(labels(root)).toEqual(["main", "working", "idle-recent", "odd", "idle-old", "done"]);
+    // inactive の段の中は最後に動いた時刻の新しい順 (inactive の agent と 30 分以上の
+    // idle を区別しない)。
+    expect(labels(root)).toEqual(["main", "working", "idle-recent", "done", "idle-old"]);
   });
 
   // 30 分の idle の判定は、経過時間の表示の秒の tick で行う (DR-0072)。
@@ -254,7 +268,7 @@ describe("inactive を表示 (DR-0072 §5・§9・§18)", () => {
         jest.advanceTimersByTime(60_000);
       });
       expect(labels(root)).not.toContain("idle-recent");
-      expect(root.querySelector(".agent-tree-count")?.textContent).toBe("(1 live / 5)");
+      expect(root.querySelector(".agent-tree-count")?.textContent).toBe("(1 live / 4)");
     } finally {
       jest.useRealTimers();
     }
@@ -266,7 +280,7 @@ describe("inactive を表示 (DR-0072 §5・§9・§18)", () => {
         sub({
           agent_id: "p",
           description: "parent-done",
-          state: "completed",
+          state: "inactive",
           children: [sub({ agent_id: "c", description: "child-active", state: "active" })],
         }),
       ]),
@@ -276,7 +290,7 @@ describe("inactive を表示 (DR-0072 §5・§9・§18)", () => {
 
   test("完了した agent の下の、プロセスの残る agy の会話は、agent の行ごと表示し数に入る", async () => {
     const root = await mount(
-      withAgents([sub({ agent_id: "p", description: "parent-done", state: "completed" })], {
+      withAgents([sub({ agent_id: "p", description: "parent-done", state: "inactive" })], {
         agy_conversations: [
           {
             agyid: "c1",
@@ -301,10 +315,10 @@ describe("inactive を表示 (DR-0072 §5・§9・§18)", () => {
         sub({
           agent_id: "p",
           description: "parent-done",
-          state: "completed",
-          children: [sub({ agent_id: "c", description: "child-done", state: "completed" })],
+          state: "inactive",
+          children: [sub({ agent_id: "c", description: "child-done", state: "inactive" })],
         }),
-        sub({ agent_id: "q", description: "other-done", state: "completed" }),
+        sub({ agent_id: "q", description: "other-done", state: "inactive" }),
       ]),
       { currentAgent: { agentId: "c" } },
     );
@@ -381,7 +395,8 @@ describe("workflow の run と phase (DR-0072 の追加の決定 1)", () => {
     );
   });
 
-  test("動作中の run の未開始の phase は、off でも淡色で表示する", async () => {
+  // run が active かは member の state で決まる (DR-0025 §2)。
+  test("active の member を持つ run の未開始の phase は、off でも淡色で表示する", async () => {
     const root = await mount(
       status({
         agent_tree: {
@@ -392,7 +407,13 @@ describe("workflow の run と phase (DR-0072 の追加の決定 1)", () => {
               done: 1,
               total: 2,
               phases: [
-                { index: 1, title: "済み", done: 1, total: 1, members: [] },
+                {
+                  index: 1,
+                  title: "済み",
+                  done: 1,
+                  total: 1,
+                  members: [sub({ agent_id: "m1", kind: "workflow_member", description: "m1" })],
+                },
                 { index: 2, title: "未開始", done: 0, total: 0, members: [] },
               ],
               unassigned: [],
@@ -410,7 +431,7 @@ describe("workflow の run と phase (DR-0072 の追加の決定 1)", () => {
     );
   });
 
-  test("off の場合、終了した run は表示しない", async () => {
+  test("off の場合、active の member の無い run は表示しない (done < total でも)", async () => {
     const root = await mount(
       status({
         agent_tree: {
@@ -419,9 +440,16 @@ describe("workflow の run と phase (DR-0072 の追加の決定 1)", () => {
             {
               workflow_id: "wf_00000001-aaa",
               done: 1,
-              total: 1,
+              total: 2,
               phases: [],
-              unassigned: [],
+              unassigned: [
+                sub({
+                  agent_id: "m1",
+                  kind: "workflow_member",
+                  description: "m1",
+                  state: "inactive",
+                }),
+              ],
             },
           ],
         },
@@ -452,7 +480,7 @@ describe("ラベル (DR-0072 §2)", () => {
         sub({
           agent_id: "c2",
           description: "child-done",
-          state: "completed",
+          state: "inactive",
           model: "haiku",
           last_activity_ms: NOW,
         }),
@@ -486,9 +514,9 @@ describe("ラベル (DR-0072 §2)", () => {
 
   /** 表示の規則 (DR-0072 §2、kawaz 2026-12-09) の表の各行に当たる行を並べた木。
    * - none: 子が member の無い workflow の run のみ (active 0・inactive 0)
-   * - dormant: 子が終わった 2 つ (active 0・inactive 2)
+   * - dormant: 子が inactive の 2 つ (active 0・inactive 2)
    * - working: 子が動いている 1 つ (active 1・inactive 0)
-   * - mixed: 子が動いている 1 つと終わった 1 つ (active 1・inactive 1)
+   * - mixed: 子が動いている 1 つと inactive の 1 つ (active 1・inactive 1)
    * - main: active 6 (none・dormant・working・mixed と動いている子 2 つ)・inactive 3 */
   const COUNTERS = status({
     agent_tree: {
@@ -499,8 +527,8 @@ describe("ラベル (DR-0072 §2)", () => {
           description: "dormant",
           last_activity_ms: NOW,
           children: [
-            sub({ agent_id: "p1a", description: "dormant-a", state: "completed" }),
-            sub({ agent_id: "p1b", description: "dormant-b", state: "completed" }),
+            sub({ agent_id: "p1a", description: "dormant-a", state: "inactive" }),
+            sub({ agent_id: "p1b", description: "dormant-b", state: "inactive" }),
           ],
         }),
         sub({
@@ -515,7 +543,7 @@ describe("ラベル (DR-0072 §2)", () => {
           last_activity_ms: NOW,
           children: [
             sub({ agent_id: "p3a", description: "mixed-a", last_activity_ms: NOW }),
-            sub({ agent_id: "p3b", description: "mixed-b", state: "completed" }),
+            sub({ agent_id: "p3b", description: "mixed-b", state: "inactive" }),
           ],
         }),
       ],
@@ -679,32 +707,24 @@ describe("ラベル (DR-0072 §2)", () => {
     expect([...(label?.classList ?? [])].some((c) => c.startsWith("agent-tree-tier-"))).toBe(false);
   });
 
-  test("inactive の行・終了した行・error の行の class。動作中と待機中は区別しない", async () => {
+  // 行の状態は active と inactive の 2 つ (DR-0025 §2、DR-0072 §2): 終了・error の
+  // class は無い。inactive の行のラベルの灰色は app.css が描画し、E2E
+  // (end-agents.e2e.ts) で確認する。
+  test("行の class は inactive の有無のみ。動作中と待機中は区別しない", async () => {
     const root = await mount(
       withAgents([
         sub({ agent_id: "w", description: "working", state: "active", last_activity_ms: NOW }),
-        sub({ agent_id: "i", description: "idle", state: "idle", last_activity_ms: NOW }),
-        sub({ agent_id: "d", description: "done", state: "completed", last_activity_ms: NOW }),
-        sub({ agent_id: "e", description: "failed", state: "failed", last_activity_ms: NOW }),
+        sub({ agent_id: "d", description: "done", state: "inactive", last_activity_ms: NOW }),
       ]),
     );
     await act(() => checkbox(root).click());
     const cls = (name: string) =>
       [...rowNamed(root, name).classList].filter((c) => c !== "agent-tree-row").toSorted();
     expect(cls("working")).toEqual([]);
-    expect(cls("idle")).toEqual([]);
-    expect(cls("done")).toEqual(["agent-tree-row-ended", "agent-tree-row-inactive"]);
-    expect(cls("failed")).toEqual([
-      "agent-tree-row-ended",
-      "agent-tree-row-error",
-      "agent-tree-row-inactive",
-    ]);
+    expect(cls("done")).toEqual(["agent-tree-row-inactive"]);
     expect(root.querySelector(".agent-tree-row .status-teammate-dot")).toBeNull();
   });
 
-  // 打ち消し線 (app.css) を付ける部品: ラベルの model の名前と、リンクの中の名前の
-  // span。fork の印と経過時間は名前の span の外。打ち消し線そのものの描画は
-  // E2E (end-agents.e2e.ts) で確認する。
   test("行の名前はリンクの中の .agent-tree-name で、fork の印と経過時間はその外", async () => {
     const root = await mount(
       withAgents([
@@ -712,14 +732,14 @@ describe("ラベル (DR-0072 §2)", () => {
           agent_id: "f",
           agent_type: "fork",
           description: "forked-done",
-          state: "completed",
+          state: "inactive",
           last_activity_ms: NOW,
         }),
       ]),
     );
     await act(() => checkbox(root).click());
     const row = rowNamed(root, "forked-done");
-    expect(row.classList.contains("agent-tree-row-ended")).toBe(true);
+    expect(row.classList.contains("agent-tree-row-inactive")).toBe(true);
     const name = row.querySelector(":scope > .agent-tree-label > .agent-tree-name");
     expect(name?.textContent).toBe("forked-done");
     expect(name?.querySelector(".agent-tree-fork, .agent-tree-elapsed")).toBeNull();
@@ -775,15 +795,16 @@ describe("ラベル (DR-0072 §2)", () => {
     );
   });
 
-  test("inactive で終了していない行 (30 分以上の idle) は inactive の class のみ", async () => {
+  // tier の class は残し、inactive の灰色は app.css が inactive の class から付ける。
+  test("inactive の行は inactive の class のみで、ラベルの tier の class は残る", async () => {
     const root = await mount(
       withAgents([
         sub({
           agent_id: "i",
           description: "idle-old",
-          state: "idle",
+          state: "inactive",
           running_model: "claude-opus-5-5",
-          last_activity_ms: NOW - 31 * 60_000,
+          last_activity_ms: NOW,
         }),
       ]),
     );
@@ -793,7 +814,7 @@ describe("ラベル (DR-0072 §2)", () => {
     expect(row.querySelector(".agent-tree-tier-2")).not.toBeNull();
   });
 
-  test("main の行: 終了したセッションは終了した行、30 分以上の idle は inactive。どちらも表示する", async () => {
+  test("main の行: 終了したセッションと 30 分以上の idle は inactive。どちらも表示する", async () => {
     const ended = await mount(status({}), {
       sessionEnded: true,
       lastActivityAt: new Date(NOW - 60_000).toISOString(),
@@ -801,7 +822,6 @@ describe("ラベル (DR-0072 §2)", () => {
     expect([...(rows(ended)[0]?.classList ?? [])].toSorted()).toEqual([
       "agent-tree-row",
       "agent-tree-row-current",
-      "agent-tree-row-ended",
       "agent-tree-row-inactive",
     ]);
     await act(() => render(null, ended));

@@ -45,7 +45,7 @@ export function fullSessionStatusSnapshot(): Required<SessionStatusSnapshot> {
           agent_type: "Explore",
           spawn_depth: 1,
           kind: "subagent",
-          state: "running",
+          state: "active",
           children: [],
         },
       ],

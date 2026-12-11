@@ -28,6 +28,7 @@ import {
   type AgentTreeGroups,
   type AgyConversationSummary,
   type AgentTreeNode,
+  type AgentTreeNodeState,
   type AgentTreeWorkflowGroup,
   type AgentTreeWorkflowPhase,
   type AssistantMessage,
@@ -73,6 +74,7 @@ import { readWorkflowDrilldown } from "./workflow-drilldown.ts";
 import { discoverWorkspaceFolders } from "./workspace-folders.ts";
 import { detectConfigDirs } from "./agents.ts";
 import { createMtimeCache } from "./mtime-cache.ts";
+import { type AgentStateOf, NO_ACTIVE_AGENT } from "./agent-activity.ts";
 import { wireLine } from "./wire-line.ts";
 
 const SCAN_CHUNK_BYTES = 4 * 1024 * 1024;
@@ -1125,13 +1127,18 @@ export async function snapshot(
    * suppresses the workspace_folders field entirely rather than publishing a
    * spurious empty allowlist. */
   workspace?: { cwd: string; home: string },
+  /** Each agent's state, as the session's hooks module said of its agents'
+   * turns (agent-activity.ts). Omitted, every agent is inactive. */
+  agentStateOf: AgentStateOf = NO_ACTIVE_AGENT,
 ): Promise<SessionStatusSnapshot> {
   // agent_tree lookup shares the same "read at snapshot time" fold
   // pattern as readTeammateModels — meta.json / subagent transcripts are
   // written by the harness outside the transcript stream we fold, so a
   // per-line fold would miss late-appearing files. Skip entirely when we
   // don't know sidDir (constructed snapshots in tests).
-  const agentTree = sidDir ? await readAgentTree(sidDir, `${sidDir}.jsonl`, state) : undefined;
+  const agentTree = sidDir
+    ? await readAgentTree(sidDir, `${sidDir}.jsonl`, agentStateOf)
+    : undefined;
   const workflows: SessionWorkflowStatus[] = [];
   for (const workflow of state.workflows.values()) {
     const drilldown =
@@ -1272,15 +1279,6 @@ export async function readTeammateModels(sidDir: string): Promise<Map<string, st
  * MAX_AGENT_TREE_DEPTH is dropped along with its descendants, and an orphan
  * placed at the top level counts from 0. */
 const MAX_AGENT_TREE_DEPTH = 5;
-
-/** Liveness heuristic threshold. A transcript file whose mtime is
- * newer than `Date.now() - AGENT_LIVE_MTIME_WINDOW_MS` is considered still
- * writing (= "active"). This is a fallback for depth≥1 subagents whose
- * lifecycle the root fold cannot observe (they emit tool-use rows in their
- * own transcript, not the root's). 2 min is generous enough to survive
- * ordinary long-running tool calls (Bash / Read) without flapping to
- * "stopped" mid-turn. See Design rationale in readAgentTree. */
-const AGENT_LIVE_MTIME_WINDOW_MS = 2 * 60 * 1000;
 
 /** How much of an agent transcript's end is read for its model and effort.
  * An assistant row is usually a few KiB; one carrying a large tool input can
@@ -1541,41 +1539,15 @@ async function readAgentToolUseIds(file: string, out: StartedIds): Promise<void>
  *    couldn't be located — parent likely rotated or was never captured —
  *    and for nodes whose chain of parents loops back.
  *
- * Liveness (`state` field):
- *
- * - Depth 0 with a matching `state.background` / `state.teammates` entry
- *   reuses that fold-observed value (accurate — same source that powers the
- *   existing Status tab).
- * - Depth ≥ 1 falls back to `AGENT_LIVE_MTIME_WINDOW_MS` on the transcript
- *   file (see Design rationale below).
- *
- * Design rationale (deep-node liveness): the root fold only observes
- * tool_use / tool_result events written to the root transcript, so a
- * grandchild's active/idle transitions are invisible to it. The three
- * candidates considered were:
- *
- *   (a) read each subagent's transcript end and look for a completion
- *       marker — but subagents don't emit a well-defined "done" line
- *       (they exit when the parent's Agent tool_result folds in), so this
- *       yields false negatives.
- *   (b) parse `<task-notification>` fanned out through queue-operation
- *       rows — same information the root fold already uses, but only
- *       covers direct children of root.
- *   (c) transcript-file mtime relative to now — coarse but robust: a
- *       still-active agent is writing tool-use rows, so its mtime tracks
- *       roughly with the current wall clock; a finished agent's file
- *       stops moving.
- *
- * (c) is the pragmatic choice for depth ≥ 1. Limitation: a subagent stuck
- * on a long-running tool call with no intervening output will look
- * "stopped" once its mtime falls outside the window. The UI shows this as
- * an educated guess, not authoritative status.
+ * State (`state` field, DR-0025 §2): `stateOf`, what the session's hooks
+ * module said of its agents' turns (agent-activity.ts), for every node alike.
+ * Nothing on disk (the transcripts' mtimes, the fold of the session's
+ * transcript, a workflow's records) decides it.
  */
 export async function readAgentTree(
   sidDir: string,
   rootTranscriptPath: string,
-  state: SessionStatusState,
-  nowMs: number = Date.now(),
+  stateOf: AgentStateOf = NO_ACTIVE_AGENT,
 ): Promise<AgentTreeGroups | undefined> {
   // DR-0025 §5: the directories read are the ones that really lie inside the
   // session directory (a symlinked `subagents/` or `subagents/workflows/`
@@ -1714,30 +1686,9 @@ export async function readAgentTree(
   }
   const working = new Map<string, WorkingNode>();
   for (const m of metas) {
-    const { name } = m.meta;
     const isTeammate = m.meta.taskKind === "in_process_teammate";
     const parentAgentId = parentOf.get(m.agentId) ?? null;
-
-    // depth-0 live comes from the fold; depth≥1 uses mtime.
-    let liveState: string;
-    if (isTeammate && name !== undefined) {
-      const teammate = state.teammates.get(name);
-      liveState = teammate?.state ?? "unknown";
-    } else if (parentAgentId === null) {
-      const bg = state.background.get(m.agentId);
-      liveState = bg
-        ? bg.status === "running"
-          ? "active"
-          : bg.status
-        : m.mtimeMs > 0 && nowMs - m.mtimeMs < AGENT_LIVE_MTIME_WINDOW_MS
-          ? "active"
-          : "unknown";
-    } else {
-      liveState =
-        m.mtimeMs > 0 && nowMs - m.mtimeMs < AGENT_LIVE_MTIME_WINDOW_MS ? "active" : "stopped";
-    }
-
-    const node = buildAgentTreeNode(m, isTeammate ? "teammate" : "subagent", liveState);
+    const node = buildAgentTreeNode(m, isTeammate ? "teammate" : "subagent", stateOf(m.agentId));
     working.set(m.agentId, { node, parent: parentAgentId });
   }
 
@@ -1761,8 +1712,9 @@ export async function readAgentTree(
 
   // workflow run 単位で subgroup を組む。フェーズ情報の一次ソースは
   // readWorkflowDrilldown (SessionStatusView / TUI と同経路)。member の agentId
-  // をキーに drilldown.agents の state / phase_index を突き合わせ、node は
-  // meta.json から生成 (last_activity_ms は agent-<id>.jsonl mtime)。
+  // をキーに drilldown.agents の phase_index と進捗 (done の数) を突き合わせ、
+  // node は meta.json から生成 (last_activity_ms は agent-<id>.jsonl mtime)。
+  // node の state は他の agent と同じく stateOf。
   const workflowGroups: AgentTreeWorkflowGroup[] = [];
   for (const [runId, runMetas] of workflowMembersByRun) {
     const drilldown = await readWorkflowDrilldown(realSidDir, runId);
@@ -1806,11 +1758,9 @@ export async function readAgentTree(
     let totalTotal = 0;
     for (const m of runMetas) {
       const drill = drillByAgent.get(m.agentId);
-      // state 優先: drilldown ("done"/"running") → mtime 推定
-      const liveState =
-        drill?.state ??
-        (m.mtimeMs > 0 && nowMs - m.mtimeMs < AGENT_LIVE_MTIME_WINDOW_MS ? "active" : "stopped");
-      const node = buildAgentTreeNode(m, "workflow_member", liveState, { workflow_id: runId });
+      const node = buildAgentTreeNode(m, "workflow_member", stateOf(m.agentId), {
+        workflow_id: runId,
+      });
       const idx = drill?.phase_index;
       const phase = idx !== undefined ? phaseByIndex.get(idx) : undefined;
       if (phase) {
@@ -1836,11 +1786,11 @@ export async function readAgentTree(
     }
     if (phases.length === 0) {
       // run 中 (state.json 未生成): 全 member が unassigned に入るため、
-      // done/total は unassigned から集計する。
+      // done/total は unassigned から集計する (done は掘り下げの state)。
       totalTotal = unassigned.length;
       doneTotal = 0;
       for (const n of unassigned) {
-        if (n.state === "done") doneTotal += 1;
+        if (drillByAgent.get(n.agent_id)?.state === "done") doneTotal += 1;
       }
     }
 
@@ -1912,7 +1862,7 @@ async function loadAgentMeta(
     mtimeMs: stat.mtimeMs,
   }));
   if (!cached?.meta) return undefined;
-  // The transcript's mtime is the agent's liveness clock, so it is statted
+  // The transcript's mtime is the agent's last activity, so it is statted
   // every time — it moves on every line the agent writes, which is exactly
   // what a cache would have to invalidate on anyway.
   let mtimeMs = cached.mtimeMs;
@@ -1932,7 +1882,7 @@ async function loadAgentMeta(
 function buildAgentTreeNode(
   m: AgentMetaFile,
   kind: AgentTreeNode["kind"],
-  state: string,
+  state: AgentTreeNodeState,
   extra?: { workflow_id?: string },
 ): AgentTreeNode {
   const { name, agentType, description, color, model, teamName } = m.meta;
@@ -2020,6 +1970,9 @@ export interface SessionStatusSnapshotSources {
   /** What the session's hooks module last said of it (session-facts.ts),
    * laid over the transcript's fold (withFacts). */
   facts?: (sid: string) => SessionFacts | undefined;
+  /** Each agent's state in the session's agent tree now (agent-activity.ts,
+   * DR-0025 §2). */
+  agentStateOf?: (sid: string) => AgentStateOf;
   /** The agy conversations `sid` started (DR-0066), with their descendants
    * as the daemon keeps them (DR-0072 §8): the daemon writes their records
    * outside the transcript, read anew for each snapshot. */
@@ -2285,7 +2238,12 @@ async function fullSnapshot(
   cwd: string | undefined,
 ): Promise<SessionStatusSnapshot> {
   const data = withFacts(
-    await snapshot(state, sidDir, cwd ? { cwd, home: store.home } : undefined),
+    await snapshot(
+      state,
+      sidDir,
+      cwd ? { cwd, home: store.home } : undefined,
+      store.agentStateOf?.(sid),
+    ),
     store.facts?.(sid),
   );
   const agy = (await store.agyConversations?.(sid)) ?? [];

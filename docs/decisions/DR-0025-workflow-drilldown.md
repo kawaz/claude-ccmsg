@@ -86,12 +86,13 @@ flowchart LR
     - phase の `index` は §1 の元の index (宣言順または `workflow_phase` の index) を維持し、並び順で振り直さない。`title` と `done` / `total` も §1 と同じ
     - member は自分の `phase_index` と一致する phase に入る。`phase_index` が無いか一致する phase が無い場合は `unassigned` に入る
     - run の `done` / `total` は、`phases` がある場合は各 phase の `done` / `total` の合計とする (`phase_index` が無い、または title 付き phase に属さない agent は計上されないため、run の総 agent 数と一致しない場合がある)
-    - `phases` が無い run (state 未生成) では全 member が `unassigned` に入り、`total` は member 数、`done` は state が `done` の member 数とする
-- **ノードの `state` (推定、open set)**:
-  - 最上段の teammate (`meta.json` に `name` あり): fold の teammates の当該名の state (fold に無ければ `unknown`)。`name` なしの teammate は次の subagent 規則に従う
-  - 最上段の subagent: fold の background (`Agent`) の state (`running` は `active`)。fold に無ければ transcript の mtime が 2 分以内なら `active`、それより古ければ `unknown`
-  - 深い段 (深さ 1 以上): transcript の mtime が 2 分以内なら `active`、それより古ければ `stopped`
-  - workflow の member: §1 の掘り下げの state (無ければ深い段と同じ mtime 推定)
+    - `phases` が無い run (state 未生成) では全 member が `unassigned` に入り、`total` は member 数、`done` は §1 の掘り下げの state が `done` の member 数とする
+- **ノードの `state`** は `active` と `inactive` の 2 つで、イベントだけで決める (kawaz 2026-12-11、[issue](../issue/2026-12-08-nested-subagent-stopped-by-mtime.md) の「決定 (kawaz 2026-12-11、QUESTIONS NS-Q1)」)。subagent (深さを問わず)・teammate・workflow の member に同じ規則を使う
+  - agent の `turn.start` (`agentId` 付き) で `active` になり、`turn.complete` から 3 分 (`AGENT_INACTIVE_AFTER_MS`) 後に `inactive` になる。3 分以内に次の `turn.start` が来たら `active` のまま
+  - 元は hooks module が送る facts の `subagents` (いま turn を実行中の agent の一覧、DR-0039 §6) のみ。module は一覧が変わるたびに一覧の全体を送り直し、daemon は一覧から外れた agent ごとに、その facts を受けた時刻 (daemon の時計) を turn の終わりとして記録する (`agent-activity.ts`)。記録は daemon のメモリのみに置き、daemon の再起動で消える
+  - 一覧に無く、3 分以内に一覧から外れた記録も無い agent は `inactive` とする (module の無いセッション、module が一覧を読む前、daemon の再起動の後、module が送り直した一覧に無い agent)
+  - 3 分が過ぎて `inactive` になった時は、facts も transcript の行も来ないため、daemon がその時刻にセッションの status を push する
+  - transcript とその更新時刻、セッション自身の transcript の fold (background・teammates)、`meta.json` の `finished`、`<task-notification>`、§1 の掘り下げの state は使わない
 - `last_activity_ms` は `agent-<agentId>.jsonl` の mtime (無ければ `meta.json` の mtime)。ノードの `name` / `running_model` / `effort` は DR-0020 Addendum 2026-11-06 に従う
 - run の `parent_agent_id` は、その run の `Workflow` の結果 (`toolUseResult.runId`) を transcript に持つ subagent / teammate の agent id (fork の transcript は結果の複製も持つため、§2 の突き合わせと同じく fork でないノードを fork のノードより優先する)。main の transcript にある run と、どの transcript にも無い run では省略する ([DR-0072](./DR-0072-agent-tree-one-tree.md) の追加の決定 1)
 - `subagents/` が存在しないか、2 群がどちらも空なら `agent_tree` 自体を省略する
@@ -103,7 +104,7 @@ flowchart LR
 | `session_status` `workflows[]` | `run_id` | §1 で検証済みの `wf_XXXXXXXX-XXX` |
 | 同 | `phases[]` | `{ title, done, total }`。run の state がある時のみ |
 | 同 | `agents[]` | `{ agent_id, state, label?, model?, agent_type?, tokens?, tool_calls?, phase_index?, phase_title?, last_tool?, result_preview?, error?, started_at?, duration_ms? }`。`state` は state 由来の `done` / `error` / `progress` と journal 由来の `running` (open set)。`last_tool` は `<lastToolName>: <lastToolSummary>` (片方のみならそれ) |
-| `session_status` | `agent_tree` | `{ agents[], workflows[] }` (§2)。run は `workflow_id` / `done` / `total` / `phases[]` / `unassigned[]` / `last_activity_ms?` / `parent_agent_id?`。ノードは `AgentTreeNode` (`agent_id` / `kind` (`teammate` / `subagent` / `workflow_member`) / `state` / `spawn_depth` / `children` / `teammate_name?` / `workflow_id?` / `last_activity_ms?`、`meta.json` 由来の `name?` / `agent_type?` / `description?` / `color?` / `model?` / `team_name?`、agent transcript 末尾から読む `running_model?` / `effort?` (DR-0020 Addendum 2026-11-06)) |
+| `session_status` | `agent_tree` | `{ agents[], workflows[] }` (§2)。run は `workflow_id` / `done` / `total` / `phases[]` / `unassigned[]` / `last_activity_ms?` / `parent_agent_id?`。ノードは `AgentTreeNode` (`agent_id` / `kind` (`teammate` / `subagent` / `workflow_member`) / `state` (`active` / `inactive`) / `spawn_depth` / `children` / `teammate_name?` / `workflow_id?` / `last_activity_ms?`、`meta.json` 由来の `name?` / `agent_type?` / `description?` / `color?` / `model?` / `team_name?`、agent transcript 末尾から読む `running_model?` / `effort?` (DR-0020 Addendum 2026-11-06)) |
 | `transcript_read` | `agent_id` / `run_id` / `teammate` | §4。`before` / `after` / `max_bytes` と併用 |
 | `transcript_subscribe` / `transcript_unsubscribe` | `agent_id` / `run_id` / `teammate` | §4。`transcript_read` と同じ形式で agent を指定 |
 | `ev:"transcript"` | `agent_id` / `run_id` / `teammate` | §4。agent の行イベントのみ、購読時と同じ指定を付与 |
@@ -175,8 +176,8 @@ flowchart LR
 - **workflow の run** (DR-0072 の追加の決定 1):
   - run は main の直下、または run を開始した agent (`parent_agent_id`) の行の下に配置し、その下に phase、その下に member を配置する
   - run 行には点、`workflow_id`、`done/total` (全完了なら先頭に ✓)、配下のエラー数を表示する。phase 行には `index`、title、`done/total` を表示し、`total === 0` の phase は淡色で展開不可。`unassigned` は「(phase 未確定)」の下に並ぶ。run と phase は既定で閉
-  - `total === 0` または `done < total` の run は動作中、それ以外は終了した run とし、`[ ] inactive を表示` が off の場合は終了した run を表示しない
-  - member 行は他の agent と同じ形 (DR-0072 §2) で、model は agent tree ノードの model / effort、無ければ §1 の `agents` の `model`。state は §1 の掘り下げの state
+  - `active` (§2) の member を持つ run は active、それ以外の run は inactive とし、`[ ] inactive を表示` が off の場合は inactive の run を表示しない。run の点の色も同じ判定による。`done` / `total` は使わない
+  - member 行は他の agent と同じ形 (DR-0072 §2) で、model は agent tree ノードの model / effort、無ければ §1 の `agents` の `model`。行の状態はノードの `state` (§2)。§1 の掘り下げの state は、run と phase の行のエラー数と、`unassigned` の `done` の数にのみ使う
   - pause / resume により同一 run が複数の Workflow 結果を持つ場合は、`run_id` ごとに 1 つへ集約して読む
 - **ノード見出しとリンク**: 見出しは `teammate_name` → `description` → `agent_type` → `agent_id` の優先順で選ぶ。見出しはその agent の TL へのリンクとし、teammate は名前、workflow member は `agent_id` + `workflow_id`、それ以外は `agent_id` で指定する (§7)。現在表示中の agent 行は強調表示する
 - **Timeline の 🤖 カードからのリンク**: 展開時ヘッダの名前を、teammate は名前で、workflow agent は §1 の `agents` の `label` で引いて TL へのリンクにする。teammate 名と重複する label や、複数 agent に同一 label がある場合はリンクにしない。pause / resume で重複した項目は `run_id` で 1 つにまとめてから数える
@@ -212,15 +213,20 @@ flowchart LR
 
 ## Alternatives Considered
 
-- **深い段の agent の生存を、agent transcript 末尾の完了行で判定する**: 不採用。subagent は決まった完了行を書かない (親の `Agent` `tool_result` が畳まれた時点で終了する) ため取りこぼす
-- **深い段の agent の生存を、`queue-operation` の `task-notification` で判定する**: 不採用。セッション自身の transcript に載るのは直下の子のみであり、深い段を覆えない。§2 では transcript の mtime で推定する
+- **agent の状態を transcript の更新時刻で推定する**: 不採用。時間のかかる tool を実行中の agent は transcript が数分更新されず、動作中でも止まったと判定される ([issue](../issue/2026-12-08-nested-subagent-stopped-by-mtime.md) の「確認できている事実」)
+- **agent の状態を記録 (`meta.json` の `finished`、セッション自身の transcript の `<task-notification>`、親の transcript の `Agent` の `tool_result`、fold の background と teammates) で決める**: 不採用。完了した agent も同じ id で再開するため、「終わった」は最終の状態ではない。また kill された agent は `finished` を持たない、workflow の member と teammate は終了の記録の形が異なる、など種類ごとに規則が分かれる。module が既に送っている turn の実行中の一覧で、すべての種類を同じ規則で決められる (kawaz 2026-12-11)
+- **終了の合図に `SubagentStop` (または `agent.report`) を使う**: 不採用。`SubagentStop` は 1 回の run で複数回来ることがあり、kill では module に届かない。`agent.report` は workflow の member と teammate で来ない ([findings](../findings/2026-12-09-subagent-start-stop-events.md))。`turn.complete` (`agentId` 付き) は kill でも届く
+- **3 分の猶予を module が持ち、turn を終えて 3 分以内の agent も facts の一覧に含める**: 不採用。facts の `subagents` は「いま turn を実行中で、会話に文を足せる agent」(DR-0039 §6) であり、入力欄の宛先と Timeline の判定 (`answersNoTurn`) もこの意味で読む。猶予は状態の表示の都合であり、表示を作る daemon が持つ
 - **掘り下げを transcript の行ごとに畳む**: 不採用。run の state・journal・`meta.json` は transcript 行と非同期に書かれるため、行の fold では遅れて出現したファイルを取りこぼす。§1 / §2 では snapshot 生成のたびに読む
 - **agent TL の live を webui の定期再読込や `session_status` push (`last_activity_ms` 変化) 契機で実現する**: 不採用。行の書き込みから TL 反映までポーリング間隔や status push 粒度ぶん遅延し、送信文が即座に出ない。さらにセッション本体 TL と別実装が並立する
 
 ## Consequences
 
 - 実行中の workflow は phase 情報が分からない (journal が phase を記録しないため)。agent tree では全 member が「(phase 未確定)」に並び、run 完了後に state が書かれると phase ごとに分類される
-- 深い段の agent の state は推定であり、出力のない長い tool call 中は 2 分で `stopped` と表示される
+- agent の state は hooks module のイベントでのみ決まる。module の無いセッション、Claude Code 2.1.336 より前、daemon の停止中や module の pipe の切断中に turn を始めた agent、daemon の起動の前に終わった agent は、module が一覧を送り直すまで (送り直した一覧に無ければその後も) `inactive` と表示される。agent の動作中に Claude Code のプロセスが終了した場合は `turn.complete` が来ないため、その agent は daemon がセッションの終了を知って記録を捨てるまで `active` のまま残る
+- module の pipe が切断されている間に turn を終えた agent は、送り直された一覧を daemon が受けた時刻から 3 分 `active` と表示される (turn の終わりの時刻は daemon には分からない)
+- module は facts の送信を直列にし、送信中に変わった分を次の 1 回にまとめる。送信の間に始まって終わった turn は一覧に現れず、その agent は `active` にならない
+- module の読み込み (hot reload を含む) の時は `$.agent.list()` から一覧を取り直す。workflow の member はこの一覧に含まれないため、読み込みの時に turn を実行中の member は、その turn の間 `inactive` と表示される ([findings](../findings/2026-12-09-subagent-start-stop-events.md) の「イベントで取れない状況」)
 - agent TL が live に伸びるのは、module が agent 行を push するセッションに限る。daemon は購読された agent ごとに該当ファイルを読む
 - teammate の購読は購読開始時に名前で解決したファイルを追う。同名の新しい teammate ファイルが後から作られても、TL を開き直すまで追従しない
 - agent TL の位置は path 末尾に載る (DR-0073 §7)。位置依存の dump メニューは agent TL では非表示のまま (DR-0073 §8)

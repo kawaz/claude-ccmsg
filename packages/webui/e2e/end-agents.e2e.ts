@@ -46,29 +46,28 @@ const LONG_ANSWER = [
   "走らせた。結果を待っている。",
 ].join("\n\n");
 
-function agentNode(id: string, state: string): AgentTreeNode {
+function agentNode(id: string, state: AgentTreeNode["state"]): AgentTreeNode {
   return { agent_id: id, kind: "subagent", spawn_depth: 0, state, children: [] };
 }
 
-const teammate = (id: string, name: string, state: string): AgentTreeNode => ({
+const teammate = (id: string, name: string, state: AgentTreeNode["state"]): AgentTreeNode => ({
   ...agentNode(id, state),
   kind: "teammate",
   teammate_name: name,
 });
 
-/** The agent tree with `working` at work, an idle teammate and a completed
- * subagent beside them (not counted). The first at work is a teammate on the
- * prompt it was started with (`spawned`, counted as an active one is), the
- * rest subagents. */
+/** The agent tree with `working` at work, an inactive teammate and an
+ * inactive subagent beside them (not counted). The first at work is a
+ * teammate, the rest subagents. */
 function treeWith(working: number): AgentTreeGroups {
   return {
     agents: [
-      ...(working > 0 ? [teammate("t0", "starter", "spawned")] : []),
-      teammate("t1", "writer", "idle"),
+      ...(working > 0 ? [teammate("t0", "starter", "active")] : []),
+      teammate("t1", "writer", "inactive"),
       ...Array.from({ length: Math.max(0, working - 1) }, (_, i) =>
         agentNode(`a${String(i)}`, "active"),
       ),
-      agentNode("done", "completed"),
+      agentNode("done", "inactive"),
     ],
     workflows: [],
   };
@@ -310,9 +309,8 @@ for (const engine of BROWSERS) {
           expect(two.drawn).toBe('"2 active agents"');
           const working = await workingDot();
           expect(two.dot).toEqual(working);
-          // The spawned teammate is counted live with the active subagent; the
-          // idle teammate with no time and the completed subagent are inactive
-          // (DR-0072 §5・§9).
+          // The active teammate is counted live with the active subagent; the
+          // inactive teammate and subagent are not (DR-0072 §5・§9).
           expect(await page.locator(".agent-tree-count").textContent()).toBe("(2 live / 4)");
 
           await status.set({ ...IDLE, agent_tree: treeWith(1) });
@@ -421,14 +419,12 @@ for (const engine of BROWSERS) {
         E2E_TIMEOUT_MS,
       );
 
-      // 終了した行 (DR-0072 §5 の終わったもの。failed を含む) は inactive の一種で、
-      // model の名前と行の名前に文字色の打ち消し線を付け、終了していない inactive の
-      // 行 (30 分以上の idle) と見分けられるようにする。fork の印と経過時間には付け
-      // ない。並びは動いている行 → inactive で終了していない行 → 終了した行
-      // (DR-0072 §2・§4、kawaz 2026-12-08)。線は app.css が描画し、happy-dom は
-      // 適用しないため、実ブラウザで確認する。
+      // 行の状態は active と inactive の 2 つ (DR-0025 §2、DR-0072 §2・§4)。inactive の
+      // 行のラベルは tier によらず灰色で、名前を薄くし、打ち消し線は付けない。並びは
+      // 動いている行 → inactive の行。色と線は app.css が描画し、happy-dom は適用しない
+      // ため、実ブラウザで確認する。
       test(
-        "an ended row strikes through its model and its name, after the rows at work and the inactive ones",
+        "an inactive row has a gray label and no line through, after the rows at work",
         async () => {
           await page.goto(`${webui.url}s/${SID}/timeline/head`);
           await page.getByText("走らせた。結果を待っている。").waitFor({ timeout: SETTLE_MS });
@@ -439,24 +435,17 @@ for (const engine of BROWSERS) {
             agent_tree: {
               agents: [
                 {
-                  ...agentNode("e1", "completed"),
+                  ...agentNode("i1", "inactive"),
                   ...engine,
                   agent_type: "fork",
-                  description: "ended-fork",
+                  description: "inactive-fork",
                   last_activity_ms: now - 60_000,
                 },
                 {
-                  ...agentNode("e2", "failed"),
+                  ...agentNode("i2", "inactive"),
                   ...engine,
-                  description: "failed-one",
+                  description: "inactive-one",
                   last_activity_ms: now - 120_000,
-                },
-                {
-                  ...agentNode("i1", "idle"),
-                  running_model: "claude-haiku-5-5",
-                  effort: "low",
-                  description: "stale-idle",
-                  last_activity_ms: now - 2 * 3_600_000,
                 },
                 {
                   ...agentNode("w1", "active"),
@@ -471,181 +460,40 @@ for (const engine of BROWSERS) {
           });
           await listRow("at-work").waitFor({ timeout: SETTLE_MS });
           await page.locator(".agent-tree-header input[type='checkbox']").check();
-          await listRow("ended-fork").waitFor({ timeout: SETTLE_MS });
+          await listRow("inactive-fork").waitFor({ timeout: SETTLE_MS });
           expect(await page.locator(".agent-tree-row .agent-tree-name").allTextContents()).toEqual([
             "main",
             "at-work",
-            "stale-idle",
-            "ended-fork",
-            "failed-one",
+            "inactive-fork",
+            "inactive-one",
           ]);
 
-          /** 行の部品の計算後の `text-decoration-line` と、打ち消し線を付ける部品の
-           * 線の色が文字色と同じか。 */
-          const lines = (name: string) =>
+          /** 行のラベルの色 (`--agent-tree-tier`) が inactive の灰色か、model の名前と
+           * 行の名前の計算後の `text-decoration-line`。 */
+          const look = (name: string) =>
             listRow(name).evaluate((row) => {
+              const engineEl = row.querySelector(":scope > .agent-tree-engine");
               const line = (sel: string): string | null => {
-                const el = sel === "" ? row : row.querySelector(sel);
+                const el = row.querySelector(sel);
                 return el === null ? null : getComputedStyle(el).textDecorationLine;
               };
-              const inTextColour = (sel: string): boolean | null => {
-                const el = row.querySelector(sel);
-                if (el === null) return null;
-                const look = getComputedStyle(el);
-                return look.textDecorationColor === look.color;
-              };
+              const gray = getComputedStyle(document.documentElement)
+                .getPropertyValue("--agent-tree-inactive-color")
+                .trim();
               return {
-                row: line(""),
+                gray:
+                  engineEl !== null &&
+                  getComputedStyle(engineEl).getPropertyValue("--agent-tree-tier").trim() === gray,
                 model: line(":scope > .agent-tree-engine > .agent-tree-model"),
-                link: line(":scope > .agent-tree-label"),
                 name: line(":scope > .agent-tree-label > .agent-tree-name"),
-                elapsed: line(":scope > .agent-tree-elapsed"),
-                fork: line(":scope > .agent-tree-fork"),
-                colour: [
-                  inTextColour(":scope > .agent-tree-engine > .agent-tree-model"),
-                  inTextColour(":scope > .agent-tree-label > .agent-tree-name"),
-                ],
               };
             });
           // 行に hover しない状態で確認する (hover した行のリンクには下線が付く)。
           await page.mouse.move(0, 0);
-          expect(await lines("ended-fork")).toEqual({
-            row: "none",
-            model: "line-through",
-            link: "none",
-            name: "line-through",
-            elapsed: "none",
-            fork: "none",
-            colour: [true, true],
-          });
-          expect(await lines("failed-one")).toEqual({
-            row: "none",
-            model: "line-through",
-            link: "none",
-            name: "line-through",
-            elapsed: "none",
-            fork: null,
-            colour: [true, true],
-          });
-          // failed の行の線は、文字色と同じ赤。
-          const danger = await page.evaluate(() => {
-            const probe = document.createElement("span");
-            probe.style.color = "var(--danger)";
-            document.body.append(probe);
-            const color = getComputedStyle(probe).color;
-            probe.remove();
-            return color;
-          });
-          expect(
-            await listRow("failed-one")
-              .locator(":scope > .agent-tree-label > .agent-tree-name")
-              .evaluate((el) => getComputedStyle(el).textDecorationColor),
-          ).toBe(danger);
-          for (const name of ["stale-idle", "at-work"]) {
-            const look = await lines(name);
-            expect([look.model, look.name]).toEqual(["none", "none"]);
+          for (const name of ["inactive-fork", "inactive-one"]) {
+            expect(await look(name)).toEqual({ gray: true, model: "none", name: "none" });
           }
-
-          // hover すると、終了した行のリンクに下線が付き、名前の打ち消し線は残る。
-          await listRow("failed-one").locator(":scope > .agent-tree-label").hover();
-          const hovered = await lines("failed-one");
-          expect([hovered.link, hovered.name]).toEqual(["underline", "line-through"]);
-        },
-        E2E_TIMEOUT_MS,
-      );
-
-      // model が分からない終了した行は、ラベルの `?` にも打ち消し線を付ける。選択中の
-      // 終了した行は、リンクの下線 (選択中の行) と名前の打ち消し線を重ねて表示し、
-      // どちらの線も文字色 (failed の行は赤) にする (DR-0072 の「§2・§4 の実装で
-      // 決めた点」)。
-      test(
-        "an ended row with no model strikes through its ?, and the selected ended row has its underline and its line in the colour of its text",
-        async () => {
-          await page.goto(`${webui.url}s/${SID}/timeline/head`);
-          await page.getByText("走らせた。結果を待っている。").waitFor({ timeout: SETTLE_MS });
-          const now = Date.now();
-          await status.set({
-            ...IDLE,
-            agent_tree: {
-              agents: [
-                {
-                  ...agentNode("w2", "active"),
-                  running_model: "claude-haiku-5-5",
-                  effort: "low",
-                  description: "at-work-2",
-                  last_activity_ms: now,
-                },
-                {
-                  ...agentNode("u1", "completed"),
-                  description: "no-model-ended",
-                  last_activity_ms: now - 60_000,
-                },
-                {
-                  ...agentNode("c1", "failed"),
-                  running_model: "claude-opus-5-5",
-                  effort: "high",
-                  description: "selected-failed",
-                  last_activity_ms: now - 120_000,
-                },
-              ],
-              workflows: [],
-            },
-          });
-          await listRow("at-work-2").waitFor({ timeout: SETTLE_MS });
-          await page.locator(".agent-tree-header input[type='checkbox']").check();
-          await listRow("no-model-ended").waitFor({ timeout: SETTLE_MS });
-
-          /** 行の部品の計算後の線・線の色・文字色。 */
-          const look = (name: string, sel: string) =>
-            listRow(name)
-              .locator(sel)
-              .evaluate((el) => {
-                const style = getComputedStyle(el);
-                return {
-                  line: style.textDecorationLine,
-                  lineColour: style.textDecorationColor,
-                  colour: style.color,
-                };
-              });
-          const danger = await page.evaluate(() => {
-            const probe = document.createElement("span");
-            probe.style.color = "var(--danger)";
-            document.body.append(probe);
-            const color = getComputedStyle(probe).color;
-            probe.remove();
-            return color;
-          });
-
-          await page.mouse.move(0, 0);
-          const model = ":scope > .agent-tree-engine > .agent-tree-model";
-          expect(await listRow("no-model-ended").locator(model).textContent()).toBe("?");
-          const unknown = await look("no-model-ended", model);
-          expect(unknown.line).toBe("line-through");
-          expect(unknown.lineColour).toBe(unknown.colour);
-
-          // 名前のリンクを押して、その行の TL を選択中にする。
-          const href = await listRow("selected-failed")
-            .locator(":scope > .agent-tree-label")
-            .getAttribute("href");
-          expect(href).toBe(`/s/${SID}/timeline/agent/sub/c1`);
-          await listRow("selected-failed").locator(":scope > .agent-tree-label").click();
-          await page.waitForURL((url) => url.pathname === href, { timeout: SETTLE_MS });
-          const selected = page.locator(".agent-tree-row.agent-tree-row-current", {
-            has: page.locator(":scope > .agent-tree-label", { hasText: "selected-failed" }),
-          });
-          await selected.waitFor({ timeout: SETTLE_MS });
-          expect(await selected.getAttribute("class")).toContain("agent-tree-row-ended");
-          // 行に hover しない状態で、選択中の行の下線を確認する。
-          await page.mouse.move(0, 0);
-          const link = await look("selected-failed", ":scope > .agent-tree-label");
-          const name = await look(
-            "selected-failed",
-            ":scope > .agent-tree-label > .agent-tree-name",
-          );
-          const failedModel = await look("selected-failed", model);
-          expect(link).toEqual({ line: "underline", lineColour: danger, colour: danger });
-          expect(name).toEqual({ line: "line-through", lineColour: danger, colour: danger });
-          expect(failedModel).toEqual({ line: "line-through", lineColour: danger, colour: danger });
+          expect(await look("at-work")).toEqual({ gray: false, model: "none", name: "none" });
         },
         E2E_TIMEOUT_MS,
       );
@@ -668,7 +516,7 @@ for (const engine of BROWSERS) {
             last_activity_ms: now,
           });
           const ended = (id: string, description: string): AgentTreeNode => ({
-            ...agentNode(id, "completed"),
+            ...agentNode(id, "inactive"),
             running_model: "claude-haiku-5-5",
             effort: "low",
             description,
