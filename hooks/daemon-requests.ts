@@ -12,8 +12,9 @@
 // `agent.append` and `agent.send` (subagents.ts),
 // `request.override` (request-override.ts), `turn.abort` (turn-abort.ts),
 // `session.rename` (session-rename.ts), `fork.ask` and `fork.stop`
-// (fork-ask.ts), `notice.append` (agy.ts); `describe` says which ops the
-// module has, and the plugin's version.
+// (fork-ask.ts), `notice.append` (agy.ts), `watch.start` and `watch.stop`
+// (watch.ts); `describe` says which ops the module has, and the plugin's
+// version.
 import { errorText, type Parsed, parseWith } from "@ccmsg/protocol/parse";
 import {
   type DescribeResult,
@@ -38,6 +39,7 @@ import type { LifecycleState } from "./session-lifecycle.ts";
 import { renameSession } from "./session-rename.ts";
 import { appendToAgent, sendToAgent } from "./subagents.ts";
 import { abortMainTurn, type TurnAbortState } from "./turn-abort.ts";
+import { startWatch, stopWatch, type WatchToolState } from "./watch.ts";
 
 /** What the ops a request runs read and write. */
 export type RequestsHost = ConversationAppendState &
@@ -47,7 +49,8 @@ export type RequestsHost = ConversationAppendState &
   FactsHost &
   TurnAbortState &
   ForkState &
-  TerminalState;
+  TerminalState &
+  WatchToolState;
 
 /** The reply to one request this module runs. */
 export type Reply =
@@ -61,7 +64,9 @@ export type Reply =
   | SidecarReplyOf<"turn.abort">
   | SidecarReplyOf<"session.rename">
   | SidecarReplyOf<"fork.ask">
-  | SidecarReplyOf<"fork.stop">;
+  | SidecarReplyOf<"fork.stop">
+  | SidecarReplyOf<"watch.start">
+  | SidecarReplyOf<"watch.stop">;
 
 function failed(id: string, code: SidecarErrorCode, message: string): FailedSidecarReply {
   return { id, ok: false, error: { code, message } };
@@ -130,6 +135,10 @@ export async function replyTo(
         return { id, ok: true, result: await askFork($, state, request.args) };
       case "fork.stop":
         return { id, ok: true, result: await stopFork($, state, request.args) };
+      case "watch.start":
+        return { id, ok: true, result: await startWatch($, state, request.args) };
+      case "watch.stop":
+        return { id, ok: true, result: await stopWatch($, state, request.args) };
     }
   } catch (e) {
     $.ui.log(`ccmsg: request ${id} failed: ${errorText(e)}`, { to: "debug" });

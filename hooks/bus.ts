@@ -124,6 +124,7 @@ import {
   mainTurnFinished,
   type TurnAbortState,
 } from "./turn-abort.ts";
+import type { WatchToolState } from "./watch.ts";
 
 /** One concern's part in an event: the input read by the concern's schema,
  * what runs ahead of the event and what runs once it went through. */
@@ -234,7 +235,8 @@ type BusState = LifecycleState &
   PromptSendState &
   FactsState &
   TurnAbortState &
-  TranscriptPushState;
+  TranscriptPushState &
+  WatchToolState;
 
 const mainThread = (input: { agentId?: string }): boolean => input.agentId === undefined;
 const subagent = (input: { agentId?: string }): boolean => input.agentId !== undefined;

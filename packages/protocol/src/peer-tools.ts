@@ -22,6 +22,7 @@ export const CCMSG_TOOLS = {
   permit: "mcp__ccmsg-v1__permit",
   comment_reply: "mcp__ccmsg-v1__comment_reply",
   agy: "mcp__ccmsg-v1__agy",
+  watch: "mcp__ccmsg-v1__watch",
 } as const;
 export type CcmsgToolName = (typeof CCMSG_TOOLS)[keyof typeof CCMSG_TOOLS];
 

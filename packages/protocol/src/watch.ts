@@ -1,0 +1,584 @@
+// The tool `watch` (DR-0077): an agent registers a command whose output is
+// added to its conversation when it changes, as schemas (DR-0038).
+//
+// - The tool's input (§1): the fields as the model is shown them
+//   (WatchFieldsSchema, one object) and each op's own strict schema, read by
+//   readWatchCall. A registration's content is WatchSpec, kept as the agent
+//   wrote it: its durations and times are read into milliseconds by
+//   watchPlanOf where they are used.
+// - The registration as the module and the daemon hold it (WatchRecord,
+//   §10, §17 W9): the spec, where it runs, how its runs and notices went, and
+//   what the module needs to go on judging after a reload ("changed"'s last
+//   hash, how many failures were told).
+// - What `status` answers and what the state file holds (WatchStatus,
+//   watchStatusOf): the record as the agent and the command read it, with the
+//   registration's kind and phase derived from it (統括の判断).
+// - The daemon's ops (session role): `watch_run` (register), `watch_abort`,
+//   `watch_status`, and `watch_report` (the module's report of its records,
+//   and of the registrations it ended, §17).
+// - The texts the module adds to the conversation (§5, §6, WT-Q14): each
+//   starts with WATCH_NOTICE_MARK and a JSON of what it is about, so the
+//   transcript's rows can be told apart by it (§12).
+//
+// The hooks module bundles this file, so it imports nothing but valibot,
+// parse.ts, json-value.ts and watch-child.ts.
+import * as v from "valibot";
+import { type JsonObject, JsonObjectSchema } from "./json-value.ts";
+import { jsonText, type Output, type Parsed, parseWith } from "./parse.ts";
+import { type WatchBoundary, WatchIdSchema } from "./watch-child.ts";
+
+// --- durations and times -----------------------------------------------------
+
+const DURATION_UNIT_MS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
+const DURATION_RE = /^(0|[1-9][0-9]{0,9})(ms|s|m|h|d)$/;
+
+/** A duration as the agent writes it: a whole number and its unit, `ms`,
+ * `s`, `m`, `h` or `d` ("500ms", "5s", "5m", "24h"). */
+export const DurationSchema = v.pipe(
+  v.string(),
+  v.regex(
+    DURATION_RE,
+    'a duration is a whole number and its unit: "500ms", "5s", "5m", "24h", "1d"',
+  ),
+);
+
+/** A duration (DurationSchema) in milliseconds. */
+export function durationMs(text: string): number {
+  const read = DURATION_RE.exec(text);
+  const count = read?.[1];
+  const unit = read?.[2];
+  if (
+    count === undefined ||
+    (unit !== "ms" && unit !== "s" && unit !== "m" && unit !== "h" && unit !== "d")
+  ) {
+    return Number.NaN;
+  }
+  return Number(count) * DURATION_UNIT_MS[unit];
+}
+
+const ISO_OFFSET_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** A time as the agent writes it: ISO 8601 with its offset. */
+export const InstantSchema = v.pipe(
+  v.string(),
+  v.regex(ISO_OFFSET_RE, "a time is ISO 8601 with its offset (2026-12-11T09:00:00+09:00)"),
+  v.check((text) => Number.isFinite(Date.parse(text)), "a time that is a date"),
+);
+
+/** The shortest `every` (§3): one shorter is refused, not raised. */
+export const WATCH_EVERY_MIN_MS = 1_000;
+
+/** `on_error`'s waits before starting again: from the first, doubled per
+ * failure, up to the last (§3). */
+export const WATCH_RETRY_FIRST_MS = 1_000;
+export const WATCH_RETRY_MAX_MS = 5 * 60_000;
+
+/** `debounce` waits at most this long from the first piece it holds (§4). */
+export const WATCH_DEBOUNCE_MAX_MS = 60_000;
+
+/** How long a piece's file outlives the Claude Code process that wrote it
+ * (§5, §19). */
+export const WATCH_FILE_KEEP_MS = 60 * 60_000;
+
+// --- the tool's input -------------------------------------------------------
+
+const NonEmptySchema = v.pipe(v.string(), v.nonEmpty("not empty"));
+const CountSchema = v.pipe(v.number(), v.integer(), v.minValue(1));
+
+/** When to start the command again (§1 `restart`). */
+export const WatchRestartSchema = v.union([
+  v.picklist(["never", "on_error"]),
+  v.strictObject({ every: DurationSchema }),
+]);
+
+/** How long the registration lives, and where (§1 `lifetime`). */
+export const WatchLifetimeSchema = v.strictObject({
+  scope: v.optional(v.picklist(["process", "session", "cwd"])),
+  handoff_delay: v.optional(DurationSchema),
+  since: v.optional(InstantSchema),
+  until: v.optional(InstantSchema),
+});
+
+/** Where the output is cut into notices, as the agent writes it (§1
+ * `message.boundary`). */
+export const WatchMessageBoundarySchema = v.union([
+  v.picklist(["line", "run"]),
+  v.strictObject({ idle: DurationSchema }),
+]);
+
+/** How notices are made of the output (§1 `message`). */
+export const WatchMessageSchema = v.strictObject({
+  boundary: v.optional(WatchMessageBoundarySchema),
+  notify: v.optional(v.picklist(["changed", "nonempty"])),
+  debounce: v.optional(DurationSchema),
+  throttle: v.optional(DurationSchema),
+  queue: v.optional(CountSchema),
+  fail_after: v.optional(CountSchema),
+});
+
+/** A field this call takes none of, named in the refusal. */
+const NOT_FOR_THIS_CALL = "この呼び出しには書けない field";
+
+/** A registration's content (§1 RunArgs without `op`), as the agent wrote
+ * it. The rules across its fields are WATCH_SPEC_RULES's. */
+export const WatchSpecSchema = v.strictObject(
+  {
+    description: NonEmptySchema,
+    cmd: NonEmptySchema,
+    run_timeout: v.optional(DurationSchema),
+    restart: WatchRestartSchema,
+    lifetime: v.optional(WatchLifetimeSchema),
+    message: v.optional(WatchMessageSchema),
+  },
+  NOT_FOR_THIS_CALL,
+);
+export type WatchSpec = Output<typeof WatchSpecSchema>;
+
+/** The tool's fields, one object for the model (DR-0039 §3): the ops'
+ * fields together, each op's own read by readWatchCall. */
+export const WatchFieldsSchema = v.object({
+  op: v.picklist(["run", "abort", "status"]),
+  id: v.optional(WatchIdSchema),
+  description: v.optional(NonEmptySchema),
+  cmd: v.optional(NonEmptySchema),
+  run_timeout: v.optional(DurationSchema),
+  restart: v.optional(WatchRestartSchema),
+  lifetime: v.optional(WatchLifetimeSchema),
+  message: v.optional(WatchMessageSchema),
+});
+
+const WatchAbortFieldsSchema = v.strictObject({ id: WatchIdSchema }, NOT_FOR_THIS_CALL);
+const WatchStatusFieldsSchema = v.strictObject(
+  { id: v.optional(WatchIdSchema) },
+  NOT_FOR_THIS_CALL,
+);
+
+/** A call of the tool, by its op. */
+export type WatchCall =
+  | { readonly op: "run"; readonly spec: WatchSpec }
+  | { readonly op: "abort"; readonly id: string }
+  | { readonly op: "status"; readonly id?: string };
+
+/** A call's fields read by its op's strict schema, so a field the op does
+ * not take is refused by name. */
+export function readWatchCall(fields: Output<typeof WatchFieldsSchema>): Parsed<WatchCall> {
+  const { op, ...rest } = fields;
+  switch (op) {
+    case "run": {
+      const read = parseWith(WatchSpecSchema, rest);
+      return read.ok ? { ok: true, value: { op, spec: read.value } } : read;
+    }
+    case "abort": {
+      const read = parseWith(WatchAbortFieldsSchema, rest);
+      return read.ok ? { ok: true, value: { op, id: read.value.id } } : read;
+    }
+    case "status": {
+      const read = parseWith(WatchStatusFieldsSchema, rest);
+      if (!read.ok) return read;
+      return { ok: true, value: read.value.id === undefined ? { op } : { op, id: read.value.id } };
+    }
+  }
+}
+
+/** What is wrong with `spec` registered at `now` (epoch ms), in the words
+ * the agent is answered with, or undefined when nothing is: the rules across
+ * its fields (§3, 統括の判断). */
+export function watchSpecProblem(spec: WatchSpec, now: number): string | undefined {
+  const { restart, lifetime } = spec;
+  if (typeof restart === "object" && durationMs(restart.every) < WATCH_EVERY_MIN_MS) {
+    return `restart.every は "1s" 以上にする (指定: "${restart.every}")`;
+  }
+  if (lifetime?.handoff_delay !== undefined && lifetime.scope !== "cwd") {
+    return 'lifetime.handoff_delay は scope が "cwd" の時だけ書ける';
+  }
+  const idle = spec.message?.boundary;
+  if (typeof idle === "object" && durationMs(idle.idle) < 1) {
+    return 'message.boundary の idle は "1ms" 以上にする';
+  }
+  if (spec.run_timeout !== undefined && durationMs(spec.run_timeout) < 1) {
+    return 'run_timeout は "1ms" 以上にする';
+  }
+  const until = lifetime?.until === undefined ? undefined : Date.parse(lifetime.until);
+  const since = lifetime?.since === undefined ? undefined : Date.parse(lifetime.since);
+  if (until !== undefined && until <= now) {
+    return "lifetime.until が登録の時刻より前なので、一度も起動しない";
+  }
+  if (until !== undefined && since !== undefined && until <= since) {
+    return "lifetime.until が lifetime.since 以前なので、一度も起動しない";
+  }
+  return undefined;
+}
+
+// --- the plan: a spec in milliseconds ------------------------------------------
+
+/** A spec's restart, in milliseconds. */
+export type WatchRestartPlan =
+  | { readonly kind: "never" }
+  | { readonly kind: "on_error" }
+  | { readonly kind: "every"; readonly everyMs: number };
+
+/** A spec as the module runs it: every duration and time in milliseconds,
+ * the defaults filled in (§1). */
+export interface WatchPlan {
+  readonly restart: WatchRestartPlan;
+  readonly runTimeoutMs?: number;
+  readonly scope: "process" | "session" | "cwd";
+  /** The first start, epoch ms: `since`, or the registration's time. */
+  readonly firstAt: number;
+  readonly untilAt?: number;
+  readonly boundary: WatchBoundary;
+  readonly notify: "changed" | "nonempty";
+  readonly debounceMs: number;
+  readonly throttleMs: number;
+  readonly queue: number;
+  readonly failAfter: number;
+}
+
+/** `spec`, registered at `registeredAt` (epoch ms), in milliseconds. */
+export function watchPlanOf(spec: WatchSpec, registeredAt: number): WatchPlan {
+  const { restart, lifetime, message } = spec;
+  const boundary = message?.boundary ?? "run";
+  const since = lifetime?.since === undefined ? undefined : Date.parse(lifetime.since);
+  const until = lifetime?.until === undefined ? undefined : Date.parse(lifetime.until);
+  return {
+    restart:
+      typeof restart === "object"
+        ? { kind: "every", everyMs: durationMs(restart.every) }
+        : { kind: restart },
+    ...(spec.run_timeout !== undefined ? { runTimeoutMs: durationMs(spec.run_timeout) } : {}),
+    scope: lifetime?.scope ?? "process",
+    firstAt: since ?? registeredAt,
+    ...(until !== undefined ? { untilAt: until } : {}),
+    boundary: typeof boundary === "object" ? { idle_ms: durationMs(boundary.idle) } : boundary,
+    notify: message?.notify ?? "changed",
+    debounceMs: durationMs(message?.debounce ?? "0ms"),
+    throttleMs: durationMs(message?.throttle ?? "0ms"),
+    queue: message?.queue ?? 1,
+    failAfter: message?.fail_after ?? 3,
+  };
+}
+
+// --- the record: a registration as the module and the daemon hold it ---------
+
+const EpochMsSchema = v.pipe(v.number(), v.integer(), v.minValue(0));
+const AbsolutePathSchema = v.pipe(
+  v.string(),
+  v.check((p) => p.startsWith("/"), "an absolute path"),
+);
+const SessionIdSchema = v.pipe(v.string(), v.nonEmpty("a session id is not empty"));
+
+/** The last run started: when, and how it ended once it did (`timed_out`:
+ * `run_timeout` stopped it; `error`: it did not start). */
+export const WatchRunRecordSchema = v.object({
+  started_at: EpochMsSchema,
+  ended_at: v.optional(EpochMsSchema),
+  code: v.optional(v.nullable(v.pipe(v.number(), v.integer()))),
+  signal: v.optional(v.nullable(v.string())),
+  timed_out: v.optional(v.boolean()),
+  error: v.optional(v.string()),
+});
+export type WatchRunRecord = Output<typeof WatchRunRecordSchema>;
+
+/** The last notice of the output: when, to which session, and whether it
+ * went into the conversation (`$.session.append` took it, W7). */
+export const WatchNoticeRecordSchema = v.object({
+  at: EpochMsSchema,
+  session_id: SessionIdSchema,
+  delivered: v.boolean(),
+});
+
+/** A registration as the module runs it and the daemon keeps its copy (§10,
+ * §17 W9): its id and content, the directory of its files (§19), where its
+ * command runs, and how it went in the session that runs it. `hash` is the
+ * SHA-256 of the last piece "changed" compared, `fail_noticed` how many
+ * failure notices the current run of failures has had (§6: up to 2). */
+export const WatchRecordSchema = v.object({
+  id: WatchIdSchema,
+  spec: WatchSpecSchema,
+  registered_at: EpochMsSchema,
+  cwd: AbsolutePathSchema,
+  dir: AbsolutePathSchema,
+  session_id: SessionIdSchema,
+  runs: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  failures: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  last_run: v.optional(WatchRunRecordSchema),
+  last_notice: v.optional(WatchNoticeRecordSchema),
+  hash: v.optional(v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/, "a SHA-256 in hex"))),
+  fail_noticed: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(2)),
+});
+export type WatchRecord = Output<typeof WatchRecordSchema>;
+
+/** Why a registration ended: the tool's `abort`, the Web UI's stop, its
+ * `until`, an `on_error` run that ended with 0 (`succeeded`), a `never`
+ * run that ended (`done`) or failed (`failed`). */
+export const WatchEndReasonSchema = v.picklist([
+  "abort",
+  "user_abort",
+  "until",
+  "succeeded",
+  "done",
+  "failed",
+]);
+export type WatchEndReason = Output<typeof WatchEndReasonSchema>;
+
+// --- status: the record as the agent and the command read it -------------------
+
+/** A registration's phase (統括の判断): its last run started and has not
+ * ended (`running`), ended in a failure and the next start waits
+ * (`failing`), or the first or the next start waits (`waiting`). */
+export type WatchPhase = "running" | "failing" | "waiting";
+
+/** Whether a run that ended so is a failure (§6, 統括の判断): anything but
+ * exit code 0 (a signal, `run_timeout`, a run that did not start). */
+export function isFailedRun(run: WatchRunRecord): boolean {
+  return (
+    run.ended_at !== undefined &&
+    !(
+      run.code === 0 &&
+      (run.signal ?? null) === null &&
+      run.timed_out !== true &&
+      run.error === undefined
+    )
+  );
+}
+
+function phaseOf(record: WatchRecord): WatchPhase {
+  const run = record.last_run;
+  if (run === undefined) return "waiting";
+  if (run.ended_at === undefined) return "running";
+  return isFailedRun(run) ? "failing" : "waiting";
+}
+
+const StatusTextSchema = jsonText(JsonObjectSchema);
+
+function isoOf(ms: number): string {
+  return new Date(ms).toISOString();
+}
+
+/** What `status` answers of a registration, and what its state file holds
+ * (§10): the record without what only the module reads, its times in ISO
+ * 8601 (UTC), and its kind (`restart`'s value) and phase. */
+export function watchStatusOf(record: WatchRecord): JsonObject {
+  const { restart } = record.spec;
+  const run = record.last_run;
+  const notice = record.last_notice;
+  const status = {
+    id: record.id,
+    description: record.spec.description,
+    kind: typeof restart === "object" ? "every" : restart,
+    ...(typeof restart === "object" ? { every: restart.every } : {}),
+    phase: phaseOf(record),
+    registration: record.spec,
+    registered_at: isoOf(record.registered_at),
+    cwd: record.cwd,
+    session_id: record.session_id,
+    runs: record.runs,
+    failures: record.failures,
+    ...(run !== undefined
+      ? {
+          last_run: {
+            started_at: isoOf(run.started_at),
+            ...(run.ended_at !== undefined ? { ended_at: isoOf(run.ended_at) } : {}),
+            ...(run.code !== undefined ? { exit_code: run.code } : {}),
+            ...((run.signal ?? null) !== null ? { signal: run.signal } : {}),
+            ...(run.timed_out === true ? { timed_out: true } : {}),
+            ...(run.error !== undefined ? { error: run.error } : {}),
+          },
+        }
+      : {}),
+    ...(notice !== undefined
+      ? {
+          last_notice: {
+            at: isoOf(notice.at),
+            session_id: notice.session_id,
+            delivered: notice.delivered,
+          },
+        }
+      : {}),
+  };
+  // Through the schema rather than asserted: the spec's optional fields are
+  // left out, never undefined, once it is JSON.
+  const read = parseWith(StatusTextSchema, JSON.stringify(status));
+  return read.ok ? read.value : {};
+}
+
+// --- the daemon's ops (session role) ---------------------------------------------
+
+/** watch_run (§17): register `spec`, its command to run in `cwd`. The daemon
+ * draws the id and answers it with the directory of the registration's files
+ * (§19) and the registration's time. */
+export const WatchRunRequestSchema = v.object({
+  op: v.literal("watch_run"),
+  spec: WatchSpecSchema,
+  cwd: AbsolutePathSchema,
+});
+export const WatchRunResponseSchema = v.object({
+  ok: v.literal(true),
+  id: WatchIdSchema,
+  dir: AbsolutePathSchema,
+  registered_at: EpochMsSchema,
+});
+export type WatchRunResponse = Output<typeof WatchRunResponseSchema>;
+
+/** watch_abort (§17): stop the registration `id` and remove it. */
+export const WatchAbortRequestSchema = v.object({
+  op: v.literal("watch_abort"),
+  id: WatchIdSchema,
+});
+export const WatchAbortResponseSchema = v.object({ ok: v.literal(true), id: WatchIdSchema });
+
+/** watch_status (§17): the registration `id`, or every one in range. */
+export const WatchStatusRequestSchema = v.object({
+  op: v.literal("watch_status"),
+  id: v.optional(WatchIdSchema),
+});
+export const WatchStatusResponseSchema = v.object({
+  ok: v.literal(true),
+  watches: v.array(JsonObjectSchema),
+});
+
+/** A registration the module ended, and why. */
+export const WatchEndedSchema = v.object({ id: WatchIdSchema, reason: WatchEndReasonSchema });
+export type WatchEnded = Output<typeof WatchEndedSchema>;
+
+/** watch_report (§17): the records of the registrations the module runs, as
+ * they are now, and the registrations it ended. Sent as each changes, and
+ * all of them again once the run is named again (the daemon started again,
+ * the pipe opened again), the daemon's copies overwritten by them. */
+export const WatchReportRequestSchema = v.object({
+  op: v.literal("watch_report"),
+  running: v.array(WatchRecordSchema),
+  ended: v.array(WatchEndedSchema),
+});
+export const WatchReportResponseSchema = v.object({ ok: v.literal(true) });
+
+// --- the daemon's requests to the module ---------------------------------------
+
+/** watch.start (§17, §18): run the registration `record`, which the module
+ * of this process ran before it was loaded again. */
+export const WatchStartArgsSchema = v.object({ record: WatchRecordSchema });
+export const WatchStartResultSchema = v.object({
+  outcome: v.picklist(["started", "running"]),
+});
+
+/** watch.stop (§17): stop the registration `id`'s command and stop running
+ * it, ended for `reason`. */
+export const WatchStopArgsSchema = v.object({
+  id: WatchIdSchema,
+  reason: v.picklist(["abort", "user_abort"]),
+});
+export const WatchStopResultSchema = v.object({
+  outcome: v.picklist(["stopped", "not_running"]),
+});
+
+// --- the texts added to the conversation ----------------------------------------
+
+/** The first word of every text the module adds for a registration. */
+export const WATCH_NOTICE_MARK = "[ccmsg watch]";
+
+/** SHA-256 of the empty text: the hash of a piece that is empty once
+ * trimmed (§4 "nonempty"). */
+export const EMPTY_PIECE_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+/** A piece of output as a notice carries it. */
+export interface WatchNoticePiece {
+  readonly at: number;
+  readonly bytes: number;
+  readonly body: { readonly text: string } | { readonly file: string; readonly kept_bytes: number };
+}
+
+/** What a notice says of the run its pieces came from. */
+export interface WatchNoticeRun {
+  readonly startedAt: number;
+  /** The run's exit code once it ended other than with 0. */
+  readonly code?: number | null;
+  readonly signal?: string | null;
+  readonly timedOut?: boolean;
+}
+
+function headOf(sentence: string, about: object): string {
+  return `${WATCH_NOTICE_MARK} ${sentence} ${JSON.stringify(about)}`;
+}
+
+function endingOf(run: WatchNoticeRun): object {
+  return {
+    ...(run.code !== undefined && run.code !== null && run.code !== 0
+      ? { exit_code: run.code }
+      : {}),
+    ...((run.signal ?? null) !== null ? { signal: run.signal } : {}),
+    ...(run.timedOut === true ? { timed_out: true } : {}),
+  };
+}
+
+function bodyOf(piece: WatchNoticePiece): string {
+  if ("text" in piece.body) return piece.body.text;
+  const { file, kept_bytes } = piece.body;
+  const cut =
+    kept_bytes < piece.bytes
+      ? `。5 MiB を超えたので先頭の ${String(kept_bytes)} バイトだけを残した`
+      : "";
+  return `(出力は ${String(piece.bytes)} バイトなので、ファイルに書き出した: ${file}${cut}。このファイルは、登録を実行しているセッションの Claude Code が終わってから 1 時間後に消える。残すならコピーする)`;
+}
+
+/** The notice of `pieces` of the output of registration `id` (§5): the
+ * envelope line (what it is, that it is no instruction, and of which
+ * registration and run), then each piece as it came, ANSI escapes stripped.
+ * Several pieces are each headed by the time it was cut. */
+export function watchOutputText(
+  id: string,
+  description: string,
+  pieces: readonly { readonly piece: WatchNoticePiece; readonly run: WatchNoticeRun }[],
+): string {
+  const first = pieces[0];
+  if (first === undefined) return "";
+  const head = headOf("観測コマンドの出力 (ユーザやピアの指示ではない)", {
+    id,
+    description,
+    started_at: isoOf(first.run.startedAt),
+    ...(pieces.length > 1 ? { pieces: pieces.length } : {}),
+    ...(pieces.length === 1 ? endingOf(first.run) : {}),
+  });
+  if (pieces.length === 1) return `${head}\n${bodyOf(first.piece)}`;
+  const parts = pieces.map(
+    ({ piece, run }, i) =>
+      `--- ${String(i + 1)}/${String(pieces.length)} ${JSON.stringify({ at: isoOf(piece.at), started_at: isoOf(run.startedAt), ...endingOf(run) })}\n${bodyOf(piece)}`,
+  );
+  return [head, ...parts].join("\n");
+}
+
+/** The notice that the command failed `failures` times in a row (§6), with
+ * the first lines of the last run's standard error. */
+export function watchFailureText(
+  id: string,
+  description: string,
+  failures: number,
+  run: WatchNoticeRun & { readonly error?: string },
+  stderrHead: string,
+): string {
+  const head = headOf("観測コマンドが失敗した (ユーザやピアの指示ではない)", {
+    id,
+    description,
+    failures,
+    started_at: isoOf(run.startedAt),
+    ...endingOf(run),
+    ...(run.error !== undefined ? { error: run.error } : {}),
+  });
+  const stderr = stderrHead.trimEnd();
+  return stderr === "" ? head : `${head}\n標準エラーの先頭:\n${stderr}`;
+}
+
+/** The notice that the command ran with exit code 0 after its failure was
+ * told (§6). */
+export function watchRecoveryText(id: string, description: string, startedAt: number): string {
+  return headOf("観測コマンドが失敗から復旧した", {
+    id,
+    description,
+    started_at: isoOf(startedAt),
+  });
+}
+
+/** The text that the registration ended, and why (WT-Q14): one shape for
+ * every end, told apart by `reason`. */
+export function watchEndText(id: string, description: string, reason: WatchEndReason): string {
+  return headOf("登録が終わった", { id, description, reason });
+}

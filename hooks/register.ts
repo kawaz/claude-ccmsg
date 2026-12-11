@@ -30,9 +30,12 @@
 //   idle-note.ts          what the main conversation is told with a
 //                         teammate's idle notification
 //   tools.ts              the send / say / peers / launch / permit /
-//                         comment_reply / agy tools
+//                         comment_reply / agy / watch tools
 //   agy.ts                the agy tool, and agy's responses appended
 //                         (notice.append)
+//   watch.ts              the watch tool: the registrations' commands run in
+//                         the watch child, judged by watch-judge.ts, their
+//                         notices appended; watch.start and watch.stop
 //   conversation-append.ts  a text the module puts into a conversation
 //                         (agy's responses, watch's notices), kept for an
 //                         agent's turn.start; whether a request carried it,
@@ -74,6 +77,7 @@ import { type LifecycleState, newLifecycleState } from "./session-lifecycle.ts";
 import { registerToolCalls } from "./tools.ts";
 import { newTranscriptPushState, type TranscriptPushState } from "./transcript-push.ts";
 import { newTurnAbortState, type TurnAbortState } from "./turn-abort.ts";
+import { newWatchToolState, type WatchToolState } from "./watch.ts";
 
 /** The module's state for one load: one object, each concern's part
  * declared by that concern, and each concern given the parts it reads.
@@ -93,7 +97,8 @@ export type ModuleState = LifecycleState &
   TranscriptPushState &
   ForkState &
   TerminalState &
-  EventSamplesState;
+  EventSamplesState &
+  WatchToolState;
 
 export function newState(): ModuleState {
   return {
@@ -107,6 +112,7 @@ export function newState(): ModuleState {
     ...newTranscriptPushState(),
     ...newForkState(),
     ...newEventSamplesState(),
+    ...newWatchToolState(),
   };
 }
 

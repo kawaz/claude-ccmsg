@@ -1,5 +1,6 @@
 // UDS + HTTP/WS server + wire protocol dispatch + delivery (DR-0003, DR-0004).
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -50,6 +51,8 @@ import {
   type JsonValue,
   btwPrompt,
   errorText,
+  watchSpecProblem,
+  watchStatusOf,
   otherMajorCcmsgVersion,
   parseWith,
   TranscriptRowTimestampLineSchema,
@@ -367,6 +370,14 @@ import { parseAllowList, type Cidr } from "./ip-allowlist.ts";
 import { createOriginsFile } from "./origins-file.ts";
 import { fetchTailscaleServeOrigins, resolveStatusTimeoutMs } from "./tailscale-origin.ts";
 import { createTranslateService, type TranslateService } from "./translate-helper.ts";
+import { WatchFiles } from "./watch-files.ts";
+import {
+  endedOwners,
+  sameOwner,
+  type WatchEntry,
+  type WatchRunner,
+  WatchRegistry,
+} from "./watch-registry.ts";
 
 /**
  * A connection abstracted over its transport. UDS and HTTP/WS conns both boil down
@@ -392,6 +403,10 @@ export interface Conn {
    * tells it (peer-pid.ts, DR-0074 §7), read when the connection opened.
    * Present on daemon.sock's connections whose peer's can be read. */
   peerAsid?: number;
+  /** The module run a module's pipe named (module_hello): its Claude Code
+   * process, checked from the kernel, as the tool watch's registrations are
+   * tied to it (DR-0077 §18). Present once a name was taken. */
+  moduleRun?: WatchRunner;
 }
 
 interface SessionEntry {
@@ -638,6 +653,12 @@ export interface Daemon {
    * connections still open, and where each takes requests (sidecar-runs.ts):
    * where user_prompt writes, and what input readiness is judged from. */
   sidecarRuns: SidecarRuns;
+  /** The tool watch's registrations, and which process runs each
+   * (watch-registry.ts, DR-0077 §17). */
+  watches: WatchRegistry;
+  /** The directories of the tool watch's files, and their removal an hour
+   * after their process ended (watch-files.ts, DR-0077 §19). */
+  watchFiles: WatchFiles;
   /** What each session's hooks module last said of its session
    * (session-facts.ts, session_facts). */
   sessionFacts: SessionFactsStore;
@@ -872,6 +893,17 @@ export function createDaemon(host: DaemonHost): Daemon {
       sidecarDir: paths.sidecars,
       isAlive: isProcessAlive,
       now: Date.now,
+    }),
+    watches: new WatchRegistry({ now: Date.now, newId: newWatchId }),
+    watchFiles: new WatchFiles({
+      root: path.join(paths.stateDir, "watch"),
+      now: Date.now,
+      after: (ms, fn) => {
+        const timer = setTimeout(fn, ms);
+        timer.unref();
+        return { cancel: () => clearTimeout(timer) };
+      },
+      log,
     }),
     agentsRoundAt: Date.now(),
     claudeVersion: null,
@@ -3393,10 +3425,17 @@ async function nameModuleRun(
       ` named by ${daemon.sidecarRuns.namersOf(run.sid, run.runId).join("+")};` +
       ` live runs of the session: ${String(daemon.sidecarRuns.liveOf(run.sid).length)}`,
   );
+  const runner: WatchRunner = {
+    owner: { pid: harness, startedAt: session.startedAt },
+    sid: run.sid,
+    runId: run.runId,
+  };
+  conn.moduleRun = runner;
   // The reply goes out before the facts are asked: a module that takes
   // requests on its pipe reads the name as taken before the first of them.
   send(conn, { ok: true });
   refreshReadiness(daemon);
+  if (req.takes_requests === true) void startMovedWatches(daemon, runner);
   // Asked at every name, as at a sidecar's (DR-0071 Q5): a daemon started
   // again has none of the facts the module sent before. A run of a module of
   // DR-0071 stages 2–3 is asked at its sidecar's socket and answers on its
@@ -3404,6 +3443,175 @@ async function nameModuleRun(
   // answer, and the pipe's name asks again.
   void askSessionFacts(daemon, run);
   void resendSessionOverride(daemon, run);
+}
+
+// --- the tool watch (DR-0077 §17–§19) -------------------------------------------
+
+/** How long the daemon waits for a module's answer to watch.start /
+ * watch.stop: inside the tool's hook budget (TOOL_REPLY_WAIT_MS) for the
+ * stop an `abort` waits on. */
+const WATCH_MODULE_REQUEST_MS = 5_000;
+
+/** A registration's id: `w`, the time in base 36, and 6 random hex digits
+ * (WatchIdSchema). */
+function newWatchId(): string {
+  return `w${Date.now().toString(36)}${randomBytes(3).toString("hex")}`;
+}
+
+/** The live run `runner` names, where its module takes requests. */
+function liveRunOf(daemon: Daemon, runner: WatchRunner): SidecarRun | undefined {
+  return daemon.sidecarRuns.liveOf(runner.sid).find((run) => run.runId === runner.runId);
+}
+
+/** One of the tool watch's ops, asked by the module run `runner`. The
+ * registrations in reach are those its process runs (統括の判断; the same
+ * cwd's `"cwd"` ones join them at 段 5). */
+async function serveWatchOp(
+  daemon: Daemon,
+  conn: Conn,
+  runner: WatchRunner,
+  req: Extract<Request, { op: "watch_run" | "watch_abort" | "watch_status" | "watch_report" }>,
+): Promise<void> {
+  switch (req.op) {
+    case "watch_run": {
+      const scope = req.spec.lifetime?.scope ?? "process";
+      if (scope !== "process") {
+        sendErr(
+          conn,
+          ErrorCode.invalid_args,
+          `lifetime.scope "${scope}" はまだ使えない (今は "process" のみ)`,
+        );
+        return;
+      }
+      const problem = watchSpecProblem(req.spec, Date.now());
+      if (problem !== undefined) {
+        sendErr(conn, ErrorCode.invalid_args, problem);
+        return;
+      }
+      let dir: string;
+      try {
+        dir = daemon.watchFiles.ensure(runner.owner);
+      } catch (e) {
+        sendErr(conn, "internal", `the watch's directory is not made: ${errorText(e)}`);
+        return;
+      }
+      const record = daemon.watches.register(req.spec, req.cwd, dir, runner);
+      daemon.log.info(`watch ${record.id} registered by ${runner.sid}.${runner.runId}`);
+      send(conn, { ok: true, id: record.id, dir, registered_at: record.registered_at });
+      return;
+    }
+    case "watch_status": {
+      const entries = daemon.watches
+        .ofOwner(runner.owner)
+        .filter((entry) => req.id === undefined || entry.record.id === req.id);
+      if (req.id !== undefined && entries.length === 0) {
+        sendErr(conn, ErrorCode.not_found, watchNotFound(req.id));
+        return;
+      }
+      send(conn, { ok: true, watches: entries.map((entry) => watchStatusOf(entry.record)) });
+      return;
+    }
+    case "watch_abort": {
+      const entry = daemon.watches.get(req.id);
+      if (entry === undefined || !sameOwner(entry.runner.owner, runner.owner)) {
+        sendErr(conn, ErrorCode.not_found, watchNotFound(req.id));
+        return;
+      }
+      daemon.watches.remove(req.id);
+      await stopWatch(daemon, entry, "abort");
+      send(conn, { ok: true, id: req.id });
+      return;
+    }
+    case "watch_report": {
+      const { refused } = daemon.watches.report(runner, req.running, req.ended);
+      if (refused.length > 0) {
+        daemon.log.warn(
+          `watch_report of ${runner.sid}.${runner.runId}: not taken (another process runs them): ${refused.join(", ")}`,
+        );
+      }
+      send(conn, { ok: true });
+      return;
+    }
+  }
+}
+
+function watchNotFound(id: string): string {
+  return `登録 ${id} は、このセッションが実行している登録に無い`;
+}
+
+/** Tell the module that runs `entry` to stop it (watch.stop), ended for
+ * `reason`. The registration is already removed: a module this does not
+ * reach goes on running it, and its next report brings the record back. The
+ * tool's `abort` is asked by the module that runs it, which stops it on the
+ * answer as well. */
+async function stopWatch(
+  daemon: Daemon,
+  entry: WatchEntry,
+  reason: "abort" | "user_abort",
+): Promise<void> {
+  const run = liveRunOf(daemon, entry.runner);
+  if (run === undefined) {
+    daemon.log.info(`watch ${entry.record.id} removed; no run of its process to stop it`);
+    return;
+  }
+  const call = await callSidecar(
+    run.to,
+    entry.runner.sid,
+    "watch.stop",
+    { id: entry.record.id, reason },
+    WATCH_MODULE_REQUEST_MS,
+    productionSidecarDeps(daemon.sidecarReplies),
+  );
+  const answer = call.write === "not_written" ? undefined : call.reply;
+  daemon.log.info(
+    `watch ${entry.record.id} stopped (${reason}): ` +
+      (answer?.ok === true && answer.value.ok ? answer.value.result.outcome : "unanswered"),
+  );
+}
+
+/** The module run `runner` was named: the registrations its process ran
+ * under an earlier load of the module are its now, and it is asked to start
+ * each (watch.start, §18). */
+async function startMovedWatches(daemon: Daemon, runner: WatchRunner): Promise<void> {
+  const moved = daemon.watches.movedTo(runner);
+  if (moved.length === 0) return;
+  const run = liveRunOf(daemon, runner);
+  if (run === undefined) return;
+  const deps = productionSidecarDeps(daemon.sidecarReplies);
+  for (const entry of moved) {
+    const call = await callSidecar(
+      run.to,
+      runner.sid,
+      "watch.start",
+      { record: entry.record },
+      WATCH_MODULE_REQUEST_MS,
+      deps,
+    );
+    const answer = call.write === "not_written" ? undefined : call.reply;
+    daemon.log.info(
+      `watch ${entry.record.id} started again in ${runner.sid}.${runner.runId}: ` +
+        (answer?.ok === true && answer.value.ok ? answer.value.result.outcome : "unanswered"),
+    );
+  }
+}
+
+/** One round of the agents poll: the processes that ran a registration or
+ * own a directory of the watch's files and have ended. Their `"process"`
+ * registrations end with them (W10), and their files are removed an hour
+ * later (§19). */
+function endWatchesOfEndedProcesses(daemon: Daemon, rows: readonly AgentRow[]): void {
+  const owners = [...daemon.watches.owners()];
+  for (const owner of daemon.watchFiles.liveOwners()) {
+    if (!owners.some((known) => sameOwner(known, owner))) owners.push(owner);
+  }
+  if (owners.length === 0) return;
+  const now = Date.now();
+  for (const owner of endedOwners(owners, rows, isProcessAlive)) {
+    for (const gone of daemon.watches.processEnded(owner)) {
+      daemon.log.info(`watch ${gone.record.id} ended with its process ${String(owner.pid)}`);
+    }
+    daemon.watchFiles.ended(owner, now);
+  }
 }
 
 /** Write `line` on a module's pipe, the connection `conn`: false when the
@@ -5687,18 +5895,36 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       return;
     }
 
+    case "conversation_wake":
     case "agy_wake": {
-      // The asking session's main conversation stopped with an agy response
-      // not read (DR-0066 §7, K16): the module asks, and only of its own
-      // session, the wake of no content in its peer socket (K17).
+      // The asking session's main conversation stopped with a text the
+      // module added not read (an agy response, a watch notice: DR-0066 §7,
+      // K16, DR-0077 §16): the module asks, and only of its own session, the
+      // wake of no content in its peer socket (K17). `agy_wake` is the name a
+      // module bundled before conversation_wake asks it by.
       const id = conn.identity;
       if (id?.role !== "session") {
         sendErr(conn, ErrorCode.bad_request, `op '${req.op}' requires session role`);
         return;
       }
       const woken = await wakeSession({ sid: id.sid, text: EMPTY_WAKE_TEXT }, wakeDeps(daemon));
-      daemon.log.info(`agy_wake: ${id.sid} ${woken ? "woken" : "not woken"}`);
+      daemon.log.info(`${req.op}: ${id.sid} ${woken ? "woken" : "not woken"}`);
       send(conn, { ok: true, woken });
+      return;
+    }
+
+    case "watch_run":
+    case "watch_abort":
+    case "watch_status":
+    case "watch_report": {
+      // The tool watch (DR-0077 §17): asked by a module's pipe, as the run it
+      // named, whose process the registrations are tied to.
+      const runner = conn.moduleRun;
+      if (conn.identity?.role !== "session" || runner === undefined) {
+        sendErr(conn, ErrorCode.bad_request, `op '${req.op}' requires a module's named pipe`);
+        return;
+      }
+      await serveWatchOp(daemon, conn, runner, req);
       return;
     }
 
@@ -5821,6 +6047,7 @@ export async function shutdownDaemon(daemon: Daemon, reason?: string): Promise<v
   await daemon.comments.written();
   daemon.testLifeline?.release();
   stopAgentsPoller(daemon.agentsPoller);
+  daemon.watchFiles.stop();
   daemon.settingsDiffNotifier.stop();
   daemon.secrets.stop();
   daemon.translator.stop();
@@ -6097,6 +6324,9 @@ export async function startDaemon(opts: StartOptions = {}): Promise<void> {
 
   daemon.webhooks = buildWebhookSources(daemon, log);
   daemon.llmStatusRefresher = createStatusRefresher(daemon);
+  // The removals of the watch's files whose process ended, written before
+  // this daemon started (DR-0077 §19).
+  daemon.watchFiles.scan();
   void removeRequestRecordsFile(daemon);
   // The listing of the running sessions it needs is the agents poll's.
   if (agentsPollEnabled(env)) void pruneNotificationState(daemon);
@@ -6135,6 +6365,7 @@ export async function startDaemon(opts: StartOptions = {}): Promise<void> {
           );
         }
         if (found.length > 0 || dropped.length > 0) refreshReadiness(daemon);
+        endWatchesOfEndedProcesses(daemon, round.agents);
       },
     );
   }

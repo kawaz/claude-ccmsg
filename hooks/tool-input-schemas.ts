@@ -23,6 +23,7 @@ import {
   SendToolInputSchema,
 } from "@ccmsg/protocol/peer-tools";
 import { PermitToolInputSchema } from "@ccmsg/protocol/permit-request";
+import { WatchFieldsSchema } from "@ccmsg/protocol/watch";
 
 /** A field as the model is shown it: its type, an enum's values, an
  * array's items and an object's fields shaped the same way (the type of a
@@ -72,17 +73,15 @@ function objectOptions(field: JsonSchema): JsonSchema[] | null {
   return objects.length === options.length ? objects : null;
 }
 
-/** The options of a field that is one of several values none of which is an
- * object (a valibot union of them, `anyOf` in JSON Schema), or null when it
- * is not that. Claude Code drops a tool whose schema has a top-level
+/** The options of a field that is one of several values not all of which
+ * are objects (a valibot union of them, `anyOf` in JSON Schema: `"never"`
+ * or `{ every }`), or null when it is not that. Claude Code drops a tool whose schema has a top-level
  * `anyOf`, not one with an `anyOf` inside a field (it makes such fields
  * itself, when it merges a top-level `anyOf`'s branches). */
 function valueOptions(field: JsonSchema): JsonSchema[] | null {
   const options = field.anyOf;
   if (options === undefined || options.length === 0) return null;
-  const values = options.filter(
-    (option): option is JsonSchema => typeof option === "object" && option.properties === undefined,
-  );
+  const values = options.filter((option): option is JsonSchema => typeof option === "object");
   return values.length === options.length ? values : null;
 }
 
@@ -140,6 +139,7 @@ export function toolInputSchemas(): {
   permit: JsonSchema;
   comment_reply: JsonSchema;
   agy: JsonSchema;
+  watch: JsonSchema;
 } {
   return {
     send: toolInputSchemaOf(SendToolInputSchema, { agent_id: "subagent / teammate の id" }),
@@ -151,6 +151,10 @@ export function toolInputSchemas(): {
     agy: toolInputSchemaOf(AgyFieldsSchema, {
       agyid: "run が返した id",
       description: "新規会話の短い名前",
+    }),
+    watch: toolInputSchemaOf(WatchFieldsSchema, {
+      id: "run が返した登録の id",
+      description: "登録の短い説明",
     }),
   };
 }

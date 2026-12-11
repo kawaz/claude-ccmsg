@@ -18,11 +18,12 @@ import type { AgentsScope } from "./agents.ts";
 import { processStartedAt } from "./process-info.ts";
 
 /** The session process `pid` runs, as its own `sessions/<pid>.json` in one
- * of `scope`'s config dirs names it, or why there is none. */
+ * of `scope`'s config dirs names it, with the start the record says
+ * (`startedAt`, what the agents poll's rows carry), or why there is none. */
 export async function sessionOfProcess(
   scope: AgentsScope,
   pid: number,
-): Promise<{ sid: string; configDir: string } | { why: string }> {
+): Promise<{ sid: string; configDir: string; startedAt: number } | { why: string }> {
   const file = `sessions/${String(pid)}.json`;
   let refused: string | undefined;
   let started: number | undefined;
@@ -50,7 +51,7 @@ export async function sessionOfProcess(
       refused ??= `process ${String(pid)} started after its ${file} was written: the record is of an earlier process that had the pid`;
       continue;
     }
-    return { sid: read.value.sessionId, configDir };
+    return { sid: read.value.sessionId, configDir, startedAt: written };
   }
   return {
     why:

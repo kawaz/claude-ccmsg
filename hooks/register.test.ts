@@ -60,6 +60,7 @@ import {
   PERMIT_DESCRIPTION,
   SAY_DESCRIPTION,
   SEND_DESCRIPTION,
+  WATCH_DESCRIPTION,
 } from "./tool-descriptions.ts";
 import {
   ACCEPT_WAIT_MS,
@@ -1823,6 +1824,8 @@ describe("requests the module answers without running prompt.send", () => {
         "session.rename",
         "fork.ask",
         "fork.stop",
+        "watch.start",
+        "watch.stop",
       ],
       version: "1.2.3",
     };
@@ -2347,13 +2350,15 @@ describe("the concerns of one event", () => {
   // The engine refuses a module that registers one event twice without a
   // matcher: every event the module observes is registered once, and only
   // tool.call goes by a matcher, one per tool.
-  test("each event is registered once, and tool.call once per tool", () => {
+  test("each event is registered once, and tool.call and tool.run once per tool", () => {
     const fake = fakeEngine();
     registerOn(fake);
-    const observed = fake.registered.filter((e) => e !== "tool.call");
+    const observed = fake.registered.filter((e) => e !== "tool.call" && e !== "tool.run");
     expect(observed.length).toBe(new Set(observed).size);
-    const tools = fake.hooks["tool.call"].map(([matcher]) => matcher.tool);
-    expect(tools.length).toBe(new Set(tools).size);
+    for (const event of ["tool.call", "tool.run"] as const) {
+      const tools = fake.hooks[event].map(([matcher]) => matcher.tool);
+      expect(tools.length).toBe(new Set(tools).size);
+    }
   });
 
   test("a concern whose part throws is logged, and the others' parts run", async () => {
@@ -3694,7 +3699,7 @@ describe("the ccmsg tools", () => {
   // reads it once it loads the tool with ToolSearch (DR-0039 §3, "mods の
   // tool の作り方"). comment_reply's says how the response after the replies
   // ends, in the one word the webui folds by (DR-0062 §5).
-  test("an interactive session.start registers send, say, peers, launch, permit, comment_reply and agy, deferred, each with its use", async () => {
+  test("an interactive session.start registers send, say, peers, launch, permit, comment_reply, watch and agy, deferred, each with its use", async () => {
     const fake = toolFake(printing({}));
     await fire(fake, "session.start", START, async () => ({}));
     // agy once the run is named on the pipe, which asks the daemon's list.
@@ -3707,13 +3712,14 @@ describe("the ccmsg tools", () => {
       ["launch", LAUNCH_DESCRIPTION, true],
       ["permit", PERMIT_DESCRIPTION, true],
       ["comment_reply", COMMENT_REPLY_DESCRIPTION, true],
+      ["watch", WATCH_DESCRIPTION, true],
       ["agy", AGY_DESCRIPTION, true],
     ]);
     expect(COMMENT_REPLY_DESCRIPTION).toContain(`\`${NOTHING_TO_REPLY_TEXT}\` の 1 語だけで終える`);
     // agy's fields are one object of their types, no top-level oneOf / anyOf
     // (DR-0066 §3, §14): which go together is the handler's to read. Its
     // model and effort are the choices of the daemon's list of agy's models.
-    expect(fake.tools[6]?.inputSchema).toEqual({
+    expect(fake.tools[7]?.inputSchema).toEqual({
       type: "object",
       properties: {
         op: { type: "string", enum: ["run", "status", "abort"] },
@@ -3824,6 +3830,7 @@ describe("the ccmsg tools", () => {
         "launch",
         "permit",
         "comment_reply",
+        "watch",
       ]);
       expect(fake.logs).toContain(
         "ccmsg: agy is not registered: agy_models_unavailable: agy models をまだ読んでいない",
@@ -4852,7 +4859,10 @@ describe("the ccmsg tools", () => {
     test("agy is answered at tool.run only: permission sees its calls (K12)", async () => {
       const fake = await daemonFake(replying({}));
       expect(fake.hooks["tool.call"].some(([matcher]) => matcher.tool === AGY)).toBe(false);
-      expect(fake.hooks["tool.run"].map(([matcher]) => matcher.tool)).toEqual([AGY]);
+      expect(fake.hooks["tool.run"].map(([matcher]) => matcher.tool)).toEqual([
+        AGY,
+        "mcp__ccmsg-v1__watch",
+      ]);
     });
 
     test("a new run asks agy_run with the tool's fields and the subagent's id, and answers agyid, seq, ahead", async () => {
@@ -5019,7 +5029,7 @@ describe("notice.append", () => {
   async function started(): Promise<Fake> {
     const fake = fakeEngine({
       daemon: async (body): Promise<JsonObject> =>
-        body.op === "agy_wake"
+        body.op === "conversation_wake"
           ? { ok: true, woken: true }
           : { ok: false, error: { code: "x", msg: "x" } },
     });
@@ -5039,7 +5049,7 @@ describe("notice.append", () => {
 
   /** The main loop's wakes the module asked of the daemon, as the session. */
   function mainWakes(fake: Fake): { sid: string; body: JsonObject }[] {
-    return fake.asked.filter((a) => a.body.op === "agy_wake");
+    return fake.asked.filter((a) => a.body.op === "conversation_wake");
   }
 
   const turnStart = (fake: Fake, agentId?: string) =>
@@ -5106,7 +5116,7 @@ describe("notice.append", () => {
   test("the main loop between turns is woken at once, as the session it was appended in", async () => {
     const fake = await started();
     await append(fake, { mark: MARK, text: "{}" });
-    expect(mainWakes(fake)).toEqual([{ sid: fake.sid.value, body: { op: "agy_wake" } }]);
+    expect(mainWakes(fake)).toEqual([{ sid: fake.sid.value, body: { op: "conversation_wake" } }]);
     expect(fake.agentSends).toEqual([]);
   });
 
@@ -5143,7 +5153,7 @@ describe("notice.append", () => {
     await append(fake, { mark: MARK, text: "{}" });
     expect(mainWakes(fake)).toEqual([]);
     await turnComplete(fake);
-    expect(mainWakes(fake)).toEqual([{ sid: fake.sid.value, body: { op: "agy_wake" } }]);
+    expect(mainWakes(fake)).toEqual([{ sid: fake.sid.value, body: { op: "conversation_wake" } }]);
   });
 
   // 入れ違い: 追加直後に turn.step を 1 つのみ受け取って turn が終了した。その request は
@@ -5563,7 +5573,7 @@ describe("notice.append", () => {
     const answers: ((answer: JsonObject) => void)[] = [];
     const fake = fakeEngine({
       daemon: (body): Promise<JsonObject> =>
-        body.op === "agy_wake"
+        body.op === "conversation_wake"
           ? new Promise((resolve) => answers.push(resolve))
           : Promise.resolve({ ok: false, error: { code: "x", msg: "x" } }),
     });
@@ -5655,7 +5665,7 @@ describe("notice.append", () => {
     wait.fn();
     await untilNameOn(fake, ended, fake.sid.value);
     for (let i = 0; i < 5 && mainWakes(fake).length === 0; i++) await settle();
-    expect(mainWakes(fake)).toEqual([{ sid: fake.sid.value, body: { op: "agy_wake" } }]);
+    expect(mainWakes(fake)).toEqual([{ sid: fake.sid.value, body: { op: "conversation_wake" } }]);
   });
 
   test("the main loop's deadline in a turn leaves it to the turn's end", async () => {
@@ -5678,7 +5688,7 @@ describe("notice.append", () => {
     );
   });
 
-  // `agy_wake` を知らない daemon (旧バージョン) は拒否する: 送信できなかったことを記録する。
+  // `conversation_wake` を知らない daemon (旧バージョン) は拒否する: 送信できなかったことを記録する。
   test("a wake the daemon refuses is logged with its refusal", async () => {
     const refusal = { ok: false, error: { code: "invalid_args", msg: "unknown op" } };
     const fake = fakeEngine({ daemon: async () => refusal });
@@ -5716,7 +5726,7 @@ describe("a text the module appends, not agy's (DR-0077 §16)", () => {
   async function started(): Promise<{ fake: Fake; state: ModuleState }> {
     const fake = fakeEngine({
       daemon: async (body): Promise<JsonObject> =>
-        body.op === "agy_wake"
+        body.op === "conversation_wake"
           ? { ok: true, woken: true }
           : { ok: false, error: { code: "x", msg: "x" } },
     });
@@ -5740,7 +5750,7 @@ describe("a text the module appends, not agy's (DR-0077 §16)", () => {
   }
 
   function mainWakes(fake: Fake): { sid: string; body: JsonObject }[] {
-    return fake.asked.filter((a) => a.body.op === "agy_wake");
+    return fake.asked.filter((a) => a.body.op === "conversation_wake");
   }
 
   function activeDeadlines(fake: Fake): Timer[] {
@@ -5786,7 +5796,7 @@ describe("a text the module appends, not agy's (DR-0077 §16)", () => {
   test("the main loop between turns is woken at once, as the session it was appended in", async () => {
     const { fake, state } = await started();
     await appendMain(fake, state, NOTE, true);
-    expect(mainWakes(fake)).toEqual([{ sid: fake.sid.value, body: { op: "agy_wake" } }]);
+    expect(mainWakes(fake)).toEqual([{ sid: fake.sid.value, body: { op: "conversation_wake" } }]);
     expect(activeDeadlines(fake)).toHaveLength(1);
     await turnStart(fake);
     expect(activeDeadlines(fake)).toEqual([]);
@@ -5813,7 +5823,7 @@ describe("a text the module appends, not agy's (DR-0077 §16)", () => {
     await appendMain(fake, state, NOTE, true);
     expect(mainWakes(fake)).toEqual([]);
     await turnEnd(fake, "answer");
-    expect(mainWakes(fake)).toEqual([{ sid: fake.sid.value, body: { op: "agy_wake" } }]);
+    expect(mainWakes(fake)).toEqual([{ sid: fake.sid.value, body: { op: "conversation_wake" } }]);
   });
 
   // ユーザの中断で終わった turn: 起こさず、期限も取り消す。足した文は会話に残る。

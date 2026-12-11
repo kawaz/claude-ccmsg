@@ -17,6 +17,8 @@ export * from "./ccmsg-direct-transcript.ts";
 export * from "./parse.ts";
 export * from "./agy.ts";
 export * from "./agy-view.ts";
+export * from "./conversation-wake.ts";
+export * from "./watch.ts";
 import { AgyErrorCode } from "./agy.ts";
 export * from "./json-value.ts";
 export * from "./transcript-content.ts";

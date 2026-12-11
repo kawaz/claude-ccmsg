@@ -15,8 +15,14 @@ import {
   AgyModelsResponseSchema,
   AgyRunReplySchema,
   AgyStatusResponseSchema,
-  AgyWakeResponseSchema,
 } from "./agy.ts";
+import { ConversationWakeResponseSchema } from "./conversation-wake.ts";
+import {
+  WatchAbortResponseSchema,
+  WatchReportResponseSchema,
+  WatchRunResponseSchema,
+  WatchStatusResponseSchema,
+} from "./watch.ts";
 import { AgyResponseReadResponseSchema, AgyStepOutputReadResponseSchema } from "./agy-view.ts";
 import type { Output } from "./parse.ts";
 import type { RequestOp } from "./request.ts";
@@ -163,7 +169,12 @@ export const RESPONSE_SCHEMAS = {
   agy_status: AgyStatusResponseSchema,
   agy_abort: AgyAbortResponseSchema,
   agy_models: AgyModelsResponseSchema,
-  agy_wake: AgyWakeResponseSchema,
+  conversation_wake: ConversationWakeResponseSchema,
+  agy_wake: ConversationWakeResponseSchema,
+  watch_run: WatchRunResponseSchema,
+  watch_abort: WatchAbortResponseSchema,
+  watch_status: WatchStatusResponseSchema,
+  watch_report: WatchReportResponseSchema,
   agy_response_read: AgyResponseReadResponseSchema,
   agy_step_output_read: AgyStepOutputReadResponseSchema,
   session_kill: SessionKillResponseSchema,

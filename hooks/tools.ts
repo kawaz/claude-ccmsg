@@ -1,4 +1,4 @@
-// An agent uses ccmsg through six tools the module registers at
+// An agent uses ccmsg through the tools the module registers at
 // session.start (DR-0039 §3): `send` (to other sessions, named by any of
 // their id, directory, name and process, in any config home), `say` (to the
 // person, by voice and in the webui), `peers` (who `send` can reach),
@@ -59,8 +59,10 @@ import {
   PERMIT_DESCRIPTION,
   SAY_DESCRIPTION,
   SEND_DESCRIPTION,
+  WATCH_DESCRIPTION,
 } from "./tool-descriptions.ts";
 import { toolInputSchemas } from "./tool-input-schemas.ts" with { type: "macro" };
+import { type WatchHost, watchTool } from "./watch.ts";
 
 /** The tools' input schemas for the model, derived from the schemas their
  * handlers read the inputs with when the module is bundled (a macro). */
@@ -107,6 +109,12 @@ async function registerTools($: Engine, state: AgyToolState & PipeState): Promis
       name: "comment_reply",
       description: COMMENT_REPLY_DESCRIPTION,
       inputSchema: TOOL_INPUT_SCHEMAS.comment_reply,
+      isDeferred: true,
+    }),
+    $.tool.register({
+      name: "watch",
+      description: WATCH_DESCRIPTION,
+      inputSchema: TOOL_INPUT_SCHEMAS.watch,
       isDeferred: true,
     }),
   ]);
@@ -429,7 +437,7 @@ export async function agyToolAtTurn(
 
 /** The tools' calls, each by its tool's name; `state` holds the module's pipe
  * the requests go on, and tells a btw's fork's call of comment_reply. */
-export function registerToolCalls(on: On, state: ForkState & PipeState): void {
+export function registerToolCalls(on: On, state: ForkState & PipeState & WatchHost): void {
   // The tools answer without `next`, which would only reach core's "no
   // tool.call hook answered". A handler settles every failure as a text; the
   // `.catch` answers one that overran its budget the same way.
@@ -462,5 +470,13 @@ export function registerToolCalls(on: On, state: ForkState & PipeState): void {
   })).catch(async () => ({
     result:
       "ccmsg の agy が途中で止まり、受け付けたか確かめられなかった。同じ依頼を投げ直さず、status で確かめる",
+  }));
+  // watch goes through permission as agy does (DR-0077 §14, WT-Q9): its
+  // `cmd` is a command the agent has run.
+  on("tool.run", { tool: "mcp__ccmsg-v1__watch" }, async ($, e) => ({
+    result: await watchTool($, state, e),
+  })).catch(async () => ({
+    result:
+      "ccmsg の watch が途中で止まり、受け付けたか確かめられなかった。同じ登録を投げ直さず、status で確かめる",
   }));
 }

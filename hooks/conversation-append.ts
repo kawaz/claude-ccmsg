@@ -3,7 +3,7 @@
 // appendToConversation で loop に行として追加され、`user` 行はその loop の次の request を
 // 待機する。作業中の loop はその request を自身で送信する。起こす足し方では、停止した
 // loop を本文の無い起床メッセージ (EMPTY_WAKE_TEXT) で開始させる: 本体は daemon がセッション
-// の peer socket に書き込み (op `agy_wake`)、subagent / teammate は `$.session.send` で送信
+// の peer socket に書き込み (op `conversation_wake`)、subagent / teammate は `$.session.send` で送信
 // する。起床メッセージを送信するのは、文を含む request を送信しないまま停止した loop のみ。
 // 起こさない足し方 (DR-0077 W16) は足すだけで、以下の監視も起床もしない。
 //
@@ -54,7 +54,7 @@
 // 2026-10-15-mods-event-matrix-startup-resume-clear-compact)。文は module の 1 回の
 // 読み込みの間のみ保持する。
 import * as v from "valibot";
-import { AgyWakeResponseTextSchema } from "@ccmsg/protocol/agy";
+import { ConversationWakeResponseTextSchema } from "@ccmsg/protocol/conversation-wake";
 import { errorText, type Output, parseWith } from "@ccmsg/protocol/parse";
 import { RefusalTextSchema } from "@ccmsg/protocol/peer-tools";
 import { EMPTY_WAKE_TEXT, type NoticeAppendResult } from "@ccmsg/protocol/sidecar";
@@ -441,14 +441,14 @@ async function wakeLoop($: Engine, state: PipeState, to: WakeTo): Promise<boolea
     }
     return false;
   }
-  const asked = await pipeOp($, state, { op: "agy_wake" }, { asSession: to.sid });
+  const asked = await pipeOp($, state, { op: "conversation_wake" }, { asSession: to.sid });
   // daemon が受け付けなかった (pipe の接続し直し中、daemon の入れ替わり中): pipe と
   // 共に起床メッセージを失わないよう、run が名乗り直した時に 1 回のみ再度リクエスト
   // する。セッションの id はその時に改めて確認される。
   const again =
     asked.kind === "no_daemon" || asked.kind === "unanswered"
       ? await whenNamed(state).then(() =>
-          pipeOp($, state, { op: "agy_wake" }, { asSession: to.sid }),
+          pipeOp($, state, { op: "conversation_wake" }, { asSession: to.sid }),
         )
       : asked;
   const why = mainWakeFailure(again);
@@ -466,7 +466,7 @@ function mainWakeFailure(asked: PipeOpOutcome): string | undefined {
     case "outdated":
       return "the daemon is older than this plugin";
     case "answered": {
-      const read = parseWith(AgyWakeResponseTextSchema, asked.text);
+      const read = parseWith(ConversationWakeResponseTextSchema, asked.text);
       if (read.ok) return read.value.woken ? undefined : "no run of the session took it";
       const refusal = parseWith(RefusalTextSchema, asked.text);
       return refusal.ok

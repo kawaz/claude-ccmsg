@@ -11,9 +11,15 @@
 // asked grows by adding ops, not by changing the request.
 //
 // The hooks module bundles this file, so it imports nothing but valibot,
-// parse.ts and request-override.ts.
+// parse.ts, request-override.ts and watch.ts.
 import * as v from "valibot";
 import { jsonText, type Parsed, parseWith, type Output } from "./parse.ts";
+import {
+  WatchStartArgsSchema,
+  WatchStartResultSchema,
+  WatchStopArgsSchema,
+  WatchStopResultSchema,
+} from "./watch.ts";
 import {
   RequestOverrideFieldSchema,
   RequestOverrideSchema,
@@ -513,6 +519,8 @@ export const SIDECAR_OPS = {
   "session.rename": { args: SessionRenameArgsSchema, result: SessionRenameResultSchema },
   "fork.ask": { args: ForkAskArgsSchema, result: ForkAskResultSchema },
   "fork.stop": { args: ForkStopArgsSchema, result: ForkStopResultSchema },
+  "watch.start": { args: WatchStartArgsSchema, result: WatchStartResultSchema },
+  "watch.stop": { args: WatchStopArgsSchema, result: WatchStopResultSchema },
 } as const;
 export type SidecarOp = keyof typeof SIDECAR_OPS;
 export type SidecarArgs<Op extends SidecarOp> = Output<(typeof SIDECAR_OPS)[Op]["args"]>;
@@ -531,6 +539,8 @@ export const SIDECAR_OP_NAMES = [
   "session.rename",
   "fork.ask",
   "fork.stop",
+  "watch.start",
+  "watch.stop",
 ] as const satisfies readonly SidecarOp[];
 
 /** The schema of a request of `op` with args read by `args`. */
@@ -573,6 +583,8 @@ export const SidecarRequestSchema = v.variant("op", [
   requestSchema("session.rename", SIDECAR_OPS["session.rename"].args),
   requestSchema("fork.ask", SIDECAR_OPS["fork.ask"].args),
   requestSchema("fork.stop", SIDECAR_OPS["fork.stop"].args),
+  requestSchema("watch.start", SIDECAR_OPS["watch.start"].args),
+  requestSchema("watch.stop", SIDECAR_OPS["watch.stop"].args),
 ]);
 export type SidecarRequest = Output<typeof SidecarRequestSchema>;
 export type SidecarRequestOf<Op extends SidecarOp> = Extract<SidecarRequest, { op: Op }>;

@@ -93,7 +93,8 @@ export type PipeRequest = Extract<RequestInput, { op: keyof typeof PIPE_REPLY_WA
  *
  * - the ops a tool's hook waits on (`send_message`, `peer_list`,
  *   `launch_tool`, `permit_request`, `comment_reply`, `agy_run`,
- *   `agy_status`, `agy_abort`): the daemon answers each within
+ *   `agy_status`, `agy_abort`, `watch_run`, `watch_abort`,
+ *   `watch_status`): the daemon answers each within
  *   TOOL_REPLY_WAIT_MS (8 s), as `running` or unconfirmed when its work goes
  *   on past it. The hook's wait counts against
  *   its 10 s budget (the read loop that settles it runs on another hook's
@@ -124,7 +125,11 @@ export const PIPE_REPLY_WAIT_MS = {
   agy_run: TOOL_OP_WAIT_MS,
   agy_status: TOOL_OP_WAIT_MS,
   agy_abort: TOOL_OP_WAIT_MS,
-  agy_wake: 10_000,
+  conversation_wake: 10_000,
+  watch_run: TOOL_OP_WAIT_MS,
+  watch_abort: TOOL_OP_WAIT_MS,
+  watch_status: TOOL_OP_WAIT_MS,
+  watch_report: 10_000,
   ping: 3_000,
 } as const;
 
@@ -215,6 +220,11 @@ export interface PipeState {
     /** The calls waiting for the daemon to take the run's name (whenNamed),
      * each settled at the next name it takes. */
     namedWaiters: (() => void)[];
+    /** What runs at every name the daemon takes, for the load's life: a
+     * daemon started again, or a pipe opened again, knows nothing of what
+     * the module told the one before (the watch's registrations, DR-0077
+     * §17). */
+    namedListeners: (() => void)[];
   };
 }
 
@@ -225,6 +235,7 @@ export function newPipeState(): PipeState {
       starting: Promise.resolve(),
       unavailable: false,
       namedWaiters: [],
+      namedListeners: [],
     },
   };
 }
@@ -790,6 +801,7 @@ async function nameRun(
       open.terminal = hello.hyoui_session_id;
       $.ui.log(`ccmsg pipe: the run is named as ${sid}`, { to: "debug" });
       for (const named of state.modulePipe.namedWaiters.splice(0)) named();
+      for (const listener of state.modulePipe.namedListeners) listener();
       return;
     }
     const refused = parseWith(RefusalTextSchema, asked.text);

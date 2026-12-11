@@ -51,18 +51,22 @@ describe("sessionOfProcess", () => {
   // (observed on two config dirs): the record of a running process is later
   // than the process.
   test("a record written after its process started names the session", async () => {
-    record(process.pid, { startedAt: ownStart() + 300 });
+    const startedAt = ownStart() + 300;
+    record(process.pid, { startedAt });
     expect(await sessionOfProcess(scopeOf(configDir), process.pid)).toEqual({
       sid: SID,
       configDir,
+      startedAt,
     });
   });
 
   test("a record written as the process started names the session", async () => {
-    record(process.pid, { startedAt: Date.now() });
+    const startedAt = Date.now();
+    record(process.pid, { startedAt });
     expect(await sessionOfProcess(scopeOf(configDir), process.pid)).toEqual({
       sid: SID,
       configDir,
+      startedAt,
     });
   });
 
@@ -100,12 +104,17 @@ describe("sessionOfProcess", () => {
     record(process.pid, { startedAt: ownStart() - 60_000, sessionId: "stale" });
     const fresh = path.join(base, "claude-config-2");
     fs.mkdirSync(path.join(fresh, "sessions"), { recursive: true });
+    const startedAt = Date.now();
     fs.writeFileSync(
       path.join(fresh, "sessions", `${String(process.pid)}.json`),
-      JSON.stringify({ pid: process.pid, sessionId: SID, startedAt: Date.now() }),
+      JSON.stringify({ pid: process.pid, sessionId: SID, startedAt }),
     );
     const scope: AgentsScope = { dirs: [stale, fresh], has: () => true };
-    expect(await sessionOfProcess(scope, process.pid)).toEqual({ sid: SID, configDir: fresh });
+    expect(await sessionOfProcess(scope, process.pid)).toEqual({
+      sid: SID,
+      configDir: fresh,
+      startedAt,
+    });
   });
 
   test("no record anywhere", async () => {

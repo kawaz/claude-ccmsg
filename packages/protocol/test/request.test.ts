@@ -376,6 +376,29 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
   },
   agy_models: { ok: { op: "agy_models" }, bad: [] },
   agy_wake: { ok: { op: "agy_wake" }, bad: [] },
+  conversation_wake: { ok: { op: "conversation_wake" }, bad: [] },
+  watch_run: {
+    ok: {
+      op: "watch_run",
+      spec: { description: "d", cmd: "true", restart: { every: "5m" } },
+      cwd: "/w",
+    },
+    bad: [
+      { op: "watch_run", spec: { description: "d", cmd: "true" }, cwd: "/w" },
+      { op: "watch_run", spec: { description: "d", cmd: "true", restart: "never" }, cwd: "w" },
+      {
+        op: "watch_run",
+        spec: { description: "d", cmd: "true", restart: { every: "5 min" } },
+        cwd: "/w",
+      },
+    ],
+  },
+  watch_abort: { ok: { op: "watch_abort", id: "w1" }, bad: [{ op: "watch_abort", id: "a/b" }] },
+  watch_status: { ok: { op: "watch_status" }, bad: [{ op: "watch_status", id: "" }] },
+  watch_report: {
+    ok: { op: "watch_report", running: [], ended: [{ id: "w1", reason: "until" }] },
+    bad: [{ op: "watch_report", running: [], ended: [{ id: "w1", reason: "gone" }] }],
+  },
   agy_abort: {
     ok: { op: "agy_abort", abort: { agyid: "c1" } },
     bad: [
