@@ -9,7 +9,6 @@
 | 2026-12-11 | design | open | [watch-extends-unbounded-hold](./2026-12-11-watch-extends-unbounded-hold.md) | watch の extends.before / after を大きくすると、子プロセスと module が保持する message の数に上限が無い |  |
 | 2026-12-11 | bug | open | [watch-old-module-reports-refused](./2026-12-11-watch-old-module-reports-refused.md) | protocol 2.46 の daemon は、2.45 以前の module が実行している watch の登録の報告を断り、その登録は status と abort から外れる |  |
 | 2026-12-11 | bug | open | [watch-regex-hangs-shared-child](./2026-12-11-watch-regex-hangs-shared-child.md) | watch の子プロセスが終わらない正規表現で固まると、同じセッションの他の登録と cmd の停止も止まる |  |
-| 2026-12-10 | bug | open | [task-notification-without-queue-operation](./2026-12-10-task-notification-without-queue-operation.md) | background の task の終了の通知が queue-operation の行に無く、user の行か queued_command の行にだけある時、fold が通知を読まず、task が running のまま残る |  |
 | 2026-12-09 | task | open | [remove-event-samples-op](./2026-12-09-remove-event-samples-op.md) | 古い版の module のための op event_samples の受け口を、古い版のセッションが居なくなったことを確認してから削除する |  |
 | 2026-12-08 | design | open | [watch-tool-command-output-to-context](./2026-12-08-watch-tool-command-output-to-context.md) | コマンドの出力の変化をセッションのコンテキストに追加する tool の設計 |  |
 | 2026-12-02 | bug | open | [compose-keys-e2e-fails-first-in-full-run](./2026-12-02-compose-keys-e2e-fails-first-in-full-run.md) | just e2e 全体の先頭で compose-keys.e2e.ts の FAB の Tab の試験が 1 回落ちた (単独では通る、原因未特定) |  |

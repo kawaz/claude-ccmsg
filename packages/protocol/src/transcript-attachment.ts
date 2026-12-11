@@ -28,6 +28,15 @@ export const QueuedCommandAttachmentSchema = v.looseObject({
 });
 export type QueuedCommandAttachment = Output<typeof QueuedCommandAttachmentSchema>;
 
+/** A queued command Claude Code wrote to deliver a background task's
+ * notification: `commandMode` is `task-notification` (a prompt a person
+ * queued has `prompt`), and `prompt` is the notification's text. */
+export const TaskNotificationQueuedCommandSchema = v.looseObject({
+  type: v.literal("queued_command"),
+  commandMode: v.literal("task-notification"),
+  prompt: v.string(),
+});
+
 /** One item of the task list a task reminder carries. */
 export const TaskReminderItemSchema = v.looseObject({
   id: v.string(),

@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as v from "valibot";
@@ -22,6 +23,8 @@ import {
   readWatchNotice,
   SendMessageToolResultSchema,
   TaskCreateToolResultSchema,
+  TaskNotificationQueuedCommandSchema,
+  TaskNotificationUserRowSchema,
   TaskStopToolResultSchema,
   TaskUpdateToolResultSchema,
   ToolUseFilePathSchema,
@@ -149,6 +152,15 @@ export function isSessionStatusCandidate(line: string): boolean {
   return PREFILTER.some((part) => line.includes(part));
 }
 
+/** The end a task's notification names: its status, the time of the row the
+ * notification was read from, and `notice`, the SHA-256 of the
+ * notification's text, which tells one notification from another. */
+interface TaskEnd {
+  status: string;
+  ended_at: string;
+  notice: string;
+}
+
 /** A tool call whose result changes the status, waiting for that result. */
 interface PendingToolUse {
   call: ToolUse;
@@ -183,7 +195,11 @@ export interface SessionStatusState {
    * notification of a task that ended at once before the result of the call
    * that launched it; the end is applied when that result adds the task
    * (launchTask). Oldest first, at most MAX_EARLY_TASK_ENDS. */
-  earlyTaskEnds: Map<string, { status: string; ended_at: string }>;
+  earlyTaskEnds: Map<string, TaskEnd>;
+  /** By task id, the notice (TaskEnd) of the notification the task's end in
+   * `workflows` or `background` was read from: a row carrying the same
+   * notification again changes nothing (foldNotification). */
+  taskEndNotices: Map<string, string>;
   /** DR-0024 containment root, realpath-normalized. Undefined disables
    * touched-file collection fail-closed when the session root cannot be
    * resolved. */
@@ -231,6 +247,7 @@ export function createSessionStatusState(
     teammates: new Map(),
     pendingToolUse: new Map(),
     earlyTaskEnds: new Map(),
+    taskEndNotices: new Map(),
     containmentRoot,
     touchedFiles: new Map(),
     canonicalize,
@@ -701,6 +718,10 @@ function foldAttachment(state: SessionStatusState, row: AttachmentRow): boolean 
   switch (attachment.type) {
     case "task_reminder":
       return foldTaskReminder(state, attachment.content);
+    case "queued_command": {
+      const notice = parseWith(TaskNotificationQueuedCommandSchema, attachment);
+      return notice.ok && foldNotification(state, notice.value.prompt, row.timestamp);
+    }
     case "edited_text_file":
     case "file":
       return addTouchedFile(state, attachment.filename, "attachment");
@@ -835,9 +856,9 @@ function foldSendMessage(
  * the id is that same launch seen again, and leaves the entry as it is
  * (ended or not): Claude Code rewrites earlier rows
  * of the conversation (same uuid and timestamp) further down the transcript,
- * while the queue-operation rows carrying the notifications are not rewritten,
- * so taking the rewritten result would put an ended task back to running. A
- * result launched at another time is a new launch of that task id. */
+ * after the notification of the task's end, so taking the rewritten result
+ * would put an ended task back to running. A result launched at another time
+ * is a new launch of that task id. */
 function launchTask<T extends { task_id: string; status: string; started_at: string }>(
   state: SessionStatusState,
   tasks: Map<string, T>,
@@ -846,10 +867,12 @@ function launchTask<T extends { task_id: string; status: string; started_at: str
   if (tasks.get(task.task_id)?.started_at === task.started_at) return false;
   const end = state.earlyTaskEnds.get(task.task_id);
   state.earlyTaskEnds.delete(task.task_id);
-  tasks.set(
-    task.task_id,
-    end !== undefined && task.status === "running" ? { ...task, ...end } : task,
-  );
+  if (end === undefined || task.status !== "running") {
+    tasks.set(task.task_id, task);
+    return true;
+  }
+  tasks.set(task.task_id, { ...task, status: end.status, ended_at: end.ended_at });
+  state.taskEndNotices.set(task.task_id, end.notice);
   return true;
 }
 
@@ -1074,6 +1097,10 @@ function foldUser(state: SessionStatusState, row: UserRow): boolean {
   const content = row.message.content;
   if (typeof content === "string") {
     if (foldPersistedOutput(state, content)) changed = true;
+    const notice = parseWith(TaskNotificationUserRowSchema, row);
+    if (notice.ok && foldNotification(state, notice.value.message.content, row.timestamp)) {
+      changed = true;
+    }
     return changed;
   }
   const result = row.toolUseResult;
@@ -1111,43 +1138,71 @@ function tagValue(content: string, tag: string): string | undefined {
   return match?.[1]?.trim();
 }
 
-function foldNotification(state: SessionStatusState, row: QueueOperationRow): boolean {
-  if (row.operation !== "enqueue") return false;
-  const content = row.content;
-  if (content === undefined || !content.includes("<task-notification>")) return false;
-  const prefix = notificationPrefix(content);
+/** A queue-operation row's notification: the text it enqueued. */
+function foldQueueOperation(state: SessionStatusState, row: QueueOperationRow): boolean {
+  if (row.operation !== "enqueue" || row.content === undefined) return false;
+  return foldNotification(state, row.content, row.timestamp);
+}
+
+/** End the task a notification's text names with the status it names, at
+ * `timestamp`, the time of the row carrying it.
+ *
+ * Claude Code writes one notification to one or more rows, each with the
+ * same text: a queue-operation (enqueue), a user row it marks with
+ * `origin.kind` `task-notification`, and a queued command it marks with
+ * `commandMode` `task-notification` (TaskNotificationUserRowSchema,
+ * TaskNotificationQueuedCommandSchema). The first of those rows read ends the
+ * task, and the others change nothing. A notification with another text is
+ * another end of the task id (an agent resumed and ended again, a task
+ * stopped after it was killed), and replaces the end.
+ *
+ * Design rationale: the notification carries no id of its own, and its text
+ * is the only thing that tells a row repeating it from a later end with the
+ * same status; the fold keeps its SHA-256 rather than the text, which can be
+ * an agent's whole result. */
+function foldNotification(state: SessionStatusState, text: string, timestamp: string): boolean {
+  if (!text.includes("<task-notification>")) return false;
+  const prefix = notificationPrefix(text);
   const taskId = tagValue(prefix, "task-id");
   const status = tagValue(prefix, "status");
   if (!taskId || !status || status === "running") return false;
-  const timestamp = row.timestamp;
+  const end: TaskEnd = {
+    status,
+    ended_at: timestamp,
+    notice: crypto.createHash("sha256").update(text).digest("hex"),
+  };
 
   const workflow = state.workflows.get(taskId);
-  if (workflow) {
-    if (workflow.status === status && workflow.ended_at === timestamp) return false;
-    state.workflows.set(taskId, { ...workflow, status, ended_at: timestamp });
-    return true;
-  }
-
+  if (workflow) return endTask(state, state.workflows, workflow, end);
   const background = state.background.get(taskId);
-  if (!background) {
-    holdEarlyTaskEnd(state, taskId, { status, ended_at: timestamp });
-    return false;
-  }
-  if (background.status === status && background.ended_at === timestamp) return false;
-  state.background.set(taskId, { ...background, status, ended_at: timestamp });
+  if (background) return endTask(state, state.background, background, end);
+  holdEarlyTaskEnd(state, taskId, end);
+  return false;
+}
+
+/** `task` of `tasks` ended as `end` says, unless its end was read from the
+ * same notification. */
+function endTask<T extends { task_id: string; status: string; ended_at?: string }>(
+  state: SessionStatusState,
+  tasks: Map<string, T>,
+  task: T,
+  end: TaskEnd,
+): boolean {
+  if (state.taskEndNotices.get(task.task_id) === end.notice) return false;
+  state.taskEndNotices.set(task.task_id, end.notice);
+  if (task.status === end.status && task.ended_at === end.ended_at) return false;
+  tasks.set(task.task_id, { ...task, status: end.status, ended_at: end.ended_at });
   return true;
 }
 
 /** Hold the end of a task not launched yet as the newest of earlyTaskEnds,
- * dropping the oldest beyond MAX_EARLY_TASK_ENDS. Held ends are not part of
- * the snapshot, so holding one changes nothing a client sees. */
-function holdEarlyTaskEnd(
-  state: SessionStatusState,
-  taskId: string,
-  end: { status: string; ended_at: string },
-): void {
+ * dropping the oldest beyond MAX_EARLY_TASK_ENDS. An end held for the task id
+ * from the same notification is kept, as it was read first. Held ends are
+ * not part of the snapshot, so holding one changes nothing a client sees. */
+function holdEarlyTaskEnd(state: SessionStatusState, taskId: string, end: TaskEnd): void {
+  const held = state.earlyTaskEnds.get(taskId);
   state.earlyTaskEnds.delete(taskId);
-  state.earlyTaskEnds.set(taskId, end);
+  state.earlyTaskEnds.set(taskId, held?.notice === end.notice ? held : end);
   while (state.earlyTaskEnds.size > MAX_EARLY_TASK_ENDS) {
     const oldest = state.earlyTaskEnds.keys().next().value;
     if (typeof oldest !== "string") break;
@@ -1171,7 +1226,7 @@ export function foldRow(state: SessionStatusState, row: TranscriptRow): boolean 
     case "user":
       return foldUser(state, row);
     case "queue-operation":
-      return foldNotification(state, row);
+      return foldQueueOperation(state, row);
     case "attachment":
       return foldAttachment(state, row);
     default:

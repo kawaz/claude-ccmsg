@@ -147,3 +147,24 @@ transcript は末尾 128 KiB のみ読んで最後の assistant 行を探し、�
 webui は agent tree から `名前 → 表示表記` マップを作成する。model は `running_model` → `meta.json` の `model` → spawn の `Agent` call 引数 `model` の優先順、effort は `running_model` と同一行の値のため `running_model` 存在時のみ付与する。表記は ctx 行と同じ `shortModel` とし、同名 agent が複数ある場合は `last_activity_ms` が新しい方を採用する。
 
 Timeline の agent tree パネルの行・並び・表示の切り替えは [DR-0072](./DR-0072-agent-tree-one-tree.md) が定める。
+
+## Addendum 2026-12-11: background の task と workflow の終了を読む行
+
+fold は background の task (`Monitor`・`Bash` の `run_in_background`・非同期の `Agent`) と workflow の終了を、`<task-notification>` の `<task-id>` と `<status>` (`running` 以外。`<summary>`・`<event>`・`<result>` より前のタグだけを読む) から読む。
+
+- **読む行**: Claude Code が 1 つの通知を書く次の 3 種類の行。1 つの通知は、どの行にも同じ文字列で書かれる
+  - `queue-operation` の行で `operation` が `enqueue` のもの (`content`)
+  - `user` の行で `origin.kind` が `task-notification` のもの (`message.content`)
+  - `attachment` の行で `attachment.type` が `queued_command`、`commandMode` が `task-notification` のもの (`prompt`)
+- **印の読み方**: `origin.kind` と `commandMode` の値は protocol のスキーマ (`TaskNotificationUserRowSchema`・`TaskNotificationQueuedCommandSchema`) で読む
+- **読まない行**: 印の無い `user` の行 (Claude Code の古い版の形)、`origin.kind` が `human` の `user` の行、`commandMode` が `prompt` の `queued_command` の行。文字列が通知の形でも、利用者が入力した文字列と区別できないため読まない
+- **印の根拠** (2026-12-11、3 つの設定ディレクトリの transcript 4,073 件、subagent の transcript を除く):
+  - `origin.kind` が `task-notification` の `user` の行は 19,634 件で、うち 19,608 件が通知の文字列で始まり、残り 26 件は `<task-notification>` を含まない (fold は読み飛ばす)。利用者の入力 (`origin.kind` が `human`) で `<task-notification>` を含む行は 1 件で、文字列の途中に含む
+  - `commandMode` が `task-notification` の `queued_command` の行は 9,962 件で、うち 9,961 件が通知の文字列で始まる。`commandMode` が `prompt` の行で `<task-notification>` を含むものは 2 件 (印の無い利用者の入力の途中に含む 1 件と、Claude Code 2.1.163 の `origin.kind` が `task-notification` の 1 件)
+- **同じ通知の行と別の終了**: fold は task id ごとに、終了を読んだ通知の文字列の SHA-256 を覚える
+  - 同じ通知の行 (文字列が同じ) は、最初に読んだ行の status と時刻で終了にし、後の行では `ended_at` を含めて何も変えない
+  - 文字列の違う通知は同じ task id の別の終了 (再開した agent がまた終わった、kill の後に stop した等) で、後に読んだ方が status と時刻を置き換える
+  - 根拠 (2026-12-11、同じ transcript): 印の付いた行のうち、同じ task id と status の `queue-operation` の行があるもの 10,882 件は、すべてその行と同じ文字列だった。`queue-operation` の行だけでも、同じ task id と status で文字列の違う通知が 359 組ある
+- **起動の結果より前の通知**: `workflows` と `background` のどちらにも無い task id の通知は、新しい順に `MAX_EARLY_TASK_ENDS` (64) 件まで保持し、起動の結果で task を加える時 (`running` になる場合) に適用する。同じ通知の行が続く時は、保持した最初の行の時刻を残す
+- **書き直された起動の行**: Claude Code は会話の以前の行 (同じ uuid と timestamp) を transcript の下流に書き直す。起動の結果が、既にある entry と同じ起動の時刻 (`started_at`) を持つ時は entry を変えない。起動の時刻が違う結果は、同じ task id の新しい起動とする
+- **既知の限界**: 通知が印の無い `user` の行にだけある task は `running` のまま残る (2026-12-11 の実データで 2 件、いずれも 2026-01 の transcript)

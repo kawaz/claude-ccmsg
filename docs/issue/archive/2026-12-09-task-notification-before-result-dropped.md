@@ -63,4 +63,4 @@ daemon の `packages/daemon/src/session-status.ts` の fold は、background の
 
 修正の後、`queue-operation` (`enqueue`) に終了の通知があるのに `running` のまま残る task は 0 件。
 
-終了の通知があるのに `running` のまま残る task は、他に 138 件 (`Monitor` 78、`Bash` 34、`Agent` 26) ある。これらは終了の通知が `queue-operation` の行に無く、`user` の行 (`origin.kind` が `task-notification`) か `attachment` の `queued_command` の行 (`commandMode` が `task-notification`) にだけある。本 issue の順序の問題とは原因が別のため、[別の issue](../2026-12-10-task-notification-without-queue-operation.md) にした。
+終了の通知があるのに `running` のまま残る task は、他に 138 件 (`Monitor` 78、`Bash` 34、`Agent` 26) ある。これらは終了の通知が `queue-operation` の行に無く、`user` の行 (`origin.kind` が `task-notification`) か `attachment` の `queued_command` の行 (`commandMode` が `task-notification`) にだけある。本 issue の順序の問題とは原因が別のため、[別の issue](./2026-12-10-task-notification-without-queue-operation.md) にした。

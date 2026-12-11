@@ -1,8 +1,10 @@
 ---
 title: "background の task の終了の通知が queue-operation の行に無く、user の行か queued_command の行にだけある時、fold が通知を読まず、task が running のまま残る"
-status: open
+status: resolved
 category: bug
 created: 2026-12-10
+close_reason: implemented
+close_ref: "DR-0020 Addendum 2026-12-11"
 ---
 
 # background の task の終了の通知が queue-operation の行に無く、user の行か queued_command の行にだけある時、fold が通知を読まず、task が running のまま残る
@@ -37,8 +39,25 @@ daemon の `packages/daemon/src/session-status.ts` の fold は、background の
 - Status タブの background の一覧 (`session_status` の `background`): 終了した task が `running` と表示され続ける
 - エージェントツリーの深さ 0 の agent: `readAgentTree` は fold の `running` を `active` と表示する
 
-## 次に行うこと
+## 対応
 
-- 読む行の種類を決める。`origin.kind` と `commandMode` は Claude Code が書く印で、利用者が入力した文字列の行と区別できるかを確かめる
-- 同じ通知が複数の行にある時の `ended_at` を決める (`queue-operation` の行の時刻を保つか、最初に読んだ行の時刻を保つか)
-- `origin` の無い `user` の行 (古い版の形) を対象にするかを決める
+決めたことは [DR-0020](../../decisions/DR-0020-session-status-tab.md) Addendum 2026-12-11 に書いた。`packages/daemon/src/session-status.ts` の fold を次のように変えた。
+
+- 終了の通知を、`queue-operation` (`enqueue`) の行に加えて、`user` の行で `origin.kind` が `task-notification` のものと、`attachment` の `queued_command` の行で `commandMode` が `task-notification` のものから読む。印は protocol のスキーマ (`TaskNotificationUserRowSchema`・`TaskNotificationQueuedCommandSchema`) で読む
+- 印の無い `user` の行 (`origin` の無い古い版の形) は、利用者が入力した文字列と区別できないため読まない
+- 1 つの通知は各行に同じ文字列で書かれるため、task id ごとに終了を読んだ通知の文字列の SHA-256 を覚え、同じ通知の行は最初に読んだ行で終了にし、後の行では `ended_at` を含めて何も変えない。文字列の違う通知は同じ task id の別の終了として、後に読んだ方が置き換える
+- 起動の結果の行より前の通知の保持 (`earlyTaskEnds`) と、書き直された起動の行で終了した task を `running` に戻さない扱いは、3 種類の行に同じように効く
+
+## 修正後の確認
+
+2026-12-11、3 つの設定ディレクトリの、`<task-notification>` を含むセッションの transcript 1,421 件 (subagent の transcript を除く) を、修正の前と後の fold (`scanTranscript`) で読み取りのみで読んだ。
+
+| task の種類 | 修正前に `running` のまま残り終了の通知がある task | 修正後に終了した task | 修正後も `running` のまま残る task |
+|---|---|---|---|
+| `Monitor` | 78 | 78 | 0 |
+| `Bash` (`run_in_background`) | 34 | 32 | 2 |
+| `Agent` (非同期) | 26 | 26 | 0 |
+
+- 修正後も残る 2 件は、通知が `origin` の無い `user` の行にだけあるもの (2026-01 の transcript、Claude Code 2.1.17 と 2.1.25)
+- 修正の前に終了していた task で、修正の後に status が変わったものと `running` に戻ったものは 0 件。`ended_at` が変わったものは 4 件 (`Agent` 1、`Bash` 1、`Monitor` 2) で、いずれも印の付いた行が同じ通知の `queue-operation` の行より前にあり、その行の時刻になった
+- 修正の後に `ended_at` が `started_at` より前の task は 0 件

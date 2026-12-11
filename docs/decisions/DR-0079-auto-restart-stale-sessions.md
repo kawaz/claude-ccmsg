@@ -111,7 +111,7 @@ teammate の扱い (kawaz 2026-12-11、A14): teammate は agent と同じ扱い�
 
 | 条件 | 追い方 | 追えるか | 根拠と漏れ |
 |---|---|---|---|
-| background の Bash・Monitor | `sessions/<pid>.json` の `status` が `idle`・`waiting` 以外 (`busy`・`shell`・無い・知らない値) なら外す (A10 のダイアログの待ちだけを通す)。加えて、fold の `state.background` の `kind` が `bash` / `monitor` で `running` のもののうち、`started_at` がそのプロセスの `startedAt` 以降のものがあれば外す (`started_at` が読めないものは数えない)。fold は見回りの時に transcript を 1 度読み直して作る (Cron の組み立てと同じ読み取り) | 追える | `shell` は Claude Code 自身の値で、fold の取りこぼしを受けない。2026-12-11 の観測では、`shell` の 3 つはどれも fold でも Bash か Monitor が `running` だった。fold だけで `running` の Monitor が 2 つあり子プロセスの無いセッションは `status` が `idle` だった。fold の値をプロセスで区切らないと、30 日以内に Claude Code の版が変わった transcript 44 のうち 8 で、最後に版が変わるより前 (前のプロセス) に始めた Monitor 134 が `running` のまま残り、そのセッションは永久に外れる。issue `2026-12-10-task-notification-without-queue-operation` の取りこぼしは、今のプロセスの task を `running` に残すだけで、外す側に倒れる (再起動されないだけ) |
+| background の Bash・Monitor | `sessions/<pid>.json` の `status` が `idle`・`waiting` 以外 (`busy`・`shell`・無い・知らない値) なら外す (A10 のダイアログの待ちだけを通す)。加えて、fold の `state.background` の `kind` が `bash` / `monitor` で `running` のもののうち、`started_at` がそのプロセスの `startedAt` 以降のものがあれば外す (`started_at` が読めないものは数えない)。fold は見回りの時に transcript を 1 度読み直して作る (Cron の組み立てと同じ読み取り) | 追える | `shell` は Claude Code 自身の値で、fold の取りこぼしを受けない。2026-12-11 の観測では、`shell` の 3 つはどれも fold でも Bash か Monitor が `running` だった。fold だけで `running` の Monitor が 2 つあり子プロセスの無いセッションは `status` が `idle` だった。fold の値をプロセスで区切らないと、30 日以内に Claude Code の版が変わった transcript 44 のうち 8 で、最後に版が変わるより前 (前のプロセス) に始めた Monitor 134 が `running` のまま残り、そのセッションは永久に外れる。fold が終わりを読めない task ([DR-0020](./DR-0020-session-status-tab.md) Addendum 2026-12-11 の既知の限界) は、今のプロセスの task を `running` に残すだけで、外す側に倒れる (再起動されないだけ) |
 | Cron (`CronCreate`) | transcript から生きている予定を組み立てる (`cron-schedules.ts`、`ccmsg session dump` の予定と同じ読み取り)。`CronCreate` の結果を足す。id は `toolUseResult` の `id` (tool_result が 1 つの行のみ) から、無ければ結果の文 (`Scheduled one-shot task <id>`・`Scheduled recurring job <id>`) から読み、成功した結果なのに id が読めなければ予定があるとみなして外す。`CronDelete` の入力の `id` と、one-shot では発火の行 (`type: "system"`、`subtype: "scheduled_task_fire"`、`taskId`) で消す。recurring は結果の文の `Auto-expires after N days` の期限まで生きているとみなし、読めなければ削除まで生きているとみなす。生きている予定があれば外す | 追える (組み立て) | 予定はディスクに書かれず、resume の時に Claude Code が transcript から同じ id で復元する ([findings 2026-10-25-cron-schedule-persistence](../findings/2026-10-25-cron-schedule-persistence.md))。予定の一覧が出る口は `Stop` hook の入力の `session_crons` のみで、module は `classic.*` を使わない ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §1)。期限の日数は版で違う (3 日と 7 日を観測)。subagent の `CronCreate` (subagent の transcript に書かれる) が本体の予定になるかは未確認。発火の行に `taskId` を書かない版 (2026-08 の transcript で観測) の one-shot は消せず、生きているとみなす (外す側に倒れる) |
 | ScheduleWakeup | 判定しない (§1 の 6 時間の条件に含まれる) | 6 時間の条件で足りる | `delaySeconds` は Claude Code が [60, 3600] に丸める (2.1.345 の tool の説明、結果の `clampedDelaySeconds`)。予定は turn の中で登録され、発火すると turn を始めるため、最後の turn から 6 時間経っていれば生きている予定は無い。resume は ScheduleWakeup の予定を復元しない (findings 2026-10-25) |
 | 動いている subagent | module の facts の `subagents` (turn を実行中の subagent) が空でなければ外す。加えて、fold の `state.background` の `kind` が `agent` で `running` のうち、`started_at` がそのプロセスの `startedAt` 以降のものがあれば外す | 追える | facts は module の `$.agent.list()` と turn の event から作る |
@@ -231,7 +231,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 - 自動で再起動したセッションの端末は閉じ、resume したセッションは起動コマンドが開く新しい端末 (組み込みでは hyoui) に載る。hyoui に居なかったセッションでは、その端末のタブで claude が終了する (A16)
 - 起動時の引数のうち起動の入力に無いもの (`--settings`、`--plugin-dir`、permission mode 等) は起動コマンドの既定になる (DR-0028 restart の Consequences と同じ)
 - 古い版のセッションは、版が古くなってから最大で「最後の turn から 6 時間」と「見回りの順番待ち」の後に新しい版になる。1 回に 1 つのため、候補が多いと全部が終わるまでその数の時間かかる (A2)
-- fold が終わりを読まない background の task (issue `2026-12-10-task-notification-without-queue-operation`) を持つセッションは、今のプロセスの間は外れ続ける。次に手で再起動すると外れなくなる
+- fold が終わりを読めない background の task ([DR-0020](./DR-0020-session-status-tab.md) Addendum 2026-12-11 の既知の限界) を持つセッションは、今のプロセスの間は外れ続ける。次に手で再起動すると外れなくなる
 - 止まっている teammate を持つセッションも再起動する。teammate は再起動の後に SendMessage で再開できる (A14)
 - facts を送れないセッション (module が無い、古い版の口しか持たない古い版の module) は自動で再起動されない。古い版の module のセッションは手で再起動する (A8)
 - 起動コマンドが別の claude を使うセッションと、plugin を更新していない config dir のセッションは、1 度再起動された後、入っている版が変わるまで再起動されない (A6)
@@ -251,4 +251,4 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 - [DR-0074](./DR-0074-macos-login-identity.md): ログインと「各セッションは自動で再起動しない」
 - [DR-0077](./DR-0077-watch-tool.md): `watch` の登録簿と `owner: "cwd"` の移動
 - [findings 2026-10-25-cron-schedule-persistence](../findings/2026-10-25-cron-schedule-persistence.md): Cron / ScheduleWakeup の予定と resume
-- issue `2026-12-10-task-notification-without-queue-operation`: fold の background の取りこぼし
+- [DR-0020](./DR-0020-session-status-tab.md) Addendum 2026-12-11: fold が background の task の終了を読む行

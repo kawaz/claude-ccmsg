@@ -125,6 +125,15 @@ export const UserRowSchema = v.looseObject({
 });
 export type UserRow = Output<typeof UserRowSchema>;
 
+/** A user row Claude Code wrote to deliver a background task's notification:
+ * `origin.kind` is `task-notification` (a person's input has `human`, or no
+ * `origin`), and the text is the notification's. */
+export const TaskNotificationUserRowSchema = v.looseObject({
+  type: v.literal("user"),
+  origin: v.looseObject({ kind: v.literal("task-notification") }),
+  message: v.looseObject({ content: v.string() }),
+});
+
 export const AssistantRowSchema = v.looseObject({
   type: v.literal("assistant"),
   ...TurnRowHeadEntries,

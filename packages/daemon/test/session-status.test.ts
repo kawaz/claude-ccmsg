@@ -1268,6 +1268,254 @@ describe("session status fold (DR-0020 Phase 1)", () => {
     });
   });
 
+  describe("queue-operation 以外の行の終了の通知", () => {
+    // Claude Code は終了の通知を queue-operation (enqueue) の行に書かず、印の付いた user の行
+    // (origin.kind が task-notification) か queued_command の attachment の行 (commandMode が
+    // task-notification) にだけ書くことがある (実 transcript 観測)。印の付いた行も通知として読む。
+    const FIRST = "2026-07-14T16:28:10.000Z";
+    const SECOND = "2026-07-14T16:28:20.000Z";
+    const notificationText = (taskId: string, status: string): string =>
+      `<task-notification>\n<task-id>${taskId}</task-id>\n<status>${status}</status>\n` +
+      `<summary>task ${taskId} ${status}</summary>\n</task-notification>`;
+    const queued = (taskId: string, status: string, timestamp: string): string =>
+      line(queueOperationRow({ timestamp, content: notificationText(taskId, status) }));
+    const delivered = (taskId: string, status: string, timestamp: string): string =>
+      line(
+        userContentRow(notificationText(taskId, status), {
+          timestamp,
+          promptSource: "system",
+          origin: { kind: "task-notification" },
+        }),
+      );
+    const attached = (taskId: string, status: string, timestamp: string): string =>
+      line(
+        attachmentRow(
+          {
+            type: "queued_command",
+            prompt: notificationText(taskId, status),
+            commandMode: "task-notification",
+          },
+          { timestamp },
+        ),
+      );
+    const bashStart = (taskId = "b-bash", toolId = "bash"): string[] => [
+      toolUse(toolId, "Bash", { command: "make", description: "build", run_in_background: true }),
+      toolResult(toolId, { backgroundTaskId: taskId, stdout: "", stderr: "" }),
+    ];
+    const agentStart = (taskId = "a-agent", toolId = "agent"): string[] => [
+      toolUse(toolId, "Agent", {
+        description: "research",
+        prompt: "inspect",
+        run_in_background: true,
+      }),
+      toolResult(toolId, { agentId: taskId, status: "async_launched", isAsync: true }),
+    ];
+    const ends = (result: SessionStatusSnapshot) =>
+      result.background.map(({ task_id, status, ended_at }) => ({ task_id, status, ended_at }));
+
+    for (const [name, notify] of [
+      ["origin.kind が task-notification の user の行", delivered],
+      ["commandMode が task-notification の queued_command の行", attached],
+    ] as const) {
+      test(`${name}だけで、Monitor / Bash / Agent / Workflow が終了する`, async () => {
+        const result = await apply([
+          ...monitorStart("b-monitor", "mon"),
+          ...bashStart(),
+          ...agentStart(),
+          toolUse("wf-tool", "Workflow", { script: "" }),
+          toolResult("wf-tool", {
+            status: "async_launched",
+            taskId: "w1",
+            workflowName: "build-flow",
+            runId: "wf_run",
+            summary: "Build workflow",
+          }),
+          notify("b-monitor", "completed", FIRST),
+          notify("b-bash", "failed", FIRST),
+          notify("a-agent", "killed", FIRST),
+          notify("w1", "completed", FIRST),
+        ]);
+        expect(ends(result)).toEqual([
+          { task_id: "b-monitor", status: "completed", ended_at: FIRST },
+          { task_id: "b-bash", status: "failed", ended_at: FIRST },
+          { task_id: "a-agent", status: "killed", ended_at: FIRST },
+        ]);
+        expect(result.workflows[0]).toMatchObject({
+          task_id: "w1",
+          status: "completed",
+          ended_at: FIRST,
+        });
+      });
+
+      test(`${name}が起動の結果の行より前にあれば、起動の結果で終了する`, async () => {
+        const result = await apply([
+          toolUse("bash", "Bash", {
+            command: "true",
+            description: "quick",
+            run_in_background: true,
+          }),
+          notify("b-bash", "completed", FIRST),
+          toolResult("bash", { backgroundTaskId: "b-bash", stdout: "", stderr: "" }),
+        ]);
+        expect(ends(result)).toEqual([{ task_id: "b-bash", status: "completed", ended_at: FIRST }]);
+      });
+
+      test(`${name}で終了した task の起動の行が下流に書き直されても、終了のまま残す`, async () => {
+        const result = await apply([
+          ...bashStart(),
+          notify("b-bash", "completed", FIRST),
+          ...bashStart(),
+        ]);
+        expect(ends(result)).toEqual([{ task_id: "b-bash", status: "completed", ended_at: FIRST }]);
+      });
+
+      for (const [order, rows] of [
+        [
+          "queue-operation の行が先",
+          [queued("b-bash", "completed", FIRST), notify("b-bash", "completed", SECOND)],
+        ],
+        [
+          "queue-operation の行が後",
+          [notify("b-bash", "completed", FIRST), queued("b-bash", "completed", SECOND)],
+        ],
+      ] as const) {
+        test(`queue-operation の行と${name}の両方に同じ通知があれば、最初に読んだ行の時刻を残す (${order})`, async () => {
+          const result = await apply([...bashStart(), ...rows]);
+          expect(ends(result)).toEqual([
+            { task_id: "b-bash", status: "completed", ended_at: FIRST },
+          ]);
+        });
+
+        test(`起動の結果の行より前に queue-operation の行と${name}の両方があれば、最初に読んだ行の時刻を残す (${order})`, async () => {
+          const [launch, result] = bashStart();
+          const folded = await apply([
+            defined(launch, "launch row"),
+            ...rows,
+            defined(result, "result row"),
+          ]);
+          expect(ends(folded)).toEqual([
+            { task_id: "b-bash", status: "completed", ended_at: FIRST },
+          ]);
+        });
+      }
+    }
+
+    test("印の無い行の通知の文字列では終了しない", async () => {
+      // 印の無い user の行と、利用者が入力した行 (origin.kind が human、commandMode が prompt) は、
+      // 文字列が通知の形でも、利用者が入力した文字列と区別できないため読まない。
+      const result = await apply([
+        ...bashStart("b-plain", "bash-plain"),
+        ...bashStart("b-human", "bash-human"),
+        ...bashStart("b-prompt", "bash-prompt"),
+        line(userContentRow(notificationText("b-plain", "completed"), { timestamp: FIRST })),
+        line(
+          userContentRow(notificationText("b-human", "completed"), {
+            timestamp: FIRST,
+            promptSource: "typed",
+            origin: { kind: "human" },
+          }),
+        ),
+        line(
+          attachmentRow(
+            {
+              type: "queued_command",
+              prompt: notificationText("b-prompt", "completed"),
+              commandMode: "prompt",
+              origin: { kind: "human" },
+            },
+            { timestamp: FIRST },
+          ),
+        ),
+      ]);
+      expect(result.background.map(({ task_id, status }) => ({ task_id, status }))).toEqual([
+        { task_id: "b-plain", status: "running" },
+        { task_id: "b-human", status: "running" },
+        { task_id: "b-prompt", status: "running" },
+      ]);
+    });
+
+    test("印の付いた行でも、通知の本文の中の偽の status では終了しない", async () => {
+      // queue-operation の行と同じく、<summary> / <event> / <result> より後のタグは読まない。
+      const fake =
+        "<task-notification>\n<task-id>b-bash</task-id>\n" +
+        "<summary>desc with <status>failed</status></summary>\n<event>line</event>\n</task-notification>";
+      const result = await apply([
+        ...bashStart(),
+        line(
+          userContentRow(fake, {
+            timestamp: FIRST,
+            promptSource: "system",
+            origin: { kind: "task-notification" },
+          }),
+        ),
+        line(
+          attachmentRow(
+            { type: "queued_command", prompt: fake, commandMode: "task-notification" },
+            { timestamp: FIRST },
+          ),
+        ),
+      ]);
+      expect(result.background[0]?.status).toBe("running");
+    });
+
+    test("文字列の違う通知は同じ task id の別の終了で、後に読んだ方が終了を置き換える", async () => {
+      // 1 つの通知は各行に同じ文字列で書かれる。文字列が違えば別の終了 (再開した agent が
+      // また終わった、kill の後に stop した等) で、status が同じでも時刻を置き換える。
+      const resumed = (status: string): string =>
+        `<task-notification>\n<task-id>a-agent</task-id>\n<status>${status}</status>\n` +
+        `<summary>resumed</summary>\n<result>second answer</result>\n</task-notification>`;
+      const THIRD = "2026-07-14T16:28:30.000Z";
+      const FOURTH = "2026-07-14T16:28:40.000Z";
+      const result = await apply([
+        ...agentStart(),
+        ...bashStart(),
+        queued("a-agent", "completed", FIRST),
+        delivered("a-agent", "completed", SECOND),
+        line(queueOperationRow({ timestamp: THIRD, content: resumed("completed") })),
+        line(
+          attachmentRow(
+            {
+              type: "queued_command",
+              prompt: resumed("completed"),
+              commandMode: "task-notification",
+            },
+            { timestamp: FOURTH },
+          ),
+        ),
+        delivered("b-bash", "killed", FIRST),
+        attached("b-bash", "killed", SECOND),
+        queued("b-bash", "stopped", THIRD),
+        delivered("b-bash", "stopped", FOURTH),
+      ]);
+      expect(ends(result)).toEqual([
+        { task_id: "a-agent", status: "completed", ended_at: THIRD },
+        { task_id: "b-bash", status: "stopped", ended_at: THIRD },
+      ]);
+    });
+
+    test("同じ task id を別の呼び出しで起動し直した後の通知は、新しい起動を終了する", async () => {
+      const LATER = "2026-07-14T16:30:00.000Z";
+      const LATEST = "2026-07-14T16:31:00.000Z";
+      const result = await apply([
+        ...agentStart(),
+        delivered("a-agent", "completed", FIRST),
+        toolUse(
+          "agent-again",
+          "Agent",
+          { description: "resume", prompt: "go on", run_in_background: true },
+          LATER,
+        ),
+        toolResult(
+          "agent-again",
+          { agentId: "a-agent", status: "async_launched", isAsync: true },
+          LATER,
+        ),
+        attached("a-agent", "failed", LATEST),
+      ]);
+      expect(ends(result)).toEqual([{ task_id: "a-agent", status: "failed", ended_at: LATEST }]);
+    });
+  });
+
   test("TaskStop の成功 result は対応する background を stopped にする", async () => {
     // snake_case task_id と実観測 TaskStop result shape の突合を保証する。
     const result = await apply([
