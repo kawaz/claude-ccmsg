@@ -272,6 +272,23 @@ interface StatusArgs {
 - `lifetime.scope` は登録の直下の `owner` (登録の持ち主) とし、値は `"session_proc"` / `"session_id"` / `"cwd"` とする (kawaz 2026-12-11。持ち主と読めば、継続したセッションとの競合も説明しやすい。`process` は見張っているコマンドのプロセスと、`session` は claude のプロセスと resume で続く会話のどちらとも読めるため)
 - 環境変数の名前 `CCMSG_WATCH_STATE` と、`scope` / `boundary` / `notify` / `fail_after` の既定値は、統括の案に 2 つのワークボードが賛成したもので、kawaz の「それで進めて」(2026-12-10) で確定とした
 
+## match と buffer (kawaz 2026-12-11、DR-0077 への反映と実装はこれから)
+
+`message` の通知の条件を、次の `match` と `buffer` で表す。`notify` は無くす。
+
+- 正規表現は JS の RegExp。tool の引数は JSON なので文字列で書き、子プロセスが `new RegExp(s, "v")` に渡す。大文字小文字を区別しない時は `(?i:...)` (Bun 1.4.4 で確認)。JSON の文字列なので `\d` は `"\\d"` と書く旨を tool の説明に書く
+- フィルタは watch の子プロセスでかけ、module に渡すのは通知する分だけ (ReDoS で固まっても止まるのは子プロセス)
+- 処理の順:
+  1. `ignores`: boundary を丸ごと捨てる
+  2. `masks`: 判定用の写しの一部を空文字に潰す (時刻など。通知の本文は潰さない)
+  3. `scopes`: 判定に使う部分を集める
+  4. `patterns`: 通知の対象にする boundary を選ぶ (grep)。`scopes` も `patterns` も無い時は `["."]` を補う (空でない boundary 全部)
+  5. 比べる: 比べる相手は直前に選ばれた boundary
+  6. `extends.before`: マッチした boundary の前の boundary (ignores で捨てた分は含まない) を通知に足す
+  7. `extends.after`: 後ろの boundary を指定の数だけ溜めて通知に足す (先に `buffer.debounce.max_count` か `max_wait` が来たら、そこまでの分で通知する)
+- `buffer: { debounce: { wait?, max_wait?, max_count? }, throttle?, queue? }`。`queue` が溜めるのは boundary ではなく通知の数で、`debounce` / `throttle` で待っている間の通知に効く。`max_wait` で今の固定の 60 秒の上限を置き換える
+- 未決: 変化で選ぶかを `scopes` から切り離して `changed?: boolean` (既定 `true`) で持つ統括の案 (同じ出力が続いても全部取りたい場面のため)。`scopes` と `patterns` の両方がある時は「scope の中で pattern に合うものを選ぶ」
+
 ## 利用側の意見
 
 個人のワークボードの管理者のセッション (launchd で 15 分ごとに観測のスクリプトを起動し、差分を `ccmsg` で送信している) に、現状と意見を確認した (2026-12-08)。
