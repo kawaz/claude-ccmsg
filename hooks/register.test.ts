@@ -55,6 +55,7 @@ import { GUIDANCE, guidanceText, GUIDED_TTL_MS, PING_TIMEOUT_MS } from "./guidan
 import {
   AGY_DESCRIPTION,
   COMMENT_REPLY_DESCRIPTION,
+  inputRefusalText,
   PEERS_DESCRIPTION,
   PERMIT_DESCRIPTION,
   SAY_DESCRIPTION,
@@ -4342,8 +4343,47 @@ describe("the ccmsg tools", () => {
       }
       expect(fake.asked).toEqual([]);
       expect(await runTool(fake, SESSION, { op: "resume", session_id: TARGET, name: "n" })).toBe(
-        "session の入力が形に合わないので何もしていない: name: この op には書けない field",
+        inputRefusalText("session", SESSION_DESCRIPTION, "name: この op には書けない field"),
       );
+    });
+
+    // 必須の field が無い時は「要る」、op が受けない field は「書けない」、tool に無い名前は
+    // 「tool に無い」と、逆の意味の文にならず別の文で答える。
+    test("a missing field, a field the op does not take and a field the tool lacks are told apart", async () => {
+      const fake = await daemonFake(replying(launched));
+      const answer = (input: object) => runTool(fake, SESSION, { tool: SESSION, ...input });
+      const refused = (summary: string) =>
+        inputRefusalText("session", SESSION_DESCRIPTION, summary);
+      expect(await answer({ op: "restart" })).toBe(
+        refused("session_id: この op に必要な field が無い"),
+      );
+      expect(await answer({ op: "resume" })).toBe(
+        refused("session_id: この op に必要な field が無い"),
+      );
+      expect(await answer({ op: "stop" })).toBe(
+        refused("session_id: この op に必要な field が無い"),
+      );
+      expect(await answer({ op: "continue" })).toBe(refused("cwd: この op に必要な field が無い"));
+      expect(await answer({ op: "stop", session_id: TARGET, prompt: "p" })).toBe(
+        refused("prompt: この op には書けない field"),
+      );
+      expect(await answer({ op: "restart", sid: TARGET })).toBe(
+        refused("sid: session の tool に無い field"),
+      );
+      expect(fake.asked).toEqual([]);
+    });
+
+    // 会話に記録された前の版の説明で呼ばれても正しい形に辿り着けるよう、断りの文の後に
+    // 今の説明の例を添える (docs/findings/2026-12-11-deferred-tool-schema-recorded-in-transcript.md)。
+    test("a refusal ends with the tool's examples of its current form", async () => {
+      const fake = await daemonFake(replying(launched));
+      const result = await runTool(fake, SESSION, { tool: SESSION, op: "restart", sid: TARGET });
+      expect(result).toBe(
+        inputRefusalText("session", SESSION_DESCRIPTION, "sid: session の tool に無い field"),
+      );
+      expect(result).toContain("今の版の形:");
+      expect(result).toContain('{ "op": "restart", "session_id": "<session id>" }');
+      expect(fake.asked).toEqual([]);
     });
 
     test("a call the daemon refused or could not be asked says what was not done; else it is unconfirmed", async () => {
@@ -4633,7 +4673,11 @@ describe("the ccmsg tools", () => {
         voice,
       }),
     ).toBe(
-      `permit の入力が形に合わないので何もしていない: intents.1: ${String(limit + 1)} characters, over the limit of ${String(limit)}; write it shorter; commands.0.description: ${String(limit + 5)} characters, over the limit of ${String(limit)}; write it shorter`,
+      inputRefusalText(
+        "permit",
+        PERMIT_DESCRIPTION,
+        `intents.1: ${String(limit + 1)} characters, over the limit of ${String(limit)}; write it shorter; commands.0.description: ${String(limit + 5)} characters, over the limit of ${String(limit)}; write it shorter`,
+      ),
     );
     expect(permitsAsked(fake)).toEqual([]);
     expect(
@@ -4795,11 +4839,11 @@ describe("the ccmsg tools", () => {
           [field]: value,
           text: "hi",
         }),
-      ).toBe(`send の入力が形に合わないので何もしていない: ${takes}; ${field} is not its field`);
+      ).toBe(inputRefusalText("send", SEND_DESCRIPTION, `${takes}; ${field} is not its field`));
     }
     // Refused for the field, before the session id it lacks.
     expect(await callTool(fake, "mcp__ccmsg-v1__send", { cwd: "/w", text: "hi" })).toBe(
-      `send の入力が形に合わないので何もしていない: ${takes}; cwd is not its field`,
+      inputRefusalText("send", SEND_DESCRIPTION, `${takes}; cwd is not its field`),
     );
     expect(fake.asked).toEqual([]);
   });
@@ -4816,7 +4860,7 @@ describe("the ccmsg tools", () => {
       ["text", "hi"],
     ] as const) {
       expect(await callTool(fake, "mcp__ccmsg-v1__peers", { [field]: value })).toBe(
-        `peers の入力が形に合わないので何もしていない: ${takes}; ${field} is not its field`,
+        inputRefusalText("peers", PEERS_DESCRIPTION, `${takes}; ${field} is not its field`),
       );
     }
     expect(fake.asked).toEqual([]);

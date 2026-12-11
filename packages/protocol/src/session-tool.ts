@@ -14,7 +14,7 @@
 // the protocol files that import nothing else.
 import * as v from "valibot";
 import { LaunchFieldsSchema, LaunchInputSchema, SessionLaunchResponseSchema } from "./launch.ts";
-import { jsonText, type Output, type Parsed, parseWith } from "./parse.ts";
+import { jsonText, type Output, type Parsed, parseWith, strictObjectMessage } from "./parse.ts";
 
 /** The first prompt of a session `continue`, `resume` or `restart` opens
  * when the call names none (kawaz 2026-12-11). */
@@ -30,22 +30,47 @@ const SidSchema = Launch.resume.wrapped;
 const CwdSchema = Launch.cwd;
 const PromptSchema = Launch.prompt.wrapped;
 
+/** The names a model writes for the session's id or the like and the tool
+ * has no field of: refused by name, so the model looks for the tool's own
+ * (`session_id`). */
+const FIELDS_THE_TOOL_LACKS = ["sid", "session", "sessionId", "id"];
+
+/** A check that the call holds none of FIELDS_THE_TOOL_LACKS.
+ *
+ * Design rationale: not a strict object. The engine puts its own fields
+ * beside a tool's input (the tool's name, the call's id, a subagent's id,
+ * whatever it adds later), so a strict schema would refuse every call; the
+ * names a model gets wrong are listed instead. */
+const refusesFieldsTheToolLacks = v.rawCheck<Record<string, unknown>>(({ dataset, addIssue }) => {
+  if (!dataset.typed) return;
+  const field = FIELDS_THE_TOOL_LACKS.find((name) => name in dataset.value);
+  if (field !== undefined) addIssue({ message: `${field}: session の tool に無い field` });
+});
+
 /** The tool's fields, one object for the model (DR-0018 §3.7: a top-level
  * `oneOf` / `anyOf` makes Claude Code drop the tool): the ops' fields
  * together, each op's own read by readSessionCall. */
-export const SessionFieldsSchema = v.object({
-  op: SessionOpSchema,
-  cwd: v.optional(CwdSchema),
-  model: Launch.model,
-  effort: Launch.effort,
-  name: Launch.name,
-  prompt: Launch.prompt,
-  session_id: v.optional(SidSchema),
-});
+export const SessionFieldsSchema = v.pipe(
+  v.looseObject({}),
+  refusesFieldsTheToolLacks,
+  v.object({
+    op: SessionOpSchema,
+    cwd: v.optional(CwdSchema),
+    model: Launch.model,
+    effort: Launch.effort,
+    name: Launch.name,
+    prompt: Launch.prompt,
+    session_id: v.optional(SidSchema),
+  }),
+);
 export type SessionFields = Output<typeof SessionFieldsSchema>;
 
-/** A field the op takes none of, named in the refusal. */
-const NOT_FOR_THIS_OP = "この op には書けない field";
+/** What an op's strict object says of a key: a field the op takes none of,
+ * or one it needs that the call lacks. */
+const NOT_FOR_THIS_OP = strictObjectMessage(
+  "この op には書けない field",
+  "この op に必要な field が無い",
+);
 
 const LaunchOpSchema = v.strictObject(
   {

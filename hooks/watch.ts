@@ -45,6 +45,7 @@ import { type AppendHost, appendToConversation } from "./conversation-append.ts"
 import type { Engine } from "./engine.ts";
 import { lineSplitter, type PipeOpOutcome, pipeOp } from "./module-pipe.ts";
 import type { LifecycleState } from "./session-lifecycle.ts";
+import { inputRefusalText, WATCH_DESCRIPTION } from "./tool-descriptions.ts";
 import { type JudgeHost, WatchJudge } from "./watch-judge.ts";
 
 /** A child the module holds open for the registrations' commands. */
@@ -394,7 +395,7 @@ const UPDATE_DAEMON = "daemon を更新する (`ccmsg daemon restart`)";
 const RUN_UNCONFIRMED = "登録されたか確かめられなかった。同じ登録を投げ直さず、status で確かめる";
 
 function notTheInput(summary: string): string {
-  return `watch の入力が形に合わないので何もしていない: ${summary}`;
+  return inputRefusalText("watch", WATCH_DESCRIPTION, summary);
 }
 
 /** Why the daemon's answer is not the op's, in words. */

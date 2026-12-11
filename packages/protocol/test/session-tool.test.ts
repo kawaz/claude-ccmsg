@@ -109,10 +109,23 @@ describe("readSessionCall", () => {
     }
   });
 
-  test("the former field name sid is not taken: the call lacks its session_id", () => {
+  // 旧名 sid は tool に無い field として名指しで断る (黙って落とすと、session_id が無い
+  // という別の理由に見えて正しい名前を探せない)。
+  test("the former field name sid is refused as a field the tool lacks", () => {
     for (const op of ["resume", "restart", "stop"]) {
-      expect(refusal({ op, sid: SID })).toContain("session_id");
+      expect(refusal({ op, sid: SID })).toBe("sid: session の tool に無い field");
     }
+  });
+
+  // 必須の field が無い時は「必要」、op が受けない field は「書けない」と、逆の意味の文にならない。
+  test("a missing field and a field the op does not take are told apart", () => {
+    for (const op of ["resume", "restart", "stop"]) {
+      expect(refusal({ op })).toBe("session_id: この op に必要な field が無い");
+    }
+    expect(refusal({ op: "continue" })).toBe("cwd: この op に必要な field が無い");
+    expect(refusal({ op: "stop", session_id: SID, prompt: "p" })).toBe(
+      "prompt: この op には書けない field",
+    );
   });
 
   test("an op without its target, or with a session id not a lowercase uuid, is refused", () => {

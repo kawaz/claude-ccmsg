@@ -35,7 +35,7 @@ import { type AppendHost, appendToConversation } from "./conversation-append.ts"
 import type { Engine } from "./engine.ts";
 import { type ForkState, isBtwFork } from "./fork-ask.ts";
 import { type PipeOpOutcome, type PipeState, pipeOp } from "./module-pipe.ts";
-import { AGY_DESCRIPTION } from "./tool-descriptions.ts";
+import { AGY_DESCRIPTION, inputRefusalText } from "./tool-descriptions.ts";
 
 /** The choices the tool was last registered with, as one text (§3). */
 export interface AgyToolState {
@@ -159,7 +159,7 @@ const RUN_LATER =
   "agy の起動がまだ終わっていない。受け付けたか (agyid・seq) は終わった時に ccmsg からこの会話に届く。同じ依頼を投げ直さない";
 
 function notTheInput(summary: string): string {
-  return `agy の入力が形に合わないので何もしていない: ${summary}`;
+  return inputRefusalText("agy", AGY_DESCRIPTION, summary);
 }
 
 /** The tool `agy`: read the call, ask the daemon, and say what came of it.

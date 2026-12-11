@@ -38,6 +38,7 @@ import { type FakePipe, fakePipes } from "./fake-pipe.ts";
 import { startPipe, whenNamed } from "./module-pipe.ts";
 import { type ModuleState, newState } from "./register.ts";
 import { replyTo } from "./daemon-requests.ts";
+import { inputRefusalText, WATCH_DESCRIPTION } from "./tool-descriptions.ts";
 import { watchTool } from "./watch.ts";
 
 const SID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -236,6 +237,24 @@ describe("who may call it", () => {
     expect(await watchTool(e.$, e.state, { ...RUN, restart: { every: "500ms" } })).toContain(
       '"1s" 以上',
     );
+    expect(e.asked).toEqual([]);
+  });
+
+  // 前の版の説明 (notify の形) で呼ばれた登録 (restart が無い) は、何が無いかと今の例を示して断る。
+  test("a notify call of the earlier form is refused with the missing field and the current examples", async () => {
+    const e = engine();
+    await named(e);
+    const result = await watchTool(e.$, e.state, {
+      op: "run",
+      description: "PR の checks",
+      cmd: "gh pr checks 12",
+      notify: { on: "change" },
+    });
+    expect(result).toBe(
+      inputRefusalText("watch", WATCH_DESCRIPTION, "restart: この呼び出しに必要な field が無い"),
+    );
+    expect(result).toContain("今の版の形:");
+    expect(result).toContain('"restart": { "every": "5m" }');
     expect(e.asked).toEqual([]);
   });
 

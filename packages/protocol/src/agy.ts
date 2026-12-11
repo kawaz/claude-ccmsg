@@ -5,7 +5,7 @@
 // (`readAgyCall`), as `launch` keeps its combinations (DR-0018 §3.2).
 import * as v from "valibot";
 import { JsonValueSchema } from "./json-value.ts";
-import { jsonText, type Output, type Parsed, parseWith } from "./parse.ts";
+import { jsonText, type Output, type Parsed, parseWith, strictObjectMessage } from "./parse.ts";
 
 /** agy's efforts (A15): the strengths its model names end in
  * (`gemini-4-carbon-high`). */
@@ -116,7 +116,10 @@ export const AgyFieldsSchema = v.object({
 });
 
 /** A field this call takes none of, named in the refusal. */
-const NOT_FOR_THIS_CALL = "この呼び出しには書けない field";
+const NOT_FOR_THIS_CALL = strictObjectMessage(
+  "この呼び出しには書けない field",
+  "この呼び出しに必要な field が無い",
+);
 
 /** run, a new conversation: `prompt`, `description` and `model` (K2,
  * DR-0072 §17). Whether agy has the series and the effort is the daemon's to

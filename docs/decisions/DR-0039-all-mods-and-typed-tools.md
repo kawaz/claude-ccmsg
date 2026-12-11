@@ -110,6 +110,8 @@ mods で ccmsg 専用 tool を設計する規約 (kawaz 2026-10-25、2026-11-26�
 - **skill**: tool 名列挙・1 行の使い所・呼び出し前規約のみに絞り、詳細仕様は各 tool の description に委ねる (skill の description は常時 context 載りのため tool 名・読む場面・コメント返信 1 文に絞る、[DR-0062](./DR-0062-comments.md) §5)
 - **field の description**: 名前から自明な field (`cwd` / `model` / `text` 等) には付けず、名前だけでは決まらない項目 (`send.agent_id`、`say.text`、`launch.resume` 等) のみ数語で付ける
 - **input schema**: `hooks/tool-input-schemas.ts` の `toolInputSchemaOf` が valibot スキーマから型 (`string` / `boolean` / `integer`)・enum・`required`・短い description・非 object union の `anyOf` のみを自動導出し、メタキー (`$schema` / `$id` / `title` / `additionalProperties`) や細則 (`minLength` / `pattern` / `format` 等) は落とす (top-level に `anyOf` / `oneOf` を置かない)。厳密検査は handler 入口の valibot スキーマが担い、違反時は「`<tool>` の入力が形に合わないので何もしていない: `<理由>`」で書き直しを促す
+- **断りの文に今の例を添える (kawaz 2026-12-11)**: handler が入力を断る文は、理由の後に「この会話の tool の説明は前の版のものかもしれない。今の版の形:」と、その tool の description の最初の「例:」の部分を添える (`hooks/tool-descriptions.ts` の `inputRefusalText`、例は description から取り出し二重に書かない、全 tool の断りの共通の 1 か所)。理由は、Claude Code が deferred の tool の説明と schema を ToolSearch で読み込んだ時点で会話に記録し、同じ会話では module を新しくしても古い説明を使い続けるため (resume をまたいでも同じ、[findings](../findings/2026-12-11-deferred-tool-schema-recorded-in-transcript.md))。入力の形を変えた版の後に、既に動いている会話の model が前の版の形で呼んでも、断りの文から今の形に辿り着ける
+- **断りの理由の言い分け**: op や呼び出しごとの strict な schema は、受けない field を「この op には書けない field」、必須の field が無い時を「この op に必要な field が無い」と分けて言う (`strictObjectMessage`、valibot の message に issue を受ける関数を渡す)。engine が入力に足す field (tool 名・呼び出しの id・subagent の id) があるため tool 全体は strict にせず、model が間違えて書く名前 (`session` の `sid` 等) を名指しで断る (`refusesFieldsTheToolLacks`)
 
 ### 4. CLI は人の口と module の transport の 2 面に縮める
 

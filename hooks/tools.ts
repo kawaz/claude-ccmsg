@@ -56,6 +56,7 @@ import {
 import type { LifecycleState } from "./session-lifecycle.ts";
 import {
   COMMENT_REPLY_DESCRIPTION,
+  inputRefusalText,
   PEERS_DESCRIPTION,
   PERMIT_DESCRIPTION,
   SAY_DESCRIPTION,
@@ -131,9 +132,20 @@ async function registerTools($: Engine, state: AgyToolState & PipeState): Promis
   void whenNamed(state).then(() => registerAgyTool($, state, TOOL_INPUT_SCHEMAS.agy));
 }
 
-/** What a tool says when its input is not the tool's. */
-function notTheInput(tool: string, summary: string): string {
-  return `${tool} の入力が形に合わないので何もしていない: ${summary}`;
+/** The descriptions the refusals of these tools take their examples from. */
+const REFUSAL_DESCRIPTIONS = {
+  send: SEND_DESCRIPTION,
+  say: SAY_DESCRIPTION,
+  peers: PEERS_DESCRIPTION,
+  session: SESSION_DESCRIPTION,
+  permit: PERMIT_DESCRIPTION,
+  comment_reply: COMMENT_REPLY_DESCRIPTION,
+} as const;
+
+/** What a tool says when its input is not the tool's: what is wrong, and the
+ * tool's current examples. */
+function notTheInput(tool: keyof typeof REFUSAL_DESCRIPTIONS, summary: string): string {
+  return inputRefusalText(tool, REFUSAL_DESCRIPTIONS[tool], summary);
 }
 
 /** What to do about no daemon running (`no_daemon` with no daemon's

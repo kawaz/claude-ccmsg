@@ -24,7 +24,7 @@
 // parse.ts, json-value.ts and watch-child.ts.
 import * as v from "valibot";
 import { type JsonObject, JsonObjectSchema } from "./json-value.ts";
-import { jsonText, type Output, type Parsed, parseWith } from "./parse.ts";
+import { jsonText, type Output, type Parsed, parseWith, strictObjectMessage } from "./parse.ts";
 import { type WatchBoundary, type WatchChildMatch, WatchIdSchema } from "./watch-child.ts";
 
 // --- durations and times -----------------------------------------------------
@@ -149,7 +149,10 @@ export const WatchMessageSchema = v.strictObject({
 });
 
 /** A field this call takes none of, named in the refusal. */
-const NOT_FOR_THIS_CALL = "この呼び出しには書けない field";
+const NOT_FOR_THIS_CALL = strictObjectMessage(
+  "この呼び出しには書けない field",
+  "この呼び出しに必要な field が無い",
+);
 
 /** A registration's content (§1 RunArgs without `op`), as the agent wrote
  * it. The rules across its fields are WATCH_SPEC_RULES's. */

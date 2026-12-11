@@ -60,6 +60,18 @@ type IsJsonValue<T> = [T] extends [JsonValue] ? ([JsonValue] extends [T] ? true 
 /** What a schema reads, as immutable data. */
 export type Output<S extends v.GenericSchema> = Immutable<v.InferOutput<S>>;
 
+/** The message of a strict object that tells its two key issues apart, for
+ * the text after the key the summary puts before it: a key the object does
+ * not take (`expected` `never`: `unknown`), and an entry it requires that the
+ * value does not hold (`missing`). One message for both would say of a field
+ * that is absent that it may not be written. */
+export function strictObjectMessage(
+  unknown: string,
+  missing: string,
+): (issue: v.BaseIssue<unknown>) => string {
+  return (issue) => (issue.expected === "never" ? unknown : missing);
+}
+
 /** One thing wrong with a value: where (a dot path, `""` for the value
  * itself) and what. */
 export interface ParseIssue {

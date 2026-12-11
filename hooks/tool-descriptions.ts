@@ -173,3 +173,38 @@ export const WATCH_DESCRIPTION = [
   "- 呼び出しは permission の確認を通る（auto mode では classifier が `cmd` を見て判定する）。登録の後の起動し直しは確認しない。本体のセッションのみ使える（subagent / teammate からは使えない）。daemon が居ないと登録・`status`・`abort` はできない",
   "- 通知は会話に残り後の request のたびに載るため、変化の多い出力を見張るとコンテキストを消費し続ける。不要になった登録は `abort` する",
 ].join("\n");
+
+/** The first block of examples in a tool's description: the line of `例: {…}`
+ * itself, or the lines of the list under a bare `例:`. The one place the
+ * examples are written is the description; this reads them out of it. */
+export function descriptionExamples(description: string): string {
+  const lines = description.split("\n");
+  const at = lines.findIndex((line) => line.startsWith("例:"));
+  if (at < 0) return "";
+  const head = lines[at] ?? "";
+  if (head !== "例:") return head;
+  const list: string[] = [];
+  for (const line of lines.slice(at + 1)) {
+    if (line === "") {
+      if (list.length > 0) break;
+      continue;
+    }
+    list.push(line);
+  }
+  return list.join("\n");
+}
+
+/** What a tool says when its input is not the tool's: what is wrong, and the
+ * tool's examples of its current form. The description a conversation holds
+ * of a deferred tool is the one recorded when the tool was loaded, and it
+ * stays after the module is new (docs/findings/2026-12-11-deferred-tool-
+ * schema-recorded-in-transcript.md), so a refusal that says only what is
+ * wrong leaves the agent with no way to the form the module reads now. */
+export function inputRefusalText(tool: string, description: string, summary: string): string {
+  const examples = descriptionExamples(description);
+  const now =
+    examples === ""
+      ? ""
+      : `。この会話の tool の説明は前の版のものかもしれない。今の版の形:\n${examples}`;
+  return `${tool} の入力が形に合わないので何もしていない: ${summary}${now}`;
+}
