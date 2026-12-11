@@ -2,6 +2,13 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.522.0 <a id="v0.522.0"></a>
+
+2026-12-11
+
+- daemon が、版の古い、長く止まっているセッションを自動で再起動するようにした (DR-0079)。60 分ごとに見回り、ccmsg の module か Claude Code の版が入っている最新より古く、本体の最後の turn の終わりから 6 時間以上経ったセッションを、1 回に 1 つ、プロンプト無しの resume で開き直す (request は送らない)。turn を実行中の agent、background の task、生きている Cron、`watch` の登録、別のログイン、2 つのプロセス、Claude Code の記録が idle / waiting でないセッションは外し、止める直前にも読み直す。同じ版の間は同じセッションを繰り返さない。daemon.log に `auto_restart:` の行を残し、Status 画面のセッション操作に最後の自動再起動を出す
+- `session dump` が、Claude Code が今書く形の Cron の登録の結果 (`Scheduled recurring job <id>`) も予定として読むようにした
+
 ## v0.521.0 <a id="v0.521.0"></a>
 
 2026-12-11
