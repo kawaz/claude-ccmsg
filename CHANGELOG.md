@@ -2,6 +2,13 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.517.0 <a id="v0.517.0"></a>
+
+2026-12-11
+
+- 古い版の hooks module のための口を削除した: daemon の `http.sock` (`POST /op`)、サイドカー (`sidecar_hello`、`sidecars/` の socket) の受け口、名乗りの `takes_requests`。op `agy_wake` は受けず、`conversation_wake` への改名と再起動を伝えて断る。protocol の版を 2.43 にした
+- 再起動が必要なセッション: v0.511.0 以前の plugin で起動したセッションは、agy の応答や `watch` の通知の後に止まった本体が起きない。v0.478.0 以前は daemon からの依頼 (web UI からの入力・中断・名前の変更・btw 等) も届かず、v0.477.0 以前は module からの依頼 (tool の `send` / `peers` 等) も daemon に届かない
+
 ## v0.516.0 <a id="v0.516.0"></a>
 
 2026-12-11
