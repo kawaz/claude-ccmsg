@@ -3195,6 +3195,7 @@ class WatchJudge {
   #lastArrivalAt = 0;
   #closed = [];
   #lastSentAt;
+  #sending = Promise.resolve();
   #lastSlot = -1;
   #ended = false;
   #told = Promise.resolve();
@@ -3424,12 +3425,19 @@ class WatchJudge {
       this.#send(t);
     });
   }
-  async#send(now) {
+  #send(now) {
     const notices = this.#closed;
     if (notices.length === 0)
-      return;
+      return this.#sending;
     this.#closed = [];
     this.#lastSentAt = now;
+    const sending = this.#deliver(notices, now);
+    this.#sending = Promise.all([this.#sending, sending]).then(() => {
+      return;
+    });
+    return this.#sending;
+  }
+  async#deliver(notices, now) {
     const { id, spec } = this.#record;
     const messages = notices.flatMap((notice) => notice.messages);
     const delivered = await this.#tell(watchOutputText(id, spec.description, messages));

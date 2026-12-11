@@ -382,6 +382,35 @@ describe("match (§4): the child tells only the messages it selects", () => {
     expect(second.before?.map((p) => p.body)).toEqual([{ text: "b\n" }]);
   });
 
+  test("groups go on across the runs of a registration: a late sent of an earlier run does not stop a later run's after", async () => {
+    const dir = tmpDir("ccmsg-wc-");
+    const gate = path.join(dir, "gate");
+    expect(Bun.spawnSync(["mkfifo", gate]).exitCode).toBe(0);
+    const child = inProcess();
+    const match = { ...DEFAULT, patterns: ["HIT"], after: 2 };
+    child.send(startOf(dir, "w1", "printf 'HIT 1\\n'", { boundary: "line", match }));
+    const first = await child.next("message", "w1");
+    await child.next("exit", "w1");
+    child.send(
+      startOf(dir, "w1", `printf 'HIT 2\\n'; read x < '${gate}'; printf 'a\\n'`, {
+        boundary: "line",
+        match,
+      }),
+    );
+    const second = await child.next("message", "w1", 1);
+    expect(second.group).toBeGreaterThan(first.group);
+    // The sent of the first run's notice, late.
+    child.send({ op: "sent", id: "w1", group: first.group });
+    child.send(startOf(dir, "probe", "true"));
+    await child.next("started", "probe");
+    await fs.promises.writeFile(gate, "go\n");
+    await child.next("exit", "w1", 1);
+    child.end();
+    await child.done;
+    expect(child.of("after", "w1").map(bodyText)).toEqual(["a\n"]);
+    expect(child.of("after", "w1")[0]?.group).toBe(second.group);
+  });
+
   test("a regular expression that does not compile: start_failed, naming it, and nothing run", async () => {
     const dir = tmpDir("ccmsg-wc-");
     const child = inProcess();

@@ -66,6 +66,9 @@ function world(options: { hold?: boolean } = {}) {
   const sents: number[] = [];
   /** The groups each sent named, in order. */
   const sentGroups: number[] = [];
+  /** What the judge did, in order: a notice begun and gone in, a report
+   * (with whether it had a last notice), the end. */
+  const order: string[] = [];
   const host: JudgeHost = {
     after: (ms, fn) => {
       const timer = { at: clock.now + ms, fn, cancelled: false };
@@ -88,7 +91,9 @@ function world(options: { hold?: boolean } = {}) {
     },
     notify: async (text) => {
       notices.push({ at: clock.now, text });
+      order.push("notify-start");
       if (options.hold === true) await new Promise<void>((release) => held.push(release));
+      order.push("notify-end");
       return true;
     },
     note: async (text) => {
@@ -96,8 +101,10 @@ function world(options: { hold?: boolean } = {}) {
     },
     report: (record) => {
       reports.push(record);
+      order.push(record.last_notice === undefined ? "report" : "report+notice");
     },
     ended: (_id, reason) => {
+      order.push(`ended:${reason}`);
       ends.push(reason);
     },
     sessionId: () => "sid-1",
@@ -138,6 +145,7 @@ function world(options: { hold?: boolean } = {}) {
     ends,
     sents,
     sentGroups,
+    order,
     advance,
     sleepUntil,
     held,
@@ -643,6 +651,67 @@ describe("the end of the debounce wait and the throttle", () => {
     await w.advance(T0 + 20_000);
     expect(w.notices.map((n) => n.at - T0)).toEqual([1_000, 11_000]);
     expect(bodies(w.notices[1]?.text ?? "")).toEqual(["c", "d"]);
+  });
+});
+
+describe("a natural end while a notice is going in", () => {
+  test("the exit of a never run waits for the notice being sent, its record and its report, then ends", async () => {
+    const w = world({ hold: true });
+    const judge = new WatchJudge(
+      recordOf(
+        spec({
+          restart: "never",
+          message: { boundary: "line", buffer: { debounce: { wait: "1s" } } },
+        }),
+      ),
+      w.host,
+    );
+    judge.begin(T0);
+    judge.onEvent(started(T0));
+    judge.onEvent(message(T0, "a", H1));
+    await w.advance(T0 + 1_000);
+    // The wait ended: the notice is being added, held.
+    expect(w.order.filter((o) => o.startsWith("notify"))).toEqual(["notify-start"]);
+    judge.onEvent(exit(T0 + 1_100, 0));
+    await settle();
+    expect(w.ends).toEqual([]);
+    w.held.shift()?.();
+    await settle();
+    expect(w.order.slice(w.order.indexOf("notify-start"))).toEqual([
+      "notify-start",
+      "notify-end",
+      "report+notice",
+      "ended:done",
+    ]);
+    expect(judge.record.last_notice).toMatchObject({ at: T0 + 1_000, delivered: true });
+  });
+
+  test("until waits for the notice being sent before it ends the registration", async () => {
+    const w = world({ hold: true });
+    const until = new Date(T0 + 1_500).toISOString();
+    const judge = new WatchJudge(
+      recordOf(
+        spec({
+          restart: { every: "10s" },
+          lifetime: { until },
+          message: { boundary: "line", buffer: { debounce: { wait: "1s" } } },
+        }),
+      ),
+      w.host,
+    );
+    judge.begin(T0);
+    judge.onEvent(started(T0));
+    judge.onEvent(message(T0, "a", H1));
+    await w.advance(T0 + 1_500);
+    expect(w.ends).toEqual([]);
+    w.held.shift()?.();
+    await settle();
+    expect(w.order.slice(w.order.indexOf("notify-start"))).toEqual([
+      "notify-start",
+      "notify-end",
+      "report+notice",
+      "ended:until",
+    ]);
   });
 });
 

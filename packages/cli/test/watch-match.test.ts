@@ -272,6 +272,17 @@ describe("extends", () => {
     expect(groups(other, ["HIT 1", "HIT 2", "<sent:2>", "a"])).toEqual(["M1", "M2+1", "sent", "-"]);
   });
 
+  test("groups go on from the number given: a later run of the registration repeats none of an earlier one's", () => {
+    const compiled = compileMatch({ ...NONE, patterns: ["HIT"], after: 1 });
+    if (!compiled.ok) throw new Error(compiled.error);
+    const later = new MessageSelector(compiled.value, undefined, 3);
+    expect(groups(later, ["HIT 1", "a"])).toEqual(["M4", "A4"]);
+    expect(later.lastGroup).toBe(4);
+    // A late sent of the earlier run's group stops nothing.
+    const again = new MessageSelector(compiled.value, undefined, 3);
+    expect(groups(again, ["HIT 1", "<sent:3>", "a"])).toEqual(["M4", "sent", "A4"]);
+  });
+
   test("a message after one is judged too: selected, it joins; not selected, it is added", () => {
     const selector = selectorOf({ after: 1 });
     expect(run(selector, ["a", "a", "b", "a"])).toEqual(["M:a", "A:a", "M:b", "M+:a"]);

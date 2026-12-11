@@ -21,7 +21,8 @@
 //    notice. One selected meanwhile joins the notice and counts them again.
 //    Once the module says it closed the notice (`sent`), none is added.
 //
-// Each selected message has a group of its own (1 up in a run); the messages
+// Each selected message has a group of its own (1 up, going on across the
+// runs of a registration in the child, so no two of its runs share one); the messages
 // after it carry it, and one selected while they are counted names the
 // group it joins. The module writes `sent` with the last group of the notice
 // it closed, which may reach the child after it went past that group: only
@@ -108,11 +109,19 @@ export class MessageSelector {
   /** How many more messages go after the selected one. */
   #afterLeft = 0;
   /** The group of the message selected last. */
-  #group = 0;
+  #group: number;
 
-  constructor(match: CompiledMatch, lastHash: string | undefined) {
+  /** `lastGroup`: the last group the registration's runs before this one
+   * gave (0 for none): this run's go on from it. */
+  constructor(match: CompiledMatch, lastHash: string | undefined, lastGroup = 0) {
     this.#match = match;
     this.#lastHash = lastHash;
+    this.#group = lastGroup;
+  }
+
+  /** The last group given, for the registration's next run to go on from. */
+  get lastGroup(): number {
+    return this.#group;
   }
 
   take(message: CutMessage): Selection | undefined {

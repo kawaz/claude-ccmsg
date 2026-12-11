@@ -207,7 +207,9 @@ export type WatchPiece = Output<typeof WatchPieceSchema>;
  * (hex) of its text judged, trimmed (what `changed` compares the next one
  * to). `before`: the messages before it that go with it (`extends.before`),
  * oldest first, absent when none. `group`: the number the child gives each
- * selected message, 1 up in a run; the messages added after it carry it.
+ * selected message, 1 up, going on across the runs of the registration (no
+ * two of its runs in the child share one); the messages added after it
+ * carry it.
  * `joins`: the group whose `after` were still being added when it was
  * selected: while the module has not closed that group's notice, it adds
  * to it, and the notice goes on as of this group; once it closed it, this

@@ -68,6 +68,10 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
   const timers = options.timers ?? realTimers;
   const grace = options.killGraceMs ?? KILL_GRACE_MS;
   const runs = new Map<string, Run>();
+  /** The last group each registration's runs gave: the next run goes on
+   * from it, so a late `sent` of an earlier run names none of a later
+   * run's groups (DR-0077 W24). */
+  const lastGroups = new Map<string, number>();
   const send = (event: WatchChildEvent): void => {
     options.write(`${JSON.stringify(event)}\n`);
   };
@@ -113,7 +117,7 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
       send({ ev: "start_failed", id, at: now(), error: match.error });
       return;
     }
-    const selector = new MessageSelector(match.value, request.hash);
+    const selector = new MessageSelector(match.value, request.hash, lastGroups.get(id) ?? 0);
     const statePath = watchStatePath(request.dir, id);
     try {
       fs.mkdirSync(request.dir, { recursive: true, mode: 0o700 });
@@ -204,6 +208,7 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
       stderrRead.cancel();
       await outputClosed;
       cutter.end();
+      lastGroups.set(id, selector.lastGroup);
       runs.delete(id);
       send({
         ev: "exit",
@@ -246,6 +251,7 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
         return;
       case "forget":
         stop(request.id);
+        lastGroups.delete(request.id);
         try {
           fs.rmSync(watchStatePath(request.dir, request.id), { force: true });
         } catch (e) {

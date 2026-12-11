@@ -101,6 +101,9 @@ export class WatchJudge {
    * newest `queue` of them. */
   #closed: Waiting[] = [];
   #lastSentAt: number | undefined;
+  /** The sends begun, each settled once its notice went in and was
+   * recorded and reported: a natural end waits for them. */
+  #sending: Promise<void> = Promise.resolve();
   /** With `every`, the index of the last time started (from `firstAt`). */
   #lastSlot = -1;
   #ended = false;
@@ -387,11 +390,19 @@ export class WatchJudge {
     });
   }
 
-  async #send(now: number): Promise<void> {
+  /** Send the closed notices: settles once they went in, were recorded and
+   * reported, and every send begun before did too. */
+  #send(now: number): Promise<void> {
     const notices = this.#closed;
-    if (notices.length === 0) return;
+    if (notices.length === 0) return this.#sending;
     this.#closed = [];
     this.#lastSentAt = now;
+    const sending = this.#deliver(notices, now);
+    this.#sending = Promise.all([this.#sending, sending]).then(() => undefined);
+    return this.#sending;
+  }
+
+  async #deliver(notices: readonly Waiting[], now: number): Promise<void> {
     const { id, spec } = this.#record;
     const messages = notices.flatMap((notice) => notice.messages);
     const delivered = await this.#tell(watchOutputText(id, spec.description, messages));
@@ -407,7 +418,8 @@ export class WatchJudge {
     if (!this.#ended) this.#host.report(this.#record);
   }
 
-  /** Send what is gathered now, whatever the waits: the registration ends. */
+  /** Send what is gathered now, whatever the waits, and wait for every
+   * send begun to go in, be recorded and reported: the registration ends. */
   async #flush(now: number): Promise<void> {
     this.#close(now);
     this.#sendTimer?.cancel();
