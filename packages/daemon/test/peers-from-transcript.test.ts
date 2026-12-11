@@ -113,11 +113,11 @@ async function inProcess(): Promise<InProcessDaemon> {
   return ctx;
 }
 
-/** A row going into `c`'s session's conversation, as its hooks module pushes it (transcript_push): the session working. */
+/** A row going into an agent's conversation in `c`'s session, as its hooks module pushes it (transcript_push): the session working, at the push's time (an agent's file is not the session's reading, DR-0053 §3). */
 async function pushARow(c: TestClient): Promise<void> {
   await c.requestOk({
     op: "transcript_push",
-    rows: [{ uuid: crypto.randomUUID(), door: "response", message: {} }],
+    rows: [{ uuid: crypto.randomUUID(), door: "response", agent_id: "a1", message: {} }],
   });
 }
 
@@ -176,7 +176,7 @@ describe("peers rows from the transcript", () => {
     expect(filled).toEqual([[A], [A, B], [A, B, C]]);
   });
 
-  // The session worked (a row went into its conversation) while its transcript was waiting to be read: the read's time is older than that, and is not taken.
+  // The session worked (a row went into an agent's conversation) while its transcript was waiting to be read: the read's time is older than that, and is not taken.
   test("the transcript's time does not replace a newer live activity", async () => {
     const ctx = await inProcess();
     const dir = tmp("ccmsg-pft-");
@@ -184,10 +184,7 @@ describe("peers rows from the transcript", () => {
     const release = holdReads(ctx);
     const file = transcriptOf(dir, A, turnLines(T1, "claude-fable-5-2", "low", T2));
     const a = await sessionConn(ctx, A, { transcript_path: file });
-    await a.requestOk({
-      op: "transcript_push",
-      rows: [{ uuid: crypto.randomUUID(), door: "response", message: {} }],
-    });
+    await pushARow(a);
     const live = rowOf((await user.requestOk({ op: "peers" })).peers, A)?.last_activity_at;
     expect(live).toBeDefined();
     expect(Date.parse(live ?? "")).toBeGreaterThan(Date.parse(T2));

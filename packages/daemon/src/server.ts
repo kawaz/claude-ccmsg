@@ -158,6 +158,7 @@ import {
   sessionUserInputFold,
   type SessionUserInputStore,
 } from "./session-user-input.ts";
+import { sessionActivityFold } from "./session-activity.ts";
 import { createNetworkWatch, fileNetworkSource, type NetworkWatch } from "./network-watch.ts";
 import { holdTestLifeline, type TestLifeline } from "./test-lifeline.ts";
 import { createKeyedSerial, createSerial, type KeyedSerial, type Serial } from "./serial.ts";
@@ -473,7 +474,7 @@ interface SessionEntry {
    * value that jumps on every reconnect). Only forgetting the sid (see
    * forgetSession) followed by a fresh hello resets it. */
   connectedAt: string;
-  /** ISO time the session last did something (DR-0053 §3): the latest of the transcript's own timestamps, read when the daemon first knew the session (fromTranscript), and the requests by which the session worked since (ACTIVITY_OPS, stamped at handleOneRequest's end). Unset while neither has said anything. Never moves back: a read older than what the daemon holds is not taken. */
+  /** ISO time the session last did something (DR-0053 §3): the latest of the times of the transcript's rows of the conversation, read when the daemon first knew the session (fromTranscript) and as the reading of a live session's transcript folds them (session-activity.ts), the pushes of its agents' rows, and the requests by which the session worked since (ACTIVITY_OPS, stamped at handleOneRequest's end). Unset while neither has said anything. Never moves back: a read older than what the daemon holds is not taken. */
   lastActivityAt?: string;
   /** The whole read of the session's transcript (transcript-facts.ts), queued once the daemon knows the session and where its transcript is, and done once per entry (queueTranscriptFacts). Absent until queued, and again after a read that found no file there yet or whose file the entry no longer names, so that the next event queues it again. */
   fromTranscript?: { state: "queued" } | { state: "read"; facts: TranscriptFacts };
@@ -883,6 +884,11 @@ export function createDaemon(host: DaemonHost): Daemon {
         (sid) => sessionErrorFold(daemon.sessionErrors, sid, () => broadcastSessionErrors(daemon)),
         (sid) =>
           sessionUserInputFold(daemon.sessionUserInputs, sid, () => maybeBroadcastPeers(daemon)),
+        (sid) =>
+          sessionActivityFold(
+            (at) => movedActivity(daemon, sid, at),
+            () => maybeBroadcastPeers(daemon),
+          ),
         (sid) => sayUnreadFold(daemon.sayUnread, sid, () => broadcastSayUnread(daemon)),
         (sid) => permitFold(daemon.permits, sid, () => permitsMoved(daemon)),
       ],
@@ -3652,14 +3658,19 @@ async function handleOneRequest(
   // The single choke point for "this sid did something" (DR-0053 §3): a request of the session's own work (ACTIVITY_OPS) moves its last activity once it is done. The push that carries it waits (maybeBroadcastPeers).
   const id = conn.identity;
   if (id && id.role === "session" && ACTIVITY_OPS.has(request.op)) {
-    const entry = daemon.sessions.get(id.sid);
-    if (entry) {
-      // Never back: a time read off the transcript can be ahead of this daemon's clock.
-      const now = nowIso();
-      if (isLater(now, entry.lastActivityAt)) entry.lastActivityAt = now;
-      maybeBroadcastPeers(daemon);
-    }
+    if (movedActivity(daemon, id.sid, nowIso())) maybeBroadcastPeers(daemon);
   }
+}
+
+/** Move session `sid`'s last activity (DR-0053 §3) to `at` when that is later
+ * than what it holds, answering whether it moved. Never back: a time read off
+ * the transcript can be ahead of this daemon's clock. The push that carries a
+ * move is the caller's (maybeBroadcastPeers). */
+function movedActivity(daemon: Daemon, sid: string, at: string): boolean {
+  const entry = daemon.sessions.get(sid);
+  if (entry === undefined || !isLater(at, entry.lastActivityAt)) return false;
+  entry.lastActivityAt = at;
+  return true;
 }
 
 /** What a session's hello says of the session (role "session"), as the
@@ -3753,11 +3764,10 @@ async function sessionIdentityOf(
   };
 }
 
-/** The requests by which a session works, which move its `last_activity_at` (DR-0053 §3): rows going into its conversation (`transcript_push`, its hooks module's), and what its agent asks of ccmsg (a message, a notice, the peers to send to, a launch, a request for permission). Each of these is a row of the session's transcript too. The rest is not the session working: a hello is a client connecting, `module_hello` and `sidecar_reply` are a session's hooks module naming its run (again whenever the daemon starts) and answering what the daemon asked, `session_facts` is what the module knows (also sent when a person changes an override from the webui), and the reads (ping, peers, read, ...) change nothing.
+/** The requests by which a session works, which move its `last_activity_at` to when they are done (DR-0053 §3): what its agent asks of ccmsg (a message, a notice, the peers to send to, a launch, a request for permission). Each of these is a row of the session's transcript too. The rows going into its conversation (`transcript_push`) move it otherwise: the main thread's by their own times as the transcript's reading folds them (session-activity.ts), so the rows a restart writes beside the conversation do not count, and an agent's (in a file of its own) by the push's time (the `transcript_push` case). The rest is not the session working: a hello is a client connecting, `module_hello` and `sidecar_reply` are a session's hooks module naming its run (again whenever the daemon starts) and answering what the daemon asked, `session_facts` is what the module knows (also sent when a person changes an override from the webui), and the reads (ping, peers, read, ...) change nothing.
  *
  * Design rationale: a list of what counts rather than of what does not, so an op added later moves no one's idle time until it is put here. */
 const ACTIVITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
-  "transcript_push",
   "send_message",
   "notify",
   "peer_list",
@@ -6420,6 +6430,11 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       }
       for (const [agentId, ofAgent] of agentUuids) {
         relayPushedToAgent(daemon.transcriptRelay, sid, agentId, ofAgent);
+      }
+      // An agent's row is the session working (DR-0053 §3): its file is not
+      // the session's reading, so the push's time stands for the row's.
+      if (agentUuids.size > 0 && movedActivity(daemon, sid, nowIso())) {
+        maybeBroadcastPeers(daemon);
       }
       // Rows went into the conversation, so its file is there now if it was not when last looked at (DR-0053 §1).
       const pushedFor = daemon.sessions.get(sid);

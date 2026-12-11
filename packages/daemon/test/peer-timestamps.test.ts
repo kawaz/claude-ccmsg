@@ -1,8 +1,9 @@
 // peers の connected_at / last_activity_at (webui セッションリストの安定ソート +
 // idle 時間表示の元データ): connected_at はこの daemon プロセスで sid のエントリが
 // 最初に作られた時刻で再接続しても変わらない。last_activity_at はそのセッションが
-// 仕事をした request (会話に行が入った transcript_push、エージェントの ccmsg の
-// tool の request) で進み、接続 (hello)・module の run の名乗り (module_hello)・読む
+// 仕事をした request (agent の会話に行が入った transcript_push、エージェントの
+// ccmsg の tool の request) で進み (main thread の行は transcript の行の時刻で
+// 進む。session-activity.test.ts)、接続 (hello)・module の run の名乗り (module_hello)・読む
 // だけの request (ping 等) では進まない (DR-0053 §3)。daemon が起動し直すと
 // module は名乗り直し、CLI はコマンドのたびに hello するので、それらを活動と
 // 数えると経過時間が「再起動からの時間」「最後の接続からの時間」になってしまう。
@@ -20,11 +21,11 @@ import {
 } from "./helpers.ts";
 import { PROTOCOL_VERSION } from "@ccmsg/protocol";
 
-/** A row going into `c`'s session's conversation, as its hooks module pushes it (transcript_push): the session working. */
+/** A row going into an agent's conversation in `c`'s session, as its hooks module pushes it (transcript_push): the session working, at the push's time. A main-thread row moves it by its own time as the transcript's reading folds it (session-activity.test.ts). */
 async function pushARow(c: TestClient): Promise<void> {
   await c.requestOk({
     op: "transcript_push",
-    rows: [{ uuid: crypto.randomUUID(), door: "response", message: {} }],
+    rows: [{ uuid: crypto.randomUUID(), door: "response", agent_id: "a1", message: {} }],
   });
 }
 
@@ -60,7 +61,7 @@ describe("peers timestamps", () => {
     }
   });
 
-  test("会話に行が入る request (transcript_push) のたびに last_activity_at が進む (connected_at は不変)", async () => {
+  test("agent の会話に行が入る request (transcript_push) のたびに last_activity_at が進む (connected_at は不変)", async () => {
     const ctx = await startInProcessDaemon();
     try {
       const c = await sessionConn(ctx, A);

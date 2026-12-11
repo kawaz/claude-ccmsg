@@ -20,7 +20,7 @@
 // nothing more than the JSON.
 import * as v from "valibot";
 import { JsonValueSchema } from "./json-value.ts";
-import { jsonText, otherThan, type Output } from "./parse.ts";
+import { jsonText, otherThan, type Output, parseWith } from "./parse.ts";
 import { AttachmentSchema, OriginSchema } from "./transcript-attachment.ts";
 import { ContentBlockSchema } from "./transcript-content.ts";
 
@@ -93,6 +93,33 @@ export const TranscriptRowActivitySchema = v.looseObject({
 });
 export type TranscriptRowActivity = Output<typeof TranscriptRowActivitySchema>;
 export const TranscriptRowActivityLineSchema = jsonText(TranscriptRowActivitySchema);
+
+/** Whether `row` is one Claude Code writes beside the conversation, which no
+ * turn ran on (DR-0053 §3, DR-0054 §4): the queue's records (what the queue
+ * delivers to the conversation is a row of its own), a row kept in the
+ * transcript only (not handed to the model), and a SessionStart hook's record
+ * (the process starting). A restart writes these as the process stops and the
+ * new one starts. */
+function besideConversation(row: TranscriptRowActivity): boolean {
+  return (
+    row.type === "queue-operation" ||
+    row.queueTranscriptOnly === true ||
+    (row.type === "attachment" && row.attachment?.hookEvent === "SessionStart")
+  );
+}
+
+/** The time of transcript line `line` when it is a row of the conversation:
+ * the time the conversation moved. Undefined for a row beside it
+ * (besideConversation), a row without a time and a line that is not a row. A
+ * row whose fields that would tell it apart do not read counts as the
+ * conversation's. The one rule by which the webui's mark of the time since
+ * the last turn and the daemon's `last_activity_at` read rows. */
+export function conversationRowTime(line: string): string | undefined {
+  const row = parseWith(TranscriptRowActivityLineSchema, line);
+  if (row.ok) return besideConversation(row.value) ? undefined : row.value.timestamp;
+  const stamped = parseWith(TranscriptRowTimestampLineSchema, line);
+  return stamped.ok ? stamped.value.timestamp : undefined;
+}
 
 // --- messages ---------------------------------------------------------------------
 

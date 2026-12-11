@@ -1,14 +1,19 @@
 // What a session's transcript says of the session as of its last line, read once, whole, when the daemon first knows the session and where its transcript is (DR-0053): when it last did something, when a person last put something into it, and the model and effort its main thread last ran at. These are the values the Sessions list shows for every row, and a daemon that has just started, or a session without a hooks module, has no other source for them.
 //
 // The read is the same quantity the live sources hold, taken from the same rows: the user-input judgment is session-user-input.ts' (the live fold's), and the model and effort are read as session-search.ts reads a session's launch context. Nothing here decides what a row means on its own.
-import { errorText, parseWith, TranscriptRowTimestampLineSchema } from "@ccmsg/protocol";
+import {
+  conversationRowTime,
+  errorText,
+  parseWith,
+  TranscriptRowTimestampLineSchema,
+} from "@ccmsg/protocol";
 import { launchContextFromRow } from "./session-search.ts";
 import { userInputAtOfLine } from "./session-user-input.ts";
 import { scanTranscriptLines } from "./transcript.ts";
 
 /** What one whole read of a transcript found. A value the transcript has no row for is absent. */
 export interface TranscriptFacts {
-  /** The latest `timestamp` of the rows that carry one. The metadata rows Claude Code keeps appending (titles, modes, the last prompt, cost state) carry none, so the file's last line is often not the last activity. */
+  /** The latest `timestamp` of the rows of the conversation (protocol's conversationRowTime: not the rows a restart writes beside it). The metadata rows Claude Code keeps appending (titles, modes, the last prompt, cost state) carry none, so the file's last line is often not the last activity. */
   lastActivityAt?: string;
   /** The latest timestamp of a row the live fold counts as a person's input (classifyUserInputRow). */
   lastUserInputAt?: string;
@@ -40,7 +45,7 @@ export async function readTranscriptFacts(file: string): Promise<TranscriptFacts
         unreadableLines++;
         return;
       }
-      const at = head.value.timestamp;
+      const at = conversationRowTime(line);
       if (at !== undefined && isLater(at, facts.lastActivityAt)) facts.lastActivityAt = at;
       // Every line goes through the row's own parse: a substring test on `"assistant"` would miss a row written with spaces in its JSON, and one read of each session's file is not worth that risk.
       const engine = launchContextFromRow(line);

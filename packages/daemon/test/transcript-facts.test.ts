@@ -1,7 +1,7 @@
 // The whole read of a session's transcript (DR-0053 §3): what it says of the session as of its last line, for the Sessions list's row when the daemon first knows the session.
 //
 // 何を保証するか:
-//   - 最後の活動時刻 = timestamp を持つ行の最大。transcript の最後の行は timestamp を持たない metadata 行 (custom-title / last-prompt / cost-state 等。Claude Code が末尾近くに繰り返し書く) であることが多いので、「最後の行」ではなく「timestamp を持つ行」で取る
+//   - 最後の活動時刻 = timestamp を持つ会話の行の最大 (queue の出し入れの記録・transcript だけに記録された行・SessionStart の hook の記録は会話の行ではない。protocol の conversationRowTime)。transcript の最後の行は timestamp を持たない metadata 行 (custom-title / last-prompt / cost-state 等。Claude Code が末尾近くに繰り返し書く) であることが多いので、「最後の行」ではなく「timestamp を持つ行」で取る
 //   - model / effort = main thread の、Claude Code 自身の行 (`<synthetic>`) でない最後の assistant 行の `message.model` と行直下の `effort` の組。 subagent の行 (isSidechain) はそのセッション自身の model ではない。effort を書かない版の行なら model だけ (前の行の effort を組み合わせない)
 //   - 最終プロンプト時刻 = live の fold と同じ判定 (classifyUserInputRow) で人の入力とされた行の timestamp の最大。後ろにある task-notification 等は人の入力ではない
 //   - 読めない行は飛ばして数え、読める行から値を取る。空のファイルは値なし、ファイルが無ければ読めなかったと答える (reject しない)
@@ -12,6 +12,7 @@ import type { JsonObject } from "@ccmsg/protocol";
 import { isLater, readTranscriptFacts } from "../src/transcript-facts.ts";
 import {
   assistantRow,
+  attachmentRow,
   customTitleRow,
   line,
   metadataRow,
@@ -86,15 +87,50 @@ describe("readTranscriptFacts", () => {
     });
   });
 
-  // The maximum, not the last seen: a resumed or forked session can have an older turn spliced in behind a newer one. A queue-operation (a prompt typed during a turn) has a timestamp and counts as activity too.
+  // The maximum, not the last seen: a resumed or forked session can have an older turn spliced in behind a newer one.
   test("the last activity is the maximum timestamp, not the last one written", async () => {
     const file = transcript([
       answered("claude-opus-5", "high", T2),
-      queueOperationRow({ timestamp: T4 }),
+      typed("next", T4),
       answered("claude-opus-5", "high", T1),
     ]);
     const read = await readTranscriptFacts(file);
     expect(read.kind === "read" && read.facts.lastActivityAt).toBe(T4);
+  });
+
+  // A restart writes rows that are not the conversation's (DR-0053 §3): the stopping process queues the notices of the tasks it kills, the new one runs its SessionStart hooks and keeps the notice of the tasks it found stopped in the transcript only. The last activity is the conversation's last row before them.
+  test("the last activity is the conversation's, not the rows a restart writes", async () => {
+    const notice = "<task-notification>\n<status>stopped</status>\n</task-notification>";
+    const file = transcript([
+      typed("go", T1),
+      answered("claude-fable-5-2", "low", T2),
+      queueOperationRow({ content: notice, timestamp: T3 }),
+      queueOperationRow({ operation: "dequeue", timestamp: T3 }),
+      attachmentRow(
+        {
+          type: "hook_success",
+          hookName: "SessionStart:resume",
+          hookEvent: "SessionStart",
+          toolUseID: "t",
+          content: "",
+          command: "hook.sh",
+          exitCode: 0,
+          durationMs: 5,
+          stdout: "",
+          stderr: "",
+        },
+        { timestamp: T4 },
+      ),
+      userContentRow(notice, {
+        promptSource: "system",
+        origin: { kind: "task-notification" },
+        queueTranscriptOnly: true,
+        timestamp: T4,
+      }),
+      metadataRow("last-prompt", { lastPrompt: "go", leafUuid: "u" }),
+    ]);
+    const read = await readTranscriptFacts(file);
+    expect(read.kind === "read" && read.facts.lastActivityAt).toBe(T2);
   });
 
   // The model and effort are the main thread's last ones: the turn switched model and effort midway, a subagent's row (isSidechain) and Claude Code's own error row (`<synthetic>`) come after it, and neither is the session running as something.

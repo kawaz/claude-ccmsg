@@ -175,7 +175,7 @@ kawaz の決定 (上の Decision) で決まっていなかった点を、統括�
 ### 10. 根の main の行
 
 - model と effort は、状態行の ctx 行 (DR-0020 Addendum 2026-10-25) と同じ出どころ
-- dur はセッションの最後の活動からの経過
+- dur はセッションの最後の活動からの経過 (`last_activity_at`、[DR-0053](./DR-0053-session-row-values-from-transcript.md) §3。再起動で書かれる行では動かないので、再起動の直後も最後の会話からの経過になり、§5 の 30 分の規則にもその時刻で掛かる)
 - `{name}` は `main`
 - main は inactive でも常に出す
 

@@ -1,6 +1,6 @@
 # DR-0053: SESSIONS 行の値は daemon がセッションを認知した時点で transcript 通読により補完し、live 値と同じフィールドへ流す
 
-- Status: Accepted (2026-11-16、kawaz 指示) — ✅ 実装済み (`packages/daemon/src/transcript-facts.ts` の `readTranscriptFacts`、daemon の `queueTranscriptFacts` / `takeTranscriptFacts`、活動の op の一覧 `ACTIVITY_OPS`、`last_activity_at` の push を待たせる `PEERS_ACTIVITY_PUSH_MS`、`PeerInfo.model` / `.effort`、webui の `resolveModelEffort` の peers の候補)
+- Status: Accepted (2026-11-16、kawaz 指示) — ✅ 実装済み (`packages/daemon/src/transcript-facts.ts` の `readTranscriptFacts`、daemon の `queueTranscriptFacts` / `takeTranscriptFacts`、活動の op の一覧 `ACTIVITY_OPS`、live の行の fold `session-activity.ts` の `sessionActivityFold`、会話の行の判定 protocol の `conversationRowTime`、`last_activity_at` の push を待たせる `PEERS_ACTIVITY_PUSH_MS`、`PeerInfo.model` / `.effort`、webui の `resolveModelEffort` の peers の候補)
 - Date: 2026-11-16
 
 ## Context
@@ -65,14 +65,17 @@ daemon が未読の sid を知り `transcript_path` が確定した時点で 1 �
 
 `readTranscriptFacts` が 1 回の走査で 3 つの値を抽出する:
 
-- **最後の活動時刻**: `timestamp` を持つ全行の最大値。末尾には `timestamp` 無しの metadata 行 (`custom-title`、`agent-name`、`last-prompt`、`cost-state` 等) が並ぶことが多く、また resume / fork で古い turn が後ろに入ることもあるため「最終行」ではなく「`timestamp` 最大値」を採る
+- **最後の活動時刻**: `timestamp` を持つ会話の行の最大値。会話の行かどうかは protocol の `conversationRowTime` で判定し、webui の TL 末尾の最終ターンからの経過時間 ([DR-0054](./DR-0054-timeline-day-bands.md) §4) と同じ規則にする (queue の出し入れの記録 `type: "queue-operation"`、transcript だけに記録された行 `queueTranscriptOnly: true`、SessionStart の hook の記録 `attachment.hookEvent: "SessionStart"` を除き、見分ける欄が読めない行は会話の行として扱う)。再起動 (人の再起動・resume、[DR-0079](./DR-0079-auto-restart-stale-sessions.md) の prompt 無しの resume) で書かれる行で経過時間が再起動からの時間にならないようにする (kawaz 2026-12-11「再起動からの時間なんて全く興味ないです」)。末尾には `timestamp` 無しの metadata 行 (`custom-title`、`agent-name`、`last-prompt`、`cost-state` 等) が並ぶことが多く、また resume / fork で古い turn が後ろに入ることもあるため「最終行」ではなく「`timestamp` 最大値」を採る
 - **最終時点の model / effort**: sidechain でも `<synthetic>` でもない最後の `type: "assistant"` 行から、Session Search と共通の `launchContextFromRow` で `message.model` と行直下 `effort` の組を取る (`effort` 無し行に前行の `effort` を混ぜない)
 - **最終プロンプト時刻**: live fold と同一関数 (`session-user-input.ts` の `userInputAtOfLine` / `classifyUserInputRow`) でユーザ入力と判定された行の `timestamp` 最大値 (task-notification・peer 中継・`tool_result` を除外)。ツールの実行中にユーザが入力したプロンプトの `queued_command` の attachment の行 (`origin.kind:"human"`) は、Timeline がユーザの吹き出しとして表示する判定 (protocol の `queuedPersonPrompt`) と同じ判定で含め、行の `timestamp` (キューへの投入の時刻) を使う
 
-`last_activity_at` の供給元は通読値と次の活動リクエスト (`ACTIVITY_OPS`) の 2 つとし、現在値より新しい場合のみ更新する (別端末の時計進み等による逆行を防ぐ):
+`last_activity_at` の供給元は次の 4 つとし、現在値より新しい場合のみ更新する (別端末の時計進み等による逆行を防ぐ):
 
-- **活動として数える op (`ACTIVITY_OPS`)**: `transcript_push`、`send_message`、`notify`、`peer_list`、`launch_tool`、`permit_request`
-- **活動とみなさない op**: `hello` (接続のみ)、`sidecar_hello` (daemon 再起動時の再名乗りで経過時間がリセットされるのを防ぐ)、`sidecar_reply` (daemon 起点の応答)、`session_facts` (webui の上書き操作でも飛ぶため。turn は `transcript_push` で数える)、読み取り専用 op (`ping`、`peers`、`read` 等)
+- **通読値**: 上の最後の活動時刻
+- **live の transcript の行**: module のあるセッションで、`transcript_push` を受けて daemon が読み進めた main thread の行 (DR-0045 §5 の fold、`session-activity.ts`) を、通読と同じ `conversationRowTime` で判定し、会話の行の `timestamp` を採る。push の時刻ではなく行の時刻を使うのは、再起動の時に module が SessionStart の hook の記録や queue の行も push するため (実測 2026-12-11、event samples の `session.append:hook-context` に `origin.event: "SessionStart"` の行、`session.append:queue` に task-notification の行)。セッションが live になった時の先頭からの読み直し (catch-up) の行は採らず、それまでの値は通読値に任せる (§1 の通読が終わるまで活動を未確定とする判定、DR-0077 §8 を保つため)
+- **agent の行の push**: `transcript_push` のうち subagent・teammate の行 (`agent_id` あり、door が `queue` でないもの) は、そのファイルを読まないので push の時刻を採る
+- **活動として数える op (`ACTIVITY_OPS`)**: `send_message`、`notify`、`peer_list`、`session_tool`、`agy_run`、`agy_status`、`agy_abort`、`permit_request`、`comment_reply` (完了の時刻を採る)
+- **活動とみなさない op**: `hello` (接続のみ)、`sidecar_hello` (daemon 再起動時の再名乗りで経過時間がリセットされるのを防ぐ)、`sidecar_reply` (daemon 起点の応答)、`session_facts` (webui の上書き操作でも飛ぶため。turn は live の transcript の行で数える)、読み取り専用 op (`ping`、`peers`、`read` 等)
 - ホワイトリスト形式にすることで、将来の新規 op 追加時に意図せず経過時間が動くのを防ぐ
 
 ### 4. 値の置き場と live 値との優先順位
