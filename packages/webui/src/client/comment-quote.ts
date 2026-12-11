@@ -125,7 +125,7 @@ export interface Box {
 }
 
 /** The gap between a choice and the 💬 put by it, and between the 💬 and
- * the edges of what is seen. */
+ * the sides of what is seen. */
 const GAP = 4;
 
 /** Where a 💬 goes on the page. */
@@ -135,49 +135,30 @@ export interface ButtonPlace {
 }
 
 /** Where the two 💬 of a choice go (DR-0062 §3), one at each end, outside
- * it: at its start, above its first line, its middle at the start's column;
- * at its end, under its last line, its middle at the end's column. Kept
- * inside what is seen (`seen`) when near or past its edges. None at an end
- * whose line is not seen, unless neither end's is (a long choice whose middle
- * alone is seen: both, kept inside), and none at an end where what floats
- * over the page (`avoid`) is. Neither when none of the choice is seen.
- * `choice` is the choice's boxes in the order of its text, as a Range's
- * getClientRects gives them for a choice that starts and ends inside text
- * (its first box where it starts, its last where it ends). `size` is the
- * button's side. */
+ * it, always both: at its start, above its first line, its middle at the
+ * start's column; at its end, under its last line, its middle at the end's
+ * column. Across, each is kept inside what is seen (`seen`, its left and
+ * right) when near or past its sides; up and down, each stays by its line,
+ * off what is seen when its line is (a scroll brings it in). Null when the
+ * choice has no box. `choice` is the choice's boxes in the order of its
+ * text, as a Range's getClientRects gives them for a choice that starts and
+ * ends inside text (its first box where it starts, its last where it ends).
+ * `size` is the button's side. */
 export function choiceButtonPlaces(input: {
   choice: readonly Box[];
-  seen: Box;
-  avoid?: readonly Box[];
+  seen: Pick<Box, "left" | "right">;
   size: number;
-}): { start: ButtonPlace | null; end: ButtonPlace | null } {
+}): { start: ButtonPlace; end: ButtonPlace } | null {
   const { choice, seen, size } = input;
   const first = choice[0];
   const last = choice.at(-1);
-  const isSeen = (box: Box): boolean => box.bottom > seen.top && box.top < seen.bottom;
-  if (first === undefined || last === undefined || !choice.some(isSeen)) {
-    return { start: null, end: null };
-  }
-  const inside = (value: number, low: number, high: number): number =>
-    Math.max(low, Math.min(value, high));
-  const placed = (x: number, y: number): ButtonPlace => ({
-    left: inside(x - size / 2, seen.left + GAP, seen.right - GAP - size),
-    top: inside(y, seen.top + GAP, seen.bottom - GAP - size),
+  if (first === undefined || last === undefined) return null;
+  const placed = (x: number, top: number): ButtonPlace => ({
+    left: Math.max(seen.left + GAP, Math.min(x - size / 2, seen.right - GAP - size)),
+    top,
   });
-  // Field by field: a DOMRect's fields are its prototype's, not its own.
-  const free = (at: ButtonPlace): ButtonPlace | null =>
-    (input.avoid ?? []).some(
-      (box) =>
-        box.left < at.left + size &&
-        box.right > at.left &&
-        box.top < at.top + size &&
-        box.bottom > at.top,
-    )
-      ? null
-      : at;
-  const neitherSeen = !isSeen(first) && !isSeen(last);
   return {
-    start: isSeen(first) || neitherSeen ? free(placed(first.left, first.top - GAP - size)) : null,
-    end: isSeen(last) || neitherSeen ? free(placed(last.right, last.bottom + GAP)) : null,
+    start: placed(first.left, first.top - GAP - size),
+    end: placed(last.right, last.bottom + GAP),
   };
 }

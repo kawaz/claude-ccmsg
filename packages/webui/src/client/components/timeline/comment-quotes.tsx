@@ -450,38 +450,10 @@ function chosenIn(doc: Document, regions: WeakMap<Element, CommentTarget>): Chos
   }
 }
 
-/** What of the Timeline is seen: its scroller under its toolbar, within what
- * the screen shows (the keyboard of a phone takes the rest). */
-function seenOf(region: Element): Box {
-  const win = region.ownerDocument.defaultView;
-  const viewport = win?.visualViewport;
-  const scroller = region.closest(".timeline-view");
-  const box = scroller?.getBoundingClientRect();
-  const toolbar = scroller?.querySelector(".tl-toolbar")?.getBoundingClientRect();
-  const top = viewport?.offsetTop ?? 0;
-  const bottom = top + (viewport?.height ?? win?.innerHeight ?? 0);
-  return {
-    top: Math.max(toolbar?.bottom ?? box?.top ?? top, top),
-    bottom: Math.min(box?.bottom ?? bottom, bottom),
-    left: box?.left ?? 0,
-    right: box?.right ?? 0,
-  };
-}
-
-/** What floats over the Timeline, shown: the session's input button and
- * panel, the comment form, the 「↓先頭に移動↓」 at the bottom, and the side
- * panel's handle (and the panel, open). */
-const FLOATING =
-  ".session-input-fab, .session-input-panel, .tl-comment-float, .tl-bottom-pill, .tl-auto-open-handle, .tl-auto-open-float-open";
-/** What floats over the Timeline (choiceButtonPlaces' `avoid`). */
-export function floatingBoxes(doc: Document): DOMRect[] {
-  return shown(Array.from(doc.querySelectorAll(FLOATING)));
-}
-
-function shown(elements: readonly Element[]): DOMRect[] {
-  return elements
-    .map((el) => el.getBoundingClientRect())
-    .filter((box) => box.width > 0 && box.height > 0);
+/** What of the Timeline is seen across: its scroller's left and right. */
+function seenAcrossOf(region: Element): Pick<Box, "left" | "right"> {
+  const box = region.closest(".timeline-view")?.getBoundingClientRect();
+  return { left: box?.left ?? 0, right: box?.right ?? 0 };
 }
 
 /** Puts `button` at (`left`, `top`) of the page: it is position: fixed, whose
@@ -497,8 +469,8 @@ export function putAt(button: HTMLElement, left: number, top: number): void {
 
 /** The 💬 by a choice made in a bubble that can be commented on (DR-0062
  * §3): pressing either opens the comment form on the quote. They are outside
- * the choice at its two ends (choiceButtonPlaces), inside what of the
- * Timeline is seen. */
+ * the choice at its two ends (choiceButtonPlaces), inside the Timeline
+ * across, over what floats over it. */
 export function SelectionToolbar() {
   const comments = useContext(TimelineCommentsContext);
   const regions = comments?.regions;
@@ -510,8 +482,7 @@ export function SelectionToolbar() {
       place={(chosen) =>
         choiceButtonPlaces({
           choice: boxesOf(chosen.text),
-          seen: seenOf(chosen.region),
-          avoid: floatingBoxes(chosen.region.ownerDocument),
+          seen: seenAcrossOf(chosen.region),
           size: BUTTON_SIZE,
         })
       }
@@ -524,7 +495,7 @@ export function SelectionToolbar() {
 
 /** The 💬 by a choice (DR-0062 §3), one at each of its ends: `read` says
  * what the page's selection chooses that can be commented on (null:
- * nothing), `place` where the buttons go for it (null: none at that end),
+ * nothing), `place` where the buttons go for it (null: none),
  * and `press` opens its form, the same from either.
  *
  * They come out once the choice is made, not while it is being made: while a
@@ -549,7 +520,7 @@ export function ChoiceButtons<T>({
   press,
 }: {
   read: () => T | null;
-  place: (chosen: T) => { start: ButtonPlace | null; end: ButtonPlace | null };
+  place: (chosen: T) => { start: ButtonPlace; end: ButtonPlace } | null;
   press: (chosen: T) => void;
 }) {
   const [chosen, setChosen] = useState<T | null>(null);
@@ -571,8 +542,8 @@ export function ChoiceButtons<T>({
   const putNow = useEffectEvent(() => {
     if (chosen === null) return;
     const at = place(chosen);
-    putOrHide(startRef.current, at.start);
-    putOrHide(endRef.current, at.end);
+    putOrHide(startRef.current, at?.start ?? null);
+    putOrHide(endRef.current, at?.end ?? null);
   });
 
   useEffect(() => {

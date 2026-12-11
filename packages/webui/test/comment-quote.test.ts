@@ -82,33 +82,10 @@ describe("findQuote", () => {
   });
 });
 
-/** A box whose fields are getters of its class, as a DOMRect's are. */
-class RectLike {
-  constructor(
-    private readonly x: number,
-    private readonly y: number,
-    private readonly w: number,
-    private readonly h: number,
-  ) {}
-  get left(): number {
-    return this.x;
-  }
-  get right(): number {
-    return this.x + this.w;
-  }
-  get top(): number {
-    return this.y;
-  }
-  get bottom(): number {
-    return this.y + this.h;
-  }
-}
-
 describe("choiceButtonPlaces", () => {
   const seen = { top: 100, bottom: 900, left: 0, right: 1000 };
   const size = 44;
-  const places = (choice: readonly Box[], avoid?: readonly Box[]) =>
-    choiceButtonPlaces({ choice, seen, avoid, size });
+  const places = (choice: readonly Box[]) => choiceButtonPlaces({ choice, seen, size });
   // A choice of two lines: it starts in the middle of the first and ends in
   // the second.
   const twoLines = [
@@ -162,66 +139,37 @@ describe("choiceButtonPlaces", () => {
     });
   });
 
-  // 端の行が見えている所の下端・上端に近い時、見えている所の外に出さず内側に寄せる。
-  test("an end near the bottom or top of what is seen: kept inside it", () => {
+  // 縦は寄せない: 端の行が見えている所の上端・下端に近くても、その外にあっても (長い選択、選択ごと
+  // 画面の外)、💬 は常に両方を端の行に付けて置き、見えている所の外にあってよい (スクロールで見える)。
+  // 横だけ内側に寄せる。
+  test("up and down, each stays by its line, seen or not: both always, kept inside across only", () => {
     const low = [{ top: 860, bottom: 880, left: 0, right: 300 }];
     expect(places(low)).toEqual({
       start: { left: 4, top: 812 },
-      end: { left: 278, top: 852 },
+      end: { left: 278, top: 884 },
     });
     const high = [{ top: 110, bottom: 130, left: 300, right: 600 }];
     expect(places(high)).toEqual({
-      start: { left: 278, top: 104 },
+      start: { left: 278, top: 62 },
       end: { left: 578, top: 134 },
     });
-  });
-
-  // 片方の端の行が見えている所の外 (長い選択) なら、その端には置かず、見えている端だけに置く。
-  // 両方の端の行とも外で途中だけ見えていれば、両方とも内側に寄せて置く。
-  test("an end whose line is not seen: none there, the other only; neither seen: both kept inside", () => {
-    const endBelow = [
-      { top: 500, bottom: 520, left: 0, right: 1000 },
-      { top: 1480, bottom: 1500, left: 0, right: 400 },
-    ];
-    expect(places(endBelow)).toEqual({ start: { left: 4, top: 452 }, end: null });
-    const startAbove = [
-      { top: -500, bottom: -480, left: 300, right: 1000 },
-      { top: 500, bottom: 520, left: 0, right: 400 },
-    ];
-    expect(places(startAbove)).toEqual({ start: null, end: { left: 378, top: 524 } });
     const middleOnly = [
       { top: -500, bottom: -480, left: 300, right: 1000 },
       { top: 500, bottom: 520, left: 0, right: 1000 },
-      { top: 1480, bottom: 1500, left: 0, right: 400 },
+      { top: 1480, bottom: 1500, left: 0, right: 990 },
     ];
     expect(places(middleOnly)).toEqual({
-      start: { left: 278, top: 104 },
-      end: { left: 378, top: 852 },
+      start: { left: 278, top: -548 },
+      end: { left: 952, top: 1504 },
     });
-  });
-
-  test("none of the choice seen, or no choice: nowhere", () => {
     const below = [{ top: 950, bottom: 980, left: 0, right: 300 }];
-    expect(places(below)).toEqual({ start: null, end: null });
-    expect(places([])).toEqual({ start: null, end: null });
+    expect(places(below)).toEqual({
+      start: { left: 4, top: 902 },
+      end: { left: 278, top: 984 },
+    });
   });
 
-  // 浮いている物 (FAB・入力のパネル・コメントのフォーム等) と重なる端には置かず、もう片方だけ
-  // 置く。両方とも重なれば置かない。DOMRect の欄はプロトタイプの getter (自身の欄でない)。
-  test("what floats over one end: the other end only; over both: nowhere", () => {
-    const fab = new RectLike(150, 330, 56, 56);
-    expect(places(twoLines, [fab])).toEqual({ start: { left: 78, top: 252 }, end: null });
-    const toolbarLike = new RectLike(0, 240, 200, 60);
-    expect(places(twoLines, [toolbarLike])).toEqual({
-      start: null,
-      end: { left: 178, top: 344 },
-    });
-    const panel = { top: 240, bottom: 400, left: 0, right: 1000 };
-    expect(places(twoLines, [panel])).toEqual({ start: null, end: null });
-    // Away from both: no matter.
-    expect(places(twoLines, [new RectLike(900, 800, 56, 56)])).toEqual({
-      start: { left: 78, top: 252 },
-      end: { left: 178, top: 344 },
-    });
+  test("no choice: nowhere", () => {
+    expect(places([])).toBeNull();
   });
 });

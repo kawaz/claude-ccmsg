@@ -37,7 +37,6 @@ import {
   BUTTON_SIZE,
   ChoiceButtons,
   drawnTextOfAll,
-  floatingBoxes,
   offsetAt,
   rangeIn,
   sameMarks,
@@ -310,26 +309,17 @@ export function FileQuoteMarks({
   );
 }
 
-/** What of `region` is seen: within the viewer's scroller under its header,
- * within what the screen shows (the keyboard of a phone takes the rest), and
- * across, the inner box that holds its text (inside the scroller, before a
- * scroll bar of its own). */
-function seenOf(region: Element): Box {
-  const win = region.ownerDocument.defaultView;
-  const viewport = win?.visualViewport;
+/** What of `region` is seen across: the inner box that holds its text,
+ * within the viewer's scroller (before a scroll bar of its own). */
+function seenAcrossOf(region: Element): Pick<Box, "left" | "right"> {
   const scroller = region.closest(".file-viewer");
   const box = scroller?.getBoundingClientRect();
-  const header = scroller?.querySelector(".viewer-header")?.getBoundingClientRect();
   const own = region.getBoundingClientRect();
-  const top = viewport?.offsetTop ?? 0;
-  const bottom = top + (viewport?.height ?? win?.innerHeight ?? 0);
   const scrollerRight =
     scroller === null || box === undefined
       ? own.right
       : box.left + scroller.clientLeft + scroller.clientWidth;
   return {
-    top: Math.max(header?.bottom ?? box?.top ?? top, own.top, top),
-    bottom: Math.min(box?.bottom ?? bottom, own.bottom, bottom),
     left: Math.max(own.left, box?.left ?? own.left),
     right: Math.min(own.left + region.clientLeft + region.clientWidth, scrollerRight),
   };
@@ -349,7 +339,7 @@ let fileChoiceSeq = 0;
  * (DR-0062 §3, P9): pressing either opens the comment form on the quote (a
  * quote in a file: its path, the view, the text and what is around it, its
  * lines and column). As in the Timeline, they are outside the choice at its
- * two ends (choiceButtonPlaces), inside what of the view is seen, off what
+ * two ends (choiceButtonPlaces), inside the view across, over what
  * floats over the tab (the session's input, the comment form). */
 export function FileChoiceButtons({
   region,
@@ -388,8 +378,7 @@ export function FileChoiceButtons({
       place={(chosen) =>
         choiceButtonPlaces({
           choice: boxesOf(chosen.text),
-          seen: seenOf(region),
-          avoid: floatingBoxes(region.ownerDocument),
+          seen: seenAcrossOf(region),
           size: BUTTON_SIZE,
         })
       }
