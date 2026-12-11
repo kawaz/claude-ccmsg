@@ -7,8 +7,11 @@
 // The form has every field of a launch at once, each one of claude's options
 // (DR-0018 §3.2). Which combinations are refused, and why, is read off the
 // protocol's LaunchInputSchema: the form holds what the user entered, builds
-// the launch the schema reads, and sends only what the schema accepted.
+// the launch the schema reads, and sends only what the schema accepted. A new
+// session's effort, which a launch may leave to the launch command (DR-0078),
+// is asked for by the form itself (checkSessionCreatorForm).
 import {
+  LAUNCH_CHOOSE_MESSAGE,
   LaunchEffortSchema,
   LaunchInputSchema,
   LaunchModelSchema,
@@ -164,14 +167,22 @@ export type LaunchFormCheck =
     };
 
 export function checkSessionCreatorForm(form: SessionCreatorForm): LaunchFormCheck {
-  const read = parseWith(LaunchInputSchema, launchCandidate(form));
-  if (read.ok) return { ok: true, launch: read.value };
+  const candidate = launchCandidate(form);
+  const read = parseWith(LaunchInputSchema, candidate);
   const issues: Partial<Record<LaunchFormField, string>> = {};
   const general: string[] = [];
-  for (const issue of read.failure.issues) {
-    const field = LAUNCH_FORM_FIELDS.find((name) => name === issue.path);
-    if (field === undefined) general.push(issue.message);
-    else issues[field] ??= issue.message;
+  // The form's own rule: a new session's effort is chosen in the form (its
+  // select always offers one), not left to the launch command.
+  if (!formContinues(form) && candidate.effort === undefined) {
+    issues.effort = LAUNCH_CHOOSE_MESSAGE;
+  }
+  if (read.ok && issues.effort === undefined) return { ok: true, launch: read.value };
+  if (!read.ok) {
+    for (const issue of read.failure.issues) {
+      const field = LAUNCH_FORM_FIELDS.find((name) => name === issue.path);
+      if (field === undefined) general.push(issue.message);
+      else issues[field] ??= issue.message;
+    }
   }
   return { ok: false, issues, general };
 }

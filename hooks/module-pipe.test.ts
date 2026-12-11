@@ -488,7 +488,7 @@ describe("asking the daemon as the run (pipeOp)", () => {
     const toolOps = [
       "send_message",
       "peer_list",
-      "launch_tool",
+      "session_tool",
       "comment_reply",
       "agy_run",
       "agy_status",
@@ -502,7 +502,7 @@ describe("asking the daemon as the run (pipeOp)", () => {
     expect(PIPE_REPLY_WAIT_MS.agy_models).toBeGreaterThan(15_000);
     const { $, state, timers } = await named(namesOnly);
     const asks = [
-      pipeOp($, state, { op: "launch_tool", launch: { cwd: "/w", continue: true } }),
+      pipeOp($, state, { op: "session_tool", call: { op: "continue", cwd: "/w", prompt: "p" } }),
       pipeOp($, state, { op: "agy_run", run: { prompt: "p", description: "d", model: "flash" } }),
       pipeOp($, state, { op: "agy_abort", abort: { agyid: "c1" } }),
       pipeOp($, state, { op: "send_message", to: { session_id: SID }, text: "hi" }),
@@ -511,7 +511,7 @@ describe("asking the daemon as the run (pipeOp)", () => {
     ];
     await settle();
     expect(timers.filter((t) => !t.cancelled).map((t) => t.ms)).toEqual([
-      PIPE_REPLY_WAIT_MS.launch_tool,
+      PIPE_REPLY_WAIT_MS.session_tool,
       PIPE_REPLY_WAIT_MS.agy_run,
       PIPE_REPLY_WAIT_MS.agy_abort,
       PIPE_REPLY_WAIT_MS.send_message,

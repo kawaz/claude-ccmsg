@@ -353,9 +353,30 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
     { ok: true, session_id: SID, exit_code: 0, stdout: "o", stderr: "" },
     { ok: true, exit_code: 143, stdout: "", stderr: "" },
   ],
-  launch_tool: [
-    { ok: true, outcome: "done", session_id: SID, exit_code: 0, stdout: "o", stderr: "" },
-    { ok: true, outcome: "done", exit_code: 143, stdout: "", stderr: "" },
+  session_tool: [
+    {
+      ok: true,
+      outcome: "done",
+      result: { op: "launch", session_id: SID, exit_code: 0, stdout: "o", stderr: "" },
+    },
+    {
+      ok: true,
+      outcome: "done",
+      result: { op: "continue", exit_code: 143, stdout: "", stderr: "" },
+    },
+    {
+      ok: true,
+      outcome: "done",
+      result: {
+        op: "restart",
+        restarted: true,
+        session_id: SID,
+        exit_code: 0,
+        stdout: "",
+        stderr: "",
+      },
+    },
+    { ok: true, outcome: "done", result: { op: "stop", terminated: false } },
     { ok: true, outcome: "running" },
   ],
   agy_run: [

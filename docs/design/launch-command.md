@@ -54,7 +54,7 @@ flowchart LR
 - **組み合わせ検証済み**: daemon は事前に整合性を検証してから渡す。`continue` と `resume` は同時に来ない、`fork_session` は `continue` か `resume` との併用時のみ来る、新規には必ず `model` と `effort` が入る
 - **`resume` / `continue` 時の `model` と `effort`**: `resume` (fork を含む) で依頼に無い `model` / `effort` は、daemon が対象セッションの現在値 (セッション通しの上書きを含む) で補完する ([DR-0018](../decisions/DR-0018-session-launcher.md) §3.2「resume の model / effort」)。ただし daemon がどこからも取得できなかった欄と、依頼で別 model を指定しつつ `effort` を省略した場合の `effort` は未指定のまま届く。`continue` では対象セッションを daemon が特定できないため補完しない (DR-0018 §3.2)。いずれも起動コマンド側で補う (下記「model / effort の補完」)
 - **任意フィールドの既定値**: 未指定時の値 (model ごとの既定 effort、リポ名と日時からのセッション名、既定 prompt 等) は起動コマンドが決める
-- **`settings` ファイルの性質**: 中身は `{"autoMode": {...}}` のみで、内容からファイル名が決まり生成後は不変。新規・`continue`・`resume`・fork・再起動のすべてに、依頼者を問わず付与される。daemon のみが付与するフィールドであり、呼び出し元 (webui フォーム、tool `launch`) からは渡せない。`project-auto-mode.json` が読めない場合や settings ファイルを書き出せない場合、daemon は起動を拒否 (`project_auto_mode_unreadable`) し、起動コマンドを呼ばない
+- **`settings` ファイルの性質**: 中身は `{"autoMode": {...}}` のみで、内容からファイル名が決まり生成後は不変。新規・`continue`・`resume`・fork・再起動のすべてに、依頼者を問わず付与される。daemon のみが付与するフィールドであり、呼び出し元 (webui フォーム、tool `session`) からは渡せない。`project-auto-mode.json` が読めない場合や settings ファイルを書き出せない場合、daemon は起動を拒否 (`project_auto_mode_unreadable`) し、起動コマンドを呼ばない
 - **未知の入力への対応**: 未知のフィールドや型の合わない値を受け取った場合は、推測で起動せず非 0 で終了し理由を stderr に書く。daemon が新フィールドを追加した際、古い起動コマンドが黙って無視して意図しない起動を行うのを防ぐためである。`settings` 未対応の自前コマンドは、autoMode に項目のあるプロジェクト起動時のみ非 0 で終了する (項目が無いプロジェクトでは `settings` は渡されない)
 
 ## 環境変数
@@ -63,7 +63,7 @@ daemon が起動コマンドの環境に上書きする変数。`clean_env` / `k
 
 | 変数 | 値 |
 |---|---|
-| `CCMSG_LAUNCH_REQUESTED_BY` | 依頼元: `user` (webui からのユーザ操作) または依頼元セッションの sid (エージェントによる tool `launch`)。ユーザとエージェントで cwd の信頼判定を分ける用途に使う |
+| `CCMSG_LAUNCH_REQUESTED_BY` | 依頼元: `user` (webui からのユーザ操作) または依頼元セッションの sid (エージェントによる tool `session` の起動・再起動、[DR-0078](../decisions/DR-0078-session-tool.md))。ユーザとエージェントで cwd の信頼判定を分ける用途に使う |
 | `TMPDIR` | OS の利用者ごとの一時ディレクトリ (macOS では `getconf DARWIN_USER_TEMP_DIR` の値、末尾に `/`)。該当機能が無い OS では `TMPDIR` を渡さない。daemon 自身の `TMPDIR` (daemon を起動した環境の一時置き場) は引き継がない ([DR-0018](../decisions/DR-0018-session-launcher.md) §3.1)。セッション専用の一時ディレクトリを使わせたい場合は、起動コマンド内で `TMPDIR` を export してから claude を起動する |
 
 ## claude の引数への写し方
@@ -155,7 +155,7 @@ daemon は関知せず、起動コマンド側で判断する事項。
 
 ## 関連
 
-- [DR-0018](../decisions/DR-0018-session-launcher.md) — 起動入力、op、daemon の手順、tool `launch`
+- [DR-0018](../decisions/DR-0018-session-launcher.md) — 起動入力、op、daemon の手順
 - [DR-0063](../decisions/DR-0063-project-auto-mode.md) — プロジェクトごとの autoMode と `settings` ファイル
 - [findings 2026-10-25-fork-with-session-id](../findings/2026-10-25-fork-with-session-id.md) — `--fork-session` と `--session-id` の併用、`--session-id` を拒む組み合わせ
 - [findings 2026-10-30-launch-prompt-on-stdin](../findings/2026-10-30-launch-prompt-on-stdin.md) — stdin の prompt が対話の claude の最初の prompt になること、pipe 渡しで detach 後に欠損すること

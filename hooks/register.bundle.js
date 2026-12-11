@@ -1978,7 +1978,7 @@ function launchMakesSession(launch) {
 }
 var LAUNCH_CHOOSE_MESSAGE = "選んでください (continue も resume も無い新規の起動では必須)";
 var NEEDS_SOURCE = "continue か resume と一緒に指定する";
-var LaunchInputSchema = pipe(LaunchFieldsSchema, forward(partialCheck([["continue"], ["resume"]], (launch) => !(launch.continue === true && launch.resume !== undefined), "continue と resume は同時に指定できない"), ["resume"]), forward(partialCheck([["continue"], ["resume"], ["fork_session"]], (launch) => launch.fork_session !== true || launchContinues(launch), NEEDS_SOURCE), ["fork_session"]), forward(partialCheck([["continue"], ["resume"], ["model"]], (launch) => launchContinues(launch) || launch.model !== undefined, LAUNCH_CHOOSE_MESSAGE), ["model"]), forward(partialCheck([["continue"], ["resume"], ["effort"]], (launch) => launchContinues(launch) || launch.effort !== undefined, LAUNCH_CHOOSE_MESSAGE), ["effort"]));
+var LaunchInputSchema = pipe(LaunchFieldsSchema, forward(partialCheck([["continue"], ["resume"]], (launch) => !(launch.continue === true && launch.resume !== undefined), "continue と resume は同時に指定できない"), ["resume"]), forward(partialCheck([["continue"], ["resume"], ["fork_session"]], (launch) => launch.fork_session !== true || launchContinues(launch), NEEDS_SOURCE), ["fork_session"]), forward(partialCheck([["continue"], ["resume"], ["model"]], (launch) => launchContinues(launch) || launch.model !== undefined, LAUNCH_CHOOSE_MESSAGE), ["model"]));
 var LaunchCommandInputSchema = pipe(strictObject({
   ...LaunchFieldsSchema.entries,
   session_id: optional(SessionUuidSchema),
@@ -1991,23 +1991,6 @@ var SessionLaunchResponseSchema = object({
   stdout: string(),
   stderr: string()
 });
-var LaunchToolResponseSchema = variant("outcome", [
-  object({
-    ...SessionLaunchResponseSchema.entries,
-    outcome: literal("done")
-  }),
-  object({ ok: literal(true), outcome: literal("running") })
-]);
-var LaunchToolResponseTextSchema = jsonText(LaunchToolResponseSchema);
-function launchErrorText(error) {
-  if (error.code === "internal") {
-    return { started: "unknown", text: `起動したか確かめられなかった: ${error.msg}` };
-  }
-  return {
-    started: "no",
-    text: `ccmsg の daemon が起動を断ったので、起動していない (${error.code}): ${error.msg}`
-  };
-}
 
 var RequestOverrideSchema = object({
   model: optional(LaunchModelSchema),
@@ -2303,7 +2286,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 43 };
+var PROTOCOL_VERSION = { major: 2, minor: 44 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -3891,7 +3874,7 @@ var PIPE_REPLY_WAIT_MS = {
   session_facts: 1e4,
   send_message: TOOL_OP_WAIT_MS,
   peer_list: TOOL_OP_WAIT_MS,
-  launch_tool: TOOL_OP_WAIT_MS,
+  session_tool: TOOL_OP_WAIT_MS,
   permit_request: TOOL_OP_WAIT_MS,
   comment_reply: TOOL_OP_WAIT_MS,
   agy_models: 20000,
@@ -4618,36 +4601,35 @@ var SAY_DESCRIPTION = [
   "- 辞書は `${XDG_CONFIG_HOME:-~/.config}/ccmsg/say-dictionary.tsv`（`CCMSG_CONFIG_DIR` 設定時はその配下）に 1 行 `単語<TAB>読み` で書く。読みが崩れる語を見つけたら追記する（無ければ新規作成）。同梱辞書に上書き適用され、次の発声から反映される"
 ].join(`
 `);
-var LAUNCH_DESCRIPTION = [
-  "別の Claude Code セッションを起動する。worker の立ち上げや別セッションへの作業引き継ぎに使う。起動スクリプトを Bash から直接叩かず、本 tool 経由で設定済みの起動コマンドを実行する。",
+var SESSION_DESCRIPTION = [
+  "Claude Code のセッションを起動する・続きから開く・再起動する・止める。worker の立ち上げ、別セッションへの作業の引き継ぎ、自分のセッションの再起動（新しい版の plugin や tool をすぐ試す）、引き継ぎを終えた自分を閉じる、に使う。起動スクリプトや `claude` を Bash から直接叩かず、本 tool 経由で設定済みの起動コマンドを実行する。",
   "",
-  '例: { "cwd": "<絶対パス>", "model": "opus", "effort": "high", "name": "<セッション名>", "prompt": "<最初の指示>" }',
+  "例:",
   "",
-  "各フィールドは `claude` CLI オプションと同名（`fork_session` は `--fork-session`）。`cwd`（絶対パス）は必須。起動種別ごとの指定:",
+  '- 新規: { "op": "launch", "cwd": "<絶対パス>", "model": "opus", "effort": "high", "name": "<セッション名>", "prompt": "<最初の指示>" }',
+  '- cwd の最後のセッションを続きから開く: { "op": "continue", "cwd": "<絶対パス>" }',
+  '- 止まっているセッションを開く: { "op": "resume", "sid": "<session id>" }',
+  '- 動いているセッションを再起動: { "op": "restart", "sid": "<session id>" }',
+  '- 止める: { "op": "stop", "sid": "<session id>" }',
   "",
-  "- 新規セッション: `model`、`effort`",
-  "- `cwd` で最新のセッションを継続: `continue: true`",
-  "- 指定セッションを再開（id 不変）: `resume`（対象 session id）",
-  "- 指定セッションの履歴を複製して新規起動: `resume` + `fork_session: true`",
+  "- `launch`: `cwd`（絶対パス）・`model`・`prompt` は必須、`effort`・`name` は任意。`model` は簡易名（`mythos` / `fable` / `opus` / `sonnet` / `haiku`）またはフルモデル名（`claude-opus-5-5`、`opus[1m]` 等）で、指定そのまま起動コマンドへ渡る。`effort` は `low` / `medium` / `high` / `xhigh` / `max` で、省略すると起動コマンドが model ごとの既定を使う",
+  "- `continue`: `claude --continue` 相当。対象は「その `cwd` で最後に動いたセッション」で決まり、id では選べない。その `cwd` で動いているセッション（自分を含む）があると同じ会話を 2 つのプロセスで開くことになるので、その場合は使わず `resume`（止まっている時）か `restart`（動いている時）で id を指定する",
+  "- `resume`: `claude --resume <sid>` 相当。止まっているセッションを同じ id で開く。開く場所と名前はそのセッションの記録から決まる。動いているセッションは拒否される（`restart` を使う）",
+  "- `restart`: 動いているセッションを止めて、同じ id で開き直す。model と effort は今の値のまま変わらない",
+  "- `stop`: セッションを止める（終了の確認を越えるため SIGTERM を 2 回送る。強制終了 (SIGKILL) はしない）",
+  "- `continue`・`resume`・`restart` の `prompt` は開いた後の最初のプロンプト。省略すると `process resumed`",
+  "- `sid` は小文字 UUID 形式。各 op が受け取るフィールドは上の説明のとおりで、それ以外の op のフィールド（`resume` の `name`・`model` 等）を書くと実行前に拒否される",
+  "- 自分のセッションを `restart` / `stop` すると結果は返らない（呼んだ時点でこのプロセスが終わる）。`restart` で開き直したことは、開き直した後の最初のプロンプトで分かる。`stop` は呼んだ時点で終わるので、引き継ぎの送信・報告・Monitor 等の後始末を済ませてから呼ぶ",
+  "- 呼び出しは permission の確認を通る（auto mode では classifier が呼び出しの内容を見て判定する）。`prompt` は起動先でユーザの指示として解釈されるため、ユーザから依頼されていない指示を書かない",
   "",
-  "フィールドの規約:",
+  "結果:",
   "",
-  "- `model` は簡易名（`mythos` / `fable` / `opus` / `sonnet` / `haiku`）またはフルモデル名（`claude-opus-5-5`、`opus[1m]` 等）を指定そのまま起動コマンドへ渡す。`effort` は `low` / `medium` / `high` / `xhigh` / `max`",
-  "- `name` と `prompt` は全種別で任意指定できる（空文字不可）。省略時は起動コマンドの既定値を使う（組み込みの起動コマンドは `prompt` の省略時に prompt なしで起動し、起動先セッションは最初の入力を待つ）。`model` / `effort` も新規以外は任意",
-  "- `resume`（`fork_session` 併用含む）で `model` / `effort` を省略すると、そのセッションの現在の値で継続する。別 `model` を指定して `effort` を省略した場合は起動コマンドがその model の既定値を決める",
-  "- `continue` で `model` / `effort` を省略すると、対象セッションの最新記録から起動コマンドが補完する",
-  "- `resume` は小文字 UUID 形式。`fork_session` は元の履歴を先端まで複製する",
-  "- `continue` と `resume` は併用不可。`fork_session` は `continue` または `resume` と併用する。不正な組み合わせや未知のフィールドは実行前に拒否される",
-  "- 稼働中セッションに対して `resume` / `continue` を実行しない（同一会話へ 2 プロセスが書き込むことになる）。稼働中セッションがある `cwd` では `continue` ではなく `resume` で対象を明示し、稼働中セッションへの連絡は `mcp__ccmsg-v1__send` を使う",
-  "- `launch` は permission 確認を通らない。`prompt` は起動先セッションでユーザ指示として解釈されるため、ユーザから依頼されていない指示を書かない",
-  "",
-  "結果は起動コマンドの `{ session_id?, exit_code, stdout, stderr }` JSON で返る。起動が長引いた場合は「まだ終わっていない」と返り、完了後に結果 JSON が通知として会話へ届く（subagent 呼び出しならその subagent へ）。待機中に再実行しない。",
-  "",
-  "- `exit_code: 0` は起動コマンドの正常終了を意味し、セッションの起動完了までは保証しない。`mcp__ccmsg-v1__peers` に現れたことを確認してから起動完了と報告する",
-  "- `session_id` は新規起動または `fork_session` で `exit_code: 0` の場合のみ返る（通常の `continue` / `resume` では返らない）",
-  "- `exit_code` が 0 以外なら起動失敗（`session_id` なし）。理由は `stderr` を確認する",
-  "- `stdout` / `stderr` が長い場合は `output is <N> bytes, file: <path>` が返るため、該当ファイルを Read する",
-  "- 「起動したか確かめられなかった」と返った場合は、再実行前に `peers` で確認する"
+  "- `launch` / `continue` / `resume`: 起動コマンドの `{ session_id?, exit_code, stdout, stderr }`。`session_id` は `launch` で `exit_code: 0` の場合のみ返る。`exit_code: 0` は起動コマンドの正常終了であり、セッションの起動完了までは保証しない。`mcp__ccmsg-v1__peers` に現れたことを確かめてから起動したと報告する。0 以外は起動失敗（理由は `stderr`）",
+  "- `restart`: `{ restarted: true, session_id, exit_code, stdout, stderr }`。`exit_code` が 0 以外なら、止めたが開き直していない",
+  "- `stop`: `{ terminated }`。`false` は信号を送ったが止まったことを確かめられなかったことを示す（強制終了するかはユーザに委ねる）",
+  "- 長引いた場合は「まだ終わっていない」と返り、終わった時に結果がこの会話へ届く（subagent からの呼び出しならその subagent へ）。待つ間に呼び直さない",
+  "- `stdout` / `stderr` が長い場合は `output is <N> bytes, file: <path>` が返るので、そのファイルを Read する",
+  "- 「確かめられなかった」と返った場合は、呼び直す前に `peers` で確かめる"
 ].join(`
 `);
 var PERMIT_DESCRIPTION = [
@@ -5273,6 +5255,114 @@ var PermitPermissionApplyResponseSchema = object({
   applied_at: string()
 });
 
+var SESSION_RESUMED_PROMPT = "process resumed";
+var SessionOpSchema = picklist(["launch", "continue", "resume", "restart", "stop"]);
+var Launch = LaunchFieldsSchema.entries;
+var SidSchema = Launch.resume.wrapped;
+var CwdSchema = Launch.cwd;
+var PromptSchema = Launch.prompt.wrapped;
+var SessionFieldsSchema = object({
+  op: SessionOpSchema,
+  cwd: optional(CwdSchema),
+  model: Launch.model,
+  effort: Launch.effort,
+  name: Launch.name,
+  prompt: Launch.prompt,
+  sid: optional(SidSchema)
+});
+var NOT_FOR_THIS_OP = "この op には書けない field";
+var LaunchOpSchema = strictObject({
+  cwd: CwdSchema,
+  model: Launch.model.wrapped,
+  effort: Launch.effort,
+  name: Launch.name,
+  prompt: PromptSchema
+}, NOT_FOR_THIS_OP);
+var ContinueOpSchema = strictObject({ cwd: CwdSchema, prompt: Launch.prompt }, NOT_FOR_THIS_OP);
+var SidOpSchema = strictObject({ sid: SidSchema, prompt: Launch.prompt }, NOT_FOR_THIS_OP);
+var StopOpSchema = strictObject({ sid: SidSchema }, NOT_FOR_THIS_OP);
+var SessionCallSchema = variant("op", [
+  object({ op: literal("launch"), launch: LaunchInputSchema }),
+  object({ op: literal("continue"), cwd: CwdSchema, prompt: PromptSchema }),
+  object({ op: literal("resume"), sid: SidSchema, prompt: PromptSchema }),
+  object({ op: literal("restart"), sid: SidSchema, prompt: PromptSchema }),
+  object({ op: literal("stop"), sid: SidSchema })
+]);
+function readSessionCall(fields) {
+  const { op, ...rest } = fields;
+  switch (op) {
+    case "launch": {
+      const read = parseWith(LaunchOpSchema, rest);
+      if (!read.ok)
+        return read;
+      const launch = parseWith(LaunchInputSchema, read.value);
+      return launch.ok ? { ok: true, value: { op, launch: launch.value } } : launch;
+    }
+    case "continue": {
+      const read = parseWith(ContinueOpSchema, rest);
+      if (!read.ok)
+        return read;
+      const { cwd, prompt = SESSION_RESUMED_PROMPT } = read.value;
+      return { ok: true, value: { op, cwd, prompt } };
+    }
+    case "resume":
+    case "restart": {
+      const read = parseWith(SidOpSchema, rest);
+      if (!read.ok)
+        return read;
+      const { sid, prompt = SESSION_RESUMED_PROMPT } = read.value;
+      return { ok: true, value: { op, sid, prompt } };
+    }
+    case "stop": {
+      const read = parseWith(StopOpSchema, rest);
+      return read.ok ? { ok: true, value: { op, sid: read.value.sid } } : read;
+    }
+  }
+}
+var SessionToolResultSchema = variant("op", [
+  object({
+    op: picklist(["launch", "continue", "resume"]),
+    session_id: SessionLaunchResponseSchema.entries.session_id,
+    exit_code: SessionLaunchResponseSchema.entries.exit_code,
+    stdout: SessionLaunchResponseSchema.entries.stdout,
+    stderr: SessionLaunchResponseSchema.entries.stderr
+  }),
+  object({
+    op: literal("restart"),
+    restarted: literal(true),
+    session_id: SidSchema,
+    exit_code: SessionLaunchResponseSchema.entries.exit_code,
+    stdout: SessionLaunchResponseSchema.entries.stdout,
+    stderr: SessionLaunchResponseSchema.entries.stderr
+  }),
+  object({ op: literal("stop"), terminated: boolean() })
+]);
+var SessionToolResponseSchema = variant("outcome", [
+  object({ ok: literal(true), outcome: literal("done"), result: SessionToolResultSchema }),
+  object({ ok: literal(true), outcome: literal("running") })
+]);
+var SessionToolResponseTextSchema = jsonText(SessionToolResponseSchema);
+function sessionResultText(result) {
+  const { op: _op, ...fields } = result;
+  return JSON.stringify(fields);
+}
+function sessionErrorText(op, error) {
+  if (error.code === "internal") {
+    return { done: "unknown", text: `${op} が何をしたか確かめられなかった: ${error.msg}` };
+  }
+  if (op === "restart" && error.code === "launch_command_unavailable") {
+    return {
+      done: "stopped",
+      text: `restart はセッションを止めたが、起動コマンドを実行できず開き直していない (${error.code}): ${error.msg}`
+    };
+  }
+  const nothing = op === "stop" ? "止めていない" : op === "restart" ? "止めも開きもしていない" : "起動していない";
+  return {
+    done: "nothing",
+    text: `ccmsg の daemon が ${op} を断ったので、${nothing} (${error.code}): ${error.msg}`
+  };
+}
+
 var TOOL_INPUT_SCHEMAS = {
   send: {
     type: "object",
@@ -5313,9 +5403,19 @@ var TOOL_INPUT_SCHEMAS = {
       }
     }
   },
-  launch: {
+  session: {
     type: "object",
     properties: {
+      op: {
+        type: "string",
+        enum: [
+          "launch",
+          "continue",
+          "resume",
+          "restart",
+          "stop"
+        ]
+      },
       cwd: {
         type: "string"
       },
@@ -5346,25 +5446,19 @@ var TOOL_INPUT_SCHEMAS = {
           "max"
         ]
       },
-      continue: {
-        type: "boolean"
-      },
-      resume: {
-        type: "string",
-        description: "続けるセッションの id"
-      },
-      fork_session: {
-        type: "boolean"
-      },
       name: {
         type: "string"
       },
       prompt: {
         type: "string"
+      },
+      sid: {
+        type: "string",
+        description: "対象のセッションの id"
       }
     },
     required: [
-      "cwd"
+      "op"
     ]
   },
   permit: {
@@ -5653,9 +5747,9 @@ async function registerTools($, state) {
       isDeferred: true
     }),
     $.tool.register({
-      name: "launch",
-      description: LAUNCH_DESCRIPTION,
-      inputSchema: TOOL_INPUT_SCHEMAS.launch,
+      name: "session",
+      description: SESSION_DESCRIPTION,
+      inputSchema: TOOL_INPUT_SCHEMAS.session,
       isDeferred: true
     }),
     $.tool.register({
@@ -5753,49 +5847,51 @@ async function peersTool($, state, e) {
   const refusal = parseWith(RefusalTextSchema, asked.text);
   return `一覧を返せなかった: ${refusal.ok ? refusal.value.error.msg : asked.text}`;
 }
-var LaunchToolCallSchema = object(LaunchFieldsSchema.entries);
-var LAUNCH_UNCONFIRMED = "起動したか確かめられなかった。`peers` で確かめる";
 var CallerSchema3 = object({ agentId: optional(string()) });
-async function launchTool($, state, e) {
-  const call = parseWith(LaunchToolCallSchema, e);
-  if (!call.ok)
-    return notTheInput3("launch", call.failure.summary);
-  const read = parseWith(LaunchInputSchema, call.value);
+function sessionUnconfirmed(call) {
+  return call.op === "stop" ? "止まったか確かめられなかった。`peers` で確かめる" : `${call.op} が済んだか確かめられなかった。\`peers\` で確かめる`;
+}
+function sessionRunningText(call) {
+  const what = call.op === "restart" ? "再起動" : call.op === "stop" ? "停止" : "起動コマンド";
+  return `${what}がまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く`;
+}
+async function sessionTool($, state, e) {
+  const fields = parseWith(SessionFieldsSchema, e);
+  if (!fields.ok)
+    return notTheInput3("session", fields.failure.summary);
+  const read = readSessionCall(fields.value);
   if (!read.ok)
-    return notTheInput3("launch", read.failure.summary);
+    return notTheInput3("session", read.failure.summary);
+  const call = read.value;
   const caller = parseWith(CallerSchema3, e);
   const agentId = caller.ok ? caller.value.agentId : undefined;
   const asked = await askAsSession($, state, {
-    op: "launch_tool",
-    launch: read.value,
+    op: "session_tool",
+    call,
     ...agentId !== undefined ? { agent_id: agentId } : {}
   });
   switch (asked.kind) {
     case "no_daemon":
-      return asked.daemonSocket ? `ccmsg の daemon にまだ繋がっていないので、起動していない。${WAIT_FOR_DAEMON3}` : `ccmsg の daemon が居ないので、起動していない。${START_DAEMON3}`;
+      return asked.daemonSocket ? `ccmsg の daemon にまだ繋がっていないので、何もしていない。${WAIT_FOR_DAEMON3}` : `ccmsg の daemon が居ないので、何もしていない。${START_DAEMON3}`;
     case "outdated":
-      return `ccmsg の daemon がこの plugin より古いので、起動していない。${UPDATE_DAEMON3}`;
+      return `ccmsg の daemon がこの plugin より古いので、何もしていない。${UPDATE_DAEMON3}`;
     case "unanswered":
-      $.ui.log(`ccmsg: launch unanswered: ${asked.reason}`, { to: "debug" });
-      return `ccmsg の daemon から返事が無かった: ${asked.reason}。${LAUNCH_UNCONFIRMED}`;
+      $.ui.log(`ccmsg: session unanswered: ${asked.reason}`, { to: "debug" });
+      return `ccmsg の daemon から返事が無かった: ${asked.reason}。${sessionUnconfirmed(call)}`;
     case "answered":
       break;
   }
-  const answered = parseWith(LaunchToolResponseTextSchema, asked.text);
+  const answered = parseWith(SessionToolResponseTextSchema, asked.text);
   if (answered.ok) {
-    if (answered.value.outcome === "running") {
-      return "起動コマンドがまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く";
-    }
-    const { ok: _ok, outcome: _outcome, ...result } = answered.value;
-    return JSON.stringify(result);
+    return answered.value.outcome === "running" ? sessionRunningText(call) : sessionResultText(answered.value.result);
   }
   const refusal = parseWith(RefusalTextSchema, asked.text);
   if (refusal.ok) {
-    const failed = launchErrorText(refusal.value.error);
-    return failed.started === "no" ? failed.text : `${failed.text}。\`peers\` で確かめる`;
+    const failed = sessionErrorText(call.op, refusal.value.error);
+    return failed.done === "unknown" ? `${failed.text}。\`peers\` で確かめる` : failed.text;
   }
-  $.ui.log(`ccmsg: launch answered what is not its reply: ${asked.text}`, { to: "debug" });
-  return `ccmsg が起動の結果を返さなかった。${LAUNCH_UNCONFIRMED}`;
+  $.ui.log(`ccmsg: session answered what is not its reply: ${asked.text}`, { to: "debug" });
+  return `ccmsg が ${call.op} の結果を返さなかった。${sessionUnconfirmed(call)}`;
 }
 async function permitTool($, state, e) {
   const caller = parseWith(CallerSchema3, e);
@@ -5895,9 +5991,6 @@ function registerToolCalls(on, state) {
   on("tool.call", { tool: "mcp__ccmsg-v1__peers" }, async ($, e) => ({
     result: await peersTool($, state, e)
   })).catch(async () => ({ result: "ccmsg の peers が途中で止まり、一覧を返せなかった" }));
-  on("tool.call", { tool: "mcp__ccmsg-v1__launch" }, async ($, e) => ({
-    result: await launchTool($, state, e)
-  })).catch(async () => ({ result: `ccmsg の launch が途中で止まった。${LAUNCH_UNCONFIRMED}` }));
   on("tool.call", { tool: "mcp__ccmsg-v1__permit" }, async ($, e) => ({
     result: await permitTool($, state, e)
   })).catch(async () => ({
@@ -5907,6 +6000,11 @@ function registerToolCalls(on, state) {
     result: await commentReplyTool($, state, e)
   })).catch(async () => ({
     result: `ccmsg の comment_reply が途中で止まり、返信を記録したか確かめられなかった。${COMMENT_REPLY_UNCONFIRMED}`
+  }));
+  on("tool.run", { tool: "mcp__ccmsg-v1__session" }, async ($, e) => ({
+    result: await sessionTool($, state, e)
+  })).catch(async () => ({
+    result: "ccmsg の session が途中で止まり、済んだか確かめられなかった。`peers` で確かめる"
   }));
   on("tool.run", { tool: "mcp__ccmsg-v1__agy" }, async ($, e) => ({
     result: await agyTool($, state, e)

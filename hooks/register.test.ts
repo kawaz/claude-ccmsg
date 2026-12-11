@@ -55,11 +55,11 @@ import { GUIDANCE, guidanceText, GUIDED_TTL_MS, PING_TIMEOUT_MS } from "./guidan
 import {
   AGY_DESCRIPTION,
   COMMENT_REPLY_DESCRIPTION,
-  LAUNCH_DESCRIPTION,
   PEERS_DESCRIPTION,
   PERMIT_DESCRIPTION,
   SAY_DESCRIPTION,
   SEND_DESCRIPTION,
+  SESSION_DESCRIPTION,
   WATCH_DESCRIPTION,
 } from "./tool-descriptions.ts";
 import {
@@ -3699,7 +3699,7 @@ describe("the ccmsg tools", () => {
   // reads it once it loads the tool with ToolSearch (DR-0039 §3, "mods の
   // tool の作り方"). comment_reply's says how the response after the replies
   // ends, in the one word the webui folds by (DR-0062 §5).
-  test("an interactive session.start registers send, say, peers, launch, permit, comment_reply, watch and agy, deferred, each with its use", async () => {
+  test("an interactive session.start registers send, say, peers, session, permit, comment_reply, watch and agy, deferred, each with its use", async () => {
     const fake = toolFake(printing({}));
     await fire(fake, "session.start", START, async () => ({}));
     // agy once the run is named on the pipe, which asks the daemon's list.
@@ -3709,7 +3709,7 @@ describe("the ccmsg tools", () => {
       ["send", SEND_DESCRIPTION, true],
       ["say", SAY_DESCRIPTION, true],
       ["peers", PEERS_DESCRIPTION, true],
-      ["launch", LAUNCH_DESCRIPTION, true],
+      ["session", SESSION_DESCRIPTION, true],
       ["permit", PERMIT_DESCRIPTION, true],
       ["comment_reply", COMMENT_REPLY_DESCRIPTION, true],
       ["watch", WATCH_DESCRIPTION, true],
@@ -3827,7 +3827,7 @@ describe("the ccmsg tools", () => {
         "send",
         "say",
         "peers",
-        "launch",
+        "session",
         "permit",
         "comment_reply",
         "watch",
@@ -4038,7 +4038,7 @@ describe("the ccmsg tools", () => {
     const fake = toolFake(printing({}));
     const answered: string[] = fake.hooks["tool.call"].map(([matcher]) => matcher.tool);
     expect(answered).toEqual(
-      ["send", "say", "peers", "launch", "permit", "comment_reply"].map(
+      ["send", "say", "peers", "permit", "comment_reply"].map(
         (tool) => `mcp__${read.value.name}__${tool}`,
       ),
     );
@@ -4047,7 +4047,6 @@ describe("the ccmsg tools", () => {
       CCMSG_TOOLS.send,
       CCMSG_TOOLS.say,
       CCMSG_TOOLS.peers,
-      CCMSG_TOOLS.launch,
       CCMSG_TOOLS.permit,
       CCMSG_TOOLS.comment_reply,
     ]);
@@ -4182,228 +4181,239 @@ describe("the ccmsg tools", () => {
     ]);
   });
 
-  // launch (DR-0018 §3.7): the model is shown one flat object of claude's
-  // options, since Claude Code leaves out a tool whose schema is a top-level
-  // oneOf / anyOf (docs/findings/2026-10-25-launch-tool-input-schema.md).
-  // Which options go together is the tool's description's to say and the
-  // handler's to check, not the schema's.
-  test("launch is shown one flat object of types, cwd required", async () => {
-    const fake = toolFake(printing({}));
-    await fire(fake, "session.start", START, async () => ({}));
-    expect(fake.tools.find((t) => t.name === "launch")?.inputSchema).toEqual({
-      type: "object",
-      properties: {
-        cwd: { type: "string" },
-        model: {
-          anyOf: [
-            { type: "string", enum: ["mythos", "fable", "opus", "sonnet", "haiku"] },
-            { type: "string" },
-          ],
-        },
-        effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
-        continue: { type: "boolean" },
-        resume: { type: "string", description: "続けるセッションの id" },
-        fork_session: { type: "boolean" },
-        name: { type: "string" },
-        prompt: { type: "string" },
-      },
-      required: ["cwd"],
-    });
-  });
-
-  const RESUMED = "cccccccc-0000-4000-8000-000000000003";
-  const launched = {
-    ok: true,
-    outcome: "done",
-    session_id: OTHER,
-    exit_code: 0,
-    stdout: "started\n",
-    stderr: "",
-  };
-
-  // The engine puts the tool's name, the call's id, a subagent's agent id and
-  // whatever it adds later beside the input; only the input goes to the
-  // daemon, with the subagent's id the daemon tells a late result to.
-  test("launch asks the daemon's launch_tool and answers what the command did as JSON", async () => {
-    const fake = await daemonFake(replying(launched));
-    // In the schema's order, which is the order the handler writes it in.
-    const input = { cwd: "/w", model: "opus", effort: "high", prompt: "a\n`b` $c" };
-    const result = await callTool(fake, "mcp__ccmsg-v1__launch", {
-      ...input,
-      tool: "mcp__ccmsg-v1__launch",
-      tool_use_id: "toolu_1",
-      agentId: "a1",
-      engine_field_of_tomorrow: { any: "shape" },
-    });
-    expect(fake.asked.map((a) => a.body)).toEqual([
-      { op: "launch_tool", launch: input, agent_id: "a1" },
-    ]);
-    expect(fake.runs).toEqual([]);
-    expect(result).toBe(
-      JSON.stringify({ session_id: OTHER, exit_code: 0, stdout: "started\n", stderr: "" }),
-    );
-    // A non-zero exit carries no session_id, and is answered as it came.
-    const failed = await daemonFake(
-      replying({ ok: true, outcome: "done", exit_code: 2, stdout: "", stderr: "no such dir\n" }),
-    );
-    expect(await callTool(failed, "mcp__ccmsg-v1__launch", { cwd: "/w", resume: RESUMED })).toBe(
-      JSON.stringify({ exit_code: 2, stdout: "", stderr: "no such dir\n" }),
-    );
-    expect(failed.asked.map((a) => a.body)).toEqual([
-      { op: "launch_tool", launch: { cwd: "/w", resume: RESUMED } },
-    ]);
-  });
-
-  // 何を保証するか: model は簡易名でなくても (フルのモデル名、`[1m]` 付き)、書いたとおりに
-  // daemon へ渡り、空文字は何も頼まずに断る (kawaz 2026-12-01)。
-  test("launch passes a full model name on as written, and refuses an empty one", async () => {
-    const fake = await daemonFake(replying(launched));
-    for (const model of ["claude-opus-5-5", "opus[1m]"]) {
-      await callTool(fake, "mcp__ccmsg-v1__launch", { cwd: "/w", model, effort: "high" });
-    }
-    expect(fake.asked.map((a) => a.body)).toEqual([
-      {
-        op: "launch_tool",
-        launch: { cwd: "/w", model: "claude-opus-5-5", effort: "high" },
-      },
-      { op: "launch_tool", launch: { cwd: "/w", model: "opus[1m]", effort: "high" } },
-    ]);
-    const empty = await daemonFake(replying(launched));
-    expect(
-      await callTool(empty, "mcp__ccmsg-v1__launch", { cwd: "/w", model: "", effort: "high" }),
-    ).toBe(
-      "launch の入力が形に合わないので何もしていない: model: 空にはできない (指定しない時は field ごと書かない)",
-    );
-    expect(empty.asked).toEqual([]);
-  });
-
-  // 何を保証するか: 起動コマンドが daemon の待ちの内に終わらなかった launch は、
-  // 結果が後でこの会話に届くと答える (DR-0018 §3.7)。
-  test("a launch still running when the daemon answers says its result comes later", async () => {
-    const fake = await daemonFake(replying({ ok: true, outcome: "running" }));
-    expect(await callTool(fake, "mcp__ccmsg-v1__launch", { cwd: "/w", continue: true })).toBe(
-      "起動コマンドがまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く",
-    );
-  });
-
-  // What a new session requires missing, a combination claude refuses, or a
-  // field that does not read is answered in text, and nothing is asked.
-  test("an input that is not a launch is answered in text, and nothing is asked", async () => {
-    const fake = await daemonFake(replying(launched));
-    for (const input of [
-      {},
-      { cwd: "/w" },
-      { cwd: "/w", model: "opus" },
-      { cwd: "/w", continue: true, resume: RESUMED },
-      { cwd: "/w", model: "opus", effort: "high", fork_session: true },
-      { cwd: "w", continue: true },
-      { cwd: "/w", resume: "not-a-uuid" },
-      { cwd: "/w", continue: "yes" },
-      { cwd: "/w", continue: true, prompt: "" },
-    ]) {
-      const result = await callTool(fake, "mcp__ccmsg-v1__launch", {
-        tool: "mcp__ccmsg-v1__launch",
-        ...input,
-      });
-      expect({
-        input,
-        answer: result.startsWith("launch の入力が形に合わないので何もしていない: "),
-      }).toEqual({
-        input,
-        answer: true,
-      });
-    }
-    expect(fake.asked).toEqual([]);
-    // The reason names the field to change.
-    expect(
-      await callTool(fake, "mcp__ccmsg-v1__launch", { cwd: "/w", continue: true, resume: RESUMED }),
-    ).toBe(
-      "launch の入力が形に合わないので何もしていない: resume: continue と resume は同時に指定できない",
-    );
-  });
-
-  test("a launch the daemon refused or could not be asked was not started; else it is unconfirmed", async () => {
-    const refusing = (code: string, msg: string) =>
-      daemonFake(async () => ({ ok: false, error: { code, msg } }));
-    const input = { tool: "mcp__ccmsg-v1__launch", cwd: "/w", continue: true };
-    expect(
-      await callTool(
-        await refusing("invalid_args", "cwd: not a directory"),
-        "mcp__ccmsg-v1__launch",
-        input,
-      ),
-    ).toBe(
-      "ccmsg の daemon が起動を断ったので、起動していない (invalid_args): cwd: not a directory",
-    );
-    expect(
-      await callTool(
-        await refusing("launch_busy", "4 launches are running"),
-        "mcp__ccmsg-v1__launch",
-        input,
-      ),
-    ).toBe(
-      "ccmsg の daemon が起動を断ったので、起動していない (launch_busy): 4 launches are running",
-    );
-    // An op that threw may have run the command: the same words the webui
-    // shows (launchErrorText), with what to do next.
-    expect(
-      await callTool(await refusing("internal", "spawn broke"), "mcp__ccmsg-v1__launch", input),
-    ).toBe("起動したか確かめられなかった: spawn broke。`peers` で確かめる");
-    expect(
-      await callTool(
-        await daemonFake(replying({}), { sockets: "none" }),
-        "mcp__ccmsg-v1__launch",
-        input,
-      ),
-    ).toBe("ccmsg の daemon が居ないので、起動していない。daemon を起こす (`ccmsg daemon start`)");
-    expect(
-      await callTool(
-        await daemonFake(replying({}), { sockets: "old" }),
-        "mcp__ccmsg-v1__launch",
-        input,
-      ),
-    ).toBe(
-      "ccmsg の daemon がこの plugin より古いので、起動していない。daemon を更新する (`ccmsg daemon restart`)",
-    );
-    const unread = await daemonFake(replying({ ok: true }));
-    expect(await callTool(unread, "mcp__ccmsg-v1__launch", input)).toBe(
-      "ccmsg が起動の結果を返さなかった。起動したか確かめられなかった。`peers` で確かめる",
-    );
-    // The pipe ended with the request out: it may have started.
-    const broken = await daemonFake(async () => {
-      throw new Error("the pipe ends");
-    });
-    expect(await callTool(broken, "mcp__ccmsg-v1__launch", input)).toBe(
-      "ccmsg の daemon から返事が無かった: the pipe ended before the reply。起動したか確かめられなかった。`peers` で確かめる",
-    );
-    // The daemon answers a launch by TOOL_REPLY_WAIT_MS: the module waits
-    // longer, and says no reply only past that (DR-0071 Q12).
-    const silent = await daemonFake(async () => undefined);
-    const launching = callTool(silent, "mcp__ccmsg-v1__launch", input);
-    await settle();
-    expect(lastTimer(silent).ms).toBe(PIPE_REPLY_WAIT_MS.launch_tool);
-    expect(PIPE_REPLY_WAIT_MS.launch_tool).toBeGreaterThan(TOOL_REPLY_WAIT_MS);
-    lastTimer(silent).fn();
-    expect(await launching).toBe(
-      "ccmsg の daemon から返事が無かった: no reply within 9 s。起動したか確かめられなかった。`peers` で確かめる",
-    );
-  });
-
-  test("a launch whose handler fails is answered by its .catch", async () => {
-    // A reply that does not read is logged, which throws here.
-    const fake = await daemonFake(replying({ ok: true }));
-    fake.$.ui = {
-      log: () => {
-        throw new Error("log broke");
-      },
+  // session (DR-0078): answered at tool.run, after permission; the model is
+  // shown one flat object of the ops' fields, since Claude Code leaves out a
+  // tool whose schema is a top-level oneOf / anyOf (DR-0018 §3.7,
+  // docs/findings/2026-10-25-launch-tool-input-schema.md). Which fields go
+  // with which op is the tool's description's to say and the handler's to
+  // check, not the schema's.
+  describe("session", () => {
+    const SESSION = "mcp__ccmsg-v1__session";
+    const TARGET = "cccccccc-0000-4000-8000-000000000003";
+    const launched = {
+      ok: true,
+      outcome: "done",
+      result: { op: "launch", session_id: OTHER, exit_code: 0, stdout: "started\n", stderr: "" },
     };
-    expect(
-      await callTool(fake, "mcp__ccmsg-v1__launch", {
-        tool: "mcp__ccmsg-v1__launch",
-        cwd: "/w",
-        continue: true,
-      }),
-    ).toBe("ccmsg の launch が途中で止まった。起動したか確かめられなかった。`peers` で確かめる");
+
+    test("session is shown one flat object of the ops' fields, op required", async () => {
+      const fake = toolFake(printing({}));
+      await fire(fake, "session.start", START, async () => ({}));
+      expect(fake.tools.find((t) => t.name === "session")?.inputSchema).toEqual({
+        type: "object",
+        properties: {
+          op: { type: "string", enum: ["launch", "continue", "resume", "restart", "stop"] },
+          cwd: { type: "string" },
+          model: {
+            anyOf: [
+              { type: "string", enum: ["mythos", "fable", "opus", "sonnet", "haiku"] },
+              { type: "string" },
+            ],
+          },
+          effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
+          name: { type: "string" },
+          prompt: { type: "string" },
+          sid: { type: "string", description: "対象のセッションの id" },
+        },
+        required: ["op"],
+      });
+    });
+
+    // 何を保証するか: session は他のセッションを止める・再起動する操作を含むため、
+    // permission の判定を通った後の tool.run でだけ答える (DR-0078、統括の判断)。
+    test("session is answered at tool.run only: permission sees its calls", async () => {
+      const fake = await daemonFake(replying({}));
+      expect(fake.hooks["tool.call"].some(([matcher]) => matcher.tool === SESSION)).toBe(false);
+      expect(fake.hooks["tool.run"].some(([matcher]) => matcher.tool === SESSION)).toBe(true);
+    });
+
+    // The engine puts the tool's name, the call's id, a subagent's agent id and
+    // whatever it adds later beside the input; only the call goes to the
+    // daemon, with the subagent's id the daemon tells a late result to.
+    test("a launch asks session_tool with the call and the subagent's id, and answers what the command did as JSON", async () => {
+      const fake = await daemonFake(replying(launched));
+      const launch = { cwd: "/w", model: "opus", effort: "high", prompt: "a\n`b` $c" };
+      const result = await runTool(fake, SESSION, {
+        op: "launch",
+        ...launch,
+        tool: SESSION,
+        tool_use_id: "toolu_1",
+        agentId: "a1",
+        engine_field_of_tomorrow: { any: "shape" },
+      });
+      expect(fake.asked.map((a) => a.body)).toEqual([
+        { op: "session_tool", call: { op: "launch", launch }, agent_id: "a1" },
+      ]);
+      expect(fake.runs).toEqual([]);
+      expect(result).toBe(
+        JSON.stringify({ session_id: OTHER, exit_code: 0, stdout: "started\n", stderr: "" }),
+      );
+    });
+
+    // 何を保証するか: model は簡易名でなくても書いたとおりに daemon へ渡り
+    // (kawaz 2026-12-01)、effort と name は省略できる (kawaz 2026-12-11)。
+    test("a launch passes a full model name on as written, effort and name left out", async () => {
+      const fake = await daemonFake(replying(launched));
+      await runTool(fake, SESSION, { op: "launch", cwd: "/w", model: "opus[1m]", prompt: "p" });
+      expect(fake.asked.map((a) => a.body)).toEqual([
+        {
+          op: "session_tool",
+          call: { op: "launch", launch: { cwd: "/w", model: "opus[1m]", prompt: "p" } },
+        },
+      ]);
+    });
+
+    // 何を保証するか: continue・resume・restart の prompt は省略すると "process resumed"
+    // (kawaz 2026-12-11)、stop は対象だけを送る。daemon の待ちの内に終わらなかった
+    // 呼び出しは、結果が後でこの会話に届くと答える。
+    test("continue, resume and restart go with 'process resumed' unless a prompt is named; stop with the session alone", async () => {
+      const fake = await daemonFake(replying({ ok: true, outcome: "running" }));
+      const answers = [
+        await runTool(fake, SESSION, { op: "continue", cwd: "/w" }),
+        await runTool(fake, SESSION, { op: "resume", sid: TARGET }),
+        await runTool(fake, SESSION, { op: "restart", sid: TARGET, prompt: "go" }),
+        await runTool(fake, SESSION, { op: "stop", sid: TARGET }),
+      ];
+      expect(fake.asked.map((a) => a.body)).toEqual([
+        { op: "session_tool", call: { op: "continue", cwd: "/w", prompt: "process resumed" } },
+        { op: "session_tool", call: { op: "resume", sid: TARGET, prompt: "process resumed" } },
+        { op: "session_tool", call: { op: "restart", sid: TARGET, prompt: "go" } },
+        { op: "session_tool", call: { op: "stop", sid: TARGET } },
+      ]);
+      expect(answers).toEqual([
+        "起動コマンドがまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く",
+        "起動コマンドがまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く",
+        "再起動がまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く",
+        "停止がまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く",
+      ]);
+    });
+
+    test("a restart and a stop answer the daemon's result as JSON", async () => {
+      const restarted = {
+        restarted: true,
+        session_id: TARGET,
+        exit_code: 0,
+        stdout: "",
+        stderr: "",
+      };
+      const restart = await daemonFake(
+        replying({ ok: true, outcome: "done", result: { op: "restart", ...restarted } }),
+      );
+      expect(await runTool(restart, SESSION, { op: "restart", sid: TARGET })).toBe(
+        JSON.stringify(restarted),
+      );
+      const stop = await daemonFake(
+        replying({ ok: true, outcome: "done", result: { op: "stop", terminated: false } }),
+      );
+      expect(await runTool(stop, SESSION, { op: "stop", sid: TARGET })).toBe(
+        '{"terminated":false}',
+      );
+    });
+
+    // 裁定のスキーマに無い field (今の launch の resume の name・model・effort 等) と、
+    // 必須の欠け・形の違いは、何も頼まずに文で答える。理由は直す field を名指す。
+    test("an input that is not a call of its op is answered in text, and nothing is asked", async () => {
+      const fake = await daemonFake(replying(launched));
+      for (const input of [
+        {},
+        { op: "kill", sid: TARGET },
+        { op: "launch", cwd: "/w", model: "opus" },
+        { op: "launch", cwd: "/w", prompt: "p" },
+        { op: "launch", cwd: "/w", model: "", prompt: "p" },
+        { op: "launch", cwd: "/w", model: "opus", prompt: "p", sid: TARGET },
+        { op: "continue", cwd: "w" },
+        { op: "continue", cwd: "/w", model: "opus" },
+        { op: "resume", sid: TARGET, name: "n" },
+        { op: "resume", sid: TARGET, cwd: "/w" },
+        { op: "restart", sid: TARGET, model: "opus", effort: "max" },
+        { op: "restart", sid: "not-a-uuid" },
+        { op: "stop" },
+        { op: "stop", sid: TARGET, prompt: "p" },
+      ]) {
+        const result = await runTool(fake, SESSION, { tool: SESSION, ...input });
+        expect({
+          input,
+          answer: result.startsWith("session の入力が形に合わないので何もしていない: "),
+        }).toEqual({ input, answer: true });
+      }
+      expect(fake.asked).toEqual([]);
+      expect(await runTool(fake, SESSION, { op: "resume", sid: TARGET, name: "n" })).toBe(
+        "session の入力が形に合わないので何もしていない: name: この op には書けない field",
+      );
+    });
+
+    test("a call the daemon refused or could not be asked says what was not done; else it is unconfirmed", async () => {
+      const refusing = (code: string, msg: string) =>
+        daemonFake(async () => ({ ok: false, error: { code, msg } }));
+      const resume = { op: "continue", cwd: "/w" };
+      expect(
+        await runTool(await refusing("invalid_args", "cwd: not a directory"), SESSION, resume),
+      ).toBe(
+        "ccmsg の daemon が continue を断ったので、起動していない (invalid_args): cwd: not a directory",
+      );
+      expect(
+        await runTool(await refusing("not_found", "no process"), SESSION, {
+          op: "stop",
+          sid: TARGET,
+        }),
+      ).toBe("ccmsg の daemon が stop を断ったので、止めていない (not_found): no process");
+      expect(
+        await runTool(await refusing("launch_command_unavailable", "gone"), SESSION, {
+          op: "restart",
+          sid: TARGET,
+        }),
+      ).toBe(
+        "restart はセッションを止めたが、起動コマンドを実行できず開き直していない (launch_command_unavailable): gone",
+      );
+      expect(await runTool(await refusing("internal", "spawn broke"), SESSION, resume)).toBe(
+        "continue が何をしたか確かめられなかった: spawn broke。`peers` で確かめる",
+      );
+      expect(
+        await runTool(await daemonFake(replying({}), { sockets: "none" }), SESSION, resume),
+      ).toBe(
+        "ccmsg の daemon が居ないので、何もしていない。daemon を起こす (`ccmsg daemon start`)",
+      );
+      expect(
+        await runTool(await daemonFake(replying({}), { sockets: "old" }), SESSION, resume),
+      ).toBe(
+        "ccmsg の daemon がこの plugin より古いので、何もしていない。daemon を更新する (`ccmsg daemon restart`)",
+      );
+      const unread = await daemonFake(replying({ ok: true }));
+      expect(await runTool(unread, SESSION, resume)).toBe(
+        "ccmsg が continue の結果を返さなかった。continue が済んだか確かめられなかった。`peers` で確かめる",
+      );
+      // The pipe ended with the request out: it may have been done.
+      const broken = await daemonFake(async () => {
+        throw new Error("the pipe ends");
+      });
+      expect(await runTool(broken, SESSION, { op: "stop", sid: TARGET })).toBe(
+        "ccmsg の daemon から返事が無かった: the pipe ended before the reply。止まったか確かめられなかった。`peers` で確かめる",
+      );
+      // The daemon answers a call by TOOL_REPLY_WAIT_MS: the module waits
+      // longer, and says no reply only past that (DR-0071 Q12).
+      const silent = await daemonFake(async () => undefined);
+      const calling = runTool(silent, SESSION, resume);
+      await settle();
+      expect(lastTimer(silent).ms).toBe(PIPE_REPLY_WAIT_MS.session_tool);
+      expect(PIPE_REPLY_WAIT_MS.session_tool).toBeGreaterThan(TOOL_REPLY_WAIT_MS);
+      lastTimer(silent).fn();
+      expect(await calling).toBe(
+        "ccmsg の daemon から返事が無かった: no reply within 9 s。continue が済んだか確かめられなかった。`peers` で確かめる",
+      );
+    });
+
+    test("a call whose handler fails is answered by its .catch", async () => {
+      // A reply that does not read is logged, which throws here.
+      const fake = await daemonFake(replying({ ok: true }));
+      fake.$.ui = {
+        log: () => {
+          throw new Error("log broke");
+        },
+      };
+      expect(await runTool(fake, SESSION, { tool: SESSION, op: "continue", cwd: "/w" })).toBe(
+        "ccmsg の session が途中で止まり、済んだか確かめられなかった。`peers` で確かめる",
+      );
+    });
   });
 
   /** The daemon's reply to a permit_request it took. */
@@ -4860,6 +4870,7 @@ describe("the ccmsg tools", () => {
       const fake = await daemonFake(replying({}));
       expect(fake.hooks["tool.call"].some(([matcher]) => matcher.tool === AGY)).toBe(false);
       expect(fake.hooks["tool.run"].map(([matcher]) => matcher.tool)).toEqual([
+        "mcp__ccmsg-v1__session",
         AGY,
         "mcp__ccmsg-v1__watch",
       ]);
@@ -6811,7 +6822,7 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
     await fire(fake, "session.measure", { context: { window: 1 } }, async () => ({}));
     await callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER_SID, text: "hi" });
     await callTool(fake, "mcp__ccmsg-v1__peers", {});
-    await callTool(fake, "mcp__ccmsg-v1__launch", { cwd: "/w", continue: true });
+    await runTool(fake, "mcp__ccmsg-v1__session", { op: "continue", cwd: "/w" });
     await callTool(fake, "mcp__ccmsg-v1__comment_reply", {
       cid: "c7k2p",
       body: "b",
@@ -6834,12 +6845,12 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
         "agy_models",
         "agy_status",
         "comment_reply",
-        "launch_tool",
         "module_hello",
         "peer_list",
         "ping",
         "send_message",
         "session_facts",
+        "session_tool",
       ]),
     );
     expect(fake.pipes?.opened).toHaveLength(1);

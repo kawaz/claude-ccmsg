@@ -305,13 +305,17 @@ describe("the settings file a start is handed (DR-0063 §4, §5)", () => {
       expect(log).toContain("auto_mode_entries=1");
       expect(log).not.toContain("run the tests");
 
-      // A session's `launch` tool is handed the same file.
+      // A session's `session` tool is handed the same file.
       const agent = await sessionConn(ctx, SID, { cwd: w.cwd });
       const told = await agent.requestOk({
-        op: "launch_tool",
-        launch: { cwd: w.cwd, continue: true },
+        op: "session_tool",
+        call: { op: "continue", cwd: w.cwd, prompt: "p" },
       });
-      expect(told.outcome === "done" ? commandInput(told).settings : undefined).toBe(first);
+      expect(
+        told.outcome === "done" && told.result.op === "continue"
+          ? commandInput({ ok: true, ...told.result }).settings
+          : undefined,
+      ).toBe(first);
     });
   });
 
@@ -330,7 +334,7 @@ describe("the settings file a start is handed (DR-0063 §4, §5)", () => {
   });
 
   // `settings` is the daemon's alone: the asker's launch has no such field.
-  test("a launch or a launch tool naming settings is invalid_args, and nothing runs", async () => {
+  test("a launch or a session tool's launch naming settings is invalid_args, and nothing runs", async () => {
     const w = world();
     await withDaemon(w, async (ctx) => {
       const me = await userConn(ctx);
@@ -338,9 +342,10 @@ describe("the settings file a start is handed (DR-0063 §4, §5)", () => {
       const refused = await me.requestError({ op: "session_launch", launch });
       expect(refused.error.code).toBe("invalid_args");
       const agent = await sessionConn(ctx, SID, { cwd: w.cwd });
-      expect((await agent.requestError({ op: "launch_tool", launch })).error.code).toBe(
-        "invalid_args",
-      );
+      expect(
+        (await agent.requestError({ op: "session_tool", call: { op: "launch", launch } })).error
+          .code,
+      ).toBe("invalid_args");
       expect(fs.existsSync(ctx.daemon.paths.launches)).toBe(false);
     });
   });

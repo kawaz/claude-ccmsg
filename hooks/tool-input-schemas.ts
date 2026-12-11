@@ -16,13 +16,13 @@ import { type JsonSchema, toJsonSchema } from "@valibot/to-json-schema";
 import type * as v from "valibot";
 import { AgyFieldsSchema } from "@ccmsg/protocol/agy";
 import { CommentReplyToolInputSchema } from "@ccmsg/protocol/comment-reply";
-import { LaunchFieldsSchema } from "@ccmsg/protocol/launch";
 import {
   PeersToolInputSchema,
   SayToolInputSchema,
   SendToolInputSchema,
 } from "@ccmsg/protocol/peer-tools";
 import { PermitToolInputSchema } from "@ccmsg/protocol/permit-request";
+import { SessionFieldsSchema } from "@ccmsg/protocol/session-tool";
 import { WatchFieldsSchema } from "@ccmsg/protocol/watch";
 
 /** A field as the model is shown it: its type, an enum's values, an
@@ -31,7 +31,7 @@ import { WatchFieldsSchema } from "@ccmsg/protocol/watch";
  * A field that is one of several values that are not objects (a valibot
  * union, `anyOf`) is shown as each option shaped the same way: a field whose
  * first option is a picklist and whose other is any text shows the picklist
- * as the choices and any other text as written (the launch's `model`). */
+ * as the choices and any other text as written (the session's `model`). */
 function fieldShape(field: JsonSchema): JsonSchema {
   const items = field.items;
   const options = objectOptions(field);
@@ -135,7 +135,7 @@ export function toolInputSchemas(): {
   send: JsonSchema;
   say: JsonSchema;
   peers: JsonSchema;
-  launch: JsonSchema;
+  session: JsonSchema;
   permit: JsonSchema;
   comment_reply: JsonSchema;
   agy: JsonSchema;
@@ -145,7 +145,7 @@ export function toolInputSchemas(): {
     send: toolInputSchemaOf(SendToolInputSchema, { agent_id: "subagent / teammate の id" }),
     say: toolInputSchemaOf(SayToolInputSchema, { text: "日本語" }),
     peers: toolInputSchemaOf(PeersToolInputSchema),
-    launch: toolInputSchemaOf(LaunchFieldsSchema, { resume: "続けるセッションの id" }),
+    session: toolInputSchemaOf(SessionFieldsSchema, { sid: "対象のセッションの id" }),
     permit: toolInputSchemaOf(PermitToolInputSchema, { voice: "日本語" }),
     comment_reply: toolInputSchemaOf(CommentReplyToolInputSchema),
     agy: toolInputSchemaOf(AgyFieldsSchema, {

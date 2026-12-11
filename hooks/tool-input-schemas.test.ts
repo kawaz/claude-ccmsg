@@ -160,25 +160,26 @@ describe("toolInputSchemas", () => {
     }
   });
 
-  test("launch: claude's options without the fork point, cwd required", () => {
-    const schema = toolInputSchemas().launch;
+  // DR-0078: the ops' fields together, op required; which go with which op is
+  // the handler's to read.
+  test("session: the ops' fields together, op required", () => {
+    const schema = toolInputSchemas().session;
     expect(Object.keys(schema.properties ?? {})).toEqual([
+      "op",
       "cwd",
       "model",
       "effort",
-      "continue",
-      "resume",
-      "fork_session",
       "name",
       "prompt",
+      "sid",
     ]);
-    expect(schema.required).toEqual(["cwd"]);
+    expect(schema.required).toEqual(["op"]);
   });
 
-  // 何を保証するか: launch の model の候補は簡易名の 5 つで、それ以外の文字列 (フルのモデル名)
+  // 何を保証するか: session の model の候補は簡易名の 5 つで、それ以外の文字列 (フルのモデル名)
   // も書ける形で見せる (kawaz 2026-12-01「値候補を schema に書くところは簡易名のみで良い」)。
-  test("launch: model offers the short names as its choices, and any other text", () => {
-    expect(toolInputSchemas().launch.properties?.model).toEqual({
+  test("session: model offers the short names as its choices, and any other text", () => {
+    expect(toolInputSchemas().session.properties?.model).toEqual({
       anyOf: [
         { type: "string", enum: ["mythos", "fable", "opus", "sonnet", "haiku"] },
         { type: "string" },

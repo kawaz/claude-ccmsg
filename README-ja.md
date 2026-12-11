@@ -2,7 +2,7 @@
 
 > 🇬🇧 [README.md](./README.md)
 
-Claude Code セッションを束ねる中央デーモンと Web UI、およびセッション用プラグインのセット。単一ホスト上で動く複数の Claude Code セッションをブラウザから一覧・閲覧・操作でき、セッション間のメッセージ送信、音声通知、別セッション起動、許可依頼、コメント返信、`agy` 会話委譲を提供する。
+Claude Code セッションを束ねる中央デーモンと Web UI、およびセッション用プラグインのセット。単一ホスト上で動く複数の Claude Code セッションをブラウザから一覧・閲覧・操作でき、セッション間のメッセージ送信、音声通知、セッションの起動・再起動・停止、許可依頼、コメント返信、`agy` 会話委譲を提供する。
 
 ```mermaid
 flowchart LR
@@ -39,7 +39,7 @@ flowchart LR
 - **Web UI からのセッション操作** — 入力欄からセッションの composer へ直接入力して送信。`btw` モードや吹き出し・ファイルへのレビューコメント（`comment_reply`）にも対応
 - **セッション間通信 (`send` / `peers`)** — セッション同士が直接メッセージを送り合い、daemon が宛先の peer messaging socket へ即時配送
 - **音声通知 (`say`) と許可依頼 (`permit`)** — エージェントからの通知や auto mode の許可依頼を macOS の音声読み上げと Web UI のバッジ（🔔 / 🔐）で通知
-- **セッション起動 (`launch`) と `agy` 委譲 (`agy`)** — 設定した起動コマンド経由でのセッション新規作成・resume・fork、および Antigravity CLI (`agy`) への非同期依頼
+- **セッション操作 (`session`) と `agy` 委譲 (`agy`)** — 設定した起動コマンド経由でのセッションの新規作成・continue・resume、動いているセッションの再起動と停止、および Antigravity CLI (`agy`) への非同期依頼
 
 ## 要件とインストール
 
@@ -106,7 +106,7 @@ daemon は既定で `http://127.0.0.1:8642` に Web UI を配信する。
 設計判断の詳細は [docs/decisions/INDEX.md](./docs/decisions/INDEX.md)（起点は [DR-0001](./docs/decisions/DR-0001-central-daemon-architecture.md)・[DR-0002](./docs/decisions/DR-0002-daemon-supervision.md)・[DR-0003](./docs/decisions/DR-0003-wire-protocol.md)・[DR-0004](./docs/decisions/DR-0004-webui-architecture.md)）を参照。
 
 - **Single host** — 1 台のマシンで完結する構成で、federation なし。モバイルアクセスは Tailscale 経由の LAN 内リモートアクセスとして扱う
-- **プラグインと daemon のライフサイクル** — hooks module はセッション開始時・`/clear`・`/resume` 時に daemon が落ちていれば起動する（それ以外に daemon を起動するのは人が実行する `ccmsg` CLI のみ）。対話セッションでは 7 つの deferred tool（`send`・`say`・`peers`・`launch`・`permit`・`comment_reply`・`agy`）を登録し、セッションのコンテキストには初回 turn の前に短い案内（tool の description とプラグインの skill への誘導、および Web UI が図と数式を描画できること）のみを、会話ごとに 1 回と compaction 後にもう 1 回追加する
+- **プラグインと daemon のライフサイクル** — hooks module はセッション開始時・`/clear`・`/resume` 時に daemon が落ちていれば起動する（それ以外に daemon を起動するのは人が実行する `ccmsg` CLI のみ）。対話セッションでは 7 つの deferred tool（`send`・`say`・`peers`・`session`・`permit`・`comment_reply`・`agy`）を登録し、セッションのコンテキストには初回 turn の前に短い案内（tool の description とプラグインの skill への誘導、および Web UI が図と数式を描画できること）のみを、会話ごとに 1 回と compaction 後にもう 1 回追加する
 - **ステートレスな配送と保存** — daemon はメッセージ本文を独自保存せず、送受信セッションの transcript を正本とする。`<data dir>/rooms/` は読み書きしない（[DR-0076](./docs/decisions/DR-0076-remove-room-code.md)）。セッション間メッセージは宛先の peer messaging socket へ即時書き込み、到達したかを送信元に返す。未達メッセージの保留は行わない（[DR-0034](./docs/decisions/DR-0034-peer-socket-injection.md)・[DR-0039](./docs/decisions/DR-0039-all-mods-and-typed-tools.md) §3）
 - **トランスポートと認証** — ローカルクライアントは UNIX Domain Socket（`daemon.sock`、`0600` + UID 検証）で通信する。hooks module は常駐子プロセス `ccmsg sidecar pipe` 経由で常時接続を 1 本張り、双方向の依頼と応答を多重化する。daemon は接続元プロセスの親 PID と `sessions/<pid>.json` を照合してセッションを認証する（[DR-0071](./docs/decisions/DR-0071-module-pipe-connection.md)）。Web UI は WebSocket (`/ws`) で同一プロトコルを話し、role を User に固定した上で loopback bind・IP allowlist・`Origin` 検証で保護する
 - **クライアント** — hooks module、ユーザ CLI（`peers`・`agents`・`dump`・`status`・`daemon`・`stop`・スクリプトから会話へ通知する `notify` 等）、および Web UI

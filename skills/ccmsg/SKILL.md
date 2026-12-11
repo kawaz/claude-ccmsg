@@ -1,11 +1,11 @@
 ---
 name: ccmsg
-description: ccmsg の tool (send / say / peers / launch / permit / comment_reply / agy / watch) で別セッションへの送信、ユーザ通知、セッション起動、auto mode の許可依頼、コメント返信、agy への依頼、コマンドの出力の変化の見張りを行う。各 tool の使い方は ToolSearch で読み込む description に記載。他セッションからの <cross-session-message> や `ccmsg:<session_id> から:` を受信した時、および応答に図・数式を描く時に参照する。{"comment":"<cid>",…} を受信したら、コメントごとに mcp__ccmsg-v1__comment_reply { cid, body } で返信し、本文に重複して書かない（返信のみで完結すれば本文は nothing_to_reply の 1 語。tool が無い場合は本文で返す）。
+description: ccmsg の tool (send / say / peers / session / permit / comment_reply / agy / watch) で別セッションへの送信、ユーザ通知、セッションの起動・再起動・停止、auto mode の許可依頼、コメント返信、agy への依頼、コマンドの出力の変化の見張りを行う。各 tool の使い方は ToolSearch で読み込む description に記載。他セッションからの <cross-session-message> や `ccmsg:<session_id> から:` を受信した時、および応答に図・数式を描く時に参照する。{"comment":"<cid>",…} を受信したら、コメントごとに mcp__ccmsg-v1__comment_reply { cid, body } で返信し、本文に重複して書かない（返信のみで完結すれば本文は nothing_to_reply の 1 語。tool が無い場合は本文で返す）。
 ---
 
 # ccmsg
 
-同一ユーザが起動している他の Claude Code セッションとの連携、ユーザへの通知、セッション起動、許可依頼、コメント返信、`agy` への依頼、コマンドの出力の変化の見張りを行うためのスキル。
+同一ユーザが起動している他の Claude Code セッションとの連携、ユーザへの通知、セッションの起動・再起動・停止、許可依頼、コメント返信、`agy` への依頼、コマンドの出力の変化の見張りを行うためのスキル。
 
 8 つの tool はすべて deferred 登録されている。未読み込みの tool は `ToolSearch` に `select:<フルネーム>` を渡して schema と description を読み込む。本ファイルには、tool 呼び出し前に知っておくべき受信・返信・描画の規約をまとめる。
 
@@ -14,7 +14,7 @@ description: ccmsg の tool (send / say / peers / launch / permit / comment_repl
 | `mcp__ccmsg-v1__send`          | 別セッション（またはその subagent / teammate）へメッセージを送る |
 | `mcp__ccmsg-v1__peers`         | 送信先となる稼働中セッションを探す                               |
 | `mcp__ccmsg-v1__say`           | ユーザへ音声と web UI で知らせる                                 |
-| `mcp__ccmsg-v1__launch`        | 別セッションを起動・再開・fork する                              |
+| `mcp__ccmsg-v1__session`       | セッションを起動・続きから開く・再起動・停止する                 |
 | `mcp__ccmsg-v1__permit`        | auto mode の classifier に止められた操作の許可を求める           |
 | `mcp__ccmsg-v1__comment_reply` | web UI からのコメントに返信する                                  |
 | `mcp__ccmsg-v1__agy`           | `agy` の会話へ非同期で依頼する                                   |

@@ -1,7 +1,7 @@
 // The wait of the requests a tool's hook waits on (DR-0071 Q12): the hook's
 // wait for its pipe's reply counts against its 10 s budget, so the daemon
 // answers `send_message` and `agy_run` within TOOL_REPLY_WAIT_MS, as it does
-// `launch_tool` (launch-tool.test.ts), and their work goes on past it.
+// `session_tool` (session-tool.test.ts), and their work goes on past it.
 //
 // 何を保証するか (各 test の doc comment 参照):
 //   - ツールの待機上限は hook の 10 秒予算内に収まる

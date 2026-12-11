@@ -1,6 +1,6 @@
 // Starting a Claude Code session (DR-0018 §3): the launch a person (the webui)
-// or an agent (the `launch` tool) asks for, what the daemon hands the
-// configured launch command on standard input, and what it answers.
+// or an agent (the `session` tool, DR-0078) asks for, what the daemon hands
+// the configured launch command on standard input, and what it answers.
 //
 // A launch's fields are claude's options in snake_case (`--fork-session` is
 // `fork_session`), an option without an argument a boolean. Which options go
@@ -11,7 +11,7 @@
 // the protocol files that import nothing else.
 import * as v from "valibot";
 import { SESSION_ID_SHAPE } from "./ccmsg-address.ts";
-import { jsonText, parseWith, type Output } from "./parse.ts";
+import { parseWith, type Output } from "./parse.ts";
 
 /** The models a launch names by their short names (`claude --model`): the
  * choices the webui's selects and the tool's input schema offer, and what a
@@ -168,17 +168,20 @@ export function launchMakesSession(launch: {
   return !launchContinues(launch) || launch.fork_session === true;
 }
 
-/** Why a new launch without a model or an effort does not read, as the webui
- * shows it under the select and the tool tells the agent. */
+/** Why a new launch without a model does not read, as the webui shows it
+ * under the select and the tool tells the agent. The webui's forms also ask
+ * for an effort with it (session-creator.ts), which the launch leaves out. */
 export const LAUNCH_CHOOSE_MESSAGE = "選んでください (continue も resume も無い新規の起動では必須)";
 
 const NEEDS_SOURCE = "continue か resume と一緒に指定する";
 
-/** A launch, as the `session_launch` op, the `launch` tool and the webui's
+/** A launch, as the `session_launch` op, the `session` tool and the webui's
  * form read it. The checks are the combinations claude refuses or ignores
  * (docs/findings/2026-10-25-fork-with-session-id.md); each is placed on the
  * field to change, and runs as soon as the fields it reads are readable, so a
- * form shows every reason at once. */
+ * form shows every reason at once. A new launch names its model; its effort
+ * may be left out, for the launch command to choose by the model (DR-0018
+ * §2.1, DR-0078). */
 export const LaunchInputSchema = v.pipe(
   LaunchFieldsSchema,
   v.forward(
@@ -204,14 +207,6 @@ export const LaunchInputSchema = v.pipe(
       LAUNCH_CHOOSE_MESSAGE,
     ),
     ["model"],
-  ),
-  v.forward(
-    v.partialCheck(
-      [["continue"], ["resume"], ["effort"]],
-      (launch) => launchContinues(launch) || launch.effort !== undefined,
-      LAUNCH_CHOOSE_MESSAGE,
-    ),
-    ["effort"],
   ),
 );
 export type LaunchInput = Output<typeof LaunchInputSchema>;
@@ -268,20 +263,6 @@ export const SessionLaunchResponseSchema = v.object({
   stderr: v.string(),
 });
 export type SessionLaunchResponse = Output<typeof SessionLaunchResponseSchema>;
-
-/** The `launch_tool` reply: the launch command's outcome when it ended within
- * TOOL_REPLY_WAIT_MS (`done`, the session_launch reply's fields), or
- * `running` when it had not, the result then coming into the asking
- * conversation by notify. */
-export const LaunchToolResponseSchema = v.variant("outcome", [
-  v.object({
-    ...SessionLaunchResponseSchema.entries,
-    outcome: v.literal("done"),
-  }),
-  v.object({ ok: v.literal(true), outcome: v.literal("running") }),
-]);
-export type LaunchToolResponse = Output<typeof LaunchToolResponseSchema>;
-export const LaunchToolResponseTextSchema = jsonText(LaunchToolResponseSchema);
 
 /** The launch command's longest wait (`launch_timeout_seconds`, DR-0018 §3.1). */
 export const LAUNCH_TIMEOUT_SECONDS_MAX = 50;

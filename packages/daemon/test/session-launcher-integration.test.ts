@@ -880,7 +880,9 @@ describe("session_launch: refusals", () => {
       for (const [launchValue, where] of [
         [{ cwd: dir, continue: true, resume_session_id: RESUME_SID }, "launch.resume_session_id"],
         [{ cwd: dir, continue: true, resume: RESUME_SID }, "launch.resume"],
-        [{ cwd: dir, model: "opus" }, "launch.effort"],
+        // A new session names its model; its effort may be left to the
+        // command (DR-0078 統括の判断 E).
+        [{ cwd: dir, effort: "low" }, "launch.model"],
         // An empty model is refused: "not given" is the field's absence
         // alone. Any other text is handed to the command as it is written.
         [{ cwd: dir, model: "", effort: "low" }, "launch.model"],

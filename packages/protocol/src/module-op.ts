@@ -9,7 +9,7 @@
 export const DAEMON_SOCKET = "daemon.sock";
 
 /** The longest the daemon takes to answer a request a tool's hook waits on
- * (`send_message`, `launch_tool`, `agy_run`, and the ops it answers at once),
+ * (`send_message`, `session_tool`, `agy_run`, and the ops it answers at once),
  * so the hook gets the answer within its 10 s budget: the module waits on
  * its pipe from the tool's hook, and that wait counts against the budget
  * (DR-0071 Q12). Work the daemon has not finished by then goes on; the

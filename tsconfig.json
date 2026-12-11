@@ -35,6 +35,7 @@
       "@ccmsg/protocol/protocol-version": ["./packages/protocol/src/protocol-version.ts"],
       "@ccmsg/protocol/request-override": ["./packages/protocol/src/request-override.ts"],
       "@ccmsg/protocol/session-files": ["./packages/protocol/src/session-files.ts"],
+      "@ccmsg/protocol/session-tool": ["./packages/protocol/src/session-tool.ts"],
       "@ccmsg/protocol/sidecar": ["./packages/protocol/src/sidecar.ts"],
       "@ccmsg/protocol/watch": ["./packages/protocol/src/watch.ts"],
       "@ccmsg/protocol/watch-child": ["./packages/protocol/src/watch-child.ts"],

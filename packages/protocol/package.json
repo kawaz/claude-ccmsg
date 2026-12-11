@@ -24,6 +24,7 @@
     "./request-override": "./src/request-override.ts",
     "./say-command": "./src/say-command.ts",
     "./session-files": "./src/session-files.ts",
+    "./session-tool": "./src/session-tool.ts",
     "./sidecar": "./src/sidecar.ts",
     "./watch": "./src/watch.ts",
     "./watch-child": "./src/watch-child.ts"

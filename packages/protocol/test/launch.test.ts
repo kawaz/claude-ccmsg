@@ -60,17 +60,23 @@ describe("LaunchInputSchema", () => {
     expect(parseWith(LaunchInputSchema, launch)).toEqual({ ok: true, value: launch });
   });
 
-  // A new session has no session to take a model or effort from, so it names
-  // both. The reason is the one the webui shows under the select.
-  test("a new session without a model or an effort does not read, on each field", () => {
-    expect(launchIssues({ cwd: "/w" })).toEqual({
-      model: LAUNCH_CHOOSE_MESSAGE,
-      effort: LAUNCH_CHOOSE_MESSAGE,
-    });
+  // A new session has no session to take a model from, so it names one. The
+  // reason is the one the webui shows under the select.
+  test("a new session without a model does not read, on the model", () => {
+    expect(launchIssues({ cwd: "/w" })).toEqual({ model: LAUNCH_CHOOSE_MESSAGE });
     // `false` options start nothing from a session either.
     expect(
-      launchIssues({ cwd: "/w", continue: false, fork_session: false, model: "opus" }),
-    ).toEqual({ effort: LAUNCH_CHOOSE_MESSAGE });
+      launchIssues({ cwd: "/w", continue: false, fork_session: false, effort: "high" }),
+    ).toEqual({ model: LAUNCH_CHOOSE_MESSAGE });
+  });
+
+  // DR-0078 (kawaz 2026-12-11、統括の判断 E): a new session's effort may be left
+  // out, for the launch command to choose by the model (DR-0018 §2.1).
+  test("a new session without an effort reads, the effort left out", () => {
+    expect(parseWith(LaunchInputSchema, { cwd: "/w", model: "opus" })).toEqual({
+      ok: true,
+      value: { cwd: "/w", model: "opus" },
+    });
   });
 
   // claude takes one session to carry on from (findings fork-with-session-id).
@@ -99,7 +105,7 @@ describe("LaunchInputSchema", () => {
       "cwd",
       "resume",
     ]);
-    expect(Object.keys(launchIssues({ cwd: "w" })).sort()).toEqual(["cwd", "effort", "model"]);
+    expect(Object.keys(launchIssues({ cwd: "w" })).sort()).toEqual(["cwd", "model"]);
   });
 
   // A field the launch does not have is refused, not dropped: the caller would

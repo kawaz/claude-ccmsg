@@ -8,6 +8,7 @@
 // request.ts for why.
 import * as v from "valibot";
 import { LaunchFieldsSchema, LaunchInputSchema } from "./launch.ts";
+import { SessionCallSchema } from "./session-tool.ts";
 import { RequestOverridePatchSchema, RequestOverrideSchema } from "./request-override.ts";
 import type { Output } from "./parse.ts";
 import { PeerListInputSchema, SendMessageInputSchema } from "./peer-tools.ts";
@@ -298,18 +299,20 @@ export const SessionLaunchRequestSchema = v.object({
 });
 export type SessionLaunchRequest = Output<typeof SessionLaunchRequestSchema>;
 
-/** A launch asked by a session's `launch` tool (DR-0018 §3.7, session role
- * only): the same launch as session_launch, answered with its outcome when
- * the launch command ends within TOOL_REPLY_WAIT_MS, and otherwise with
- * `running`, the outcome then going into the asking conversation by notify:
- * to the subagent `agent_id` when a subagent asked, to the session's main
- * thread otherwise. */
-export const LaunchToolRequestSchema = v.object({
-  op: v.literal("launch_tool"),
-  launch: LaunchInputSchema,
+/** A call of a session's `session` tool (DR-0078, session role only): a
+ * launch, a continue or a resume as session_launch starts it, a restart as
+ * session_restart does it, a stop as session_kill does it (never SIGKILL),
+ * answered with its outcome when it ends within TOOL_REPLY_WAIT_MS, and
+ * otherwise with `running`, the outcome then going into the asking
+ * conversation by notify: to the subagent `agent_id` when a subagent asked,
+ * to the session's main thread otherwise, and to none when the call restarts
+ * or stops the asking session itself. */
+export const SessionToolRequestSchema = v.object({
+  op: v.literal("session_tool"),
+  call: SessionCallSchema,
   agent_id: v.optional(v.pipe(v.string(), v.nonEmpty("an agent id is not empty"))),
 });
-export type LaunchToolRequest = Output<typeof LaunchToolRequestSchema>;
+export type SessionToolRequest = Output<typeof SessionToolRequestSchema>;
 
 /** What the webui's launch form needs before anything is picked: `root_dirs`,
  * the roots of its cwd tree (DR-0018 §3.4, user role). The models and efforts

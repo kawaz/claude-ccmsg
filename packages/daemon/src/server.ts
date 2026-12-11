@@ -18,6 +18,10 @@ import {
   type LaunchInput,
   type LaunchRunsAs,
   namedRunsAs,
+  continueLaunch,
+  sessionOutcomeNotice,
+  type SessionCall,
+  type SessionToolResult,
   type SpelledRunsAs,
   isSessionIdShape,
   readRequest,
@@ -92,7 +96,7 @@ import {
   validateRepoRoot,
 } from "./fs-access.ts";
 import { fsFind } from "./fs-find.ts";
-import { launchOutcomeNotice, launchSession, type SessionLaunchOutcome } from "./session-launch.ts";
+import { launchSession, type SessionLaunchOutcome } from "./session-launch.ts";
 import { pruneLaunchOutputs } from "./launch-output.ts";
 import { SESSION_ENV_CLEAN, SESSION_ENV_KEEP, withoutEnvPatterns } from "./env-patterns.ts";
 import { createForkOriginCache } from "./fork-origin.ts";
@@ -111,7 +115,8 @@ import {
   transcriptLineEnd,
   watchTranscript,
 } from "./agy-transcript-follow.ts";
-import { productionKillDeps, sessionKill } from "./session-kill.ts";
+import { findVerifiedProcess, productionKillDeps, sessionKill } from "./session-kill.ts";
+import { sessionResumeLaunch } from "./session-resume.ts";
 import {
   productionSessionRenameDeps,
   renameSession,
@@ -126,7 +131,7 @@ import {
 } from "./session-search.ts";
 import { carriedRunsAs, sessionSpelledRunsAs } from "./session-runs-as.ts";
 import { isValidSid } from "./virtual-sessions.ts";
-import { restartSession } from "./session-restart.ts";
+import { restartSession, type RestartAsk, type SessionRestartOutcome } from "./session-restart.ts";
 import { dumpSession, writeSessionDumpFile } from "./session-dump.ts";
 import { fetchLlmUsage } from "./llm-usage.ts";
 import { fetchLlmStats, isValidDays } from "./llm-stats.ts";
@@ -493,7 +498,7 @@ export interface Daemon {
    * them, and a shutdown waits for them, each ending by its own deadline. */
   launches: Set<Promise<unknown>>;
   /** The outcomes of tools' requests that ended after their reply (a
-   * `launch_tool` launch, an `agy_run` run), on their way into the asking
+   * `session_tool` call, an `agy_run` run), on their way into the asking
    * conversations (DR-0018 §3.7, DR-0066 §6): a shutdown waits for them
    * after the launches. */
   toolNotices: Set<Promise<void>>;
@@ -616,7 +621,7 @@ export interface Daemon {
    * spoken one after another (say-speech.ts, DR-0045 §6). */
   speaker: Speaker;
   /** How long a request a tool's hook waits on (`send_message`,
-   * `launch_tool`, `agy_run`) is worked on before it is answered `running`
+   * `session_tool`, `agy_run`) is worked on before it is answered `running`
    * (TOOL_REPLY_WAIT_MS; shorter in tests). */
   toolWaitMs: number;
   /** The tool calls acted on, from the rows the modules push (row-effects.ts,
@@ -1148,6 +1153,183 @@ function startLaunch(
   return { ok: true, running: running.finally(() => daemon.launches.delete(running)) };
 }
 
+/** Start a restart of session `sid` (DR-0028 「restart」) for `requester`
+ * (`user` or the asking session's sid, CCMSG_LAUNCH_REQUESTED_BY), held in
+ * `daemon.launches` from the first check to its outcome, so the in-flight
+ * bound and a shutdown's wait cover the stop as well as the launch; or say
+ * why it is not started, as startLaunch does. */
+function startRestart(
+  daemon: Daemon,
+  requester: string,
+  sid: string,
+  ask: RestartAsk,
+):
+  | { ok: true; running: Promise<SessionRestartOutcome> }
+  | { ok: false; code: ErrorCode; msg: string } {
+  const launcher = daemon.config.session_launcher;
+  if (launcher !== undefined && daemon.shuttingDown) {
+    return {
+      ok: false,
+      code: ErrorCode.launch_busy,
+      msg: "the daemon is shutting down; ask again once it is back",
+    };
+  }
+  if (launcher !== undefined && daemon.launches.size >= launcher.launch_max_concurrency) {
+    return {
+      ok: false,
+      code: ErrorCode.launch_busy,
+      msg: `${String(daemon.launches.size)} launches are running (launch_max_concurrency); ask again once one ends`,
+    };
+  }
+  // The current login is read again before the session is started again
+  // (DR-0074 §9).
+  if (launcher !== undefined) void daemon.login.refresh();
+  const running = restartSession(sid, ask, {
+    launcher,
+    kill: { ...productionKillDeps, configDirs: () => scopeDirsOf(daemon, sid) },
+    runsAs: () => runsAsOfSession(daemon, sid),
+    stopped: (resume) => {
+      forgetSession(daemon, sid);
+      maybeBroadcastPeers(daemon);
+      dropResumedOverride(daemon, sid, resume);
+    },
+    launchSettings: (cwd) => launchSettingsFor(daemon, cwd),
+    launch: (launch, settings) =>
+      launchSession(
+        {
+          launcher,
+          requester,
+          baseEnv: daemon.env,
+          launchesDir: daemon.paths.launches,
+          launchSettings: (cwd) => launchSettingsFor(daemon, cwd),
+          log: daemon.log,
+        },
+        launch,
+        settings,
+      ),
+    log: daemon.log,
+  });
+  daemon.launches.add(running);
+  return { ok: true, running: running.finally(() => daemon.launches.delete(running)) };
+}
+
+/** Stop session `sid`'s process as session_kill does (DR-0028: fresh pid,
+ * argv[0] check, two SIGTERMs; SIGKILL only on `force`), forgetting it once
+ * it is seen gone. */
+async function stopSession(
+  daemon: Daemon,
+  sid: string,
+  force: boolean,
+): Promise<{ found: true; terminated: boolean } | { found: false; msg: string }> {
+  const killed = await sessionKill(
+    sid,
+    { ...productionKillDeps, configDirs: () => scopeDirsOf(daemon, sid) },
+    { force },
+  );
+  if (killed.found && killed.terminated) {
+    forgetSession(daemon, sid);
+    maybeBroadcastPeers(daemon);
+  }
+  return killed;
+}
+
+/** What a call of the tool `session` came to: its result, or why it failed. */
+type SessionCallOutcome =
+  | { ok: true; result: SessionToolResult }
+  | { ok: false; code: ErrorCode; msg: string };
+
+/** A call of the tool `session` started, or why it was not. */
+type StartedSessionCall =
+  | { ok: true; running: Promise<SessionCallOutcome> }
+  | { ok: false; code: ErrorCode; msg: string };
+
+/** A launch's outcome as the tool `session`'s result of `op`. */
+function launchCallOutcome(
+  op: "launch" | "continue" | "resume",
+  outcome: SessionLaunchOutcome,
+): SessionCallOutcome {
+  if (!outcome.ok) return outcome;
+  const { ok: _ok, ...run } = outcome.response;
+  return { ok: true, result: { op, ...run } };
+}
+
+/** Start the tool `session`'s call for the asking session `requester`
+ * (DR-0078), each op by the daemon's own way of doing it: a launch and a
+ * continue as session_launch, a resume as session_launch of the stopped
+ * session where its transcript says it ran (sessionResumeLaunch), a restart as
+ * session_restart, a stop as session_kill without SIGKILL. What is refused
+ * before anything is done is said here; the rest is the running work's. */
+async function startSessionCall(
+  daemon: Daemon,
+  requester: string,
+  call: SessionCall,
+): Promise<StartedSessionCall> {
+  const launched = (
+    op: "launch" | "continue" | "resume",
+    launch: LaunchInput,
+  ): StartedSessionCall => {
+    const started = startLaunch(daemon, requester, launch);
+    if (!started.ok) return started;
+    return { ok: true, running: started.running.then((ended) => launchCallOutcome(op, ended)) };
+  };
+  switch (call.op) {
+    case "launch":
+      return launched("launch", call.launch);
+    case "continue":
+      return launched("continue", continueLaunch(call));
+    case "resume": {
+      const sid = call.sid;
+      const resume = await sessionResumeLaunch(sid, call.prompt, {
+        process: () =>
+          findVerifiedProcess(sid, {
+            ...productionKillDeps,
+            configDirs: () => [
+              ...new Set([...scopeDirsOf(daemon, sid), ...homeConfigDirs(daemon)]),
+            ],
+          }),
+        transcript: async () => {
+          const resolved = await resolveTranscript(daemon.sessions, sid, {
+            virtualConfigDirs: () => homeConfigDirs(daemon),
+          });
+          return resolved.ok ? resolved.file : undefined;
+        },
+      });
+      if (!resume.ok) return resume;
+      return launched("resume", resume.launch);
+    }
+    case "restart": {
+      const started = startRestart(daemon, requester, call.sid, { prompt: call.prompt });
+      if (!started.ok) return started;
+      return {
+        ok: true,
+        running: started.running.then((ended): SessionCallOutcome => {
+          if (!ended.ok) return ended;
+          const { ok: _ok, ...run } = ended.response;
+          return { ok: true, result: { op: "restart", ...run } };
+        }),
+      };
+    }
+    case "stop": {
+      const sid = call.sid;
+      return {
+        ok: true,
+        running: stopSession(daemon, sid, false).then(
+          (killed): SessionCallOutcome =>
+            killed.found
+              ? { ok: true, result: { op: "stop", terminated: killed.terminated } }
+              : { ok: false, code: ErrorCode.not_found, msg: killed.msg },
+        ),
+      };
+    }
+  }
+}
+
+/** Whether `call` stops the asking session `sid` itself: its process goes,
+ * and with it the conversation that asked (DR-0078 統括の判断 C). */
+function stopsTheAsker(call: SessionCall, sid: string): boolean {
+  return (call.op === "restart" || call.op === "stop") && call.sid === sid;
+}
+
 /** What session `sid` runs as now, as spelled (session-runs-as.ts): the
  * facts its hooks module sent, over the tail of its transcript (the connected
  * session's, else the one found under the home's config dirs). What
@@ -1253,19 +1435,6 @@ async function tellSettingsDiff(daemon: Daemon, sid: string, text: string): Prom
   );
 }
 
-/** What a `launch` tool's launch that ended after its reply came to, into
- * the asking conversation (DR-0018 §3.7): the subagent `agentId` when a
- * subagent asked, the session's main thread otherwise, from the daemon. A
- * notice that does not arrive (the subagent ended) is logged. */
-async function tellLaunchOutcome(
-  daemon: Daemon,
-  to: { sid: string; agentId?: string },
-  cwd: string,
-  outcome: SessionLaunchOutcome,
-): Promise<void> {
-  await tellLateOutcome(daemon, "launch_tool", to, launchOutcomeNotice(cwd, outcome));
-}
-
 /** The words an agy run that was answered `running` is told by once it is
  * taken or refused (DR-0066 §6): what the tool would have answered. */
 function agyRunOutcomeNotice(answered: AgyAnswer<AgyRunResponse>): string {
@@ -1283,7 +1452,7 @@ function agyRunOutcomeNotice(answered: AgyAnswer<AgyRunResponse>): string {
  * logged. */
 async function tellLateOutcome(
   daemon: Daemon,
-  op: "launch_tool" | "agy_run",
+  op: "session_tool" | "agy_run",
   to: { sid: string; agentId?: string },
   text: string,
 ): Promise<void> {
@@ -3324,7 +3493,7 @@ const ACTIVITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
   "send_message",
   "notify",
   "peer_list",
-  "launch_tool",
+  "session_tool",
   "agy_run",
   "agy_status",
   "agy_abort",
@@ -4606,32 +4775,47 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       return;
     }
 
-    case "launch_tool": {
-      // A session's `launch` tool (DR-0018 §3.7): answered within the wait
-      // its hook can take (TOOL_REPLY_WAIT_MS, DR-0071 Q12); a launch that
-      // takes longer goes on, and its outcome goes into the asking
-      // conversation when it ends.
+    case "session_tool": {
+      // A session's tool `session` (DR-0078): answered within the wait its
+      // hook can take (TOOL_REPLY_WAIT_MS, DR-0071 Q12); a call that takes
+      // longer goes on, and its outcome goes into the asking conversation
+      // when it ends, unless the call stopped that conversation's session.
       const id = conn.identity;
       if (id?.role !== "session") {
-        sendErr(conn, ErrorCode.bad_request, "op 'launch_tool' requires session role");
+        sendErr(conn, ErrorCode.bad_request, "op 'session_tool' requires session role");
         return;
       }
-      const started = startLaunch(daemon, id.sid, req.launch);
+      const { call } = req;
+      const started = await startSessionCall(daemon, id.sid, call);
       if (!started.ok) {
         sendErr(conn, started.code, started.msg);
         return;
       }
       const within = await withinToolWait(daemon, started.running);
       if (within.late) {
-        const to = {
-          sid: id.sid,
-          ...(req.agent_id !== undefined ? { agentId: req.agent_id } : {}),
-        };
-        keepToolNotice(
-          daemon,
-          "launch_tool",
-          started.running.then((ended) => tellLaunchOutcome(daemon, to, req.launch.cwd, ended)),
-        );
+        if (stopsTheAsker(call, id.sid)) {
+          keepToolNotice(
+            daemon,
+            "session_tool",
+            started.running.then((ended) =>
+              daemon.log.info(
+                `session_tool: ${call.op} of the asking session ${id.sid} ended (${ended.ok ? "ok" : ended.code}): not told`,
+              ),
+            ),
+          );
+        } else {
+          const to = {
+            sid: id.sid,
+            ...(req.agent_id !== undefined ? { agentId: req.agent_id } : {}),
+          };
+          keepToolNotice(
+            daemon,
+            "session_tool",
+            started.running.then((ended) =>
+              tellLateOutcome(daemon, "session_tool", to, sessionOutcomeNotice(call, ended)),
+            ),
+          );
+        }
         send(conn, { ok: true, outcome: "running" });
         return;
       }
@@ -4640,37 +4824,27 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         sendErr(conn, outcome.code, outcome.msg);
         return;
       }
-      send(conn, { ...outcome.response, outcome: "done" });
+      send(conn, { ok: true, outcome: "done", result: outcome.result });
       return;
     }
 
     case "session_kill": {
-      // DR-0028: user role only — session-role agents must never be able to
-      // kill each other.
+      // DR-0028: user role only. A session stops another only through its
+      // tool `session` (`session_tool`), whose call goes through permission
+      // (DR-0078).
       if (conn.identity?.role !== "user") {
         sendErr(conn, ErrorCode.bad_request, "op 'session_kill' requires user role");
         return;
       }
-      // Slow: up to 3s of kill grace
-      // (DR-0028). `force` is forwarded to session-kill.ts for the SIGKILL
+      // Slow: up to 3s of kill grace (DR-0028). `force` takes the SIGKILL
       // escalation path.
-      const killDeps = {
-        ...productionKillDeps,
-        configDirs: () => scopeDirsOf(daemon, req.session_id),
-      };
-      const killed = await sessionKill(req.session_id, killDeps, {
-        force: req.force === true,
-      });
+      const killed = await stopSession(daemon, req.session_id, req.force === true);
       if (!killed.found) {
         // Unresolvable sid and a pid that failed the verification are the
         // same outcome for the caller: the session's process is not there
         // (anymore) — DR-0028 maps both to not_found, the msg says which.
         sendErr(conn, ErrorCode.not_found, killed.msg);
         return;
-      }
-      if (killed.terminated) {
-        forgetSession(daemon, req.session_id);
-        maybeBroadcastPeers(daemon);
       }
       send(conn, { ok: true, terminated: killed.terminated });
       return;
@@ -4707,60 +4881,16 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         sendErr(conn, ErrorCode.bad_request, "op 'session_restart' requires user role");
         return;
       }
-      const launcher = daemon.config.session_launcher;
-      if (launcher !== undefined && daemon.shuttingDown) {
-        sendErr(
-          conn,
-          ErrorCode.launch_busy,
-          "the daemon is shutting down; ask again once it is back",
-        );
-        return;
-      }
-      if (launcher !== undefined && daemon.launches.size >= launcher.launch_max_concurrency) {
-        sendErr(
-          conn,
-          ErrorCode.launch_busy,
-          `${String(daemon.launches.size)} launches are running (launch_max_concurrency); ask again once one ends`,
-        );
-        return;
-      }
-      const sid = req.session_id;
-      const ask = { prompt: req.prompt, model: req.model, effort: req.effort };
-      // The current login is read again before the session is started again
-      // (DR-0074 §9).
-      if (launcher !== undefined) void daemon.login.refresh();
-      const running = restartSession(sid, ask, {
-        launcher,
-        kill: { ...productionKillDeps, configDirs: () => scopeDirsOf(daemon, sid) },
-        runsAs: () => runsAsOfSession(daemon, sid),
-        stopped: (resume) => {
-          forgetSession(daemon, sid);
-          maybeBroadcastPeers(daemon);
-          dropResumedOverride(daemon, sid, resume);
-        },
-        launchSettings: (cwd) => launchSettingsFor(daemon, cwd),
-        launch: (launch, settings) =>
-          launchSession(
-            {
-              launcher,
-              requester: "user",
-              baseEnv: daemon.env,
-              launchesDir: daemon.paths.launches,
-              launchSettings: (cwd) => launchSettingsFor(daemon, cwd),
-              log: daemon.log,
-            },
-            launch,
-            settings,
-          ),
-        log: daemon.log,
+      const started = startRestart(daemon, "user", req.session_id, {
+        prompt: req.prompt,
+        model: req.model,
+        effort: req.effort,
       });
-      daemon.launches.add(running);
-      let outcome: Awaited<typeof running>;
-      try {
-        outcome = await running;
-      } finally {
-        daemon.launches.delete(running);
+      if (!started.ok) {
+        sendErr(conn, started.code, started.msg);
+        return;
       }
+      const outcome = await started.running;
       if (!outcome.ok) {
         sendErr(conn, outcome.code, outcome.msg);
         return;

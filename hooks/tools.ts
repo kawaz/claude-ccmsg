@@ -2,28 +2,22 @@
 // session.start (DR-0039 §3): `send` (to other sessions, named by any of
 // their id, directory, name and process, in any config home), `say` (to the
 // person, by voice and in the webui), `peers` (who `send` can reach),
-// `launch` (start a session through ccmsg's launch command, DR-0018 §3.7),
 // `permit` (ask the person for permission after the auto mode classifier
 // stopped an action, DR-0040) and `comment_reply` (answer a comment of the
 // person's, DR-0062 §5). Each is answered here without `next`: `send`,
-// `peers`, `launch`, `permit` and `comment_reply` by asking the daemon on the
-// module's pipe as the session (module-pipe.ts, DR-0071 §6 stages 3 and 5),
-// the result always a text the model reads. `say`
-// is the daemon's to speak: it finds the call in the rows the module pushes
-// (DR-0045 §6), so the tool only reads the input. SendMessage is left to the
-// harness.
+// `peers`, `permit` and `comment_reply` by asking the daemon on the module's
+// pipe as the session (module-pipe.ts, DR-0071 §6 stages 3 and 5), the result
+// always a text the model reads. `say` is the daemon's to speak: it finds the
+// call in the rows the module pushes (DR-0045 §6), so the tool only reads the
+// input. `session` (start, carry on, restart and stop sessions, DR-0078),
+// `agy` and `watch` are answered once the call went through permission
+// (`tool.run`). SendMessage is left to the harness.
 import * as v from "valibot";
 import {
   CommentReplyResponseTextSchema,
   CommentReplyToolInputSchema,
   commentReplyRecordedText,
 } from "@ccmsg/protocol/comment-reply";
-import {
-  LaunchInputSchema,
-  LaunchFieldsSchema,
-  LaunchToolResponseTextSchema,
-  launchErrorText,
-} from "@ccmsg/protocol/launch";
 import { errorText, parseWith } from "@ccmsg/protocol/parse";
 import {
   PeerListResponseTextSchema,
@@ -41,6 +35,14 @@ import {
   PermitRequestResponseTextSchema,
   PermitToolInputSchema,
 } from "@ccmsg/protocol/permit-request";
+import {
+  readSessionCall,
+  type SessionCall,
+  sessionErrorText,
+  SessionFieldsSchema,
+  sessionResultText,
+  SessionToolResponseTextSchema,
+} from "@ccmsg/protocol/session-tool";
 import { type AgyToolState, agyTool, registerAgyTool } from "./agy.ts";
 import type { Engine, On } from "./engine.ts";
 import { type ForkState, isBtwFork } from "./fork-ask.ts";
@@ -54,11 +56,11 @@ import {
 import type { LifecycleState } from "./session-lifecycle.ts";
 import {
   COMMENT_REPLY_DESCRIPTION,
-  LAUNCH_DESCRIPTION,
   PEERS_DESCRIPTION,
   PERMIT_DESCRIPTION,
   SAY_DESCRIPTION,
   SEND_DESCRIPTION,
+  SESSION_DESCRIPTION,
   WATCH_DESCRIPTION,
 } from "./tool-descriptions.ts";
 import { toolInputSchemas } from "./tool-input-schemas.ts" with { type: "macro" };
@@ -94,9 +96,9 @@ async function registerTools($: Engine, state: AgyToolState & PipeState): Promis
       isDeferred: true,
     }),
     $.tool.register({
-      name: "launch",
-      description: LAUNCH_DESCRIPTION,
-      inputSchema: TOOL_INPUT_SCHEMAS.launch,
+      name: "session",
+      description: SESSION_DESCRIPTION,
+      inputSchema: TOOL_INPUT_SCHEMAS.session,
       isDeferred: true,
     }),
     $.tool.register({
@@ -230,69 +232,76 @@ async function peersTool<E>($: Engine, state: PipeState, e: E): Promise<string> 
   return `一覧を返せなかった: ${refusal.ok ? refusal.value.error.msg : asked.text}`;
 }
 
-/** A `tool.call` of `launch`, read for the tool's fields alone. The engine
- * puts its own fields beside the input (the tool's name, the call's id, on a
- * subagent's call its agent id, and whatever it adds later); a non-strict
- * object of the tool's fields leaves every other field out.
- *
- * Design rationale: the input is picked out by the tool's fields rather than
- * the engine's fields taken off by name, so a field the engine adds does not
- * make every call unreadable. A field the model wrote outside the tool's
- * fields is dropped with them: the schema it is shown lists the fields, and
- * says nothing more (DR-0039 §3). */
-const LaunchToolCallSchema = v.object(LaunchFieldsSchema.entries);
-
-const LAUNCH_UNCONFIRMED = "起動したか確かめられなかった。`peers` で確かめる";
-
 /** The engine's field a subagent's call carries: the subagent's id. */
 const CallerSchema = v.object({ agentId: v.optional(v.string()) });
 
-/** The `launch` tool: ask the daemon to run its launch command
- * (`launch_tool`, DR-0018 §3.7), and answer what the command did as JSON, or,
- * for a launch still running when the daemon answers, that its result comes
- * later into this conversation (a subagent's own, for a subagent's call).
- * Never rejects. */
-async function launchTool<E>($: Engine, state: PipeState, e: E): Promise<string> {
-  const call = parseWith(LaunchToolCallSchema, e);
-  if (!call.ok) return notTheInput("launch", call.failure.summary);
-  // The combinations claude refuses are LaunchInputSchema's checks.
-  const read = parseWith(LaunchInputSchema, call.value);
-  if (!read.ok) return notTheInput("launch", read.failure.summary);
+/** What a call whose outcome the module did not learn did, in the tool's
+ * words: what to look at before calling again. */
+function sessionUnconfirmed(call: SessionCall): string {
+  return call.op === "stop"
+    ? "止まったか確かめられなかった。`peers` で確かめる"
+    : `${call.op} が済んだか確かめられなかった。\`peers\` で確かめる`;
+}
+
+/** What the tool answers for a call still running when the daemon answered:
+ * its outcome comes later into this conversation (a subagent's own, for a
+ * subagent's call). */
+function sessionRunningText(call: SessionCall): string {
+  const what = call.op === "restart" ? "再起動" : call.op === "stop" ? "停止" : "起動コマンド";
+  return `${what}がまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く`;
+}
+
+/** The `session` tool (DR-0078): ask the daemon to start, carry on, restart
+ * or stop a session (`session_tool`), and answer what came of it as JSON, or,
+ * for a call still running when the daemon answers, that its result comes
+ * later into this conversation. Answered at `tool.run`, after the call went
+ * through permission. A restart or a stop of this session itself never
+ * answers: the process goes with the call. Never rejects.
+ *
+ * Design rationale: the input is read for the tool's fields alone (a
+ * non-strict object), so the engine's own fields beside it (the tool's name,
+ * the call's id, a subagent's id) do not make a call unreadable; each op's
+ * strict schema then refuses a field of the tool the op takes none of
+ * (DR-0018 §3.7, as watch reads its ops). */
+async function sessionTool<E>($: Engine, state: PipeState, e: E): Promise<string> {
+  const fields = parseWith(SessionFieldsSchema, e);
+  if (!fields.ok) return notTheInput("session", fields.failure.summary);
+  const read = readSessionCall(fields.value);
+  if (!read.ok) return notTheInput("session", read.failure.summary);
+  const call = read.value;
   const caller = parseWith(CallerSchema, e);
   const agentId = caller.ok ? caller.value.agentId : undefined;
   const asked = await askAsSession($, state, {
-    op: "launch_tool",
-    launch: read.value,
+    op: "session_tool",
+    call,
     ...(agentId !== undefined ? { agent_id: agentId } : {}),
   });
   switch (asked.kind) {
     case "no_daemon":
       return asked.daemonSocket
-        ? `ccmsg の daemon にまだ繋がっていないので、起動していない。${WAIT_FOR_DAEMON}`
-        : `ccmsg の daemon が居ないので、起動していない。${START_DAEMON}`;
+        ? `ccmsg の daemon にまだ繋がっていないので、何もしていない。${WAIT_FOR_DAEMON}`
+        : `ccmsg の daemon が居ないので、何もしていない。${START_DAEMON}`;
     case "outdated":
-      return `ccmsg の daemon がこの plugin より古いので、起動していない。${UPDATE_DAEMON}`;
+      return `ccmsg の daemon がこの plugin より古いので、何もしていない。${UPDATE_DAEMON}`;
     case "unanswered":
-      $.ui.log(`ccmsg: launch unanswered: ${asked.reason}`, { to: "debug" });
-      return `ccmsg の daemon から返事が無かった: ${asked.reason}。${LAUNCH_UNCONFIRMED}`;
+      $.ui.log(`ccmsg: session unanswered: ${asked.reason}`, { to: "debug" });
+      return `ccmsg の daemon から返事が無かった: ${asked.reason}。${sessionUnconfirmed(call)}`;
     case "answered":
       break;
   }
-  const answered = parseWith(LaunchToolResponseTextSchema, asked.text);
+  const answered = parseWith(SessionToolResponseTextSchema, asked.text);
   if (answered.ok) {
-    if (answered.value.outcome === "running") {
-      return "起動コマンドがまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く";
-    }
-    const { ok: _ok, outcome: _outcome, ...result } = answered.value;
-    return JSON.stringify(result);
+    return answered.value.outcome === "running"
+      ? sessionRunningText(call)
+      : sessionResultText(answered.value.result);
   }
   const refusal = parseWith(RefusalTextSchema, asked.text);
   if (refusal.ok) {
-    const failed = launchErrorText(refusal.value.error);
-    return failed.started === "no" ? failed.text : `${failed.text}。\`peers\` で確かめる`;
+    const failed = sessionErrorText(call.op, refusal.value.error);
+    return failed.done === "unknown" ? `${failed.text}。\`peers\` で確かめる` : failed.text;
   }
-  $.ui.log(`ccmsg: launch answered what is not its reply: ${asked.text}`, { to: "debug" });
-  return `ccmsg が起動の結果を返さなかった。${LAUNCH_UNCONFIRMED}`;
+  $.ui.log(`ccmsg: session answered what is not its reply: ${asked.text}`, { to: "debug" });
+  return `ccmsg が ${call.op} の結果を返さなかった。${sessionUnconfirmed(call)}`;
 }
 
 /** The `permit` tool: ask the person for permission by asking the daemon's
@@ -450,9 +459,6 @@ export function registerToolCalls(on: On, state: ForkState & PipeState & WatchHo
   on("tool.call", { tool: "mcp__ccmsg-v1__peers" }, async ($, e) => ({
     result: await peersTool($, state, e),
   })).catch(async () => ({ result: "ccmsg の peers が途中で止まり、一覧を返せなかった" }));
-  on("tool.call", { tool: "mcp__ccmsg-v1__launch" }, async ($, e) => ({
-    result: await launchTool($, state, e),
-  })).catch(async () => ({ result: `ccmsg の launch が途中で止まった。${LAUNCH_UNCONFIRMED}` }));
   on("tool.call", { tool: "mcp__ccmsg-v1__permit" }, async ($, e) => ({
     result: await permitTool($, state, e),
   })).catch(async () => ({
@@ -463,8 +469,17 @@ export function registerToolCalls(on: On, state: ForkState & PipeState & WatchHo
   })).catch(async () => ({
     result: `ccmsg の comment_reply が途中で止まり、返信を記録したか確かめられなかった。${COMMENT_REPLY_UNCONFIRMED}`,
   }));
+  // session is answered once the call went through permission (DR-0078):
+  // it starts sessions and stops or restarts others, so the person, or in
+  // auto mode the classifier reading the call, decides each call.
+  on("tool.run", { tool: "mcp__ccmsg-v1__session" }, async ($, e) => ({
+    result: await sessionTool($, state, e),
+  })).catch(async () => ({
+    result: "ccmsg の session が途中で止まり、済んだか確かめられなかった。`peers` で確かめる",
+  }));
   // agy is answered once the call went through permission (DR-0066 §11,
-  // K12), unlike the tools above, which permission never sees (C1).
+  // K12), as session is; permission never sees send, say, peers, permit and
+  // comment_reply (C1).
   on("tool.run", { tool: "mcp__ccmsg-v1__agy" }, async ($, e) => ({
     result: await agyTool($, state, e),
   })).catch(async () => ({

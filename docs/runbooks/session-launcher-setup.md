@@ -7,7 +7,7 @@
 ccmsg から Claude Code のセッションを起動できるようにする ([DR-0018](../decisions/DR-0018-session-launcher.md))。起動経路は 2 つある。
 
 - ユーザが webui から起動: サイドバーの「+ 新規」、Session Search の結果の「resume」
-- エージェントが tool `launch` から起動 (使い方は tool の description を参照)
+- エージェントが tool `session` から起動・再起動 (使い方は tool の description を参照、[DR-0078](../decisions/DR-0078-session-tool.md))
 
 webui の「+ 新規」を押して「daemon にセッションの起動が設定されていません」と表示される場合、またはエージェントの `launch` が「ccmsg の daemon が起動を断ったので、起動していない: …」(`launcher_not_configured`) で返る場合に、この手順で設定する。
 
@@ -177,5 +177,5 @@ daemon は claude の引数を組み立てない。config の `launch_command` �
 
 ## 関連
 
-- [DR-0018](../decisions/DR-0018-session-launcher.md) — 起動入力、op、daemon の手順、tool `launch`、webui
+- [DR-0018](../decisions/DR-0018-session-launcher.md) — 起動入力、op、daemon の手順、webui
 - [launch-command](../design/launch-command.md) — 起動コマンドの契約

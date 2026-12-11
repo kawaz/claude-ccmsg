@@ -334,16 +334,18 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
     },
     bad: [
       { op: "session_launch" },
-      { op: "session_launch", launch: { cwd: "/w", model: "opus" } },
+      { op: "session_launch", launch: { cwd: "/w", effort: "high" } },
       { op: "session_launch", cwd: "/w", params: { MODEL: "m" } },
     ],
   },
-  launch_tool: {
-    ok: { op: "launch_tool", launch: { cwd: "/w", continue: true }, agent_id: "a1" },
+  session_tool: {
+    ok: { op: "session_tool", call: { op: "continue", cwd: "/w", prompt: "p" }, agent_id: "a1" },
     bad: [
-      { op: "launch_tool" },
-      { op: "launch_tool", launch: { cwd: "/w", model: "opus" } },
-      { op: "launch_tool", launch: { cwd: "/w", continue: true }, agent_id: "" },
+      { op: "session_tool" },
+      { op: "session_tool", call: { op: "launch", launch: { cwd: "/w" } } },
+      { op: "session_tool", call: { op: "resume", sid: SID } },
+      { op: "session_tool", call: { op: "stop", sid: "x" } },
+      { op: "session_tool", call: { op: "continue", cwd: "/w", prompt: "p" }, agent_id: "" },
     ],
   },
   agy_run: {

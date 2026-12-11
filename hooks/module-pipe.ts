@@ -92,7 +92,7 @@ export type PipeRequest = Extract<RequestInput, { op: keyof typeof PIPE_REPLY_WA
  * a request the daemon is still working on is not given up on (DR-0071 Q12):
  *
  * - the ops a tool's hook waits on (`send_message`, `peer_list`,
- *   `launch_tool`, `permit_request`, `comment_reply`, `agy_run`,
+ *   `session_tool`, `permit_request`, `comment_reply`, `agy_run`,
  *   `agy_status`, `agy_abort`, `watch_run`, `watch_abort`,
  *   `watch_status`): the daemon answers each within
  *   TOOL_REPLY_WAIT_MS (8 s), as `running` or unconfirmed when its work goes
@@ -118,7 +118,7 @@ export const PIPE_REPLY_WAIT_MS = {
   session_facts: 10_000,
   send_message: TOOL_OP_WAIT_MS,
   peer_list: TOOL_OP_WAIT_MS,
-  launch_tool: TOOL_OP_WAIT_MS,
+  session_tool: TOOL_OP_WAIT_MS,
   permit_request: TOOL_OP_WAIT_MS,
   comment_reply: TOOL_OP_WAIT_MS,
   agy_models: 20_000,

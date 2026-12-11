@@ -47,7 +47,8 @@ import {
   ShutdownResponseSchema,
   TranslateResponseSchema,
 } from "./response-host.ts";
-import { LaunchToolResponseSchema, SessionLaunchResponseSchema } from "./launch.ts";
+import { SessionLaunchResponseSchema } from "./launch.ts";
+import { SessionToolResponseSchema } from "./session-tool.ts";
 import { PeerListResponseSchema, SendMessageResponseSchema } from "./peer-tools.ts";
 import {
   SecretDiscardResponseSchema,
@@ -164,7 +165,7 @@ export const RESPONSE_SCHEMAS = {
   notify: NotifyResponseSchema,
   dir_tree: DirTreeResponseSchema,
   session_launch: SessionLaunchResponseSchema,
-  launch_tool: LaunchToolResponseSchema,
+  session_tool: SessionToolResponseSchema,
   agy_run: AgyRunReplySchema,
   agy_status: AgyStatusResponseSchema,
   agy_abort: AgyAbortResponseSchema,
