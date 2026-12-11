@@ -1,7 +1,8 @@
 // What the tool `watch`'s registry keeps on disk (DR-0077 §17, §18):
-// `<state dir>/watch/registrations.json`, the `"session"` registrations and
-// the stops not yet heard by the process that ran the registration, so both
-// outlive the daemon's restarts. The registry says what is kept
+// `<state dir>/watch/registrations.json`, the `"session"` registrations, the
+// registrations parked for a process, the runs whose `"process"`
+// registrations hold their session, and the stops not yet heard by the
+// process that ran the registration, so they outlive the daemon's restarts. The registry says what is kept
 // (WatchSaved, watch-registry.ts); this reads and writes the file.
 //
 // The file is written whole, to a temporary file beside it and renamed over
@@ -15,11 +16,12 @@ import {
   errorText,
   JsonObjectSchema,
   jsonText,
+  type Output,
   parseWith,
   WatchIdSchema,
   WatchRecordSchema,
 } from "@ccmsg/protocol";
-import type { WatchSaved } from "./watch-registry.ts";
+import type { WatchOwner, WatchRunner, WatchSaved } from "./watch-registry.ts";
 
 const PidSchema = v.pipe(v.number(), v.integer(), v.minValue(1));
 
@@ -27,23 +29,48 @@ const PidSchema = v.pipe(v.number(), v.integer(), v.minValue(1));
 const SavedFileTextSchema = jsonText(
   v.object({
     watches: v.array(JsonObjectSchema),
+    holders: v.optional(v.array(JsonObjectSchema), []),
     stopped: v.array(JsonObjectSchema),
   }),
 );
 
-/** A registration, and the run that runs it (none while it waits for a run
- * of its session). */
+const SavedOwnerSchema = v.object({ pid: PidSchema, started_at: v.number() });
+
+const SavedRunnerSchema = v.object({
+  pid: PidSchema,
+  started_at: v.number(),
+  sid: v.pipe(v.string(), v.nonEmpty()),
+  run_id: v.pipe(v.string(), v.nonEmpty()),
+});
+
+/** A registration, and the run that runs it, or the process it is parked
+ * for, or neither (a `"session"` one waiting for a run of its session). */
 const SavedWatchSchema = v.object({
   record: WatchRecordSchema,
-  runner: v.optional(
-    v.object({
-      pid: PidSchema,
-      started_at: v.number(),
-      sid: v.pipe(v.string(), v.nonEmpty()),
-      run_id: v.pipe(v.string(), v.nonEmpty()),
-    }),
-  ),
+  runner: v.optional(SavedRunnerSchema),
+  held_for: v.optional(SavedOwnerSchema),
 });
+
+function runnerOf(saved: Output<typeof SavedRunnerSchema>): WatchRunner {
+  return {
+    owner: { pid: saved.pid, startedAt: saved.started_at },
+    sid: saved.sid,
+    runId: saved.run_id,
+  };
+}
+
+function runnerText(runner: WatchRunner): Output<typeof SavedRunnerSchema> {
+  return {
+    pid: runner.owner.pid,
+    started_at: runner.owner.startedAt,
+    sid: runner.sid,
+    run_id: runner.runId,
+  };
+}
+
+function ownerText(owner: WatchOwner): Output<typeof SavedOwnerSchema> {
+  return { pid: owner.pid, started_at: owner.startedAt };
+}
 
 /** A stop, and the process that ran the registration stopped. */
 const SavedStopSchema = v.object({
@@ -61,7 +88,7 @@ export interface WatchSavedLog {
 
 /** What `file` keeps; nothing when it is not there or does not read. */
 export function readWatchSaved(file: string, log: WatchSavedLog): WatchSaved {
-  const none: WatchSaved = { watches: [], stopped: [] };
+  const none: WatchSaved = { watches: [], holders: [], stopped: [] };
   let text: string;
   try {
     text = fs.readFileSync(file, "utf8");
@@ -83,19 +110,23 @@ export function readWatchSaved(file: string, log: WatchSavedLog): WatchSaved {
       log.warn(`watch: a registration of ${file} is left out: ${one.failure.summary}`);
       continue;
     }
-    const { record, runner } = one.value;
-    watches.push(
-      runner === undefined
-        ? { record }
-        : {
-            record,
-            runner: {
-              owner: { pid: runner.pid, startedAt: runner.started_at },
-              sid: runner.sid,
-              runId: runner.run_id,
-            },
-          },
-    );
+    const { record, runner, held_for } = one.value;
+    watches.push({
+      record,
+      ...(runner !== undefined ? { runner: runnerOf(runner) } : {}),
+      ...(held_for !== undefined
+        ? { held_for: { pid: held_for.pid, startedAt: held_for.started_at } }
+        : {}),
+    });
+  }
+  const holders: WatchRunner[] = [];
+  for (const entry of read.value.holders) {
+    const one = parseWith(SavedRunnerSchema, entry);
+    if (!one.ok) {
+      log.warn(`watch: a holder of ${file} is left out: ${one.failure.summary}`);
+      continue;
+    }
+    holders.push(runnerOf(one.value));
   }
   const stopped: WatchSaved["stopped"][number][] = [];
   for (const entry of read.value.stopped) {
@@ -107,26 +138,20 @@ export function readWatchSaved(file: string, log: WatchSavedLog): WatchSaved {
     const { id, pid, started_at, reason } = one.value;
     stopped.push({ id, owner: { pid, startedAt: started_at }, reason });
   }
-  return { watches, stopped };
+  return { watches, holders, stopped };
 }
 
-/** Write `saved` to `file` (0600, its directory 0700). A write that fails
- * is said in the log; the registry goes on holding it in memory. */
-export function writeWatchSaved(file: string, saved: WatchSaved, log: WatchSavedLog): void {
+/** Write `saved` to `file` (0600, its directory 0700): whether it was
+ * written. A write that fails is said in the log; the registry goes on
+ * holding it in memory, and writes it again later. */
+export function writeWatchSaved(file: string, saved: WatchSaved, log: WatchSavedLog): boolean {
   const body = {
-    watches: saved.watches.map(({ record, runner }) => ({
+    watches: saved.watches.map(({ record, runner, held_for }) => ({
       record,
-      ...(runner !== undefined
-        ? {
-            runner: {
-              pid: runner.owner.pid,
-              started_at: runner.owner.startedAt,
-              sid: runner.sid,
-              run_id: runner.runId,
-            },
-          }
-        : {}),
+      ...(runner !== undefined ? { runner: runnerText(runner) } : {}),
+      ...(held_for !== undefined ? { held_for: ownerText(held_for) } : {}),
     })),
+    holders: saved.holders.map(runnerText),
     stopped: saved.stopped.map(({ id, owner, reason }) => ({
       id,
       pid: owner.pid,
@@ -139,7 +164,9 @@ export function writeWatchSaved(file: string, saved: WatchSaved, log: WatchSaved
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     fs.writeFileSync(tmp, `${JSON.stringify(body)}\n`, { mode: 0o600 });
     fs.renameSync(tmp, file);
+    return true;
   } catch (e) {
     log.warn(`watch: ${file} is not written: ${errorText(e)}`);
+    return false;
   }
 }

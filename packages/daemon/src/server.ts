@@ -662,6 +662,10 @@ export interface Daemon {
   /** The directories of the tool watch's files, and their removal an hour
    * after their process ended (watch-files.ts, DR-0077 §19). */
   watchFiles: WatchFiles;
+  /** A test's: whether to drop a line written on a module's pipe, as if its
+   * connection were gone (the request is not written). Unset in a daemon
+   * that runs. */
+  dropPipeWrite?: (line: string) => boolean;
   /** What each session's hooks module last said of its session
    * (session-facts.ts, session_facts). */
   sessionFacts: SessionFactsStore;
@@ -933,9 +937,7 @@ export function createDaemon(host: DaemonHost): Daemon {
           return undefined;
         }
       },
-      save: (saved) => {
-        writeWatchSaved(watchSavedFile, saved, log);
-      },
+      save: (saved) => writeWatchSaved(watchSavedFile, saved, log),
       saved: readWatchSaved(watchSavedFile, log),
     }),
     watchFiles,
@@ -3504,9 +3506,10 @@ function liveRunOf(daemon: Daemon, runner: WatchRunner): SidecarRun | undefined 
 
 /** One of the tool watch's ops, asked by the module run `runner`. The
  * registrations in reach are those its process runs (統括の判断; the same
- * cwd's `"cwd"` ones join them at 段 5). While another process runs a
- * registration of the same session, the tool's calls of this one are
- * refused (§9, 統括の判断). */
+ * cwd's `"cwd"` ones join them at 段 5). The tool's calls of a run its
+ * process no longer runs under (a load of the module replaced) are refused,
+ * and so are those of a process while another holds the same session (§9,
+ * 統括の判断). */
 async function serveWatchOp(
   daemon: Daemon,
   conn: Conn,
@@ -3514,6 +3517,10 @@ async function serveWatchOp(
   req: Extract<Request, { op: "watch_run" | "watch_abort" | "watch_status" | "watch_report" }>,
 ): Promise<void> {
   if (req.op !== "watch_report") {
+    if (!daemon.watches.mayCall(runner)) {
+      sendErr(conn, ErrorCode.conflict, WATCH_RUN_REPLACED);
+      return;
+    }
     const other = daemon.watches.otherHolder(runner);
     if (other !== undefined) {
       sendErr(conn, ErrorCode.conflict, watchHeldElsewhere(other));
@@ -3590,6 +3597,9 @@ function watchNotFound(id: string): string {
   return `登録 ${id} は、このセッションが実行している登録に無い`;
 }
 
+const WATCH_RUN_REPLACED =
+  "このプロセスの module は読み込み直されているので、前の読み込みからは使えない";
+
 function watchHeldElsewhere(other: WatchOwner): string {
   return `同じセッションの watch の登録を別のプロセス (pid ${String(other.pid)}) が実行しているので、このプロセスからは使えない (そのプロセスが終わると使える)`;
 }
@@ -3665,6 +3675,7 @@ async function startMovedWatches(daemon: Daemon, runner: WatchRunner): Promise<v
  * (§9, §18), when there is one. */
 export function endWatchesOfEndedProcesses(daemon: Daemon, rows: readonly AgentRow[]): void {
   daemon.watchFiles.retryRemovals();
+  daemon.watches.flush();
   const owners = [...daemon.watches.owners()];
   for (const owner of daemon.watchFiles.liveOwners()) {
     if (!owners.some((known) => sameOwner(known, owner))) owners.push(owner);
@@ -3682,10 +3693,10 @@ export function endWatchesOfEndedProcesses(daemon: Daemon, rows: readonly AgentR
 /** Each session with a parked registration: its runs that may take it,
  * each the run its process runs registrations under now, on a live pipe,
  * asked in the order their processes started (movedTo). A run takes the
- * parked registrations held for its own process (a `"process"` one it could
- * not be asked to start), and the session's other parked ones when no other
- * process runs a registration of the session (§9): of several processes,
- * the first started that may. */
+ * parked registrations held for its own process (ones a run of it could not
+ * be asked to start), and the session's other parked ones when no other
+ * process holds the session (§9): of several processes, the first started
+ * that may. */
 function handOverParkedWatches(daemon: Daemon): void {
   for (const sid of daemon.watches.parkedSessions()) {
     const runners: WatchRunner[] = [];
@@ -3705,6 +3716,7 @@ function handOverParkedWatches(daemon: Daemon): void {
  * it). A connection that is closing drops what is queued, as any push. */
 function writeOnPipe(daemon: Daemon, conn: Conn, line: string): boolean {
   if (!daemon.connections.has(conn)) return false;
+  if (daemon.dropPipeWrite?.(line) === true) return false;
   try {
     conn.write(line);
     return true;

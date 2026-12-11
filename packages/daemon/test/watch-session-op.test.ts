@@ -18,6 +18,12 @@
 //   - 実行していたプロセスが終わった後に resume したプロセスは、名乗った時に登録を受け取る
 //   - 読み込み直しの run に watch.start を書けなかった "process" の登録 (待機に戻したもの) は、
 //     次の poll の回でそのプロセスの今の run に watch.start で渡し直される
+//   - watch.start を書けなかった "session" の登録 (daemon の dropPipeWrite で書き込みを失敗させる) は、
+//     そのプロセスが生きている間は他のプロセスに渡らず (他のプロセスは断られ続ける)、次の poll で
+//     同じプロセスの今の run に渡り、そのプロセスが終わったら他のプロセスに渡る
+//   - daemon を起こし直した後、"process" の登録だけを持つプロセスより先に名乗った同じセッションの
+//     他のプロセスの watch_run は断られ、持つプロセスが終わったら受ける
+//   - module の読み込み直しで置き換えられた run の watch_run / watch_status は断られる
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -334,6 +340,120 @@ describe('scope "process"', () => {
     } finally {
       await before.close();
       await reloaded.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+describe("held for a process, holders after a restart, the current run, and saving again", () => {
+  test("a session registration whose watch.start was not written waits for its process, then goes on in it, and to the other process only once it ended", async () => {
+    const ctx = await startInProcessDaemon();
+    const files = sessionFiles(ctx.base);
+    const firstStart = files.write(process.pid);
+    const a1 = openPipe(ctx.daemon.paths.stateDir);
+    const a2 = openPipe(ctx.daemon.paths.stateDir);
+    const other = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await a1.ask(files.name("a1"));
+      const id = String((await a1.ask({ op: "watch_run", spec: SPEC, cwd: "/w" })).id);
+      // The next watch.start is not written, as on a pipe that is gone.
+      let drop = true;
+      ctx.daemon.dropPipeWrite = (line) => {
+        if (!drop || !line.includes('"watch.start"')) return false;
+        drop = false;
+        return true;
+      };
+      expect((await a2.ask(files.name("a2"))).ok).toBe(true);
+      expect(ctx.daemon.watches.get(id)).toBeUndefined();
+      const otherStart = files.write(other.pid);
+      expect((await other.ask(files.name("b1"))).ok).toBe(true);
+      expect(await other.ask({ op: "watch_status" })).toMatchObject(CONFLICT);
+      // A round of the poll with both alive: it goes to this process's run.
+      endWatchesOfEndedProcesses(ctx.daemon, [
+        { sessionId: SID, pid: process.pid, startedAt: firstStart, configDir: files.configDir },
+      ]);
+      expect(await answerNext(a2, "watch.start", "started")).toMatchObject({
+        record: { id, dir: dirOf(ctx, process.pid, firstStart) },
+      });
+      expect(ctx.daemon.watches.get(id)?.runner.runId).toBe("a2");
+      expect(await other.ask({ op: "watch_status" })).toMatchObject(CONFLICT);
+      // This process ends: the other takes it.
+      firstEnded(ctx, files.configDir, firstStart);
+      expect(await answerNext(other, "watch.start", "started")).toMatchObject({
+        record: { id, dir: dirOf(ctx, other.pid, otherStart) },
+      });
+    } finally {
+      await a1.close();
+      await a2.close();
+      await other.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("after a restart, a process with only process registrations holds the session against one that names itself first", async () => {
+    const first = await startInProcessDaemon();
+    const files = sessionFiles(first.base);
+    const firstStart = files.write(process.pid);
+    const before = openPipe(first.daemon.paths.stateDir);
+    const spec: WatchSpec = { description: "p", cmd: "date", restart: { every: "5m" } };
+    let run: Line;
+    try {
+      await before.ask(files.name("a1"));
+      run = await before.ask({ op: "watch_run", spec, cwd: "/w" });
+    } finally {
+      await before.close();
+      await stopInProcessDaemon(first, { keepBase: true });
+    }
+    const ctx = await startInProcessDaemon({ base: first.base });
+    const again = openPipe(ctx.daemon.paths.stateDir);
+    const other = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      files.write(other.pid);
+      expect((await other.ask(files.name("b1"))).ok).toBe(true);
+      expect(await other.ask({ op: "watch_run", spec, cwd: "/w" })).toMatchObject(CONFLICT);
+      expect((await again.ask(files.name("a1"))).ok).toBe(true);
+      const record = {
+        id: run.id,
+        spec,
+        registered_at: Number(run.registered_at),
+        cwd: "/w",
+        dir: run.dir,
+        session_id: SID,
+        runs: 1,
+        failures: 0,
+        fail_noticed: 0,
+      };
+      expect(await again.ask({ op: "watch_report", running: [record], ended: [] })).toMatchObject({
+        ok: true,
+      });
+      expect(await again.ask({ op: "watch_status" })).toMatchObject({ watches: [{ id: run.id }] });
+      expect(await other.ask({ op: "watch_status" })).toMatchObject(CONFLICT);
+      // This process ends: the other may register.
+      firstEnded(ctx, files.configDir, firstStart);
+      expect(await other.ask({ op: "watch_run", spec, cwd: "/w" })).toMatchObject({ ok: true });
+    } finally {
+      await again.close();
+      await other.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("a run replaced by a load of the module again is refused the tool's ops", async () => {
+    const ctx = await startInProcessDaemon();
+    const files = sessionFiles(ctx.base);
+    files.write(process.pid);
+    const a1 = openPipe(ctx.daemon.paths.stateDir);
+    const a2 = openPipe(ctx.daemon.paths.stateDir);
+    try {
+      await a1.ask(files.name("a1"));
+      await a2.ask(files.name("a2"));
+      const spec: WatchSpec = { description: "p", cmd: "date", restart: { every: "5m" } };
+      expect(await a1.ask({ op: "watch_run", spec, cwd: "/w" })).toMatchObject(CONFLICT);
+      expect(await a1.ask({ op: "watch_status" })).toMatchObject(CONFLICT);
+      expect(await a2.ask({ op: "watch_run", spec, cwd: "/w" })).toMatchObject({ ok: true });
+    } finally {
+      await a1.close();
+      await a2.close();
       await stopInProcessDaemon(ctx);
     }
   });

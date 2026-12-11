@@ -34,7 +34,7 @@ function registry(): WatchRegistry {
     now: () => 5_000,
     newId: () => `w${String(++n)}`,
     dirOf: (owner) => `/s/${String(owner.pid)}-${String(owner.startedAt)}`,
-    save: () => {},
+    save: () => true,
   });
 }
 

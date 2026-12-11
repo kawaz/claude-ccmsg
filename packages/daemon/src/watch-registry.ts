@@ -5,23 +5,37 @@
 //
 // A registration of `scope: "process"` belongs to the process that
 // registered it (W10): it lives while that process does, across the module's
-// loads and the daemon's restarts. The daemon keeps it in memory only; after
-// a restart the module's report of what it runs gives it back (§17 状態の送
-// り直し). A process is a pid and the start Claude Code recorded for it, so
-// a pid used again by another process is another owner (W11); which record
-// is the process's own is module_hello's to check (process-session.ts).
+// loads and the daemon's restarts. The daemon keeps its content in memory
+// only; after a restart the module's report of what it runs gives it back
+// (§17 状態の送り直し). What is kept on disk is that the process holds its
+// session (`holders`), so that until it names itself again or ends, another
+// process of the session does not take the session (§9). A process is a pid
+// and the start Claude Code recorded for it, so a pid used again by another
+// process is another owner (W11); which record is the process's own is
+// module_hello's to check (process-session.ts).
 //
 // A registration of `scope: "session"` belongs to the process that runs it
-// as well, and is kept on disk with it (WatchSaved), so it outlives the
-// daemon. When that process ends, it waits (parked) for a run of its session
-// in another process (a resume, or the other of two processes of the
-// session), which takes it when no other living process runs a registration
-// of the session (§9, §18). One whose `until` passed is dropped then, not
-// run again (§3). A `"process"` registration a run took and could not be
-// asked to start (its pipe was gone) is parked as well, held for its own
-// process: the next run of that process that names itself, or the next
-// round of the agents poll, takes it, and it ends with the process. The stops (`#stopped`) are kept on disk too, so a report
-// of a registration stopped does not bring it back after a restart.
+// as well, and is kept on disk with it, so it outlives the daemon. When that
+// process ends, it waits (parked) for a run of its session in another
+// process (a resume, or the other of two processes of the session), which
+// takes it when no other process holds the session (§9, §18). One whose
+// `until` passed is dropped then, not run again (§3).
+//
+// A registration a run took and could not be asked to start (its pipe was
+// gone) is parked held for its process, whatever its scope: only a run of
+// that process takes it (the next that names itself, or the next round of
+// the agents poll), and the process holds the session meanwhile. When the
+// process ends, a `"process"` one ends with it, and a `"session"` one waits
+// for any run of its session. Held ones are kept on disk whole, since no
+// module runs them.
+//
+// Of the processes that hold a session, the one that started first is its
+// holder; the others are refused the tool's calls (otherHolder), so two
+// processes never refuse each other.
+//
+// The stops (`#stopped`) are kept on disk too, so a report of a registration
+// stopped does not bring it back after a restart. A write of what is kept
+// that failed is tried again at the next change, and at each flush.
 //
 // Nothing here reads processes or the clock on its own: the daemon tells it
 // which processes ended (processEnded), and gives it the time, the
@@ -59,11 +73,26 @@ export interface WatchEntry {
   runner: WatchRunner;
 }
 
+/** A registration no run runs (parked): held for the process `held_for`
+ * (a run of it could not be asked to start it), or, with none, a
+ * `"session"` one waiting for any run of its session. */
+interface Parked {
+  readonly record: WatchRecord;
+  readonly held_for?: WatchOwner;
+}
+
 /** What the registry keeps on disk: the `"session"` registrations, each
- * with the run that runs it, or none while it waits for a run of its
- * session; and the stops not yet forgotten (their process has not ended). */
+ * with the run that runs it, or parked; the parked ones held for a process,
+ * of either scope; the runs whose `"process"` registrations hold their
+ * session (`holders`); and the stops not yet forgotten (their process has
+ * not ended). */
 export interface WatchSaved {
-  readonly watches: readonly { readonly record: WatchRecord; readonly runner?: WatchRunner }[];
+  readonly watches: readonly {
+    readonly record: WatchRecord;
+    readonly runner?: WatchRunner;
+    readonly held_for?: WatchOwner;
+  }[];
+  readonly holders: readonly WatchRunner[];
   readonly stopped: readonly {
     readonly id: string;
     readonly owner: WatchOwner;
@@ -78,8 +107,8 @@ export interface WatchRegistryDeps {
   /** The directory of `owner`'s files (§19), made when it is not there:
    * undefined when it cannot be made. */
   dirOf(owner: WatchOwner): string | undefined;
-  /** Keep `saved` on disk (each time it changes). */
-  save(saved: WatchSaved): void;
+  /** Keep `saved` on disk (each time it changes): whether it was written. */
+  save(saved: WatchSaved): boolean;
   /** What was kept on disk when the daemon started. */
   saved?: WatchSaved;
 }
@@ -114,29 +143,34 @@ export class WatchRegistry {
   readonly #deps: WatchRegistryDeps;
   readonly #entries = new Map<string, WatchEntry>();
   /** The run each process runs its registrations under now, by ownerKey:
-   * the run that last named itself (or registered, or reported first after
-   * the daemon started). A report of another run of the process is of a
-   * load of its module that was replaced (§18), and is not taken. */
+   * the run that last named itself (or, before any did after the daemon
+   * started, the first that called or reported). A report or a call of
+   * another run of the process is of a load of its module that was replaced
+   * (§18), and is not taken. */
   readonly #currentRun = new Map<string, string>();
   /** The registrations stopped from outside the module that ran them, until
    * their process ends: a report of one is not taken (it would bring it
    * back), and the module is told to stop it. */
   readonly #stopped = new Map<string, { owner: WatchOwner; reason: WatchStopReason }>();
-  /** The registrations no run runs: `"session"` ones whose process ended
-   * while no run of their session could take them, and the ones a run took
-   * and could not be asked to start. A `"process"` one is held for its
-   * process (`owner`), whose current run takes it; a `"session"` one has no
-   * owner, and a run of its session takes it (movedTo). */
-  readonly #parked = new Map<string, { record: WatchRecord; owner?: WatchOwner }>();
-  /** What was last given to `save`, as JSON: a change that leaves it the
-   * same writes nothing. */
+  readonly #parked = new Map<string, Parked>();
+  /** The runs whose `"process"` registrations held their session when the
+   * daemon stopped, by ownerKey: they hold it until their process names
+   * itself as another run (that load's registrations went with it), reports
+   * (its registrations are known again), or ends. */
+  readonly #restored = new Map<string, WatchRunner>();
+  /** What was last written by `save`, as JSON: a change that leaves it the
+   * same writes nothing; a write that failed leaves it, so the next is
+   * tried. */
   #lastSaved: string;
 
   constructor(deps: WatchRegistryDeps) {
     this.#deps = deps;
-    for (const { record, runner } of deps.saved?.watches ?? []) {
-      if (runner === undefined) this.#parked.set(record.id, { record });
-      else this.#entries.set(record.id, { record, runner });
+    for (const { record, runner, held_for } of deps.saved?.watches ?? []) {
+      if (runner !== undefined) this.#entries.set(record.id, { record, runner });
+      else this.#parked.set(record.id, held_for === undefined ? { record } : { record, held_for });
+    }
+    for (const runner of deps.saved?.holders ?? []) {
+      this.#restored.set(ownerKey(runner.owner), runner);
     }
     for (const { id, owner, reason } of deps.saved?.stopped ?? []) {
       this.#stopped.set(id, { owner, reason });
@@ -145,26 +179,36 @@ export class WatchRegistry {
   }
 
   #saved(): WatchSaved {
+    const holders = new Map(this.#restored);
+    for (const { record, runner } of this.#entries.values()) {
+      if (!isSessionScope(record)) holders.set(ownerKey(runner.owner), runner);
+    }
     return {
       watches: [
         ...[...this.#entries.values()]
           .filter(({ record }) => isSessionScope(record))
           .map(({ record, runner }) => ({ record, runner })),
         ...[...this.#parked.values()]
-          .filter(({ record }) => isSessionScope(record))
-          .map(({ record }) => ({ record })),
+          .filter(({ record, held_for }) => held_for !== undefined || isSessionScope(record))
+          .map((parked) => ({ ...parked })),
       ],
+      holders: [...holders.values()],
       stopped: [...this.#stopped].map(([id, { owner, reason }]) => ({ id, owner, reason })),
     };
   }
 
-  /** Give `save` what is kept now, when it changed. */
+  /** Write what is kept now, when it differs from what was last written. */
   #save(): void {
     const saved = this.#saved();
     const text = JSON.stringify(saved);
     if (text === this.#lastSaved) return;
-    this.#lastSaved = text;
-    this.#deps.save(saved);
+    if (this.#deps.save(saved)) this.#lastSaved = text;
+  }
+
+  /** Write what is kept again, when the last write of it failed (each round
+   * of the agents poll). */
+  flush(): void {
+    this.#save();
   }
 
   /** Register `spec`, to run in `cwd` by `runner`, its files under `dir`:
@@ -184,7 +228,8 @@ export class WatchRegistry {
       fail_noticed: 0,
     };
     this.#entries.set(id, { record, runner });
-    this.#currentRun.set(ownerKey(runner.owner), runner.runId);
+    const key = ownerKey(runner.owner);
+    if (!this.#currentRun.has(key)) this.#currentRun.set(key, runner.runId);
     this.#save();
     return record;
   }
@@ -200,21 +245,57 @@ export class WatchRegistry {
     return [...this.#entries.values()].filter((entry) => sameOwner(entry.runner.owner, owner));
   }
 
-  /** The process other than `runner`'s that runs a registration of
-   * `runner`'s session, or undefined when none does (§9): while it runs
-   * them, `runner` neither takes the session's registrations nor is
-   * answered the tool's calls. A process here is one not found ended. */
+  /** Whether `runner` may call the tool's ops: it is its process's current
+   * run, or no run of its process has named itself yet (it becomes the
+   * current one). A run its process no longer runs under is a load of the
+   * module that was replaced. */
+  mayCall(runner: WatchRunner): boolean {
+    const key = ownerKey(runner.owner);
+    const current = this.#currentRun.get(key);
+    if (current === undefined) {
+      this.#currentRun.set(key, runner.runId);
+      return true;
+    }
+    return current === runner.runId;
+  }
+
+  /** The processes that hold session `sid`: those that run a registration
+   * of it, those a parked one of it is held for, and those restored as
+   * holding it. */
+  #holdersOf(sid: string): WatchOwner[] {
+    const holders: WatchOwner[] = [];
+    const add = (owner: WatchOwner): void => {
+      if (!holders.some((known) => sameOwner(known, owner))) holders.push(owner);
+    };
+    for (const { record, runner } of this.#entries.values()) {
+      if (record.session_id === sid) add(runner.owner);
+    }
+    for (const { record, held_for } of this.#parked.values()) {
+      if (held_for !== undefined && record.session_id === sid) add(held_for);
+    }
+    for (const runner of this.#restored.values()) {
+      if (runner.sid === sid) add(runner.owner);
+    }
+    return holders;
+  }
+
+  /** The process that holds `runner`'s session when it is not `runner`'s,
+   * or undefined (§9): of the processes that hold the session, the one that
+   * started first. While another holds it, `runner` neither takes the
+   * session's parked registrations nor is answered the tool's calls. A
+   * process here is one not found ended. */
   otherHolder(runner: WatchRunner): WatchOwner | undefined {
-    for (const { record, runner: holder } of this.#entries.values()) {
-      if (record.session_id === runner.sid && !sameOwner(holder.owner, runner.owner)) {
-        return holder.owner;
+    let first: WatchOwner | undefined;
+    for (const owner of this.#holdersOf(runner.sid)) {
+      if (
+        first === undefined ||
+        owner.startedAt < first.startedAt ||
+        (owner.startedAt === first.startedAt && owner.pid < first.pid)
+      ) {
+        first = owner;
       }
     }
-    for (const { record, owner } of this.#parked.values()) {
-      if (owner === undefined || record.session_id !== runner.sid) continue;
-      if (!sameOwner(owner, runner.owner)) return owner;
-    }
-    return undefined;
+    return first === undefined || sameOwner(first, runner.owner) ? undefined : first;
   }
 
   /** Stop `id` for `reason`: remove it, and keep that it was stopped, so a
@@ -235,8 +316,10 @@ export class WatchRegistry {
    * the new load named itself). A record it runs is taken as its copy
    * whether or not the daemon knew it (one the daemon lost to a restart
    * comes back so, and a parked one is the reporter's again), unless
-   * another process runs that id or it was stopped, which the answer says;
-   * an end removes the registration when this process ran it. */
+   * another process runs that id, it is held for another process, or it was
+   * stopped, which the answer says; an end removes the registration when
+   * this process ran it. Once its process reported, what was restored of
+   * it is known again. */
   report(
     runner: WatchRunner,
     running: readonly WatchRecord[],
@@ -252,6 +335,7 @@ export class WatchRegistry {
       };
     }
     this.#currentRun.set(key, runner.runId);
+    this.#restored.delete(key);
     const taken: string[] = [];
     const refused: string[] = [];
     const stopped: { id: string; reason: WatchStopReason }[] = [];
@@ -263,7 +347,7 @@ export class WatchRegistry {
         continue;
       }
       const held = this.#entries.get(record.id);
-      const heldFor = this.#parked.get(record.id)?.owner;
+      const heldFor = this.#parked.get(record.id)?.held_for;
       if (
         (held !== undefined && !sameOwner(held.runner.owner, runner.owner)) ||
         (heldFor !== undefined && !sameOwner(heldFor, runner.owner))
@@ -289,17 +373,21 @@ export class WatchRegistry {
     return { taken, refused, stopped };
   }
 
-  /** `runner` named itself: the registrations it is to start now. They are
-   * those its process runs under another run (the module was loaded again,
-   * and its watch child ended with the old load, §18), the parked ones held
-   * for its process, and, when no other process runs a registration of its
+  /** `runner` named itself, or is a run a parked registration may go to:
+   * it is its process's current run, and what it is to start now. That is
+   * the registrations its process runs under another run (the module was
+   * loaded again, and its watch child ended with the old load, §18), the
+   * parked ones held for its process, and, when no other process holds its
    * session, the parked ones of its session (a resume, or the end of the
    * process that ran them, §9), whose files go to its process's directory
    * now. A parked one of its session whose `until` passed is dropped
    * instead. Those its own run runs already are left: the module goes on
-   * with them and reports them again. */
+   * with them and reports them again. A restored hold of its process under
+   * another run goes: that load's registrations went with it. */
   movedTo(runner: WatchRunner): WatchEntry[] {
-    this.#currentRun.set(ownerKey(runner.owner), runner.runId);
+    const key = ownerKey(runner.owner);
+    this.#currentRun.set(key, runner.runId);
+    if (this.#restored.get(key)?.runId !== runner.runId) this.#restored.delete(key);
     const moved: WatchEntry[] = [];
     for (const entry of this.#entries.values()) {
       if (!sameOwner(entry.runner.owner, runner.owner)) continue;
@@ -309,9 +397,9 @@ export class WatchRegistry {
     }
     const free = this.otherHolder(runner) === undefined;
     const now = this.#deps.now();
-    for (const { record, owner } of this.#parked.values()) {
-      if (owner !== undefined) {
-        if (!sameOwner(owner, runner.owner)) continue;
+    for (const { record, held_for } of this.#parked.values()) {
+      if (held_for !== undefined) {
+        if (!sameOwner(held_for, runner.owner)) continue;
         this.#parked.delete(record.id);
         const entry: WatchEntry = { record, runner };
         this.#entries.set(record.id, entry);
@@ -335,9 +423,9 @@ export class WatchRegistry {
   }
 
   /** `runner`, moved to, could not be asked to start `id` (its pipe was
-   * gone): it is parked, a `"process"` one held for its process, for the
-   * next run that names itself or the next round of the agents poll to take
-   * (movedTo). */
+   * gone): it is parked held for `runner`'s process, whatever its scope,
+   * for the next run of that process that names itself, or the next round
+   * of the agents poll, to take (movedTo). */
   release(runner: WatchRunner, id: string): void {
     const entry = this.#entries.get(id);
     if (entry === undefined) return;
@@ -345,12 +433,7 @@ export class WatchRegistry {
       return;
     }
     this.#entries.delete(id);
-    this.#parked.set(
-      id,
-      isSessionScope(entry.record)
-        ? { record: entry.record }
-        : { record: entry.record, owner: runner.owner },
-    );
+    this.#parked.set(id, { record: entry.record, held_for: runner.owner });
     this.#save();
   }
 
@@ -366,41 +449,47 @@ export class WatchRegistry {
   }
 
   /** The processes the registry holds anything of: those that run a
-   * registration, those a parked registration is held for, and those whose
-   * stops it keeps. */
+   * registration, those a parked registration is held for, those restored
+   * as holding a session, and those whose stops it keeps. */
   owners(): WatchOwner[] {
     const owners: WatchOwner[] = [];
     const add = (owner: WatchOwner): void => {
       if (!owners.some((known) => sameOwner(known, owner))) owners.push(owner);
     };
     for (const { runner } of this.#entries.values()) add(runner.owner);
-    for (const { owner } of this.#parked.values()) if (owner !== undefined) add(owner);
+    for (const { held_for } of this.#parked.values()) if (held_for !== undefined) add(held_for);
+    for (const { owner } of this.#restored.values()) add(owner);
     for (const { owner } of this.#stopped.values()) add(owner);
     return owners;
   }
 
   /** `owner` ended: its `"process"` registrations end with it (W10), those
-   * parked for it as well, its `"session"` ones are parked for another run
-   * of their session (§9, §18; one whose `until` passed is dropped), and
-   * what was kept of its runs and its stopped registrations goes. What ended
-   * with it. */
+   * parked for it as well; its `"session"` ones, run or held for it, are
+   * parked for any run of their session (§9, §18; one whose `until` passed
+   * is dropped); and what was kept of its runs, its holds and its stopped
+   * registrations goes. What ended with it. */
   processEnded(owner: WatchOwner): { readonly record: WatchRecord }[] {
     const gone: { readonly record: WatchRecord }[] = [];
     const now = this.#deps.now();
+    const left = (record: WatchRecord): void => {
+      if (isSessionScope(record) && !untilPassed(record, now)) {
+        this.#parked.set(record.id, { record });
+      } else {
+        gone.push({ record });
+      }
+    };
     for (const entry of this.ofOwner(owner)) {
       this.#entries.delete(entry.record.id);
-      if (isSessionScope(entry.record) && !untilPassed(entry.record, now)) {
-        this.#parked.set(entry.record.id, { record: entry.record });
-      } else {
-        gone.push(entry);
-      }
+      left(entry.record);
     }
-    for (const [id, { record, owner: heldFor }] of this.#parked) {
-      if (heldFor === undefined || !sameOwner(heldFor, owner)) continue;
+    for (const [id, { record, held_for }] of this.#parked) {
+      if (held_for === undefined || !sameOwner(held_for, owner)) continue;
       this.#parked.delete(id);
-      gone.push({ record });
+      left(record);
     }
-    this.#currentRun.delete(ownerKey(owner));
+    const key = ownerKey(owner);
+    this.#currentRun.delete(key);
+    this.#restored.delete(key);
     for (const [id, stop] of this.#stopped) {
       if (sameOwner(stop.owner, owner)) this.#stopped.delete(id);
     }
