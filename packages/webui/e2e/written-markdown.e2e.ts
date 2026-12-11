@@ -322,7 +322,7 @@ for (const engine of BROWSERS) {
             expect(await overflowOf(bubble)).toBeLessThanOrEqual(1);
 
             await choose(body.locator("[data-comment-text]"), "二つ目");
-            await page.getByRole("button", { name: "選んだ箇所にコメントする" }).waitFor();
+            await page.getByRole("button", { name: "選んだ箇所にコメントする" }).first().waitFor();
             await page.evaluate(() => document.getSelection()?.removeAllRanges());
 
             await bubble.getByRole("tab", { name: "source" }).click();

@@ -1,8 +1,8 @@
 // A comment on a quote in a file in a real browser (DR-0062 §2, §3, §12, §13,
-// P9, P20): choosing text in the Files tab's source brings a 💬 out outside
-// the choice by the end it was finished at (under the line of its end, its
-// middle at the end's column); pressing
-// it opens the comment form (over the Files tab) with the file, its line and
+// P9, P20): choosing text in the Files tab's source brings a 💬 out at each
+// end of the choice, outside it (above its first line at the start's column,
+// under its last line at the end's column); pressing one (the end's here)
+// opens the comment form (over the Files tab) with the file, its line and
 // the text chosen in its head; saving keeps a comment whose anchor is the
 // quote in the file (its path relative to the cwd, the view, the text and
 // what is around it, the line and column, the line as it read). The source
@@ -162,27 +162,38 @@ for (const engine of BROWSERS) {
       "choose → 💬 → save: kept with its lines, highlighted; 💬 → the filter → back to the place",
       async () => {
         await choose(page, words);
-        const button = page.getByRole("button", { name: "選んだ箇所にコメントする" });
-        await button.waitFor();
-        // Outside the choice by the end it was finished at (chosen going
-        // forward: its end): under the line of its end, its middle at the
-        // end's column (DR-0062 §3, kawaz 2026-12-11).
+        const buttons = page.getByRole("button", { name: "選んだ箇所にコメントする" });
+        await buttons.first().waitFor();
+        // One at each end of the choice, outside it: above its first line,
+        // its middle at the start's column; under its last line, its middle
+        // at the end's column (DR-0062 §3, kawaz 2026-12-11).
+        expect(await buttons.count()).toBe(2);
         const place = await page.evaluate(() => {
           const boxes = document.getSelection()?.getRangeAt(0).getClientRects();
+          const first = boxes?.[0];
           const last = boxes?.[boxes.length - 1];
-          const at = document.querySelector(".tl-comment-choice")?.getBoundingClientRect();
-          if (!last || !at) return null;
+          const [start, end] = [...document.querySelectorAll(".tl-comment-choice")].map((button) =>
+            button.getBoundingClientRect(),
+          );
+          if (!first || !last || !start || !end) return null;
           return {
+            startLeft: first.left,
+            startTop: first.top,
             endRight: last.right,
             endBottom: last.bottom,
-            atCenter: at.left + at.width / 2,
-            atTop: at.top,
+            start: { center: start.left + start.width / 2, top: start.top, height: start.height },
+            end: { center: end.left + end.width / 2, top: end.top },
           };
         });
         expect(place).not.toBeNull();
         if (place === null) return;
-        expect(Math.abs(place.atCenter - place.endRight)).toBeLessThan(2);
-        expect(Math.abs(place.atTop - (place.endBottom + 4))).toBeLessThan(2);
+        expect(Math.abs(place.start.center - place.startLeft)).toBeLessThan(2);
+        expect(Math.abs(place.start.top + place.start.height + 4 - place.startTop)).toBeLessThan(2);
+        expect(Math.abs(place.end.center - place.endRight)).toBeLessThan(2);
+        expect(Math.abs(place.end.top - (place.endBottom + 4))).toBeLessThan(2);
+        // Either opens the same form: the one at its end is pressed here (the
+        // one at its start in the Timeline's e2e).
+        const button = buttons.nth(1);
 
         await button.click();
         const form = page.getByRole("dialog", { name: "コメントを書く" });

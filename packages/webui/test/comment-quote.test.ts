@@ -4,13 +4,13 @@
 //     (空白のみの選択は無効)
 //   - 再探索は現在テキストから引用文字列と前後コンテキストで行う: 位置ずれや空白/改行差を吸収し、
 //     同一文字列が複数ある場合は前後コンテキストで一意に絞る (絞れなければ不採用、1 か所なら採用)
-//   - 範囲選択の 💬 ボタンは選択を終えた側の端に置く: 下へ終えたら終わりの行の下、上へ終えたら
-//     始まりの行の上で、横は終えた端の点を真ん中にする。見えている所の端に近ければ内側に寄せ、
-//     選択がどこも見えていなければ置かない
-//   - 終えた側に浮いている物 (FAB・入力パネル・コメントフォーム等) があれば反対の端に置き、
-//     両方とも覆われていれば置かない
+//   - 範囲選択の 💬 ボタンは選択の両方の端に 1 つずつ置く: 始まりの端は最初の行の上で横は始まりの点を
+//     真ん中に、終わりの端は最後の行の下で横は終わりの点を真ん中にする。見えている所の端に近ければ
+//     内側に寄せる。行が見えていない端には置かず (両方の端の行とも見えず途中だけ見えていれば両方を
+//     内側に寄せて置く)、選択がどこも見えていなければどちらも置かない
+//   - 浮いている物 (FAB・入力パネル・コメントフォーム等) と重なる端には置かず、もう片方だけ置く
 import { describe, expect, test } from "bun:test";
-import { choiceButtonPlace, choiceIn, findQuote } from "../src/client/comment-quote.ts";
+import { choiceButtonPlaces, choiceIn, findQuote, type Box } from "../src/client/comment-quote.ts";
 
 const DRAWN = "起動手順を終えました。\n次は状態ファイルを書き直すことです。";
 
@@ -104,9 +104,11 @@ class RectLike {
   }
 }
 
-describe("choiceButtonPlace", () => {
+describe("choiceButtonPlaces", () => {
   const seen = { top: 100, bottom: 900, left: 0, right: 1000 };
   const size = 44;
+  const places = (choice: readonly Box[], avoid?: readonly Box[]) =>
+    choiceButtonPlaces({ choice, seen, avoid, size });
   // A choice of two lines: it starts in the middle of the first and ends in
   // the second.
   const twoLines = [
@@ -114,103 +116,112 @@ describe("choiceButtonPlace", () => {
     { top: 320, bottom: 340, left: 0, right: 200 },
   ];
 
-  // 下へ選び終えたら、選択の終わりの行の下に、終わりの点を横の真ん中にして置く。
-  test("finished going down: under the line of its end, its middle at the end's column", () => {
-    expect(choiceButtonPlace({ choice: twoLines, finishedAt: "end", seen, size })).toEqual({
-      left: 178,
-      top: 344,
+  // 1 行の選択: 始まりの端は行の上に始まりの点を横の真ん中にして、終わりの端は行の下に終わりの点を
+  // 横の真ん中にして置く。
+  test("a choice of one line: above it at its start's column, under it at its end's column", () => {
+    const one = [{ top: 300, bottom: 320, left: 100, right: 300 }];
+    expect(places(one)).toEqual({
+      start: { left: 78, top: 252 },
+      end: { left: 278, top: 324 },
     });
   });
 
-  // 上へ選び終えたら、選択の始まりの行の上に、始まりの点を横の真ん中にして置く。
-  test("finished going up: above the line of its start, its middle at the start's column", () => {
-    expect(choiceButtonPlace({ choice: twoLines, finishedAt: "start", seen, size })).toEqual({
-      left: 78,
-      top: 252,
+  // 複数行の選択: 始まりの端は最初の行の上、終わりの端は最後の行の下。
+  test("a choice of several lines: above its first line, under its last line", () => {
+    expect(places(twoLines)).toEqual({
+      start: { left: 78, top: 252 },
+      end: { left: 178, top: 344 },
     });
   });
 
   // 端の点が画面の右端・左端に近い時は、はみ出さないよう内側に寄せる (縦はそのまま)。
   test("an end near the right or left edge: kept inside what is seen", () => {
     const right = [{ top: 300, bottom: 320, left: 700, right: 990 }];
-    expect(choiceButtonPlace({ choice: right, finishedAt: "end", seen, size })).toEqual({
-      left: 952,
-      top: 324,
+    expect(places(right)).toEqual({
+      start: { left: 678, top: 252 },
+      end: { left: 952, top: 324 },
     });
     const left = [{ top: 300, bottom: 320, left: 5, right: 300 }];
-    expect(choiceButtonPlace({ choice: left, finishedAt: "start", seen, size })).toEqual({
-      left: 4,
-      top: 252,
+    expect(places(left)).toEqual({
+      start: { left: 4, top: 252 },
+      end: { left: 278, top: 324 },
     });
   });
 
-  // 右端まで折り返した複数行の選択 (Files のプレビュー): 右端ではなく終わりの行の下、
-  // 終わりの点の下に置き、選んだ文字に被らない。
-  test("a choice of several lines wrapped to the right end: under its last line, not over it", () => {
+  // 右端まで折り返した複数行の選択 (Files のプレビュー): 右端ではなく最初の行の上・最後の行の下の
+  // 端の点に置き、選んだ文字に被らない。
+  test("a choice of several lines wrapped to the right end: above its first line and under its last, not over it", () => {
     const wrapped = [
       { top: 300, bottom: 320, left: 400, right: 1000 },
       { top: 320, bottom: 340, left: 0, right: 1000 },
       { top: 340, bottom: 360, left: 0, right: 250 },
     ];
-    expect(choiceButtonPlace({ choice: wrapped, finishedAt: "end", seen, size })).toEqual({
-      left: 228,
-      top: 364,
-    });
-    expect(choiceButtonPlace({ choice: wrapped, finishedAt: "start", seen, size })).toEqual({
-      left: 378,
-      top: 252,
+    expect(places(wrapped)).toEqual({
+      start: { left: 378, top: 252 },
+      end: { left: 228, top: 364 },
     });
   });
 
-  // 終わりの点が見えている所の下端・上端に近い時、見えている所の外に出さず内側に寄せる。
-  // 終わりの点が見えている所の外 (長い選択) でも、選択の一部が見えていれば内側に置く。
-  test("an end near or past the bottom or top of what is seen: kept inside it", () => {
+  // 端の行が見えている所の下端・上端に近い時、見えている所の外に出さず内側に寄せる。
+  test("an end near the bottom or top of what is seen: kept inside it", () => {
     const low = [{ top: 860, bottom: 880, left: 0, right: 300 }];
-    expect(choiceButtonPlace({ choice: low, finishedAt: "end", seen, size })).toEqual({
-      left: 278,
-      top: 852,
+    expect(places(low)).toEqual({
+      start: { left: 4, top: 812 },
+      end: { left: 278, top: 852 },
     });
     const high = [{ top: 110, bottom: 130, left: 300, right: 600 }];
-    expect(choiceButtonPlace({ choice: high, finishedAt: "start", seen, size })).toEqual({
-      left: 278,
-      top: 104,
+    expect(places(high)).toEqual({
+      start: { left: 278, top: 104 },
+      end: { left: 578, top: 134 },
     });
-    const tall = [
+  });
+
+  // 片方の端の行が見えている所の外 (長い選択) なら、その端には置かず、見えている端だけに置く。
+  // 両方の端の行とも外で途中だけ見えていれば、両方とも内側に寄せて置く。
+  test("an end whose line is not seen: none there, the other only; neither seen: both kept inside", () => {
+    const endBelow = [
       { top: 500, bottom: 520, left: 0, right: 1000 },
       { top: 1480, bottom: 1500, left: 0, right: 400 },
     ];
-    expect(choiceButtonPlace({ choice: tall, finishedAt: "end", seen, size })).toEqual({
-      left: 378,
-      top: 852,
+    expect(places(endBelow)).toEqual({ start: { left: 4, top: 452 }, end: null });
+    const startAbove = [
+      { top: -500, bottom: -480, left: 300, right: 1000 },
+      { top: 500, bottom: 520, left: 0, right: 400 },
+    ];
+    expect(places(startAbove)).toEqual({ start: null, end: { left: 378, top: 524 } });
+    const middleOnly = [
+      { top: -500, bottom: -480, left: 300, right: 1000 },
+      { top: 500, bottom: 520, left: 0, right: 1000 },
+      { top: 1480, bottom: 1500, left: 0, right: 400 },
+    ];
+    expect(places(middleOnly)).toEqual({
+      start: { left: 278, top: 104 },
+      end: { left: 378, top: 852 },
     });
   });
 
   test("none of the choice seen, or no choice: nowhere", () => {
     const below = [{ top: 950, bottom: 980, left: 0, right: 300 }];
-    expect(choiceButtonPlace({ choice: below, finishedAt: "end", seen, size })).toBeNull();
-    expect(choiceButtonPlace({ choice: [], finishedAt: "end", seen, size })).toBeNull();
+    expect(places(below)).toEqual({ start: null, end: null });
+    expect(places([])).toEqual({ start: null, end: null });
   });
 
-  // 終わりの側に浮いている物 (FAB・入力のパネル・コメントのフォーム等) があれば、反対の端の外側に
-  // 置く。両方とも覆われていれば置かない。DOMRect の欄はプロトタイプの getter (自身の欄でない)。
-  test("what floats over the finishing end: the other end instead; both covered: nowhere", () => {
+  // 浮いている物 (FAB・入力のパネル・コメントのフォーム等) と重なる端には置かず、もう片方だけ
+  // 置く。両方とも重なれば置かない。DOMRect の欄はプロトタイプの getter (自身の欄でない)。
+  test("what floats over one end: the other end only; over both: nowhere", () => {
     const fab = new RectLike(150, 330, 56, 56);
-    expect(
-      choiceButtonPlace({ choice: twoLines, finishedAt: "end", seen, avoid: [fab], size }),
-    ).toEqual({ left: 78, top: 252 });
+    expect(places(twoLines, [fab])).toEqual({ start: { left: 78, top: 252 }, end: null });
+    const toolbarLike = new RectLike(0, 240, 200, 60);
+    expect(places(twoLines, [toolbarLike])).toEqual({
+      start: null,
+      end: { left: 178, top: 344 },
+    });
     const panel = { top: 240, bottom: 400, left: 0, right: 1000 };
-    expect(
-      choiceButtonPlace({ choice: twoLines, finishedAt: "end", seen, avoid: [panel], size }),
-    ).toBeNull();
-    // Away from it: no matter.
-    expect(
-      choiceButtonPlace({
-        choice: twoLines,
-        finishedAt: "end",
-        seen,
-        avoid: [new RectLike(900, 800, 56, 56)],
-        size,
-      }),
-    ).toEqual({ left: 178, top: 344 });
+    expect(places(twoLines, [panel])).toEqual({ start: null, end: null });
+    // Away from both: no matter.
+    expect(places(twoLines, [new RectLike(900, 800, 56, 56)])).toEqual({
+      start: { left: 78, top: 252 },
+      end: { left: 178, top: 344 },
+    });
   });
 });

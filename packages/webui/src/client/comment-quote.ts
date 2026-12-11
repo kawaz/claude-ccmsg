@@ -128,57 +128,56 @@ export interface Box {
  * the edges of what is seen. */
 const GAP = 4;
 
-/** Which end of a choice the person finished it at: its `end` (chosen going
- * down or right, the selection's focus after its anchor) or its `start`
- * (chosen going up or left). */
-export type ChoiceEnd = "start" | "end";
+/** Where a 💬 goes on the page. */
+export interface ButtonPlace {
+  left: number;
+  top: number;
+}
 
-/** Where the 💬 of a choice goes (DR-0062 §3): by the end the person
- * finished the choice at, outside it — under the line of its end when
- * finished there, above the line of its start when finished there — its
- * middle at that end's column. Kept inside what is seen (`seen`) when that
- * end is near or past its edges. When what floats over the page (`avoid`)
- * is there, at the other end instead. Null when none of the choice is seen,
- * or both ends are covered.
+/** Where the two 💬 of a choice go (DR-0062 §3), one at each end, outside
+ * it: at its start, above its first line, its middle at the start's column;
+ * at its end, under its last line, its middle at the end's column. Kept
+ * inside what is seen (`seen`) when near or past its edges. None at an end
+ * whose line is not seen, unless neither end's is (a long choice whose middle
+ * alone is seen: both, kept inside), and none at an end where what floats
+ * over the page (`avoid`) is. Neither when none of the choice is seen.
  * `choice` is the choice's boxes in the order of its text, as a Range's
  * getClientRects gives them for a choice that starts and ends inside text
  * (its first box where it starts, its last where it ends). `size` is the
  * button's side. */
-export function choiceButtonPlace(input: {
+export function choiceButtonPlaces(input: {
   choice: readonly Box[];
-  finishedAt: ChoiceEnd;
   seen: Box;
   avoid?: readonly Box[];
   size: number;
-}): { left: number; top: number } | null {
+}): { start: ButtonPlace | null; end: ButtonPlace | null } {
   const { choice, seen, size } = input;
   const first = choice[0];
   const last = choice.at(-1);
-  if (first === undefined || last === undefined) return null;
-  if (!choice.some((box) => box.bottom > seen.top && box.top < seen.bottom)) return null;
+  const isSeen = (box: Box): boolean => box.bottom > seen.top && box.top < seen.bottom;
+  if (first === undefined || last === undefined || !choice.some(isSeen)) {
+    return { start: null, end: null };
+  }
   const inside = (value: number, low: number, high: number): number =>
     Math.max(low, Math.min(value, high));
-  const placeAt = (end: ChoiceEnd): { left: number; top: number } => {
-    const x = end === "end" ? last.right : first.left;
-    const y = end === "end" ? last.bottom + GAP : first.top - GAP - size;
-    return {
-      left: inside(x - size / 2, seen.left + GAP, seen.right - GAP - size),
-      top: inside(y, seen.top + GAP, seen.bottom - GAP - size),
-    };
-  };
+  const placed = (x: number, y: number): ButtonPlace => ({
+    left: inside(x - size / 2, seen.left + GAP, seen.right - GAP - size),
+    top: inside(y, seen.top + GAP, seen.bottom - GAP - size),
+  });
   // Field by field: a DOMRect's fields are its prototype's, not its own.
-  const covered = (at: { left: number; top: number }): boolean =>
+  const free = (at: ButtonPlace): ButtonPlace | null =>
     (input.avoid ?? []).some(
       (box) =>
         box.left < at.left + size &&
         box.right > at.left &&
         box.top < at.top + size &&
         box.bottom > at.top,
-    );
-  const ends: ChoiceEnd[] = input.finishedAt === "end" ? ["end", "start"] : ["start", "end"];
-  for (const end of ends) {
-    const at = placeAt(end);
-    if (!covered(at)) return at;
-  }
-  return null;
+    )
+      ? null
+      : at;
+  const neitherSeen = !isSeen(first) && !isSeen(last);
+  return {
+    start: isSeen(first) || neitherSeen ? free(placed(first.left, first.top - GAP - size)) : null,
+    end: isSeen(last) || neitherSeen ? free(placed(last.right, last.bottom + GAP)) : null,
+  };
 }

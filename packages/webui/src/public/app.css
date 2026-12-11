@@ -13346,8 +13346,8 @@ button.tl-comment-label {
   content: none;
 }
 
-/* 範囲選択の 💬 (SelectionToolbar・FileChoiceButton、DR-0062 §3)。選択を終えた側の端の外
- * (下へ終えたら終わりの行の下、上へ終えたら始まりの行の上) に置く (位置は JS 計算、44px 角)。
+/* 範囲選択の 💬 (SelectionToolbar・FileChoiceButtons、DR-0062 §3)。選択の両方の端の外
+ * (始まりの行の上と終わりの行の下) に 1 つずつ置く (位置は JS 計算、44px 角)。
  * 文字は返信と同様に CSS content で描画し、z-index は項目操作・ツールバーより上、入力パネルより下。 */
 .tl-comment-choice {
   position: fixed;

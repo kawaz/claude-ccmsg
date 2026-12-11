@@ -1,7 +1,8 @@
 // A comment on a quote in a file the Files tab shows (DR-0062 §2, §3, §7,
 // §12, §13, P20, P26), mounted.
 // 保証内容:
-//   - Files のソース表示でテキスト選択すると 💬 ボタンが出、クリックでパス・行番号・引用付きフォームが開く。
+//   - Files のソース表示でテキスト選択すると 💬 ボタンが選択の両方の端に 1 つずつ (2 つ) 出、どちらの
+//     クリックでも同じパス・行番号・引用付きフォームが開く。
 //     保存時の comment_add は cwd 相対パス・source・引用・前後コンテキスト・行/列・行テキストの file アンカー
 //   - 行番号のみの選択ではボタンを出さない (対象は本文テキストのみ)
 //   - md プレビュー選択時は preview アンカーとなり、行範囲は対応する md ブロックの開始〜終了行 (列なし)
@@ -241,6 +242,13 @@ function choiceButton(): HTMLButtonElement | null {
   return found instanceof HTMLButtonElement ? found : null;
 }
 
+/** The 💬 by the choice, the one at its start then the one at its end. */
+function choiceButtons(): HTMLButtonElement[] {
+  return [...document.querySelectorAll(".tl-comment-choice")].filter(
+    (found) => found instanceof HTMLButtonElement,
+  );
+}
+
 function element(found: Element | null, what: string): HTMLElement {
   if (!(found instanceof HTMLElement)) throw new Error(`expected ${what}`);
   return found;
@@ -286,6 +294,31 @@ describe("a comment on a quote in a file's source", () => {
       line: 5,
       col: 4,
       line_text: "起動の順を決める。",
+    });
+  });
+
+  // 何を保証するか (DR-0062 §3): 💬 は選択の両方の端に 1 つずつ出、どちらを押しても同じ引用の
+  // フォームを開き、同じ file アンカーのコメントになる。
+  test("a 💬 at each end of the choice: either opens the same form, a comment on the same quote", async () => {
+    const { root, adds } = await open();
+    const body = element(root.querySelector(".viewer-body"), "the source");
+    for (const which of [0, 1]) {
+      await choose(body, "順を決める");
+      const buttons = choiceButtons();
+      expect(buttons).toHaveLength(2);
+      await act(() => buttons[which]?.click());
+      const head = element(document.querySelector(".tl-comment-float-header"), "the form's head");
+      expect(head.querySelector(".tl-comment-kind")?.textContent).toBe(`${FILE}:5`);
+      expect(head.querySelector(".tl-comment-chosen")?.textContent).toBe("順を決める");
+      await save(`ここは? ${String(which)}`);
+    }
+    expect(adds).toHaveLength(2);
+    expect(adds[1]?.anchor).toEqual(adds[0]?.anchor);
+    expect(adds[0]?.anchor).toMatchObject({
+      kind: "file",
+      view: "source",
+      text: "順を決める",
+      line: 5,
     });
   });
 

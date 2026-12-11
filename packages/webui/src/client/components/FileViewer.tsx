@@ -108,7 +108,7 @@ import {
 import { Tabs } from "./Tabs.tsx";
 import { SVG_RUN_TITLE, SVG_RUN_UNRENDERABLE } from "./SvgFigure.tsx";
 import { peerRepoSlug } from "../peer-location.ts";
-import { FileChoiceButton, FileQuoteMarks } from "./FileComments.tsx";
+import { FileChoiceButtons, FileQuoteMarks } from "./FileComments.tsx";
 import { SessionCommentsContext } from "./timeline/comment-context.ts";
 import { fileAnchorPathOf } from "../file-comment.ts";
 
@@ -1752,7 +1752,7 @@ export function FileViewer({
         </pre>
       )}
       {!showPreview && sourceRegion !== null && commentPath !== null ? (
-        <FileChoiceButton
+        <FileChoiceButtons
           region={sourceRegion}
           view="source"
           content={res.content}
@@ -1760,7 +1760,7 @@ export function FileViewer({
         />
       ) : null}
       {showPreview && previewRegion !== null && commentPath !== null ? (
-        <FileChoiceButton
+        <FileChoiceButtons
           region={previewRegion}
           view="preview"
           content={res.content}

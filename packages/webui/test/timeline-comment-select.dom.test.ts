@@ -2,7 +2,8 @@
 // mounted.
 // 保証内容:
 //   - コメント可能なバブルの表示テキスト (応答の md・送信済みコメント本文) を選択すると 💬 ボタンだけが
-//     出 (btw のボタンは出さない)、クリックで引用付きフォームが開く。💬 は選択が終わった時 (押した
+//     選択の両方の端に 1 つずつ (2 つ) 出 (btw のボタンは出さない)、どちらのクリックでも同じ引用付き
+//     フォームが開く。💬 は選択が終わった時 (押した
 //     pointer を離した時、Shift を離した時、それ以外の選択の変化はすぐ) に出し、選んでいる間は出さない。
 //     保存時は応答内なら selection アンカー、コメント内なら comment アンカーの comment_add を送る
 //   - 送信済みコメント本文は markdown 描画 (DR-0010 §6) であり、選択文字列・前後コンテキストは
@@ -21,7 +22,6 @@ import { act } from "preact/test-utils";
 import { commentsPromptText, type CommentRecord, type UserComment } from "@ccmsg/protocol";
 import type { AgentRef } from "../src/client/locator.ts";
 import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
-import { finishedAtOf } from "../src/client/components/timeline/comment-quotes.tsx";
 import { useApp } from "../src/client/context.ts";
 import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
 import { useStoreState, type Store } from "../src/client/useStore.ts";
@@ -160,6 +160,13 @@ function choiceButton(root: HTMLElement): HTMLButtonElement | null {
   return found instanceof HTMLButtonElement ? found : null;
 }
 
+/** The 💬 by the choice, the one at its start then the one at its end. */
+function choiceButtons(root: HTMLElement): HTMLButtonElement[] {
+  return [...root.ownerDocument.querySelectorAll(".tl-comment-choice")].filter(
+    (found) => found instanceof HTMLButtonElement,
+  );
+}
+
 function bubbleOf(root: HTMLElement, uuid: string): HTMLElement {
   return instanceOf(
     root.querySelector(`[data-timeline-uuid="${uuid}"] .tl-bubble`),
@@ -221,9 +228,9 @@ describe("choosing text in a bubble (DR-0062 §3)", () => {
     ]);
   });
 
-  // 何を保証するか (DR-0062 §3): 選択から出るのは 💬 だけで、btw のボタンは出さない
-  // (btw は開いたフォームの 3 分割のボタンから選べる)。
-  test("a choice brings out the 💬 only, no btw", async () => {
+  // 何を保証するか (DR-0062 §3): 選択から出るのは 💬 だけで (選択の両方の端に 1 つずつ、2 つ)、
+  // btw のボタンは出さない (btw は開いたフォームの 3 分割のボタンから選べる)。
+  test("a choice brings out a 💬 at each of its ends, no btw", async () => {
     const { root } = await open(rows());
     const text = instanceOf(
       bubbleOf(root, ANSWER_UUID).querySelector("[data-comment-text]"),
@@ -231,11 +238,46 @@ describe("choosing text in a bubble (DR-0062 §3)", () => {
       "the response's text",
     );
     await choose(text, "状態ファイル");
-    expect(root.ownerDocument.querySelectorAll("button.tl-comment-choice")).toHaveLength(1);
-    expect(choiceButton(root)?.getAttribute("aria-label")).toBe("選んだ箇所にコメントする");
+    const buttons = choiceButtons(root);
+    expect(buttons).toHaveLength(2);
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "選んだ箇所にコメントする",
+      "選んだ箇所にコメントする",
+    ]);
     expect(
       root.ownerDocument.querySelector('[aria-label="選んだ箇所について btw で聞く"]'),
     ).toBeNull();
+  });
+
+  // 何を保証するか (DR-0062 §3): 両方の端の 💬 のどちらを押しても、同じ引用のコメントのフォームを
+  // 開き、同じアンカーのコメントになる。
+  test("either 💬 opens the same form: a comment on the same quote", async () => {
+    const { root, adds } = await open(rows());
+    const text = instanceOf(
+      bubbleOf(root, ANSWER_UUID).querySelector("[data-comment-text]"),
+      HTMLElement,
+      "the response's text",
+    );
+    for (const which of [0, 1]) {
+      await choose(text, "状態ファイル");
+      const button = choiceButtons(root)[which];
+      expect(button).toBeDefined();
+      await act(() => button?.click());
+      const float = instanceOf(root.querySelector(".tl-comment-float"), HTMLElement, "the form");
+      expect(float.querySelector(".tl-comment-chosen")?.textContent).toBe("状態ファイル");
+      await save(root, `どこの? ${String(which)}`);
+    }
+    const quote = {
+      kind: "selection" as const,
+      uuid: ANSWER_UUID,
+      msg_start_with: ANSWER,
+      text: "状態ファイル",
+      before: "起動手順を終えました。次は",
+      after: "を書き直すことです。",
+      start: 13,
+      end: 19,
+    };
+    expect(adds.map((add) => add.anchor)).toEqual([quote, quote]);
   });
 
   // 何を保証するか (DR-0062 §3): 💬 は選択が終わった時に出す。押したまま選んでいる間
@@ -269,24 +311,6 @@ describe("choosing text in a bubble (DR-0062 §3)", () => {
       text.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift", bubbles: true }));
     });
     expect(choiceButton(root)).not.toBeNull();
-  });
-
-  // 何を保証するか (DR-0062 §3): 選択を終えた側は Selection の focus で決める。focus が範囲の
-  // 始まりにあれば (上へ・左へ選び終えた) 始まりの側、それ以外は終わりの側。
-  test("the end a choice was finished at: its start when the focus is there, else its end", () => {
-    const host = document.createElement("p");
-    host.textContent = "起動手順を終えました。";
-    document.body.append(host);
-    const node = host.firstChild;
-    if (!(node instanceof Text)) throw new Error("no text");
-    const selection = document.getSelection();
-    if (selection === null) throw new Error("no selection");
-    selection.setBaseAndExtent(node, 0, node, 4);
-    expect(finishedAtOf(selection, selection.getRangeAt(0))).toBe("end");
-    selection.setBaseAndExtent(node, 4, node, 0);
-    expect(finishedAtOf(selection, selection.getRangeAt(0))).toBe("start");
-    selection.removeAllRanges();
-    host.remove();
   });
 
   test("in a comment sent: a comment on that cid, with the text chosen", async () => {

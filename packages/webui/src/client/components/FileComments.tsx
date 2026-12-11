@@ -1,6 +1,6 @@
 // Comments on a quote in a file the Files tab shows (DR-0062 §2, §3, §12,
 // P20, P26, P31): the 💬 by a choice made in the file's source or its
-// markdown preview (FileChoiceButton), the comments on it found again in what
+// markdown preview (FileChoiceButtons), the comments on it found again in what
 // the file holds now, highlighted, with a 💬 after each (FileQuoteMarks), and
 // the comment form while one on a file is open (FileCommentFormFloat).
 //
@@ -16,7 +16,7 @@ import { useContext, useLayoutEffect, useMemo, useRef, useState } from "preact/h
 import { rememberedTimelinePosition } from "../navigation.ts";
 import { timelineHref } from "../locator.ts";
 import type { CommentAnchor, CommentRecord, FileAnchor } from "@ccmsg/protocol";
-import { choiceButtonPlace, type Box, type ChoiceEnd } from "../comment-quote.ts";
+import { choiceButtonPlaces, type Box } from "../comment-quote.ts";
 import { commentSelectionKey } from "../comment-view.ts";
 import {
   findPreviewQuote,
@@ -35,9 +35,8 @@ import { formNearOf, SessionCommentsContext, writtenAnchorOf } from "./timeline/
 import {
   boxesOf,
   BUTTON_SIZE,
-  ChoiceButton,
+  ChoiceButtons,
   drawnTextOfAll,
-  finishedAtOf,
   floatingBoxes,
   offsetAt,
   rangeIn,
@@ -336,24 +335,23 @@ function seenOf(region: Element): Box {
   };
 }
 
-/** A choice made in a file's view, the quote a comment on it is on, the
- * text chosen in it (textRangeIn) and the end it was finished at. */
+/** A choice made in a file's view, the quote a comment on it is on and the
+ * text chosen in it (textRangeIn). */
 interface FileChosen {
   range: Range;
   text: Range;
-  finishedAt: ChoiceEnd;
   quote: NonNullable<ReturnType<typeof sourceQuoteOf>>;
 }
 
 let fileChoiceSeq = 0;
 
 /** The 💬 by a choice made in the file `path` shown as `view` in `region`
- * (DR-0062 §3, P9): pressing it opens the comment form on the quote (a quote
- * in a file: its path, the view, the text and what is around it, its lines
- * and column). As in the Timeline, it is outside the choice by the end it
- * was finished at (choiceButtonPlace), inside what of the view is seen, off
- * what floats over the tab (the session's input, the comment form). */
-export function FileChoiceButton({
+ * (DR-0062 §3, P9): pressing either opens the comment form on the quote (a
+ * quote in a file: its path, the view, the text and what is around it, its
+ * lines and column). As in the Timeline, they are outside the choice at its
+ * two ends (choiceButtonPlaces), inside what of the view is seen, off what
+ * floats over the tab (the session's input, the comment form). */
+export function FileChoiceButtons({
   region,
   view,
   content,
@@ -368,7 +366,7 @@ export function FileChoiceButton({
   if (host === null) return null;
   const { openForm } = host;
   return (
-    <ChoiceButton<FileChosen>
+    <ChoiceButtons<FileChosen>
       read={() => {
         const selection = region.ownerDocument.getSelection();
         if (selection === null || selection.isCollapsed || selection.rangeCount === 0) {
@@ -384,14 +382,12 @@ export function FileChoiceButton({
         return {
           range: range.cloneRange(),
           text: textRangeIn(drawn, start, end) ?? range.cloneRange(),
-          finishedAt: finishedAtOf(selection, range),
           quote,
         };
       }}
       place={(chosen) =>
-        choiceButtonPlace({
+        choiceButtonPlaces({
           choice: boxesOf(chosen.text),
-          finishedAt: chosen.finishedAt,
           seen: seenOf(region),
           avoid: floatingBoxes(region.ownerDocument),
           size: BUTTON_SIZE,

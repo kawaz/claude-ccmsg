@@ -12,12 +12,13 @@
 // a bubble's head are not marked: a choice there makes no 💬.
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { timelineHref } from "../../locator.ts";
+import type { Ref } from "preact";
 import {
-  choiceButtonPlace,
+  choiceButtonPlaces,
   choiceIn,
   findQuote,
   type Box,
-  type ChoiceEnd,
+  type ButtonPlace,
 } from "../../comment-quote.ts";
 import { commentSelectionKey, quoteOnBubble, quotesOn, quoteTargetOf } from "../../comment-view.ts";
 import { useEffectEvent } from "../../useEffectEvent.ts";
@@ -176,17 +177,6 @@ export function boxesOf(range: Range): DOMRect[] {
 export function textRangeIn(drawn: DrawnText, start: number, end: number): Range | null {
   const choice = choiceIn(drawn.text, start, end);
   return choice === null ? null : rangeIn(drawn, choice.start, choice.end);
-}
-
-/** The end of the choice `range` (the selection's range) the person finished
- * it at: its start when the selection's focus is there (chosen going up or
- * left), else its end. */
-export function finishedAtOf(selection: Selection, range: Range): ChoiceEnd {
-  return selection.focusNode === range.startContainer &&
-    selection.focusOffset === range.startOffset &&
-    !range.collapsed
-    ? "start"
-    : "end";
 }
 
 // --- the highlight of the quotes (P31) ---
@@ -385,14 +375,12 @@ export function QuoteMarks({ region, target }: { region: Element; target: Commen
 export const BUTTON_SIZE = 44;
 
 /** A choice made in a region, and the comment form it would open: the
- * selection's range, the text chosen in it (textRangeIn), and the end it
- * was finished at. */
+ * selection's range and the text chosen in it (textRangeIn). */
 interface Chosen {
   form: CommentTarget;
   region: Element;
   range: Range;
   text: Range;
-  finishedAt: ChoiceEnd;
 }
 
 /** The region `node` is in: the nearest element of it registered. */
@@ -427,7 +415,6 @@ function chosenIn(doc: Document, regions: WeakMap<Element, CommentTarget>): Chos
     region,
     range: range.cloneRange(),
     text: rangeIn(drawn, choice.start, choice.end) ?? range.cloneRange(),
-    finishedAt: finishedAtOf(selection, range),
   };
   const quote = {
     text: choice.text,
@@ -486,7 +473,7 @@ function seenOf(region: Element): Box {
  * panel's handle (and the panel, open). */
 const FLOATING =
   ".session-input-fab, .session-input-panel, .tl-comment-float, .tl-bottom-pill, .tl-auto-open-handle, .tl-auto-open-float-open";
-/** What floats over the Timeline (choiceButtonPlace's `avoid`). */
+/** What floats over the Timeline (choiceButtonPlaces' `avoid`). */
 export function floatingBoxes(doc: Document): DOMRect[] {
   return shown(Array.from(doc.querySelectorAll(FLOATING)));
 }
@@ -509,21 +496,20 @@ export function putAt(button: HTMLElement, left: number, top: number): void {
 }
 
 /** The 💬 by a choice made in a bubble that can be commented on (DR-0062
- * §3): pressing it opens the comment form on the quote. It is outside the
- * choice by the end it was finished at (choiceButtonPlace), inside what of
- * the Timeline is seen. */
+ * §3): pressing either opens the comment form on the quote. They are outside
+ * the choice at its two ends (choiceButtonPlaces), inside what of the
+ * Timeline is seen. */
 export function SelectionToolbar() {
   const comments = useContext(TimelineCommentsContext);
   const regions = comments?.regions;
   const openForm = comments?.openForm;
   if (regions === undefined || openForm === undefined) return null;
   return (
-    <ChoiceButton
+    <ChoiceButtons
       read={() => chosenIn(document, regions)}
       place={(chosen) =>
-        choiceButtonPlace({
+        choiceButtonPlaces({
           choice: boxesOf(chosen.text),
-          finishedAt: chosen.finishedAt,
           seen: seenOf(chosen.region),
           avoid: floatingBoxes(chosen.region.ownerDocument),
           size: BUTTON_SIZE,
@@ -536,39 +522,41 @@ export function SelectionToolbar() {
   );
 }
 
-/** The 💬 by a choice (DR-0062 §3): `read` says what the page's selection
- * chooses that can be commented on (null: nothing), `place` where the button
- * goes for it (null: nowhere seen), and `press` opens its form.
+/** The 💬 by a choice (DR-0062 §3), one at each of its ends: `read` says
+ * what the page's selection chooses that can be commented on (null:
+ * nothing), `place` where the buttons go for it (null: none at that end),
+ * and `press` opens its form, the same from either.
  *
- * It comes out once the choice is made, not while it is being made: while a
+ * They come out once the choice is made, not while it is being made: while a
  * pointer is down (a drag, a double click's word, a long press) or Shift is
- * held (keys extending it), a change of the selection takes the button away,
- * and the choice is read when the pointer is released or Shift is let go. A
+ * held (keys extending it), a change of the selection takes them away, and
+ * the choice is read when the pointer is released or Shift is let go. A
  * change of the selection with neither (a choice set by the page, select
- * all, a phone's handles moved) is read at once. Once out, it is put again
- * at once as what it is in scrolls and the screen changes size.
+ * all, a phone's handles moved) is read at once. Once out, they are put again
+ * at once as what they are in scrolls and the screen changes size.
  *
  * Design rationale: placed by script from the choice's boxes, not by CSS
  * anchor positioning, which anchors to elements and not to a Range.
  *
- * Pressing it keeps the choice: its pointerdown takes no default (the press
+ * Pressing one keeps the choice: its pointerdown takes no default (the press
  * moves no focus nor selection where it can), and while it is pressed a
- * change of the selection (a phone's tap clears it first) does not take it
+ * change of the selection (a phone's tap clears it first) does not take them
  * away. The choice is the one read when it was made, so the press uses it
  * whatever the selection is by then. */
-export function ChoiceButton<T>({
+export function ChoiceButtons<T>({
   read,
   place,
   press,
 }: {
   read: () => T | null;
-  place: (chosen: T) => { left: number; top: number } | null;
+  place: (chosen: T) => { start: ButtonPlace | null; end: ButtonPlace | null };
   press: (chosen: T) => void;
 }) {
   const [chosen, setChosen] = useState<T | null>(null);
-  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const startRef = useRef<HTMLButtonElement | null>(null);
+  const endRef = useRef<HTMLButtonElement | null>(null);
   const pressing = useRef(false);
-  // A pointer down (not on the button) or Shift held: the choice is being made.
+  // A pointer down (not on a button) or Shift held: the choice is being made.
   const pointing = useRef(false);
   const extending = useRef(false);
   const readNow = useEffectEvent(() => {
@@ -581,11 +569,10 @@ export function ChoiceButton<T>({
     else setChosen(read());
   });
   const putNow = useEffectEvent(() => {
-    const button = buttonRef.current;
-    if (button === null || chosen === null) return;
+    if (chosen === null) return;
     const at = place(chosen);
-    button.style.visibility = at === null ? "hidden" : "";
-    if (at !== null) putAt(button, at.left, at.top);
+    putOrHide(startRef.current, at.start);
+    putOrHide(endRef.current, at.end);
   });
 
   useEffect(() => {
@@ -593,7 +580,9 @@ export function ChoiceButton<T>({
     const pressed = (event: PointerEvent) => {
       extending.current = event.shiftKey;
       const on = event.target;
-      if (on instanceof Node && buttonRef.current?.contains(on) === true) return;
+      const onButton = (button: HTMLButtonElement | null): boolean =>
+        on instanceof Node && button?.contains(on) === true;
+      if (onButton(startRef.current) || onButton(endRef.current)) return;
       pointing.current = true;
     };
     const released = () => {
@@ -637,11 +626,11 @@ export function ChoiceButton<T>({
 
   if (chosen === null) return null;
   const label = "選んだ箇所にコメントする";
-  return (
+  const button = (ref: Ref<HTMLButtonElement>) => (
     <button
       type="button"
       class="tl-comment-choice"
-      ref={buttonRef}
+      ref={ref}
       aria-label={label}
       title={label}
       aria-haspopup="dialog"
@@ -655,4 +644,17 @@ export function ChoiceButton<T>({
       }}
     />
   );
+  return (
+    <>
+      {button(startRef)}
+      {button(endRef)}
+    </>
+  );
+}
+
+/** Puts `button` at `at`, or hides it (null: no place). */
+function putOrHide(button: HTMLElement | null, at: ButtonPlace | null): void {
+  if (button === null) return;
+  button.style.visibility = at === null ? "hidden" : "";
+  if (at !== null) putAt(button, at.left, at.top);
 }
