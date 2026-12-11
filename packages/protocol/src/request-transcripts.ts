@@ -115,13 +115,12 @@ export const TranscriptPushRowSchema = v.object({
   /** The subagent or teammate whose conversation the row is in; absent on
    * the main thread. */
   agent_id: v.optional(v.string()),
-  /** What made the row, as the engine says it: its kind (`human`, `model`,
-   * `engine`, `hook`, `peer`, …) and, for a hook's row, the hook's event
-   * (`SessionStart`, `PreToolUse`, …). For the daemon to tell, before the
-   * row's line is read, whether the row is the conversation's
-   * (`pushedConversationRow`, DR-0053 §3). Absent from a module before
-   * protocol 2.47, and when the engine's word does not read. */
-  origin: v.optional(v.object({ kind: v.string(), event: v.optional(v.string()) })),
+  /** What made the row, as the engine says it (`composer`, `peer`,
+   * `task-notification`, `model`, `engine`, …): for the daemon to tell a
+   * person's input before its line is read (`pushedPersonInput`, DR-0053 §3).
+   * Absent from a module before protocol 2.47, and when the engine's word
+   * does not read. */
+  origin: v.optional(v.object({ kind: v.string() })),
   /** The row as the engine handed it (`{ type, role?, name?, content }`),
    * which is not the jsonl line (DR-0045 §2). */
   message: JsonValueSchema,

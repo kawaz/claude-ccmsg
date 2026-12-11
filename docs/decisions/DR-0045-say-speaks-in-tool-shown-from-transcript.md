@@ -53,7 +53,7 @@ flowchart LR
 
 ### 2. 行の push 経路
 
-- module は `session.append` hook で受け取った `e` から `message` / `uuid` / `agentId` / `door` をそのまま、`origin` はその種類 (`kind`) と hook の event (`event`) だけを daemon へ送る (protocol 2.47、DR-0053 §3 の活動の判定に使う)。`say` や `launch` の `tool_use` かどうかは module で解釈しない
+- module は `session.append` hook で受け取った `e` から `message` / `uuid` / `agentId` / `door` をそのまま、`origin` はその種類 (`kind`) だけを daemon へ送る (protocol 2.47、DR-0053 §3 の人の入力の判定に使う)。`say` や `launch` の `tool_use` かどうかは module で解釈しない
 - content が空の行は送らない。jsonl に書かれない行を送ると daemon が存在しない行を待ってしまうためである。content が空でも書かれる行 (`hook_non_blocking_error`) は後続行の jsonl 読込で拾われる
 - 経路は module と daemon を繋ぐ中継プロセス接続 ([DR-0071](./DR-0071-module-pipe-connection.md)) 上の op `transcript_push { rows: [...] }` (session role)。その接続で run が名乗っているセッションの会話として受け取る
 - 送信順序は発生順とし、直列 1 本で前リクエストの応答を待ってから次を送る (daemon 側で並び替えない)。応答待ちの間に溜まった行は 1 リクエストにまとめる

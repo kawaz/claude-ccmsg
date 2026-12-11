@@ -11,7 +11,7 @@
 //   - 見分ける欄が Claude Code の書く形で読めない行は会話の行として扱う (timestamp を返す)
 //   - timestamp の無い行・JSON でない行は返さない
 import { describe, expect, test } from "bun:test";
-import { conversationRowTime, pushedConversationRow } from "../src/transcript-row.ts";
+import { conversationRowTime, pushedPersonInput } from "../src/transcript-row.ts";
 import {
   assistantRow,
   attachmentRow,
@@ -91,24 +91,27 @@ describe("conversationRowTime", () => {
   });
 });
 
-// A push known to be the conversation's before its line is read: the model's
-// output, a tool's result, a person's prompt. The rest (a queue's record, a
-// SessionStart hook's record, the engine's notices, a prompt whose maker is
-// not said) is the line's to say.
-describe("pushedConversationRow", () => {
-  test("the model's output, a tool's result and a person's prompt", () => {
-    expect(pushedConversationRow({ door: "response" })).toBe(true);
-    expect(pushedConversationRow({ door: "tool-result" })).toBe(true);
-    expect(pushedConversationRow({ door: "prompt", origin: { kind: "human" } })).toBe(true);
+// A person's input, told by the push alone (the values observed of
+// session.append, docs/findings/2026-10-28-session-append-vs-jsonl.md §5 and
+// the event samples): a prompt the composer made (typed in the terminal, or
+// filled in by the webui), by `prompt`, or by `delivery` when it went in
+// while a tool ran. Not the prompts of other makers, nor the model's output
+// or a tool's result (pushed again with no new line after `/compact`).
+describe("pushedPersonInput", () => {
+  test("a prompt the composer made, by prompt or by delivery", () => {
+    expect(pushedPersonInput({ door: "prompt", origin: { kind: "composer" } })).toBe(true);
+    expect(pushedPersonInput({ door: "delivery", origin: { kind: "composer" } })).toBe(true);
   });
 
-  test("not the rows a restart pushes, nor a prompt of another maker or none", () => {
-    expect(pushedConversationRow({ door: "queue", origin: { kind: "engine" } })).toBe(false);
-    expect(pushedConversationRow({ door: "hook-context", origin: { kind: "hook" } })).toBe(false);
-    expect(pushedConversationRow({ door: "prompt", origin: { kind: "task-notification" } })).toBe(
-      false,
-    );
-    expect(pushedConversationRow({ door: "prompt" })).toBe(false);
-    expect(pushedConversationRow({ door: "attachment", origin: { kind: "engine" } })).toBe(false);
+  test("not a prompt of another maker or of none, nor any other door", () => {
+    for (const kind of ["peer", "task-notification", "coordinator", "engine", "unclassified"]) {
+      expect(pushedPersonInput({ door: "prompt", origin: { kind } })).toBe(false);
+      expect(pushedPersonInput({ door: "delivery", origin: { kind } })).toBe(false);
+    }
+    expect(pushedPersonInput({ door: "prompt" })).toBe(false);
+    expect(pushedPersonInput({ door: "queue", origin: { kind: "engine" } })).toBe(false);
+    expect(pushedPersonInput({ door: "hook-context", origin: { kind: "hook" } })).toBe(false);
+    expect(pushedPersonInput({ door: "response", origin: { kind: "model" } })).toBe(false);
+    expect(pushedPersonInput({ door: "tool-result", origin: { kind: "tool" } })).toBe(false);
   });
 });

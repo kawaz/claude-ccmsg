@@ -121,21 +121,21 @@ export function conversationRowTime(line: string): string | undefined {
   return stamped.ok ? stamped.value.timestamp : undefined;
 }
 
-/** Whether a row a hooks module pushed (`transcript_push`, by the door it
- * went in by and what made it) is known to be a row of the conversation
- * before its line is read (DR-0053 §3): the model's output (`response`), a
- * tool's result (`tool-result`), and a prompt a person typed (`prompt` made
- * by `human`). None of these is a row conversationRowTime leaves out (a
- * queue's record comes by `queue`, a SessionStart hook's record by
- * `hook-context`, and a row kept in the transcript only is the engine's, not
- * the person's or the model's). Every other push answers false: whether it is
- * one of those is the line's to say. */
-export function pushedConversationRow(row: {
+/** Whether a row a hooks module pushed (`transcript_push`) is a person's
+ * input, which is the conversation moving when Claude Code takes it in
+ * (DR-0053 §3): a prompt made by the composer (`origin.kind` `composer`),
+ * which is what a person types in the terminal and what the webui fills into
+ * the composer (DR-0035), by the door `prompt`, or by `delivery` when it went
+ * in while a tool ran (a `queued_command`). Its line is the conversation's
+ * (never one conversationRowTime leaves out). A prompt of another maker
+ * (`peer`, `task-notification`, `coordinator`, `engine`), and every other
+ * door, answers false: whether it moved the conversation, and when, is its
+ * line's to say. */
+export function pushedPersonInput(row: {
   readonly door: string;
   readonly origin?: { readonly kind: string } | undefined;
 }): boolean {
-  if (row.door === "response" || row.door === "tool-result") return true;
-  return row.door === "prompt" && row.origin?.kind === "human";
+  return (row.door === "prompt" || row.door === "delivery") && row.origin?.kind === "composer";
 }
 
 // --- messages ---------------------------------------------------------------------
