@@ -2,6 +2,13 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.513.0 <a id="v0.513.0"></a>
+
+2026-12-11
+
+- エージェントツリーの agent の状態を、hooks module の turn の開始と終わりのイベントだけで決めるようにした。turn を実行している間は active、turn の終わりから 3 分経つと inactive (灰色) になる。subagent (孫以下を含む)・teammate・workflow の member で同じ。時間のかかる tool を実行中の孫以下の agent が 2 分で終了と表示される不具合が無くなった
+- 終了した行の打ち消し線と、エラーの行の赤い表示をやめた。並びは「動作中 → inactive」の 2 段になった。workflow の run の行は、active の member があれば active
+
 ## v0.512.0 <a id="v0.512.0"></a>
 
 2026-12-11
