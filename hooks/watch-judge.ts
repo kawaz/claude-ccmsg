@@ -61,9 +61,11 @@ interface RunInfo extends WatchNoticeRun {
   timedOut?: boolean;
 }
 
-/** A notice waiting to be sent: the messages it has so far. */
+/** A notice waiting to be sent: the messages it has so far, and the hash
+ * of the last selected one among them. */
 interface Waiting {
   readonly messages: WatchNoticeMessage[];
+  hash: string;
 }
 
 /** `on_error`'s wait before the next start after `failures` failures in a
@@ -74,6 +76,8 @@ export function retryWaitMs(failures: number): number {
 
 export class WatchJudge {
   #record: WatchRecord;
+  /** The hash of the last message selected in a notice that went in. */
+  #deliveredHash: string | undefined;
   readonly #plan: WatchPlan;
   readonly #host: JudgeHost;
   #startTimer: { cancel(): void } | undefined;
@@ -104,15 +108,22 @@ export class WatchJudge {
   /** The sends begun, each settled once its notice went in and was
    * recorded and reported: a natural end waits for them. */
   #sending: Promise<void> = Promise.resolve();
+  /** A send is going in: the closed notices wait for it, as for the
+   * throttle (統括の判断 2026-12-11). */
+  #busy = false;
   /** With `every`, the index of the last time started (from `firstAt`). */
   #lastSlot = -1;
   #ended = false;
+  /** A natural end began (`until`, the end of the last run): it waits for
+   * the notices going in, and no other end begins meanwhile. */
+  #ending = false;
   /** The texts this registration adds go into the conversation one after
    * another, in the order they were made: each waits for the one before. */
   #told: Promise<void> = Promise.resolve();
 
   constructor(record: WatchRecord, host: JudgeHost) {
     this.#record = record;
+    this.#deliveredHash = record.hash;
     this.#plan = watchPlanOf(record.spec, record.registered_at);
     this.#host = host;
   }
@@ -123,6 +134,15 @@ export class WatchJudge {
 
   get record(): WatchRecord {
     return this.#record;
+  }
+
+  /** The record as the daemon is told it: its `hash` is that of the last
+   * message selected in a notice that went in, not of one whose notice has
+   * yet to go in (統括の判断 2026-12-11): a reload or a move drops what
+   * waits, and the content of it is selected again. */
+  get report(): WatchRecord {
+    const { hash: _, ...rest } = this.#record;
+    return this.#deliveredHash === undefined ? rest : { ...rest, hash: this.#deliveredHash };
   }
 
   get isEnded(): boolean {
@@ -262,7 +282,7 @@ export class WatchJudge {
     if (running === undefined) return;
     running.startedAt = at;
     this.#record = { ...this.#record, last_run: { started_at: at } };
-    this.#host.report(this.#record);
+    this.#host.report(this.report);
   }
 
   // --- output ---------------------------------------------------------------------
@@ -288,11 +308,12 @@ export class WatchJudge {
       // The notice of the group it joins is still in the wait: it goes on
       // as of this group (W24).
       open.notice.messages.push(...messages);
+      open.notice.hash = ev.hash;
       open.group = ev.group;
       this.#arrival(ev.at);
       return;
     }
-    this.#begin(messages, ev.group, ev.at);
+    this.#begin(messages, ev.hash, ev.group, ev.at);
   }
 
   /** A message the child added after the selected one of `group`: to that
@@ -311,8 +332,8 @@ export class WatchJudge {
 
   /** A new notice of `messages` into the wait. The child adds to it while
    * its run is on, when there is an after. */
-  #begin(messages: readonly WatchNoticeMessage[], group: number, now: number): void {
-    const notice: Waiting = { messages: [...messages] };
+  #begin(messages: readonly WatchNoticeMessage[], hash: string, group: number, now: number): void {
+    const notice: Waiting = { messages: [...messages], hash };
     this.#waiting.push(notice);
     while (this.#waiting.length > this.#plan.queue) this.#waiting.shift();
     this.#open =
@@ -373,8 +394,10 @@ export class WatchJudge {
     this.#armSend(now);
   }
 
-  /** The time the closed notices go: `throttle` after the last send. */
+  /** The time the closed notices go: `throttle` after the last send, and
+   * not while a send is going in (it arms this again once done). */
   #armSend(now: number): void {
+    if (this.#ended || this.#busy) return;
     if (this.#closed.length === 0 || this.#sendTimer !== undefined) return;
     const at =
       this.#lastSentAt === undefined
@@ -391,13 +414,20 @@ export class WatchJudge {
   }
 
   /** Send the closed notices: settles once they went in, were recorded and
-   * reported, and every send begun before did too. */
+   * reported, and every send begun before did too. While they go in, the
+   * notices closed meanwhile wait (#armSend), and are sent once it is done,
+   * the newest `queue` of them. */
   #send(now: number): Promise<void> {
     const notices = this.#closed;
     if (notices.length === 0) return this.#sending;
     this.#closed = [];
     this.#lastSentAt = now;
-    const sending = this.#deliver(notices, now);
+    this.#busy = true;
+    const sending = this.#deliver(notices, now).finally(() => {
+      this.#busy = false;
+      // The time now is the host's: the next send is armed from it.
+      if (!this.#ended && this.#closed.length > 0) this.#host.after(0, (t) => this.#armSend(t));
+    });
     this.#sending = Promise.all([this.#sending, sending]).then(() => undefined);
     return this.#sending;
   }
@@ -406,6 +436,8 @@ export class WatchJudge {
     const { id, spec } = this.#record;
     const messages = notices.flatMap((notice) => notice.messages);
     const delivered = await this.#tell(watchOutputText(id, spec.description, messages));
+    const lastNotice = notices.at(-1);
+    if (delivered && lastNotice !== undefined) this.#deliveredHash = lastNotice.hash;
     // Added in order, so a later notice is never recorded before this one;
     // the check keeps the record from going back all the same.
     const last = this.#record.last_notice;
@@ -415,7 +447,7 @@ export class WatchJudge {
         last_notice: { at: now, session_id: this.#host.sessionId(), delivered },
       };
     }
-    if (!this.#ended) this.#host.report(this.#record);
+    if (!this.#ended) this.#host.report(this.report);
   }
 
   /** Send what is gathered now, whatever the waits, and wait for every
@@ -424,6 +456,7 @@ export class WatchJudge {
     this.#close(now);
     this.#sendTimer?.cancel();
     this.#sendTimer = undefined;
+    await this.#sending;
     await this.#send(now);
   }
 
@@ -481,8 +514,9 @@ export class WatchJudge {
         ...(how.error !== undefined ? { error: how.error } : {}),
       },
     };
-    // The module stopped it (`until`, an abort): the end is the stopper's.
-    if (how.stoppedByModule) return;
+    // The module stopped it (`until`, an abort), or an end began already:
+    // the end is that one's.
+    if (how.stoppedByModule || this.#ending) return;
     const last = this.#record.last_run;
     const failed = last !== undefined && isFailedRun(last);
     const pending = this.#pendingRun;
@@ -497,7 +531,7 @@ export class WatchJudge {
     if (!failed) this.#record = { ...this.#record, failures: 0, fail_noticed: 0 };
     if (pending !== undefined && !failed) {
       this.#record = { ...this.#record, hash: pending.hash };
-      this.#begin([{ piece: pending.piece, run }], pending.group, at);
+      this.#begin([{ piece: pending.piece, run }], pending.hash, pending.group, at);
     }
     void this.#afterRun(at, run, failed, how.stderrHead, how.error);
   }
@@ -523,9 +557,9 @@ export class WatchJudge {
       );
       if (restart.kind === "never") {
         // One run only: its failure is told at once (§6, WT-Q10).
-        await this.#flush(at);
-        await this.#tell(failureText);
-        this.#finish("failed");
+        await this.#endNaturally(at, "failed", async () => {
+          await this.#tell(failureText);
+        });
         return;
       }
       const told = this.#record.fail_noticed;
@@ -538,35 +572,50 @@ export class WatchJudge {
       } else {
         this.#armNextSlot(at);
       }
-      this.#host.report(this.#record);
+      this.#host.report(this.report);
       return;
     }
     switch (restart.kind) {
       case "never":
-        await this.#flush(at);
-        this.#finish("done");
+        await this.#endNaturally(at, "done");
         return;
       case "on_error":
-        await this.#flush(at);
-        void this.#noteText(watchEndText(id, spec.description, "succeeded"));
-        this.#finish("succeeded");
+        await this.#endNaturally(at, "succeeded", async () => {
+          void this.#noteText(watchEndText(id, spec.description, "succeeded"));
+        });
         return;
       case "every":
         this.#armNextSlot(at);
-        this.#host.report(this.#record);
+        this.#host.report(this.report);
     }
   }
 
   // --- the end of the registration ------------------------------------------------
 
   #untilReached(now: number): void {
-    if (this.#ended) return;
+    if (this.#ended || this.#ending) return;
     if (this.#running !== undefined) this.#host.stop(this.#record.id);
-    void this.#flush(now).then(() => {
-      if (this.#ended) return;
-      void this.#noteText(watchEndText(this.#record.id, this.#record.spec.description, "until"));
-      this.#finish("until");
+    const { id, spec } = this.#record;
+    void this.#endNaturally(now, "until", async () => {
+      void this.#noteText(watchEndText(id, spec.description, "until"));
     });
+  }
+
+  /** A natural end for `reason`: the first one begun is the only one. What
+   * waits is sent, and once every notice went in (W18), `last` adds what the
+   * end says, and the registration ends; unless it was stopped meanwhile
+   * (`abort`, the Web UI), whose end it is then. */
+  async #endNaturally(
+    now: number,
+    reason: WatchEndReason,
+    last?: () => Promise<void>,
+  ): Promise<void> {
+    if (this.#ended || this.#ending) return;
+    this.#ending = true;
+    await this.#flush(now);
+    if (this.#ended) return;
+    await last?.();
+    this.#finish(reason);
   }
 
   #finish(reason: WatchEndReason): void {

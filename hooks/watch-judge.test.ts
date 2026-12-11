@@ -98,6 +98,8 @@ function world(options: { hold?: boolean } = {}) {
     },
     note: async (text) => {
       notes.push(text);
+      const reason = /"reason":"(\w+)"/.exec(text)?.[1];
+      order.push(`note:${reason ?? "?"}`);
     },
     report: (record) => {
       reports.push(record);
@@ -654,6 +656,188 @@ describe("the end of the debounce wait and the throttle", () => {
   });
 });
 
+describe("while a notice is going in", () => {
+  test("the notices closed meanwhile wait for it, and go as the newest `queue` of them once it went in", async () => {
+    const w = world({ hold: true });
+    const judge = new WatchJudge(
+      recordOf(spec({ restart: "never", message: { boundary: "line", buffer: { queue: 1 } } })),
+      w.host,
+    );
+    judge.begin(T0);
+    judge.onEvent(started(T0));
+    for (let i = 1; i <= 20; i++) {
+      judge.onEvent(message(T0, String(i), H1, { group: i }));
+      await settle();
+    }
+    // The first is going in, held; the other 19 wait.
+    expect(w.notices.map((n) => bodies(n.text))).toEqual([["1"]]);
+    w.held.shift()?.();
+    await settle();
+    await w.advance(w.clock.now);
+    w.held.shift()?.();
+    await settle();
+    expect(w.notices.map((n) => bodies(n.text))).toEqual([["1"], ["20"]]);
+    expect(w.held).toEqual([]);
+  });
+
+  test("the throttle still holds the next send after the one going in is done", async () => {
+    const w = world({ hold: true });
+    const judge = new WatchJudge(
+      recordOf(
+        spec({
+          restart: "never",
+          message: { boundary: "line", buffer: { throttle: "10s", queue: 5 } },
+        }),
+      ),
+      w.host,
+    );
+    judge.begin(T0);
+    judge.onEvent(started(T0));
+    judge.onEvent(message(T0, "a", H1));
+    await settle();
+    await w.advance(T0 + 1_000);
+    judge.onEvent(message(T0 + 1_000, "b", H2, { group: 2 }));
+    await settle();
+    await w.advance(T0 + 2_000);
+    w.held.shift()?.();
+    await settle();
+    await w.advance(T0 + 9_999);
+    expect(w.notices).toHaveLength(1);
+    await w.advance(T0 + 10_000);
+    expect(w.notices.map((n) => n.at - T0)).toEqual([0, 10_000]);
+  });
+});
+
+describe("the hash the daemon is told", () => {
+  test("it is that of the last message selected in a notice that went in: one selected after, whose notice did not go in before a reload, is selected again", async () => {
+    const w = world({ hold: true });
+    const judge = new WatchJudge(
+      recordOf(spec({ restart: { every: "1m" }, message: { boundary: "line" } })),
+      w.host,
+    );
+    judge.begin(T0);
+    judge.onEvent(started(T0));
+    judge.onEvent(message(T0 + 1, "x", H1));
+    await settle();
+    // x's notice is going in; y is selected meanwhile, its notice waits.
+    judge.onEvent(message(T0 + 2, "y", H2, { group: 2 }));
+    await settle();
+    expect(judge.record.hash).toBe(H2);
+    w.held.shift()?.();
+    await settle();
+    // The report after x went in carries x's hash, not y's.
+    expect(w.reports.at(-1)?.hash).toBe(H1);
+    expect(w.reports.at(-1)?.last_notice?.delivered).toBe(true);
+    // Reloaded now, y's content is selected again.
+    const copy = w.reports.at(-1) ?? judge.record;
+    const compiled = compileMatch(watchPlanOf(copy.spec, T0).match);
+    if (!compiled.ok) throw new Error(compiled.error);
+    const child = new MessageSelector(compiled.value, copy.hash);
+    expect(child.take({ at: T0 + 3, bytes: 1, text: "y", body: { text: "y" } })?.kind).toBe(
+      "message",
+    );
+    expect(child.take({ at: T0 + 4, bytes: 1, text: "x", body: { text: "x" } })?.kind).toBe(
+      "message",
+    );
+  });
+
+  test("a message selected in the wait moves the module's hash but is not reported until a notice went in: a reload in the wait starts with the hash before it, and the same content is selected again", async () => {
+    const w = world();
+    const judge = new WatchJudge(
+      recordOf(
+        spec({
+          restart: { every: "1m" },
+          message: { boundary: "line", buffer: { debounce: { wait: "5s" } } },
+        }),
+      ),
+      w.host,
+    );
+    judge.begin(T0);
+    judge.onEvent(started(T0));
+    judge.onEvent(message(T0 + 1, "x", H1));
+    await settle();
+    expect(judge.record.hash).toBe(H1);
+    // The daemon's copy is the last report: none since the message.
+    const copy = w.reports.at(-1);
+    expect(copy?.hash).toBeUndefined();
+    // The module is loaded again in the wait: the daemon starts it from its copy.
+    const again = world();
+    const reloaded = new WatchJudge(copy ?? judge.record, again.host);
+    reloaded.begin(T0 + 2_000);
+    await again.advance(T0 + 60_000);
+    const start = again.starts.at(-1)?.record;
+    expect(start?.hash).toBeUndefined();
+    const compiled = compileMatch(watchPlanOf(start?.spec ?? judge.record.spec, T0).match);
+    if (!compiled.ok) throw new Error(compiled.error);
+    const child = new MessageSelector(compiled.value, start?.hash);
+    expect(child.take({ at: T0 + 60_000, bytes: 1, text: "x", body: { text: "x" } })?.kind).toBe(
+      "message",
+    );
+  });
+});
+
+describe("two ends while a notice is going in: the first begun is the only one", () => {
+  /** An on_error registration with `until` at 5 s, its notice of t=0 held. */
+  async function held() {
+    const w = world({ hold: true });
+    const until = new Date(T0 + 5_000).toISOString();
+    const judge = new WatchJudge(
+      recordOf(spec({ restart: "on_error", lifetime: { until }, message: { boundary: "line" } })),
+      w.host,
+    );
+    judge.begin(T0);
+    judge.onEvent(started(T0));
+    judge.onEvent(message(T0, "a", H1));
+    await settle();
+    await w.advance(T0 + 4_999);
+    return { w, judge };
+  }
+  const ends = (order: readonly string[]): string[] =>
+    order.filter((o) => o.startsWith("ended:") || o.startsWith("note:"));
+
+  test("until, then the run exits 0: only until ends it", async () => {
+    const { w, judge } = await held();
+    await w.advance(T0 + 5_000);
+    judge.onEvent(exit(T0 + 5_000, 0));
+    await settle();
+    expect(ends(w.order)).toEqual([]);
+    w.held.shift()?.();
+    await settle();
+    expect(ends(w.order)).toEqual(["note:until", "ended:until"]);
+    expect(w.ends).toEqual(["until"]);
+  });
+
+  test("the run exits 0, then until: only the success ends it", async () => {
+    const { w, judge } = await held();
+    judge.onEvent(exit(T0 + 4_999, 0));
+    await settle();
+    await w.advance(T0 + 5_000);
+    w.held.shift()?.();
+    await settle();
+    expect(ends(w.order)).toEqual(["note:succeeded", "ended:succeeded"]);
+    expect(w.stops).toEqual([]);
+  });
+
+  test("abort while until waits for the notice: abort ends it, and until adds nothing", async () => {
+    const { w, judge } = await held();
+    await w.advance(T0 + 5_000);
+    judge.abort("abort");
+    w.held.shift()?.();
+    await settle();
+    expect(ends(w.order)).toEqual(["ended:abort"]);
+  });
+
+  test("abort while the success waits for the notice: abort ends it, and the success adds nothing", async () => {
+    const { w, judge } = await held();
+    judge.onEvent(exit(T0 + 4_999, 0));
+    await settle();
+    judge.abort("abort");
+    w.held.shift()?.();
+    await settle();
+    expect(ends(w.order)).toEqual(["ended:abort"]);
+  });
+});
+
 describe("a natural end while a notice is going in", () => {
   test("the exit of a never run waits for the notice being sent, its record and its report, then ends", async () => {
     const w = world({ hold: true });
@@ -710,6 +894,7 @@ describe("a natural end while a notice is going in", () => {
       "notify-start",
       "notify-end",
       "report+notice",
+      "note:until",
       "ended:until",
     ]);
   });
@@ -928,6 +1113,8 @@ describe("the order of the texts", () => {
     expect(w.notices.map((n) => n.text.split("\n")[1])).toEqual(["a"]);
     w.held.shift()?.();
     await settle();
+    // Once it went in, the next send is armed from the host's time.
+    await w.advance(w.clock.now);
     expect(w.notices.map((n) => n.text.split("\n")[1])).toEqual(["a", "b"]);
     w.held.shift()?.();
     await settle();

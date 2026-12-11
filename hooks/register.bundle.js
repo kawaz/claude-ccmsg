@@ -3180,6 +3180,7 @@ function retryWaitMs(failures) {
 
 class WatchJudge {
   #record;
+  #deliveredHash;
   #plan;
   #host;
   #startTimer;
@@ -3196,11 +3197,14 @@ class WatchJudge {
   #closed = [];
   #lastSentAt;
   #sending = Promise.resolve();
+  #busy = false;
   #lastSlot = -1;
   #ended = false;
+  #ending = false;
   #told = Promise.resolve();
   constructor(record, host) {
     this.#record = record;
+    this.#deliveredHash = record.hash;
     this.#plan = watchPlanOf(record.spec, record.registered_at);
     this.#host = host;
   }
@@ -3209,6 +3213,10 @@ class WatchJudge {
   }
   get record() {
     return this.#record;
+  }
+  get report() {
+    const { hash: _, ...rest } = this.#record;
+    return this.#deliveredHash === undefined ? rest : { ...rest, hash: this.#deliveredHash };
   }
   get isEnded() {
     return this.#ended;
@@ -3326,7 +3334,7 @@ class WatchJudge {
       return;
     running.startedAt = at;
     this.#record = { ...this.#record, last_run: { started_at: at } };
-    this.#host.report(this.#record);
+    this.#host.report(this.report);
   }
   #message(ev) {
     const run = this.#running;
@@ -3345,11 +3353,12 @@ class WatchJudge {
     const open = this.#open;
     if (ev.joins !== undefined && open !== undefined && open.group === ev.joins) {
       open.notice.messages.push(...messages);
+      open.notice.hash = ev.hash;
       open.group = ev.group;
       this.#arrival(ev.at);
       return;
     }
-    this.#begin(messages, ev.group, ev.at);
+    this.#begin(messages, ev.hash, ev.group, ev.at);
   }
   #after(ev) {
     const run = this.#running;
@@ -3363,8 +3372,8 @@ class WatchJudge {
     });
     this.#arrival(ev.at);
   }
-  #begin(messages, group, now) {
-    const notice = { messages: [...messages] };
+  #begin(messages, hash, group, now) {
+    const notice = { messages: [...messages], hash };
     this.#waiting.push(notice);
     while (this.#waiting.length > this.#plan.queue)
       this.#waiting.shift();
@@ -3413,6 +3422,8 @@ class WatchJudge {
     this.#armSend(now);
   }
   #armSend(now) {
+    if (this.#ended || this.#busy)
+      return;
     if (this.#closed.length === 0 || this.#sendTimer !== undefined)
       return;
     const at = this.#lastSentAt === undefined ? now : Math.max(now, this.#lastSentAt + this.#plan.throttleMs);
@@ -3431,7 +3442,12 @@ class WatchJudge {
       return this.#sending;
     this.#closed = [];
     this.#lastSentAt = now;
-    const sending = this.#deliver(notices, now);
+    this.#busy = true;
+    const sending = this.#deliver(notices, now).finally(() => {
+      this.#busy = false;
+      if (!this.#ended && this.#closed.length > 0)
+        this.#host.after(0, (t) => this.#armSend(t));
+    });
     this.#sending = Promise.all([this.#sending, sending]).then(() => {
       return;
     });
@@ -3441,6 +3457,9 @@ class WatchJudge {
     const { id, spec } = this.#record;
     const messages = notices.flatMap((notice) => notice.messages);
     const delivered = await this.#tell(watchOutputText(id, spec.description, messages));
+    const lastNotice = notices.at(-1);
+    if (delivered && lastNotice !== undefined)
+      this.#deliveredHash = lastNotice.hash;
     const last = this.#record.last_notice;
     if (last === undefined || last.at <= now) {
       this.#record = {
@@ -3449,12 +3468,13 @@ class WatchJudge {
       };
     }
     if (!this.#ended)
-      this.#host.report(this.#record);
+      this.#host.report(this.report);
   }
   async#flush(now) {
     this.#close(now);
     this.#sendTimer?.cancel();
     this.#sendTimer = undefined;
+    await this.#sending;
     await this.#send(now);
   }
   #tell(text) {
@@ -3496,7 +3516,7 @@ class WatchJudge {
         ...how.error !== undefined ? { error: how.error } : {}
       }
     };
-    if (how.stoppedByModule)
+    if (how.stoppedByModule || this.#ending)
       return;
     const last = this.#record.last_run;
     const failed = last !== undefined && isFailedRun(last);
@@ -3510,7 +3530,7 @@ class WatchJudge {
       this.#record = { ...this.#record, failures: 0, fail_noticed: 0 };
     if (pending !== undefined && !failed) {
       this.#record = { ...this.#record, hash: pending.hash };
-      this.#begin([{ piece: pending.piece, run }], pending.group, at);
+      this.#begin([{ piece: pending.piece, run }], pending.hash, pending.group, at);
     }
     this.#afterRun(at, run, failed, how.stderrHead, how.error);
   }
@@ -3522,9 +3542,9 @@ class WatchJudge {
       this.#record = { ...this.#record, failures };
       const failureText = watchFailureText(id, spec.description, failures, { ...run, ...error !== undefined ? { error } : {} }, stderrHead);
       if (restart.kind === "never") {
-        await this.#flush(at);
-        await this.#tell(failureText);
-        this.#finish("failed");
+        await this.#endNaturally(at, "failed", async () => {
+          await this.#tell(failureText);
+        });
         return;
       }
       const told = this.#record.fail_noticed;
@@ -3537,35 +3557,42 @@ class WatchJudge {
       } else {
         this.#armNextSlot(at);
       }
-      this.#host.report(this.#record);
+      this.#host.report(this.report);
       return;
     }
     switch (restart.kind) {
       case "never":
-        await this.#flush(at);
-        this.#finish("done");
+        await this.#endNaturally(at, "done");
         return;
       case "on_error":
-        await this.#flush(at);
-        this.#noteText(watchEndText(id, spec.description, "succeeded"));
-        this.#finish("succeeded");
+        await this.#endNaturally(at, "succeeded", async () => {
+          this.#noteText(watchEndText(id, spec.description, "succeeded"));
+        });
         return;
       case "every":
         this.#armNextSlot(at);
-        this.#host.report(this.#record);
+        this.#host.report(this.report);
     }
   }
   #untilReached(now) {
-    if (this.#ended)
+    if (this.#ended || this.#ending)
       return;
     if (this.#running !== undefined)
       this.#host.stop(this.#record.id);
-    this.#flush(now).then(() => {
-      if (this.#ended)
-        return;
-      this.#noteText(watchEndText(this.#record.id, this.#record.spec.description, "until"));
-      this.#finish("until");
+    const { id, spec } = this.#record;
+    this.#endNaturally(now, "until", async () => {
+      this.#noteText(watchEndText(id, spec.description, "until"));
     });
+  }
+  async#endNaturally(now, reason, last) {
+    if (this.#ended || this.#ending)
+      return;
+    this.#ending = true;
+    await this.#flush(now);
+    if (this.#ended)
+      return;
+    await last?.();
+    this.#finish(reason);
   }
   #finish(reason) {
     if (this.#ended)
@@ -3782,7 +3809,7 @@ function listenForNames($, state) {
     return;
   state.watch.listening = true;
   state.modulePipe.namedListeners.push(() => {
-    const running = [...state.watch.judges.values()].map((judge) => judge.record);
+    const running = [...state.watch.judges.values()].map((judge) => judge.report);
     const ended = state.watch.endedUntold.splice(0);
     if (running.length === 0 && ended.length === 0)
       return;

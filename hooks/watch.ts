@@ -318,7 +318,7 @@ function listenForNames($: Engine, state: WatchHost): void {
   if (state.watch.listening) return;
   state.watch.listening = true;
   state.modulePipe.namedListeners.push(() => {
-    const running = [...state.watch.judges.values()].map((judge) => judge.record);
+    const running = [...state.watch.judges.values()].map((judge) => judge.report);
     const ended = state.watch.endedUntold.splice(0);
     if (running.length === 0 && ended.length === 0) return;
     void reportWatches($, state, running, ended);
