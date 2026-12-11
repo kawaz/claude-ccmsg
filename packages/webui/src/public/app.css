@@ -5672,6 +5672,19 @@ button.session-tab {
   color: var(--warn);
 }
 
+/* セッションの Claude Code のプロセスがすべて終わっている間の TL の末尾の行
+ * (DR-0080 §2)。Waiting... の行と同じ形と大きさを danger の色で描く。 */
+.tl-process-ended-notice {
+  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.tl-process-ended-notice-label {
+  font-size: var(--font-size-4xl);
+  font-weight: 600;
+  color: var(--danger);
+}
+
 /* セッションのプロセスが現在のログインとは別のログインにある間の TL の末尾の行
  * (DR-0074 §15)。Waiting... の行と同じ形を danger の色で描く。daemon も別のログイン
  * にある場合の文は次の行に置き、長文のため本文の色にする (danger の文字は light で

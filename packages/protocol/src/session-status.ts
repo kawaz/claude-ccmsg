@@ -573,5 +573,13 @@ export const SessionStatusSnapshotSchema = v.object({
   /** The last restart the daemon did of the session on its own (DR-0079
    * §11). Left out when it did none since it started. */
   auto_restart: v.optional(SessionAutoRestartSchema),
+  /** Present while every Claude Code process of the session has ended
+   * (DR-0080 §1): the latest round of the agents poll read whole the config
+   * dir the session's transcript is in, and listed no process of the
+   * session. Absent while the session has a process, and while the daemon
+   * cannot tell: no round has read that dir whole (the poll off, the dir not
+   * served or not read whole), or the transcript is not in a config dir's
+   * `projects/`. */
+  process_ended: v.optional(v.literal(true)),
 });
 export type SessionStatusSnapshot = Output<typeof SessionStatusSnapshotSchema>;

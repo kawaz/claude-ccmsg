@@ -106,5 +106,6 @@ export function fullSessionStatusSnapshot(): Required<SessionStatusSnapshot> {
       module: { from: "0.516.0", to: "0.518.0" },
       claude: { from: "2.1.334", to: "2.1.345" },
     },
+    process_ended: true,
   };
 }

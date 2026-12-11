@@ -173,6 +173,7 @@ import {
   createSessionStatusStore,
   getSessionStatus,
   refreshInputReadiness,
+  refreshProcessEnded,
   refreshSessionStatus,
   refreshWatches,
   turnOf,
@@ -533,6 +534,11 @@ export interface Daemon {
    * registered is forgotten once a round begun after the hello does not list
    * it (forgetUnlistedHellos). */
   agentsSeen: Map<string, string>;
+  /** What the latest round of the agents poll read (takeAgentsRound), for
+   * whether a session's processes have all ended (processEndedOf, DR-0080
+   * §1). Null before the first round, after a round that did not read every
+   * served dir whole, and for good with the poll off. */
+  agentsRound: AgentsRound | null;
   /** When a restart saw each session's process gone (ms), keyed by sid: a poll
    * round begun at or before it may list the session still, and does not
    * register it again (syncSessionsFromAgents). An entry goes once a round
@@ -866,6 +872,7 @@ export function createDaemon(host: DaemonHost): Daemon {
     agyModels,
     agentsPoller: createAgentsPoller(),
     agentsSeen: new Map(),
+    agentsRound: null,
     restartedAt: new Map(),
     transcriptRelay: createTranscriptRelayStore(log, {
       trace,
@@ -895,6 +902,13 @@ export function createDaemon(host: DaemonHost): Daemon {
         ),
       watches: (sid) => watchStatusesOfSession(daemon, sid),
       autoRestart: (sid) => daemon.autoRestart.lastOf(sid),
+      processEnded: (sid, configDir) =>
+        processEndedOf(
+          daemon.agentsRound,
+          sid,
+          configDir,
+          daemon.sidecarRuns.liveOf(sid).length > 0,
+        ),
     }),
     sessionErrors: createSessionErrorsStore(),
     sessionUserInputs: createSessionUserInputStore(),
@@ -2331,6 +2345,65 @@ export async function syncSessionsFromAgents(daemon: Daemon, poll: AgentsPoll): 
   // A forgotten session and a name that moved both change the list;
   // maybeBroadcastPeers pushes only when it did.
   maybeBroadcastPeers(daemon);
+}
+
+/** What one round of the agents poll read, as processEndedOf judges by it:
+ * a round that read every config dir the daemon serves whole (agentsRoundOf). */
+export interface AgentsRound {
+  /** The config dirs the daemon serves for every session in them
+   * (servedDirs), as realpaths: all of them read whole by the round. */
+  served: ReadonlySet<string>;
+  /** The sessions known to have a process since the round: those it listed
+   * a process of, in any config dir, those with a live run of their hooks
+   * module as it was taken, and those whose module named a run since
+   * (module_hello). A run that went since leaves its session here until the
+   * next round: its going is no end of the process. */
+  live: Set<string>;
+}
+
+/** The round `poll` read, as an AgentsRound, or null when it did not read
+ * every dir of `served` (servedDirs) whole: a process of a session may be in
+ * a dir that did not read, so the round says nothing of whether one has
+ * ended. A dir read only for the sessions that announced it (sessionScope)
+ * lists no other session of it, so it is no dir of `served`. */
+export function agentsRoundOf(poll: AgentsPoll, served: readonly string[]): AgentsRound | null {
+  const answered = new Set(poll.answeredDirs.map((dir) => normalizeConfigDir(dir) ?? dir));
+  if (!served.every((dir) => answered.has(dir))) return null;
+  return {
+    served: new Set(served),
+    live: new Set(poll.agents.map((agent) => agent.sessionId)),
+  };
+}
+
+/** Whether every process of `sid` has ended (DR-0080 §1): the latest round
+ * that read every served dir whole (`round`) has `configDir` (the realpath of
+ * the config dir its transcript is in) among them and listed no process of
+ * the session in any dir, and no run of the session's hooks module is live
+ * now (`hasLiveRun`: its process runs, wherever it is recorded). False while
+ * that cannot be told: no such round yet (or the poll off), or the transcript
+ * in a dir the daemon does not serve. */
+export function processEndedOf(
+  round: AgentsRound | null,
+  sid: string,
+  configDir: string,
+  hasLiveRun: boolean,
+): boolean {
+  return round !== null && round.served.has(configDir) && !round.live.has(sid) && !hasLiveRun;
+}
+
+/** Take a round of the agents poll for the Status of the sessions followed
+ * (DR-0080 §1): each whose `process_ended` it moves is pushed. A round that
+ * did not read every served dir whole leaves nothing to judge by (no session
+ * is ended), and a session shown as ended is pushed as not. */
+export async function takeAgentsRound(daemon: Daemon, poll: AgentsPoll): Promise<void> {
+  const round = agentsRoundOf(poll, servedDirs(daemon));
+  if (round !== null) {
+    for (const sid of daemon.sessions.keys()) {
+      if (daemon.sidecarRuns.liveOf(sid).length > 0) round.live.add(sid);
+    }
+  }
+  daemon.agentsRound = round;
+  await refreshProcessEnded(daemon.sessionStatus, daemon.sessions, daemon.log);
 }
 
 /** Forget the sessions only a hello registered that one round of the agents
@@ -3823,6 +3896,11 @@ async function nameModuleRun(
   // as taken before the first of the requests on its pipe.
   send(conn, { ok: true });
   refreshReadiness(daemon);
+  // A live run is a process of the session (DR-0080 §1). Only its naming is
+  // taken here: a run going is no end of the process, which the next round
+  // of the agents poll tells.
+  daemon.agentsRound?.live.add(run.sid);
+  void refreshProcessEnded(daemon.sessionStatus, daemon.sessions, daemon.log);
   void startMovedWatches(daemon, runner);
   handOverCwdWatches(daemon);
   // Asked at every name (DR-0071 Q5): a daemon started again has none of the
@@ -6951,6 +7029,7 @@ export async function startDaemon(opts: StartOptions = {}): Promise<void> {
         }
         if (dropped.length > 0) refreshReadiness(daemon);
         endWatchesOfEndedProcesses(daemon, poll.agents);
+        await takeAgentsRound(daemon, poll);
       },
     );
     // The patrol's sessions are the poll's rows (DR-0079 §6).

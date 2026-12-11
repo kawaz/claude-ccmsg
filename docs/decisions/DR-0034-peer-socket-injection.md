@@ -69,6 +69,7 @@ sequenceDiagram
 - **忘却 (`forgetSession` / `forgetUnlistedHellos`)**:
   - 登録簿に載ったことのある `sid` が、その config dir の走査結果から消えたら終了とみなして registry から外す (`forgetSession`、broadcast room に leave を記録)。ただし走査に失敗した config dir (一覧不能・読み取り不能・不正ファイルあり) は書き込み途中による誤判定を防ぐため忘却対象にしない
   - `hello` のみで登録された (登録簿に一度も載っていない) `sid` は、`hello` 後に開始した走査で該当 config dir (未申告ならいずれか 1 つ) が応答し一覧に含まれなければ外す (`forgetUnlistedHellos`。`hello` 開始前の走査は除外し、未応答 dir も除外)
+- **プロセスの停止**: 最新の回が丸ごと読めた config dir に transcript があり、一覧にプロセスが無いセッションを停止として、TL を開いている webui に `session_status` で知らせる ([DR-0080](./DR-0080-timeline-process-ended-notice.md) §1)
 - **常時読む理由**: room member への注入 (§2) や 1on1 room 作成は webui の接続有無にかかわらず registry が最新であることを前提とするため
 - **テスト環境**: テスト起動 daemon は `CCMSG_AGENTS_POLL=off` で監視を止める (`bunfig.toml` の preload で既定設定。止めないと `hello` だけのテストセッションが状態ファイル不在で次の回に忘却される)。監視自体を検証するテストでは偽 `$HOME` に生存 pid の状態ファイルを配置し、既定 state dir で `on` に戻して検証する
 

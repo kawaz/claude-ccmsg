@@ -2037,6 +2037,17 @@ interface StatusSubscription {
   /** The tool watch's registrations the last snapshot to them carried, as
    * JSON, so refreshWatches pushes only when they changed. */
   watches?: string;
+  /** The session's transcript as the last snapshot resolved it: whose config
+   * dir refreshProcessEnded reads anew (transcriptConfigDir) at each round, a
+   * symlink on its path being free to move meanwhile. */
+  file?: string;
+  /** The config dir the session's transcript is in, as last read
+   * (transcriptConfigDir): where processEndedMoved asks whether the session's
+   * processes have ended. Absent while no read found one. */
+  configDir?: string;
+  /** Whether the last snapshot to them carried `process_ended`, so
+   * refreshProcessEnded pushes only when it changed. */
+  processEnded?: boolean;
   /** Tail of the serialized push queue for this session (see pushSnapshot). */
   pushChain: Promise<void>;
 }
@@ -2066,6 +2077,10 @@ export interface SessionStatusSnapshotSources {
   /** The last restart the daemon did of `sid` on its own (DR-0079 §11),
    * kept in its memory. */
   autoRestart?: (sid: string) => SessionAutoRestart | undefined;
+  /** Whether every process of `sid` has ended, judged in `configDir`, the
+   * config dir its transcript is in (DR-0080 §1), carried as
+   * `process_ended`. */
+  processEnded?: (sid: string, configDir: string) => boolean;
 }
 
 /** Each source is absent where nothing can tell (tests of the fold alone). */
@@ -2322,6 +2337,7 @@ async function fullSnapshot(
   state: SessionStatusState,
   sidDir: string | undefined,
   cwd: string | undefined,
+  configDir: string | undefined,
 ): Promise<SessionStatusSnapshot> {
   const data = withFacts(
     await snapshot(
@@ -2336,13 +2352,67 @@ async function fullSnapshot(
   const readiness = store.inputReadiness?.(sid);
   const watches = store.watches?.(sid) ?? [];
   const autoRestart = store.autoRestart?.(sid);
+  const ended = configDir !== undefined && store.processEnded?.(sid, configDir) === true;
   return {
     ...data,
     ...(agy.length > 0 ? { agy_conversations: agy } : {}),
     ...(readiness !== undefined ? { input_readiness: readiness } : {}),
     ...(watches.length > 0 ? { watches } : {}),
     ...(autoRestart !== undefined ? { auto_restart: autoRestart } : {}),
+    ...(ended ? { process_ended: true } : {}),
   };
+}
+
+/** The config dir transcript `file` is in (`<config dir>/projects/<project>/<sid>.jsonl`),
+ * read off the file's realpath: a `projects/` (or any part of the path) that
+ * is a symlink names the dir the file really is in, and that is what the
+ * judgment compares with the dirs the daemon serves (DR-0080 §1). Undefined
+ * for a file not laid out so, or one that does not resolve. */
+async function transcriptConfigDir(file: string): Promise<string | undefined> {
+  let real: string;
+  try {
+    real = await fs.promises.realpath(file);
+  } catch {
+    return undefined;
+  }
+  const projects = path.dirname(path.dirname(real));
+  if (path.basename(projects) !== "projects") return undefined;
+  return path.dirname(projects);
+}
+
+/** Push the followed sessions whose `process_ended` moved since their last
+ * snapshot (DR-0080 §1). Called on each round of the agents poll, which is
+ * what moves it, and on a run of a session's module named. The config dir of
+ * each followed session's transcript is read anew first: a symlink on its
+ * path may have moved since the subscribe. */
+export async function refreshProcessEnded(
+  store: SessionStatusStore,
+  sessions: SessionStatusLookup,
+  log?: TranscriptLog,
+): Promise<void> {
+  await Promise.all(
+    [...store.subscriptions].map(async ([sid, subscription]) => {
+      if (subscription.file !== undefined) {
+        const configDir = await transcriptConfigDir(subscription.file);
+        // Unsubscribed meanwhile, or resolved anew by a snapshot.
+        if (store.subscriptions.get(sid) !== subscription) return;
+        subscription.configDir = configDir;
+      }
+      if (processEndedMoved(store, sid, subscription)) pushSnapshot(store, sessions, sid, log);
+    }),
+  );
+}
+
+/** Whether `sid`'s `process_ended` now is other than what the last snapshot
+ * to `subscription` carried. */
+function processEndedMoved(
+  store: SessionStatusStore,
+  sid: string,
+  subscription: StatusSubscription,
+): boolean {
+  const endedOf = store.processEnded;
+  if (endedOf === undefined || subscription.configDir === undefined) return false;
+  return endedOf(sid, subscription.configDir) !== (subscription.processEnded ?? false);
 }
 
 /** The tool watch's registrations of `sid` as a snapshot carries them, as
@@ -2431,6 +2501,7 @@ function pushSnapshot(
       if (!result.ok) return;
       subscription.inputReadiness = result.data.input_readiness?.kind;
       subscription.watches = watchesText(result.data);
+      subscription.processEnded = result.data.process_ended === true;
       const line = wireLine({ ev: "session_status", sid, ...result.data });
       for (const conn of subscription.conns) conn.write(line);
     } catch (e: unknown) {
@@ -2458,6 +2529,12 @@ export async function getSessionStatus(
   if (!resolved.ok) return resolved;
   const root = await resolveContainmentRoot(sessions, sid);
   const cwd = await resolveWorkspaceAnchor(sessions, sid);
+  const configDir = await transcriptConfigDir(resolved.file);
+  const subscription = store.subscriptions.get(sid);
+  if (subscription !== undefined) {
+    subscription.file = resolved.file;
+    subscription.configDir = configDir;
+  }
   const live = store.folds.get(sid);
   if (live && live.file === resolved.file && live.root === root) {
     // The fold itself is cwd-independent (workspace discovery re-reads disk
@@ -2466,7 +2543,10 @@ export async function getSessionStatus(
     // so this snapshot and later pushes probe the new cwd. Keep the old
     // anchor when the fresh resolve fails (session momentarily connless).
     live.cwd = cwd ?? live.cwd;
-    return { ok: true, data: await fullSnapshot(store, sid, live.state, live.sidDir, live.cwd) };
+    return {
+      ok: true,
+      data: await fullSnapshot(store, sid, live.state, live.sidDir, live.cwd, configDir),
+    };
   }
   const state = createSessionStatusState(root, pinnedCanonicalizer(store, sid));
   try {
@@ -2476,7 +2556,7 @@ export async function getSessionStatus(
   }
   return {
     ok: true,
-    data: await fullSnapshot(store, sid, state, deriveSidDir(resolved.file), cwd),
+    data: await fullSnapshot(store, sid, state, deriveSidDir(resolved.file), cwd, configDir),
   };
 }
 
@@ -2502,6 +2582,11 @@ export async function subscribeSessionStatus(
   }
   subscription.inputReadiness = result.data.input_readiness?.kind;
   subscription.watches = watchesText(result.data);
+  subscription.processEnded = result.data.process_ended === true;
+  // A round of the agents poll that landed after the answer judged the
+  // session, while the answer was still on its way, is pushed behind it: the
+  // answer is written as this returns, and a push reads the transcript first.
+  if (processEndedMoved(store, sid, subscription)) pushSnapshot(store, sessions, sid);
   return result;
 }
 

@@ -169,6 +169,7 @@ import {
   MemoAssistantBubble,
   CommentReplyBubble,
   ApiErrorNotice,
+  ProcessEndedNotice,
   WaitingNotice,
 } from "./bubbles.tsx";
 import { CcmsgBubble } from "./ccmsg.tsx";
@@ -279,6 +280,10 @@ export function Timeline({
     const agentsBySid = indexAgentsBySid(row ? [row] : []);
     return sessionRowStatus(toSessionRow(peer, agentsBySid, s.sessionErrors)) === "waiting";
   });
+  // Whether every Claude Code process of the session has ended, as the
+  // session's Status says (DR-0080 §1): the session's own Timeline only, as
+  // Waiting....
+  const processEnded = !agent && sessionStatus?.process_ended === true;
   // What the session runs as, for the end of the ctx line: its process
   // (uptime, Claude Code version), its ccmsg, and the host's Claude Code
   // version the process's is compared with.
@@ -1446,9 +1451,10 @@ export function Timeline({
     atHead: currentPosition === "head",
     visible,
     content: groups,
-    // The line of the agents at work above that mark comes and goes without
-    // a row added; the end is kept in sight as when a row is (DR-0054 §4).
-    endShape: turnEndedAt !== null && agentsAtWork > 0,
+    // The line of the agents at work above that mark, and the notice that the
+    // process has stopped (DR-0080 §2), come and go without a row added; the
+    // end is kept in sight as when a row is (DR-0054 §4).
+    endShape: `${String(turnEndedAt !== null && agentsAtWork > 0)}:${String(processEnded)}`,
     scrollRef,
     scrollHold,
     onScrollMeasured: pin.onScrollMeasured,
@@ -2252,7 +2258,14 @@ export function Timeline({
                                     aria-busy={jumping ? "true" : undefined}
                                   >
                                     {parsed.length === 0 ? (
-                                      <p class="tl-empty">(空の transcript)</p>
+                                      <>
+                                        <p class="tl-empty">(空の transcript)</p>
+                                        {/* A session stopped before anything was
+                                         * written says so too (DR-0080 §2). */}
+                                        {processEnded ? (
+                                          <ProcessEndedNotice key="process-ended" />
+                                        ) : null}
+                                      </>
                                     ) : (
                                       <>
                                         {sayRead.readError !== null ? (
@@ -2414,6 +2427,11 @@ export function Timeline({
                                             agent ? null : (
                                               <TimelineLoginNotice key="login" sid={sid} />
                                             ),
+                                            // Every process of the session has ended
+                                            // (DR-0080 §2): the last word of the Timeline.
+                                            processEnded ? (
+                                              <ProcessEndedNotice key="process-ended" />
+                                            ) : null,
                                             // Shown while the newest prompt is not in sight and
                                             // the status lines at the bottom are, and
                                             // never under a filter: the element stays, hidden,

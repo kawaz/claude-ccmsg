@@ -372,3 +372,15 @@ export function WaitingNotice() {
     </div>
   );
 }
+
+/** The end of the session's Timeline while every Claude Code process of the
+ * session has ended (DR-0080 §2): a Timeline left open does not otherwise
+ * tell a stopped session from one that only says nothing. The same row shape
+ * as Waiting... in danger. */
+export function ProcessEndedNotice() {
+  return (
+    <div class="tl-line tl-process-ended-notice" role="status">
+      <span class="tl-process-ended-notice-label">プロセスは停止済み</span>
+    </div>
+  );
+}
