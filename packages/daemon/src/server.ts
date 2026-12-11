@@ -376,6 +376,7 @@ import { WatchFiles } from "./watch-files.ts";
 import {
   endedOwners,
   sameOwner,
+  type WatchActivity,
   type WatchEntry,
   type WatchLiveRun,
   type WatchMove,
@@ -668,6 +669,10 @@ export interface Daemon {
   /** The tool watch's registrations, and which process runs each
    * (watch-registry.ts, DR-0077 §17). */
   watches: WatchRegistry;
+  /** The tool watch's daemon-side work on each registration that starts it
+   * in a run (a move: the stop where it was, then the start; a start again),
+   * by id, each after the one before (DR-0077 §18): the tail of the chain. */
+  watchOps: Map<string, Promise<void>>;
   /** The directories of the tool watch's files, and their removal an hour
    * after their process ended (watch-files.ts, DR-0077 §19). */
   watchFiles: WatchFiles;
@@ -950,6 +955,7 @@ export function createDaemon(host: DaemonHost): Daemon {
       saved: readWatchSaved(watchSavedFile, log),
     }),
     watchFiles,
+    watchOps: new Map(),
     agentsRoundAt: Date.now(),
     claudeVersion: null,
     login: createLoginWatch(
@@ -3606,7 +3612,7 @@ async function serveWatchOp(
       // A report of a load replaced, of a registration another process runs,
       // or of one stopped is not taken; the module is told which of its
       // records were stopped, and stops them (DR-0077 §17).
-      const { refused, stopped } = daemon.watches.report(
+      const { refused, stopped, endedMoving } = daemon.watches.report(
         runner,
         req.running,
         req.ended,
@@ -3616,6 +3622,11 @@ async function serveWatchOp(
         daemon.log.warn(
           `watch_report of ${runner.sid}.${runner.runId}: not taken: ${refused.join(", ")}`,
         );
+      }
+      // Ended where they were moving from before the stop reached it (§8):
+      // not started where they moved (gone), or stopped there without a word.
+      for (const entry of endedMoving ?? []) {
+        void queueWatchOp(daemon, entry.record.id, () => stopWatch(daemon, entry, "moved"));
       }
       send(conn, { ok: true, stopped: [...stopped] });
       return;
@@ -3683,13 +3694,44 @@ async function stopWatch(
  * asked to start each (watch.start, §18). One it could not be asked of is
  * parked again, for the next name or the next round of the agents poll. */
 async function startMovedWatches(daemon: Daemon, runner: WatchRunner): Promise<void> {
-  for (const entry of daemon.watches.movedTo(runner)) await startWatchIn(daemon, runner, entry);
+  await Promise.all(
+    daemon.watches
+      .movedTo(runner)
+      .map((entry) =>
+        queueWatchOp(daemon, entry.record.id, () => startWatchIn(daemon, runner, entry.record.id)),
+      ),
+  );
 }
 
-/** Ask the run `runner` to start `entry` (watch.start). One it could not be
- * asked of is parked for its process, for its next name or the next round
- * of the agents poll (§18). */
-async function startWatchIn(daemon: Daemon, runner: WatchRunner, entry: WatchEntry): Promise<void> {
+/** Run `op` on registration `id` after the work queued on it before
+ * (watchOps). Never rejects. */
+function queueWatchOp(daemon: Daemon, id: string, op: () => Promise<void>): Promise<void> {
+  const before = daemon.watchOps.get(id) ?? Promise.resolve();
+  const done = before
+    .then(op)
+    .catch((e: unknown) => daemon.log.error(`watch ${id}: ${errorText(e)}`));
+  daemon.watchOps.set(id, done);
+  void done.then(() => {
+    if (daemon.watchOps.get(id) === done) daemon.watchOps.delete(id);
+  });
+  return done;
+}
+
+/** Ask the run `runner` to start registration `id` (watch.start), its copy
+ * as it is now, when it is still there and `runner` still runs it: one
+ * stopped (`abort`), moved on, or ended since this was queued is not
+ * started. One it could not be asked of is parked for its process, for its
+ * next name or the next round of the agents poll (§18). */
+async function startWatchIn(daemon: Daemon, runner: WatchRunner, id: string): Promise<void> {
+  const entry = daemon.watches.get(id);
+  if (
+    entry === undefined ||
+    !sameOwner(entry.runner.owner, runner.owner) ||
+    entry.runner.runId !== runner.runId
+  ) {
+    daemon.log.info(`watch ${id} not started in ${runner.sid}.${runner.runId}: it is not its now`);
+    return;
+  }
   const run = liveRunOf(daemon, runner);
   if (run === undefined) {
     daemon.watches.release(runner, entry.record.id);
@@ -3716,12 +3758,19 @@ async function startWatchIn(daemon: Daemon, runner: WatchRunner, entry: WatchEnt
  * (DR-0077 §8). Fixed; `handoff_delay` is not it (統括の判断). */
 const WATCH_NOTE_ACTIVE_MS = 5 * 60_000;
 
-/** Whether session `sid`'s agent worked within WATCH_NOTE_ACTIVE_MS. */
-function recentlyActive(daemon: Daemon, sid: string): boolean {
-  const at = daemon.sessions.get(sid)?.lastActivityAt;
-  if (at === undefined) return false;
-  const ms = Date.parse(at);
-  return Number.isFinite(ms) && Date.now() - ms <= WATCH_NOTE_ACTIVE_MS;
+/** Whether session `sid`'s agent worked within WATCH_NOTE_ACTIVE_MS, or
+ * whether that is not known yet: an older time, or none, is the session's
+ * only once the read of its transcript landed (or it has none), as it is
+ * not after the daemon started again (DR-0053 §1). */
+function activityOf(daemon: Daemon, sid: string): WatchActivity {
+  const entry = daemon.sessions.get(sid);
+  if (entry === undefined) return "unknown";
+  const ms = entry.lastActivityAt === undefined ? Number.NaN : Date.parse(entry.lastActivityAt);
+  if (Number.isFinite(ms) && Date.now() - ms <= WATCH_NOTE_ACTIVE_MS) return "recent";
+  if (entry.meta.transcript_path === undefined || entry.fromTranscript?.state === "read") {
+    return "idle";
+  }
+  return "unknown";
 }
 
 /** The first protocol whose module takes an `owner: "cwd"` registration:
@@ -3755,22 +3804,27 @@ function handOverCwdWatches(daemon: Daemon): void {
     const cwd = moduleCwdOf(conn);
     if (cwd !== "") runs.push({ runner, cwd });
   }
-  const round = daemon.watches.handOffByCwd(runs, (sid) => recentlyActive(daemon, sid));
+  const round = daemon.watches.handOffByCwd(runs, (sid) => activityOf(daemon, sid));
   for (const move of round.moves) void moveWatch(daemon, move);
   for (const note of round.notes) void noteWatch(daemon, note);
 }
 
-/** A registration moved to another session of its cwd (§8): stopped in the
- * run it left, when it ran there (its module ends it without a word), then
- * started in the run it moved to. */
-async function moveWatch(daemon: Daemon, move: WatchMove): Promise<void> {
+/** A registration moved to another session of its cwd (§8), queued after
+ * the work on it before: stopped in the run it left, when it ran there (its
+ * module ends it without a word), then started in the run it moved to, if
+ * that run still runs it once the stop was answered. */
+function moveWatch(daemon: Daemon, move: WatchMove): Promise<void> {
   const { entry, from } = move;
+  const { id } = entry.record;
   daemon.log.info(
-    `watch ${entry.record.id} moves to ${entry.runner.sid}.${entry.runner.runId}` +
+    `watch ${id} moves to ${entry.runner.sid}.${entry.runner.runId}` +
       (from !== undefined ? ` from ${from.sid}.${from.runId}` : ""),
   );
-  if (from !== undefined) await stopWatch(daemon, { record: entry.record, runner: from }, "moved");
-  await startWatchIn(daemon, entry.runner, entry);
+  return queueWatchOp(daemon, id, async () => {
+    if (from !== undefined)
+      await stopWatch(daemon, { record: entry.record, runner: from }, "moved");
+    await startWatchIn(daemon, entry.runner, id);
+  });
 }
 
 /** Add `note.text` to the conversation of the run `note.to` without
@@ -3779,6 +3833,7 @@ async function noteWatch(daemon: Daemon, note: WatchNote): Promise<void> {
   const run = liveRunOf(daemon, note.to);
   if (run === undefined) {
     daemon.log.info(`watch: a note to ${note.to.sid} not added: no run to add it`);
+    daemon.watches.noteNotAdded(note);
     return;
   }
   const call = await callSidecar(
@@ -3790,10 +3845,10 @@ async function noteWatch(daemon: Daemon, note: WatchNote): Promise<void> {
     productionSidecarDeps(daemon.sidecarReplies),
   );
   const answer = call.write === "not_written" ? undefined : call.reply;
-  daemon.log.info(
-    `watch: a note to ${note.to.sid}.${note.to.runId}: ` +
-      (answer?.ok === true && answer.value.ok ? answer.value.result.outcome : "unanswered"),
-  );
+  const outcome = answer?.ok === true && answer.value.ok ? answer.value.result.outcome : undefined;
+  daemon.log.info(`watch: a note to ${note.to.sid}.${note.to.runId}: ${outcome ?? "unanswered"}`);
+  // Made again at the next name or round of the poll (§20).
+  if (outcome !== "appended") daemon.watches.noteNotAdded(note);
 }
 
 /** One round of the agents poll: the removals of the watch's files that
@@ -3814,7 +3869,7 @@ export function endWatchesOfEndedProcesses(daemon: Daemon, rows: readonly AgentR
   }
   const now = Date.now();
   for (const owner of endedOwners(owners, rows, isProcessAlive)) {
-    for (const note of daemon.watches.movesCalledOff(owner, (sid) => recentlyActive(daemon, sid))) {
+    for (const note of daemon.watches.movesCalledOff(owner, (sid) => activityOf(daemon, sid))) {
       void noteWatch(daemon, note);
     }
     for (const gone of daemon.watches.processEnded(owner)) {

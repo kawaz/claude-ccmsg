@@ -101,14 +101,22 @@ export interface WatchRunner {
 }
 
 /** A session of a cwd found started after an `owner: "cwd"` registration of
- * it was registered (§8): it was shown the list of them, and `told` says
- * whether the session that ran the registration then was told it would move
- * there. */
+ * it was registered, or found taking it (§8). `listed`: the list of them was
+ * added to it (or is being). `told`: whether the session that ran the
+ * registration was told it would move there (or is being); absent while
+ * that is not decided (that session's `last_activity_at` not known yet, or
+ * the word not added). */
 export interface WatchSeen {
   readonly owner: WatchOwner;
   readonly sid: string;
-  readonly told: boolean;
+  readonly listed: boolean;
+  readonly told?: boolean;
 }
+
+/** How lately a session's agent worked, for the word of a move (§8):
+ * within 5 minutes (`recent`), not (`idle`), or not known yet (`unknown`:
+ * the daemon has not read it since it started). */
+export type WatchActivity = "recent" | "idle" | "unknown";
 
 /** What an `owner: "cwd"` registration keeps for its moves (§8): the cwd it
  * belongs to (the location its registering run named, realpath'd), and the
@@ -144,10 +152,17 @@ export interface WatchLiveRun {
 }
 
 /** A text for the daemon to add to the conversation of the session of `to`
- * without starting a turn (§20). */
+ * without starting a turn (§20). `about`: the list to `session`, or the word
+ * ahead of a move to it, of the registrations `ids`, which noteNotAdded
+ * takes back when the text was not added, to be made again. */
 export interface WatchNote {
   readonly to: WatchRunner;
   readonly text: string;
+  readonly about?: {
+    readonly kind: "list" | "ahead";
+    readonly session: WatchOwner;
+    readonly ids: readonly string[];
+  };
 }
 
 /** A registration moved to `entry.runner` (§8): to be stopped first in the
@@ -199,6 +214,10 @@ export interface ReportTaken {
   readonly taken: readonly string[];
   readonly refused: readonly string[];
   readonly stopped: readonly { readonly id: string; readonly reason: WatchStopReason }[];
+  /** Present when some ended in the process they were moving from (§8)
+   * before it heard of the move: the runs they had moved to, which may have
+   * been started with them, to stop. */
+  readonly endedMoving?: readonly WatchEntry[];
 }
 
 function ownerKey(owner: WatchOwner): string {
@@ -252,6 +271,12 @@ interface CwdRegistration {
   readonly runner?: WatchRunner;
   /** Parked for a process (a run of it could not be asked to start it). */
   readonly held: boolean;
+}
+
+/** `runner`'s session as one that knows of a registration already: shown
+ * no list, told nothing. */
+function knownTo(runner: WatchRunner): WatchSeen {
+  return { owner: runner.owner, sid: runner.sid, listed: true, told: false };
 }
 
 function namedOf(record: WatchRecord): WatchNamed {
@@ -374,9 +399,7 @@ export class WatchRegistry {
       record,
       runner,
       // The registering session is found already: it is shown no list.
-      ...(spec.owner === "cwd"
-        ? { handoff: { cwd: place, seen: [{ owner: runner.owner, sid: runner.sid, told: false }] } }
-        : {}),
+      ...(spec.owner === "cwd" ? { handoff: { cwd: place, seen: [knownTo(runner)] } } : {}),
     });
     const key = ownerKey(runner.owner);
     if (!this.#currentRun.has(key)) this.#currentRun.set(key, runner.runId);
@@ -533,7 +556,7 @@ export class WatchRegistry {
         held?.handoff ??
         this.#parked.get(record.id)?.handoff ??
         (record.spec.owner === "cwd" && place !== undefined && place !== ""
-          ? { cwd: place, seen: [{ owner: runner.owner, sid: runner.sid, told: false }] }
+          ? { cwd: place, seen: [knownTo(runner)] }
           : undefined);
       this.#parked.delete(record.id);
       this.#entries.set(record.id, {
@@ -543,7 +566,27 @@ export class WatchRegistry {
       });
       taken.push(record.id);
     }
+    const endedMoving: WatchEntry[] = [];
     for (const end of ended) {
+      // It ended in this process before the stop of its move reached it
+      // (its `until`, its success): it ends, wherever it was moved (§8).
+      const key = stopKey(end.id, runner.owner);
+      if (this.#stopped.get(key)?.reason === "moved") {
+        this.#stopped.delete(key);
+        const moved = this.#entries.get(end.id);
+        if (moved !== undefined) {
+          this.#entries.delete(end.id);
+          this.#stopped.set(stopKey(end.id, moved.runner.owner), {
+            id: end.id,
+            owner: moved.runner.owner,
+            reason: "moved",
+          });
+          endedMoving.push(moved);
+        }
+        this.#parked.delete(end.id);
+        taken.push(end.id);
+        continue;
+      }
       const held = this.#entries.get(end.id);
       if (held === undefined) continue;
       if (!sameOwner(held.runner.owner, runner.owner)) {
@@ -554,7 +597,7 @@ export class WatchRegistry {
       taken.push(end.id);
     }
     this.#save();
-    return { taken, refused, stopped };
+    return { taken, refused, stopped, ...(endedMoving.length > 0 ? { endedMoving } : {}) };
   }
 
   /** `runner` named itself, or is a run a parked registration may go to:
@@ -762,7 +805,7 @@ export class WatchRegistry {
    * and is told nothing. What moved, and the texts to add. */
   handOffByCwd(
     runs: readonly WatchLiveRun[],
-    recentlyActive: (sid: string) => boolean,
+    activity: (sid: string) => WatchActivity,
   ): { readonly moves: readonly WatchMove[]; readonly notes: readonly WatchNote[] } {
     const now = this.#deps.now();
     const open: WatchLiveRun[] = [];
@@ -798,10 +841,17 @@ export class WatchRegistry {
       if (to !== undefined) this.#move(record, handoff, to, runner, moves);
     }
     const notes: WatchNote[] = [];
-    const ahead = new Map<string, { to: WatchRunner; sid: string; watches: WatchMovingAt[] }>();
-    const shown = new Map<string, { run: WatchLiveRun; watches: WatchCwdListed[] }>();
+    const ahead = new Map<
+      string,
+      { to: WatchRunner; session: WatchOwner; sid: string; ids: string[]; watches: WatchMovingAt[] }
+    >();
+    const shown = new Map<
+      string,
+      { run: WatchLiveRun; ids: string[]; watches: WatchCwdListed[] }
+    >();
     for (const { record, handoff, sid, runner } of this.#cwdRegistrations()) {
-      const found: WatchSeen[] = [];
+      const seen = [...handoff.seen];
+      let changed = false;
       for (const run of open) {
         const { owner } = run.runner;
         if (run.cwd !== handoff.cwd) continue;
@@ -809,36 +859,87 @@ export class WatchRegistry {
         // takes it (an older session, when the one that ran it ended).
         const runsIt = runner !== undefined && sameOwner(runner.owner, owner);
         if (owner.startedAt < record.registered_at && !runsIt) continue;
-        if (handoff.seen.some((seen) => sameOwner(seen.owner, owner))) continue;
+        const index = seen.findIndex((s) => sameOwner(s.owner, owner));
+        const known = seen[index];
+        let item: WatchSeen = known ?? { owner, sid: run.runner.sid, listed: false };
         const at = owner.startedAt + handoffDelayMs(record);
         const later = runner !== undefined && owner.startedAt > runner.owner.startedAt && now < at;
-        const told = later && recentlyActive(runner.sid);
-        found.push({ owner, sid: run.runner.sid, told });
-        if (told) {
-          const key = `${ownerKey(runner.owner)} ${ownerKey(owner)}`;
-          const group = ahead.get(key) ?? { to: runner, sid: run.runner.sid, watches: [] };
-          group.watches.push({ ...namedOf(record), at });
-          ahead.set(key, group);
+        if (!item.listed) {
+          const list = shown.get(ownerKey(owner)) ?? { run, ids: [], watches: [] };
+          list.ids.push(record.id);
+          list.watches.push({
+            ...namedOf(record),
+            ...(sid !== undefined ? { session_id: sid } : {}),
+            ...(later ? { moves_at: at } : {}),
+          });
+          shown.set(ownerKey(owner), list);
+          item = { ...item, listed: true };
         }
-        const list = shown.get(ownerKey(owner)) ?? { run, watches: [] };
-        list.watches.push({
-          ...namedOf(record),
-          ...(sid !== undefined ? { session_id: sid } : {}),
-          ...(later ? { moves_at: at } : {}),
-        });
-        shown.set(ownerKey(owner), list);
+        if (item.told === undefined) {
+          // Whether to tell the session that runs it waits for its
+          // `last_activity_at` to be known.
+          const worked: WatchActivity =
+            later && runner !== undefined ? activity(runner.sid) : "idle";
+          if (worked !== "unknown") {
+            const told = worked === "recent";
+            item = { ...item, told };
+            if (told && runner !== undefined) {
+              const key = `${ownerKey(runner.owner)} ${ownerKey(owner)}`;
+              const group = ahead.get(key) ?? {
+                to: runner,
+                session: owner,
+                sid: run.runner.sid,
+                ids: [],
+                watches: [],
+              };
+              group.ids.push(record.id);
+              group.watches.push({ ...namedOf(record), at });
+              ahead.set(key, group);
+            }
+          }
+        }
+        if (item === known) continue;
+        if (known === undefined) seen.push(item);
+        else seen[index] = item;
+        changed = true;
       }
-      if (found.length > 0)
-        this.#setHandoff(record.id, { ...handoff, seen: [...handoff.seen, ...found] });
+      if (changed) this.#setHandoff(record.id, { ...handoff, seen });
     }
-    for (const { to, sid, watches } of ahead.values()) {
-      notes.push({ to, text: watchMoveAheadText(sid, watches) });
+    for (const { to, session, sid, ids, watches } of ahead.values()) {
+      notes.push({
+        to,
+        text: watchMoveAheadText(sid, watches),
+        about: { kind: "ahead", session, ids },
+      });
     }
-    for (const { run, watches } of shown.values()) {
-      notes.push({ to: run.runner, text: watchCwdListText(run.cwd, watches) });
+    for (const { run, ids, watches } of shown.values()) {
+      notes.push({
+        to: run.runner,
+        text: watchCwdListText(run.cwd, watches),
+        about: { kind: "list", session: run.runner.owner, ids },
+      });
     }
     this.#save();
     return { moves, notes };
+  }
+
+  /** `note` was not added (not written, refused, or not answered): what it
+   * said of its session is taken back, so a later round makes it again (a
+   * note whose answer was lost may so be added twice). */
+  noteNotAdded(note: WatchNote): void {
+    const { about } = note;
+    if (about === undefined) return;
+    for (const { record, handoff } of this.#cwdRegistrations()) {
+      if (!about.ids.includes(record.id)) continue;
+      const seen = handoff.seen.map((item) => {
+        if (!sameOwner(item.owner, about.session)) return item;
+        if (about.kind === "list") return { ...item, listed: false };
+        const { told: _, ...undecided } = item;
+        return undecided;
+      });
+      this.#setHandoff(record.id, { ...handoff, seen });
+    }
+    this.#save();
   }
 
   /** Move `record` to the run `to`, stopped in `from` when it ran there:
@@ -881,15 +982,15 @@ export class WatchRegistry {
    * they still run them, the move was still ahead, and `recentlyActive`
    * says they worked lately. The texts to add; `owner` is forgotten as a
    * session found started. Asked before processEnded. */
-  movesCalledOff(owner: WatchOwner, recentlyActive: (sid: string) => boolean): WatchNote[] {
+  movesCalledOff(owner: WatchOwner, activity: (sid: string) => WatchActivity): WatchNote[] {
     const now = this.#deps.now();
     const off = new Map<string, { to: WatchRunner; sid: string; watches: WatchNamed[] }>();
     for (const { record, handoff, runner } of this.#cwdRegistrations()) {
       const seen = handoff.seen.find((s) => sameOwner(s.owner, owner));
-      if (seen === undefined || !seen.told || runner === undefined) continue;
+      if (seen?.told !== true || runner === undefined) continue;
       if (now >= owner.startedAt + handoffDelayMs(record)) continue;
       if (owner.startedAt <= runner.owner.startedAt) continue;
-      if (!recentlyActive(runner.sid)) continue;
+      if (activity(runner.sid) !== "recent") continue;
       const key = ownerKey(runner.owner);
       const group = off.get(key) ?? { to: runner, sid: seen.sid, watches: [] };
       group.watches.push(namedOf(record));

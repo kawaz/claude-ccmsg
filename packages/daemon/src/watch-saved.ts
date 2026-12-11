@@ -53,7 +53,8 @@ const SavedHandoffSchema = v.object({
       pid: PidSchema,
       started_at: v.number(),
       sid: v.pipe(v.string(), v.nonEmpty()),
-      told: v.boolean(),
+      listed: v.boolean(),
+      told: v.optional(v.boolean()),
     }),
   ),
 });
@@ -71,10 +72,11 @@ const SavedWatchSchema = v.object({
 function handoffOf(saved: Output<typeof SavedHandoffSchema>): WatchHandoff {
   return {
     cwd: saved.cwd,
-    seen: saved.seen.map(({ pid, started_at, sid, told }) => ({
+    seen: saved.seen.map(({ pid, started_at, sid, listed, told }) => ({
       owner: { pid, startedAt: started_at },
       sid,
-      told,
+      listed,
+      ...(told !== undefined ? { told } : {}),
     })),
   };
 }
@@ -82,11 +84,12 @@ function handoffOf(saved: Output<typeof SavedHandoffSchema>): WatchHandoff {
 function handoffText(handoff: WatchHandoff): Output<typeof SavedHandoffSchema> {
   return {
     cwd: handoff.cwd,
-    seen: handoff.seen.map(({ owner, sid, told }) => ({
+    seen: handoff.seen.map(({ owner, sid, listed, told }) => ({
       pid: owner.pid,
       started_at: owner.startedAt,
       sid,
-      told,
+      listed,
+      ...(told !== undefined ? { told } : {}),
     })),
   };
 }
@@ -151,6 +154,16 @@ export function readWatchSaved(file: string, log: WatchSavedLog): WatchSaved {
       continue;
     }
     const { record, runner, held_for, handoff } = one.value;
+    // What an `owner: "cwd"` registration keeps for its moves, and only it.
+    if ((record.spec.owner === "cwd") !== (handoff !== undefined)) {
+      log.warn(
+        `watch: a registration of ${file} is left out: ` +
+          (handoff === undefined
+            ? `owner "cwd" without its handoff`
+            : `a handoff on owner "${record.spec.owner ?? "session_proc"}"`),
+      );
+      continue;
+    }
     watches.push({
       record,
       ...(runner !== undefined ? { runner: runnerOf(runner) } : {}),

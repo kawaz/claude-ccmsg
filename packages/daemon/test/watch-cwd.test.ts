@@ -30,7 +30,13 @@
 //     が終わると、同じ cwd のセッションへ移り、前に移した元のプロセスへ戻った時はその報告を受ける
 //   - status と abort の範囲は、同じ cwd の "cwd" の登録 (他のセッションが実行しているもの・待機の
 //     もの) を含む。待機のものは止めると消える
-//   - 保存のファイルは、属する cwd と見つけたセッションを書いて読み戻す
+//   - 予告の判定は、実行しているセッションの最終更新が分からない (unknown) 間は保留し、一覧だけ
+//     見せる。分かった後の回で予告する。保留は保存にも残る
+//   - 足せなかった一覧・予告 (noteNotAdded) は、次の回にもう一度作る
+//   - 移動の停止が届く前に、移動元のプロセスがその登録を終えた (until 等) と報告したら、登録は
+//     終わり、移動先は止める対象として返す
+//   - 保存のファイルは、属する cwd と見つけたセッションを書いて読み戻す。owner が "cwd" なのに
+//     handoff が無い項目と、"cwd" でないのに handoff がある項目は、daemon.log に書いて除く
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -42,7 +48,9 @@ import {
   watchMoveOffText,
 } from "@ccmsg/protocol";
 import {
+  type WatchActivity,
   type WatchLiveRun,
+  type WatchNote,
   WatchRegistry,
   type WatchRunner,
   type WatchSaved,
@@ -78,8 +86,9 @@ function live(runner: WatchRunner, cwd: string = CWD): WatchLiveRun {
   return { runner, cwd };
 }
 
-const ACTIVE = (): boolean => true;
-const IDLE = (): boolean => false;
+const ACTIVE = (): WatchActivity => "recent";
+const IDLE = (): WatchActivity => "idle";
+const UNKNOWN = (): WatchActivity => "unknown";
 
 function registry(options: { saved?: WatchSaved; at?: number } = {}) {
   const clock = { at: options.at ?? 5_000 };
@@ -114,7 +123,7 @@ describe("kept on disk", () => {
         {
           record,
           runner: P,
-          handoff: { cwd: CWD, seen: [{ owner: P.owner, sid: "s-p", told: false }] },
+          handoff: { cwd: CWD, seen: [{ owner: P.owner, sid: "s-p", listed: true, told: false }] },
         },
       ],
       holders: [],
@@ -134,12 +143,14 @@ describe("a new session of the cwd", () => {
       {
         to: P,
         text: watchMoveAheadText("s-n", [{ id: record.id, description: "checks", at: 16_000 }]),
+        about: { kind: "ahead", session: N.owner, ids: [record.id] },
       },
       {
         to: N,
         text: watchCwdListText(CWD, [
           { id: record.id, description: "checks", session_id: "s-p", moves_at: 16_000 },
         ]),
+        about: { kind: "list", session: N.owner, ids: [record.id] },
       },
     ]);
     // Said once.
@@ -152,8 +163,8 @@ describe("a new session of the cwd", () => {
     const handoff = {
       cwd: CWD,
       seen: [
-        { owner: P.owner, sid: "s-p", told: false },
-        { owner: N.owner, sid: "s-n", told: true },
+        { owner: P.owner, sid: "s-p", listed: true, told: false },
+        { owner: N.owner, sid: "s-n", listed: true, told: true },
       ],
     };
     const now = { ...record, dir: dirOf(N), session_id: "s-n", runs: 0 };
@@ -185,6 +196,7 @@ describe("a new session of the cwd", () => {
         text: watchCwdListText(CWD, [
           { id: record.id, description: "checks", session_id: "s-p", moves_at: 16_000 },
         ]),
+        about: { kind: "list", session: N.owner, ids: [record.id] },
       },
     ]);
     // Stopping before its time, nothing is called off: nothing was told.
@@ -260,6 +272,74 @@ describe("a new session of the cwd", () => {
   });
 });
 
+describe("the word ahead and the list, when not known or not added", () => {
+  test("the word ahead waits while the last activity of the session that runs it is not known; the list does not", () => {
+    const first = registered();
+    first.clock.at = 6_500;
+    const list: WatchNote = {
+      to: N,
+      text: watchCwdListText(CWD, [
+        { id: first.record.id, description: "checks", session_id: "s-p", moves_at: 16_000 },
+      ]),
+      about: { kind: "list", session: N.owner, ids: [first.record.id] },
+    };
+    expect(first.r.handOffByCwd([live(P), live(N)], UNKNOWN).notes).toEqual([list]);
+    expect(first.r.handOffByCwd([live(P), live(N)], UNKNOWN).notes).toEqual([]);
+    // Undecided across a restart.
+    const { r } = registry({ saved: first.last(), at: 7_000 });
+    expect(r.get(first.record.id)?.handoff?.seen[1]).toEqual({
+      owner: N.owner,
+      sid: "s-n",
+      listed: true,
+    });
+    expect(r.handOffByCwd([live(P), live(N)], ACTIVE).notes).toEqual([
+      {
+        to: P,
+        text: watchMoveAheadText("s-n", [
+          { id: first.record.id, description: "checks", at: 16_000 },
+        ]),
+        about: { kind: "ahead", session: N.owner, ids: [first.record.id] },
+      },
+    ]);
+    // Known only after its time: nothing is said ahead.
+    const late = registered();
+    late.clock.at = 6_500;
+    late.r.handOffByCwd([live(P), live(N)], UNKNOWN);
+    late.clock.at = 16_000;
+    expect(late.r.handOffByCwd([live(P), live(N)], ACTIVE).notes).toEqual([]);
+  });
+
+  test("a list or a word ahead not added is made again at the next round", () => {
+    const { r, clock } = registered();
+    clock.at = 6_500;
+    const runs = [live(P), live(N)];
+    const notes = r.handOffByCwd(runs, ACTIVE).notes;
+    expect(notes.map((n) => n.about?.kind)).toEqual(["ahead", "list"]);
+    for (const note of notes) r.noteNotAdded(note);
+    expect(r.handOffByCwd(runs, ACTIVE).notes).toEqual(notes);
+    expect(r.handOffByCwd(runs, ACTIVE).notes).toEqual([]);
+  });
+});
+
+describe("ended where it was moving from", () => {
+  test("before the stop of its move reached that process, it ends, and the run it moved to is to stop it", () => {
+    const { r, clock, last, record } = registered();
+    clock.at = 16_000;
+    const [move] = r.handOffByCwd([live(P), live(N)], ACTIVE).moves;
+    expect(move?.from).toEqual(P);
+    const taken = r.report(P, [], [{ id: record.id, reason: "until" }]);
+    expect(taken.taken).toEqual([record.id]);
+    expect(taken.endedMoving?.map((e) => e.runner)).toEqual([N]);
+    expect(r.get(record.id)).toBeUndefined();
+    expect(r.ofCwd(CWD)).toEqual([]);
+    expect(last().stopped).toEqual([{ id: record.id, owner: N.owner, reason: "moved" }]);
+    // The run it moved to reports it: it is told to stop, without a word.
+    expect(r.report(N, [{ ...record, session_id: "s-n" }], []).stopped).toEqual([
+      { id: record.id, reason: "moved" },
+    ]);
+  });
+});
+
 describe("the end of the process that runs it", () => {
   test("moves it at once to the newest session of the cwd", () => {
     const { r, clock, record } = registered();
@@ -289,6 +369,7 @@ describe("the end of the process that runs it", () => {
       {
         to: N,
         text: watchCwdListText(CWD, [{ id: record.id, description: "checks", session_id: "s-n" }]),
+        about: { kind: "list", session: N.owner, ids: [record.id] },
       },
     ]);
   });
@@ -303,6 +384,7 @@ describe("the end of the process that runs it", () => {
       {
         to: O,
         text: watchCwdListText(CWD, [{ id: record.id, description: "checks", session_id: "s-o" }]),
+        about: { kind: "list", session: O.owner, ids: [record.id] },
       },
     ]);
     expect(r.handOffByCwd([live(O)], ACTIVE)).toEqual({ moves: [], notes: [] });
@@ -411,5 +493,37 @@ describe("the saved file", () => {
     expect(writeWatchSaved(file, last(), { warn: (m) => warnings.push(m) })).toBe(true);
     expect(readWatchSaved(file, { warn: (m) => warnings.push(m) })).toEqual(last());
     expect(warnings).toEqual([]);
+  });
+
+  test('leaves out an owner "cwd" registration without its handoff, and a handoff on another owner', () => {
+    const { record } = registered();
+    const handoff = {
+      cwd: CWD,
+      seen: [{ pid: 10, started_at: 1_000, sid: "s-p", listed: true, told: false }],
+    };
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "watch-cwd-"));
+    roots.push(root);
+    const file = path.join(root, "registrations.json");
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        watches: [
+          { record },
+          {
+            record: { ...record, id: "wbbb111111", spec: { ...SPEC, owner: "session_id" } },
+            handoff,
+          },
+          { record: { ...record, id: "wccc222222" }, handoff },
+        ],
+        holders: [],
+        stopped: [],
+      }),
+    );
+    const warnings: string[] = [];
+    const read = readWatchSaved(file, { warn: (m) => warnings.push(m) });
+    expect(read.watches.map((w) => w.record.id)).toEqual(["wccc222222"]);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain('owner "cwd" without its handoff');
+    expect(warnings[1]).toContain('a handoff on owner "session_id"');
   });
 });

@@ -23,6 +23,13 @@
 //   - daemon を起こし直しても、属する cwd と見つけたセッションが戻り、一覧と予告を繰り返さない
 //   - 名乗りの protocol が 2.42 より前の module の run には、移さず何も足さない。2.42 以上の run が
 //     名乗ると、そちらへ移る
+//   - 登録ごとの daemon の仕事 (移動の停止と開始、開始し直し) は順に行う。移動元の watch.stop の
+//     返事を待つ間に、(a) その登録が abort されたら移動先で開始しない、(b) 次の移動が決まったら
+//     前の移動先では開始せず次の移動先で開始する、(c) 移動先が終わって移動元へ戻ったら、移動元へは
+//     その watch.stop の返事の後に watch.start を頼む
+//   - 予告の判定は、実行しているセッションの last_activity_at が分かるまで (daemon の起動の後の
+//     transcript の読み込みが終わるまで) 保留し、分かった後の poll の回で予告を足す
+//   - 書けなかった一覧は、次の poll の回に足し直す
 //   - 同じ cwd の他のセッションは、他のセッションが実行している登録を status で見て、abort で
 //     止められる (実行しているセッションに watch.stop の reason "abort")。待機の登録も見て消せる
 import { describe, expect, test } from "bun:test";
@@ -73,8 +80,9 @@ const OUTCOMES: Record<string, string> = {
 
 /** A module's pipe to the daemon at `stateDir`, run by this process or
  * (`viaShell`) by a shell. The daemon's watch requests are answered as a
- * module does and kept, in order, as `{ op, args }`. */
-function openPipe(stateDir: string, options: { viaShell?: boolean } = {}) {
+ * module does and kept, in order, as `{ op, args }`; the answers to the ops
+ * of `hold` wait for `release()`. */
+function openPipe(stateDir: string, options: { viaShell?: boolean; hold?: string[] } = {}) {
   const argv = [process.execPath, CLI, "sidecar", "pipe"];
   const proc = Bun.spawn(
     options.viaShell === true ? ["/bin/sh", "-c", '"$@"; exit 0', "sh", ...argv] : argv,
@@ -87,6 +95,7 @@ function openPipe(stateDir: string, options: { viaShell?: boolean } = {}) {
   );
   const waiting = new Map<string, (line: Line) => void>();
   const requests: Line[] = [];
+  const held: (() => Promise<Line>)[] = [];
   const watchers: { until: (requests: Line[]) => boolean; done: () => void }[] = [];
   let sent = 0;
   const ask = (request: object): Promise<Line> => {
@@ -127,7 +136,10 @@ function openPipe(stateDir: string, options: { viaShell?: boolean } = {}) {
         const op = String(request.op);
         const outcome = OUTCOMES[op];
         if (outcome === undefined) continue;
-        void ask({ op: "sidecar_reply", reply: { id: request.id, ok: true, result: { outcome } } });
+        const answer = (): Promise<Line> =>
+          ask({ op: "sidecar_reply", reply: { id: request.id, ok: true, result: { outcome } } });
+        if (options.hold?.includes(op) === true) held.push(answer);
+        else void answer();
         took({ op, args: lineOf(request.args) });
       }
     }
@@ -136,6 +148,11 @@ function openPipe(stateDir: string, options: { viaShell?: boolean } = {}) {
     pid: proc.pid,
     ask,
     requests,
+    /** Answer what was held, and stop holding. */
+    async release(): Promise<void> {
+      options.hold?.splice(0);
+      for (const answer of held.splice(0)) await answer();
+    },
     /** Once the requests kept hold `count` of `op`: those of `op`. */
     async nextOf(op: string, count = 1): Promise<Line[]> {
       const of = (all: Line[]): Line[] => all.filter((r) => r.op === op);
@@ -241,7 +258,10 @@ describe('owner "cwd"', () => {
           {
             record: { id, session_id: S1, dir: dirOf(ctx, process.pid, firstStart) },
             runner: { pid: process.pid, sid: S1, run_id: "a1" },
-            handoff: { cwd: s.place, seen: [{ pid: process.pid, sid: S1, told: false }] },
+            handoff: {
+              cwd: s.place,
+              seen: [{ pid: process.pid, sid: S1, listed: true, told: false }],
+            },
           },
         ],
       });
@@ -487,6 +507,159 @@ describe('owner "cwd"', () => {
     } finally {
       await first.close();
       await other.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+describe("the work on a registration in turn, and the words of its moves", () => {
+  test("aborted while the stop of its move waits, it is not started where it moved", async () => {
+    const ctx = await startInProcessDaemon();
+    const s = sessions(ctx.base);
+    s.writeThis(S1);
+    const first = openPipe(ctx.daemon.paths.stateDir, { hold: ["watch.stop"] });
+    const second = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await first.ask(s.name(S1, "a1"));
+      const id = await register(first, s.cwd, "0ms");
+      s.write(second.pid, S2);
+      await second.ask(s.name(S2, "b1"));
+      expect(await first.nextOf("watch.stop")).toEqual([{ id, reason: "moved" }]);
+      expect(await second.ask({ op: "watch_abort", id })).toMatchObject({ ok: true, id });
+      await first.release();
+      // What the answer let go is written before these are answered.
+      await first.ask({ op: "watch_status" });
+      expect(await second.ask({ op: "watch_status" })).toMatchObject({ watches: [] });
+      expect(second.requests.map((r) => r.op)).not.toContain("watch.start");
+    } finally {
+      await first.close();
+      await second.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("moved on while the stop of its move waits, it is started only where it moved last", async () => {
+    const ctx = await startInProcessDaemon();
+    const s = sessions(ctx.base);
+    s.writeThis(S1);
+    const first = openPipe(ctx.daemon.paths.stateDir, { hold: ["watch.stop"] });
+    const second = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    const third = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await first.ask(s.name(S1, "a1"));
+      const id = await register(first, s.cwd, "0ms");
+      const secondStart = s.write(second.pid, S2);
+      await second.ask(s.name(S2, "b1"));
+      await first.nextOf("watch.stop");
+      s.write(third.pid, S3, secondStart);
+      await third.ask(s.name(S3, "c1"));
+      await first.release();
+      const [start] = await third.nextOf("watch.start");
+      expect(start).toMatchObject({ record: { id, session_id: S3 } });
+      await first.ask({ op: "watch_status" });
+      await second.ask({ op: "watch_status" });
+      expect(second.requests.map((r) => r.op)).not.toContain("watch.start");
+    } finally {
+      await first.close();
+      await second.close();
+      await third.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("given back to the process it left while the stop there waits, it is started there after that stop", async () => {
+    const ctx = await startInProcessDaemon();
+    const s = sessions(ctx.base);
+    s.writeThis(S1);
+    const first = openPipe(ctx.daemon.paths.stateDir, { hold: ["watch.stop"] });
+    const second = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await first.ask(s.name(S1, "a1"));
+      const id = await register(first, s.cwd, "0ms");
+      s.write(second.pid, S2);
+      await second.ask(s.name(S2, "b1"));
+      await first.nextOf("watch.stop");
+      // The session it moved to ends: it goes back to the first.
+      await second.close();
+      endWatchesOfEndedProcesses(ctx.daemon, []);
+      await first.ask({ op: "watch_status" });
+      expect(first.requests.map((r) => r.op)).toEqual(["watch.stop"]);
+      await first.release();
+      const [start] = await first.nextOf("watch.start");
+      expect(start).toMatchObject({ record: { id, session_id: S1 } });
+      expect(first.requests.map((r) => r.op)).toEqual(["watch.stop", "watch.start"]);
+    } finally {
+      await first.close();
+      await second.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("the word ahead waits for the last activity of the session that runs it to be read", async () => {
+    const ctx = await startInProcessDaemon();
+    const s = sessions(ctx.base);
+    s.writeThis(S1);
+    const project = path.join(s.configDir, "projects", "p");
+    fs.mkdirSync(project, { recursive: true });
+    fs.writeFileSync(
+      path.join(project, `${S1}.jsonl`),
+      `${JSON.stringify({ type: "user", timestamp: new Date().toISOString() })}\n`,
+    );
+    // The reads of transcripts wait, as after the daemon started again.
+    let open: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    void ctx.daemon.transcriptFactsReads(() => gate);
+    const first = openPipe(ctx.daemon.paths.stateDir);
+    const second = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await first.ask(s.name(S1, "a1"));
+      await register(first, s.cwd, "1h");
+      s.write(second.pid, S2);
+      await second.ask(s.name(S2, "b1"));
+      await second.nextOf("watch.note");
+      await first.ask({ op: "watch_status" });
+      expect(first.requests).toEqual([]);
+      open();
+      await ctx.daemon.transcriptFactsReads(async () => {});
+      endWatchesOfEndedProcesses(ctx.daemon, []);
+      const [ahead] = await first.nextOf("watch.note");
+      expect(String(ahead?.text)).toStartWith(
+        "[ccmsg watch] 同じ cwd で新しく起動したセッションへ、handoff_delay の後 (at の時刻) に登録が移る",
+      );
+    } finally {
+      await first.close();
+      await second.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("a list not written is added at the next round of the poll", async () => {
+    const ctx = await startInProcessDaemon();
+    const s = sessions(ctx.base);
+    s.writeThis(S1);
+    const first = openPipe(ctx.daemon.paths.stateDir);
+    const second = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await first.ask(s.name(S1, "a1"));
+      const id = await register(first, s.cwd, "1h");
+      let drop = true;
+      ctx.daemon.dropPipeWrite = (line) => {
+        if (!drop || !line.includes('"watch.note"')) return false;
+        drop = false;
+        return true;
+      };
+      s.write(second.pid, S2);
+      await second.ask(s.name(S2, "b1"));
+      expect(drop).toBe(false);
+      endWatchesOfEndedProcesses(ctx.daemon, []);
+      const notes = await second.nextOf("watch.note");
+      expect(notes).toHaveLength(1);
+      expect(String(notes[0]?.text)).toContain(`"id":"${id}"`);
+    } finally {
+      await first.close();
+      await second.close();
       await stopInProcessDaemon(ctx);
     }
   });
