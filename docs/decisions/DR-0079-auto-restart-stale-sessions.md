@@ -82,10 +82,15 @@ teammate の扱い (kawaz 2026-12-11、A14): teammate は agent と同じ扱い�
 
 - 60 分ごとに見回る。初回は daemon の起動から 60 分後とする (起動の直後は、module の名乗りと facts が揃っていない)
 - 候補は agents の poll の行 (`kind` が `interactive` のもの) から作る。1 回の見回りで再起動するのは 1 つで、§8 の止まっている時間が最も長いものを選ぶ
-- 選んだセッションは、再起動の直前に §7〜§9 の条件を読み直し、外れていればその回は再起動しない (選んでから止めるまでに turn が始まった場合)
+- 選んだセッションは、再起動の直前 (停止の最初の SIGTERM の直前) に §7〜§9 の条件を読み直し、外れていればその回は再起動しない。次の候補にも移らず、記録も残さない (選んでから止めるまでに turn が始まった場合、作業が始まった場合)
 - daemon の終了中、起動コマンドの設定 (`session_launcher`) が無い時、同時の起動の数が `launch_max_concurrency` に達している時は、その回は見送る
-- 直前の読み直しは、daemon が持つ値 (agents の行、facts、`watch` の登録、ログイン) を読み直す。transcript から読む条件 (§9 の background の task と Cron) は turn の中でしか増えず、turn が始まれば facts の `turn` が変わるため、読み直さない
 - 候補の選択は、daemon が持つ値で判定できる条件 (§7、§8、§9 の transcript 以外) で絞り、止まっている時間の長い順に transcript の条件を読む。transcript で外れたものは飛ばし、次の候補を読む
+- 直前の読み直しは、DR-0028 の手順の停止の前の検証 (プロセスの記録と argv[0]、起動の入力、project の settings) を通った後に、次の順で行う (`restartSession` の `beforeStop`)
+  1. 止めようとしている pid が、選んだ時の pid と同じであること
+  2. transcript を読み直し、§9 の background の task と Cron が無いこと
+  3. `sessions/<pid>.json` を、daemon が届くすべての config dir で読み直し (agents の poll の cache ではない)、その sid のプロセスがちょうど 1 つで、pid が選んだ時と同じで、`status` が `idle` か `waiting` であること。読めない config dir があれば、プロセスの数を数えられないので止めない
+  4. daemon が持つ値 (facts、`watch` の登録、ログイン) と 3 の `status` で §7〜§9 を判定する。4 の判定と SIGTERM の間には await が無く、daemon のイベントは処理されない
+- 判定から SIGTERM までに保証できる範囲: daemon が知っている値は、4 の判定の時点のものが SIGTERM まで変わらない。2 の transcript と 3 の記録は、読んだ時点から 4 までの間 (transcript の読み取りの後の数 ms〜) に書かれたものを見ない。Claude Code の中で turn が始まっても、module の facts が daemon に届くまで (通常 ms 単位) は分からない。これらの窓で始まった turn は、再起動で中断されうる
 
 ### 7. 版の比較 (A3〜A6)
 
@@ -100,13 +105,14 @@ teammate の扱い (kawaz 2026-12-11、A14): teammate は agent と同じ扱い�
 - 本体の最後の `turn.complete` の時刻は、module の facts の `turn` が `idle` の時の `since` とする。`turn` が `responding` のセッションは対象にしない
 - `since` は起動・module の読み込み直し・`/clear`・`/resume` でも更新されるため、turn が 1 度も無いセッションは、起動 (または module の読み込み直し) から 6 時間で対象になる
 - facts の無いセッション (module が無い、名乗る前、古い版の口しか持たない古い版の module) は対象にしない
+- facts の `since` がそのプロセスの `startedAt` より前のセッションは対象にしない。facts は sid ごとに持つため、同じ sid の新しいプロセスの module が名乗る前は、前のプロセスの idle が残っている (新しいプロセスの module は読み込みで `since` を起動の後の時刻にする)
 
 ### 9. 除外の条件ごとの追い方 (A9〜A14、A17〜A19、A24)
 
 | 条件 | 追い方 | 追えるか | 根拠と漏れ |
 |---|---|---|---|
-| background の Bash・Monitor | `sessions/<pid>.json` の `status` が `shell` なら外す。加えて、fold の `state.background` の `kind` が `bash` / `monitor` で `running` のもののうち、`started_at` がそのプロセスの `startedAt` 以降のものがあれば外す (`started_at` が読めないものは数えない)。fold は見回りの時に transcript を 1 度読み直して作る (Cron の組み立てと同じ読み取り) | 追える | `shell` は Claude Code 自身の値で、fold の取りこぼしを受けない。2026-12-11 の観測では、`shell` の 3 つはどれも fold でも Bash か Monitor が `running` だった。fold だけで `running` の Monitor が 2 つあり子プロセスの無いセッションは `status` が `idle` だった。fold の値をプロセスで区切らないと、30 日以内に Claude Code の版が変わった transcript 44 のうち 8 で、最後に版が変わるより前 (前のプロセス) に始めた Monitor 134 が `running` のまま残り、そのセッションは永久に外れる。issue `2026-12-10-task-notification-without-queue-operation` の取りこぼしは、今のプロセスの task を `running` に残すだけで、外す側に倒れる (再起動されないだけ) |
-| Cron (`CronCreate`) | transcript から生きている予定を組み立てる。`CronCreate` の結果 (`toolUseResult` の `id`・`recurring`。tool_result が 1 つの行のみ) を足し、`CronDelete` の入力の `id` と、one-shot では発火の行 (`type: "system"`、`subtype: "scheduled_task_fire"`、`taskId`) で消す。recurring は結果の文の `Auto-expires after N days` の期限まで生きているとみなし、読めなければ削除まで生きているとみなす。生きている予定があれば外す | 追える (組み立て) | 予定はディスクに書かれず、resume の時に Claude Code が transcript から同じ id で復元する ([findings 2026-10-25-cron-schedule-persistence](../findings/2026-10-25-cron-schedule-persistence.md))。予定の一覧が出る口は `Stop` hook の入力の `session_crons` のみで、module は `classic.*` を使わない ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §1)。期限の日数は版で違う (3 日と 7 日を観測)。subagent の `CronCreate` (subagent の transcript に書かれる) が本体の予定になるかは未確認。発火の行に `taskId` を書かない版 (2026-08 の transcript で観測) の one-shot は消せず、生きているとみなす (外す側に倒れる) |
+| background の Bash・Monitor | `sessions/<pid>.json` の `status` が `idle`・`waiting` 以外 (`busy`・`shell`・無い・知らない値) なら外す (A10 のダイアログの待ちだけを通す)。加えて、fold の `state.background` の `kind` が `bash` / `monitor` で `running` のもののうち、`started_at` がそのプロセスの `startedAt` 以降のものがあれば外す (`started_at` が読めないものは数えない)。fold は見回りの時に transcript を 1 度読み直して作る (Cron の組み立てと同じ読み取り) | 追える | `shell` は Claude Code 自身の値で、fold の取りこぼしを受けない。2026-12-11 の観測では、`shell` の 3 つはどれも fold でも Bash か Monitor が `running` だった。fold だけで `running` の Monitor が 2 つあり子プロセスの無いセッションは `status` が `idle` だった。fold の値をプロセスで区切らないと、30 日以内に Claude Code の版が変わった transcript 44 のうち 8 で、最後に版が変わるより前 (前のプロセス) に始めた Monitor 134 が `running` のまま残り、そのセッションは永久に外れる。issue `2026-12-10-task-notification-without-queue-operation` の取りこぼしは、今のプロセスの task を `running` に残すだけで、外す側に倒れる (再起動されないだけ) |
+| Cron (`CronCreate`) | transcript から生きている予定を組み立てる (`cron-schedules.ts`、`ccmsg session dump` の予定と同じ読み取り)。`CronCreate` の結果を足す。id は `toolUseResult` の `id` (tool_result が 1 つの行のみ) から、無ければ結果の文 (`Scheduled one-shot task <id>`・`Scheduled recurring job <id>`) から読み、成功した結果なのに id が読めなければ予定があるとみなして外す。`CronDelete` の入力の `id` と、one-shot では発火の行 (`type: "system"`、`subtype: "scheduled_task_fire"`、`taskId`) で消す。recurring は結果の文の `Auto-expires after N days` の期限まで生きているとみなし、読めなければ削除まで生きているとみなす。生きている予定があれば外す | 追える (組み立て) | 予定はディスクに書かれず、resume の時に Claude Code が transcript から同じ id で復元する ([findings 2026-10-25-cron-schedule-persistence](../findings/2026-10-25-cron-schedule-persistence.md))。予定の一覧が出る口は `Stop` hook の入力の `session_crons` のみで、module は `classic.*` を使わない ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §1)。期限の日数は版で違う (3 日と 7 日を観測)。subagent の `CronCreate` (subagent の transcript に書かれる) が本体の予定になるかは未確認。発火の行に `taskId` を書かない版 (2026-08 の transcript で観測) の one-shot は消せず、生きているとみなす (外す側に倒れる) |
 | ScheduleWakeup | 判定しない (§1 の 6 時間の条件に含まれる) | 6 時間の条件で足りる | `delaySeconds` は Claude Code が [60, 3600] に丸める (2.1.345 の tool の説明、結果の `clampedDelaySeconds`)。予定は turn の中で登録され、発火すると turn を始めるため、最後の turn から 6 時間経っていれば生きている予定は無い。resume は ScheduleWakeup の予定を復元しない (findings 2026-10-25) |
 | 動いている subagent | module の facts の `subagents` (turn を実行中の subagent) が空でなければ外す。加えて、fold の `state.background` の `kind` が `agent` で `running` のうち、`started_at` がそのプロセスの `startedAt` 以降のものがあれば外す | 追える | facts は module の `$.agent.list()` と turn の event から作る |
 | teammate | agent と同じ扱い (kawaz 2026-12-11、A14)。turn を実行中の teammate は facts の `subagents` に載り、動いている subagent と同じく外す。background の task として動いているものは、background の行で外す。transcript に spawn があるだけでは外さない | 追える | facts の `subagents` は turn を実行中の subagent と teammate を載せる (`SessionFactsSubagentSchema`)。fold の teammate の状態は生存を表さない (shutdown や終わりの通知を読まない。spawn した transcript 232 で、spawn した 2768 のうち 2311 が transcript の終わりで `stopped` でない) ため使わない。止まっている teammate は再起動の後に SendMessage で再開できる |
@@ -119,6 +125,8 @@ teammate の扱い (kawaz 2026-12-11、A14): teammate は agent と同じ扱い�
 
 - DR-0028 restart の手順 (`restartSession`) を、prompt・model・effort を指定せずに使う。model と effort は今の手順どおりセッションの値を引き継ぎ、停止と起動の前の検証もそのまま通す
 - `session_restart` と tool `session` の restart と同じ入口 (`startRestart`) を通し、同時の起動の数と daemon の終了の待ち合わせを共有する。起動コマンドへの依頼者 (`CCMSG_LAUNCH_REQUESTED_BY`) は `daemon` (A25)
+- 停止の直前の読み直し (§6) は、restart の手順の停止の前の検証の後に呼ぶ `beforeStop` で行う。外れた時は `restart_unavailable` (`session <sid> was not stopped: <理由>`) で終わり、プロセスには触れず、自動の再起動の記録も残さない。daemon.log の `auto_restart:` の行は読み直しを通った時に出す
+- 停止の前の検証で断られた再起動、起動コマンドの失敗、手順の例外は、どれも resume しなかった再起動として記録する (A23)
 - 開く先は起動コマンドに委ねる。組み込みの起動コマンドは hyoui で開く (DR-0018 §3.1)。自前の起動コマンドで hyoui に載せるかは、その起動コマンドの責務とする
 - hyoui に居ないセッション (run が `hyoui_session_id` を名乗っていないもの) も対象にする。その端末では claude が終了し、resume したセッションは hyoui の新しい端末に載る
 
@@ -142,7 +150,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 | A6 | 自動の再起動の後も同じ軸で古いままのセッションは、その軸の入っている最新の版が変わるまで対象にしない。記録は daemon のメモリ (§7) | 無いと、起動コマンドが別の claude を使う場合 (cwd ごとに claude を切り替える起動コマンド等) に、6 時間ごとに再起動を繰り返す (再起動で `since` が起動の時刻になるため)。メモリなので daemon の再起動の後に 1 回余分に起きうる | 確定 (統括 2026-12-11) |
 | A7 | 最後の `turn.complete` は facts の `turn` の `idle` の `since` とし、turn が 1 度も無いセッションは起動または module の読み込み直しから 6 時間で対象にする (§8) | facts は `turn.complete` と起動・読み込み直しを区別しない。区別するには module の facts を変える | 確定 (統括 2026-12-11) |
 | A8 | facts の無いセッションは対象にしない (§8)。古い版の口は DR-0071 段 6 で削除済み (v0.517.0、kawaz の指示) のため、その口しか持たない古い版の module のセッションは本 DR の対象にならず、手で再起動する | `sessions/<pid>.json` の `statusUpdatedAt` を使う案もあるが、§1 の `turn.complete` と意味が違う | 確定 (統括 2026-12-11) |
-| A9 | background の Bash・Monitor は、`status` の `shell` と、今のプロセスで始めた fold の `running` のどちらかがあれば外す (§9) | fold の値を transcript 全体で使うと、前のプロセスの Monitor が残り永久に外れる (観測 8/44)。`shell` は Claude Code 自身の値 | 確定 (統括 2026-12-11) |
+| A9 | background の Bash・Monitor は、`status` が `idle`・`waiting` 以外 (`shell` を含む) か、今のプロセスで始めた fold の `running` があれば外す (§9) | fold の値を transcript 全体で使うと、前のプロセスの Monitor が残り永久に外れる (観測 8/44)。`shell` は Claude Code 自身の値 | 確定 (統括 2026-12-11) |
 | A10 | §4 の「考慮しない」は、ダイアログが出ているセッションを特別に扱わないと読む。`status` の `waiting` だけでは外さない | ダイアログの多くは turn の中で出て、その間 `turn` は `responding` のため §8 で対象にならない | 確定 (統括 2026-12-11) |
 | A11 | Cron は transcript から生きている予定を組み立てる (§9)。`CronCreate` を 1 度でも呼んだプロセスを外す案もある | Claude Code も resume の時に transcript から予定を復元する。保守側の案は、one-shot が発火した後も外れ続ける | 確定 (統括 2026-12-11) |
 | A12 | ScheduleWakeup は判定しない (§9) | 予定は最長 3600 秒で、発火が turn を始めるため、6 時間の条件で足りる | 確定 (統括 2026-12-11) |
@@ -156,7 +164,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 | A20 | 候補は agents の poll の行の `kind` が `interactive` のもの (§6) | `-p` で起動したセッションは ccmsg で管理しない (DR-0071 kawaz 2026-12-07) | 確定 (統括 2026-12-11) |
 | A21 | 記録は daemon.log の `auto_restart:` の行と、メモリに持つ最後の自動の再起動を `session_status` に載せて Status 画面に出す (§11) | 利用者が「なぜ端末が変わったか」を後から確かめられる。`session_status` の項目は webui だけが読むため、protocol の版は動かさない (`protocol-version.ts` の規則) | 確定 (統括 2026-12-11) |
 | A22 | DR-0018・DR-0028・DR-0074 §5 の「自動で再起動しない」記述に、本 DR への参照を足す | 既存の DR の記述と本 DR が食い違って読める | 確定 (統括 2026-12-11) |
-| A23 | resume しなかった自動の再起動 (起動コマンドの失敗、停止の前の拒否) も記録し、A6 の繰り返しの防止を同じに効かせる (§7)。`launch_busy` など起動を始めなかったものは記録しない | 記録しないと、止まっている時間の最も長いセッションが同じ理由で失敗し続け、見回りのたびに選ばれて他のセッションが再起動されない | 確定 (統括 2026-12-11) |
+| A23 | resume しなかった自動の再起動 (起動コマンドの失敗、停止の前の検証での拒否、手順の例外) も記録し、A6 の繰り返しの防止を同じに効かせる (§7)。`launch_busy` など起動を始めなかったものは記録しない | 記録しないと、止まっている時間の最も長いセッションが同じ理由で失敗し続け、見回りのたびに選ばれて他のセッションが再起動されない | 確定 (統括 2026-12-11) |
 | A24 | 別のログイン (A18) は、run の `asid`・daemon 自身のログイン・現在のログインの 3 つの一致で判定し、現在のログインが分からない時と run の `asid` が読めない時も外す (§9) | daemon が古いログインに残っている間 (クライアントによる入れ替えの前、DR-0074 §10) は、起動したセッションが古いログインに入る | 確定 (統括 2026-12-11) |
 | A25 | 起動コマンドへの依頼者 (`CCMSG_LAUNCH_REQUESTED_BY`) は `daemon` とする (§10) | `user` (人) とセッションの id のどちらでもない依頼者。起動コマンドが cwd の信頼判定を分けられる ([launch-command](../design/launch-command.md)) | 確定 (統括 2026-12-11) |
 
@@ -191,8 +199,9 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 
 ### テスト
 
-- `packages/daemon/test/auto-restart.test.ts`: 版の読み取りと比較、6 時間の判定、除外の条件ごと、transcript の background の task と Cron の組み立て、見回りの間隔 (時計は差し替え)、1 回に 1 つ・止まっている時間の長い順、直前の読み直し、記録と daemon.log の行、A6、A23
-- `packages/daemon/test/auto-restart-op.test.ts`: daemon の中で 1 回の見回りを回し、fakeClaude のプロセスを止めて prompt なしで resume を依頼する (依頼者 `daemon`)。daemon.log の行の順と `session_status` の `auto_restart`。起動コマンドの設定が無ければ見送る
+- `packages/daemon/test/auto-restart.test.ts`: 版の読み取りと比較、6 時間の判定、facts の `since` とプロセスの `startedAt`、記録の `status` (`idle`・`waiting` だけを通す)、除外の条件ごと、transcript の background の task と Cron の組み立て (結果が文だけの形、id の読めない成功)、見回りの間隔 (時計は差し替え)、1 回に 1 つ・止まっている時間の長い順、停止の直前の読み直し (transcript・記録の `status`・プロセスの数と pid・facts)、記録と daemon.log の行、A6、A23 (例外の経路を含む)
+- `packages/daemon/test/auto-restart-op.test.ts`: daemon の中で 1 回の見回りを回し、fakeClaude のプロセスを止めて prompt なしで resume を依頼する (依頼者 `daemon`)。daemon.log の行の順と `session_status` の `auto_restart`。起動コマンドの設定が無ければ見送る。停止の直前に記録を読み直し、同じ sid の 2 つ目のプロセスか `busy` があれば止めない
+- `packages/daemon/test/session-dump.test.ts`: 予定の id を結果の 2 つの形から読み、発火した one-shot を残さない (`cron-schedules.ts` を共有)
 - `packages/daemon/test/module-hello.test.ts`: run の記録の版が CLI の hello で変わらない
 - `packages/webui/test/status-restart.dom.test.ts`: Status 画面の表示 (resume した時、しなかった時)
 
@@ -228,6 +237,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 - 起動コマンドが別の claude を使うセッションと、plugin を更新していない config dir のセッションは、1 度再起動された後、入っている版が変わるまで再起動されない (A6)
 - 再起動の間 (停止から resume の名乗りまで) は、そのセッションの登録が外れ、Status 画面が一度消える (DR-0028 restart と同じ)
 - 起動コマンドは依頼者 `daemon` の起動を受ける。cwd の信頼判定を依頼者で分ける起動コマンドは、`daemon` の扱いを決める (A25)
+- 停止の直前の読み直しで外れたセッションは、その回は再起動されず、次の見回りで改めて選ばれうる。停止の後と、停止の前の検証で断られた後は、失敗も含めて入っている版が変わるまで繰り返さない。判定から SIGTERM までの窓 (§6) で Claude Code の中で始まった turn は、再起動で中断されうる
 - 失敗した自動の再起動は、入っている版が変わるまで繰り返さない。失敗は Status 画面と daemon.log の `session_restart:` の行に残る (A23)
 - 最後の自動の再起動の記録は daemon のメモリにあり、daemon の再起動で消える。そのため A6 の繰り返しの防止も、daemon の再起動の後に 1 回余分に再起動しうる
 

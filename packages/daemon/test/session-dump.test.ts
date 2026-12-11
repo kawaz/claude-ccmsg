@@ -17,6 +17,7 @@ import {
   attachmentRow,
   line,
   queueOperationRow,
+  systemRow,
   userContentRow,
 } from "../../protocol/test/transcript-rows.ts";
 import { defined, jsonObjectOf } from "./helpers.ts";
@@ -696,6 +697,84 @@ describe("dumpSession", () => {
         cron: "33 4 20 7 *",
         prompt: "keep prompt",
         recurring: false,
+        state: "possibly-alive",
+      },
+    ]);
+  });
+
+  // 何を保証するか: 予定の id は CronCreate の結果の toolUseResult からも、結果の文
+  // (Claude Code が今書く「Scheduled recurring job <id>」の形も) からも読む。発火した
+  // one-shot は予定に残さない (DR-0079 と同じ読み取り)
+  test("schedules are read off either form of CronCreate's result, and a fired one-shot goes", async () => {
+    const { configDir, transcript } = fixture();
+    fs.writeFileSync(
+      transcript,
+      [
+        row("2026-07-20T00:00:00Z", "assistant", [
+          {
+            type: "tool_use",
+            id: "cron-job-use",
+            name: "CronCreate",
+            input: { cron: "*/5 * * * *", prompt: "job prompt" },
+          },
+          {
+            type: "tool_use",
+            id: "cron-result-use",
+            name: "CronCreate",
+            input: { cron: "0 9 * * *", prompt: "result prompt", recurring: true },
+          },
+          {
+            type: "tool_use",
+            id: "cron-fired-use",
+            name: "CronCreate",
+            input: { cron: "33 4 20 7 *", prompt: "fired prompt", recurring: false },
+          },
+        ]),
+        row("2026-07-20T00:00:01Z", "user", [
+          {
+            type: "tool_result",
+            tool_use_id: "cron-job-use",
+            content:
+              "Scheduled recurring job 0a1fd349 (Every 5 minutes). Session-only (not written to disk, dies when Claude exits). Auto-expires after 3 days. Use CronDelete to cancel sooner.",
+          },
+        ]),
+        row(
+          "2026-07-20T00:00:02Z",
+          "user",
+          [{ type: "tool_result", tool_use_id: "cron-result-use", content: "Scheduled." }],
+          { toolUseResult: { id: "b2c3d4e5", humanSchedule: "Every day", recurring: true } },
+        ),
+        row("2026-07-20T00:00:03Z", "user", [
+          {
+            type: "tool_result",
+            tool_use_id: "cron-fired-use",
+            content: "Scheduled one-shot task f1f1f1f1 (33 4 20 7 *).",
+          },
+        ]),
+        line(
+          systemRow({
+            timestamp: "2026-07-20T00:00:04Z",
+            subtype: "scheduled_task_fire",
+            content: "Running scheduled task",
+            taskId: "f1f1f1f1",
+          }),
+        ),
+      ].join("\n") + "\n",
+    );
+    const { context } = await dumpSession(SID, { configDirs: [configDir] });
+    expect(context.schedules).toEqual([
+      {
+        task_id: "0a1fd349",
+        cron: "*/5 * * * *",
+        prompt: "job prompt",
+        recurring: true,
+        state: "possibly-alive",
+      },
+      {
+        task_id: "b2c3d4e5",
+        cron: "0 9 * * *",
+        prompt: "result prompt",
+        recurring: true,
         state: "possibly-alive",
       },
     ]);

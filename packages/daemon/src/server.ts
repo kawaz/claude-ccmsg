@@ -258,7 +258,7 @@ import {
   projectSettingsPath,
   type SettingsDiffNotifier,
 } from "./project-permissions.ts";
-import { liveRuns, realpathOrUndefined, RUNS_SCAN_MS } from "./session-runs.ts";
+import { liveRuns, readSessionsDir, realpathOrUndefined, RUNS_SCAN_MS } from "./session-runs.ts";
 import { lateScanText } from "./time-budget.ts";
 import {
   lateResult,
@@ -1184,6 +1184,7 @@ function startRestart(
   requester: string,
   sid: string,
   ask: RestartAsk,
+  beforeStop?: (pid: number) => Promise<string | undefined>,
 ):
   | { ok: true; running: Promise<SessionRestartOutcome> }
   | { ok: false; code: ErrorCode; msg: string } {
@@ -1209,6 +1210,7 @@ function startRestart(
     launcher,
     kill: { ...productionKillDeps, configDirs: () => scopeDirsOf(daemon, sid) },
     runsAs: () => runsAsOfSession(daemon, sid),
+    ...(beforeStop !== undefined ? { beforeStop } : {}),
     stopped: (resume) => {
       daemon.restartedAt.set(sid, Date.now());
       forgetSession(daemon, sid);
@@ -1283,7 +1285,8 @@ function createAutoRestartPatrol(daemonOf: () => Daemon): AutoRestartPatrol {
     installedModule: readInstalledModuleVersion,
     installedClaude: () => installedClaudeVersion(daemonOf()),
     holdsWork: (sid, startedAt, now) => sessionHoldsWork(daemonOf(), sid, startedAt, now),
-    restart: (sid) => startAutoRestart(daemonOf(), sid),
+    freshProcesses: (sid) => freshProcessesOf(daemonOf(), sid),
+    restart: (sid, beforeStop) => startAutoRestart(daemonOf(), sid, beforeStop),
     recorded: (sid) => {
       const daemon = daemonOf();
       refreshSessionStatus(daemon.sessionStatus, daemon.sessions, sid, daemon.log);
@@ -1370,10 +1373,38 @@ async function sessionHoldsWork(
   }
 }
 
+/** The processes of session `sid` as `sessions/<pid>.json` records them in
+ * every config dir the daemon reaches, read afresh, each with its status
+ * (DR-0079 §10). A dir that does not read whole counts as one more process:
+ * what it holds cannot be told, and the patrol stops nothing then. */
+async function freshProcessesOf(
+  daemon: Daemon,
+  sid: string,
+): Promise<{ pid: number; status?: string }[]> {
+  const processes: { pid: number; status?: string }[] = [];
+  for (const dir of sessionScope(daemon).dirs) {
+    const read = await readSessionsDir(dir, isProcessAlive);
+    if (read.unread !== undefined) processes.push({ pid: 0 });
+    for (const record of read.live) {
+      if (record.sessionId !== sid) continue;
+      processes.push({
+        pid: record.pid,
+        ...(record.status !== undefined ? { status: record.status } : {}),
+      });
+    }
+  }
+  return processes;
+}
+
 /** Restart `sid` for the patrol (A15): session_restart's way, asked by the
- * daemon, with no prompt, model or effort. */
-function startAutoRestart(daemon: Daemon, sid: string): StartedAutoRestart {
-  const started = startRestart(daemon, AUTO_RESTART_REQUESTER, sid, {});
+ * daemon, with no prompt, model or effort, `beforeStop` asked right before
+ * the process is stopped. */
+function startAutoRestart(
+  daemon: Daemon,
+  sid: string,
+  beforeStop: (pid: number) => Promise<string | undefined>,
+): StartedAutoRestart {
+  const started = startRestart(daemon, AUTO_RESTART_REQUESTER, sid, {}, beforeStop);
   if (!started.ok) return { ok: false, msg: started.msg };
   return {
     ok: true,

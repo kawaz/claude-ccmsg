@@ -77,17 +77,28 @@ function fakeClaude(): Bun.Subprocess {
   return proc;
 }
 
-/** TARGET's config dir under the daemon's HOME (where a session that is not
- * connected is looked up): its process state file for `pid`, run by Claude
- * Code 2.1.334, and its transcript, started in `cwd`, answering as opus at
- * high. */
-function targetConfigDir(home: string, cwd: string, pid: number): string {
-  const dir = path.join(home, ".claude-auto-restart");
+/** The config dir of TARGET under the daemon's HOME. */
+function targetDir(home: string): string {
+  return path.join(home, ".claude-auto-restart");
+}
+
+/** Write `sessions/<pid>.json` of TARGET's process `pid` in `dir`, as
+ * Claude Code writes it, its status `status`. */
+function recordProcess(dir: string, cwd: string, pid: number, status = "idle"): void {
   fs.mkdirSync(path.join(dir, "sessions"), { recursive: true });
   fs.writeFileSync(
     path.join(dir, "sessions", `${String(pid)}.json`),
-    JSON.stringify({ pid, sessionId: TARGET, cwd, kind: "interactive", name: "idle-one" }),
+    JSON.stringify({ pid, sessionId: TARGET, cwd, kind: "interactive", name: "idle-one", status }),
   );
+}
+
+/** TARGET's config dir under the daemon's HOME (where a session that is not
+ * connected is looked up): its process state file for `pid`, idle, run by
+ * Claude Code 2.1.334, and its transcript, started in `cwd`, answering as
+ * opus at high. */
+function targetConfigDir(home: string, cwd: string, pid: number): string {
+  const dir = targetDir(home);
+  recordProcess(dir, cwd, pid);
   const project = path.join(dir, "projects", "-w");
   fs.mkdirSync(project, { recursive: true });
   fs.writeFileSync(
@@ -208,6 +219,37 @@ describe("the daemon's own restart (DR-0079)", () => {
     const ctx = await daemon({});
     await idleTarget(ctx, target.pid, cwd);
     await ctx.daemon.autoRestart.round();
+    expect(daemonLog(ctx)).not.toContain("auto_restart:");
+    expect(target.exitCode).toBeNull();
+  });
+
+  // 何を保証するか: 停止の直前に sessions/<pid>.json を読み直し、その sid のプロセスが
+  // 2 つあれば (agents の cache が 1 つしか知らなくても) どちらも止めない
+  test("a second process of the session found right before the stop stops neither", async () => {
+    const cwd = fs.realpathSync(tmp("ccmsg-auto-restart-cwd-"));
+    const dir = fs.realpathSync(tmp("ccmsg-auto-restart-"));
+    const target = fakeClaude();
+    const second = fakeClaude();
+    const ctx = await daemon(launcherConfig(recordingCommand(dir), cwd));
+    await idleTarget(ctx, target.pid, cwd);
+    recordProcess(targetDir(ctx.daemon.home), cwd, second.pid);
+    await ctx.daemon.autoRestart.round();
+    await Promise.all(ctx.daemon.launches);
+    expect(daemonLog(ctx)).not.toContain("auto_restart:");
+    expect([target.exitCode, second.exitCode]).toEqual([null, null]);
+    expect(fs.existsSync(path.join(dir, "input.json"))).toBe(false);
+  });
+
+  // 何を保証するか: 停止の直前に読み直した記録の status が busy なら止めない
+  test("a record turned busy right before the stop keeps the process", async () => {
+    const cwd = fs.realpathSync(tmp("ccmsg-auto-restart-cwd-"));
+    const dir = fs.realpathSync(tmp("ccmsg-auto-restart-"));
+    const target = fakeClaude();
+    const ctx = await daemon(launcherConfig(recordingCommand(dir), cwd));
+    await idleTarget(ctx, target.pid, cwd);
+    recordProcess(targetDir(ctx.daemon.home), cwd, target.pid, "busy");
+    await ctx.daemon.autoRestart.round();
+    await Promise.all(ctx.daemon.launches);
     expect(daemonLog(ctx)).not.toContain("auto_restart:");
     expect(target.exitCode).toBeNull();
   });

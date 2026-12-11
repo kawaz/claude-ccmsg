@@ -29,6 +29,11 @@ export interface SessionRestartDeps {
    * names them, else the transcript's newest main-context assistant row's,
    * read before the process is stopped. */
   runsAs(): Promise<LaunchRunsAs>;
+  /** Asked with the pid about to be stopped, once every check above has
+   * passed and right before the first signal: a reason it returns refuses the
+   * restart (`restart_unavailable`) with the process untouched. The daemon's
+   * own restart reads the session again here (DR-0079 §10). */
+  beforeStop?(pid: number): Promise<string | undefined>;
   /** Once the process is seen gone, before `resume` is launched. */
   stopped(resume: LaunchInput): void;
   /** The settings file of the project of `cwd` (DR-0063 §4), made before
@@ -121,6 +126,13 @@ export async function restartSession(
   // autoMode does not read refuses the restart with the session still up.
   const settings = await deps.launchSettings(resume.launch.cwd);
   if (!settings.ok) return refuse(ErrorCode.project_auto_mode_unreadable, settings.msg);
+  const declined = await deps.beforeStop?.(record.pid);
+  if (declined !== undefined) {
+    return refuse(
+      ErrorCode.restart_unavailable,
+      `session ${sessionId} was not stopped: ${declined}`,
+    );
+  }
 
   const { terminated } = await killSession(record.pid, deps.kill);
   fields.push(`terminated=${String(terminated)}`);

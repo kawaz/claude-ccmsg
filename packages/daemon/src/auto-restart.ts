@@ -14,19 +14,14 @@ import * as path from "node:path";
 import * as v from "valibot";
 import {
   compareVersions,
-  isKnownContentBlock,
-  isKnownToolResultContentBlock,
-  isKnownToolUse,
-  isKnownTranscriptRow,
   jsonText,
   parseWith,
-  ToolUseSchema,
   TranscriptRowLineSchema,
   type AutoRestartReason,
   type SessionAutoRestart,
   type SessionFactsTurn,
-  type ToolResultBlock,
 } from "@ccmsg/protocol";
+import { CronSchedules, isCronCandidate } from "./cron-schedules.ts";
 import {
   createSessionStatusState,
   scanTranscript,
@@ -128,7 +123,9 @@ export interface PatrolSession {
   kind: string;
   /** When the process started, epoch ms. */
   startedAt: number;
-  /** Claude Code's word for the process (`sessions/<pid>.json`). */
+  /** Claude Code's word for the process (`sessions/<pid>.json`): only
+   * `idle` and `waiting` (a dialog, which §4 does not consider) let the
+   * session through. */
   status?: string;
   configDir: string;
   /** The Claude Code version the process runs. */
@@ -198,9 +195,16 @@ function olderStep(
   return { from, to };
 }
 
+/** The record statuses a session may be restarted in: Claude Code idle, or
+ * waiting on a dialog (§4, A10). `busy`, `shell` and any other word (or none)
+ * hold it out. */
+const RESTARTABLE_STATUSES: ReadonlySet<string> = new Set(["idle", "waiting"]);
+
 /** Whether `session` may be restarted by what the daemon holds of it (§1,
  * §7, §8 and the parts of §9 that are not read off the transcript), and
- * why. */
+ * why. Facts whose idle began before the process started are a previous
+ * process's (the module of this one has not said anything yet), and hold the
+ * session out. */
 export function judgeSession(
   session: PatrolSession,
   installed: InstalledVersions,
@@ -210,9 +214,9 @@ export function judgeSession(
   if (session.kind !== "interactive") return undefined;
   const turn = session.turn;
   if (turn?.state !== "idle" || now - turn.since < AUTO_RESTART_IDLE_MS) return undefined;
-  if (session.processes > 1 || session.status === "shell" || session.subagents > 0) {
-    return undefined;
-  }
+  if (turn.since < session.startedAt) return undefined;
+  if (session.status === undefined || !RESTARTABLE_STATUSES.has(session.status)) return undefined;
+  if (session.processes > 1 || session.subagents > 0) return undefined;
   if (session.watches || session.otherLogin) return undefined;
   const module = olderStep(session.moduleVersion, installed.module, heldAt?.module);
   const claude = olderStep(session.claudeVersion, installed.claude, heldAt?.claude);
@@ -250,123 +254,17 @@ export function foldHoldsWork(
   return false;
 }
 
-/** The result `CronCreate` records (`toolUseResult`): the schedule's id and
- * whether it recurs. */
-const CronCreateResultSchema = v.looseObject({
-  id: v.pipe(v.string(), v.nonEmpty()),
-  recurring: v.optional(v.boolean()),
-});
-
-/** The row Claude Code writes as a schedule fires. */
-const ScheduledFireLineSchema = jsonText(
-  v.looseObject({
-    type: v.literal("system"),
-    subtype: v.literal("scheduled_task_fire"),
-    taskId: v.pipe(v.string(), v.nonEmpty()),
-  }),
-);
-
-/** How long a recurring schedule lives, as the result's text says it. */
-const EXPIRY_RE = /Auto-expires after (\d+) days?\b/;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** A schedule taken as live: whether it recurs, and when it expires (absent:
- * until it is deleted). */
-interface Schedule {
-  recurring: boolean;
-  expiresAt?: number;
-}
-
-/** A call of CronCreate or CronDelete waiting for its result. */
-type PendingCron = { name: "CronCreate"; recurring: boolean } | { name: "CronDelete"; id: string };
-
-function resultText(block: ToolResultBlock): string {
-  const content = block.content;
-  if (typeof content === "string") return content;
-  return content
-    .flatMap((item) =>
-      isKnownToolResultContentBlock(item) && item.type === "text" ? [item.text] : [],
-    )
-    .join("\n");
-}
-
-/** The live Cron schedules of a transcript, put together from its rows
- * (A11): Claude Code keeps them nowhere else, and restores them from the
- * transcript on a resume. A schedule is live from CronCreate's result until
- * CronDelete deletes it, a one-shot until its fire row, and a recurring one
- * until the expiry its result names (until deleted when it names none). */
-export class CronSchedules implements OneShotLineReader {
-  readonly #pending = new Map<string, PendingCron>();
-  readonly #schedules = new Map<string, Schedule>();
+/** CronSchedules over a transcript's lines, as the scan hands them. */
+class CronLines implements OneShotLineReader {
+  readonly crons = new CronSchedules();
 
   take(line: string): void {
-    const fire = line.includes('"scheduled_task_fire"');
-    const call = line.includes('"name":"Cron');
-    const result = this.#pending.size > 0 && line.includes('"tool_result"');
-    if (!fire && !call && !result) return;
-    if (fire) {
-      const read = parseWith(ScheduledFireLineSchema, line);
-      if (read.ok && this.#schedules.get(read.value.taskId)?.recurring === false) {
-        this.#schedules.delete(read.value.taskId);
-      }
-      return;
-    }
+    if (!isCronCandidate(line, this.crons.waiting)) return;
     const read = parseWith(TranscriptRowLineSchema, line);
-    if (!read.ok || !isKnownTranscriptRow(read.value)) return;
-    const row = read.value;
-    if (row.type === "assistant") {
-      for (const block of row.message.content) {
-        if (!isKnownContentBlock(block) || block.type !== "tool_use") continue;
-        const tool = parseWith(ToolUseSchema, block);
-        if (!tool.ok || !isKnownToolUse(tool.value)) continue;
-        const use = tool.value;
-        if (use.name === "CronCreate") {
-          this.#pending.set(use.id, { name: "CronCreate", recurring: use.input.recurring });
-        } else if (use.name === "CronDelete") {
-          this.#pending.set(use.id, { name: "CronDelete", id: use.input.id });
-        }
-      }
-      return;
-    }
-    if (row.type !== "user" || typeof row.message.content === "string") return;
-    const results = row.message.content.flatMap((block) =>
-      isKnownContentBlock(block) && block.type === "tool_result" ? [block] : [],
-    );
-    for (const block of results) {
-      const pending = this.#pending.get(block.tool_use_id);
-      if (pending === undefined) continue;
-      this.#pending.delete(block.tool_use_id);
-      if (block.is_error === true) continue;
-      if (pending.name === "CronDelete") {
-        this.#schedules.delete(pending.id);
-        continue;
-      }
-      // The row's toolUseResult is the result of its one tool_result.
-      if (results.length !== 1) continue;
-      const created = parseWith(CronCreateResultSchema, row.toolUseResult);
-      if (!created.ok) continue;
-      const recurring = created.value.recurring ?? pending.recurring;
-      const days = recurring ? EXPIRY_RE.exec(resultText(block))?.[1] : undefined;
-      const at = Date.parse(row.timestamp);
-      const expiresAt =
-        days !== undefined && !Number.isNaN(at) ? at + Number(days) * DAY_MS : undefined;
-      this.#schedules.set(created.value.id, {
-        recurring,
-        ...(expiresAt !== undefined ? { expiresAt } : {}),
-      });
-    }
+    if (read.ok) this.crons.take(read.value);
   }
 
   done(): void {}
-
-  /** Whether a schedule is live at `now`. */
-  live(now: number): boolean {
-    for (const schedule of this.#schedules.values()) {
-      if (schedule.expiresAt === undefined || schedule.expiresAt > now) return true;
-    }
-    return false;
-  }
 }
 
 /** Whether session's transcript at `file` holds work the restart would stop
@@ -379,9 +277,9 @@ export async function transcriptHoldsWork(
   now: number,
 ): Promise<boolean> {
   const state = createSessionStatusState();
-  const crons = new CronSchedules();
-  await scanTranscript(file, state, undefined, crons);
-  return foldHoldsWork(state, startedAt) || crons.live(now);
+  const lines = new CronLines();
+  await scanTranscript(file, state, undefined, lines);
+  return foldHoldsWork(state, startedAt) || lines.crons.live(now);
 }
 
 // --- the patrol (§6, §10, §11) ---------------------------------------------------------
@@ -415,8 +313,17 @@ export interface AutoRestartPatrolDeps {
    * `startedAt` (transcriptHoldsWork); true as well when it cannot be
    * read. */
   holdsWork(sid: string, startedAt: number, now: number): Promise<boolean>;
-  /** Restart `sid` as DR-0028 does, with no prompt, model or effort. */
-  restart(sid: string): StartedAutoRestart;
+  /** The processes `sessions/<pid>.json` records for `sid` now, read afresh
+   * (not the agents poll's cache), with each one's status. */
+  freshProcesses(sid: string): Promise<{ pid: number; status?: string }[]>;
+  /** Restart `sid` as DR-0028 does, with no prompt, model or effort, asking
+   * `beforeStop` with the pid it is about to stop once every check of its
+   * own has passed: a reason it returns stops the restart there, the
+   * process untouched. */
+  restart(
+    sid: string,
+    beforeStop: (pid: number) => Promise<string | undefined>,
+  ): StartedAutoRestart;
   /** A restart of `sid` was recorded: its Status moves. */
   recorded(sid: string): void;
   log: { info(msg: string): void; error(msg: string): void };
@@ -513,30 +420,85 @@ export class AutoRestartPatrol {
     }
   }
 
-  /** Restart `pick` once what the daemon holds of its process says the same
-   * again; a turn begun meanwhile ends the round with no restart. */
+  /** Restart `pick`, its process stopped only once everything is read
+   * again right before the stop (#recheck); a check that fails there ends the
+   * round with no restart and no record. Any other end is recorded, a refusal
+   * before the stop and a throw included (A23). */
   async #restart(
     pick: StaleSession,
     installedOf: (configDir: string) => Promise<InstalledVersions>,
   ): Promise<void> {
     const deps = this.#deps;
-    const session = (await deps.sessions()).find((s) => s.sid === pick.sid && s.pid === pick.pid);
-    if (session === undefined) return;
-    const installed = await installedOf(session.configDir);
-    const now = deps.now();
-    const judged = judgeSession(session, installed, this.#records.get(pick.sid)?.heldAt, now);
-    if (judged === undefined || !deps.canStart()) return;
-    const started = deps.restart(judged.sid);
+    if (!deps.canStart()) return;
+    let passed: { judged: StaleSession; at: number } | undefined;
+    let declined = false;
+    const started = deps.restart(pick.sid, async (pid) => {
+      const checked = await this.#recheck(pick, pid, installedOf);
+      if (typeof checked === "string") {
+        declined = true;
+        return checked;
+      }
+      passed = { judged: checked.judged, at: checked.at };
+      deps.log.info(
+        `auto_restart: session_id=${checked.judged.sid} reason=${checked.judged.reason}` +
+          ` module=${stepText(readVersion(checked.session.moduleVersion), checked.installed.module)}` +
+          ` claude=${stepText(readVersion(checked.session.claudeVersion), checked.installed.claude)}` +
+          ` idle_hours=${String(Math.floor((checked.at - checked.judged.idleSince) / HOUR_MS))}`,
+      );
+      return undefined;
+    });
     if (!started.ok) return;
-    deps.log.info(
-      `auto_restart: session_id=${judged.sid} reason=${judged.reason}` +
-        ` module=${stepText(readVersion(session.moduleVersion), installed.module)}` +
-        ` claude=${stepText(readVersion(session.claudeVersion), installed.claude)}` +
-        ` idle_hours=${String(Math.floor((now - judged.idleSince) / HOUR_MS))}`,
-    );
-    const { failure } = await started.running;
-    this.#remember(judged, now, failure);
+    let failure: string | undefined;
+    try {
+      ({ failure } = await started.running);
+    } catch (e) {
+      failure = `the restart threw: ${String(e)}`;
+    }
+    if (declined) return;
+    const { judged, at } = passed ?? { judged: pick, at: deps.now() };
+    this.#remember(judged, at, failure);
     deps.recorded(judged.sid);
+  }
+
+  /** What `pick` is right before its process `pid` is stopped, read again:
+   * the transcript (background tasks, Cron), the records of the session's
+   * processes (exactly one, the chosen pid, its status), then what the
+   * daemon holds of it (facts, watch, login), judged with no wait between
+   * that last read and the return, so the stop that follows acts on it. A
+   * reason when it is no longer to be restarted. */
+  async #recheck(
+    pick: StaleSession,
+    pid: number,
+    installedOf: (configDir: string) => Promise<InstalledVersions>,
+  ): Promise<
+    | string
+    | { judged: StaleSession; session: PatrolSession; installed: InstalledVersions; at: number }
+  > {
+    const deps = this.#deps;
+    if (pid !== pick.pid) {
+      return `the process to stop (pid ${String(pid)}) is not the one chosen (pid ${String(pick.pid)})`;
+    }
+    if (await deps.holdsWork(pick.sid, pick.startedAt, deps.now())) {
+      return "its transcript holds work";
+    }
+    const fresh = await deps.freshProcesses(pick.sid);
+    const [only] = fresh;
+    if (fresh.length !== 1 || only?.pid !== pick.pid) {
+      return `its processes are now ${fresh.map((p) => String(p.pid)).join(", ") || "none"}`;
+    }
+    const known = (await deps.sessions()).find((s) => s.sid === pick.sid && s.pid === pick.pid);
+    if (known === undefined) return "the daemon no longer knows its process";
+    const installed = await installedOf(known.configDir);
+    const { status: _cached, ...rest } = known;
+    const session: PatrolSession = {
+      ...rest,
+      ...(only.status !== undefined ? { status: only.status } : {}),
+      processes: fresh.length,
+    };
+    const at = deps.now();
+    const judged = judgeSession(session, installed, this.#records.get(pick.sid)?.heldAt, at);
+    if (judged === undefined) return "it is no longer to be restarted";
+    return { judged, session, installed, at };
   }
 
   #remember(judged: StaleSession, at: number, failure: string | undefined): void {

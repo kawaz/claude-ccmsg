@@ -29,6 +29,7 @@ import {
   type UserRow,
 } from "@ccmsg/protocol";
 import { AGENT_ID_RE, realSessionDir, sessionSubdirOrUndefined } from "./agent-transcripts.ts";
+import { CronSchedules } from "./cron-schedules.ts";
 import { createSessionStatusState, foldRow, snapshot } from "./session-status.ts";
 import { resolveVirtualTranscript } from "./virtual-sessions.ts";
 
@@ -318,11 +319,6 @@ function toolResultText(block: ToolResultBlock): string {
     .join("\n");
 }
 
-/** A call of the known tool `TName`, its input read by the tool. */
-type CallOf<TName extends KnownToolUse["name"]> = Extract<KnownToolUse, { readonly name: TName }>;
-
-type CronCall = CallOf<"CronCreate"> | CallOf<"CronDelete">;
-
 /** The calls of tools whose input is read here, among a message's blocks. A
  * call whose input does not read as its tool's is left out: the model wrote
  * it, and what it asked for cannot be told. */
@@ -536,43 +532,22 @@ function loadContextSchedules(
   transcriptFile: string,
   notificationStates: ReadonlyMap<string, string>,
 ): SessionContextSchedule[] {
-  const pending = new Map<string, CronCall>();
-  const schedules = new Map<string, SessionContextSchedule>();
-  for (const { row } of parseTranscript(transcriptFile)) {
-    if (!isKnownTranscriptRow(row)) continue;
-    if (row.type === "assistant") {
-      for (const call of toolCalls(row.message.content)) {
-        if (call.name === "CronCreate" || call.name === "CronDelete") pending.set(call.id, call);
-      }
-      continue;
-    }
-    if (row.type !== "user") continue;
-    for (const block of userBlocks(row)) {
-      if (!isKnownContentBlock(block) || block.type !== "tool_result") continue;
-      const call = pending.get(block.tool_use_id);
-      if (!call) continue;
-      pending.delete(block.tool_use_id);
-      if (block.is_error === true) continue;
-      if (call.name === "CronDelete") {
-        schedules.delete(call.input.id);
-        continue;
-      }
-      const result = toolResultText(block);
-      const taskId = /Scheduled (?:one-shot|recurring) task ([A-Za-z0-9_-]+)/.exec(result)?.[1];
-      if (!taskId) continue;
-      schedules.set(taskId, {
-        task_id: taskId,
-        cron: call.input.cron,
-        prompt: call.input.prompt,
-        recurring: call.input.recurring,
+  const crons = new CronSchedules();
+  for (const { row } of parseTranscript(transcriptFile)) crons.take(row);
+  const schedules = crons.schedules().flatMap((schedule): SessionContextSchedule[] => {
+    const state = notificationStates.get(schedule.taskId);
+    if (state !== undefined && state !== "running") return [];
+    return [
+      {
+        task_id: schedule.taskId,
+        cron: schedule.cron,
+        prompt: schedule.prompt,
+        recurring: schedule.recurring,
         state: "possibly-alive",
-      });
-    }
-  }
-  for (const [taskId, state] of notificationStates) {
-    if (state !== "running") schedules.delete(taskId);
-  }
-  return [...schedules.values()].sort((a, b) => a.task_id.localeCompare(b.task_id, "en"));
+      },
+    ];
+  });
+  return schedules.sort((a, b) => a.task_id.localeCompare(b.task_id, "en"));
 }
 
 export interface ContextAgentRecord {

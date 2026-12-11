@@ -16,7 +16,12 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { JsonObject, JsonValue } from "@ccmsg/protocol";
+import {
+  parseWith,
+  TranscriptRowLineSchema,
+  type JsonObject,
+  type JsonValue,
+} from "@ccmsg/protocol";
 import {
   assistantContentRow,
   line,
@@ -29,7 +34,6 @@ import {
   AUTO_RESTART_IDLE_MS,
   AUTO_RESTART_PATROL_MS,
   AutoRestartPatrol,
-  CronSchedules,
   claudeVersionOfOutput,
   foldHoldsWork,
   judgeSession,
@@ -40,6 +44,7 @@ import {
   type PatrolSession,
   type StartedAutoRestart,
 } from "../src/auto-restart.ts";
+import { CronSchedules } from "../src/cron-schedules.ts";
 import { createSessionStatusState } from "../src/session-status.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
 
@@ -346,7 +351,11 @@ function cronFire(taskId: string): string {
 
 function cronsLive(lines: readonly string[], now: number): boolean {
   const crons = new CronSchedules();
-  for (const row of lines) crons.take(row);
+  for (const text of lines) {
+    const read = parseWith(TranscriptRowLineSchema, text);
+    if (!read.ok) throw new Error(read.failure.summary);
+    crons.take(read.value);
+  }
   return crons.live(now);
 }
 
@@ -400,14 +409,30 @@ describe("Cron schedules (DR-0079 §9, A11)", () => {
  * settles when the round ends. */
 function patrolHarness(opts: {
   sessions: () => PatrolSession[];
-  holdsWork?: (sid: string) => boolean;
+  /** Whether `sid`'s transcript holds work; `read` counts the reads of it
+   * (1 at the choice, 2 right before the stop). */
+  holdsWork?: (sid: string, read: number) => boolean;
+  /** The processes `sessions/<pid>.json` records for `sid`, read right
+   * before the stop; those of `sessions()` unless given. */
+  freshProcesses?: (sid: string) => { pid: number; status?: string }[];
+  /** The pid the restart is about to stop; the chosen session's unless
+   * given. */
+  stoppingPid?: number;
   installed?: { module?: string; claude?: string };
   canStart?: () => boolean;
   restartResult?: { failure?: string };
+  /** The restart's work rejects with this, past the stop. */
+  restartThrows?: Error;
 }) {
   let now = NOW;
   const timers: { ms: number; fire: () => Promise<void>; cancelled: boolean }[] = [];
+  /** The sessions whose process the restart stopped (past the check right
+   * before the stop). */
   const restarts: string[] = [];
+  const reads = new Map<string, number>();
+  /** What `sessions()` answered last: what the records and the stop are
+   * read from, so that they do not count as the daemon's reads. */
+  let known: PatrolSession[] = [];
   const recorded: string[] = [];
   const logs: string[] = [];
   let installed = opts.installed ?? INSTALLED;
@@ -419,14 +444,30 @@ function patrolHarness(opts: {
       return { cancel: () => (timer.cancelled = true) };
     },
     canStart: opts.canStart ?? (() => true),
-    sessions: async () => opts.sessions(),
+    sessions: async () => (known = opts.sessions()),
     installedModule: async () => installed.module,
     installedClaude: async () => installed.claude,
-    holdsWork: async (sid) => opts.holdsWork?.(sid) ?? false,
-    restart: (sid): StartedAutoRestart => {
-      restarts.push(sid);
-      return { ok: true, running: Promise.resolve(opts.restartResult ?? {}) };
+    holdsWork: async (sid) => {
+      const read = (reads.get(sid) ?? 0) + 1;
+      reads.set(sid, read);
+      return opts.holdsWork?.(sid, read) ?? false;
     },
+    freshProcesses: async (sid) =>
+      opts.freshProcesses?.(sid) ??
+      known
+        .filter((s) => s.sid === sid)
+        .map((s) => ({ pid: s.pid, ...(s.status !== undefined ? { status: s.status } : {}) })),
+    restart: (sid, beforeStop): StartedAutoRestart => ({
+      ok: true,
+      running: (async () => {
+        const pid = opts.stoppingPid ?? known.find((s) => s.sid === sid)?.pid ?? 0;
+        const declined = await beforeStop(pid);
+        if (declined !== undefined) return {};
+        restarts.push(sid);
+        if (opts.restartThrows !== undefined) throw opts.restartThrows;
+        return opts.restartResult ?? {};
+      })(),
+    }),
     recorded: (sid) => recorded.push(sid),
     log: { info: (msg) => logs.push(msg), error: (msg) => logs.push(`error: ${msg}`) },
   };
@@ -584,6 +625,130 @@ describe("the patrol (DR-0079 §6, §11, A6)", () => {
       restartResult: { failure: "not_found: gone" },
     });
     await h.patrol.round();
+    await h.patrol.round();
+    expect(h.restarts).toEqual([SID_A, SID_B]);
+  });
+});
+
+describe("review fixes (DR-0079 §6, §9, §10, A23)", () => {
+  // 何を保証するか: CronCreate の結果が toolUseResult を持たず、tool_result の文
+  // (Scheduled one-shot task <id> / Scheduled recurring job <id>) だけでも予定を読む
+  test("a CronCreate whose result is its text alone is read", () => {
+    const at = AFTER;
+    const textOnly = (id: string, recurring: boolean, text: string): string[] => [
+      toolUse(`cc-${id}`, "CronCreate", { cron: "*/5 * * * *", prompt: "p", recurring }, at),
+      line(userContentRow([toolResultBlock(text, { tool_use_id: `cc-${id}` })], { timestamp: at })),
+    ];
+    const oneShot = textOnly(
+      "dkeep123",
+      false,
+      "Scheduled one-shot task dkeep123 (33 4 20 7 *). Session-only (not written to disk, dies when Claude exits).",
+    );
+    expect(cronsLive(oneShot, NOW)).toBe(true);
+    expect(cronsLive([...oneShot, cronFire("dkeep123")], NOW)).toBe(false);
+    const recurring = textOnly(
+      "0a1fd349",
+      true,
+      "Scheduled recurring job 0a1fd349 (Every 10 minutes). Auto-expires after 3 days. Use CronDelete to cancel sooner.",
+    );
+    expect(cronsLive(recurring, Date.parse(at) + 3 * DAY - 1)).toBe(true);
+    expect(cronsLive(recurring, Date.parse(at) + 3 * DAY)).toBe(false);
+  });
+
+  // 何を保証するか: 成功した CronCreate なのに id が読めない時は、予定がある側に倒す
+  test("a CronCreate that succeeded with no id to read holds the session out", () => {
+    const rows = [
+      toolUse("cc-x", "CronCreate", { cron: "*/5 * * * *", prompt: "p" }, AFTER),
+      line(
+        userContentRow([toolResultBlock("Scheduled.", { tool_use_id: "cc-x" })], {
+          timestamp: AFTER,
+        }),
+      ),
+    ];
+    expect(cronsLive(rows, NOW + 365 * DAY)).toBe(true);
+  });
+
+  // 何を保証するか: Claude Code の記録の status は idle と waiting だけを通す。busy・shell・
+  // 読めない値 (無い) は facts が idle でも外す
+  test("only a record status of idle or waiting lets the session through", () => {
+    for (const status of ["idle", "waiting"]) {
+      expect(judgeSession(session({ status }), INSTALLED, undefined, NOW)).toBeDefined();
+    }
+    for (const status of ["busy", "shell", "starting"]) {
+      expect(judgeSession(session({ status }), INSTALLED, undefined, NOW)).toBeUndefined();
+    }
+    const { status: _s, ...noStatus } = session();
+    expect(judgeSession(noStatus, INSTALLED, undefined, NOW)).toBeUndefined();
+  });
+
+  // 何を保証するか: facts の turn.since がプロセスの startedAt より前なら、そのプロセスの
+  // facts ではない (前のプロセスの idle が残っている) とみなして外す
+  test("facts older than the process are not its own", () => {
+    const startedAt = NOW - 2 * HOUR;
+    expect(
+      judgeSession(
+        session({ startedAt, turn: { state: "idle", since: NOW - 7 * HOUR } }),
+        INSTALLED,
+        undefined,
+        NOW,
+      ),
+    ).toBeUndefined();
+  });
+
+  // 何を保証するか: 再起動の直前 (停止の前) に transcript を読み直し、作業が始まっていれば
+  // 止めない。その回は次の候補にも移らず、記録も残さない
+  test("work found on the transcript's read right before the stop keeps the process", async () => {
+    const h = patrolHarness({
+      sessions: () => [session()],
+      holdsWork: (_sid, read) => read >= 2,
+    });
+    await h.patrol.round();
+    expect(h.restarts).toEqual([]);
+    expect(h.patrol.lastOf(SID_A)).toBeUndefined();
+    expect(h.logs).toEqual([]);
+  });
+
+  // 何を保証するか: 直前に読み直した記録の status が idle / waiting でなければ止めない
+  test("a record status that turned busy right before the stop keeps the process", async () => {
+    const h = patrolHarness({
+      sessions: () => [session()],
+      freshProcesses: () => [{ pid: 4242, status: "busy" }],
+    });
+    await h.patrol.round();
+    expect(h.restarts).toEqual([]);
+  });
+
+  // 何を保証するか: 停止の前に読み直した記録で、その sid のプロセスがちょうど 1 つで、
+  // 止める pid が選んだ時と同じでなければ止めない
+  test("two processes, or another pid than the chosen one, right before the stop keep the process", async () => {
+    const two = patrolHarness({
+      sessions: () => [session()],
+      freshProcesses: () => [
+        { pid: 4242, status: "idle" },
+        { pid: 4343, status: "idle" },
+      ],
+    });
+    await two.patrol.round();
+    expect(two.restarts).toEqual([]);
+    const other = patrolHarness({ sessions: () => [session()], stoppingPid: 5555 });
+    await other.patrol.round();
+    expect(other.restarts).toEqual([]);
+    const none = patrolHarness({ sessions: () => [session()], freshProcesses: () => [] });
+    await none.patrol.round();
+    expect(none.restarts).toEqual([]);
+  });
+
+  // 何を保証するか: 再起動の手順が例外で終わっても失敗として記録し、入っている版が
+  // 変わるまで同じセッションを繰り返さない (A23)
+  test("a restart whose work threw is recorded as failed and not retried", async () => {
+    const sessions = [
+      session({ sid: SID_A, pid: 1, turn: { state: "idle", since: NOW - 30 * HOUR } }),
+      session({ sid: SID_B, pid: 2, turn: { state: "idle", since: NOW - 7 * HOUR } }),
+    ];
+    const h = patrolHarness({ sessions: () => sessions, restartThrows: new Error("EPERM") });
+    await h.patrol.round();
+    expect(h.patrol.lastOf(SID_A)?.failure).toContain("EPERM");
+    expect(h.recorded).toEqual([SID_A]);
     await h.patrol.round();
     expect(h.restarts).toEqual([SID_A, SID_B]);
   });
