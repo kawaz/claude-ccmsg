@@ -1,6 +1,6 @@
 # DR-0018: Session Launcher (エージェントの tool `launch` と webui のフォームから、config で固定した 1 つの起動コマンドでセッションを起動する)
 
-Status: Accepted (2026-07-16、§3 は 2026-10-25 の kawaz 裁定) — ✅ 実装済み (§4 の段 1〜5: protocol の起動の入力と op、daemon の config と起動の手順と出力の退避、tool `launch` と `ccmsg sidecar launch` と tool の description の使い方、webui のフォームと prefill と結果パネル、runbook の `session-launcher-setup`)。§3.7 の tool `launch` は daemon の `POST /op` の `launch_tool` で起動し、待ちを超えた起動の結果は notify で会話に戻す (2026-10-29 の kawaz 裁定)
+Status: Accepted (2026-07-16、§3 は 2026-10-25 の kawaz 裁定) — ✅ 実装済み (§4 の段 1〜5: protocol の起動の入力と op、daemon の config と起動の手順と出力の退避、tool `launch` と `ccmsg sidecar launch` と tool の description の使い方、webui のフォームと prefill と結果パネル、runbook の `session-launcher-setup`)。§3.7 の tool `launch` は [DR-0078](./DR-0078-session-tool.md) の tool `session` (op `session_tool`) に置き換え、待ちを超えた結果を notify で会話に戻す形はそちらが引き継ぐ
 Date: 2026-07-15
 Sponsor: kawaz
 
@@ -105,7 +105,7 @@ export const LaunchInputSchema = v.pipe(
 | field | claude オプション | 意味 |
 |---|---|---|
 | `cwd` | (起動の cwd) | セッションを起動するディレクトリ (絶対パス、必須)。`continue` はここで最新セッションを探す |
-| `model` / `effort` | `--model` / `--effort` | 新規 (`continue` も `resume` も無し) では必須。`model` は簡易名 (`mythos` / `fable` / `opus` / `sonnet` / `haiku`) またはフルモデル名 (`claude-opus-5-5`、`opus[1m]` 等) の非空文字列をそのまま起動コマンドへ渡す (検査・正規化・別名解決なし、kawaz 2026-12-01)。`resume` の未指定欄は daemon が現在値で補完し (下記)、`continue` と未補完の `resume` は起動コマンドが transcript から補完する |
+| `model` / `effort` | `--model` / `--effort` | 新規 (`continue` も `resume` も無し) では `model` が必須。新規の `effort` は省略でき、起動コマンドが model ごとの既定を付ける ([DR-0078](./DR-0078-session-tool.md) 統括の判断 E。webui のフォームは effort を選ばせる)。`model` は簡易名 (`mythos` / `fable` / `opus` / `sonnet` / `haiku`) またはフルモデル名 (`claude-opus-5-5`、`opus[1m]` 等) の非空文字列をそのまま起動コマンドへ渡す (検査・正規化・別名解決なし、kawaz 2026-12-01)。`resume` の未指定欄は daemon が現在値で補完し (下記)、`continue` と未補完の `resume` は起動コマンドが transcript から補完する |
 | `continue` | `--continue` | cwd で最新のセッションを継続。起動コマンドが対象を先に選んで `--resume` 起動し、会話不在等で拒否される場合は `--continue` のまま起動する ([launch-command](../design/launch-command.md)) |
 | `resume` | `--resume` | 指定セッションの継続 (id 不変) |
 | `fork_session` | `--fork-session` | `continue` / `resume` の履歴を先端まで複製した新セッションを作成 |
@@ -119,9 +119,8 @@ claude 自身が拒否または無視する組み合わせ ([findings 2026-10-25
 | `continue` と `resume` の同時指定 | `resume` |
 | `fork_session` に `continue` も `resume` も無い | `fork_session` |
 | 新規 (`continue` / `resume` とも無し) で `model` が無い | `model` |
-| 新規で `effort` が無い | `effort` |
 
-- `partialCheck` により他フィールドが不正でも組み合わせ理由を同時に返せる (新規 `model` / `effort` の案内文 `LAUNCH_CHOOSE_MESSAGE` もスキーマが保持)。`continue` / `fork_session` の `false` は未指定と同等、`name` / `prompt` の空文字は不可、`strictObject` により未知フィールドはエラーとする。tool handler (§3.7) も `LaunchInputSchema` で同じ検証を行う
+- `partialCheck` により他フィールドが不正でも組み合わせ理由を同時に返せる (新規 `model` の案内文 `LAUNCH_CHOOSE_MESSAGE` もスキーマが保持)。`continue` / `fork_session` の `false` は未指定と同等、`name` / `prompt` の空文字は不可、`strictObject` により未知フィールドはエラーとする。tool handler (§3.7) も `LaunchInputSchema` で同じ検証を行う
 
 #### `resume` 時の `model` / `effort` 補完
 
@@ -182,6 +181,8 @@ claude は `--model` 無しの `--resume` (`--fork-session` 含む) を元セッ
 - **権限・寿命・書込失敗**: ディレクトリ `0700`、ファイル `0600` (出力に prompt が含まれうるため)。寿命は 7 日とし、daemon 起動時および退避書込直前に期限切れディレクトリを削除する (state dir のため早期消失しても実害は小さい、[DR-0002](./DR-0002-daemon-supervision.md) §1)。書込失敗時は `output is <N> bytes, not saved: <理由>` を返す
 
 ### 3.7 tool `launch`
+
+[DR-0078](./DR-0078-session-tool.md) の tool `session` に置き換えた。以下の待ちと遅れた結果の通知、入力の読み方は tool `session` (op `session_tool`) が引き継ぐ。
 
 [DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3 の `send` / `say` / `peers` と同様に、module が `session.start` で登録し (`isDeferred: true`、対話セッションのみ)、`tool.call` handler が `next` を呼ばず `{ result }` を返す。
 

@@ -18,7 +18,7 @@ webui からセッションを起動できる (DR-0018) 一方で、完了済み
 
 ### daemon: 新 op `session_kill` (`user` role 限定)
 
-- **認可**: `IDENTITY_OPS` に追加する。`conn.identity?.role !== "user"` は `bad_request` で拒否する (`session` role のエージェントが互いに終了させてはならない)
+- **認可**: `IDENTITY_OPS` に追加する。`conn.identity?.role !== "user"` は `bad_request` で拒否する (`session` role のエージェントが互いに終了させてはならない)。エージェントが止める・再起動するのは tool `session` の経路のみで、permission の判定を条件とする ([DR-0078](./DR-0078-session-tool.md) §10)
 - **fresh な pid 解決**: リクエスト時に `claude agents --json --all` を fresh 実行して `sessionId` → `pid` を引く (`--all` で completed background も含む)。poller キャッシュ (最大 5 秒古い) は使わない (stale pid は即誤殺につながるため、数百 ms 級のレイテンシを払って fresh に解決する)。全 config dir を走査し、最初に一致した行を採用する。見つからなければ `not_found`
 - **pid 実在・同一性検証 (pid 再利用ガード)**: 解決した pid の **`argv[0]` を空白分割せずにまるごと読み、basename が `claude` と完全一致すること**を確認してから kill する。`claude agents` 応答から kill 実行までの間 (および CLI 側 registry の stale entry) で pid が別プロセスに再利用されるのを防ぐ。不一致は `not_found` とする
   - `argv[0]` の取得方法: Linux は `/proc/<pid>/cmdline` の先頭要素 (NUL 区切りのため空白を含む `argv[0]` も 1 要素)、それ以外は `ps -p <pid> -o comm=` (macOS では引数なしの `argv[0]` 全体を返す)。Linux の `ps -o comm=` は 15 文字で切り詰められ `argv[0]` ではないため使わない
