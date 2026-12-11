@@ -6,6 +6,8 @@
 | 2026-09-19 | idea | idea | [replace-chat-refs-with-quotes](./2026-09-19-replace-chat-refs-with-quotes.md) | ccmsg room/メッセージ参照を引用形式に置き換える |  |
 | 2026-07-10 | design | idea | [webrtc-datachannel-transport](./2026-07-10-webrtc-datachannel-transport.md) | WebRTC DataChannel transport 構想 |  |
 | 2026-07-10 | design | idea | [webui-bun-fullstack-serving](./2026-07-10-webui-bun-fullstack-serving.md) | Bun 1.3 fullstack 機能への webui 配信経路置換検討 |  |
+| 2026-12-11 | bug | open | [watch-old-module-reports-refused](./2026-12-11-watch-old-module-reports-refused.md) | protocol 2.46 の daemon は、2.45 以前の module が実行している watch の登録の報告を断り、その登録は status と abort から外れる |  |
+| 2026-12-11 | bug | open | [watch-regex-hangs-shared-child](./2026-12-11-watch-regex-hangs-shared-child.md) | watch の子プロセスが終わらない正規表現で固まると、同じセッションの他の登録と cmd の停止も止まる |  |
 | 2026-12-10 | bug | open | [task-notification-without-queue-operation](./2026-12-10-task-notification-without-queue-operation.md) | background の task の終了の通知が queue-operation の行に無く、user の行か queued_command の行にだけある時、fold が通知を読まず、task が running のまま残る |  |
 | 2026-12-09 | task | open | [remove-event-samples-op](./2026-12-09-remove-event-samples-op.md) | 古い版の module のための op event_samples の受け口を、古い版のセッションが居なくなったことを確認してから削除する |  |
 | 2026-12-08 | design | open | [watch-tool-command-output-to-context](./2026-12-08-watch-tool-command-output-to-context.md) | コマンドの出力の変化をセッションのコンテキストに追加する tool の設計 |  |
