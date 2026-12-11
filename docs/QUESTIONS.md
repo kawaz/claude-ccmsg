@@ -20,8 +20,35 @@
 
 ## 裁定待ち
 
-(なし)
+### SS-Q1: tool `session` の `restart` / `stop` で `session_id` を省略したら自分を指すか
+
+kawaz「省略可でも良いかもね?」への統括の返事 (下の a) に、返事をもらっていない。
+
+- [ ] a: 省略可。ただし省略できるのは本体のセッションからの呼び出しだけで、subagent から省いたら断る (統括推し。subagent の「自分」は本体と取り違えやすく、本体を止める事故になるため)
+- [ ] b: 省略不可のまま
+
+### BT-Q1: 範囲選択の btw のボタンを消した後に、コメントのフォームに残った到達しないコードを消すか
+
+対象は [comment-context.ts](../packages/webui/src/client/components/timeline/comment-context.ts) の `CommentFormTarget.btw` の項目 (81 行) と、[comments.tsx](../packages/webui/src/client/components/timeline/comments.tsx) の 404 行の初期選択の分岐 (`target.btw === true ? "btw"`)。どこからも `btw: true` で開かれないので、挙動は変わらない。FAB の btw と送信ボタンの btw には触らない。
+
+- [ ] a: この 2 か所を消す
+- [ ] b: 残す
+
+### VF-Q1: 実機の確認を隔離したセッションで行ってよいか
+
+認証情報を抜いた隔離の config dir で `claude` を起動し、偽の Messages API (実物の API には繋がない) で応答させて確かめる。対象は、watch の通知で待機中のセッションの turn が始まるか、tool `session` の自分の stop、自動再起動 (prompt 無しの resume が request を送らないこと、見回りの通し)。範囲選択の 💬 の iPad の実機と FAB との重なりは kawaz の手元でしか見られない。
+
+- [ ] a: 隔離したセッションと偽の API で行ってよい
+- [ ] b: 行わない
 
 ## 確認待ち
 
-(なし)
+### WM-C1: watch の `match` / `buffer` で、裁定に無い所を統括が決めた点
+
+いま worker が DR-0077 と実装に入れている。違えば直す。
+
+- [ ] a: `extends.after` は debounce の待ちの中で足す。選ばれた message で通知を 1 つ作り、後ろの message を after 個まで同じ通知に足し、足すたびに待ちを延ばす。待ちが明けたら (wait が途切れた・`max_wait`・`max_count`)、そこまでの分で送る
+- [ ] b: after を足している間に別の message が選ばれたら、同じ通知に足して残りの after を数え直す (grep -A と同じく 1 つのまとまりにする)
+- [ ] c: `extends.after` が 1 以上で `debounce.wait` が 0 の登録は、登録の時点で断る (待ちが無いと after を足す前に送ってしまうため)
+- [ ] d: `extends.before` は同じ実行の中だけで数え、前の通知に入れた message は含めない
+- [ ] e: `scopes` があってどれも一致しない message は選ばず、比べる相手も変えない
