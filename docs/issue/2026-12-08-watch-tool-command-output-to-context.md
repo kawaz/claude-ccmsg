@@ -287,7 +287,11 @@ interface StatusArgs {
   6. `extends.before`: マッチした boundary の前の boundary (ignores で捨てた分は含まない) を通知に足す
   7. `extends.after`: 後ろの boundary を指定の数だけ溜めて通知に足す (先に `buffer.debounce.max_count` か `max_wait` が来たら、そこまでの分で通知する)
 - `buffer: { debounce: { wait?, max_wait?, max_count? }, throttle?, queue? }`。`queue` が溜めるのは boundary ではなく通知の数で、`debounce` / `throttle` で待っている間の通知に効く。`max_wait` で今の固定の 60 秒の上限を置き換える
-- 未決: 変化で選ぶかを `scopes` から切り離して `changed?: boolean` (既定 `true`) で持つ統括の案 (同じ出力が続いても全部取りたい場面のため)。`scopes` と `patterns` の両方がある時は「scope の中で pattern に合うものを選ぶ」
+- 変化で選ぶかは `scopes` から切り離して `changed?: boolean` (default `true`) で持つ (kawaz 2026-12-11)。`scopes` と `patterns` の両方がある時は「scope の中で pattern に合うものを選ぶ」
+- `buffer.debounce.max_wait` の default は無し (上限を付けない)。延長を続けて途切れた時に 1 回知らせる場面のため (kawaz 2026-12-11)。今の固定の 60 秒の上限は外す
+- スキーマの説明の語は「既定」ではなく「default」と書く (kawaz 2026-12-11)
+- 置き場所は `message` の中 (`message: { boundary, match, buffer, fail_after }`)
+- 未決: 用語の統一 (kawaz「boundary か message かに統一しない?」)。統括の推しは、区切った 1 つ分を「message」と呼び、`boundary` は区切り方の項目の名前としてだけ使う
 
 ## 利用側の意見
 
