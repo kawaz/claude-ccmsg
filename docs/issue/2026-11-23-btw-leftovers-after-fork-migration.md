@@ -47,5 +47,6 @@ v0.352.0〜v0.359.0 で btw の fork を、セッションの hooks module が C
   - 2026-12-09 実データでは判定できない: `failed` の回答は 0 件で、btw のあった 5 セッションの本体の transcript に `compact_boundary` の行も `/compact`・`/clear` の実行も無い。判定するには、隔離したセッションで `/compact` (または `/clear`) の直後、本体が次に応答する前に btw を出し、回答が `failed` で「本体が次に応答した後にもう一度」の文になること、本体が 1 回応答した後の btw が回答されることを確かめる
 - [ ] hooks module の再読み込み後、実行中だった fork の終了通知が本体へ流れないか (`$.agent.list()` の `spawnedBy` に依存しており、根拠は型定義のみ)
   - 2026-12-09 実データでは判定できない: 12 件の fork はいずれも 1.2〜19 秒で終わり、その間に該当セッションの module / sidecar の行が `daemon.log` に 1 行も無い (実行中に再読み込みが起きた例が無い)。判定するには、隔離したセッションで tool を何度も使う長い btw を出し、実行中に hooks module を再読み込みして、回答が届くこと、本体の transcript に fork の agentId の `task-notification` が書かれないことを確かめる
-- [ ] 既存の `<sid>.btw.jsonl` が、該当セッションを開いたときにコメント記録へ移行され、過去の問答が TL に表示されるか
+- [x] 既存の `<sid>.btw.jsonl` が、該当セッションを開いたときにコメント記録へ移行され、過去の問答が TL に表示されるか
+  - 2026-12-11 確認できた: kawaz が旧方式のファイルの残るセッションの 1 つを webui で開き、過去の問答が TL に出ることを確かめた。`daemon.log` に `btw_copy` (btws=3、records=6) が出て、そのセッションの `<sid>.btw.jsonl` は消え、コメント記録に btw の回答の行が 3 件入った (QUESTIONS BT-C1)
   - 2026-12-09 実データでは判定できない: 旧方式の `<sid>.btw.jsonl` は 3 セッションぶん残っている (旧方式の btw は 2026-11-22 の 5 件)。`daemon.log` に `btw_copy` と `btw copy:` の行は 0 件で、3 セッションとも `daemon.log` に最後に現れるのは 2026-11-22 であり、写す処理の入った v0.359.0 の daemon (2026-11-23 起動) はまだどのセッションも読んでいない。判定するには、3 セッションのいずれかを webui で開き、`daemon.log` に `btw_copy` (btws と records の数) が出ること、`<sid>.btw.jsonl` が消えること、TL に過去の問答が質問と回答として出ることを確かめる

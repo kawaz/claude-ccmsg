@@ -20,11 +20,8 @@
 
 ## 裁定待ち
 
-### BT-C1 btw の過去の問答の写し
+(なし)
 
-btw の実環境の確認項目 ([issue](issue/2026-11-23-btw-leftovers-after-fork-migration.md)) のうち、旧方式の問答の写し。旧方式の btw のファイルが残っているのは次の 3 セッション (2026-11-22)。まだどれも写されていない (`daemon.log` に `btw_copy` が無く、ファイルも残っている)。
+## 確認待ち
 
-- claude-ccmsg/main のセッション (名前 "red")
-- claude-ccmsg/dr62-measure の 🤖ccmsg-verify-dr62 のセッション 2 つ
-
-- [ ] a: 上のどれかを webui で開くと、過去の btw の問答が TL に質問と回答として出る (開いた後に統括が `btw_copy` とファイルの削除を確かめる)
+(なし)
