@@ -1,5 +1,6 @@
 // SessionView Status-tab body (DR-0020): the gauges of what the session runs
 // as now, the one table of what it is and its identifiers, its environment,
+// the tool watch's registrations and notices (StatusWatches, DR-0077 §21),
 // the secrets handed to it (SecretHandoff, DR-0052), the operations on it and
 // the danger zone, from the daemon's session_status_subscribe snapshot
 // (the context) and the shared store. The subscribe/unsubscribe round trip
@@ -55,6 +56,7 @@ import {
 } from "./StatusSessionForms.tsx";
 import { SessionOverrideField, type SessionOverrideChange } from "./RequestOverridePicker.tsx";
 import { SecretHandoff } from "./SecretHandoff.tsx";
+import { StatusWatches } from "./StatusWatches.tsx";
 import { ProjectAutoMode } from "./ProjectAutoMode.tsx";
 import { StatusLoginWarning, useLoginWarning } from "./LoginWarning.tsx";
 import { currentLoginTitle } from "../login-warning.ts";
@@ -884,6 +886,12 @@ export function StatusPanel({
         ) : null}
         <EnvPanel sid={sid} onLoadEnv={onLoadEnv} />
       </section>
+      <StatusWatches
+        key={sid}
+        sid={sid}
+        watches={snapshot?.watches ?? []}
+        notices={snapshot?.watch_notices ?? []}
+      />
       <SecretHandoff key={sid} sid={sid} shown={shown} />
       <SessionControls
         key={sid}

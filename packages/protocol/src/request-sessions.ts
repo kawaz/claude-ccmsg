@@ -25,6 +25,7 @@ import {
   SidecarRunIdSchema,
 } from "./sidecar.ts";
 import { PROTOCOL_VERSION } from "./protocol-version.ts";
+import { WatchIdSchema } from "./watch-child.ts";
 
 /** A Claude Code session id as a request names one. Its shape (a lowercase
  * UUID) is the daemon's to check where it matters; the request only has to
@@ -420,6 +421,21 @@ export const SessionRenameRequestSchema = v.object({
   title: v.string(),
 });
 export type SessionRenameRequest = Output<typeof SessionRenameRequestSchema>;
+
+/** Stop a registration of the tool `watch` from the Status tab (user role
+ * only, DR-0077 §21, WT-Q14): the one `id` of those the session's Status
+ * lists (the registrations it runs, and the `owner: "cwd"` ones of its cwd).
+ * The daemon stops it as the tool's `abort` does, the module that ran it
+ * adding the text that it ended with `reason: "user_abort"`.
+ *
+ * Errors: `not_found` (no such registration in the session's list). */
+export const WatchUserAbortRequestSchema = v.object({
+  op: v.literal("watch_user_abort"),
+  /** The session whose Status lists the registration. */
+  session_id: SessionIdSchema,
+  id: WatchIdSchema,
+});
+export type WatchUserAbortRequest = Output<typeof WatchUserAbortRequestSchema>;
 
 /** Put what the person wrote into a session as their own prompt (user role
  * only, DR-0035 §1).

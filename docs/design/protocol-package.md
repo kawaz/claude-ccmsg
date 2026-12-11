@@ -63,7 +63,7 @@ flowchart TB
 | ファイル | 役割 / スキーマ | 主な読み手 |
 |---|---|---|
 | `request.ts` | リクエスト 1 行。`RequestBodySchema` (`op` variant)、`RequestEnvelopeSchema` (`request_id`)、`Request` / `RequestOp` / `REQUEST_OPS`、行パーサ `readRequest` (daemon と protocol major が異なる hello は `other_major_hello` として分離) | daemon |
-| `request-sessions.ts` | セッション関連リクエスト: `hello` (同一 major 用と、他 major を拒否するための最小形) `subscribe` `peers` `notify` `say_read` `send_message` `peer_list` `dir_tree` `session_launch` `launch_tool` `session_launcher_config` `session_kill` `session_restart` `session_rename` `user_prompt` `user_message` `request_override` `turn_abort` `sidecar_reply` `sidecar_hello` `session_facts` `session_env` `session_search` `fork_origin` `session_dump_file` `agents` `session_status` `session_status_subscribe` `session_status_unsubscribe` `session_errors` | daemon |
+| `request-sessions.ts` | セッション関連リクエスト: `hello` (同一 major 用と、他 major を拒否するための最小形) `subscribe` `peers` `notify` `say_read` `send_message` `peer_list` `dir_tree` `session_launch` `launch_tool` `session_launcher_config` `session_kill` `session_restart` `session_rename` `watch_user_abort` `user_prompt` `user_message` `request_override` `turn_abort` `sidecar_reply` `sidecar_hello` `session_facts` `session_env` `session_search` `fork_origin` `session_dump_file` `agents` `session_status` `session_status_subscribe` `session_status_unsubscribe` `session_errors` | daemon |
 | `request-files.ts` | ファイル操作リクエスト: `fs_list` `fs_read` `fs_read_external` `fs_list_workspace` `fs_read_workspace` `fs_create` `fs_delete` `fs_edit` `fs_stat_batch` `fs_find` `sandbox_grant` `sandbox_grant_svg` `sandbox_revoke` | daemon |
 | `request-transcripts.ts` | transcript リクエスト: `transcript_read` `transcript_subscribe` `transcript_unsubscribe` `client_trace` | daemon |
 | `request-host.ts` | daemon・ホスト関連リクエスト: `ping` `shutdown` `translate` `llm_usage` `llm_stats` `llm_status` `claude_update` | daemon |
@@ -71,7 +71,8 @@ flowchart TB
 | `project-auto-mode.ts` | プロジェクトごとの autoMode ([DR-0063](../decisions/DR-0063-project-auto-mode.md)): `project-auto-mode.json`、`project_auto_mode_read` `project_auto_mode_write` `auto_mode_defaults_read` のリクエスト / レスポンス、`ev: "project_auto_mode"`、user settings と `claude auto-mode defaults` のリスト読取、項目・settings サイズ上限 | daemon、webui |
 | `response.ts` | レスポンス定義。`RESPONSE_SCHEMAS` (op → 成功レスポンススキーマ)、`ErrorResponseSchema` (`ok: false`)、`ResponseOf<Op>` / `ReplyOf<Op>` | CLI、webui (`frame.ts` 経由) |
 | `response-sessions.ts` / `response-files.ts` / `response-transcripts.ts` / `response-host.ts` | リクエストと同じ話題分割による op ごとの成功レスポンス | CLI、webui |
-| `session-status.ts` | transcript・周辺ファイル・hooks module の事実を daemon が集約したセッション状態 (`SessionStatusSnapshotSchema`: TODO・workflow・background・context 使用量・agent tree・外部ファイル・API エラー)。`session_status` 系レスポンスおよび `ev: "session_status"` の本体 | webui (daemon が生成) |
+| `session-status.ts` | transcript・周辺ファイル・hooks module の事実を daemon が集約したセッション状態 (`SessionStatusSnapshotSchema`: TODO・workflow・background・context 使用量・agent tree・外部ファイル・API エラー・tool `watch` の登録 (`WatchStatusSchema`) と通知の項目)。`session_status` 系レスポンスおよび `ev: "session_status"` の本体 | webui (daemon が生成) |
+| `watch-notice.ts` | tool `watch` の module が会話に足した文 (出力・失敗・復旧・終わり) を transcript から読み戻す `readWatchNotice` ([DR-0077](../decisions/DR-0077-watch-tool.md) §12)。文の種類は `watch.ts` の文を書く関数から導く。hooks module の bundle に入れないため `watch.ts` と分ける | daemon (Status の fold) |
 | `stream-event.ts` | subscribe 済み接続へ daemon が送る push (`ev` variant、`StreamEventSchema`) | CLI、webui |
 | `frame.ts` | daemon 出力の 1 行を読む `readDaemonFrame`。push とレスポンスを判別し、レスポンスは op を知る呼び出し元が `reply(op)` で該当スキーマを適用する (行自体には op 名が含まれないため) | CLI、webui |
 
@@ -99,7 +100,7 @@ hooks module は実行時に外部 import できないため、この系統の�
 |---|---|---|
 | `transcript-row.ts` | transcript の 1 行 (`TranscriptRowSchema`: `type` variant + Other) と部分投影 (`TranscriptRowHeadSchema`、uuid / cwd / timestamp の `*LineSchema`) | daemon、webui |
 | `transcript-content.ts` | message の content ブロック (`ContentBlockSchema`)、tool_result 内ブロック、tool ごとの `tool_use` 入力 (`ToolUseSchema`: `name` variant + Other)、`tool_use` からのファイルパス抽出 | daemon、webui |
-| `transcript-attachment.ts` | `attachment` 行の中身 (`AttachmentSchema`: `type` variant + Other) と turn の出どころ (`OriginSchema`) | daemon、webui |
+| `transcript-attachment.ts` | `attachment` 行の中身 (`AttachmentSchema`: `type` variant + Other) と turn の出どころ (`OriginSchema`)、Other から読む plugin の note (`PluginNoteAttachmentSchema`・`pluginNoteTexts`) | daemon、webui |
 | `transcript-tool-result.ts` | 行の `toolUseResult` を tool ごとに読むスキーマ (Agent / SendMessage / Task* / Monitor / Bash / Read 等) | daemon、webui |
 | `agent-meta.ts` | spawn された agent の `subagents/agent-<agentId>.meta.json` | daemon |
 | `session-files.ts` | Claude Code の `sessions/<pid>.json` (`ClaudeSessionFileSchema`)。同ファイルに ccmsg 側の `sessions/<sid>.json` (下表) も配置 | CLI、daemon |

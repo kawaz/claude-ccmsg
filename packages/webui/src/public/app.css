@@ -9369,6 +9369,64 @@ a.tl-attachment-file-path {
   cursor: default;
 }
 
+/* --- Status tab watch (StatusWatches.tsx, DR-0077 §21) --- */
+
+/* A registration's whole status, folded under its row: the row's full width,
+ * below its name and its stop. */
+.status-watch-detail {
+  flex-basis: 100%;
+  margin-top: 0;
+}
+
+.status-watch-json {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+/* What the tool's status answers, and a notice's text: as written, wrapped,
+ * a long one scrolling inside its own height rather than the tab's. */
+.status-watch-json pre,
+.status-watch-notice-text {
+  margin: 0;
+  min-width: 0;
+  max-height: 24lh;
+  overflow: auto;
+  font-family: var(--font-mono, monospace);
+  font-size: var(--font-size-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.status-watch-caption {
+  margin: var(--space-9) 0 0;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+
+.status-watch-notice-name {
+  margin-right: var(--space-7);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.status-watch-notice-line {
+  font-size: var(--font-size-sm);
+}
+
+/* The last notice was of a failure: the warning colour, as the context's fill
+ * past 80% (DR-0020). */
+.status-watch-notice-failure {
+  color: var(--fg-warn);
+}
+
+.status-watch-notice-cut {
+  margin: var(--space-4) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--fg-muted);
+}
+
 /* What a launch / restart came to, under the list (and in its dialog when it
  * did not come to a session): the colour on the left says how it went. */
 .status-op-result {

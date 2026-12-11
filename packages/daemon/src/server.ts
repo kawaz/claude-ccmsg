@@ -52,6 +52,8 @@ import {
   btwPrompt,
   errorText,
   type WatchRecord,
+  type WatchStatus,
+  WatchStatusSchema,
   watchSpecProblem,
   watchStatusOf,
   otherMajorCcmsgVersion,
@@ -157,6 +159,7 @@ import {
   getSessionStatus,
   refreshInputReadiness,
   refreshSessionStatus,
+  refreshWatches,
   turnOf,
   sessionStatusFold,
   sessionStatusUnsubscribeAll,
@@ -869,6 +872,7 @@ export function createDaemon(host: DaemonHost): Daemon {
           sayScan(daemon.sayUnread, sid, () => broadcastSayUnread(daemon)),
           permitScan(daemon.permits, sid, () => permitsMoved(daemon)),
         ),
+      watches: (sid) => watchStatusesOfSession(daemon, sid),
     }),
     sessionErrors: createSessionErrorsStore(),
     sessionUserInputs: createSessionUserInputStore(),
@@ -953,6 +957,8 @@ export function createDaemon(host: DaemonHost): Daemon {
       },
       save: (saved) => writeWatchSaved(watchSavedFile, saved, log),
       saved: readWatchSaved(watchSavedFile, log),
+      // The Status tabs' lists of them (DR-0077 §21).
+      changed: () => refreshWatches(daemon.sessionStatus, daemon.sessions, log),
     }),
     watchFiles,
     watchOps: new Map(),
@@ -1681,6 +1687,11 @@ function registerSession(daemon: Daemon, id: SessionIdentity, client: ClientBuil
     relayRefold(daemon.transcriptRelay, id.sid);
   }
   if (isNewEntry) refreshInputReadiness(daemon.sessionStatus, daemon.sessions, daemon.log);
+  // The `owner: "cwd"` registrations its Status lists are those of its cwd
+  // (DR-0077 §21).
+  if (isNewEntry || location.cwd !== previousLocation.cwd) {
+    refreshWatches(daemon.sessionStatus, daemon.sessions, daemon.log);
+  }
   // Every way the daemon comes to know a session ends here (the agents poll and a hello alike), and so does a hello that names the transcript of a session that had none: the transcript is read whole once the daemon knows where it is.
   queueTranscriptFacts(daemon, entry);
   // Push ev:"peers" on: new sid registration (entry was just created above) or a
@@ -3044,6 +3055,7 @@ const IDENTITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
   "dir_tree",
   "session_launch",
   "session_kill",
+  "watch_user_abort",
   "session_restart",
   "session_rename",
   "user_prompt",
@@ -3597,14 +3609,7 @@ async function serveWatchOp(
         sendErr(conn, ErrorCode.not_found, watchNotFound(req.id));
         return;
       }
-      const entry = daemon.watches.get(req.id);
-      if (entry === undefined) {
-        // An `owner: "cwd"` one no run runs: nothing to stop.
-        daemon.watches.removeParked(req.id);
-      } else {
-        daemon.watches.remove(req.id, "abort");
-        await stopWatch(daemon, entry, "abort");
-      }
+      await abortWatch(daemon, req.id, "abort");
       send(conn, { ok: true, id: req.id });
       return;
     }
@@ -3638,13 +3643,62 @@ async function serveWatchOp(
  * its process runs, then the `owner: "cwd"` ones of the cwd it named (run by
  * another session, or by none). */
 function watchesInReach(daemon: Daemon, conn: Conn, runner: WatchRunner): WatchRecord[] {
-  const records = daemon.watches.ofOwner(runner.owner).map((entry) => entry.record);
-  const cwd = moduleCwdOf(conn);
+  return withCwdWatches(
+    daemon,
+    daemon.watches.ofOwner(runner.owner).map((entry) => entry.record),
+    moduleCwdOf(conn),
+  );
+}
+
+/** `records`, then the `owner: "cwd"` registrations of `cwd` not among them
+ * (none when the cwd is not known). */
+function withCwdWatches(daemon: Daemon, records: WatchRecord[], cwd: string): WatchRecord[] {
   if (cwd === "") return records;
   for (const { record } of daemon.watches.ofCwd(cwd)) {
     if (!records.some((known) => known.id === record.id)) records.push(record);
   }
   return records;
+}
+
+/** The registrations session `sid`'s Status lists, and its stop reaches
+ * (DR-0077 §21, 統括の判断): those the runs of the session run, then the
+ * `owner: "cwd"` ones of the cwd the session last named (DR-0034 §5), as the
+ * tool's `status` and `abort` reach them from a run of it. */
+function watchesOfSession(daemon: Daemon, sid: string): WatchRecord[] {
+  return withCwdWatches(
+    daemon,
+    daemon.watches.ofSession(sid).map((entry) => entry.record),
+    daemon.sessions.get(sid)?.meta.cwd ?? "",
+  );
+}
+
+/** watchesOfSession as the tool's `status` answers each (watchStatusOf),
+ * read for the Status tab. */
+function watchStatusesOfSession(daemon: Daemon, sid: string): WatchStatus[] {
+  return watchesOfSession(daemon, sid).flatMap((record) => {
+    const read = parseWith(WatchStatusSchema, watchStatusOf(record));
+    return read.ok ? [read.value] : [];
+  });
+}
+
+/** Stop registration `id` and remove it, for the tool's `abort` or the Web
+ * UI's stop (`user_abort`, DR-0077 §21): the module that runs it is told to
+ * stop it with `reason`, and adds the text that it ended; one no run runs (an
+ * `owner: "cwd"` one parked) goes at once, with nothing to tell. Not queued
+ * on the registration's work (queueWatchOp): the tool answers inside its
+ * hook budget, and a start queued meanwhile finds it gone (startWatchIn). */
+async function abortWatch(
+  daemon: Daemon,
+  id: string,
+  reason: "abort" | "user_abort",
+): Promise<void> {
+  const entry = daemon.watches.get(id);
+  if (entry === undefined) {
+    daemon.watches.removeParked(id);
+    return;
+  }
+  daemon.watches.remove(id, reason);
+  await stopWatch(daemon, entry, reason);
 }
 
 function watchNotFound(id: string): string {
@@ -4665,6 +4719,29 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         maybeBroadcastPeers(daemon);
       }
       send(conn, { ok: true, terminated: killed.terminated });
+      return;
+    }
+
+    case "watch_user_abort": {
+      // The Web UI's stop of a registration of the tool watch (DR-0077 §21):
+      // user role only, as session_kill. The registrations it reaches are
+      // those the session's Status lists; it stops one as the tool's `abort`
+      // does, with the reason the module's text of its end carries (WT-Q14).
+      if (conn.identity?.role !== "user") {
+        sendErr(conn, ErrorCode.bad_request, "op 'watch_user_abort' requires user role");
+        return;
+      }
+      if (!watchesOfSession(daemon, req.session_id).some((record) => record.id === req.id)) {
+        sendErr(
+          conn,
+          ErrorCode.not_found,
+          `登録 ${req.id} は、このセッションの Status の一覧 (実行している登録と、同じ cwd の owner "cwd" の登録) に無い`,
+        );
+        return;
+      }
+      daemon.log.info(`watch ${req.id} stopped from the Web UI of ${req.session_id}`);
+      await abortWatch(daemon, req.id, "user_abort");
+      send(conn, { ok: true, id: req.id });
       return;
     }
 

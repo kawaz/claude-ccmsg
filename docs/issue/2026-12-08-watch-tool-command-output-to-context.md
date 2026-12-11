@@ -312,4 +312,4 @@ interface StatusArgs {
 
 ## 次に行うこと
 
-- [DR-0077](../decisions/DR-0077-watch-tool.md) の実装の段階に沿って実装する
+- 実装の段 1〜6 は済み。残りは [DR-0077](../decisions/DR-0077-watch-tool.md) の段 3〜6 の「実機の確認の手順」(モデルの応答が要るため、kawaz の許可を取ってから行う) だけである

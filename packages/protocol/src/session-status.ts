@@ -6,6 +6,8 @@ import * as v from "valibot";
 import { AgyConversationSummarySchema } from "./agy-view.ts";
 import type { Output } from "./parse.ts";
 import { SessionTurnStateSchema } from "./sidecar.ts";
+import { WatchEndReasonSchema, WatchSpecSchema } from "./watch.ts";
+import { WatchNoticeKindSchema } from "./watch-notice.ts";
 
 /** DR-0020 Phase 1: folded current status of a session's transcript. */
 export const SessionTodoSchema = v.object({
@@ -430,6 +432,65 @@ export const SessionSubagentSchema = v.object({
 });
 export type SessionSubagent = Output<typeof SessionSubagentSchema>;
 
+/** A registration of the tool `watch` as its `status` answers it
+ * (watchStatusOf, DR-0077 §10): the record without what only the module
+ * reads, its times in ISO 8601, and its kind (`restart`'s value, with
+ * `every`'s interval) and phase. */
+export const WatchStatusSchema = v.object({
+  id: v.string(),
+  description: v.string(),
+  kind: v.picklist(["never", "on_error", "every"]),
+  every: v.optional(v.string()),
+  phase: v.picklist(["running", "failing", "waiting"]),
+  registration: WatchSpecSchema,
+  registered_at: v.string(),
+  cwd: v.string(),
+  /** The session that runs it, or ran it last while it waits for one. */
+  session_id: v.string(),
+  runs: v.number(),
+  failures: v.number(),
+  last_run: v.optional(
+    v.object({
+      started_at: v.string(),
+      ended_at: v.optional(v.string()),
+      exit_code: v.optional(v.nullable(v.number())),
+      signal: v.optional(v.string()),
+      timed_out: v.optional(v.literal(true)),
+      error: v.optional(v.string()),
+    }),
+  ),
+  last_notice: v.optional(
+    v.object({ at: v.string(), session_id: v.string(), delivered: v.boolean() }),
+  ),
+});
+export type WatchStatus = Output<typeof WatchStatusSchema>;
+
+/** How many characters of a notice's text the Status tab is sent: the whole
+ * text is the conversation's, and the snapshot carrying it goes out at each
+ * change of the fold. */
+export const WATCH_NOTICE_TEXT_MAX = 4096;
+
+/** How many registrations' notices the fold keeps, the newest. */
+export const MAX_WATCH_NOTICE_ITEMS = 32;
+
+/** The notices of one registration the transcript holds (DR-0077 §12,
+ * WT-Q11): named by its `description`, how many, and the last, its text cut
+ * at WATCH_NOTICE_TEXT_MAX characters (`truncated`). `ended` is the reason of
+ * the text that it ended, once one came. */
+export const SessionWatchNoticeSchema = v.object({
+  id: v.string(),
+  description: v.string(),
+  count: v.number(),
+  last: v.object({
+    at: v.string(),
+    kind: WatchNoticeKindSchema,
+    text: v.string(),
+    truncated: v.optional(v.literal(true)),
+  }),
+  ended: v.optional(WatchEndReasonSchema),
+});
+export type SessionWatchNotice = Output<typeof SessionWatchNoticeSchema>;
+
 export const SessionStatusSnapshotSchema = v.object({
   todos: v.array(SessionTodoSchema),
   workflows: v.array(SessionWorkflowStatusSchema),
@@ -476,5 +537,13 @@ export const SessionStatusSnapshotSchema = v.object({
    * (user_message). Absent for a session without the hooks module, or before
    * the module said. */
   subagents: v.optional(v.array(SessionSubagentSchema)),
+  /** The registrations of the tool `watch` the session's Status lists
+   * (DR-0077 §21): those it runs, then the `owner: "cwd"` ones of its cwd,
+   * each as `status` answers it. Left out when there are none. */
+  watches: v.optional(v.array(WatchStatusSchema)),
+  /** The notices of the tool `watch` the transcript holds, by registration,
+   * the one noticed last first (DR-0077 §12). Left out when there are
+   * none. */
+  watch_notices: v.optional(v.array(SessionWatchNoticeSchema)),
 });
 export type SessionStatusSnapshot = Output<typeof SessionStatusSnapshotSchema>;

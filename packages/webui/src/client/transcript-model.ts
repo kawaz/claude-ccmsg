@@ -34,6 +34,8 @@ import {
   parseDirectDeliveries,
   type ParseFailure,
   parseWith,
+  PluginNoteAttachmentSchema,
+  pluginNoteTexts,
   pushNotificationText,
   readSendResultText,
   queuedCommandPrompt,
@@ -2462,30 +2464,16 @@ function uuidOf(uuid: string | undefined): Pick<TurnLine, "uuid"> {
   return uuid !== undefined ? { uuid } : {};
 }
 
-/** A `plugin_note` attachment: a plugin's `$.session.append` into the main
- * thread. The harness writes the note's row twice: held (its text in
- * `heldContent`, `content` empty) when it is appended, and sent (the text in
- * `content`, `rowUuid` the row's own uuid) when a request carries it — both
- * naming the sent row by `rowUuid` (measured 2026-11-29, 4 notes of agy
- * responses, each held then sent). */
-const PluginNoteAttachmentSchema = v.looseObject({
-  type: v.literal("plugin_note"),
-  rowUuid: v.optional(v.string()),
-  content: v.array(v.string()),
-  heldContent: v.optional(v.array(v.string())),
-});
-
-/** The agy response (DR-0066 §7) a main thread's `plugin_note` row holds,
- * named by the note's `rowUuid` so its held and sent rows are one; null for
- * any other attachment. */
+/** The agy response (DR-0066 §7) a main thread's `plugin_note` row
+ * (PluginNoteAttachmentSchema) holds, named by the note's `rowUuid` so its
+ * held and sent rows are one; null for any other attachment. */
 function agyNoteOfAttachment(
   attachment: Attachment,
   uuid: string | undefined,
 ): Extract<Segment, { kind: "agy-response" }> | null {
   const read = parseWith(PluginNoteAttachmentSchema, attachment);
   if (!read.ok) return null;
-  const texts = read.value.content.length > 0 ? read.value.content : read.value.heldContent;
-  for (const text of texts ?? []) {
+  for (const text of pluginNoteTexts(read.value)) {
     const note = readAgyNote(text);
     if (note !== null) {
       return { kind: "agy-response", note, noteId: read.value.rowUuid ?? uuid ?? null };

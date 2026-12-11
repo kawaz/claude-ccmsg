@@ -118,6 +118,28 @@ export const AttachmentSchema = v.variant("type", [...KNOWN_ATTACHMENTS, OtherAt
 export type Attachment = Output<typeof AttachmentSchema>;
 export type KnownAttachment = Output<(typeof KNOWN_ATTACHMENTS)[number]>;
 
+/** A `plugin_note` attachment: a plugin's `$.session.append` into the main
+ * thread. The harness writes the note's row twice: held (its text in
+ * `heldContent`, `content` empty) when it is appended, and sent (the text in
+ * `content`, `rowUuid` the row's own uuid) when a request carries it — both
+ * naming the sent row by `rowUuid` (measured 2026-11-29, 4 notes of agy
+ * responses, each held then sent). Read from an attachment of a kind not
+ * known here (OtherAttachment), as the readers of a plugin's notes (the
+ * Timeline's agy responses, the Status tab's watch notices) do. */
+export const PluginNoteAttachmentSchema = v.looseObject({
+  type: v.literal("plugin_note"),
+  rowUuid: v.optional(v.string()),
+  content: v.array(v.string()),
+  heldContent: v.optional(v.array(v.string())),
+});
+export type PluginNoteAttachment = Output<typeof PluginNoteAttachmentSchema>;
+
+/** The texts of a plugin's note: those sent, or while it is held, those
+ * held. */
+export function pluginNoteTexts(note: PluginNoteAttachment): readonly string[] {
+  return note.content.length > 0 ? note.content : (note.heldContent ?? []);
+}
+
 const KNOWN_ATTACHMENT_TYPE_SET: ReadonlySet<string> = new Set<string>(KNOWN_ATTACHMENT_TYPES);
 
 /** Whether an attachment is of a kind read here (and so narrows by its

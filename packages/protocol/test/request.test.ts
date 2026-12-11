@@ -448,6 +448,13 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
       { op: "session_restart", session_id: SID, effort: "" },
     ],
   },
+  watch_user_abort: {
+    ok: { op: "watch_user_abort", session_id: SID, id: "w1" },
+    bad: [
+      { op: "watch_user_abort", session_id: SID, id: "a/b" },
+      { op: "watch_user_abort", id: "w1" },
+    ],
+  },
   session_rename: {
     ok: { op: "session_rename", session_id: SID, title: "t" },
     bad: [

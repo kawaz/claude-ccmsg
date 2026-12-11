@@ -204,6 +204,9 @@ export interface WatchRegistryDeps {
   save(saved: WatchSaved): boolean;
   /** What was kept on disk when the daemon started. */
   saved?: WatchSaved;
+  /** Told after each change of what it holds (and at each flush), for the
+   * lists the Web UI shows of it to follow (DR-0077 §21). */
+  changed?(): void;
 }
 
 /** What a report changed: the ids it took, the ids it could not take (a
@@ -358,12 +361,14 @@ export class WatchRegistry {
     };
   }
 
-  /** Write what is kept now, when it differs from what was last written. */
+  /** Write what is kept now, when it differs from what was last written,
+   * and tell that what it holds may have changed: a copy of a `"session_proc"`
+   * registration is not kept on disk, so the write does not say it. */
   #save(): void {
     const saved = this.#saved();
     const text = JSON.stringify(saved);
-    if (text === this.#lastSaved) return;
-    if (this.#deps.save(saved)) this.#lastSaved = text;
+    if (text !== this.#lastSaved && this.#deps.save(saved)) this.#lastSaved = text;
+    this.#deps.changed?.();
   }
 
   /** Write what is kept again, when the last write of it failed (each round
@@ -415,6 +420,12 @@ export class WatchRegistry {
    * its session's `status` lists and its `abort` reaches (統括の判断). */
   ofOwner(owner: WatchOwner): WatchEntry[] {
     return [...this.#entries.values()].filter((entry) => sameOwner(entry.runner.owner, owner));
+  }
+
+  /** The registrations the runs of session `sid` run, oldest first: with
+   * those of ofCwd, what the session's Status lists (DR-0077 §21). */
+  ofSession(sid: string): WatchEntry[] {
+    return [...this.#entries.values()].filter((entry) => entry.runner.sid === sid);
   }
 
   /** The `owner: "cwd"` registrations of `cwd` (a location, realpath'd),

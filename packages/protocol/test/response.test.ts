@@ -403,6 +403,7 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
     { ok: true, restarted: true, session_id: SID, exit_code: 0, stdout: "o", stderr: "" },
     { ok: true, restarted: true, session_id: SID, exit_code: 2, stdout: "", stderr: "e" },
   ],
+  watch_user_abort: [{ ok: true, id: "w1" }],
   session_rename: [
     { ok: true, title: "t", outcome: "renamed" },
     { ok: true, title: "t", outcome: "queued" },

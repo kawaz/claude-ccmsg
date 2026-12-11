@@ -14,8 +14,12 @@ import {
   isKnownTranscriptRow,
   isTeammateSpawnedResult,
   jsonText,
+  MAX_WATCH_NOTICE_ITEMS,
   MonitorToolResultSchema,
   parseWith,
+  PluginNoteAttachmentSchema,
+  pluginNoteTexts,
+  readWatchNotice,
   SendMessageToolResultSchema,
   TaskCreateToolResultSchema,
   TaskStopToolResultSchema,
@@ -23,6 +27,8 @@ import {
   ToolUseFilePathSchema,
   ToolUseSchema,
   TranscriptRowLineSchema,
+  WATCH_NOTICE_MARK,
+  WATCH_NOTICE_TEXT_MAX,
   WorkflowToolResultSchema,
   type AgentMeta,
   type AgentTreeGroups,
@@ -59,6 +65,8 @@ import {
   type ToolUseBlock,
   type TranscriptRow,
   type UserRow,
+  type SessionWatchNotice,
+  type WatchStatus,
 } from "@ccmsg/protocol";
 import {
   resolveTranscript,
@@ -132,6 +140,8 @@ const PREFILTER = [
   // this fold reads needs its own marker here.
   '"type":"edited_text_file"',
   '"type":"file"',
+  // The tool watch's notices, in a plugin's note (DR-0077 §12).
+  WATCH_NOTICE_MARK,
 ] as const;
 
 export function isSessionStatusCandidate(line: string): boolean {
@@ -195,7 +205,19 @@ export interface SessionStatusState {
    * Set by an `isApiErrorMessage` assistant row, cleared by the next real
    * assistant row (see classifyApiErrorRow). */
   apiError?: SessionApiError;
+  /** The tool watch's notices the transcript holds, by registration id, the
+   * one noticed last last (DR-0077 §12). At most MAX_WATCH_NOTICE_ITEMS. */
+  watchNotices: Map<string, SessionWatchNotice>;
+  /** The notes (`rowUuid`) of the watch notices folded lately: the harness
+   * writes a note's row when it is held and again when it is sent, which is
+   * the same notice. At most MAX_WATCH_NOTE_IDS, the oldest dropped. */
+  watchNoteIds: Set<string>;
 }
+
+/** How many notes the fold remembers to tell a note's sent row from a new
+ * notice. A note is sent with the next request, so its two rows stand a few
+ * rows apart; notices held meanwhile are few. */
+const MAX_WATCH_NOTE_IDS = 256;
 
 export function createSessionStatusState(
   containmentRoot?: string,
@@ -211,6 +233,8 @@ export function createSessionStatusState(
     containmentRoot,
     touchedFiles: new Map(),
     canonicalize,
+    watchNotices: new Map(),
+    watchNoteIds: new Set(),
   };
 }
 
@@ -672,7 +696,7 @@ function foldTaskReminder(state: SessionStatusState, items: readonly TaskReminde
  * path the transcript itself named. */
 function foldAttachment(state: SessionStatusState, row: AttachmentRow): boolean {
   const attachment = row.attachment;
-  if (!isKnownAttachment(attachment)) return false;
+  if (!isKnownAttachment(attachment)) return foldWatchNotice(state, row);
   switch (attachment.type) {
     case "task_reminder":
       return foldTaskReminder(state, attachment.content);
@@ -682,6 +706,54 @@ function foldAttachment(state: SessionStatusState, row: AttachmentRow): boolean 
     default:
       return false;
   }
+}
+
+/** `text` cut at WATCH_NOTICE_TEXT_MAX characters, not inside a character
+ * written as two. */
+function cutNoticeText(text: string): { text: string; truncated?: true } {
+  if (text.length <= WATCH_NOTICE_TEXT_MAX) return { text };
+  let end = WATCH_NOTICE_TEXT_MAX;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return { text: text.slice(0, end), truncated: true };
+}
+
+/** A plugin's note that is a notice of the tool watch (DR-0077 §12, WT-Q11):
+ * its registration's item, named by its `description`, counts it and keeps
+ * it as the last. The note's second row (held, then sent) is the same
+ * notice. The items past MAX_WATCH_NOTICE_ITEMS noticed earliest go. */
+function foldWatchNotice(state: SessionStatusState, row: AttachmentRow): boolean {
+  if (row.isSidechain) return false;
+  const read = parseWith(PluginNoteAttachmentSchema, row.attachment);
+  if (!read.ok) return false;
+  const noteId = read.value.rowUuid ?? row.uuid;
+  if (state.watchNoteIds.has(noteId)) return false;
+  let moved = false;
+  for (const text of pluginNoteTexts(read.value)) {
+    const notice = readWatchNotice(text);
+    if (notice === null) continue;
+    const before = state.watchNotices.get(notice.id);
+    state.watchNotices.delete(notice.id);
+    state.watchNotices.set(notice.id, {
+      id: notice.id,
+      description: notice.description,
+      count: (before?.count ?? 0) + 1,
+      last: { at: row.timestamp, kind: notice.kind, ...cutNoticeText(text) },
+      ...(notice.reason !== undefined ? { ended: notice.reason } : {}),
+    });
+    moved = true;
+  }
+  if (!moved) return false;
+  state.watchNoteIds.add(noteId);
+  for (const id of state.watchNoteIds) {
+    if (state.watchNoteIds.size <= MAX_WATCH_NOTE_IDS) break;
+    state.watchNoteIds.delete(id);
+  }
+  for (const id of state.watchNotices.keys()) {
+    if (state.watchNotices.size <= MAX_WATCH_NOTICE_ITEMS) break;
+    state.watchNotices.delete(id);
+  }
+  return true;
 }
 
 function applyTaskStop(
@@ -1186,6 +1258,9 @@ export async function snapshot(
       ? { agent_tree: agentTree }
       : {}),
     ...(workspaceFolders.length > 0 ? { workspace_folders: workspaceFolders } : {}),
+    ...(state.watchNotices.size > 0
+      ? { watch_notices: [...state.watchNotices.values()].reverse().map((item) => ({ ...item })) }
+      : {}),
   };
 }
 
@@ -1958,6 +2033,9 @@ interface StatusSubscription {
   /** The input readiness the last snapshot to them carried, so
    * refreshInputReadiness pushes only when it changed. */
   inputReadiness?: SessionInputReadiness["kind"];
+  /** The tool watch's registrations the last snapshot to them carried, as
+   * JSON, so refreshWatches pushes only when they changed. */
+  watches?: string;
   /** Tail of the serialized push queue for this session (see pushSnapshot). */
   pushChain: Promise<void>;
 }
@@ -1980,6 +2058,10 @@ export interface SessionStatusSnapshotSources {
   /** What also reads `sid`'s transcript when its status is a one-shot read
    * (a session that is not live, or whose fold has not landed). */
   oneShotReader?: (sid: string) => OneShotLineReader;
+  /** The registrations of the tool watch `sid`'s Status lists (DR-0077 §21):
+   * the daemon keeps them outside the transcript, read anew for each
+   * snapshot. */
+  watches?: (sid: string) => WatchStatus[];
 }
 
 /** Each source is absent where nothing can tell (tests of the fold alone). */
@@ -2248,11 +2330,19 @@ async function fullSnapshot(
   );
   const agy = (await store.agyConversations?.(sid)) ?? [];
   const readiness = store.inputReadiness?.(sid);
+  const watches = store.watches?.(sid) ?? [];
   return {
     ...data,
     ...(agy.length > 0 ? { agy_conversations: agy } : {}),
     ...(readiness !== undefined ? { input_readiness: readiness } : {}),
+    ...(watches.length > 0 ? { watches } : {}),
   };
+}
+
+/** The tool watch's registrations of `sid` as a snapshot carries them, as
+ * JSON: what refreshWatches compares. */
+function watchesText(snapshot: SessionStatusSnapshot): string {
+  return JSON.stringify(snapshot.watches ?? []);
 }
 
 /** Push the followed sessions whose input readiness moved since their last
@@ -2270,6 +2360,28 @@ export function refreshInputReadiness(
     if (readinessOf(sid).kind !== subscription.inputReadiness) {
       pushSnapshot(store, sessions, sid, log);
     }
+  }
+}
+
+/** Push the followed sessions whose list of the tool watch's registrations
+ * moved since their last snapshot (DR-0077 §21). Called on each change of the
+ * registrations: one a session runs moves its own list, and one of `owner:
+ * "cwd"` the list of every session of its cwd, which this finds by comparing
+ * each list rather than by who ran what. */
+export function refreshWatches(
+  store: SessionStatusStore,
+  sessions: SessionStatusLookup,
+  log?: TranscriptLog,
+): void {
+  const watchesOf = store.watches;
+  if (watchesOf === undefined) return;
+  for (const [sid, subscription] of store.subscriptions) {
+    const now = JSON.stringify(watchesOf(sid));
+    if (now === subscription.watches) continue;
+    // Taken as pushed now, so that the changes coming before the push lands
+    // do not each queue one more.
+    subscription.watches = now;
+    pushSnapshot(store, sessions, sid, log);
   }
 }
 
@@ -2312,6 +2424,7 @@ function pushSnapshot(
       const result = await getSessionStatus(store, sessions, sid);
       if (!result.ok) return;
       subscription.inputReadiness = result.data.input_readiness?.kind;
+      subscription.watches = watchesText(result.data);
       const line = wireLine({ ev: "session_status", sid, ...result.data });
       for (const conn of subscription.conns) conn.write(line);
     } catch (e: unknown) {
@@ -2382,6 +2495,7 @@ export async function subscribeSessionStatus(
     return result;
   }
   subscription.inputReadiness = result.data.input_readiness?.kind;
+  subscription.watches = watchesText(result.data);
   return result;
 }
 

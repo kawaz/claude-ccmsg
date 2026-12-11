@@ -34,6 +34,7 @@ export * from "./webui-url.ts";
 export * from "./workflow-run.ts";
 export * from "./sidecar.ts";
 export * from "./watch-child.ts";
+export * from "./watch-notice.ts";
 export * from "./peer-tools.ts";
 export * from "./peer-tools-text.ts";
 export * from "./permit-request.ts";

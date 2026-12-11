@@ -456,6 +456,11 @@ export interface WsHandle {
    * StatusPanel's 再起動). Slow: the kill grace and the launch command's
    * wait. */
   sessionRestart(sessionId: string, ask: SessionRestartAsk): Promise<ReplyOf<"session_restart">>;
+  /** Stop a registration of the tool watch the session's Status lists
+   * (DR-0077 §21, user role only — the Status tab's watch list): stopped as
+   * the tool's `abort` stops it, the session that ran it told with
+   * `reason: "user_abort"`. */
+  watchUserAbort(sessionId: string, id: string): Promise<ReplyOf<"watch_user_abort">>;
   /** Rename a session (DR-0047, user role only — the Sessions list's
    * title editor): the session's hooks module runs `/rename <title>`. The
    * reply's `outcome` is `renamed`, or `queued` when the session was
@@ -1523,6 +1528,7 @@ export function createWsClient(
       }),
     sessionRestart: (sessionId, ask) =>
       send({ op: "session_restart", session_id: sessionId, ...ask }),
+    watchUserAbort: (sessionId, id) => send({ op: "watch_user_abort", session_id: sessionId, id }),
     sessionRename: (sessionId, title) =>
       send(
         { op: "session_rename", session_id: sessionId, title },

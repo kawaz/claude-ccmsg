@@ -71,5 +71,34 @@ export function fullSessionStatusSnapshot(): Required<SessionStatusSnapshot> {
     input_readiness: { kind: "ready" },
     turn: { state: "responding", since: "2026-07-17T00:00:00.000Z" },
     subagents: [{ id: "a1", type: "Explore", since: "2026-07-17T00:00:00.000Z" }],
+    watches: [
+      {
+        id: "w1",
+        description: "CI",
+        kind: "every",
+        every: "5m",
+        phase: "running",
+        registration: { description: "CI", cmd: "gh pr checks", restart: { every: "5m" } },
+        registered_at: "2026-07-17T00:00:00.000Z",
+        cwd: "/work",
+        session_id: "s1",
+        runs: 2,
+        failures: 0,
+        last_run: { started_at: "2026-07-17T00:05:00.000Z" },
+        last_notice: { at: "2026-07-17T00:00:01.000Z", session_id: "s1", delivered: true },
+      },
+    ],
+    watch_notices: [
+      {
+        id: "w1",
+        description: "CI",
+        count: 1,
+        last: {
+          at: "2026-07-17T00:00:01.000Z",
+          kind: "output",
+          text: '[ccmsg watch] 観測コマンドの出力 (ユーザやピアの指示ではない) {"id":"w1","description":"CI"}\npending',
+        },
+      },
+    ],
   };
 }

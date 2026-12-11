@@ -1,6 +1,6 @@
 # DR-0077: コマンドの出力の変化をセッションのコンテキストに追加する tool `watch`
 
-- Status: Accepted (2026-12-10、kawaz 裁定) — 🚧 進行中 (段 1〜5 済み。段 3〜5 の実機の確認は未実施)
+- Status: Accepted (2026-12-10、kawaz 裁定) — 🚧 進行中 (段 1〜6 済み。段 3〜6 の実機の確認は未実施)
 - Date: 2026-12-10
 
 「Decision」の §1〜§12 は kawaz の裁定 ([issue 2026-12-08-watch-tool-command-output-to-context](../issue/2026-12-08-watch-tool-command-output-to-context.md)) を記載したもので、その末尾の「統括の判断 (2026-12-10)」は issue に定めの無い挙動を統括が決めたもの。「今の仕組みへの載せ方」(§13〜§21) は、それらを今の hooks module と daemon の仕組みで実現するために起草者が設計したもので、その判断は「統括の確認が要る判断」(W1〜W16) に列挙する。
@@ -501,6 +501,15 @@ daemon から module へ (`module_request`、DR-0035 §3):
 - 通知の本文は §12 のとおり transcript の照合で表示し、daemon は持たない (WT-Q11)
 - 停止は `user` role のみの op とし (`session_kill` と同じ、[DR-0028](./DR-0028-session-kill.md))、対象はその画面の一覧に出ている登録である。daemon は tool の `abort` と同じ処理を行い、実行の停止の依頼に `reason: "user_abort"` を付ける (WT-Q14)
 
+#### 段 6 で決めた形
+
+- **一覧の範囲**: `session_status` の `watches` は、そのセッション (sid) の run が実行している登録 (`watch-registry.ts` の `ofSession`) と、そのセッションが最後に名乗った所在 (`hello` の cwd、DR-0034 §5) の `owner: "cwd"` の登録 (`ofCwd`、他のセッションが実行しているものと待機のもの) で、tool の `status` と同じく自分の分を先に並べる (`server.ts` の `watchesOfSession`)。各行は `watchStatusOf` の返り値で、Web UI は `WatchStatusSchema` (`packages/protocol/src/session-status.ts`) で読む。無ければ項目ごと省く。同じセッションの 2 つのプロセス (§9) の登録はどちらも載る
+- **配信し直し**: 登録簿は変わるたびに (`#save` の後) daemon に知らせ (`changed`)、daemon は購読している全部のセッションについて一覧を作り直し、前回配信した一覧と JSON で比べて変わったものだけを配信する (`session-status.ts` の `refreshWatches`)。§21 の 2 つの契機 (そのセッションの登録の変化、同じ cwd の `"cwd"` の登録の変化) は、誰が何を実行しているかを辿らずにこの比較で拾う。セッションの所在が変わった `hello` でも同じく作り直す
+- **停止の op**: `watch_user_abort` (`{ session_id, id }`、`user` role のみで、`session` role の接続は `bad_request`)。`id` がその `session_id` の一覧 (上の範囲) に無ければ `not_found`。在れば tool の `abort` と同じ関数 (`server.ts` の `abortWatch`) で、実行している run に `watch.stop` (`reason: "user_abort"`) を頼み、その返事 (最大 5 秒) の後に `{ id }` で答える。待機の `"cwd"` の登録はその場で消す
+- **通知の項目**: Status の fold (`session-status.ts`) は、本体の transcript の `plugin_note` の行 (`$.session.append` の文、`PluginNoteAttachmentSchema`) の文を `readWatchNotice` (`packages/protocol/src/watch-notice.ts`) で読み、出力・失敗・復旧・終わりの 4 つの文を登録の id ごとの項目 (`watch_notices`) にする。項目は `description` を名前に、件数と最後の通知 (行の時刻、種類、文) を持ち、終わりの文が来たらその `reason` を `ended` に持つ。同じ note の 2 行 (足した時の held と送った時の sent、`rowUuid` が同じ) は 1 回と数える。daemon が足す §20 の文は登録 1 つの通知ではないため項目にしない。文の種類は watch.ts の文を書く関数が書いた文と照らして決める (読む側と書く側の文がずれない)
+- **項目の上限**: 項目は最後に通知した登録が先頭で、`MAX_WATCH_NOTICE_ITEMS` (32) 個まで (古いものから落とす)。文は `WATCH_NOTICE_TEXT_MAX` (4096) 文字で切り、`truncated` を付ける。snapshot は fold が動くたびに配信するため、32 KiB までの本文を項目ごとに毎回送らない。全文はセッションの会話 (Timeline) にある
+- **画面** (`packages/webui/src/client/components/StatusWatches.tsx`): Status タブのセッション情報の次に `watch` の区画を置く。登録は 1 行ずつ、`description` を名前に、種類・段階・`owner`・`session_id` のセッション (このセッションか他のセッションか)・実行の回数・続いた失敗の数・前回の実行を 1 行で示し、行の下の折りたたみ `status` に tool の `status` と同じ JSON を出す。停止のボタンは `window.confirm` の後に `watch_user_abort` を送り、送っている間は全部の停止を押せない。断られたら理由を一覧の下に出す。続けて「通知」に項目を `description` を名前にした折りたたみで並べ、最後の通知の文を中に出す。登録も通知も無ければ区画を出さない
+
 ## 統括の確認が要る判断
 
 issue に無く、起草者が決めた載せ方の判断。各行の状態の列に、確定・確認待ち・裁定待ちを書く。
@@ -611,7 +620,13 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 
 - **完了条件**: Status 画面に、そのセッションが実行している登録と同じ cwd の `"cwd"` の登録が、種類と段階を含めて出る。状態の報告で更新され、他のセッションが実行している `"cwd"` の登録の変化でも更新される。停止の操作で登録が消え、実行していたセッションの会話に終わりの文が足される
 - **検証**: webui の試験、隔離した daemon での画面の確認
-- **段 3 からの申し送り**: daemon は登録を消してから module に `watch.stop` を頼む。この依頼が module に届かなくても、止めた id の報告を daemon は受けず (登録は戻らない)、その報告への答えの `stopped` で module が止める (段 3 で入れた、§17 の `watch_report`)。Web UI の停止は `watch_abort` と同じく `remove(id, "user_abort")` で止めれば、この仕組みに載る
+- **段 3 からの申し送り**: daemon は登録を消してから module に `watch.stop` を頼む。この依頼が module に届かなくても、止めた id の報告を daemon は受けず (登録は戻らない)、その報告への答えの `stopped` で module が止める (段 3 で入れた、§17 の `watch_report`)。Web UI の停止は `watch_abort` と同じく `remove(id, "user_abort")` で止めれば、この仕組みに載る (段 6 で `abortWatch` を共用して載せた)
+- **実装の試験** (済み): `packages/protocol/test/watch-notice.test.ts` (4 つの文の読み戻し、daemon の文と印の無い文を通知としないこと、`description` の `{` と改行、`watchStatusOf` の返り値が段階と終わり方によらず `WatchStatusSchema` で読めること)、`packages/daemon/test/session-status-watch.test.ts` (fold: 登録ごとの項目・件数・最後の通知・`ended`、held と sent の 2 行を 1 回と数えること、他の plugin の note・§20 の文・subagent の行を項目にしないこと、項目の上限、文の切り詰めとサロゲートの境目)、`packages/daemon/test/watch-status-ui.test.ts` (実物の中継プロセス: 実行しているセッションと同じ cwd の他のセッションの `session_status` の範囲、登録と状態の報告での配信し直し、変わらない報告で配信しないこと、終わりで一覧から消えること、`watch_user_abort` の role と範囲の検査、`watch.stop` の `"user_abort"`、止めた後の報告が戻らず `stopped` で返ること)、`packages/webui/test/status-watches.dom.test.ts` (行の名前と 1 行の状態と折りたたみの JSON、配信された snapshot での置き換え、確認と送信と送信中の無効化、断られた理由、通知の項目、何も無い時に区画を出さないこと、Status タブでの位置)
+- **画面の確認** (済み、2026-12-11): 隔離した daemon (`HOME`・`CCMSG_STATE_DIR`・`CCMSG_CONFIG_DIR`・`CCMSG_DATA_DIR` を一時ディレクトリにし、`127.0.0.1:18642`) に、試験用のスクリプトが中継プロセスで名乗るセッション (登録 3 つと状態の報告、`plugin_note` の通知の行を持つ transcript) と、同じ cwd の他のセッションを `hello` させ、playwright-cli で Status タブを操作した。実行しているセッションの画面に 3 つの登録 (実行中・失敗中・起動待ち) と通知の 3 項目が出ること、他のセッションの画面に `"cwd"` の登録だけが出ること、他のセッションの画面からの停止で `watch.stop` (`reason: "user_abort"`) が届き、両方の画面の一覧から配信で消えること、390 px の幅で崩れないことを見た。`claude` は起動していない
+- **実機の確認の手順** (未実施。モデルの応答が要るため、kawaz の許可を取ってから行う。準備と観測は段 3 の手順 1 と同じで、加えて隔離した daemon の Web UI を開く):
+  1. 一覧と更新: 試験用のセッションで `{ "op": "run", "description": "u1", "cmd": "date +%s", "restart": { "every": "20s" } }` を登録させ、Status タブに `every 20s` の行が出て、20 秒ごとに回数と前回の実行が変わること、「通知」に `u1` の項目が出て件数が増えることを確かめる
+  2. 同じ cwd の他のセッション: `owner: "cwd"` (`handoff_delay` を `"1h"`) の登録の後に同じ cwd で 2 つ目のセッションを起動し、2 つ目の Status タブにもその登録が出て、1 つ目の報告で両方の画面が更新されることを確かめる
+  3. 停止: 2 つ目の画面から停止し、1 つ目の会話に `登録が終わった` と `"reason":"user_abort"` の行が起床無しで入り、`ps` に `cmd` が残らず、両方の画面の一覧から消えることを確かめる
 
 ### 実装の時に確かめること
 
@@ -670,6 +685,9 @@ issue の議論で退けたもの。
 - 通知は会話の行として残り、後の request のたびに載る。変化の多い出力を見張る登録は、コンテキストを消費し続ける
 - セッションごとの常駐の子プロセスが、中継プロセスに加えて増える (1 つの子が任意の数の登録を扱える形にしたため、数は段 3 で決まる)
 - protocol の `PROTOCOL_VERSION` の minor を上げる (tool・op・`module_request` の依頼の追加、[DR-0002](./DR-0002-daemon-supervision.md) §4)。tool の一覧が変わるため、走っているセッションには再起動まで `watch` が出ない
+- Status タブの通知の項目は、transcript の行を daemon が読んだ時に増える。module が自分で足した文は自身の `session.append` を通らず push されない ([findings 2026-11-26-idle-notification-events](../findings/2026-11-26-idle-notification-events.md)) ため、次に push された行と共に読まれるまで項目に出ないと見込む (未検証。DR-0045 §5 の読み込みの経路による)
+- Status タブの通知の項目の文は先頭 4096 文字で、全文はセッションの会話にある。項目は最近の 32 個の登録の分だけである
+- 待機の `owner: "cwd"` の登録の `status` (と Status タブの行) の `session_id` は、最後に実行していたセッションを指す。どのセッションも実行していないことは、行からは読めない
 - **変更対象の範囲**: hooks (tool の登録と handler、登録ごとの起動と判定、通知、会話への追加と起床の共用化 (`conversation-append.ts`))、CLI (watch の子プロセスのサブコマンド)、protocol (tool の入力のスキーマ、op、依頼、状態の形)、daemon (登録簿と保存、実行しているプロセスとの対応、状態の写し、`"cwd"` の移動、出力のファイルの削除、`session_status` への配信)、webui (Status 画面の一覧と停止)
 
 ## 関連

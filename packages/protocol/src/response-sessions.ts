@@ -366,6 +366,14 @@ export const SessionRenameResponseSchema = v.object({
 });
 export type SessionRenameResponse = Output<typeof SessionRenameResponseSchema>;
 
+/** Payload of a watch_user_abort (DR-0077 §21): the registration `id` is
+ * stopped and removed. */
+export const WatchUserAbortResponseSchema = v.object({
+  ok: v.literal(true),
+  id: v.string(),
+});
+export type WatchUserAbortResponse = Output<typeof WatchUserAbortResponseSchema>;
+
 /** Why a user_prompt did not reach the session (DR-0035 §5). Nothing is
  * sent by another route in any of these cases.
  *
