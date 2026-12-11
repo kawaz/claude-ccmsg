@@ -4,8 +4,8 @@
 //
 // 保証内容:
 //   - subagent / teammate の呼び出しは、daemon に何も頼まず「main のセッションだけ」と返す
-//   - scope が "process" でない登録と、登録の時点のエラー (every が 1 秒未満) は、daemon に
-//     頼まずに断る
+//   - scope が "cwd" の登録と、登録の時点のエラー (every が 1 秒未満) は、daemon に
+//     頼まずに断る。scope が "session" の登録は daemon に頼む
 //   - run は daemon の watch_run で id と置き場を受けてから、watch の子プロセスを開いて
 //     start (id・cmd・cwd・置き場・boundary・状態の JSON) を書く
 //   - 子の出力の 1 回分は、`[ccmsg watch]` の封筒を付けて本体の会話に足され、turn の外なら
@@ -18,8 +18,12 @@
 //   - 子に start を書けなかった回は起動しなかった回 (失敗) として数え、その子には以後起動を
 //     書かず、次の起動で別の子を開く
 //   - daemon が報告への答えで止めたと言った登録は、watch.stop と同じく止めて終わりの文を足す
+//   - scope が "session" の登録は、daemon が登録を受けたら "process" と同じく実行を始める
+//   - 同じセッションの登録を別のプロセスが実行している間、daemon が断った run / abort / status は、
+//     その文言を返して何もしない (子を開かず、会話にも足さない)
+//   - resume したプロセスへの watch.start (同じ session id の写し) は、実行の回数を続ける
 import { describe, expect, test } from "bun:test";
-import type { JsonObject } from "@ccmsg/protocol";
+import type { JsonObject, WatchRecord } from "@ccmsg/protocol";
 import type { Engine } from "./engine.ts";
 import { type FakePipe, fakePipes } from "./fake-pipe.ts";
 import { startPipe, whenNamed } from "./module-pipe.ts";
@@ -50,8 +54,14 @@ function engine(options: { socket?: boolean } = {}) {
   const clock = { now: Date.parse("2026-12-11T00:00:00Z") };
   let ids = 0;
   /** How many writes to the watch child to refuse; which records the
-   * daemon answers a report with as stopped. */
-  const control: { refuseChildSends: number; stopped: { id: string; reason: string }[] } = {
+   * daemon answers a report with as stopped; the refusal the daemon answers
+   * run, abort and status with (another process runs the session's
+   * registrations). */
+  const control: {
+    refuseChildSends: number;
+    stopped: { id: string; reason: string }[];
+    refusal?: { code: string; msg: string };
+  } = {
     refuseChildSends: 0,
     stopped: [],
   };
@@ -65,6 +75,13 @@ function engine(options: { socket?: boolean } = {}) {
       return;
     }
     if (request.op !== "module_hello" && request.op !== "sidecar_reply") asked.push(request);
+    if (
+      control.refusal !== undefined &&
+      (request.op === "watch_run" || request.op === "watch_abort" || request.op === "watch_status")
+    ) {
+      answer(pipe, request, { ok: false, error: control.refusal });
+      return;
+    }
     switch (request.op) {
       case "watch_run":
         answer(pipe, request, {
@@ -204,11 +221,11 @@ describe("who may call it", () => {
     expect(e.asked).toEqual([]);
   });
 
-  test('a scope other than "process", and an every under 1 s, are refused here', async () => {
+  test('a scope "cwd", and an every under 1 s, are refused here', async () => {
     const e = engine();
     await named(e);
-    expect(await watchTool(e.$, e.state, { ...RUN, lifetime: { scope: "session" } })).toBe(
-      'lifetime.scope "session" はまだ使えない (今は "process" のみ)。何もしていない',
+    expect(await watchTool(e.$, e.state, { ...RUN, lifetime: { scope: "cwd" } })).toBe(
+      'lifetime.scope "cwd" はまだ使えない (今は "process" と "session")。何もしていない',
     );
     expect(await watchTool(e.$, e.state, { ...RUN, restart: { every: "500ms" } })).toContain(
       '"1s" 以上',
@@ -416,5 +433,70 @@ describe("the daemon's requests and the report again", () => {
     const e = engine();
     await named(e);
     expect(await watchTool(e.$, e.state, { op: "status" })).toBe('[{"id":"w1","phase":"waiting"}]');
+  });
+});
+
+describe('scope "session"', () => {
+  test("is registered with the daemon and run as a process one is", async () => {
+    const e = engine();
+    await named(e);
+    const run = { ...RUN, lifetime: { scope: "session" } };
+    expect(await watchTool(e.$, e.state, run)).toBe('{"id":"w1"}');
+    await settle();
+    expect(e.asked[0]).toMatchObject({ op: "watch_run", spec: { lifetime: { scope: "session" } } });
+    expect(e.childLines[0]).toMatchObject({ op: "start", id: "w1", dir: DIR });
+  });
+
+  test("while another process runs the session's registrations, the daemon's refusal is said and nothing is done", async () => {
+    const e = engine();
+    await named(e);
+    const msg =
+      "同じセッションの watch の登録を別のプロセス (pid 4243) が実行しているので、このプロセスからは使えない (そのプロセスが終わると使える)";
+    e.control.refusal = { code: "conflict", msg };
+    expect(await watchTool(e.$, e.state, { ...RUN, lifetime: { scope: "session" } })).toBe(
+      `登録できなかった: ${msg}`,
+    );
+    expect(await watchTool(e.$, e.state, { op: "abort", id: "w1" })).toBe(`止めなかった: ${msg}`);
+    expect(await watchTool(e.$, e.state, { op: "status" })).toBe(`状態を返せなかった: ${msg}`);
+    await settle();
+    expect(e.childLines).toEqual([]);
+    expect(e.appended).toEqual([]);
+  });
+
+  test("a resumed process's watch.start of its session's record goes on counting its runs", async () => {
+    const e = engine();
+    await named(e);
+    const record: WatchRecord = {
+      id: "w8",
+      spec: {
+        description: "d",
+        cmd: "date",
+        restart: { every: "5m" },
+        lifetime: { scope: "session" },
+      },
+      registered_at: Date.parse("2026-12-10T00:00:00Z"),
+      cwd: "/work",
+      dir: DIR,
+      session_id: SID,
+      runs: 4,
+      failures: 0,
+      fail_noticed: 0,
+      hash: "b".repeat(64),
+      last_run: {
+        started_at: Date.parse("2026-12-10T23:00:00Z"),
+        ended_at: Date.parse("2026-12-10T23:00:01Z"),
+        code: 0,
+        signal: null,
+      },
+    };
+    const reply = await replyTo(e.$, e.state, SID, e.state.generation, {
+      v: 1,
+      op: "watch.start",
+      id: "q9",
+      args: { record },
+    });
+    expect(reply).toEqual({ id: "q9", ok: true, result: { outcome: "started" } });
+    await settle();
+    expect(e.childLines[0]).toMatchObject({ op: "start", id: "w8", state: { runs: 4 } });
   });
 });

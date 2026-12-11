@@ -30,7 +30,12 @@ const B: WatchRunner = { owner: { pid: 20, startedAt: 2_000 }, sid: "s-b", runId
 
 function registry(): WatchRegistry {
   let n = 0;
-  return new WatchRegistry({ now: () => 5_000, newId: () => `w${String(++n)}` });
+  return new WatchRegistry({
+    now: () => 5_000,
+    newId: () => `w${String(++n)}`,
+    dirOf: (owner) => `/s/${String(owner.pid)}-${String(owner.startedAt)}`,
+    save: () => {},
+  });
 }
 
 describe("WatchRegistry", () => {

@@ -1,0 +1,299 @@
+// The tool watch's `scope: "session"` registrations on modules' pipes
+// (DR-0077 §9, §17, §18), against the real pipe (`ccmsg sidecar pipe`). The
+// first process of the session is this test process; the second is a shell
+// that runs its pipe, so the pipe's parent is another process. Both have a
+// `sessions/<pid>.json` of the same session, written as Claude Code does.
+// That a process ended is told the daemon as one round of the agents poll
+// does (endWatchesOfEndedProcesses): its pid listed with another start.
+//
+// 保証内容:
+//   - watch_run は scope が "session" の登録を受け、実行している run と共に state dir に保存する
+//   - 同じ session id の 2 つ目のプロセスからの watch_run / watch_abort / watch_status は、
+//     別のプロセスが実行している旨の conflict で断る
+//   - 1 つ目のプロセスの中継プロセスの接続が切れても、生きている間は登録は 2 つ目へ移らない
+//   - 1 つ目のプロセスが終わると、2 つ目のプロセスの run に watch.start で登録を渡し (出力の
+//     ファイルの置き場は 2 つ目のプロセスのもの)、2 つ目からの呼び出しを受ける
+//   - daemon を起こし直しても保存した登録が戻る: 同じ run の名乗り直しでは移らず、2 つ目の
+//     プロセスは断られ、1 つ目が終わったら 2 つ目へ渡る
+//   - 実行していたプロセスが終わった後に resume したプロセスは、名乗った時に登録を受け取る
+import { describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  JsonObjectSchema,
+  jsonText,
+  parseWith,
+  PROTOCOL_VERSION,
+  type WatchSpec,
+} from "@ccmsg/protocol";
+import { endWatchesOfEndedProcesses } from "../src/server.ts";
+import { type InProcessDaemon, startInProcessDaemon, stopInProcessDaemon } from "./helpers.ts";
+
+const CLI = fileURLToPath(new URL("../../cli/src/index.ts", import.meta.url));
+const SID = "0c000000-0000-4000-8000-0000000000bb";
+const LineSchema = jsonText(JsonObjectSchema);
+const SPEC: WatchSpec = {
+  description: "d",
+  cmd: "date",
+  restart: { every: "5m" },
+  lifetime: { scope: "session" },
+};
+
+type Line = Record<string, unknown>;
+
+/** A module's pipe to the daemon at `stateDir`: run by this process, or
+ * (`viaShell`) by a shell, which is then the pipe's parent process. */
+function openPipe(stateDir: string, options: { viaShell?: boolean } = {}) {
+  const argv = [process.execPath, CLI, "sidecar", "pipe"];
+  const proc = Bun.spawn(
+    options.viaShell === true ? ["/bin/sh", "-c", '"$@"; exit 0', "sh", ...argv] : argv,
+    {
+      env: { ...process.env, CCMSG_STATE_DIR: stateDir },
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const waiting = new Map<string, (line: Line) => void>();
+  const pushes: Line[] = [];
+  const pushWaiters: ((line: Line) => void)[] = [];
+  let sent = 0;
+  void (async () => {
+    const decoder = new TextDecoder();
+    let buffered = "";
+    for await (const chunk of proc.stdout) {
+      buffered += decoder.decode(chunk, { stream: true });
+      for (;;) {
+        const at = buffered.indexOf("\n");
+        if (at < 0) break;
+        const read = parseWith(LineSchema, buffered.slice(0, at));
+        buffered = buffered.slice(at + 1);
+        if (!read.ok) continue;
+        const line: Line = read.value;
+        const id = line.request_id;
+        if (typeof id === "string" && waiting.has(id)) {
+          waiting.get(id)?.(line);
+          waiting.delete(id);
+        } else if (line.ev !== undefined) {
+          const waiter = pushWaiters.shift();
+          if (waiter !== undefined) waiter(line);
+          else pushes.push(line);
+        }
+      }
+    }
+  })();
+  return {
+    pid: proc.pid,
+    ask(request: object): Promise<Line> {
+      sent += 1;
+      const id = `m${String(sent)}`;
+      const reply = new Promise<Line>((resolve) => waiting.set(id, resolve));
+      void proc.stdin.write(`${JSON.stringify({ ...request, request_id: id })}\n`);
+      void proc.stdin.flush();
+      return reply;
+    },
+    nextPush(): Promise<Line> {
+      const pushed = pushes.shift();
+      if (pushed !== undefined) return Promise.resolve(pushed);
+      return new Promise((resolve) => pushWaiters.push(resolve));
+    },
+    async close(): Promise<void> {
+      await proc.stdin.end();
+      await proc.exited;
+    },
+  };
+}
+type Pipe = ReturnType<typeof openPipe>;
+
+/** The session's two processes' records in a config dir of `base`: this
+ * process's now, a shell's when its pipe is opened. */
+function sessionFiles(base: string) {
+  const configDir = path.join(base, "module-config");
+  fs.mkdirSync(path.join(configDir, "sessions"), { recursive: true });
+  const write = (pid: number): number => {
+    const startedAt = Date.now();
+    fs.writeFileSync(
+      path.join(configDir, "sessions", `${String(pid)}.json`),
+      JSON.stringify({ pid, sessionId: SID, cwd: "/tmp", startedAt }),
+    );
+    return startedAt;
+  };
+  const name = (runId: string): object => ({
+    op: "module_hello",
+    sid: SID,
+    protocol: PROTOCOL_VERSION,
+    config_dir: configDir,
+    run_id: runId,
+    started_at: Date.now(),
+    takes_requests: true,
+  });
+  return { configDir, write, name };
+}
+
+/** The `module_request` push of `op` next on `pipe`, answered `outcome`. */
+async function answerNext(pipe: Pipe, op: string, outcome: string): Promise<Line> {
+  for (;;) {
+    const push = await pipe.nextPush();
+    if (push.ev !== "module_request") continue;
+    const read = parseWith(LineSchema, JSON.stringify(push.request));
+    if (!read.ok || read.value.op !== op) continue;
+    const request = read.value;
+    await pipe.ask({
+      op: "sidecar_reply",
+      reply: { id: request.id, ok: true, result: { outcome } },
+    });
+    const args = parseWith(LineSchema, JSON.stringify(request.args));
+    if (!args.ok) throw new Error(args.failure.summary);
+    return args.value;
+  }
+}
+
+/** One round of the agents poll that finds this process (the first of the
+ * session) ended: its pid listed with another start. */
+function firstEnded(ctx: InProcessDaemon, configDir: string, startedAt: number): void {
+  endWatchesOfEndedProcesses(ctx.daemon, [
+    { sessionId: "another", pid: process.pid, startedAt: startedAt + 1, configDir },
+  ]);
+}
+
+function dirOf(ctx: InProcessDaemon, pid: number, startedAt: number): string {
+  return path.join(ctx.daemon.paths.stateDir, "watch", `${String(pid)}-${String(startedAt)}`);
+}
+
+function savedOf(ctx: InProcessDaemon): Line {
+  const read = parseWith(
+    LineSchema,
+    fs.readFileSync(path.join(ctx.daemon.paths.stateDir, "watch", "registrations.json"), "utf8"),
+  );
+  if (!read.ok) throw new Error(read.failure.summary);
+  return read.value;
+}
+
+const CONFLICT = { ok: false, error: { code: "conflict" } };
+
+describe('scope "session"', () => {
+  test("saved, refused to the second process, moved to it when the first ends", async () => {
+    const ctx = await startInProcessDaemon();
+    const files = sessionFiles(ctx.base);
+    const firstStart = files.write(process.pid);
+    const first = openPipe(ctx.daemon.paths.stateDir);
+    const second = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      expect((await first.ask(files.name("a1"))).ok).toBe(true);
+      const run = await first.ask({ op: "watch_run", spec: SPEC, cwd: "/w" });
+      expect(run).toMatchObject({ ok: true, dir: dirOf(ctx, process.pid, firstStart) });
+      const id = String(run.id);
+      expect(savedOf(ctx)).toMatchObject({
+        watches: [
+          {
+            record: { id, spec: SPEC, session_id: SID },
+            runner: { pid: process.pid, started_at: firstStart, sid: SID, run_id: "a1" },
+          },
+        ],
+        stopped: [],
+      });
+
+      const secondStart = files.write(second.pid);
+      expect((await second.ask(files.name("b1"))).ok).toBe(true);
+      const refused = await second.ask({ op: "watch_run", spec: SPEC, cwd: "/w" });
+      expect(refused).toMatchObject(CONFLICT);
+      expect(JSON.stringify(refused)).toContain(
+        `同じセッションの watch の登録を別のプロセス (pid ${String(process.pid)}) が実行している`,
+      );
+      expect(await second.ask({ op: "watch_status" })).toMatchObject(CONFLICT);
+      expect(await second.ask({ op: "watch_abort", id })).toMatchObject(CONFLICT);
+      expect(await first.ask({ op: "watch_status" })).toMatchObject({ watches: [{ id }] });
+
+      // The first process's pipe closes (its sidecar opened again, the
+      // daemon stopping): the process lives, so nothing moves.
+      await first.close();
+      endWatchesOfEndedProcesses(ctx.daemon, [
+        { sessionId: SID, pid: process.pid, startedAt: firstStart, configDir: files.configDir },
+      ]);
+      expect(ctx.daemon.watches.get(id)?.runner.owner.pid).toBe(process.pid);
+      expect(await second.ask({ op: "watch_status" })).toMatchObject(CONFLICT);
+
+      // The first process ends: the second is asked to start it.
+      firstEnded(ctx, files.configDir, firstStart);
+      const start = await answerNext(second, "watch.start", "started");
+      expect(start).toMatchObject({
+        record: { id, spec: SPEC, session_id: SID, dir: dirOf(ctx, second.pid, secondStart) },
+      });
+      expect(fs.existsSync(dirOf(ctx, second.pid, secondStart))).toBe(true);
+      expect(await second.ask({ op: "watch_status" })).toMatchObject({
+        ok: true,
+        watches: [{ id }],
+      });
+      expect(savedOf(ctx)).toMatchObject({
+        watches: [{ record: { id }, runner: { pid: second.pid, run_id: "b1" } }],
+      });
+    } finally {
+      await first.close();
+      await second.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("a daemon started again holds what was saved", async () => {
+    const first = await startInProcessDaemon();
+    const files = sessionFiles(first.base);
+    const firstStart = files.write(process.pid);
+    const before = openPipe(first.daemon.paths.stateDir);
+    let id: string;
+    try {
+      await before.ask(files.name("a1"));
+      id = String((await before.ask({ op: "watch_run", spec: SPEC, cwd: "/w" })).id);
+    } finally {
+      await before.close();
+      await stopInProcessDaemon(first, { keepBase: true });
+    }
+    const ctx = await startInProcessDaemon({ base: first.base });
+    const again = openPipe(ctx.daemon.paths.stateDir);
+    const second = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      expect(ctx.daemon.watches.get(id)?.record.spec).toEqual(SPEC);
+      // The second process names itself before the first: it is refused.
+      const secondStart = files.write(second.pid);
+      expect((await second.ask(files.name("b1"))).ok).toBe(true);
+      expect(await second.ask({ op: "watch_status" })).toMatchObject(CONFLICT);
+      // The first names itself again as the same run: it goes on with it.
+      expect((await again.ask(files.name("a1"))).ok).toBe(true);
+      expect(await again.ask({ op: "watch_status" })).toMatchObject({ watches: [{ id }] });
+      expect(ctx.daemon.watches.get(id)?.runner.runId).toBe("a1");
+      // It ends: the second takes it.
+      firstEnded(ctx, files.configDir, firstStart);
+      const start = await answerNext(second, "watch.start", "started");
+      expect(start).toMatchObject({ record: { id, dir: dirOf(ctx, second.pid, secondStart) } });
+    } finally {
+      await again.close();
+      await second.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("a process that resumes the session after its process ended takes it when it names itself", async () => {
+    const ctx = await startInProcessDaemon();
+    const files = sessionFiles(ctx.base);
+    const firstStart = files.write(process.pid);
+    const first = openPipe(ctx.daemon.paths.stateDir);
+    const resumed = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await first.ask(files.name("a1"));
+      const id = String((await first.ask({ op: "watch_run", spec: SPEC, cwd: "/w" })).id);
+      await first.close();
+      firstEnded(ctx, files.configDir, firstStart);
+      expect(ctx.daemon.watches.get(id)).toBeUndefined();
+      expect(savedOf(ctx)).toMatchObject({ watches: [{ record: { id } }] });
+      const resumedStart = files.write(resumed.pid);
+      expect((await resumed.ask(files.name("r1"))).ok).toBe(true);
+      const start = await answerNext(resumed, "watch.start", "started");
+      expect(start).toMatchObject({ record: { id, dir: dirOf(ctx, resumed.pid, resumedStart) } });
+      expect(await resumed.ask({ op: "watch_status" })).toMatchObject({ watches: [{ id }] });
+    } finally {
+      await first.close();
+      await resumed.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});

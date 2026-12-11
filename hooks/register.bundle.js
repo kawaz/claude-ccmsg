@@ -2294,7 +2294,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 40 };
+var PROTOCOL_VERSION = { major: 2, minor: 41 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -3685,9 +3685,8 @@ async function watchTool($, state, e) {
   const value = call.value;
   switch (value.op) {
     case "run": {
-      const scope = value.spec.lifetime?.scope ?? "process";
-      if (scope !== "process") {
-        return `lifetime.scope "${scope}" はまだ使えない (今は "process" のみ)。何もしていない`;
+      if (value.spec.lifetime?.scope === "cwd") {
+        return 'lifetime.scope "cwd" はまだ使えない (今は "process" と "session")。何もしていない';
       }
       const now = await $.clock.now();
       const problem = watchSpecProblem(value.spec, now);
@@ -4707,7 +4706,7 @@ var AGY_DESCRIPTION = [
 ].join(`
 `);
 var WATCH_DESCRIPTION = [
-  "コマンドを登録し、その出力が変わった時に、出力をこの会話へ追加させる（Monitor と違い時間の上限・貼り直しが無く、変化が無い間は何も追加されない）。CI・PR・デプロイの状態、外部サービスの新着、ファイルの変化などを待つ時に使う。コマンドはこの Claude Code のプロセスの中で、セッションの環境（direnv 等）と `/bin/sh -c` で実行され、プロセスの終了で止まる。",
+  'コマンドを登録し、その出力が変わった時に、出力をこの会話へ追加させる（Monitor と違い時間の上限・貼り直しが無く、変化が無い間は何も追加されない）。CI・PR・デプロイの状態、外部サービスの新着、ファイルの変化などを待つ時に使う。コマンドはこの Claude Code のプロセスの中で、セッションの環境（direnv 等）と `/bin/sh -c` で実行され、プロセスの終了で止まる（`lifetime.scope` が `"session"` なら resume の後に続く）。',
   "",
   "例:",
   "",
@@ -4718,7 +4717,8 @@ var WATCH_DESCRIPTION = [
   "",
   '- `run` は常に非同期で、返り値は登録の id（`{ "id": "<id>" }`）。`restart` は必須: `"never"`（1 回）、`"on_error"`（0 以外で終わったら 1 秒から倍々・上限 5 分の間隔で起動し直し、0 で終わったら登録を終える）、`{ "every": "5m" }`（`lifetime.since`、無ければ登録の時刻から数えた決まった時刻に起動。下限 `"1s"`。前の実行と重ねず、逃した回は 1 回にまとめる）',
   '- 期間は `"500ms"` `"5s"` `"5m"` `"24h"` `"1d"`、時刻は ISO 8601（オフセット付き）。`run_timeout` は 1 回の実行の上限、`lifetime.since` は最初の起動を待つ時刻、`lifetime.until` は登録を終える時刻',
-  '- `lifetime.scope` は今は `"process"`（既定、このプロセスの終了で終わる）のみ。`"session"` と `"cwd"` はまだ受け付けない',
+  '- `lifetime.scope`: `"process"`（既定。このプロセスの終了で終わる）、`"session"`（ccmsg の daemon に保存され、同じセッションを resume したプロセスで続く。`until` を過ぎていれば再開しない）。`"cwd"` はまだ受け付けない',
+  '- 同じセッションを 2 つのプロセスで開いた時は、登録を実行している側だけが実行を続け、他方からの呼び出しはエラーになる。実行している側が終わると、`"session"` の登録は残った側で続く',
   '- `message.boundary`: `"run"`（既定。1 回の実行の出力全体を終了時に 1 回分にする。0 以外で終わった回の出力は通知せず、比較にも使わない）、`"line"`（行ごと）、`{ "idle": "2s" }`（出力がその時間途切れたところ。途切れない出力は 60 秒で区切る）。`"line"` と `idle` は実行中に随時届く',
   '- `message.notify`: `"changed"`（既定。前の 1 回分から変わった時。最初の回も届く。ANSI のエスケープを除き前後の空白を無視して比べる）、`"nonempty"`（空でない時。差分はコマンドの側で作る）',
   '- `"changed"` は毎回変わる値（時刻・経過時間など）を含む出力では毎回届く。比較から除きたい部分はコマンドの側で落とす（`jq`・`grep -v` 等）',
