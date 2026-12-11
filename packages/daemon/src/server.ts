@@ -51,6 +51,7 @@ import {
   type JsonValue,
   btwPrompt,
   errorText,
+  type WatchRecord,
   watchSpecProblem,
   watchStatusOf,
   otherMajorCcmsgVersion,
@@ -376,9 +377,13 @@ import {
   endedOwners,
   sameOwner,
   type WatchEntry,
+  type WatchLiveRun,
+  type WatchMove,
+  type WatchNote,
   type WatchOwner,
   type WatchRunner,
   WatchRegistry,
+  type WatchStopReason,
 } from "./watch-registry.ts";
 import { readWatchSaved, WATCH_SAVED_FILE, writeWatchSaved } from "./watch-saved.ts";
 
@@ -3476,7 +3481,10 @@ async function nameModuleRun(
   // requests on its pipe reads the name as taken before the first of them.
   send(conn, { ok: true });
   refreshReadiness(daemon);
-  if (req.takes_requests === true) void startMovedWatches(daemon, runner);
+  if (req.takes_requests === true) {
+    void startMovedWatches(daemon, runner);
+    handOverCwdWatches(daemon);
+  }
   // Asked at every name, as at a sidecar's (DR-0071 Q5): a daemon started
   // again has none of the facts the module sent before. A run of a module of
   // DR-0071 stages 2–3 is asked at its sidecar's socket and answers on its
@@ -3504,12 +3512,19 @@ function liveRunOf(daemon: Daemon, runner: WatchRunner): SidecarRun | undefined 
   return daemon.sidecarRuns.liveOf(runner.sid).find((run) => run.runId === runner.runId);
 }
 
-/** One of the tool watch's ops, asked by the module run `runner`. The
- * registrations in reach are those its process runs (統括の判断; the same
- * cwd's `"cwd"` ones join them at 段 5). The tool's calls of a run its
- * process no longer runs under (a load of the module replaced) are refused,
- * and so are those of a process while another holds the same session (§9,
- * 統括の判断). */
+/** The location `conn`'s module named (realpath'd, DR-0034 §5): the cwd an
+ * `owner: "cwd"` registration belongs to, and the one of a run that may take
+ * one (DR-0077 §18). Empty when it named none. */
+function moduleCwdOf(conn: Conn): string {
+  return conn.identity?.role === "session" ? conn.identity.cwd : "";
+}
+
+/** One of the tool watch's ops, asked by the module run `runner` on `conn`.
+ * The registrations in reach are those its process runs and the `owner:
+ * "cwd"` ones of the cwd it named (統括の判断). The tool's calls of a run
+ * its process no longer runs under (a load of the module replaced) are
+ * refused, and so are those of a process while another holds the same
+ * session (§9, 統括の判断). */
 async function serveWatchOp(
   daemon: Daemon,
   conn: Conn,
@@ -3529,11 +3544,12 @@ async function serveWatchOp(
   }
   switch (req.op) {
     case "watch_run": {
-      if (req.spec.owner === "cwd") {
+      const place = moduleCwdOf(conn);
+      if (req.spec.owner === "cwd" && place === "") {
         sendErr(
           conn,
           ErrorCode.invalid_args,
-          'owner "cwd" はまだ使えない (今は "session_proc" と "session_id")',
+          'このセッションの cwd を ccmsg が知らないので、owner "cwd" では登録できない',
         );
         return;
       }
@@ -3549,30 +3565,35 @@ async function serveWatchOp(
         sendErr(conn, "internal", `the watch's directory is not made: ${errorText(e)}`);
         return;
       }
-      const record = daemon.watches.register(req.spec, req.cwd, dir, runner);
+      const record = daemon.watches.register(req.spec, req.cwd, dir, runner, place);
       daemon.log.info(`watch ${record.id} registered by ${runner.sid}.${runner.runId}`);
       send(conn, { ok: true, id: record.id, dir, registered_at: record.registered_at });
       return;
     }
     case "watch_status": {
-      const entries = daemon.watches
-        .ofOwner(runner.owner)
-        .filter((entry) => req.id === undefined || entry.record.id === req.id);
-      if (req.id !== undefined && entries.length === 0) {
+      const records = watchesInReach(daemon, conn, runner).filter(
+        (record) => req.id === undefined || record.id === req.id,
+      );
+      if (req.id !== undefined && records.length === 0) {
         sendErr(conn, ErrorCode.not_found, watchNotFound(req.id));
         return;
       }
-      send(conn, { ok: true, watches: entries.map((entry) => watchStatusOf(entry.record)) });
+      send(conn, { ok: true, watches: records.map((record) => watchStatusOf(record)) });
       return;
     }
     case "watch_abort": {
-      const entry = daemon.watches.get(req.id);
-      if (entry === undefined || !sameOwner(entry.runner.owner, runner.owner)) {
+      if (!watchesInReach(daemon, conn, runner).some((record) => record.id === req.id)) {
         sendErr(conn, ErrorCode.not_found, watchNotFound(req.id));
         return;
       }
-      daemon.watches.remove(req.id, "abort");
-      await stopWatch(daemon, entry, "abort");
+      const entry = daemon.watches.get(req.id);
+      if (entry === undefined) {
+        // An `owner: "cwd"` one no run runs: nothing to stop.
+        daemon.watches.removeParked(req.id);
+      } else {
+        daemon.watches.remove(req.id, "abort");
+        await stopWatch(daemon, entry, "abort");
+      }
       send(conn, { ok: true, id: req.id });
       return;
     }
@@ -3580,7 +3601,12 @@ async function serveWatchOp(
       // A report of a load replaced, of a registration another process runs,
       // or of one stopped is not taken; the module is told which of its
       // records were stopped, and stops them (DR-0077 §17).
-      const { refused, stopped } = daemon.watches.report(runner, req.running, req.ended);
+      const { refused, stopped } = daemon.watches.report(
+        runner,
+        req.running,
+        req.ended,
+        moduleCwdOf(conn),
+      );
       if (refused.length > 0) {
         daemon.log.warn(
           `watch_report of ${runner.sid}.${runner.runId}: not taken: ${refused.join(", ")}`,
@@ -3592,8 +3618,21 @@ async function serveWatchOp(
   }
 }
 
+/** The registrations the run `runner` on `conn` reaches (統括の判断): those
+ * its process runs, then the `owner: "cwd"` ones of the cwd it named (run by
+ * another session, or by none). */
+function watchesInReach(daemon: Daemon, conn: Conn, runner: WatchRunner): WatchRecord[] {
+  const records = daemon.watches.ofOwner(runner.owner).map((entry) => entry.record);
+  const cwd = moduleCwdOf(conn);
+  if (cwd === "") return records;
+  for (const { record } of daemon.watches.ofCwd(cwd)) {
+    if (!records.some((known) => known.id === record.id)) records.push(record);
+  }
+  return records;
+}
+
 function watchNotFound(id: string): string {
-  return `登録 ${id} は、このセッションが実行している登録に無い`;
+  return `登録 ${id} は、このセッションが実行している登録と、同じ cwd の owner "cwd" の登録に無い`;
 }
 
 const WATCH_RUN_REPLACED =
@@ -3611,7 +3650,7 @@ function watchHeldElsewhere(other: WatchOwner): string {
 async function stopWatch(
   daemon: Daemon,
   entry: WatchEntry,
-  reason: "abort" | "user_abort",
+  reason: WatchStopReason,
 ): Promise<void> {
   const run = liveRunOf(daemon, entry.runner);
   if (run === undefined) {
@@ -3639,39 +3678,111 @@ async function stopWatch(
  * asked to start each (watch.start, §18). One it could not be asked of is
  * parked again, for the next name or the next round of the agents poll. */
 async function startMovedWatches(daemon: Daemon, runner: WatchRunner): Promise<void> {
-  const moved = daemon.watches.movedTo(runner);
-  if (moved.length === 0) return;
+  for (const entry of daemon.watches.movedTo(runner)) await startWatchIn(daemon, runner, entry);
+}
+
+/** Ask the run `runner` to start `entry` (watch.start). One it could not be
+ * asked of is parked for its process, for its next name or the next round
+ * of the agents poll (§18). */
+async function startWatchIn(daemon: Daemon, runner: WatchRunner, entry: WatchEntry): Promise<void> {
   const run = liveRunOf(daemon, runner);
   if (run === undefined) {
-    for (const entry of moved) daemon.watches.release(runner, entry.record.id);
+    daemon.watches.release(runner, entry.record.id);
     return;
   }
-  const deps = productionSidecarDeps(daemon.sidecarReplies);
-  for (const entry of moved) {
-    const call = await callSidecar(
-      run.to,
-      runner.sid,
-      "watch.start",
-      { record: entry.record },
-      WATCH_MODULE_REQUEST_MS,
-      deps,
-    );
-    if (call.write === "not_written") daemon.watches.release(runner, entry.record.id);
-    const answer = call.write === "not_written" ? undefined : call.reply;
-    daemon.log.info(
-      `watch ${entry.record.id} started again in ${runner.sid}.${runner.runId}: ` +
-        (answer?.ok === true && answer.value.ok ? answer.value.result.outcome : "unanswered"),
-    );
+  const call = await callSidecar(
+    run.to,
+    runner.sid,
+    "watch.start",
+    { record: entry.record },
+    WATCH_MODULE_REQUEST_MS,
+    productionSidecarDeps(daemon.sidecarReplies),
+  );
+  if (call.write === "not_written") daemon.watches.release(runner, entry.record.id);
+  const answer = call.write === "not_written" ? undefined : call.reply;
+  daemon.log.info(
+    `watch ${entry.record.id} started again in ${runner.sid}.${runner.runId}: ` +
+      (answer?.ok === true && answer.value.ok ? answer.value.result.outcome : "unanswered"),
+  );
+}
+
+/** How lately a session's agent worked (`last_activity_at`, DR-0053 §3) for
+ * it to be told a move of its cwd's registrations ahead, or called off
+ * (DR-0077 §8). Fixed; `handoff_delay` is not it (統括の判断). */
+const WATCH_NOTE_ACTIVE_MS = 5 * 60_000;
+
+/** Whether session `sid`'s agent worked within WATCH_NOTE_ACTIVE_MS. */
+function recentlyActive(daemon: Daemon, sid: string): boolean {
+  const at = daemon.sessions.get(sid)?.lastActivityAt;
+  if (at === undefined) return false;
+  const ms = Date.parse(at);
+  return Number.isFinite(ms) && Date.now() - ms <= WATCH_NOTE_ACTIVE_MS;
+}
+
+/** One round of the `owner: "cwd"` registrations (DR-0077 §8, §18, §20):
+ * over the runs that may take one (each process's current run on a live
+ * pipe, with the location it named), they move, and the texts of their
+ * moves are added. Asked when a module names itself and at each round of
+ * the agents poll. */
+function handOverCwdWatches(daemon: Daemon): void {
+  const runs: WatchLiveRun[] = [];
+  for (const conn of daemon.connections) {
+    const runner = conn.moduleRun;
+    if (runner === undefined || !daemon.watches.isCurrent(runner)) continue;
+    if (liveRunOf(daemon, runner) === undefined) continue;
+    const cwd = moduleCwdOf(conn);
+    if (cwd !== "") runs.push({ runner, cwd });
   }
+  const round = daemon.watches.handOffByCwd(runs, (sid) => recentlyActive(daemon, sid));
+  for (const move of round.moves) void moveWatch(daemon, move);
+  for (const note of round.notes) void noteWatch(daemon, note);
+}
+
+/** A registration moved to another session of its cwd (§8): stopped in the
+ * run it left, when it ran there (its module ends it without a word), then
+ * started in the run it moved to. */
+async function moveWatch(daemon: Daemon, move: WatchMove): Promise<void> {
+  const { entry, from } = move;
+  daemon.log.info(
+    `watch ${entry.record.id} moves to ${entry.runner.sid}.${entry.runner.runId}` +
+      (from !== undefined ? ` from ${from.sid}.${from.runId}` : ""),
+  );
+  if (from !== undefined) await stopWatch(daemon, { record: entry.record, runner: from }, "moved");
+  await startWatchIn(daemon, entry.runner, entry);
+}
+
+/** Add `note.text` to the conversation of the run `note.to` without
+ * starting a turn (watch.note, §20). Not added when the run's pipe is gone. */
+async function noteWatch(daemon: Daemon, note: WatchNote): Promise<void> {
+  const run = liveRunOf(daemon, note.to);
+  if (run === undefined) {
+    daemon.log.info(`watch: a note to ${note.to.sid} not added: no run to add it`);
+    return;
+  }
+  const call = await callSidecar(
+    run.to,
+    note.to.sid,
+    "watch.note",
+    { text: note.text },
+    WATCH_MODULE_REQUEST_MS,
+    productionSidecarDeps(daemon.sidecarReplies),
+  );
+  const answer = call.write === "not_written" ? undefined : call.reply;
+  daemon.log.info(
+    `watch: a note to ${note.to.sid}.${note.to.runId}: ` +
+      (answer?.ok === true && answer.value.ok ? answer.value.result.outcome : "unanswered"),
+  );
 }
 
 /** One round of the agents poll: the removals of the watch's files that
  * failed are tried again, and the processes that ran a registration or
  * own a directory of the watch's files and have ended. Their `"session_proc"`
- * registrations end with them (W10), their `"session_id"` ones are parked, and
- * their files are removed an hour later (§19). Each session with a parked
- * registration then gives it to a run of the session in a living process
- * (§9, §18), when there is one. */
+ * registrations end with them (W10), their `"session_id"` and `"cwd"` ones
+ * are parked, and their files are removed an hour later (§19); a move of a
+ * cwd's registrations to one of them that was told ahead is told called off
+ * (§8). Each session with a parked registration then gives it to a run of
+ * the session in a living process (§9, §18), when there is one, and the
+ * `owner: "cwd"` registrations take their round (§8). */
 export function endWatchesOfEndedProcesses(daemon: Daemon, rows: readonly AgentRow[]): void {
   daemon.watchFiles.retryRemovals();
   daemon.watches.flush();
@@ -3681,12 +3792,16 @@ export function endWatchesOfEndedProcesses(daemon: Daemon, rows: readonly AgentR
   }
   const now = Date.now();
   for (const owner of endedOwners(owners, rows, isProcessAlive)) {
+    for (const note of daemon.watches.movesCalledOff(owner, (sid) => recentlyActive(daemon, sid))) {
+      void noteWatch(daemon, note);
+    }
     for (const gone of daemon.watches.processEnded(owner)) {
       daemon.log.info(`watch ${gone.record.id} ended with its process ${String(owner.pid)}`);
     }
     daemon.watchFiles.ended(owner, now);
   }
   handOverParkedWatches(daemon);
+  handOverCwdWatches(daemon);
 }
 
 /** Each session with a parked registration: its runs that may take it,

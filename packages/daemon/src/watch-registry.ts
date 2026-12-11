@@ -33,17 +33,48 @@
 // holder; the others are refused the tool's calls (otherHolder), so two
 // processes never refuse each other.
 //
+// A registration of `owner: "cwd"` belongs to the cwd its registering run
+// named (its location, realpath'd, DR-0034 §5), and is kept on disk with the
+// run that runs it, as a `"session_id"` one is (§8, §18). The runs of that cwd
+// that may take it are told it by the daemon each round (handOffByCwd): the
+// current run of a living process on a live pipe, that is not the later
+// process of a session another process holds (§9). Of those, a session that
+// started no earlier than it was registered and after the process that runs
+// it, is its next: it moves there once `handoff_delay` passed from that session's
+// start (`startedAt`, which a load of the module or a restart of the daemon
+// does not move), to the newest such one. When the process that runs it
+// ends, it is parked for its cwd, and the newest run of the cwd takes it,
+// with no wait. Each session found started since it was registered is kept
+// with it (`seen`), so the list at that session's start, and the word to
+// the session that runs it that it will move there, are said once, across
+// restarts; and when that session ends before the move, the word that it
+// will not (movesCalledOff).
+//
 // The stops (`#stopped`) are kept on disk too, so a report of a registration
-// stopped does not bring it back after a restart. A write of what is kept
-// that failed is tried again at the next change, and at each flush.
+// stopped does not bring it back after a restart. A move to another session
+// of its cwd is kept as a stop of the process it left. A write of what is
+// kept that failed is tried again at the next change, and at each flush.
 //
 // Nothing here reads processes or the clock on its own: the daemon tells it
 // which processes ended (processEnded), and gives it the time, the
 // directories of the processes' files, and where to keep what is saved.
-import type { WatchEnded, WatchRecord, WatchSpec } from "@ccmsg/protocol";
+import {
+  durationMs,
+  WATCH_HANDOFF_DELAY_DEFAULT,
+  type WatchCwdListed,
+  watchCwdListText,
+  type WatchEnded,
+  watchMoveAheadText,
+  type WatchMovingAt,
+  watchMoveOffText,
+  type WatchNamed,
+  type WatchRecord,
+  type WatchSpec,
+  type WatchStopReason,
+} from "@ccmsg/protocol";
 
 /** How a registration was stopped from outside the module that runs it. */
-export type WatchStopReason = "abort" | "user_abort";
+export type { WatchStopReason };
 
 /** The Claude Code process that runs a registration: its pid, and its
  * start as its `sessions/<pid>.json` records it (`startedAt`), the record
@@ -67,22 +98,66 @@ export interface WatchRunner {
   readonly runId: string;
 }
 
+/** A session of a cwd found started after an `owner: "cwd"` registration of
+ * it was registered (§8): it was shown the list of them, and `told` says
+ * whether the session that ran the registration then was told it would move
+ * there. */
+export interface WatchSeen {
+  readonly owner: WatchOwner;
+  readonly sid: string;
+  readonly told: boolean;
+}
+
+/** What an `owner: "cwd"` registration keeps for its moves (§8): the cwd it
+ * belongs to (the location its registering run named, realpath'd), and the
+ * sessions of it found started since it was registered. */
+export interface WatchHandoff {
+  readonly cwd: string;
+  readonly seen: readonly WatchSeen[];
+}
+
 /** A registration as the daemon holds it. */
 export interface WatchEntry {
   record: WatchRecord;
   runner: WatchRunner;
+  /** Present on an `owner: "cwd"` registration. */
+  handoff?: WatchHandoff;
 }
 
 /** A registration no run runs (parked): held for the process `held_for`
  * (a run of it could not be asked to start it), or, with none, a
- * `"session_id"` one waiting for any run of its session. */
+ * `"session_id"` one waiting for any run of its session, or an `owner:
+ * "cwd"` one waiting for any run of its cwd. */
 interface Parked {
   readonly record: WatchRecord;
   readonly held_for?: WatchOwner;
+  readonly handoff?: WatchHandoff;
 }
 
-/** What the registry keeps on disk: the `"session_id"` registrations, each
- * with the run that runs it, or parked; the parked ones held for a process,
+/** A run that may take an `owner: "cwd"` registration: the current run of
+ * its process on a live pipe, and the location it named (realpath'd). */
+export interface WatchLiveRun {
+  readonly runner: WatchRunner;
+  readonly cwd: string;
+}
+
+/** A text for the daemon to add to the conversation of the session of `to`
+ * without starting a turn (§20). */
+export interface WatchNote {
+  readonly to: WatchRunner;
+  readonly text: string;
+}
+
+/** A registration moved to `entry.runner` (§8): to be stopped first in the
+ * run `from`, when one ran it. */
+export interface WatchMove {
+  readonly entry: WatchEntry;
+  readonly from?: WatchRunner;
+}
+
+/** What the registry keeps on disk: the `"session_id"` and `"cwd"`
+ * registrations, each with the run that runs it, or parked; the parked ones
+ * held for a process,
  * of either owner; the runs whose `"session_proc"` registrations hold their
  * session (`holders`); and the stops not yet forgotten (their process has
  * not ended). */
@@ -91,6 +166,7 @@ export interface WatchSaved {
     readonly record: WatchRecord;
     readonly runner?: WatchRunner;
     readonly held_for?: WatchOwner;
+    readonly handoff?: WatchHandoff;
   }[];
   readonly holders: readonly WatchRunner[];
   readonly stopped: readonly {
@@ -127,10 +203,57 @@ function ownerKey(owner: WatchOwner): string {
   return `${String(owner.pid)}-${String(owner.startedAt)}`;
 }
 
-/** Whether `record` is kept on disk and goes on in another process of its
- * session (§7). */
+/** Whether `record` goes on in another process of its session (§7). */
 function ownedBySessionId(record: WatchRecord): boolean {
   return record.spec.owner === "session_id";
+}
+
+/** Whether `record` is kept on disk and outlives the process that runs it:
+ * owned by its session or by its cwd (§7). */
+function outlivesProcess(record: WatchRecord): boolean {
+  return record.spec.owner === "session_id" || record.spec.owner === "cwd";
+}
+
+/** How long a new session of `record`'s cwd waits for it (§8). */
+function handoffDelayMs(record: WatchRecord): number {
+  return durationMs(record.spec.lifetime?.handoff_delay ?? WATCH_HANDOFF_DELAY_DEFAULT);
+}
+
+/** The key of a stop: of the registration `id`, in the process `owner`. */
+function stopKey(id: string, owner: WatchOwner): string {
+  return `${id} ${ownerKey(owner)}`;
+}
+
+/** Of `runs`, the one whose process started last. */
+function newestOf(runs: readonly WatchLiveRun[]): WatchLiveRun | undefined {
+  let newest: WatchLiveRun | undefined;
+  for (const run of runs) {
+    const { owner } = run.runner;
+    if (
+      newest === undefined ||
+      owner.startedAt > newest.runner.owner.startedAt ||
+      (owner.startedAt === newest.runner.owner.startedAt && owner.pid > newest.runner.owner.pid)
+    ) {
+      newest = run;
+    }
+  }
+  return newest;
+}
+
+/** An `owner: "cwd"` registration as one round of handOffByCwd reads it. */
+interface CwdRegistration {
+  readonly record: WatchRecord;
+  readonly handoff: WatchHandoff;
+  /** The session that runs it, or that the process it is held for runs. */
+  readonly sid?: string;
+  /** The run that runs it. */
+  readonly runner?: WatchRunner;
+  /** Parked for a process (a run of it could not be asked to start it). */
+  readonly held: boolean;
+}
+
+function namedOf(record: WatchRecord): WatchNamed {
+  return { id: record.id, description: record.spec.description };
 }
 
 /** Whether `record`'s `until` is past at `now`: it is not run again (§3). */
@@ -148,10 +271,10 @@ export class WatchRegistry {
    * another run of the process is of a load of its module that was replaced
    * (§18), and is not taken. */
   readonly #currentRun = new Map<string, string>();
-  /** The registrations stopped from outside the module that ran them, until
-   * their process ends: a report of one is not taken (it would bring it
-   * back), and the module is told to stop it. */
-  readonly #stopped = new Map<string, { owner: WatchOwner; reason: WatchStopReason }>();
+  /** The registrations stopped from outside the module that ran them (or
+   * moved from it), by stopKey, until their process ends: a report of one is
+   * not taken (it would bring it back), and the module is told to stop it. */
+  readonly #stopped = new Map<string, { id: string; owner: WatchOwner; reason: WatchStopReason }>();
   readonly #parked = new Map<string, Parked>();
   /** The runs whose `"session_proc"` registrations held their session when the
    * daemon stopped, by ownerKey: they hold it until their process names
@@ -165,15 +288,22 @@ export class WatchRegistry {
 
   constructor(deps: WatchRegistryDeps) {
     this.#deps = deps;
-    for (const { record, runner, held_for } of deps.saved?.watches ?? []) {
-      if (runner !== undefined) this.#entries.set(record.id, { record, runner });
-      else this.#parked.set(record.id, held_for === undefined ? { record } : { record, held_for });
+    for (const { record, runner, held_for, handoff } of deps.saved?.watches ?? []) {
+      const kept = handoff !== undefined ? { handoff } : {};
+      if (runner !== undefined) this.#entries.set(record.id, { record, runner, ...kept });
+      else {
+        this.#parked.set(record.id, {
+          record,
+          ...(held_for !== undefined ? { held_for } : {}),
+          ...kept,
+        });
+      }
     }
     for (const runner of deps.saved?.holders ?? []) {
       this.#restored.set(ownerKey(runner.owner), runner);
     }
     for (const { id, owner, reason } of deps.saved?.stopped ?? []) {
-      this.#stopped.set(id, { owner, reason });
+      this.#stopped.set(stopKey(id, owner), { id, owner, reason });
     }
     this.#lastSaved = JSON.stringify(this.#saved());
   }
@@ -181,19 +311,23 @@ export class WatchRegistry {
   #saved(): WatchSaved {
     const holders = new Map(this.#restored);
     for (const { record, runner } of this.#entries.values()) {
-      if (!ownedBySessionId(record)) holders.set(ownerKey(runner.owner), runner);
+      if (!outlivesProcess(record)) holders.set(ownerKey(runner.owner), runner);
     }
     return {
       watches: [
         ...[...this.#entries.values()]
-          .filter(({ record }) => ownedBySessionId(record))
-          .map(({ record, runner }) => ({ record, runner })),
+          .filter(({ record }) => outlivesProcess(record))
+          .map(({ record, runner, handoff }) => ({
+            record,
+            runner,
+            ...(handoff !== undefined ? { handoff } : {}),
+          })),
         ...[...this.#parked.values()]
-          .filter(({ record, held_for }) => held_for !== undefined || ownedBySessionId(record))
+          .filter(({ record, held_for }) => held_for !== undefined || outlivesProcess(record))
           .map((parked) => ({ ...parked })),
       ],
       holders: [...holders.values()],
-      stopped: [...this.#stopped].map(([id, { owner, reason }]) => ({ id, owner, reason })),
+      stopped: [...this.#stopped.values()].map(({ id, owner, reason }) => ({ id, owner, reason })),
     };
   }
 
@@ -212,8 +346,15 @@ export class WatchRegistry {
   }
 
   /** Register `spec`, to run in `cwd` by `runner`, its files under `dir`:
-   * the record the module starts from. */
-  register(spec: WatchSpec, cwd: string, dir: string, runner: WatchRunner): WatchRecord {
+   * the record the module starts from. An `owner: "cwd"` one belongs to
+   * `place`, the location `runner` named (§8). */
+  register(
+    spec: WatchSpec,
+    cwd: string,
+    dir: string,
+    runner: WatchRunner,
+    place: string = cwd,
+  ): WatchRecord {
     let id = this.#deps.newId();
     while (this.#entries.has(id) || this.#parked.has(id)) id = this.#deps.newId();
     const record: WatchRecord = {
@@ -227,7 +368,11 @@ export class WatchRegistry {
       failures: 0,
       fail_noticed: 0,
     };
-    this.#entries.set(id, { record, runner });
+    this.#entries.set(id, {
+      record,
+      runner,
+      ...(spec.owner === "cwd" ? { handoff: { cwd: place, seen: [] } } : {}),
+    });
     const key = ownerKey(runner.owner);
     if (!this.#currentRun.has(key)) this.#currentRun.set(key, runner.runId);
     this.#save();
@@ -238,11 +383,22 @@ export class WatchRegistry {
     return this.#entries.get(id);
   }
 
-  /** The registrations `owner` runs, oldest first: what its session's
-   * `status` lists and its `abort` reaches (統括の判断; a `"cwd"`
-   * registration of the same cwd joins them at 段 5). */
+  /** The registrations `owner` runs, oldest first: with those of ofCwd, what
+   * its session's `status` lists and its `abort` reaches (統括の判断). */
   ofOwner(owner: WatchOwner): WatchEntry[] {
     return [...this.#entries.values()].filter((entry) => sameOwner(entry.runner.owner, owner));
+  }
+
+  /** The `owner: "cwd"` registrations of `cwd` (a location, realpath'd),
+   * run or parked, oldest first: those a session of that cwd lists and may
+   * stop (統括の判断). */
+  ofCwd(cwd: string): { readonly record: WatchRecord; readonly runner?: WatchRunner }[] {
+    return [
+      ...[...this.#entries.values()].filter((entry) => entry.handoff?.cwd === cwd),
+      ...[...this.#parked.values()]
+        .filter((parked) => parked.handoff?.cwd === cwd)
+        .map(({ record }) => ({ record })),
+    ].sort((a, b) => a.record.registered_at - b.record.registered_at);
   }
 
   /** Whether `runner` may call the tool's ops: it is its process's current
@@ -305,9 +461,19 @@ export class WatchRegistry {
     const entry = this.#entries.get(id);
     if (entry === undefined) return undefined;
     this.#entries.delete(id);
-    this.#stopped.set(id, { owner: entry.runner.owner, reason });
+    this.#stopped.set(stopKey(id, entry.runner.owner), { id, owner: entry.runner.owner, reason });
     this.#save();
     return entry;
+  }
+
+  /** Stop `id` when it is parked (no run runs it, so none is told): what it
+   * was, or undefined when it is not parked. */
+  removeParked(id: string): WatchRecord | undefined {
+    const parked = this.#parked.get(id);
+    if (parked === undefined) return undefined;
+    this.#parked.delete(id);
+    this.#save();
+    return parked.record;
   }
 
   /** The module of `runner` reports the records it runs and the
@@ -319,11 +485,14 @@ export class WatchRegistry {
    * another process runs that id, it is held for another process, or it was
    * stopped, which the answer says; an end removes the registration when
    * this process ran it. Once its process reported, what was restored of
-   * it is known again. */
+   * it is known again. An `owner: "cwd"` record keeps the cwd it belongs to;
+   * one the daemon did not know belongs to `place`, the location `runner`
+   * named. */
   report(
     runner: WatchRunner,
     running: readonly WatchRecord[],
     ended: readonly WatchEnded[],
+    place?: string,
   ): ReportTaken {
     const key = ownerKey(runner.owner);
     const current = this.#currentRun.get(key);
@@ -340,8 +509,8 @@ export class WatchRegistry {
     const refused: string[] = [];
     const stopped: { id: string; reason: WatchStopReason }[] = [];
     for (const record of running) {
-      const stop = this.#stopped.get(record.id);
-      if (stop !== undefined && sameOwner(stop.owner, runner.owner)) {
+      const stop = this.#stopped.get(stopKey(record.id, runner.owner));
+      if (stop !== undefined) {
         stopped.push({ id: record.id, reason: stop.reason });
         refused.push(record.id);
         continue;
@@ -355,8 +524,18 @@ export class WatchRegistry {
         refused.push(record.id);
         continue;
       }
+      const handoff =
+        held?.handoff ??
+        this.#parked.get(record.id)?.handoff ??
+        (record.spec.owner === "cwd" && place !== undefined && place !== ""
+          ? { cwd: place, seen: [] }
+          : undefined);
       this.#parked.delete(record.id);
-      this.#entries.set(record.id, { record, runner });
+      this.#entries.set(record.id, {
+        record,
+        runner,
+        ...(handoff !== undefined ? { handoff } : {}),
+      });
       taken.push(record.id);
     }
     for (const end of ended) {
@@ -397,16 +576,16 @@ export class WatchRegistry {
     }
     const free = this.otherHolder(runner) === undefined;
     const now = this.#deps.now();
-    for (const { record, held_for } of this.#parked.values()) {
+    for (const { record, held_for, handoff } of this.#parked.values()) {
       if (held_for !== undefined) {
         if (!sameOwner(held_for, runner.owner)) continue;
         this.#parked.delete(record.id);
-        const entry: WatchEntry = { record, runner };
+        const entry: WatchEntry = { record, runner, ...(handoff !== undefined ? { handoff } : {}) };
         this.#entries.set(record.id, entry);
         moved.push(entry);
         continue;
       }
-      if (!free || record.session_id !== runner.sid) continue;
+      if (!free || !ownedBySessionId(record) || record.session_id !== runner.sid) continue;
       if (untilPassed(record, now)) {
         this.#parked.delete(record.id);
         continue;
@@ -433,7 +612,11 @@ export class WatchRegistry {
       return;
     }
     this.#entries.delete(id);
-    this.#parked.set(id, { record: entry.record, held_for: runner.owner });
+    this.#parked.set(id, {
+      record: entry.record,
+      held_for: runner.owner,
+      ...(entry.handoff !== undefined ? { handoff: entry.handoff } : {}),
+    });
     this.#save();
   }
 
@@ -443,21 +626,35 @@ export class WatchRegistry {
     return this.#currentRun.get(ownerKey(runner.owner)) === runner.runId;
   }
 
-  /** The sessions with a parked registration. */
+  /** The sessions with a parked registration a run of the session may take:
+   * one held for a process, or a `"session_id"` one. */
   parkedSessions(): string[] {
-    return [...new Set([...this.#parked.values()].map(({ record }) => record.session_id))];
+    return [
+      ...new Set(
+        [...this.#parked.values()]
+          .filter(({ record, held_for }) => held_for !== undefined || ownedBySessionId(record))
+          .map(({ record }) => record.session_id),
+      ),
+    ];
   }
 
   /** The processes the registry holds anything of: those that run a
    * registration, those a parked registration is held for, those restored
-   * as holding a session, and those whose stops it keeps. */
+   * as holding a session, those whose stops it keeps, and the sessions an
+   * `owner: "cwd"` registration found started since it was registered. */
   owners(): WatchOwner[] {
     const owners: WatchOwner[] = [];
     const add = (owner: WatchOwner): void => {
       if (!owners.some((known) => sameOwner(known, owner))) owners.push(owner);
     };
-    for (const { runner } of this.#entries.values()) add(runner.owner);
-    for (const { held_for } of this.#parked.values()) if (held_for !== undefined) add(held_for);
+    for (const { runner, handoff } of this.#entries.values()) {
+      add(runner.owner);
+      for (const seen of handoff?.seen ?? []) add(seen.owner);
+    }
+    for (const { held_for, handoff } of this.#parked.values()) {
+      if (held_for !== undefined) add(held_for);
+      for (const seen of handoff?.seen ?? []) add(seen.owner);
+    }
     for (const { owner } of this.#restored.values()) add(owner);
     for (const { owner } of this.#stopped.values()) add(owner);
     return owners;
@@ -465,36 +662,235 @@ export class WatchRegistry {
 
   /** `owner` ended: its `"session_proc"` registrations end with it (W10), those
    * parked for it as well; its `"session_id"` ones, run or held for it, are
-   * parked for any run of their session (§9, §18; one whose `until` passed
-   * is dropped); and what was kept of its runs, its holds and its stopped
-   * registrations goes. What ended with it. */
+   * parked for any run of their session (§9, §18), and its `"cwd"` ones for
+   * any run of their cwd (§8; one whose `until` passed is dropped); and what
+   * was kept of its runs, its holds, its stopped registrations and of it as
+   * a session found started in a cwd goes. What ended with it. */
   processEnded(owner: WatchOwner): { readonly record: WatchRecord }[] {
     const gone: { readonly record: WatchRecord }[] = [];
     const now = this.#deps.now();
-    const left = (record: WatchRecord): void => {
-      if (ownedBySessionId(record) && !untilPassed(record, now)) {
-        this.#parked.set(record.id, { record });
+    const left = (record: WatchRecord, handoff: WatchHandoff | undefined): void => {
+      if (outlivesProcess(record) && !untilPassed(record, now)) {
+        this.#parked.set(record.id, { record, ...(handoff !== undefined ? { handoff } : {}) });
       } else {
         gone.push({ record });
       }
     };
     for (const entry of this.ofOwner(owner)) {
       this.#entries.delete(entry.record.id);
-      left(entry.record);
+      left(entry.record, entry.handoff);
     }
-    for (const [id, { record, held_for }] of this.#parked) {
+    for (const [id, { record, held_for, handoff }] of this.#parked) {
       if (held_for === undefined || !sameOwner(held_for, owner)) continue;
       this.#parked.delete(id);
-      left(record);
+      left(record, handoff);
     }
     const key = ownerKey(owner);
     this.#currentRun.delete(key);
     this.#restored.delete(key);
-    for (const [id, stop] of this.#stopped) {
-      if (sameOwner(stop.owner, owner)) this.#stopped.delete(id);
+    for (const [k, stop] of this.#stopped) {
+      if (sameOwner(stop.owner, owner)) this.#stopped.delete(k);
     }
+    this.#forgetSeen(owner);
     this.#save();
     return gone;
+  }
+
+  // --- owner "cwd" (§8) ---------------------------------------------------------
+
+  /** Each `owner: "cwd"` registration, run or parked, with its handoff. */
+  #cwdRegistrations(): CwdRegistration[] {
+    const all: CwdRegistration[] = [];
+    for (const { record, runner, handoff } of this.#entries.values()) {
+      if (handoff !== undefined)
+        all.push({ record, handoff, sid: runner.sid, runner, held: false });
+    }
+    for (const { record, held_for, handoff } of this.#parked.values()) {
+      if (handoff === undefined) continue;
+      all.push(
+        held_for !== undefined
+          ? { record, handoff, sid: record.session_id, held: true }
+          : { record, handoff, held: false },
+      );
+    }
+    return all;
+  }
+
+  #setHandoff(id: string, handoff: WatchHandoff): void {
+    const entry = this.#entries.get(id);
+    if (entry !== undefined) {
+      entry.handoff = handoff;
+      return;
+    }
+    const parked = this.#parked.get(id);
+    if (parked !== undefined) this.#parked.set(id, { ...parked, handoff });
+  }
+
+  /** Forget `owner` as a session found started in a cwd. */
+  #forgetSeen(owner: WatchOwner): void {
+    for (const { record, handoff } of this.#cwdRegistrations()) {
+      if (!handoff.seen.some((seen) => sameOwner(seen.owner, owner))) continue;
+      this.#setHandoff(record.id, {
+        ...handoff,
+        seen: handoff.seen.filter((seen) => !sameOwner(seen.owner, owner)),
+      });
+    }
+  }
+
+  /** One round of the `owner: "cwd"` registrations over `runs`, the runs
+   * that may take one now (§8, §18):
+   *
+   * - one run by a process moves to the newest run of its cwd whose session
+   *   started no earlier than it was registered and after that process, once
+   *   `handoff_delay` passed from that session's start; a parked one (its
+   *   process ended, or the daemon found none of its cwd) moves to the
+   *   newest run of its cwd, with no wait. One whose `until` passed does
+   *   not move: the module that runs it ends it, and a parked one is
+   *   dropped
+   * - a session of the cwd found started no earlier than a registration was
+   *   registered is shown the list of the cwd's registrations, and the
+   *   session that runs one that will move there later is told so when
+   *   `recentlyActive` says it worked lately; each once
+   *
+   * The later process of a session another process holds (§9) takes none,
+   * and is told nothing. What moved, and the texts to add. */
+  handOffByCwd(
+    runs: readonly WatchLiveRun[],
+    recentlyActive: (sid: string) => boolean,
+  ): { readonly moves: readonly WatchMove[]; readonly notes: readonly WatchNote[] } {
+    const now = this.#deps.now();
+    const open: WatchLiveRun[] = [];
+    for (const run of runs) {
+      if (run.cwd === "" || this.otherHolder(run.runner) !== undefined) continue;
+      if (open.some((known) => sameOwner(known.runner.owner, run.runner.owner))) continue;
+      open.push(run);
+    }
+    const moves: WatchMove[] = [];
+    for (const { record, handoff, runner, held } of this.#cwdRegistrations()) {
+      if (held) continue;
+      const ofCwd = open.filter((run) => run.cwd === handoff.cwd);
+      if (runner === undefined) {
+        if (untilPassed(record, now)) {
+          this.#parked.delete(record.id);
+          continue;
+        }
+        const to = newestOf(ofCwd);
+        if (to !== undefined) this.#move(record, handoff, to, undefined, moves);
+        continue;
+      }
+      if (untilPassed(record, now)) continue;
+      const delay = handoffDelayMs(record);
+      const to = newestOf(
+        ofCwd.filter(({ runner: { owner } }) => {
+          return (
+            owner.startedAt > runner.owner.startedAt &&
+            owner.startedAt >= record.registered_at &&
+            owner.startedAt + delay <= now
+          );
+        }),
+      );
+      if (to !== undefined) this.#move(record, handoff, to, runner, moves);
+    }
+    const notes: WatchNote[] = [];
+    const ahead = new Map<string, { to: WatchRunner; sid: string; watches: WatchMovingAt[] }>();
+    const shown = new Map<string, { run: WatchLiveRun; watches: WatchCwdListed[] }>();
+    for (const { record, handoff, sid, runner } of this.#cwdRegistrations()) {
+      const found: WatchSeen[] = [];
+      for (const run of open) {
+        const { owner } = run.runner;
+        if (run.cwd !== handoff.cwd || owner.startedAt < record.registered_at) continue;
+        if (handoff.seen.some((seen) => sameOwner(seen.owner, owner))) continue;
+        const at = owner.startedAt + handoffDelayMs(record);
+        const later = runner !== undefined && owner.startedAt > runner.owner.startedAt && now < at;
+        const told = later && recentlyActive(runner.sid);
+        found.push({ owner, sid: run.runner.sid, told });
+        if (told) {
+          const key = `${ownerKey(runner.owner)} ${ownerKey(owner)}`;
+          const group = ahead.get(key) ?? { to: runner, sid: run.runner.sid, watches: [] };
+          group.watches.push({ ...namedOf(record), at });
+          ahead.set(key, group);
+        }
+        const list = shown.get(ownerKey(owner)) ?? { run, watches: [] };
+        list.watches.push({
+          ...namedOf(record),
+          ...(sid !== undefined ? { session_id: sid } : {}),
+          ...(later ? { moves_at: at } : {}),
+        });
+        shown.set(ownerKey(owner), list);
+      }
+      if (found.length > 0)
+        this.#setHandoff(record.id, { ...handoff, seen: [...handoff.seen, ...found] });
+    }
+    for (const { to, sid, watches } of ahead.values()) {
+      notes.push({ to, text: watchMoveAheadText(sid, watches) });
+    }
+    for (const { run, watches } of shown.values()) {
+      notes.push({ to: run.runner, text: watchCwdListText(run.cwd, watches) });
+    }
+    this.#save();
+    return { moves, notes };
+  }
+
+  /** Move `record` to the run `to`, stopped in `from` when it ran there:
+   * its files go to `to`'s process's directory, and it is `to`'s session's
+   * now, its count of runs from 0 when that is another session (W9). The
+   * process it left is kept as stopping it, so a report of it from there
+   * does not bring it back. */
+  #move(
+    record: WatchRecord,
+    handoff: WatchHandoff,
+    to: WatchLiveRun,
+    from: WatchRunner | undefined,
+    moves: WatchMove[],
+  ): void {
+    const dir = this.#deps.dirOf(to.runner.owner);
+    if (dir === undefined) return;
+    const moved: WatchRecord = {
+      ...record,
+      dir,
+      session_id: to.runner.sid,
+      runs: record.session_id === to.runner.sid ? record.runs : 0,
+    };
+    this.#parked.delete(record.id);
+    const entry: WatchEntry = { record: moved, runner: to.runner, handoff };
+    this.#entries.set(record.id, entry);
+    this.#stopped.delete(stopKey(record.id, to.runner.owner));
+    if (from !== undefined) {
+      this.#stopped.set(stopKey(record.id, from.owner), {
+        id: record.id,
+        owner: from.owner,
+        reason: "moved",
+      });
+    }
+    moves.push(from !== undefined ? { entry, from } : { entry });
+  }
+
+  /** `owner` ended, a session of a cwd found started after some of its
+   * `owner: "cwd"` registrations (§8): the sessions that run those that
+   * were to move there, and were told so, are told they will not, when
+   * they still run them, the move was still ahead, and `recentlyActive`
+   * says they worked lately. The texts to add; `owner` is forgotten as a
+   * session found started. Asked before processEnded. */
+  movesCalledOff(owner: WatchOwner, recentlyActive: (sid: string) => boolean): WatchNote[] {
+    const now = this.#deps.now();
+    const off = new Map<string, { to: WatchRunner; sid: string; watches: WatchNamed[] }>();
+    for (const { record, handoff, runner } of this.#cwdRegistrations()) {
+      const seen = handoff.seen.find((s) => sameOwner(s.owner, owner));
+      if (seen === undefined || !seen.told || runner === undefined) continue;
+      if (now >= owner.startedAt + handoffDelayMs(record)) continue;
+      if (owner.startedAt <= runner.owner.startedAt) continue;
+      if (!recentlyActive(runner.sid)) continue;
+      const key = ownerKey(runner.owner);
+      const group = off.get(key) ?? { to: runner, sid: seen.sid, watches: [] };
+      group.watches.push(namedOf(record));
+      off.set(key, group);
+    }
+    this.#forgetSeen(owner);
+    this.#save();
+    return [...off.values()].map(({ to, sid, watches }) => ({
+      to,
+      text: watchMoveOffText(sid, watches),
+    }));
   }
 }
 

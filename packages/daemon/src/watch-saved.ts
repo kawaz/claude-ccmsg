@@ -1,6 +1,7 @@
 // What the tool `watch`'s registry keeps on disk (DR-0077 §17, §18):
-// `<state dir>/watch/registrations.json`, the `"session_id"` registrations, the
-// registrations parked for a process, the runs whose `"session_proc"`
+// `<state dir>/watch/registrations.json`, the `"session_id"` and `"cwd"`
+// registrations (a `"cwd"` one with the cwd it belongs to and the sessions
+// of it found started since, §8), the registrations parked for a process, the runs whose `"session_proc"`
 // registrations hold their session, and the stops not yet heard by the
 // process that ran the registration, so they outlive the daemon's restarts. The registry says what is kept
 // (WatchSaved, watch-registry.ts); this reads and writes the file.
@@ -20,8 +21,9 @@ import {
   parseWith,
   WatchIdSchema,
   WatchRecordSchema,
+  WatchStopReasonSchema,
 } from "@ccmsg/protocol";
-import type { WatchOwner, WatchRunner, WatchSaved } from "./watch-registry.ts";
+import type { WatchHandoff, WatchOwner, WatchRunner, WatchSaved } from "./watch-registry.ts";
 
 const PidSchema = v.pipe(v.number(), v.integer(), v.minValue(1));
 
@@ -43,13 +45,51 @@ const SavedRunnerSchema = v.object({
   run_id: v.pipe(v.string(), v.nonEmpty()),
 });
 
+/** What an `owner: "cwd"` registration keeps for its moves (WatchHandoff). */
+const SavedHandoffSchema = v.object({
+  cwd: v.pipe(v.string(), v.nonEmpty()),
+  seen: v.array(
+    v.object({
+      pid: PidSchema,
+      started_at: v.number(),
+      sid: v.pipe(v.string(), v.nonEmpty()),
+      told: v.boolean(),
+    }),
+  ),
+});
+
 /** A registration, and the run that runs it, or the process it is parked
- * for, or neither (a `"session_id"` one waiting for a run of its session). */
+ * for, or neither (a `"session_id"` one waiting for a run of its session, a
+ * `"cwd"` one for a run of its cwd). */
 const SavedWatchSchema = v.object({
   record: WatchRecordSchema,
   runner: v.optional(SavedRunnerSchema),
   held_for: v.optional(SavedOwnerSchema),
+  handoff: v.optional(SavedHandoffSchema),
 });
+
+function handoffOf(saved: Output<typeof SavedHandoffSchema>): WatchHandoff {
+  return {
+    cwd: saved.cwd,
+    seen: saved.seen.map(({ pid, started_at, sid, told }) => ({
+      owner: { pid, startedAt: started_at },
+      sid,
+      told,
+    })),
+  };
+}
+
+function handoffText(handoff: WatchHandoff): Output<typeof SavedHandoffSchema> {
+  return {
+    cwd: handoff.cwd,
+    seen: handoff.seen.map(({ owner, sid, told }) => ({
+      pid: owner.pid,
+      started_at: owner.startedAt,
+      sid,
+      told,
+    })),
+  };
+}
 
 function runnerOf(saved: Output<typeof SavedRunnerSchema>): WatchRunner {
   return {
@@ -77,7 +117,7 @@ const SavedStopSchema = v.object({
   id: WatchIdSchema,
   pid: PidSchema,
   started_at: v.number(),
-  reason: v.picklist(["abort", "user_abort"]),
+  reason: WatchStopReasonSchema,
 });
 
 export const WATCH_SAVED_FILE = "registrations.json";
@@ -110,13 +150,14 @@ export function readWatchSaved(file: string, log: WatchSavedLog): WatchSaved {
       log.warn(`watch: a registration of ${file} is left out: ${one.failure.summary}`);
       continue;
     }
-    const { record, runner, held_for } = one.value;
+    const { record, runner, held_for, handoff } = one.value;
     watches.push({
       record,
       ...(runner !== undefined ? { runner: runnerOf(runner) } : {}),
       ...(held_for !== undefined
         ? { held_for: { pid: held_for.pid, startedAt: held_for.started_at } }
         : {}),
+      ...(handoff !== undefined ? { handoff: handoffOf(handoff) } : {}),
     });
   }
   const holders: WatchRunner[] = [];
@@ -146,10 +187,11 @@ export function readWatchSaved(file: string, log: WatchSavedLog): WatchSaved {
  * holding it in memory, and writes it again later. */
 export function writeWatchSaved(file: string, saved: WatchSaved, log: WatchSavedLog): boolean {
   const body = {
-    watches: saved.watches.map(({ record, runner, held_for }) => ({
+    watches: saved.watches.map(({ record, runner, held_for, handoff }) => ({
       record,
       ...(runner !== undefined ? { runner: runnerText(runner) } : {}),
       ...(held_for !== undefined ? { held_for: ownerText(held_for) } : {}),
+      ...(handoff !== undefined ? { handoff: handoffText(handoff) } : {}),
     })),
     holders: saved.holders.map(runnerText),
     stopped: saved.stopped.map(({ id, owner, reason }) => ({

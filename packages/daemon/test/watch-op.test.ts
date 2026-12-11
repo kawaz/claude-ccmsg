@@ -4,8 +4,8 @@
 //
 // 保証内容:
 //   - watch_run は id を採番し、このプロセスの出力のファイルの置き場 (`watch/<pid>-<開始時刻>`、
-//     持ち主の記録付き) と登録の時刻を返す。owner が "cwd" の登録と、登録の時点の
-//     エラー (until が過去) は invalid_args で断る
+//     持ち主の記録付き) と登録の時刻を返す。cwd を名乗っていない run の owner が "cwd" の
+//     登録と、登録の時点のエラー (until が過去) は invalid_args で断る
 //   - watch_status は、このプロセスが実行している登録を種類と段階付きで返し、無い id は
 //     not_found
 //   - watch_report の写しが status に出て、終わりの報告で消える
@@ -205,7 +205,7 @@ describe("the watch's ops", () => {
     }
   });
 
-  test('an owner "cwd", and an until passed, are refused', async () => {
+  test('an owner "cwd" of a run that named no cwd, and an until passed, are refused', async () => {
     const { ctx, name } = await started();
     const pipe = openPipe(ctx);
     try {
@@ -216,7 +216,13 @@ describe("the watch's ops", () => {
           spec: { ...SPEC, owner: "cwd" },
           cwd: "/w",
         }),
-      ).toMatchObject({ ok: false, error: { code: "invalid_args" } });
+      ).toMatchObject({
+        ok: false,
+        error: {
+          code: "invalid_args",
+          msg: 'このセッションの cwd を ccmsg が知らないので、owner "cwd" では登録できない',
+        },
+      });
       expect(
         await pipe.ask({
           op: "watch_run",

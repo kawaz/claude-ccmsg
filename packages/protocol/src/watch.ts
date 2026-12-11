@@ -80,6 +80,9 @@ export const WATCH_DEBOUNCE_MAX_MS = 60_000;
  * (§5, §19). */
 export const WATCH_FILE_KEEP_MS = 60 * 60_000;
 
+/** `lifetime.handoff_delay` when it is not written (§1, §8). */
+export const WATCH_HANDOFF_DELAY_DEFAULT = "5m";
+
 // --- the tool's input -------------------------------------------------------
 
 const NonEmptySchema = v.pipe(v.string(), v.nonEmpty("not empty"));
@@ -316,7 +319,10 @@ export type WatchRecord = Output<typeof WatchRecordSchema>;
 
 /** Why a registration ended: the tool's `abort`, the Web UI's stop, its
  * `until`, an `on_error` run that ended with 0 (`succeeded`), a `never`
- * run that ended (`done`) or failed (`failed`). */
+ * run that ended (`done`) or failed (`failed`). `moved` is an
+ * `owner: "cwd"` registration the daemon moved to another session of its
+ * cwd (§8): it ended in this session only, and goes on in the other, so the
+ * module adds no text of its end and tells the daemon none. */
 export const WatchEndReasonSchema = v.picklist([
   "abort",
   "user_abort",
@@ -324,8 +330,15 @@ export const WatchEndReasonSchema = v.picklist([
   "succeeded",
   "done",
   "failed",
+  "moved",
 ]);
 export type WatchEndReason = Output<typeof WatchEndReasonSchema>;
+
+/** Why the daemon stops a registration in the module that runs it: the
+ * tool's `abort`, the Web UI's stop, or its move to another session of its
+ * cwd (§8). */
+export const WatchStopReasonSchema = v.picklist(["abort", "user_abort", "moved"]);
+export type WatchStopReason = Output<typeof WatchStopReasonSchema>;
 
 // --- status: the record as the agent and the command read it -------------------
 
@@ -463,26 +476,35 @@ export const WatchReportRequestSchema = v.object({
  * daemon did not take back, for the module to stop as watch.stop does. */
 export const WatchReportResponseSchema = v.object({
   ok: v.literal(true),
-  stopped: v.array(v.object({ id: WatchIdSchema, reason: v.picklist(["abort", "user_abort"]) })),
+  stopped: v.array(v.object({ id: WatchIdSchema, reason: WatchStopReasonSchema })),
 });
 
 // --- the daemon's requests to the module ---------------------------------------
 
-/** watch.start (§17, §18): run the registration `record`, which the module
- * of this process ran before it was loaded again. */
+/** watch.start (§17, §18): run the registration `record`: one this process
+ * ran before its module was loaded again, one of its session taken over
+ * (resume, §9), or one of its cwd moved to it (§8). */
 export const WatchStartArgsSchema = v.object({ record: WatchRecordSchema });
 export const WatchStartResultSchema = v.object({
   outcome: v.picklist(["started", "running"]),
 });
 
 /** watch.stop (§17): stop the registration `id`'s command and stop running
- * it, ended for `reason`. */
+ * it, for `reason` (`moved`: it goes on in another session of its cwd, §8). */
 export const WatchStopArgsSchema = v.object({
   id: WatchIdSchema,
-  reason: v.picklist(["abort", "user_abort"]),
+  reason: WatchStopReasonSchema,
 });
 export const WatchStopResultSchema = v.object({
   outcome: v.picklist(["stopped", "not_running"]),
+});
+
+/** watch.note (§20, W14): add `text`, which the daemon made (a move of the
+ * cwd's registrations told ahead, or called off, and the list of them at a
+ * session's start), to the main conversation without starting a turn. The
+ * result is notice.append's (NoticeAppendResultSchema). */
+export const WatchNoteArgsSchema = v.object({
+  text: v.pipe(v.string(), v.nonEmpty("a note is not empty")),
 });
 
 // --- the texts added to the conversation ----------------------------------------
@@ -595,4 +617,53 @@ export function watchRecoveryText(id: string, description: string, startedAt: nu
  * every end, told apart by `reason`. */
 export function watchEndText(id: string, description: string, reason: WatchEndReason): string {
   return headOf("登録が終わった", { id, description, reason });
+}
+
+/** A registration as the daemon's texts of `owner: "cwd"` name it (§20). */
+export interface WatchNamed {
+  readonly id: string;
+  readonly description: string;
+}
+
+/** An `owner: "cwd"` registration as the list at a session's start names it
+ * (§8): the session that runs it now (none while it waits for one), and
+ * when it moves to the session the list is for, when it does later. */
+export interface WatchCwdListed extends WatchNamed {
+  readonly session_id?: string;
+  readonly moves_at?: number;
+}
+
+/** A registration that moves at `at` (epoch ms) to another session (§8). */
+export interface WatchMovingAt extends WatchNamed {
+  readonly at: number;
+}
+
+/** Told the session that runs `watches` (§8, §20): they move to the session
+ * `to`, which started in the same cwd, each at its `at`. */
+export function watchMoveAheadText(to: string, watches: readonly WatchMovingAt[]): string {
+  return headOf(
+    "同じ cwd で新しく起動したセッションへ、handoff_delay の後 (at の時刻) に登録が移る",
+    { to, watches: watches.map(({ at, ...rest }) => ({ ...rest, at: isoOf(at) })) },
+  );
+}
+
+/** Told the session that runs `watches` (§8, §20): the session `to` they
+ * were to move to stopped first, so they stay. */
+export function watchMoveOffText(to: string, watches: readonly WatchNamed[]): string {
+  return headOf("移る先のセッションが停止したので、登録は移らない", { to, watches });
+}
+
+/** Told a session at its start (§8, §20): the `owner: "cwd"` registrations
+ * of its cwd, those that move to it later among them. */
+export function watchCwdListText(cwd: string, watches: readonly WatchCwdListed[]): string {
+  return headOf(
+    'この cwd の owner "cwd" の登録 (session_id はいま実行しているセッション、moves_at はこのセッションへ移る時刻)',
+    {
+      cwd,
+      watches: watches.map(({ moves_at, ...rest }) => ({
+        ...rest,
+        ...(moves_at !== undefined ? { moves_at: isoOf(moves_at) } : {}),
+      })),
+    },
+  );
 }

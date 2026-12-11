@@ -4,8 +4,8 @@
 //
 // 保証内容:
 //   - subagent / teammate の呼び出しは、daemon に何も頼まず「main のセッションだけ」と返す
-//   - owner が "cwd" の登録と、登録の時点のエラー (every が 1 秒未満) は、daemon に
-//     頼まずに断る。owner が "session_id" の登録は daemon に頼む
+//   - 登録の時点のエラー (every が 1 秒未満) は、daemon に頼まずに断る。owner が "session_id" と
+//     "cwd" の登録は daemon に頼む
 //   - run は daemon の watch_run で id と置き場を受けてから、watch の子プロセスを開いて
 //     start (id・cmd・cwd・置き場・boundary・状態の JSON) を書く
 //   - 子の出力の 1 回分は、`[ccmsg watch]` の封筒を付けて本体の会話に足され、turn の外なら
@@ -22,6 +22,11 @@
 //   - 同じセッションの登録を別のプロセスが実行している間、daemon が断った run / abort / status は、
 //     その文言を返して何もしない (子を開かず、会話にも足さない)
 //   - resume したプロセスへの watch.start (同じ session id の写し) は、実行の回数を続ける
+//   - owner が "cwd" の登録は、daemon が登録を受けたら "session_proc" と同じく実行を始める
+//   - daemon の watch.stop の reason が "moved" (同じ cwd の他のセッションへ移った) の時、
+//     報告への答えの stopped が "moved" の時は、実行を止めて状態のファイルを消させ、終わりの文を
+//     足さず、daemon に終わりを報告しない
+//   - daemon の watch.note は、その文を起床なしで本体の会話に足す
 import { describe, expect, test } from "bun:test";
 import type { JsonObject, WatchRecord } from "@ccmsg/protocol";
 import type { Engine } from "./engine.ts";
@@ -221,12 +226,9 @@ describe("who may call it", () => {
     expect(e.asked).toEqual([]);
   });
 
-  test('an owner "cwd", and an every under 1 s, are refused here', async () => {
+  test("an every under 1 s is refused here", async () => {
     const e = engine();
     await named(e);
-    expect(await watchTool(e.$, e.state, { ...RUN, owner: "cwd" })).toBe(
-      'owner "cwd" はまだ使えない (今は "session_proc" と "session_id")。何もしていない',
-    );
     expect(await watchTool(e.$, e.state, { ...RUN, restart: { every: "500ms" } })).toContain(
       '"1s" 以上',
     );
@@ -501,5 +503,81 @@ describe('owner "session_id"', () => {
     expect(reply).toEqual({ id: "q9", ok: true, result: { outcome: "started" } });
     await settle();
     expect(e.childLines[0]).toMatchObject({ op: "start", id: "w8", state: { runs: 4 } });
+  });
+});
+
+describe('owner "cwd"', () => {
+  test("is registered with the daemon and run as a session_proc one is", async () => {
+    const e = engine();
+    await named(e);
+    const run = { ...RUN, owner: "cwd", lifetime: { handoff_delay: "1m" } };
+    expect(await watchTool(e.$, e.state, run)).toBe('{"id":"w1"}');
+    await settle();
+    expect(e.asked[0]).toMatchObject({
+      op: "watch_run",
+      spec: { owner: "cwd", lifetime: { handoff_delay: "1m" } },
+    });
+    expect(e.childLines[0]).toMatchObject({ op: "start", id: "w1", dir: DIR });
+  });
+
+  test("a watch.stop for its move stops it without a word, and its end is not reported", async () => {
+    const e = engine();
+    await named(e);
+    await watchTool(e.$, e.state, { ...RUN, owner: "cwd" });
+    await settle();
+    e.child().write(
+      `${JSON.stringify({ ev: "started", id: "w1", at: 1, pid: 77, state_path: `${DIR}/w1.state.json` })}\n`,
+    );
+    await settle();
+    e.asked.length = 0;
+    const reply = await replyTo(e.$, e.state, SID, e.state.generation, {
+      v: 1,
+      op: "watch.stop",
+      id: "q1",
+      args: { id: "w1", reason: "moved" },
+    });
+    expect(reply).toEqual({ id: "q1", ok: true, result: { outcome: "stopped" } });
+    await settle();
+    expect(e.childLines.slice(1)).toEqual([
+      { op: "stop", id: "w1" },
+      { op: "forget", id: "w1", dir: DIR },
+    ]);
+    expect(e.appended).toEqual([]);
+    expect(e.asked).toEqual([]);
+  });
+
+  test("a record the daemon's answer to a report says moved is stopped without a word", async () => {
+    const e = engine();
+    await named(e);
+    await watchTool(e.$, e.state, { ...RUN, owner: "cwd" });
+    await settle();
+    e.control.stopped = [{ id: "w1", reason: "moved" }];
+    e.child().write(
+      `${JSON.stringify({ ev: "started", id: "w1", at: 1, pid: 77, state_path: `${DIR}/w1.state.json` })}\n`,
+    );
+    await settle();
+    expect(e.childLines.slice(1)).toEqual([
+      { op: "stop", id: "w1" },
+      { op: "forget", id: "w1", dir: DIR },
+    ]);
+    expect(e.appended).toEqual([]);
+    expect(e.asked.filter((a) => a.op === "watch_report").flatMap((a) => a.ended)).toEqual([]);
+  });
+
+  test("watch.note adds the daemon's text without a wake", async () => {
+    const e = engine();
+    await named(e);
+    const text =
+      '[ccmsg watch] 移る先のセッションが停止したので、登録は移らない {"to":"s2","watches":[]}';
+    const reply = await replyTo(e.$, e.state, SID, e.state.generation, {
+      v: 1,
+      op: "watch.note",
+      id: "q4",
+      args: { text },
+    });
+    expect(reply).toEqual({ id: "q4", ok: true, result: { outcome: "appended" } });
+    await settle();
+    expect(e.appended).toEqual([text]);
+    expect(e.asked.map((a) => a.op)).not.toContain("conversation_wake");
   });
 });

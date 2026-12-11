@@ -10,7 +10,9 @@
 //     throttle 0、queue 1、fail_after 3)、最初の起動は since か登録の時刻
 //   - status の種類 (restart の値と every の間隔) と段階 (実行中・失敗中・起動待ち) は
 //     record から導く
-//   - 会話に足す文は `[ccmsg watch]` で始まり、id と description を JSON で持つ
+//   - 会話に足す文は `[ccmsg watch]` で始まり、id と description を JSON で持つ。owner が "cwd" の
+//     登録の移動の予告・取り消し・一覧も同じ形で、時刻は ISO 8601 (UTC)
+//   - daemon の停止の理由には、同じ cwd の他のセッションへの移動 ("moved") がある
 import { describe, expect, test } from "bun:test";
 import { parseWith } from "../src/parse.ts";
 import {
@@ -20,9 +22,13 @@ import {
   WatchFieldsSchema,
   type WatchRecord,
   type WatchSpec,
+  watchCwdListText,
   watchEndText,
   watchFailureText,
+  watchMoveAheadText,
+  watchMoveOffText,
   watchOutputText,
+  WatchStopArgsSchema,
   watchPlanOf,
   watchSpecProblem,
   watchStatusOf,
@@ -209,6 +215,23 @@ describe("texts", () => {
     );
   });
 
+  test('the moves of owner "cwd" registrations, told ahead, called off, and listed', () => {
+    expect(watchMoveAheadText("s2", [{ id: "w1", description: "d", at: T0 }])).toBe(
+      '[ccmsg watch] 同じ cwd で新しく起動したセッションへ、handoff_delay の後 (at の時刻) に登録が移る {"to":"s2","watches":[{"id":"w1","description":"d","at":"2026-12-11T00:00:00.000Z"}]}',
+    );
+    expect(watchMoveOffText("s2", [{ id: "w1", description: "d" }])).toBe(
+      '[ccmsg watch] 移る先のセッションが停止したので、登録は移らない {"to":"s2","watches":[{"id":"w1","description":"d"}]}',
+    );
+    expect(
+      watchCwdListText("/c", [
+        { id: "w1", description: "d", session_id: "s1", moves_at: T0 },
+        { id: "w2", description: "e" },
+      ]),
+    ).toBe(
+      '[ccmsg watch] この cwd の owner "cwd" の登録 (session_id はいま実行しているセッション、moves_at はこのセッションへ移る時刻) {"cwd":"/c","watches":[{"id":"w1","description":"d","session_id":"s1","moves_at":"2026-12-11T00:00:00.000Z"},{"id":"w2","description":"e"}]}',
+    );
+  });
+
   test("a piece kept in a file is its path, its size, and when it goes", () => {
     const text = watchOutputText("w1", "d", [
       {
@@ -220,5 +243,14 @@ describe("texts", () => {
     expect(text).toContain("/s/w1.txt");
     expect(text).toContain("5242880 バイトだけ");
     expect(text).toContain("1 時間後に消える");
+  });
+});
+
+describe("watch.stop", () => {
+  test('stops for an abort, the Web UI, and a move to another session of the cwd ("moved")', () => {
+    for (const reason of ["abort", "user_abort", "moved"]) {
+      expect(parseWith(WatchStopArgsSchema, { id: "wabc123456", reason }).ok).toBe(true);
+    }
+    expect(parseWith(WatchStopArgsSchema, { id: "wabc123456", reason: "until" }).ok).toBe(false);
   });
 });

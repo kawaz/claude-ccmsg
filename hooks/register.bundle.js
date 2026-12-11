@@ -1786,8 +1786,10 @@ var WatchEndReasonSchema = picklist([
   "until",
   "succeeded",
   "done",
-  "failed"
+  "failed",
+  "moved"
 ]);
+var WatchStopReasonSchema = picklist(["abort", "user_abort", "moved"]);
 function isFailedRun(run) {
   return run.ended_at !== undefined && !(run.code === 0 && (run.signal ?? null) === null && run.timed_out !== true && run.error === undefined);
 }
@@ -1872,7 +1874,7 @@ var WatchReportRequestSchema = object({
 });
 var WatchReportResponseSchema = object({
   ok: literal(true),
-  stopped: array(object({ id: WatchIdSchema, reason: picklist(["abort", "user_abort"]) }))
+  stopped: array(object({ id: WatchIdSchema, reason: WatchStopReasonSchema }))
 });
 var WatchStartArgsSchema = object({ record: WatchRecordSchema });
 var WatchStartResultSchema = object({
@@ -1880,10 +1882,13 @@ var WatchStartResultSchema = object({
 });
 var WatchStopArgsSchema = object({
   id: WatchIdSchema,
-  reason: picklist(["abort", "user_abort"])
+  reason: WatchStopReasonSchema
 });
 var WatchStopResultSchema = object({
   outcome: picklist(["stopped", "not_running"])
+});
+var WatchNoteArgsSchema = object({
+  text: pipe(string(), nonEmpty("a note is not empty"))
 });
 var WATCH_NOTICE_MARK = "[ccmsg watch]";
 var EMPTY_PIECE_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -2207,7 +2212,8 @@ var SIDECAR_OPS = {
   "fork.ask": { args: ForkAskArgsSchema, result: ForkAskResultSchema },
   "fork.stop": { args: ForkStopArgsSchema, result: ForkStopResultSchema },
   "watch.start": { args: WatchStartArgsSchema, result: WatchStartResultSchema },
-  "watch.stop": { args: WatchStopArgsSchema, result: WatchStopResultSchema }
+  "watch.stop": { args: WatchStopArgsSchema, result: WatchStopResultSchema },
+  "watch.note": { args: WatchNoteArgsSchema, result: NoticeAppendResultSchema }
 };
 var SIDECAR_OP_NAMES = [
   "describe",
@@ -2222,7 +2228,8 @@ var SIDECAR_OP_NAMES = [
   "fork.ask",
   "fork.stop",
   "watch.start",
-  "watch.stop"
+  "watch.stop",
+  "watch.note"
 ];
 function requestSchema(op, args) {
   return object({
@@ -2245,7 +2252,8 @@ var SidecarRequestSchema = variant("op", [
   requestSchema("fork.ask", SIDECAR_OPS["fork.ask"].args),
   requestSchema("fork.stop", SIDECAR_OPS["fork.stop"].args),
   requestSchema("watch.start", SIDECAR_OPS["watch.start"].args),
-  requestSchema("watch.stop", SIDECAR_OPS["watch.stop"].args)
+  requestSchema("watch.stop", SIDECAR_OPS["watch.stop"].args),
+  requestSchema("watch.note", SIDECAR_OPS["watch.note"].args)
 ]);
 var MODULE_REQUEST_EVENT = "module_request";
 var ModuleRequestEventSchema = object({
@@ -2296,7 +2304,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 41 };
+var PROTOCOL_VERSION = { major: 2, minor: 42 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -3579,7 +3587,8 @@ function judgeHost($, state, recordOf) {
     ended: (id, reason) => {
       state.watch.judges.delete(id);
       toChild($, state, { op: "forget", id, dir: recordOf().dir });
-      reportWatches($, state, [], [{ id, reason }]);
+      if (reason !== "moved")
+        reportWatches($, state, [], [{ id, reason }]);
     },
     sessionId: () => state.sid ?? recordOf().session_id
   };
@@ -3637,7 +3646,7 @@ async function stopWatch($, state, args) {
   const judge = state.watch.judges.get(args.id);
   if (judge === undefined)
     return { outcome: "not_running" };
-  const told = state.watch.ownAborts.has(args.id);
+  const told = state.watch.ownAborts.has(args.id) || args.reason === "moved";
   judge.abort(args.reason);
   if (!told) {
     const { id, spec } = judge.record;
@@ -3647,6 +3656,9 @@ async function stopWatch($, state, args) {
     });
   }
   return { outcome: "stopped" };
+}
+async function noteWatch($, state, sid, args) {
+  return appendToConversation($, state, { sid }, args.text, { wake: false });
 }
 var CallerSchema = object({ agentId: optional(string()) });
 var WatchRunResponseTextSchema = jsonText(WatchRunResponseSchema);
@@ -3687,9 +3699,6 @@ async function watchTool($, state, e) {
   const value = call.value;
   switch (value.op) {
     case "run": {
-      if (value.spec.owner === "cwd") {
-        return 'owner "cwd" はまだ使えない (今は "session_proc" と "session_id")。何もしていない';
-      }
       const now = await $.clock.now();
       const problem = watchSpecProblem(value.spec, now);
       if (problem !== undefined)
@@ -3808,6 +3817,8 @@ async function replyTo($, state, sid, generation, request) {
         return { id, ok: true, result: await startWatch($, state, request.args) };
       case "watch.stop":
         return { id, ok: true, result: await stopWatch($, state, request.args) };
+      case "watch.note":
+        return { id, ok: true, result: await noteWatch($, state, sid, request.args) };
     }
   } catch (e) {
     $.ui.log(`ccmsg: request ${id} failed: ${errorText(e)}`, { to: "debug" });
@@ -4719,7 +4730,7 @@ var WATCH_DESCRIPTION = [
   "",
   '- `run` は常に非同期で、返り値は登録の id（`{ "id": "<id>" }`）。`restart` は必須: `"never"`（1 回）、`"on_error"`（0 以外で終わったら 1 秒から倍々・上限 5 分の間隔で起動し直し、0 で終わったら登録を終える）、`{ "every": "5m" }`（`lifetime.since`、無ければ登録の時刻から数えた決まった時刻に起動。下限 `"1s"`。前の実行と重ねず、逃した回は 1 回にまとめる）',
   '- 期間は `"500ms"` `"5s"` `"5m"` `"24h"` `"1d"`、時刻は ISO 8601（オフセット付き）。`run_timeout` は 1 回の実行の上限、`lifetime.since` は最初の起動を待つ時刻、`lifetime.until` は登録を終える時刻',
-  '- `owner` は登録の持ち主: `"session_proc"`（既定）、`"session_id"`。持ち主が終わると登録も終わり、引き継がれると（resume）登録もついていく。`lifetime.until` を過ぎてからの resume では再開しない。`"cwd"` はまだ受け付けない',
+  '- `owner` は登録の持ち主: `"session_proc"`（既定）、`"session_id"`、`"cwd"`。持ち主が終わると登録も終わり、引き継がれると（resume、同じ cwd の次のセッション）登録もついていく。`lifetime.until` を過ぎてからの resume では再開しない。`"cwd"` の登録は、同じ cwd で新しいセッションが起動すると、その起動から `lifetime.handoff_delay`（既定 `"5m"`）後にそちらへ移る',
   '- 同じセッションを 2 つのプロセスで開いた時は、登録を実行している側が持ち主で、後から開いた側は持ち主でないので使えない（呼び出しはエラー）。持ち主のプロセスが終わると、`"session_id"` の登録は残った側に移る',
   '- `message.boundary`: `"run"`（既定。1 回の実行の出力全体を終了時に 1 回分にする。0 以外で終わった回の出力は通知せず、比較にも使わない）、`"line"`（行ごと）、`{ "idle": "2s" }`（出力がその時間途切れたところ。途切れない出力は 60 秒で区切る）。`"line"` と `idle` は実行中に随時届く',
   '- `message.notify`: `"changed"`（既定。前の 1 回分から変わった時。最初の回も届く。ANSI のエスケープを除き前後の空白を無視して比べる）、`"nonempty"`（空でない時。差分はコマンドの側で作る）',

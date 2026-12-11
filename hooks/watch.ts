@@ -16,12 +16,15 @@
 // - The daemon is told each record as it changes, and every record again
 //   (with the ends it was not told) whenever it takes the run's name (§17
 //   状態の送り直し). The daemon's watch.start starts a registration this
-//   process ran under an earlier load of the module (§18); its watch.stop
-//   stops one.
+//   process ran under an earlier load of the module, one of its session
+//   (§18), or one of its cwd moved to it (§8); its watch.stop stops one (a
+//   move away ends it here without a word, as it goes on elsewhere); its
+//   watch.note adds a text of the moves of the cwd's registrations, without
+//   a turn (§20).
 import * as v from "valibot";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
 import { RefusalTextSchema } from "@ccmsg/protocol/peer-tools";
-import type { SidecarArgs, SidecarResult } from "@ccmsg/protocol/sidecar";
+import type { NoticeAppendResult, SidecarArgs, SidecarResult } from "@ccmsg/protocol/sidecar";
 import {
   readWatchCall,
   WatchAbortResponseSchema,
@@ -252,7 +255,8 @@ function judgeHost($: Engine, state: WatchHost, recordOf: () => WatchRecord): Ju
     ended: (id, reason) => {
       state.watch.judges.delete(id);
       void toChild($, state, { op: "forget", id, dir: recordOf().dir });
-      void reportWatches($, state, [], [{ id, reason }]);
+      // Moved to another session of its cwd by the daemon: it goes on there.
+      if (reason !== "moved") void reportWatches($, state, [], [{ id, reason }]);
     },
     sessionId: () => state.sid ?? recordOf().session_id,
   };
@@ -334,7 +338,8 @@ export async function startWatch(
 
 /** watch.stop (§17), and a stop the daemon's answer to a report tells:
  * stop the registration `id`. Its end is added to the conversation unless
- * this module's own `abort` stopped it, whose result says so (W16). */
+ * this module's own `abort` stopped it, whose result says so (W16), or it
+ * moved to another session of its cwd (§8), where it goes on. */
 export async function stopWatch(
   $: Engine,
   state: WatchHost,
@@ -342,7 +347,7 @@ export async function stopWatch(
 ): Promise<SidecarResult<"watch.stop">> {
   const judge = state.watch.judges.get(args.id);
   if (judge === undefined) return { outcome: "not_running" };
-  const told = state.watch.ownAborts.has(args.id);
+  const told = state.watch.ownAborts.has(args.id) || args.reason === "moved";
   judge.abort(args.reason);
   if (!told) {
     const { id, spec } = judge.record;
@@ -352,6 +357,17 @@ export async function stopWatch(
     });
   }
   return { outcome: "stopped" };
+}
+
+/** watch.note (§20, W14): the daemon's text of the moves of the cwd's
+ * registrations, added to the main conversation without starting a turn. */
+export async function noteWatch(
+  $: Engine,
+  state: WatchHost,
+  sid: string,
+  args: SidecarArgs<"watch.note">,
+): Promise<NoticeAppendResult> {
+  return appendToConversation($, state, { sid }, args.text, { wake: false });
 }
 
 // --- the tool -------------------------------------------------------------------------
@@ -408,9 +424,6 @@ export async function watchTool<E>($: Engine, state: WatchHost, e: E): Promise<s
   const value = call.value;
   switch (value.op) {
     case "run": {
-      if (value.spec.owner === "cwd") {
-        return 'owner "cwd" はまだ使えない (今は "session_proc" と "session_id")。何もしていない';
-      }
       const now = await $.clock.now();
       const problem = watchSpecProblem(value.spec, now);
       if (problem !== undefined) return `${problem}。何もしていない`;

@@ -1826,6 +1826,7 @@ describe("requests the module answers without running prompt.send", () => {
         "fork.stop",
         "watch.start",
         "watch.stop",
+        "watch.note",
       ],
       version: "1.2.3",
     };

@@ -15,6 +15,7 @@
 import * as v from "valibot";
 import { jsonText, type Parsed, parseWith, type Output } from "./parse.ts";
 import {
+  WatchNoteArgsSchema,
   WatchStartArgsSchema,
   WatchStartResultSchema,
   WatchStopArgsSchema,
@@ -521,6 +522,7 @@ export const SIDECAR_OPS = {
   "fork.stop": { args: ForkStopArgsSchema, result: ForkStopResultSchema },
   "watch.start": { args: WatchStartArgsSchema, result: WatchStartResultSchema },
   "watch.stop": { args: WatchStopArgsSchema, result: WatchStopResultSchema },
+  "watch.note": { args: WatchNoteArgsSchema, result: NoticeAppendResultSchema },
 } as const;
 export type SidecarOp = keyof typeof SIDECAR_OPS;
 export type SidecarArgs<Op extends SidecarOp> = Output<(typeof SIDECAR_OPS)[Op]["args"]>;
@@ -541,6 +543,7 @@ export const SIDECAR_OP_NAMES = [
   "fork.stop",
   "watch.start",
   "watch.stop",
+  "watch.note",
 ] as const satisfies readonly SidecarOp[];
 
 /** The schema of a request of `op` with args read by `args`. */
@@ -585,6 +588,7 @@ export const SidecarRequestSchema = v.variant("op", [
   requestSchema("fork.stop", SIDECAR_OPS["fork.stop"].args),
   requestSchema("watch.start", SIDECAR_OPS["watch.start"].args),
   requestSchema("watch.stop", SIDECAR_OPS["watch.stop"].args),
+  requestSchema("watch.note", SIDECAR_OPS["watch.note"].args),
 ]);
 export type SidecarRequest = Output<typeof SidecarRequestSchema>;
 export type SidecarRequestOf<Op extends SidecarOp> = Extract<SidecarRequest, { op: Op }>;

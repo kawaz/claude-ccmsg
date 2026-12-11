@@ -1,6 +1,6 @@
 # DR-0077: コマンドの出力の変化をセッションのコンテキストに追加する tool `watch`
 
-- Status: Accepted (2026-12-10、kawaz 裁定) — 🚧 進行中 (段 1〜4 済み。段 3 と段 4 の実機の確認は未実施)
+- Status: Accepted (2026-12-10、kawaz 裁定) — 🚧 進行中 (段 1〜5 済み。段 3〜5 の実機の確認は未実施)
 - Date: 2026-12-10
 
 「Decision」の §1〜§12 は kawaz の裁定 ([issue 2026-12-08-watch-tool-command-output-to-context](../issue/2026-12-08-watch-tool-command-output-to-context.md)) を記載したもので、その末尾の「統括の判断 (2026-12-10)」は issue に定めの無い挙動を統括が決めたもの。「今の仕組みへの載せ方」(§13〜§21) は、それらを今の hooks module と daemon の仕組みで実現するために起草者が設計したもので、その判断は「統括の確認が要る判断」(W1〜W16) に列挙する。
@@ -407,24 +407,25 @@ daemon から module へ (`module_request`、DR-0035 §3):
 
 | 役割 | op / 依頼 | 形 |
 |---|---|---|
-| 登録 | `watch_run` | `{ spec, cwd }` に `{ id, dir, registered_at }` で答える。`spec` は tool の `run` の入力から `op` を除いたもの (エージェントが書いたままの期間と時刻) で、`cwd` は `$.session.root()`。`owner` が `"cwd"` の登録 (段 5 まで) と、登録の時点のエラー (統括の判断の `since` / `until` の検査、`every` の下限) は `invalid_args` で断る |
+| 登録 | `watch_run` | `{ spec, cwd }` に `{ id, dir, registered_at }` で答える。`spec` は tool の `run` の入力から `op` を除いたもの (エージェントが書いたままの期間と時刻) で、`cwd` は `$.session.root()`。登録の時点のエラー (統括の判断の `since` / `until` の検査、`every` の下限) と、cwd を名乗っていない run (所在が分からない) の `owner` が `"cwd"` の登録は `invalid_args` で断る |
 | 停止 | `watch_abort` | `{ id }`。登録簿から消してから、実行している run に `watch.stop` (`reason: "abort"`) を頼み、その返事 (最大 5 秒) の後に `{ id }` で答える |
 | 状態 | `watch_status` | `{ id? }` に、範囲の登録の `status` の形 (`watchStatusOf`) の配列で答える。無い id は `not_found` |
 | 状態の報告と送り直し | `watch_report` | `{ running: 登録の写し[], ended: { id, reason }[] }`。変化のたびに 1 件ずつ、名乗りを受け直された時に全部を送る (同じ op)。daemon は `running` を写しとして上書きし (知らない id も受ける。daemon の再起動で失ったものはこれで戻る)、`ended` を消す。他のプロセスが実行している id は受けない。同じプロセスでも、そのプロセスの今の run (最後に名乗った run) でない run の報告は、写しも終わりも受けない (読み込み直しで置き換えられた module の報告が、新しい run の名乗りと入れ違いに届くため)。止めた登録 (`watch_abort`、Web UI の停止) は、そのプロセスが終わるまで止めたことを覚え、その報告を受けずに `{ stopped: { id, reason }[] }` で答える。module は答えの `stopped` を `watch.stop` と同じに扱う (止めて、自分の `abort` でなければ終わりの文を足す) |
 | 起床の依頼 | `conversation_wake` | 引数無し、`{ woken }` で答える (§16) |
 | 実行の開始 | `watch.start` (`module_request`) | `{ record }` (登録の写し)。module はその内容で判定を始める。既に実行している id には `running` と答える。写しのセッションが違えば、実行の回数を 0 から数える (W9) |
-| 実行の停止 | `watch.stop` (`module_request`) | `{ id, reason: "abort" \| "user_abort" }`。module は実行を止め、自分の tool の `abort` で止めたのでなければ、登録の終わりの文を起床無しで足す (W16) |
+| 実行の停止 | `watch.stop` (`module_request`) | `{ id, reason: "abort" \| "user_abort" \| "moved" }`。module は実行を止め、自分の tool の `abort` で止めたのでなければ、登録の終わりの文を起床無しで足す (W16)。`"moved"` (§8 の移動、段 5) では終わりの文を足さず、daemon に終わりを報告しない |
+| 会話への追加 | `watch.note` (`module_request`、段 5) | `{ text }` に `notice.append` と同じ答え (`appended` / `not_delivered`)。module は `text` を起床無しで本体の会話に足す (§20) |
 
 - 登録の写し (`WatchRecord`) は、id・`spec`・登録の時刻・`cwd`・出力のファイルの置き場・実行しているセッションの id・実行の回数・続いた失敗の数・前回の実行と前回の通知の記録に加え、module だけが読む `"changed"` の比較の値 (`hash`) と、続いた失敗のうち通知した回数 (`fail_noticed`、0〜2) を持つ (W9)
 - `status` と状態のファイル (§10) は、写しから `hash`・`fail_noticed`・置き場を除き、時刻を ISO 8601 (UTC) にし、種類 (`kind`、`every` の時は間隔の `every`) と段階 (`phase`: `running` / `failing` / `waiting`) を足したものである。状態のファイルは起動の直前の状態で書くため、`runs` と `last_run` は 1 つ前の実行までのものである
-- 終わりの報告の `reason` は、登録の終わりの文の 4 つ (`abort` / `user_abort` / `until` / `succeeded`) に、`"never"` の実行が終わった `done` と失敗した `failed` を加えたものである (後の 2 つでは終わりの文を足さない)
+- 終わりの報告の `reason` は、登録の終わりの文の 4 つ (`abort` / `user_abort` / `until` / `succeeded`) に、`"never"` の実行が終わった `done` と失敗した `failed` を加えたものである (後の 2 つでは終わりの文を足さない)。module の判定の終わりの理由にはもう 1 つ `moved` (§8 の移動) があり、これは daemon に報告しない
 - 1 つの登録が会話に足す文 (出力・失敗・復旧の通知、終わりの文) は、作った順に、前の追加が終わってから足す。前回の通知の記録 (`last_notice`) は過去に戻らない
 - daemon は登録を、名乗りで確かめたプロセス (pid と `sessions/<pid>.json` の `startedAt` の組、DR-0071 §4 の確認を通ったもの) に結び付ける。同じプロセスの別の run (module の読み込み直し) が名乗ると、そのプロセスの登録をその run に移して `watch.start` を頼む。同じ run の名乗り直し (中継プロセスの開き直し、daemon の再起動) では移さず、module の `watch_report` で写しを受け直す
 
 #### 段 4 で決めた保存の形と、§9 の呼び出しのエラー
 
-- 保存の置き場は `<state dir>/watch/registrations.json` (0600、ディレクトリは 0700。隣の一時ファイルに書いてから rename する) で、形は `{ watches: { record, runner?, held_for? }[], holders: runner[], stopped: { id, pid, started_at, reason }[] }` である。`record` は登録の写し (`WatchRecord`)、`runner` はそれを実行している run (`{ pid, started_at, sid, run_id }`)、`held_for` はそのプロセスのための待機 (§18) の持ち主 (`{ pid, started_at }`) で、どちらも無い登録はセッションの待機である。`holders` は `"session_proc"` の登録を実行している run である。読み込みと書き出しは `packages/daemon/src/watch-saved.ts`、何を保存するかは `watch-registry.ts` の `WatchSaved` が決める
-- 保存するのは、`owner` が `"session_id"` の登録の全部 (実行中と待機)、プロセスのための待機の登録 (`owner` によらず中身ごと。どの module も実行していないため)、`"session_proc"` の登録を実行している run (中身は保存しない)、止めた登録の記録 (`watch_report` の `stopped` の元) である。止めた記録は `owner` によらず、そのプロセスの終了まで保存する。daemon の再起動の後に、止めた登録の報告が登録を戻さないためである
+- 保存の置き場は `<state dir>/watch/registrations.json` (0600、ディレクトリは 0700。隣の一時ファイルに書いてから rename する) で、形は `{ watches: { record, runner?, held_for?, handoff? }[], holders: runner[], stopped: { id, pid, started_at, reason }[] }` である (`handoff` は段 5 の `"cwd"` の登録のもの、§18)。`record` は登録の写し (`WatchRecord`)、`runner` はそれを実行している run (`{ pid, started_at, sid, run_id }`)、`held_for` はそのプロセスのための待機 (§18) の持ち主 (`{ pid, started_at }`) で、どちらも無い登録はセッションの待機である。`holders` は `"session_proc"` の登録を実行している run である。読み込みと書き出しは `packages/daemon/src/watch-saved.ts`、何を保存するかは `watch-registry.ts` の `WatchSaved` が決める
+- 保存するのは、`owner` が `"session_id"` と `"cwd"` (段 5) の登録の全部 (実行中と待機)、プロセスのための待機の登録 (`owner` によらず中身ごと。どの module も実行していないため)、`"session_proc"` の登録を実行している run (中身は保存しない)、止めた登録の記録 (`watch_report` の `stopped` の元) である。止めた記録は `owner` によらず、そのプロセスの終了まで保存する。daemon の再起動の後に、止めた登録の報告が登録を戻さないためである
 - `holders` は、daemon の再起動の後に `"session_proc"` の登録だけを持つプロセスより先に同じセッションの他のプロセスが名乗っても、そのプロセスがセッションを持つ側であり続けるためにある。再起動の後、`holders` の run のプロセスは、同じ run の報告 (中身が戻る)、別の run の名乗り (前の読み込みの `"session_proc"` の登録は module と共に無くなっている)、プロセスの終了のどれかまでセッションを持つ側として扱う。プロセスが終わっていれば、終了の判定 (§18) で保存から消える
 - 登録簿が変わるたびに (登録、報告で写しが変わった時、止めた時、終わり、移動、待機) 全体を書き直す。書く内容が前回書けた内容と同じ時は書かない。書き出しに失敗したら daemon.log に書き、メモリの登録簿で続け、次の変更か、agents の poll の 1 回ごとに書き直す (書けた時だけ、書けた内容を前回の内容とする)
 - daemon は起動時にこのファイルを読み、`runner` のある登録をその run の登録として、`held_for` のある登録をそのプロセスのための待機として、どちらも無い登録をセッションの待機として戻す。読めない項目は daemon.log に書いて除き、残りは戻す。run の記録 (どの run が今のものか) は戻さず、最初に名乗った run (名乗る前に呼び出しか報告をした run) をそのプロセスの今の run とする
@@ -450,6 +451,20 @@ daemon から module へ (`module_request`、DR-0035 §3):
   - resume したプロセスが受け取った登録の写しは `session_id` が同じであるため、module は実行の回数を続けて数える (段 3 の `watch.start`)
 - **`"cwd"` (§8)**: `handoff_delay` の待ち、待ちの間に新しいセッションが停止した時の取り消し、「同じ cwd で動作中のセッションのうち最も新しいもの」の選択は daemon が行う (W12)。待ちの期限は、新しいセッションのプロセスの開始時刻 (登録簿の `startedAt`) に `handoff_delay` を足した時刻であり、module の読み込み直しと daemon の再起動の後も同じ時刻になる。移動先にするのは run が名乗っているセッションで、cwd は名乗りの所在 (realpath に正規化したもの、DR-0034 §5) で比べる
 - daemon が居ない間に起動したセッションでは、module が名乗れた時点で上の判定が行われる。期限を過ぎてから名乗ったセッションへは、その時点で移動する
+- **段 5 で決めた判定** (`packages/daemon/src/watch-registry.ts` の `handOffByCwd` と `movesCalledOff`、`server.ts` の `handOverCwdWatches`)
+  - `"cwd"` の登録は、登録した run の名乗りの所在を属する cwd として持ち、実行している run または待機と共に保存する (保存の `handoff`)。属する cwd は移動で変わらない。cwd を名乗っていない run からの `owner: "cwd"` の登録は断る
+  - 移動先の候補は、名乗りの所在が属する cwd と同じ run のうち、そのプロセスの今の run で接続が生きているものである。§9 の後から起動した側 (同じセッションを他のプロセスが持つ run) は除き、何も足さない。module の無いセッションと停止中のセッションは名乗らないので候補にならない (§2)
+  - 判定は、run が名乗った時と agents の poll の 1 回ごとに行う
+  - 実行中の登録は、候補のうち、プロセスの開始時刻が登録の時刻以後で、実行しているプロセスの開始時刻より後で、開始時刻に `handoff_delay` を足した時刻を過ぎたものへ移す。複数あれば開始時刻の最も遅いものへ移す。新しいセッションが 2 つあれば、それぞれの期限で順に移る。登録より前に起動していたセッションは「新しいセッション」ではなく、実行しているプロセスが終わるまで受け取らない
+  - 実行しているプロセスが終わると (この節の終了の判定)、登録は cwd の待機になり、同じ回に候補のうち開始時刻の最も遅いものへ待たずに移す。候補が無ければ保存したまま待ち、次に名乗った候補へ移す
+  - 移す時は、移した元の run に `watch.stop` (`reason: "moved"`) を頼んでから、移した先の run に `watch.start` を頼む。元の module は終わりの文を足さず、終わりを報告しない。daemon は元のプロセスについて止めた記録 (`"moved"`) を持つので、`watch.stop` が届かなくても元の module は次の報告への答えで止まる (前に移した元のプロセスへ戻った時は、その記録を消す)。写しの `session_id` は移した先のセッションにし、出力のファイルの置き場は移した先のプロセスのディレクトリにする。移した先が別のセッションなら実行の回数を 0 にし、同じセッションの他のプロセス (resume) なら続ける (W9)。前回の実行・通知の記録と比較の値は引き継ぐ
+  - `until` を過ぎた登録は移さない (実行している module が終える)。待機のものは消す
+  - 移した先の run に `watch.start` を書けなかった時は、段 4 のとおりそのプロセスのための待機にし、他へ移さない。そのプロセスが終わると cwd の待機に戻る
+  - 新しいセッションの扱い: 各登録は、登録の時刻以後に起動した候補のセッションを見つけると、そのセッションを `seen` に加えて保存し、1 回だけ次を行う (module の読み込み直しと daemon の再起動で繰り返さない)
+    - そのセッションに一覧を足す (§20)。一覧の項目は、その回にそのセッションを見つけた登録で、いま実行しているセッションの id と、後でそのセッションへ移る登録の移る時刻を持つ
+    - そのセッションが実行しているプロセスより後に起動していて、期限がまだ先で、実行しているセッションの `last_activity_at` が 5 分以内なら、実行しているセッションに予告を足す (`seen` の `told`)
+  - 予告したセッションのプロセスが期限の前に終わると (この節の終了の判定)、まだ実行しているセッションに、その `last_activity_at` が 5 分以内なら取り消しを足し、移さない。予告していなければ取り消しも足さない。終わったセッションは `seen` から消す
+  - `status` と `abort` の範囲は、自分のプロセスが実行している登録と、呼び出した run の名乗りの所在が属する cwd の `"cwd"` の登録 (他のセッションが実行しているもの、待機のもの) である (統括の判断)。他のセッションが実行している登録の `abort` は、そのセッションの run に `watch.stop` (`reason: "abort"`) を頼むので、そのセッションの会話に終わりの文が足される。待機のものはその場で消す
 
 ### 19. 出力のファイルと状態のファイル (W13)
 
@@ -467,6 +482,10 @@ daemon から module へ (`module_request`、DR-0035 §3):
 - §8 の既存のセッションへの通知 (移動の予告、移動の取り消し) と、新しいセッションの起動時の `owner` が `"cwd"` の登録の一覧は、daemon が文を組み立てて module に会話への追加を依頼する
 - これらは turn を始めない。会話に足すだけで、次の request に載る。出力の通知と違い、エージェントの対応が要らず、登録の移動はこれらの有無によらず進むためである
 - §9 の後から起動した側の run には、どちらも依頼しない
+- 段 5 で決めた形: 依頼は `watch.note` (`{ text }`、§17)。文は他の文と同じく `[ccmsg watch]` と 1 行の説明と JSON で、時刻は ISO 8601 (UTC) である。組み立ては `packages/protocol/src/watch.ts` の `watchMoveAheadText` / `watchMoveOffText` / `watchCwdListText`
+  - 予告: `同じ cwd で新しく起動したセッションへ、handoff_delay の後 (at の時刻) に登録が移る {"to":"<新しいセッションの id>","watches":[{"id","description","at"}]}`。実行しているセッションと新しいセッションの組ごとに 1 つ
+  - 取り消し: `移る先のセッションが停止したので、登録は移らない {"to":"<停止したセッションの id>","watches":[{"id","description"}]}`
+  - 一覧: `この cwd の owner "cwd" の登録 (session_id はいま実行しているセッション、moves_at はこのセッションへ移る時刻) {"cwd":"<所在>","watches":[{"id","description","session_id"?,"moves_at"?}]}`。`session_id` は待機の間は無く、その回にこのセッションへ移った登録はこのセッションの id である
 
 ### 21. Web UI (W15)
 
@@ -574,6 +593,14 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 
 - **完了条件**: §8 の 6 項目 (待ってからの移動、既存のセッションの終了での移動、新しいセッションの停止での取り消し、保持しているセッションの終了での再開、`last_activity_at` による既存のセッションへの通知の有無、起動時の一覧)。待ちの期限は、module の読み込み直しと daemon の再起動で延びない。module の無いセッションと停止中のセッションには、daemon が何も起こさない (§2)
 - **検証**: daemon の試験 (差し替えた時計)、実機の確認 (同じ cwd に 2 つ目のセッションを起動、短い `handoff_delay`)
+- **実装の試験** (済み): `packages/daemon/test/watch-cwd.test.ts` (差し替えた時計の登録簿: 保存、期限の前後、予告と一覧の 1 回だけ、`last_activity_at` による予告と取り消しの有無、新しいセッションの停止での取り消し、新しいセッション 2 つ、別の cwd・登録より前のセッション・§9 の後から起動した側、module の読み込み直しと daemon の作り直しで期限が延びず繰り返さないこと、実行しているプロセスの終了での即時の移動と待機と次のセッションへの移動、resume での回数の継続、`until`、`watch.start` を書けなかった時の待機と元のプロセスへの戻り、`status` / `abort` の範囲、保存のファイル)、`packages/daemon/test/watch-cwd-op.test.ts` (実物の中継プロセス: `handoff_delay` が `"0ms"` の登録の名乗りでの移動 (元へ `watch.stop` の `"moved"`、先へ `watch.start` と `watch.note` の一覧)、`"1h"` の登録の予告・一覧・新しいセッションの終了での取り消し、実行しているプロセスの終了で最も新しいセッションへ渡すこと、daemon の起こし直しで属する cwd と `seen` が戻り繰り返さないこと、他のセッションが実行している登録と待機の登録の `status` と `abort`)、`hooks/watch.test.ts` (`"cwd"` の登録、`watch.stop` と報告への答えの `"moved"` で黙って止めて報告しないこと、`watch.note`)、`packages/protocol/test/watch.test.ts` (文の形、停止の理由)
+- **実機の確認の手順** (未実施。モデルの応答が要るため、kawaz の許可を取ってから行う。準備と観測は段 3 の手順 1 と同じで、加えて `<state dir>/watch/registrations.json` を見る。2 つ目以降のセッションは同じ cwd・同じ `--plugin-dir`・同じ config dir で別の端末から起動する):
+  1. 待ってからの移動: 1 つ目のセッションで `{ "op": "run", "description": "c1", "cmd": "date +%s", "restart": { "every": "20s" }, "owner": "cwd", "lifetime": { "handoff_delay": "1m" } }` を登録させ、`registrations.json` に `runner` と `handoff` (`cwd` が所在の realpath) 付きで載ることを確かめる。1 つ目に何か入力して `last_activity_at` を新しくしてから 2 つ目を起動する。2 つ目の会話に一覧 (`moves_at` 付き) が、1 つ目の会話に予告が入り、どちらも turn を始めないこと。1 分の間は 1 つ目に通知が届き続け、1 分 (と最大 5 秒) の後に daemon.log に `moves to` が出て、1 つ目は終わりの文無しで止まり (`ps` に `cmd` が残らない)、2 つ目に通知が届き始めること。2 つ目の `status` の `session_id` が 2 つ目で `runs` が 0 から数えること、1 つ目の `status` にも出ること
+  2. 取り消し: 1 と同じ登録 (`handoff_delay` を `"5m"`) の後に 2 つ目を起動し、1 分以内に 2 つ目を `/exit` する。1 つ目に取り消しが入り、5 分を過ぎても移らないこと。1 つ目を 5 分以上放置してから 2 つ目を起動した時は予告が入らないこと
+  3. 実行しているセッションの終了: 1 の登録 (`handoff_delay` を `"1h"`) の後に 2 つ目と 3 つ目を起動し、1 つ目を `/exit` する。数秒で 3 つ目 (最も新しいもの) に `started again` が出て通知が始まること
+  4. 次のセッションでの再開: 3 の後に全部のセッションを `/exit` し、`registrations.json` に `runner` 無しで残ることを確かめる。同じ cwd でセッションを起動すると、名乗った時に再開し一覧が入ること
+  5. 延びないこと: 1 の状態 (待ちの途中) で 1 つ目の plugin を hot reload し、`ccmsg daemon restart` をしても、移る時刻が予告の `at` から変わらず、一覧と予告が繰り返されないこと
+  6. 他のセッションからの停止: 1 の状態で 2 つ目から `status` と `abort` を呼び、1 つ目で止まって終わりの文 (`"reason":"abort"`) が入ること
 
 ### 段 6: Web UI
 
@@ -624,6 +651,10 @@ issue の議論で退けたもの。
 - daemon が居ない間に終わった `"session_id"` / `"cwd"` の登録は、終わりを報告する前に実行していたプロセスが終了すると、保存に残り、次の再開でもう一度実行される (`until` を過ぎた登録は再開しない)
 - プロセスが生きたまま module が居なくなった間 (plugin を無効にした等) は、登録は実行されず、他のプロセスへも移らない (§18)
 - §8 と §9 の移動は、プロセスの終了を daemon が知った時に起きる。登録簿の監視と 5 秒周期の読み直しによるため、終了から数秒遅れることがある
+- §8 の `handoff_delay` の後の移動は、run の名乗りと agents の poll の回 (5 秒周期) で判定するため、期限から最大で 5 秒遅れる
+- §8 の予告は新しいセッションを見つけた回の `last_activity_at` で決めるため、その時に 5 分以上更新の無かったセッションには、後で動き出しても予告は届かない (移動は予告の有無によらず起きる)
+- `"cwd"` の登録は、同じ cwd のセッションが無い間、保存に待機のまま残る (`until` の無い登録は期限が無い)。同じ cwd のセッションの `status` に出て、`abort` で消せる
+- `watch.stop` の `"moved"` と `watch.note` を知らない版の module (protocol 2.41 以前) のセッションが同じ cwd に居ると、`"cwd"` の登録はそこへも移り、そこから移す時の停止がその module に届かず、2 つのセッションで実行が続く。版の違いは Web UI に出て、そのセッションの起動し直しで解ける (DR-0002 §4)
 - 登録を結び付けるプロセスは、DR-0071 §4 の確認 (プロセスの開始が `sessions/<pid>.json` の `startedAt` より後なら、同じ pid の終わったプロセスの記録とみなして使わない) を通った pid と `startedAt` の組である。同じ pid が別の Claude Code のプロセスに使われた時は別の持ち主になる。Claude Code でないプロセスに使われた時は、そのプロセスが生きている間、終わったプロセスの登録と出力のファイルが終了と判定されずに残る (登録を実行する module は居ないため、`status` に出るだけで何も実行されない)
 - `owner: "session_proc"` の登録の中身は daemon のメモリにのみある (保存するのは実行している run だけ)。daemon が居ない間に module が読み込み直されると (plugin の hot reload)、登録は module からも daemon からも消え、再開されない
 - daemon の op `agy_wake` (DR-0077 段 3 より前の版の module が送る起床の依頼) は、そのセッションが居なくなるまで `conversation_wake` と同じに受ける (issue `2026-12-11-retire-agy-wake-op`)

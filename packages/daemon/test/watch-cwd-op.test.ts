@@ -1,0 +1,444 @@
+// The tool watch's `owner: "cwd"` registrations on modules' pipes (DR-0077
+// §8, §17, §18, §20), against the real pipe (`ccmsg sidecar pipe`). The
+// first session's process is this test process; each other session's is a
+// shell that runs its pipe. Every session has a `sessions/<pid>.json` of its
+// own id, written as Claude Code does, and names the same cwd. A round of
+// the agents poll is endWatchesOfEndedProcesses; a process ended is its pid
+// listed with another start (this process) or gone (a shell whose pipe
+// closed). The waits are `handoff_delay` "0ms" (moved when the session
+// names itself) and "1h" (not moved while the test runs); the times between
+// are the registry's tests' (watch-cwd.test.ts).
+//
+// 保証内容:
+//   - watch_run は owner が "cwd" の登録を、名乗りの所在 (realpath) を属する cwd として受け、
+//     実行している run と共に保存する
+//   - 同じ cwd の新しいセッションが名乗った時に期限を過ぎていれば、実行している run に
+//     watch.stop (reason "moved") を、新しいセッションの run に watch.start (置き場とセッションは
+//     新しいもの、実行の回数は 0) を頼み、新しいセッションには watch.note で一覧を足す。
+//     元のセッションからの status にも同じ cwd の登録として出る
+//   - 期限の前なら移さず、新しいセッションに一覧 (moves_at 付き) を、最終更新が 5 分以内の
+//     実行しているセッションに予告を watch.note で足す。新しいセッションが終わると取り消しを足す
+//   - 実行しているプロセスが終わると、次の poll の回で同じ cwd の最も新しいセッションへ待たずに
+//     watch.start で渡す
+//   - daemon を起こし直しても、属する cwd と見つけたセッションが戻り、一覧と予告を繰り返さない
+//   - 同じ cwd の他のセッションは、他のセッションが実行している登録を status で見て、abort で
+//     止められる (実行しているセッションに watch.stop の reason "abort")。待機の登録も見て消せる
+import { describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  JsonObjectSchema,
+  jsonText,
+  parseWith,
+  PROTOCOL_VERSION,
+  type WatchSpec,
+} from "@ccmsg/protocol";
+import { processStartedAt } from "../src/process-info.ts";
+import { endWatchesOfEndedProcesses } from "../src/server.ts";
+import { type InProcessDaemon, startInProcessDaemon, stopInProcessDaemon } from "./helpers.ts";
+
+const CLI = fileURLToPath(new URL("../../cli/src/index.ts", import.meta.url));
+const S1 = "0c000000-0000-4000-8000-0000000000c1";
+const S2 = "0c000000-0000-4000-8000-0000000000c2";
+const S3 = "0c000000-0000-4000-8000-0000000000c3";
+const LineSchema = jsonText(JsonObjectSchema);
+
+function specOf(delay: string): WatchSpec {
+  return {
+    description: "d",
+    cmd: "date",
+    restart: { every: "5m" },
+    owner: "cwd",
+    lifetime: { handoff_delay: delay },
+  };
+}
+
+type Line = Record<string, unknown>;
+
+function lineOf(value: unknown): Line {
+  const read = parseWith(LineSchema, JSON.stringify(value));
+  if (!read.ok) throw new Error(read.failure.summary);
+  return read.value;
+}
+
+/** What a module answers the daemon's watch requests with. */
+const OUTCOMES: Record<string, string> = {
+  "watch.start": "started",
+  "watch.stop": "stopped",
+  "watch.note": "appended",
+};
+
+/** A module's pipe to the daemon at `stateDir`, run by this process or
+ * (`viaShell`) by a shell. The daemon's watch requests are answered as a
+ * module does and kept, in order, as `{ op, args }`. */
+function openPipe(stateDir: string, options: { viaShell?: boolean } = {}) {
+  const argv = [process.execPath, CLI, "sidecar", "pipe"];
+  const proc = Bun.spawn(
+    options.viaShell === true ? ["/bin/sh", "-c", '"$@"; exit 0', "sh", ...argv] : argv,
+    {
+      env: { ...process.env, CCMSG_STATE_DIR: stateDir },
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const waiting = new Map<string, (line: Line) => void>();
+  const requests: Line[] = [];
+  const watchers: { until: (requests: Line[]) => boolean; done: () => void }[] = [];
+  let sent = 0;
+  const ask = (request: object): Promise<Line> => {
+    sent += 1;
+    const id = `m${String(sent)}`;
+    const reply = new Promise<Line>((resolve) => waiting.set(id, resolve));
+    void proc.stdin.write(`${JSON.stringify({ ...request, request_id: id })}\n`);
+    void proc.stdin.flush();
+    return reply;
+  };
+  const took = (request: Line): void => {
+    requests.push(request);
+    for (const watcher of watchers.splice(0)) {
+      if (watcher.until(requests)) watcher.done();
+      else watchers.push(watcher);
+    }
+  };
+  void (async () => {
+    const decoder = new TextDecoder();
+    let buffered = "";
+    for await (const chunk of proc.stdout) {
+      buffered += decoder.decode(chunk, { stream: true });
+      for (;;) {
+        const at = buffered.indexOf("\n");
+        if (at < 0) break;
+        const read = parseWith(LineSchema, buffered.slice(0, at));
+        buffered = buffered.slice(at + 1);
+        if (!read.ok) continue;
+        const line: Line = read.value;
+        const id = line.request_id;
+        if (typeof id === "string" && waiting.has(id)) {
+          waiting.get(id)?.(line);
+          waiting.delete(id);
+          continue;
+        }
+        if (line.ev !== "module_request") continue;
+        const request = lineOf(line.request);
+        const op = String(request.op);
+        const outcome = OUTCOMES[op];
+        if (outcome === undefined) continue;
+        void ask({ op: "sidecar_reply", reply: { id: request.id, ok: true, result: { outcome } } });
+        took({ op, args: lineOf(request.args) });
+      }
+    }
+  })();
+  return {
+    pid: proc.pid,
+    ask,
+    requests,
+    /** Once the requests kept hold `count` of `op`: those of `op`. */
+    async nextOf(op: string, count = 1): Promise<Line[]> {
+      const of = (all: Line[]): Line[] => all.filter((r) => r.op === op);
+      if (of(requests).length < count) {
+        await new Promise<void>((resolve) => {
+          watchers.push({ until: (all) => of(all).length >= count, done: resolve });
+        });
+      }
+      return of(requests).map((r) => lineOf(r.args));
+    },
+    async close(): Promise<void> {
+      await proc.stdin.end();
+      await proc.exited;
+    },
+  };
+}
+type Pipe = ReturnType<typeof openPipe>;
+
+/** The sessions' records in a config dir of `base`, and the cwd they all
+ * name (a directory of `base`, and its realpath, as the daemon reads it). */
+function sessions(base: string) {
+  const configDir = path.join(base, "module-config");
+  fs.mkdirSync(path.join(configDir, "sessions"), { recursive: true });
+  const cwd = path.join(base, "work");
+  fs.mkdirSync(cwd, { recursive: true });
+  /** Write process `pid`'s record of session `sid`, its start no earlier
+   * than `after` + 1 ms (as Claude Code writes it, after the process
+   * started): the start. */
+  const write = (pid: number, sid: string, after = 0): number => {
+    const startedAt = Math.max(Date.now(), after + 1);
+    fs.writeFileSync(
+      path.join(configDir, "sessions", `${String(pid)}.json`),
+      JSON.stringify({ pid, sessionId: sid, cwd, startedAt }),
+    );
+    return startedAt;
+  };
+  /** This process's record of session `sid`, its start the kernel's (well
+   * before the test's registrations): the start. */
+  const writeThis = (sid: string): number => {
+    const startedAt = processStartedAt(process.pid);
+    if (startedAt === undefined) throw new Error("this process's start is not read");
+    fs.writeFileSync(
+      path.join(configDir, "sessions", `${String(process.pid)}.json`),
+      JSON.stringify({ pid: process.pid, sessionId: sid, cwd, startedAt }),
+    );
+    return startedAt;
+  };
+  const name = (sid: string, runId: string, takesRequests = true): object => ({
+    op: "module_hello",
+    sid,
+    protocol: PROTOCOL_VERSION,
+    config_dir: configDir,
+    cwd,
+    run_id: runId,
+    started_at: Date.now(),
+    ...(takesRequests ? { takes_requests: true } : {}),
+  });
+  return { configDir, cwd, place: fs.realpathSync(cwd), write, writeThis, name };
+}
+
+function dirOf(ctx: InProcessDaemon, pid: number, startedAt: number): string {
+  return path.join(ctx.daemon.paths.stateDir, "watch", `${String(pid)}-${String(startedAt)}`);
+}
+
+function savedOf(ctx: InProcessDaemon): Line {
+  return lineOf(
+    JSON.parse(
+      fs.readFileSync(path.join(ctx.daemon.paths.stateDir, "watch", "registrations.json"), "utf8"),
+    ),
+  );
+}
+
+/** Make session `sid`'s agent one that worked just now (`last_activity_at`). */
+function worked(ctx: InProcessDaemon, sid: string): void {
+  const entry = ctx.daemon.sessions.get(sid);
+  if (entry === undefined) throw new Error(`no session ${sid}`);
+  entry.lastActivityAt = new Date().toISOString();
+}
+
+async function register(pipe: Pipe, cwd: string, delay: string): Promise<string> {
+  const run = await pipe.ask({ op: "watch_run", spec: specOf(delay), cwd });
+  expect(run).toMatchObject({ ok: true });
+  return String(run.id);
+}
+
+describe('owner "cwd"', () => {
+  test("moved to a new session of the cwd past its wait: stopped in the old one, started in the new, which is shown the list", async () => {
+    const ctx = await startInProcessDaemon();
+    const s = sessions(ctx.base);
+    const firstStart = s.writeThis(S1);
+    const first = openPipe(ctx.daemon.paths.stateDir);
+    const second = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      expect((await first.ask(s.name(S1, "a1"))).ok).toBe(true);
+      const id = await register(first, s.cwd, "0ms");
+      expect(savedOf(ctx)).toMatchObject({
+        watches: [
+          {
+            record: { id, session_id: S1, dir: dirOf(ctx, process.pid, firstStart) },
+            runner: { pid: process.pid, sid: S1, run_id: "a1" },
+            handoff: { cwd: s.place, seen: [] },
+          },
+        ],
+      });
+
+      const secondStart = s.write(second.pid, S2);
+      expect((await second.ask(s.name(S2, "b1"))).ok).toBe(true);
+      const [stop] = await first.nextOf("watch.stop");
+      expect(stop).toEqual({ id, reason: "moved" });
+      const [start] = await second.nextOf("watch.start");
+      expect(start).toMatchObject({
+        record: { id, session_id: S2, runs: 0, dir: dirOf(ctx, second.pid, secondStart) },
+      });
+      const [list] = await second.nextOf("watch.note");
+      expect(String(list?.text)).toStartWith('[ccmsg watch] この cwd の owner "cwd" の登録');
+      expect(String(list?.text)).toContain(`"id":"${id}"`);
+      expect(first.requests.map((r) => r.op)).toEqual(["watch.stop"]);
+      expect(savedOf(ctx)).toMatchObject({
+        watches: [{ record: { id }, runner: { pid: second.pid, run_id: "b1" } }],
+        stopped: [{ id, pid: process.pid, reason: "moved" }],
+      });
+      // Both sessions of the cwd see it.
+      expect(await second.ask({ op: "watch_status" })).toMatchObject({ watches: [{ id }] });
+      expect(await first.ask({ op: "watch_status" })).toMatchObject({
+        watches: [{ id, session_id: S2 }],
+      });
+    } finally {
+      await first.close();
+      await second.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("before its wait: the new session is shown when it moves, the one that runs it told ahead, and told it is off when the new session ends", async () => {
+    const ctx = await startInProcessDaemon();
+    const s = sessions(ctx.base);
+    s.writeThis(S1);
+    const first = openPipe(ctx.daemon.paths.stateDir);
+    const second = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await first.ask(s.name(S1, "a1"));
+      const id = await register(first, s.cwd, "1h");
+      worked(ctx, S1);
+      s.write(second.pid, S2);
+      await second.ask(s.name(S2, "b1"));
+      const [ahead] = await first.nextOf("watch.note");
+      expect(String(ahead?.text)).toStartWith(
+        "[ccmsg watch] 同じ cwd で新しく起動したセッションへ、handoff_delay の後 (at の時刻) に登録が移る",
+      );
+      expect(String(ahead?.text)).toContain(`"to":"${S2}"`);
+      const [list] = await second.nextOf("watch.note");
+      expect(String(list?.text)).toContain('"moves_at":');
+      expect(second.requests.map((r) => r.op)).toEqual(["watch.note"]);
+      expect(ctx.daemon.watches.get(id)?.runner.sid).toBe(S1);
+
+      // The new session ends before its time: the move is off.
+      await second.close();
+      endWatchesOfEndedProcesses(ctx.daemon, []);
+      const [, off] = await first.nextOf("watch.note", 2);
+      expect(String(off?.text)).toStartWith(
+        "[ccmsg watch] 移る先のセッションが停止したので、登録は移らない",
+      );
+      expect(ctx.daemon.watches.get(id)?.runner.sid).toBe(S1);
+      expect(first.requests.map((r) => r.op)).toEqual(["watch.note", "watch.note"]);
+    } finally {
+      await first.close();
+      await second.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("the end of the process that runs it gives it at once to the newest session of the cwd", async () => {
+    const ctx = await startInProcessDaemon();
+    const s = sessions(ctx.base);
+    const firstStart = s.writeThis(S1);
+    const first = openPipe(ctx.daemon.paths.stateDir);
+    const second = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    const third = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await first.ask(s.name(S1, "a1"));
+      const id = await register(first, s.cwd, "1h");
+      const secondStart = s.write(second.pid, S2);
+      await second.ask(s.name(S2, "b1"));
+      const thirdStart = s.write(third.pid, S3, secondStart);
+      await third.ask(s.name(S3, "c1"));
+      await second.nextOf("watch.note");
+      await third.nextOf("watch.note");
+      await first.close();
+      endWatchesOfEndedProcesses(ctx.daemon, [
+        {
+          sessionId: "another",
+          pid: process.pid,
+          startedAt: firstStart + 1,
+          configDir: s.configDir,
+        },
+      ]);
+      const [start] = await third.nextOf("watch.start");
+      expect(start).toMatchObject({
+        record: { id, session_id: S3, dir: dirOf(ctx, third.pid, thirdStart) },
+      });
+      expect(second.requests.map((r) => r.op)).toEqual(["watch.note"]);
+    } finally {
+      await first.close();
+      await second.close();
+      await third.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("a daemon started again keeps where it belongs and the sessions found, and says nothing again", async () => {
+    const before = await startInProcessDaemon();
+    const s = sessions(before.base);
+    s.writeThis(S1);
+    const a = openPipe(before.daemon.paths.stateDir);
+    const b = openPipe(before.daemon.paths.stateDir, { viaShell: true });
+    let id: string;
+    try {
+      await a.ask(s.name(S1, "a1"));
+      id = await register(a, s.cwd, "1h");
+      s.write(b.pid, S2);
+      await b.ask(s.name(S2, "b1"));
+      await b.nextOf("watch.note");
+    } finally {
+      await a.close();
+      await b.close();
+      await stopInProcessDaemon(before, { keepBase: true });
+    }
+    const ctx = await startInProcessDaemon({ base: before.base });
+    const again = openPipe(ctx.daemon.paths.stateDir);
+    try {
+      const handoff = ctx.daemon.watches.get(id)?.handoff;
+      expect(handoff?.cwd).toBe(s.place);
+      expect(handoff?.seen.map((seen) => [seen.owner.pid, seen.sid, seen.told])).toEqual([
+        [b.pid, S2, false],
+      ]);
+      // The first names itself again as the same run: it goes on with it,
+      // and is told nothing again.
+      await again.ask(s.name(S1, "a1"));
+      expect(await again.ask({ op: "watch_status" })).toMatchObject({ watches: [{ id }] });
+      expect(ctx.daemon.watches.get(id)?.runner.sid).toBe(S1);
+      expect(again.requests).toEqual([]);
+    } finally {
+      await again.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("another session of the cwd sees one it does not run, and stops it in the session that runs it", async () => {
+    const ctx = await startInProcessDaemon();
+    const s = sessions(ctx.base);
+    s.writeThis(S1);
+    const first = openPipe(ctx.daemon.paths.stateDir);
+    const second = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await first.ask(s.name(S1, "a1"));
+      const id = await register(first, s.cwd, "1h");
+      s.write(second.pid, S2);
+      await second.ask(s.name(S2, "b1"));
+      expect(await second.ask({ op: "watch_status" })).toMatchObject({
+        watches: [{ id, session_id: S1 }],
+      });
+      expect(await second.ask({ op: "watch_abort", id })).toMatchObject({ ok: true, id });
+      const [stop] = await first.nextOf("watch.stop");
+      expect(stop).toEqual({ id, reason: "abort" });
+      expect(await first.ask({ op: "watch_status" })).toMatchObject({ watches: [] });
+    } finally {
+      await first.close();
+      await second.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("parked with no session of the cwd, another session of it lists it and stops it", async () => {
+    const ctx = await startInProcessDaemon();
+    const s = sessions(ctx.base);
+    const firstStart = s.writeThis(S1);
+    const first = openPipe(ctx.daemon.paths.stateDir);
+    const other = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await first.ask(s.name(S1, "a1"));
+      const id = await register(first, s.cwd, "1h");
+      await first.close();
+      endWatchesOfEndedProcesses(ctx.daemon, [
+        {
+          sessionId: "another",
+          pid: process.pid,
+          startedAt: firstStart + 1,
+          configDir: s.configDir,
+        },
+      ]);
+      expect(savedOf(ctx)).toMatchObject({ watches: [{ record: { id } }] });
+      expect(ctx.daemon.watches.get(id)).toBeUndefined();
+      expect(ctx.daemon.watches.ofCwd(s.place)).toMatchObject([{ record: { id } }]);
+      // A session of the cwd names itself without taking requests: it may
+      // see and stop the parked one, which no run takes.
+      s.write(other.pid, S2);
+      expect((await other.ask(s.name(S2, "b1", false))).ok).toBe(true);
+      expect(await other.ask({ op: "watch_status" })).toMatchObject({ watches: [{ id }] });
+      expect(await other.ask({ op: "watch_abort", id })).toMatchObject({ ok: true, id });
+      expect(await other.ask({ op: "watch_status" })).toMatchObject({ watches: [] });
+      expect(savedOf(ctx)).toMatchObject({ watches: [] });
+    } finally {
+      await first.close();
+      await other.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
