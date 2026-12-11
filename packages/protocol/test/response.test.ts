@@ -381,10 +381,6 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
   ],
   agy_abort: [{ ok: true, outcome: "no_turn" }],
   agy_models: [{ ok: true, models: ["carbon", "pro-orchestrator"], efforts: ["low", "medium"] }],
-  agy_wake: [
-    { ok: true, woken: true },
-    { ok: true, woken: false },
-  ],
   conversation_wake: [
     { ok: true, woken: true },
     { ok: true, woken: false },
@@ -564,7 +560,6 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
     { ok: true, delivery: "unconfirmed" },
   ],
   sidecar_reply: [{ ok: true }],
-  sidecar_hello: [{ ok: true }],
   module_hello: [{ ok: true }],
   session_facts: [{ ok: true }],
   session_env: [{ ok: true, pid: 42, env: { PATH: "/bin", HOME: "/h" } }],

@@ -16,7 +16,6 @@ import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { TOOL_REPLY_WAIT_MS } from "@ccmsg/protocol";
 import { jsonText, parseWith } from "@ccmsg/protocol/parse";
-import { perTestLivePid } from "../../testkit/src/live-pid.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
 import type { CcmsgConfig } from "../src/config.ts";
 import { shutdownDaemon } from "../src/server.ts";
@@ -26,15 +25,14 @@ import {
   type InProcessDaemon,
   type TestClient,
 } from "./helpers.ts";
-import { fakeHarness, parseEnvelope, sessionWithConfig, type FakeHarness } from "./peer-harness.ts";
+import { openHarnessedRun } from "./module-run.ts";
+import { parseEnvelope, sessionWithConfig, type FakeHarness } from "./peer-harness.ts";
 
 const FAKE_AGY = fileURLToPath(new URL("./fake-agy.ts", import.meta.url));
 const tmp = perTestTmpDir();
 const SENDER = "aaaaaaaa-4444-4333-8444-555555555555";
 const PEER = "bbbbbbbb-4444-4333-8444-555555555555";
 /** This test process, and a second process: both run as long as the test. */
-const LIVE_PID = process.pid;
-const otherLivePid = perTestLivePid();
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -65,21 +63,18 @@ async function daemon(
   return ctx;
 }
 
-/** The session `sid`, as a fake harness its messages are written into, and
- * a connection that said hello as it with a run named (it has a module). */
+/** The session `sid`, as a fake harness its messages are written into, with
+ * a run named (it has a module), and a connection that said hello as it. */
 async function liveSession(
   ctx: InProcessDaemon,
   sid: string,
-  pid: number,
 ): Promise<{ h: FakeHarness; c: TestClient }> {
-  const h = fakeHarness(sid, { pid });
-  cleanups.push(() => h.dispose());
+  const { run, h } = await openHarnessedRun(ctx, sid, {}, { runId: `run${sid.slice(0, 4)}` });
+  cleanups.push(
+    () => h.dispose(),
+    () => run.close(),
+  );
   const c = await sessionWithConfig(ctx, sid, h.configDir);
-  await c.requestOk({
-    op: "sidecar_hello",
-    run_id: `run${sid.slice(0, 4)}`,
-    started_at: Date.now(),
-  });
   cleanups.push(() => c.close());
   return { h, c };
 }
@@ -108,8 +103,8 @@ describe("the wait of a tool's request", () => {
   test("a send not delivered within the wait is answered unconfirmed, and goes on", async () => {
     const ctx = await daemon();
     ctx.daemon.toolWaitMs = 1;
-    const { c } = await liveSession(ctx, SENDER, LIVE_PID);
-    const peer = await liveSession(ctx, PEER, otherLivePid());
+    const { c } = await liveSession(ctx, SENDER);
+    const peer = await liveSession(ctx, PEER);
     expect(
       await c.requestOk({ op: "send_message", to: { session_id: PEER }, text: "late hi" }),
     ).toEqual({ ok: true, results: [{ sid: PEER, outcome: "unconfirmed" }] });
@@ -130,7 +125,7 @@ describe("the wait of a tool's request", () => {
     const sessionTmpdir = fs.realpathSync(tmp("ccmsg-tool-wait-session-"));
     const ctx = await daemon({ agy: { command: [process.execPath, FAKE_AGY] } });
     ctx.daemon.toolWaitMs = 1;
-    const { h, c } = await liveSession(ctx, SENDER, LIVE_PID);
+    const { h, c } = await liveSession(ctx, SENDER);
     expect(
       await c.requestOk({
         op: "agy_run",
@@ -173,7 +168,7 @@ describe("the wait of a tool's request", () => {
     // Shorter than the init's delay: the run is answered running before it
     // is taken.
     ctx.daemon.toolWaitMs = 700;
-    const { h, c } = await liveSession(ctx, SENDER, LIVE_PID);
+    const { h, c } = await liveSession(ctx, SENDER);
     const answer = c.requestOk({
       op: "agy_run",
       run: { prompt: "hello", description: "d", model: "carbon", cwd: work },
@@ -205,7 +200,7 @@ describe("the wait of a tool's request", () => {
       { FAKE_AGY_MODE: "fail_before_init" },
     );
     ctx.daemon.toolWaitMs = 1;
-    const { h, c } = await liveSession(ctx, SENDER, LIVE_PID);
+    const { h, c } = await liveSession(ctx, SENDER);
     expect(
       await c.requestOk({
         op: "agy_run",

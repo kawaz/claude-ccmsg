@@ -12,7 +12,7 @@ import type { SessionRunsView } from "./user-prompt.ts";
 
 /** How long the daemon waits for the modules to answer `session.rename`:
  * the write, then the module's wait for `/rename` (RENAME_WAIT_MS, 2 s) and
- * its reply over `POST /op` (DR-0046). */
+ * its reply on its pipe (DR-0071). */
 export const SESSION_RENAME_DEADLINE_MS = 5_000;
 
 /** Title clamp: a session title shows up in the Sessions list's first line,
@@ -82,14 +82,7 @@ export interface SessionRenameTry {
   id: string;
   /** Where the try was written (RunInbox's name). */
   to: string;
-  result:
-    | "unwritten"
-    | "write_uncertain"
-    | "unconfirmed"
-    | "unreadable"
-    | "renamed"
-    | "queued"
-    | "refused";
+  result: "unwritten" | "unconfirmed" | "unreadable" | "renamed" | "queued" | "refused";
 }
 
 /** session_rename's answer: renamed or queued, or the error the op replies
@@ -123,8 +116,7 @@ async function tryRun(
   const { id } = call;
   if (call.write === "not_written") return { attempt: { id, to: to.name, result: "unwritten" } };
   if (call.reply === undefined) {
-    const result = call.write === "uncertain" ? "write_uncertain" : "unconfirmed";
-    return { attempt: { id, to: to.name, result } };
+    return { attempt: { id, to: to.name, result: "unconfirmed" } };
   }
   // A failure, or a result not of session.rename's shape (a module of
   // another ccmsg), says nothing of the rename.

@@ -10,7 +10,7 @@ import { callSidecar, type SidecarDeps } from "./sidecar-call.ts";
 import type { SessionRunsView } from "./user-prompt.ts";
 
 /** The longest an user_message takes to answer: the write and one
- * the module's reply over `POST /op` (a few ms, DR-0046), with room for a
+ * the module's reply on its pipe (a few ms, DR-0071), with room for a
  * second run after a first whose subagent was not its. */
 export const USER_MESSAGE_DEADLINE_MS = 5_000;
 
@@ -32,12 +32,7 @@ export interface UserMessageTry {
   id: string;
   /** Where the try was written (RunInbox's name). */
   to: string;
-  result:
-    | "unwritten"
-    | "write_uncertain"
-    | "appended"
-    | "unconfirmed"
-    | `not_delivered:${AgentAppendReason}`;
+  result: "unwritten" | "appended" | "unconfirmed" | `not_delivered:${AgentAppendReason}`;
 }
 
 /** What a person wrote for a running subagent: `agentId` of session
@@ -71,11 +66,7 @@ export async function userMessage(
     const answer =
       call.reply?.ok === true && call.reply.value.ok ? call.reply.value.result : undefined;
     if (answer === undefined) {
-      tries.push({
-        id,
-        to: to.name,
-        result: call.write === "uncertain" ? "write_uncertain" : "unconfirmed",
-      });
+      tries.push({ id, to: to.name, result: "unconfirmed" });
       return { outcome: "unconfirmed", tries };
     }
     if (answer.outcome === "appended") {

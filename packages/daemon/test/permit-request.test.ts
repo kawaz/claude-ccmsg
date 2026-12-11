@@ -24,7 +24,7 @@
 //     後に現れ、各 project_permission が適用された時。intents を含む依頼は外れない
 //
 // wire 越しに確かめる op なので、同じプロセスに立てた daemon に UDS で繋ぐ。
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -52,7 +52,8 @@ import {
 } from "../src/permit-state.ts";
 import { relayHasRead, relaysCaughtUp } from "../src/transcript-relay.ts";
 import { line, toolUseBlock, userContentRow } from "../../protocol/test/transcript-rows.ts";
-import { handingConn } from "./drive-request.ts";
+import { handingConn, namedHandingRun } from "./drive-request.ts";
+import { type StandIn, startStandIn } from "./module-run.ts";
 import type { Conn } from "../src/server.ts";
 import { recordedSpeeches, sayRecorderScript } from "./say-recorder.ts";
 import {
@@ -82,6 +83,12 @@ const SESSION_A: Conn["identity"] = { role: "session", sid: SID_A, cwd: "" };
 const WORKER = "a1234567";
 
 const tmpDir = perTestTmpDir();
+
+/** The stand-in processes of the runs a test named, stopped once it ends. */
+const standIns: StandIn[] = [];
+afterEach(async () => {
+  for (const standIn of standIns.splice(0)) await standIn.stop();
+});
 
 /** Count the requests of `at`'s day as not acted on: the store's `since` is
  * the daemon's start otherwise. */
@@ -340,8 +347,9 @@ describe("permit: the daemon speaks the pushed permit calls", () => {
       const oldUuid = old.uuids[0] ?? "";
       const file = permitSessionTree(dir, SID_A, old.text);
       const s = await sessionConn(ctx, SID_A, { transcript_path: file });
-      const run = handingConn(ctx.daemon, SESSION_A);
-      run.hand({ op: "sidecar_hello", run_id: "run1", started_at: Date.now() });
+      const standIn = await startStandIn();
+      standIns.push(standIn);
+      await namedHandingRun(ctx.daemon, SID_A, standIn, { configDir: tmpDir("permit-cfg-") });
       // The catch-up has not got to the old call yet.
       expect(relayHasRead(ctx.daemon.transcriptRelay, SID_A, oldUuid)).toBe(false);
 

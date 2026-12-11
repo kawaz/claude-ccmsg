@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { jsonText, parseWith, type SidecarReply, SidecarRequestSchema } from "@ccmsg/protocol";
 import { SidecarReplies } from "../src/sidecar-call.ts";
 import type { SidecarRun } from "../src/sidecar-runs.ts";
+import { runOnPipe } from "./pipe-inbox.ts";
 import {
   isKind,
   sessionConn,
@@ -178,87 +179,79 @@ describe("RequestOverrideStates", () => {
   });
 });
 
-/** A live run of SID. */
-function runOf(runId: string): SidecarRun {
-  return {
-    sid: SID,
-    runId,
-    startedAt: 1,
-    to: { kind: "sidecar", socket: `/sidecars/${SID}.${runId}.sock`, name: `${SID}.${runId}.sock` },
-  };
-}
-
 /** Deps whose runs behave as `runs` says, by run id: take no line, take it and
- * say nothing, or apply it. */
+ * say nothing, or apply it. `runsOf` gives the live runs of SID of those ids. */
 function deps(runs: Record<string, "unwritten" | "silent" | "applied">): {
   deps: RequestOverrideDeps;
-  written: { socket: string; line: string }[];
+  written: { run: string; line: string }[];
+  runsOf: (...runIds: string[]) => SidecarRun[];
 } {
   const replies = new SidecarReplies();
   let n = 0;
-  const written: { socket: string; line: string }[] = [];
+  const written: { run: string; line: string }[] = [];
+  const runOf = (runId: string) =>
+    runOnPipe(SID, runId, (line, via) => {
+      const behaviour = runs[runId];
+      if (behaviour === undefined || behaviour === "unwritten") return false;
+      written.push({ run: runId, line });
+      const read = parseWith(RequestTextSchema, line);
+      if (!read.ok) throw new Error(read.failure.summary);
+      if (behaviour === "applied") {
+        const reply: SidecarReply = {
+          id: read.value.id,
+          ok: true,
+          result: { outcome: "applied" },
+        };
+        replies.take(reply, via);
+      }
+      return true;
+    });
   return {
     written,
+    runsOf: (...runIds) => runIds.map(runOf),
     deps: {
       replies,
       newId: () => `id${++n}`,
       now: Date.now,
       deadlineMs: 50,
-      write: async (socket, line) => {
-        const runId = /\.([0-9a-z]+)\.sock$/.exec(socket)?.[1] ?? "";
-        const behaviour = runs[runId];
-        if (behaviour === undefined || behaviour === "unwritten") return "not_written";
-        written.push({ socket, line });
-        const read = parseWith(RequestTextSchema, line);
-        if (!read.ok) throw new Error(read.failure.summary);
-        if (behaviour === "applied") {
-          const reply: SidecarReply = {
-            id: read.value.id,
-            ok: true,
-            result: { outcome: "applied" },
-          };
-          replies.take(SID, reply);
-        }
-        return "written";
-      },
     },
   };
 }
 
+/** The live runs `runs` names, in its order, and deps over them. */
+function over(
+  runs: Record<string, "unwritten" | "silent" | "applied">,
+): [SidecarRun[], RequestOverrideDeps] {
+  const made = deps(runs);
+  return [made.runsOf(...Object.keys(runs)), made.deps];
+}
+
 describe("sendRequestOverride", () => {
   test("to every run at once, as it came; applied when one module applied it", async () => {
-    const { deps: d, written } = deps({ run1: "applied", run2: "applied" });
+    const { deps: d, written, runsOf } = deps({ run1: "applied", run2: "applied" });
     const args = { effort: "low" } as const;
-    const sent = await sendRequestOverride(SID, args, [runOf("run1"), runOf("run2")], d);
+    const sent = await sendRequestOverride(SID, args, runsOf("run1", "run2"), d);
     expect(sent.delivery).toBe("applied");
     expect(written.map((w) => parseWith(RequestTextSchema, w.line))).toEqual([
       { ok: true, value: { v: 1, op: "request.override", id: "id1", args } },
       { ok: true, value: { v: 1, op: "request.override", id: "id2", args } },
     ]);
     expect(
-      (
-        await sendRequestOverride(
-          SID,
-          {},
-          [runOf("run1"), runOf("run2")],
-          deps({ run1: "unwritten", run2: "applied" }).deps,
-        )
-      ).delivery,
+      (await sendRequestOverride(SID, {}, ...over({ run1: "unwritten", run2: "applied" })))
+        .delivery,
     ).toBe("applied");
   });
 
   test("no run to write to is no_module; a run that does not answer is unconfirmed", async () => {
     const args = {};
     expect((await sendRequestOverride(SID, args, [], deps({}).deps)).delivery).toBe("no_module");
-    expect(
-      (await sendRequestOverride(SID, args, [runOf("run1")], deps({ run1: "unwritten" }).deps))
-        .delivery,
-    ).toBe("no_module");
+    expect((await sendRequestOverride(SID, args, ...over({ run1: "unwritten" }))).delivery).toBe(
+      "no_module",
+    );
     const silent = await sendRequestOverride(
       SID,
       args,
-      [runOf("run1"), runOf("run2")],
-      deps({ run1: "silent", run2: "unwritten" }).deps,
+      ...over({ run1: "silent", run2: "unwritten" }),
     );
     expect(silent.delivery).toBe("unconfirmed");
     expect(silent.tries.map((t) => t.result)).toEqual(["unconfirmed", "unwritten"]);

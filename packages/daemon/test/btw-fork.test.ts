@@ -13,7 +13,7 @@ import {
 } from "@ccmsg/protocol";
 import { askBtwFork, type BtwForkDeps } from "../src/btw-fork.ts";
 import { SidecarReplies } from "../src/sidecar-call.ts";
-import type { SidecarRun } from "../src/sidecar-runs.ts";
+import { runOnPipe } from "./pipe-inbox.ts";
 
 const SID = "11111111-2222-4333-8444-555555555555";
 const RequestTextSchema = jsonText(SidecarRequestSchema);
@@ -24,15 +24,6 @@ const USAGE = {
   cache_creation_input_tokens: 4,
 };
 const OLD_OPS = SIDECAR_OP_NAMES.filter((op) => op !== "fork.ask" && op !== "fork.stop");
-
-function runOf(runId: string): SidecarRun {
-  return {
-    sid: SID,
-    runId,
-    startedAt: 1,
-    to: { kind: "sidecar", socket: `/sidecars/${SID}.${runId}.sock`, name: `${SID}.${runId}.sock` },
-  };
-}
 
 /** How a run's module answers: the ops it says it runs (`describe`), and its
  * reply to `fork.ask` — a result, a failure, or none ("silent"); a
@@ -50,6 +41,32 @@ function deps(
   let n = 0;
   const asked: string[] = [];
   const logs: string[] = [];
+  const runOf = (runId: string) =>
+    runOnPipe(SID, runId, (line, via) => {
+      const module = runs[runId];
+      const read = parseWith(RequestTextSchema, line);
+      if (module === undefined || !read.ok) return false;
+      const request = read.value;
+      asked.push(
+        request.op === "fork.ask" || request.op === "fork.stop"
+          ? `${runId}:${request.op}:${request.args.key}`
+          : `${runId}:${request.op}`,
+      );
+      let reply: SidecarReply | undefined;
+      if (request.op === "describe" && module.ops !== "silent") {
+        reply = { id: request.id, ok: true, result: { v: [1], ops: [...module.ops] } };
+      } else if (request.op === "fork.stop") {
+        reply = { id: request.id, ok: true, result: { outcome: "stopped" } };
+      } else if (request.op === "fork.ask" && module.fork !== undefined) {
+        const fork = module.fork;
+        if (fork === "silent") reply = undefined;
+        else if ("error" in fork) {
+          reply = { id: request.id, ok: false, error: { code: "internal", message: fork.error } };
+        } else reply = { id: request.id, ok: true, result: fork.result };
+      }
+      if (reply !== undefined) replies.take(reply, via);
+      return true;
+    });
   return {
     asked,
     logs,
@@ -63,32 +80,6 @@ function deps(
       runs: {
         liveOf: (sid) => (sid === SID ? Object.keys(runs).map(runOf) : []),
         movedOn: () => movedOn,
-      },
-      write: async (socket, line) => {
-        const runId = /\.([0-9a-z]+)\.sock$/.exec(socket)?.[1] ?? "";
-        const module = runs[runId];
-        const read = parseWith(RequestTextSchema, line);
-        if (module === undefined || !read.ok) return "not_written";
-        const request = read.value;
-        asked.push(
-          request.op === "fork.ask" || request.op === "fork.stop"
-            ? `${runId}:${request.op}:${request.args.key}`
-            : `${runId}:${request.op}`,
-        );
-        let reply: SidecarReply | undefined;
-        if (request.op === "describe" && module.ops !== "silent") {
-          reply = { id: request.id, ok: true, result: { v: [1], ops: [...module.ops] } };
-        } else if (request.op === "fork.stop") {
-          reply = { id: request.id, ok: true, result: { outcome: "stopped" } };
-        } else if (request.op === "fork.ask" && module.fork !== undefined) {
-          const fork = module.fork;
-          if (fork === "silent") reply = undefined;
-          else if ("error" in fork) {
-            reply = { id: request.id, ok: false, error: { code: "internal", message: fork.error } };
-          } else reply = { id: request.id, ok: true, result: fork.result };
-        }
-        if (reply !== undefined) replies.take(SID, reply);
-        return "written";
       },
     },
   };

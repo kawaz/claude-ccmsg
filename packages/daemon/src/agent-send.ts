@@ -15,7 +15,7 @@ import type { RunInbox } from "./sidecar-runs.ts";
 import type { SessionRunsView } from "./user-prompt.ts";
 
 /** The longest an agent send takes to answer: the write and the module's
- * reply over `POST /op` (Claude Code queues the message in tens of ms), with
+ * reply on its pipe (Claude Code queues the message in tens of ms), with
  * room for a second run after a first that has no such agent. */
 export const AGENT_SEND_DEADLINE_MS = 5_000;
 
@@ -44,12 +44,7 @@ export interface AgentSendTry {
   id: string;
   /** Where the try was written (RunInbox's name). */
   to: string;
-  result:
-    | "unwritten"
-    | "write_uncertain"
-    | "unconfirmed"
-    | "delivered"
-    | `not_delivered:${AgentSendReason}`;
+  result: "unwritten" | "unconfirmed" | "delivered" | `not_delivered:${AgentSendReason}`;
   message?: string;
 }
 
@@ -100,11 +95,7 @@ async function askAgent(
     const answer =
       call.reply?.ok === true && call.reply.value.ok ? call.reply.value.result : undefined;
     if (answer === undefined) {
-      tries.push({
-        id,
-        to: to.name,
-        result: call.write === "uncertain" ? "write_uncertain" : "unconfirmed",
-      });
+      tries.push({ id, to: to.name, result: "unconfirmed" });
       return { outcome: "unconfirmed", tries };
     }
     if (answer.outcome === "delivered") {

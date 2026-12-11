@@ -13,13 +13,6 @@ import { jsonText, type Output } from "./parse.ts";
  * role only; the session woken is the connection's, never one named. */
 export const ConversationWakeRequestSchema = v.object({ op: v.literal("conversation_wake") });
 
-/** The same request under the name a hooks module bundled before
- * conversation_wake sends (it was asked only for agy's responses then).
- * Served while sessions that loaded such a module run (DR-0077 段 3, as
- * DR-0071 段 6 keeps the older modules' ways in until their sessions are
- * gone). */
-export const AgyWakeRequestSchema = v.object({ op: v.literal("agy_wake") });
-
 /** Whether the wake was written into a run of the session. */
 export const ConversationWakeResponseSchema = v.object({
   ok: v.literal(true),

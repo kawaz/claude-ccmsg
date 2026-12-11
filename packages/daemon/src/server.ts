@@ -276,7 +276,7 @@ import {
   productionSidecarDeps,
   SidecarReplies,
 } from "./sidecar-call.ts";
-import { type AgentRow, type SidecarRun, SidecarRuns } from "./sidecar-runs.ts";
+import { type SidecarRun, SidecarRuns } from "./sidecar-runs.ts";
 import { SessionFactsStore } from "./session-facts.ts";
 import { AgentActivity } from "./agent-activity.ts";
 import {
@@ -361,7 +361,6 @@ import {
   startHttpListener,
   webuiUrlsOf,
 } from "./http.ts";
-import { listenOpHttp, type OpHttpListener } from "./op-http.ts";
 import {
   compileSandboxOrigin,
   createSandboxGrants,
@@ -378,6 +377,7 @@ import { createTranslateService, type TranslateService } from "./translate-helpe
 import { WatchFiles } from "./watch-files.ts";
 import {
   endedOwners,
+  type ListedProcess,
   sameOwner,
   type WatchActivity,
   type WatchEntry,
@@ -478,8 +478,6 @@ export interface Daemon {
   lock: LockHandle;
   server: Listener | null;
   httpListeners: HttpListener[];
-  /** The hooks module's `POST /op` on `paths.httpSock` (op-http.ts, DR-0046). */
-  opHttp: OpHttpListener | null;
   /** The origins the webui is opened at from elsewhere, the first being the
    * one links use (http.ts webuiUrlsOf), read when asked; empty while no HTTP
    * listener serves it. */
@@ -665,8 +663,8 @@ export interface Daemon {
    * (sidecar-call.ts, DR-0035 §3). */
   sidecarReplies: SidecarReplies;
   /** The live runs of each session, as their modules' pipes (module_hello)
-   * or an earlier module's sidecars (sidecar_hello) named them on
-   * connections still open, and where each takes requests (sidecar-runs.ts):
+   * named them on connections still open, and where each takes requests
+   * (sidecar-runs.ts):
    * where user_prompt writes, and what input readiness is judged from. */
   sidecarRuns: SidecarRuns;
   /** The tool watch's registrations, and which process runs each
@@ -802,7 +800,6 @@ export function createDaemon(host: DaemonHost): Daemon {
     lock: host.lock,
     server: null,
     httpListeners: [],
-    opHttp: null,
     webuiUrls: async () => [],
     httpAllow: host.httpAllow,
     shuttingDown: false,
@@ -940,7 +937,6 @@ export function createDaemon(host: DaemonHost): Daemon {
     sessionOverrides: new SessionOverrides(),
     requestOverrides: new RequestOverrideStates(),
     sidecarRuns: new SidecarRuns({
-      sidecarDir: paths.sidecars,
       isAlive: isProcessAlive,
       now: Date.now,
     }),
@@ -1049,9 +1045,8 @@ async function landedPromptsOf(
 }
 
 /** A session's hello that took longer than this is logged with what it spent
- * the time on. A hooks module hellos with every request it makes (DR-0046),
- * and a hello takes a few tens of ms with a real home's config dirs to search,
- * so one past this holds every request of the session up. */
+ * the time on. A hello takes a few tens of ms with a real home's config dirs
+ * to search, so one past this holds the requests behind it up. */
 export const HELLO_SLOW_MS = 500;
 
 /** What a session's hello spent on each of its reads, in ms: the location's
@@ -1338,7 +1333,7 @@ function keepToolNotice(daemon: Daemon, op: string, told: Promise<void>): void {
 }
 
 /** How long a notice.append waits for the module's answer: as an agent
- * send's, the write and the reply over `POST /op`. */
+ * send's, the write and the reply on the module's pipe. */
 const AGY_APPEND_DEADLINE_MS = AGENT_SEND_DEADLINE_MS;
 
 /** One response of an agy conversation into the conversation that asked
@@ -1346,7 +1341,7 @@ const AGY_APPEND_DEADLINE_MS = AGENT_SEND_DEADLINE_MS;
  * (`notice.append`). A waiting teammate's or an ended subagent's append is
  * refused; the module keeps the text for the turn its wake starts (K15).
  * Whether the conversation is woken is the module's to tell (K16): it wakes
- * a subagent / teammate itself, and asks agy_wake for the main one.
+ * a subagent / teammate itself, and asks conversation_wake for the main one.
  * Delivered once the append went (or the module kept the text). */
 async function deliverAgyResponse(
   daemon: Daemon,
@@ -1872,7 +1867,7 @@ function refreshReadiness(daemon: Daemon): void {
 /** The agents poll's rows with what the session's hooks module says of them
  * (DR-0035 §3):
  * - the terminal (`hyoui_session_id`) the live run tied to the row's process
- *   named (module_hello, or an earlier module's sidecar_hello). The terminal is what the module names, read the
+ *   named (module_hello). The terminal is what the module names, read the
  *   same way the module reads it to press Enter, so a row whose process no
  *   run is tied to carries none: its session has no module (input_readiness
  *   `no_module`), or its module has not named the run yet.
@@ -1921,16 +1916,6 @@ function readinessOf(daemon: Daemon, sid: string): SessionInputReadiness {
     runs: daemon.sidecarRuns,
     isRunning: (running) => daemon.sessions.has(running),
   });
-}
-
-/** The agents poll's rows, as a run is tied to its process by them. */
-function agentRows(agents: readonly AgentInfo[]): AgentRow[] {
-  return agents.map((agent) => ({
-    sessionId: agent.sessionId,
-    pid: agent.pid,
-    startedAt: agent.startedAt,
-    configDir: normalizeConfigDir(agent.config_dir) ?? agent.config_dir,
-  }));
 }
 
 /** Bring the session registry in line with the harness's register of live
@@ -2093,8 +2078,8 @@ function transcriptFactsOf(daemon: Daemon, sid: string): TranscriptFacts | undef
 export function removeConn(daemon: Daemon, conn: Conn): void {
   daemon.connections.delete(conn);
   daemon.subscribers.delete(conn);
-  // The connection that named a run (a module's pipe, an earlier module's
-  // sidecar) closing is its run going.
+  // The connection that named a run (a module's pipe) closing is its run
+  // going.
   if (daemon.sidecarRuns.leave(conn)) refreshReadiness(daemon);
   sessionStatusUnsubscribeAll(daemon.sessionStatus, conn);
   daemon.agyTranscripts.unsubscribeAll(conn);
@@ -3073,7 +3058,6 @@ const IDENTITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
   "project_auto_mode_write",
   "auto_mode_defaults_read",
   "sidecar_reply",
-  "sidecar_hello",
   "session_facts",
   "session_launcher_config",
   "session_runs_as",
@@ -3127,26 +3111,10 @@ export function handleRequest(
   line: string,
   readHello: HelloReading = (hello) => hello,
 ): void {
-  void handleOneRequest(daemon, conn, line, readHello, "refuse").catch((e: unknown) => {
+  void handleOneRequest(daemon, conn, line, readHello).catch((e: unknown) => {
     daemon.log.error(`request handling failed: ${String(e)}`);
   });
 }
-
-/** Handle one request line and settle once its reply is written: handleRequest
- * awaited, for a transport that answers each request on its own
- * (op-http.ts). Its hello is the check of the one request it comes with, not
- * a client that stays connected, so it is served during the shutdown as a
- * ping is. */
-export function serveRequest(daemon: Daemon, conn: Conn, line: string): Promise<void> {
-  return handleOneRequest(daemon, conn, line, (hello) => hello, "serve");
-}
-
-/** What a hello gets once the shutdown has begun (DR-0002 §4): refused on a
- * connection that stays open (daemon.sock, the webui's WebSocket), whose
- * client waits for this daemon to exit and connects to the next one; served
- * for a transport that answers each request on its own (POST /op), whose
- * request neither waits nor starts a daemon. */
-type HelloWhileShuttingDown = "refuse" | "serve";
 
 /** Refuse a hello because the shutdown has begun (DR-0002 §4), whatever its
  * major: a client that sent this daemon a shutdown reconnects once the
@@ -3177,7 +3145,6 @@ async function handleOneRequest(
   conn: Conn,
   line: string,
   readHello: HelloReading,
-  helloWhileShuttingDown: HelloWhileShuttingDown,
 ): Promise<void> {
   // Bytes that arrived before the disconnect but are read after it. Their
   // replies would be discarded (send() no-ops), but their registry writes
@@ -3197,7 +3164,7 @@ async function handleOneRequest(
     // The shutdown is answered first: the client of another major that
     // replaces this daemon (it read the version by ping) waits for its exit.
     activeRequest.run({ conn, requestId: hello.request_id }, () =>
-      daemon.shuttingDown && helloWhileShuttingDown === "refuse"
+      daemon.shuttingDown
         ? refuseShuttingDownHello(daemon, conn, otherMajorSender(hello, readHello))
         : refuseOtherMajor(daemon, conn, hello, readHello),
     );
@@ -3224,7 +3191,7 @@ async function handleOneRequest(
   await activeRequest.run({ conn, requestId: request.request_id }, async () => {
     const req =
       request.op === "hello" ? { ...readHello(request), request_id: request.request_id } : request;
-    if (req.op === "hello" && daemon.shuttingDown && helloWhileShuttingDown === "refuse") {
+    if (req.op === "hello" && daemon.shuttingDown) {
       refuseShuttingDownHello(daemon, conn, req);
       return;
     }
@@ -3273,8 +3240,8 @@ async function sessionIdentityOf(
 ): Promise<SessionIdentity | string> {
   const { locationReads } = took;
   // A session is named by its Claude Code session id (a UUID). The sid
-  // ends up in places other programs read — the name of its sidecar's
-  // socket, the `from` of the envelope a recipient answers by — so
+  // ends up in places other programs read — the session's state file, the
+  // `from` of the envelope a recipient answers by — so
   // nothing else is taken as one.
   if (!req.sid || !isSessionIdShape(req.sid)) {
     return "session hello requires sid: a Claude Code session id (lowercase UUID)";
@@ -3296,8 +3263,8 @@ async function sessionIdentityOf(
   // Design rationale: a hello that announces none keeps the path already
   // adopted for this sid (registerSession keeps it too) without searching
   // again. The search reads `projects/` of the config dirs until it finds
-  // the file, and a hooks module hellos with every request it makes
-  // (DR-0046), each change of its facts among them.
+  // the file, and a session hellos again often (its module's name on every
+  // pipe it opens, the CLI's hello with every command run in it).
   const adopted =
     req.transcript_path === undefined
       ? daemon.sessions.get(req.sid)?.meta.transcript_path
@@ -3349,7 +3316,7 @@ async function sessionIdentityOf(
   };
 }
 
-/** The requests by which a session works, which move its `last_activity_at` (DR-0053 §3): rows going into its conversation (`transcript_push`, its hooks module's), and what its agent asks of ccmsg (a message, a notice, the peers to send to, a launch, a request for permission). Each of these is a row of the session's transcript too. The rest is not the session working: a hello is a client connecting (a hooks module's every request says one first, DR-0046, and a sidecar's names itself again whenever the daemon starts), `sidecar_hello` and `sidecar_reply` are its sidecar naming a run and answering what the daemon asked, `session_facts` is what the module knows (also sent when a person changes an override from the webui), and the reads (ping, peers, read, ...) change nothing.
+/** The requests by which a session works, which move its `last_activity_at` (DR-0053 §3): rows going into its conversation (`transcript_push`, its hooks module's), and what its agent asks of ccmsg (a message, a notice, the peers to send to, a launch, a request for permission). Each of these is a row of the session's transcript too. The rest is not the session working: a hello is a client connecting, `module_hello` and `sidecar_reply` are a session's hooks module naming its run (again whenever the daemon starts) and answering what the daemon asked, `session_facts` is what the module knows (also sent when a person changes an override from the webui), and the reads (ping, peers, read, ...) change nothing.
  *
  * Design rationale: a list of what counts rather than of what does not, so an op added later moves no one's idle time until it is put here. */
 const ACTIVITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
@@ -3477,21 +3444,13 @@ async function nameModuleRun(
       ...(req.hyoui_session_id !== undefined ? { hyouiSessionId: req.hyoui_session_id } : {}),
       ...(conn.peerAsid !== undefined ? { asid: conn.peerAsid } : {}),
     },
-    agentRows(daemon.agentsPoller.cache.agents),
-    {
-      kind: "pipe",
-      pid: harness,
-      ...(req.takes_requests === true
-        ? { write: (line: string) => writeOnPipe(daemon, conn, line) }
-        : {}),
-    },
+    { pid: harness, write: (line: string) => writeOnPipe(daemon, conn, line) },
   );
   daemon.log.info(
     `module ${run.sid}.${run.runId} named pid=${String(harness)} pipe=${String(pid)}` +
       (run.asid !== undefined ? ` asid=${String(run.asid)}` : "") +
       (run.hyouiSessionId !== undefined ? " terminal" : " no terminal") +
-      ` named by ${daemon.sidecarRuns.namersOf(run.sid, run.runId).join("+")};` +
-      ` live runs of the session: ${String(daemon.sidecarRuns.liveOf(run.sid).length)}`,
+      `; live runs of the session: ${String(daemon.sidecarRuns.liveOf(run.sid).length)}`,
   );
   const runner: WatchRunner = {
     owner: { pid: harness, startedAt: session.startedAt },
@@ -3500,19 +3459,14 @@ async function nameModuleRun(
   };
   conn.moduleRun = runner;
   conn.moduleProtocol = req.protocol;
-  // The reply goes out before the facts are asked: a module that takes
-  // requests on its pipe reads the name as taken before the first of them.
+  // The reply goes out before the facts are asked: the module reads the name
+  // as taken before the first of the requests on its pipe.
   send(conn, { ok: true });
   refreshReadiness(daemon);
-  if (req.takes_requests === true) {
-    void startMovedWatches(daemon, runner);
-    handOverCwdWatches(daemon);
-  }
-  // Asked at every name, as at a sidecar's (DR-0071 Q5): a daemon started
-  // again has none of the facts the module sent before. A run of a module of
-  // DR-0071 stages 2–3 is asked at its sidecar's socket and answers on its
-  // pipe, so what its sidecar's name asked before the pipe was named gets no
-  // answer, and the pipe's name asks again.
+  void startMovedWatches(daemon, runner);
+  handOverCwdWatches(daemon);
+  // Asked at every name (DR-0071 Q5): a daemon started again has none of the
+  // facts the module sent before.
   void askSessionFacts(daemon, run);
   void resendSessionOverride(daemon, run);
 }
@@ -3914,7 +3868,7 @@ async function noteWatch(daemon: Daemon, note: WatchNote): Promise<void> {
  * (§8). Each session with a parked registration then gives it to a run of
  * the session in a living process (§9, §18), when there is one, and the
  * `owner: "cwd"` registrations take their round (§8). */
-export function endWatchesOfEndedProcesses(daemon: Daemon, rows: readonly AgentRow[]): void {
+export function endWatchesOfEndedProcesses(daemon: Daemon, rows: readonly ListedProcess[]): void {
   daemon.watchFiles.retryRemovals();
   daemon.watches.flush();
   const owners = [...daemon.watches.owners()];
@@ -5271,14 +5225,9 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
     }
 
     case "sidecar_reply": {
-      // The replier is the one the request went to. A request written on a
+      // The replier is the one the request went to: a request written on a
       // module's pipe is answered on that pipe (DR-0071 Q3, Q6), under
-      // whatever id the run is named by then (/clear, /resume). One written
-      // to a sidecar's socket is answered by the session it went to: on the
-      // pipe of the run that served it (a module of DR-0071 stages 2–3, its
-      // pipe named under the session's next id since), or over `POST /op` as
-      // that session (an earlier build, op-http.ts), the same process even
-      // when the session has changed its id since.
+      // whatever id the run is named by then (/clear, /resume).
       if (conn.identity?.role !== "session") {
         sendErr(conn, ErrorCode.bad_request, "op 'sidecar_reply' requires session role");
         return;
@@ -5287,10 +5236,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       // other place it would show, and a late or misaddressed reply is what
       // explains a user_prompt that came back unconfirmed.
       const reply = req.reply;
-      const to = daemon.sidecarReplies.sessionOf(reply.id);
-      const sid =
-        to !== undefined && daemon.sidecarRuns.pipeHasServed(conn, to) ? to : conn.identity.sid;
-      if (!daemon.sidecarReplies.take(sid, reply, conn)) {
+      if (!daemon.sidecarReplies.take(reply, conn)) {
         daemon.log.warn(
           `sidecar_reply ${reply.id} from ${conn.identity.sid} refused: no request is waiting under that id for this session (answered already, past its wait, or sent elsewhere)`,
         );
@@ -5305,42 +5251,6 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       return;
     }
 
-    case "sidecar_hello": {
-      // The namer is a run of the session: its sidecar hellos as that session
-      // on a connection of its own, and the run is live until it closes
-      // (removeConn).
-      if (conn.identity?.role !== "session") {
-        sendErr(conn, ErrorCode.bad_request, "op 'sidecar_hello' requires session role");
-        return;
-      }
-      const configDir = normalizeConfigDir(req.config_dir);
-      const run = daemon.sidecarRuns.announce(
-        conn,
-        {
-          sid: conn.identity.sid,
-          runId: req.run_id,
-          startedAt: req.started_at,
-          ...(configDir !== undefined ? { configDir } : {}),
-          ...(req.hyoui_session_id !== undefined ? { hyouiSessionId: req.hyoui_session_id } : {}),
-          ...(conn.peerAsid !== undefined ? { asid: conn.peerAsid } : {}),
-        },
-        agentRows(daemon.agentsPoller.cache.agents),
-      );
-      daemon.log.info(
-        `sidecar ${run.sid}.${run.runId} named` +
-          (run.pid !== undefined ? ` pid=${String(run.pid)}` : "") +
-          (run.asid !== undefined ? ` asid=${String(run.asid)}` : "") +
-          (run.hyouiSessionId !== undefined ? " terminal" : " no terminal"),
-      );
-      send(conn, { ok: true });
-      refreshReadiness(daemon);
-      // A daemon that started after the module has none of the facts it sent
-      // before; one that had them loses nothing by asking again.
-      void askSessionFacts(daemon, run);
-      void resendSessionOverride(daemon, run);
-      return;
-    }
-
     case "module_hello": {
       await nameModuleRun(daemon, conn, req);
       return;
@@ -5348,7 +5258,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
 
     case "session_facts": {
       // The sender is the session the facts are of: its hooks module asks
-      // `POST /op` (op-http.ts) under that session's hello.
+      // on its pipe, named as that session (module_hello).
       if (conn.identity?.role !== "session") {
         sendErr(conn, ErrorCode.bad_request, "op 'session_facts' requires session role");
         return;
@@ -6261,13 +6171,11 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       return;
     }
 
-    case "conversation_wake":
-    case "agy_wake": {
+    case "conversation_wake": {
       // The asking session's main conversation stopped with a text the
       // module added not read (an agy response, a watch notice: DR-0066 §7,
       // K16, DR-0077 §16): the module asks, and only of its own session, the
-      // wake of no content in its peer socket (K17). `agy_wake` is the name a
-      // module bundled before conversation_wake asks it by.
+      // wake of no content in its peer socket (K17).
       const id = conn.identity;
       if (id?.role !== "session") {
         sendErr(conn, ErrorCode.bad_request, `op '${req.op}' requires session role`);
@@ -6448,10 +6356,7 @@ export async function shutdownDaemon(daemon: Daemon, reason?: string): Promise<v
   // socket; the next lock holder owns the existing stale-socket cleanup at startup.
   await releaseDaemonResources({
     stopHttp: async () => {
-      await Promise.allSettled([
-        ...daemon.httpListeners.map((listener) => listener.stop()),
-        ...(daemon.opHttp !== null ? [daemon.opHttp.stop()] : []),
-      ]);
+      await Promise.allSettled(daemon.httpListeners.map((listener) => listener.stop()));
     },
     removePid: () => {
       try {
@@ -6710,29 +6615,20 @@ export async function startDaemon(opts: StartOptions = {}): Promise<void> {
       },
       async (poll) => {
         await resolvePendingTranscripts(daemon, poll);
-        // Every round, not only when the rows change: a run named since the
-        // last round may find its process in rows that did not change, and a
-        // harness that died leaves a run whose sidecar (an earlier module's) is
-        // still connected.
+        // Every round, not only when the rows change: a harness that died
+        // leaves a run whose pipe may not have closed yet.
         const begunAfter = daemon.agentsRoundAt;
         daemon.agentsRoundAt = Date.now();
-        const round = {
-          agents: agentRows(poll.agents),
-          answeredDirs: poll.answeredDirs.map((dir) => normalizeConfigDir(dir) ?? dir),
-        };
-        forgetUnlistedHellos(daemon, round.answeredDirs, begunAfter);
-        const { found, dropped } = daemon.sidecarRuns.reconcile(round, begunAfter);
-        for (const run of found) {
-          daemon.log.info(`run ${run.sid}.${run.runId} is pid=${String(run.pid)}`);
-        }
+        const answeredDirs = poll.answeredDirs.map((dir) => normalizeConfigDir(dir) ?? dir);
+        forgetUnlistedHellos(daemon, answeredDirs, begunAfter);
+        const dropped = daemon.sidecarRuns.reconcile(begunAfter);
         for (const run of dropped) {
           daemon.log.info(
-            `run ${run.sid}.${run.runId} dropped: its harness is gone` +
-              (run.pid !== undefined ? ` (pid=${String(run.pid)})` : " (not listed)"),
+            `run ${run.sid}.${run.runId} dropped: its harness is gone (pid=${String(run.pid)})`,
           );
         }
-        if (found.length > 0 || dropped.length > 0) refreshReadiness(daemon);
-        endWatchesOfEndedProcesses(daemon, round.agents);
+        if (dropped.length > 0) refreshReadiness(daemon);
+        endWatchesOfEndedProcesses(daemon, poll.agents);
       },
     );
   }
@@ -6794,8 +6690,6 @@ export async function startDaemon(opts: StartOptions = {}): Promise<void> {
   if (fsProbe !== undefined) {
     void probeFs(paths.stateDir, fsProbe, log, () => daemon.shuttingDown);
   }
-  daemon.opHttp = listenOpHttp(daemon);
-  log.info(`op http listening on ${paths.httpSock}`);
   // The event samples of the form the daemon kept before go into the
   // sessions' directories, in the background (DR-0070 §6).
   void moveOldEventSamples(

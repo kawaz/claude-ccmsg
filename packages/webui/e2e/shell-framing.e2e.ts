@@ -21,6 +21,7 @@ import * as path from "node:path";
 import type { Browser } from "playwright";
 import { shortTmpDir } from "../../testkit/src/tmp.ts";
 import { sessionConn, type TestClient } from "../../daemon/test/helpers.ts";
+import { type ModuleRun, openModuleRun } from "../../daemon/test/module-run.ts";
 import { BROWSERS, E2E_TIMEOUT_MS, skipsEngine, startWebui, type Webui } from "./harness.ts";
 
 const SID = "e2ef0000-0000-4000-8000-000000000002";
@@ -31,6 +32,7 @@ let dir: string;
 let webui: Webui;
 let other: ReturnType<typeof Bun.serve>;
 let session: TestClient;
+let run: ModuleRun;
 
 /** The other site's origin. */
 const otherOrigin = () => `http://localhost:${String(other.port)}`;
@@ -80,14 +82,14 @@ beforeAll(async () => {
     },
   });
   session = await sessionConn({ sock: webui.sock }, SID, { cwd, config_dir: configDir });
-  await session.requestOk({
-    op: "sidecar_hello",
-    run_id: "run1",
-    started_at: Date.now(),
-    hyoui_session_id: HYOUI,
+  run = await openModuleRun({ sock: webui.sock }, SID, {
+    configDir,
+    cwd,
+    hyouiSessionId: HYOUI,
   });
 }, E2E_TIMEOUT_MS);
 afterAll(async () => {
+  await run.close();
   await session.end();
   await webui.stop();
   await other.stop(true);

@@ -63,7 +63,7 @@ flowchart TB
 | ファイル | 役割 / スキーマ | 主な読み手 |
 |---|---|---|
 | `request.ts` | リクエスト 1 行。`RequestBodySchema` (`op` variant)、`RequestEnvelopeSchema` (`request_id`)、`Request` / `RequestOp` / `REQUEST_OPS`、行パーサ `readRequest` (daemon と protocol major が異なる hello は `other_major_hello` として分離) | daemon |
-| `request-sessions.ts` | セッション関連リクエスト: `hello` (同一 major 用と、他 major を拒否するための最小形) `subscribe` `peers` `notify` `say_read` `send_message` `peer_list` `dir_tree` `session_launch` `launch_tool` `session_launcher_config` `session_kill` `session_restart` `session_rename` `watch_user_abort` `user_prompt` `user_message` `request_override` `turn_abort` `sidecar_reply` `sidecar_hello` `session_facts` `session_env` `session_search` `fork_origin` `session_dump_file` `agents` `session_status` `session_status_subscribe` `session_status_unsubscribe` `session_errors` | daemon |
+| `request-sessions.ts` | セッション関連リクエスト: `hello` (同一 major 用と、他 major を拒否するための最小形) `subscribe` `peers` `notify` `say_read` `send_message` `peer_list` `dir_tree` `session_launch` `launch_tool` `session_launcher_config` `session_kill` `session_restart` `session_rename` `watch_user_abort` `user_prompt` `user_message` `request_override` `turn_abort` `sidecar_reply` `module_hello` `session_facts` `session_env` `session_search` `fork_origin` `session_dump_file` `agents` `session_status` `session_status_subscribe` `session_status_unsubscribe` `session_errors` | daemon |
 | `request-files.ts` | ファイル操作リクエスト: `fs_list` `fs_read` `fs_read_external` `fs_list_workspace` `fs_read_workspace` `fs_create` `fs_delete` `fs_edit` `fs_stat_batch` `fs_find` `sandbox_grant` `sandbox_grant_svg` `sandbox_revoke` | daemon |
 | `request-transcripts.ts` | transcript リクエスト: `transcript_read` `transcript_subscribe` `transcript_unsubscribe` `client_trace` | daemon |
 | `request-host.ts` | daemon・ホスト関連リクエスト: `ping` `shutdown` `translate` `llm_usage` `llm_stats` `llm_status` `claude_update` | daemon |
@@ -84,9 +84,9 @@ hooks module は実行時に外部 import できないため、この系統の�
 
 | ファイル | 役割 / スキーマ | 主な読み手 / 利用側 |
 |---|---|---|
-| `sidecar.ts` | daemon がサイドカー socket へ送るリクエスト (`SidecarRequestSchema`: `describe` / `prompt.send` / `session.facts` / `agent.append` / `agent.send` / `request.override` / `turn.abort` / `session.rename`) と hooks module のレスポンス (`SidecarReplySchema`、`sidecarReplySchema(result)`)、パーサ `readSidecarRequest`、run id (`SidecarRunIdSchema` / `sidecarRunId`)、Claude Code から取得したセッション事実 (`SessionFactsSchema`) | リクエストは hooks module が読み、レスポンスとセッション事実は hooks module が `POST /op` (DR-0046) で送り daemon が読む。run id は hooks module が生成し CLI (`ccmsg sidecar`) と daemon (`sidecar_hello`) が読む |
+| `sidecar.ts` | daemon が hooks module の中継プロセスの接続へ送るリクエスト (`SidecarRequestSchema`: `describe` / `prompt.send` / `session.facts` / `agent.append` / `agent.send` / `request.override` / `turn.abort` / `session.rename`) と hooks module のレスポンス (`SidecarReplySchema`、`sidecarReplySchema(result)`)、パーサ `readSidecarRequest`、run id (`SidecarRunIdSchema` / `sidecarRunId`)、Claude Code から取得したセッション事実 (`SessionFactsSchema`) | リクエストは hooks module が読み、レスポンスとセッション事実は hooks module が中継プロセスの接続 (DR-0071) で送り daemon が読む。run id は hooks module が生成し daemon (`module_hello`) が読む |
 | `watch-child.ts` | hooks module と watch の子プロセス (`ccmsg sidecar watch`、[DR-0077](../decisions/DR-0077-watch-tool.md) §15) の間の行: 依頼 (`WatchChildRequestSchema`: `start` / `stop` / `forget`)、出来事 (`WatchChildEventSchema`: `started` / `message` / `exit` / `start_failed` / `refused`)、状態のファイルのパス (`watchStatePath`)、`CCMSG_WATCH_STATE`、32 KiB / 5 MiB / 60 秒 / 標準エラーの先頭の上限 | 依頼は CLI (`ccmsg sidecar watch`) が読み、出来事は hooks module が読む (段 3) |
-| `peer-tools.ts` | ccmsg の tool (`send` / `say` / `peers`、[DR-0039](../decisions/DR-0039-all-mods-and-typed-tools.md) §3) の名前と入力 (`launch` は名前のみで入力は `launch.ts`)、hooks module が daemon へ送る `send_message` / `peer_list` (`POST /op`、DR-0046) とそのレスポンス | hooks module、CLI、daemon |
+| `peer-tools.ts` | ccmsg の tool (`send` / `say` / `peers`、[DR-0039](../decisions/DR-0039-all-mods-and-typed-tools.md) §3) の名前と入力 (`launch` は名前のみで入力は `launch.ts`)、hooks module が daemon へ送る `send_message` / `peer_list` (中継プロセスの接続、DR-0071) とそのレスポンス | hooks module、CLI、daemon |
 | `peer-tools-text.ts` | tool 結果としてモデルへ渡す文面の生成と、transcript 読み手 (webui、dump) が `send` 結果を読み戻す処理。生成と読戻を 1 か所に集約 | hooks module、daemon、webui |
 | `request-override.ts` | webui から main thread の model / effort を上書きするスキーマ ([DR-0041](../decisions/DR-0041-request-model-effort-override.md)): `RequestOverrideSchema` (launch と共通語彙)、merge patch (`RequestOverridePatchSchema`)、対象 (`RequestOverrideTargetSchema`: `session` / `once`)、適用状態 (`RequestOverrideStateSchema`、facts と push で運搬)、`patchOverride` / `overrideInForce` / `overrideModel` | daemon、webui、hooks module |
 | `event-samples.ts` | hooks module が全 event (`*`) から収集する見本の保存の規則 ([DR-0070](../decisions/DR-0070-mods-event-samples.md)): 保存先 (`eventSamplesDirName`・`eventSamplesKindFile`)、行 (`eventSampleLineText`・`EventSampleLineSchema`)、保持ルール (`keptSamples`: 10 件・2MB・最新 2 件、`kindFileWrite`: 追記か書き直しか)、`http.fetch` の切り詰めと認証のヘッダの値の置き換え (`cutHttpFetch`・`eventOfKind`)、古い版の module の形式 (`EventSampleSchema`) と `event_samples` のリクエスト / レスポンス | hooks module、daemon |
@@ -116,7 +116,7 @@ ccmsg 自身が書き出して別プロセスが読むデータ構造。両端�
 | `allowed-origins.ts` | `<config dir>/allowed-origins.json` | CLI (`ccmsg origins`)、daemon |
 | `say-dictionary.ts` | `<config dir>/say-dictionary.tsv` の行 (`word<TAB>読み`) と発声前のテキスト置換 ([DR-0045](../decisions/DR-0045-say-speaks-in-tool-shown-from-transcript.md) §6)。手編集しやすいよう TSV 形式。行パース・同梱辞書との重ね合わせ・置換は純関数としてここに置き、ファイル読込と発声は daemon が担う | daemon (say の `tool_use` と許可依頼の音声) |
 | `attachment-upload.ts` | `POST /attachment` のレスポンス (multipart HTTP のため wire レスポンスとは別系統) | webui |
-| `paths.ts` | state / config / data 各ディレクトリの解決 (`resolvePaths` 等) とサイドカー socket 名 (`<sid>.<run id>.sock`) の組み立て | CLI、daemon |
+| `paths.ts` | state / config / data 各ディレクトリの解決 (`resolvePaths` 等) | CLI、daemon |
 
 ### 共通ユーティリティ・定数
 

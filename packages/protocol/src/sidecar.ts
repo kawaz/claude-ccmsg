@@ -2,13 +2,11 @@
 // (DR-0035 §3), as schemas (DR-0038).
 //
 // The daemon writes each request on the module's pipe (DR-0071), inside a
-// `module_request` push; to a run of a module from before that, it writes
-// the request as one line to the run's sidecar socket, and the sidecar copies
-// the line to the module unread. The module answers every request it can
-// name (one with an `id`) with one reply, which it hands the daemon as a
-// SidecarReplyRequest on its pipe (a module from before it: over `POST /op`,
-// DR-0046). A request names an operation (`op`), so what the module can be
-// asked grows by adding ops, not by changing the request.
+// `module_request` push. The module answers every request it can name (one
+// with an `id`) with one reply, which it hands the daemon as a
+// SidecarReplyRequest on its pipe. A request names an operation (`op`), so
+// what the module can be asked grows by adding ops, not by changing the
+// request.
 //
 // The hooks module bundles this file, so it imports nothing but valibot,
 // parse.ts, request-override.ts and watch.ts.
@@ -38,12 +36,10 @@ export const SidecarRequestIdSchema = v.pipe(v.string(), v.nonEmpty("an id is no
 
 /** What tells one run of a session from another (two harness processes of one
  * session, a resume started twice). The hooks module draws it when it is
- * loaded, which is when the run starts, and keeps it for the run's life: a
- * sidecar started again and a sidecar under a new session id (/clear,
- * /resume) name the same run. The sidecar's socket is named after it
- * (`<sid>.<run id>.sock`), and the sidecar names it to the daemon
- * (sidecar_hello). Lowercase letters and digits, so it can sit in a file name,
- * and at most 16 of them, so the socket's name stays short. */
+ * loaded, which is when the run starts, and keeps it for the run's life: its
+ * pipe opened again and its name under a new session id (/clear, /resume)
+ * name the same run. The module names it to the daemon (module_hello).
+ * Lowercase letters and digits, at most 16 of them. */
 export const SIDECAR_RUN_ID_MAX = 16;
 export const SidecarRunIdSchema = v.pipe(
   v.string(),
@@ -598,10 +594,8 @@ export type SidecarRequestOf<Op extends SidecarOp> = Extract<SidecarRequest, { o
 /** A request to a session's hooks module as the daemon writes it on the
  * module's pipe (DR-0071 §6 stage 4, Q2): the request (SidecarRequestSchema),
  * unchanged, inside a push of the wire, with the session it is to: the id
- * the run was named under on that pipe when the daemon wrote it. Only a run
- * whose name says it takes requests on its pipe (`module_hello`'s
- * `takes_requests`) is written to this way. The module answers it as any
- * request, with sidecar_reply, on the same pipe. */
+ * the run was named under on that pipe when the daemon wrote it. The module
+ * answers it as any request, with sidecar_reply, on the same pipe. */
 export const MODULE_REQUEST_EVENT = "module_request";
 export const ModuleRequestEventSchema = v.object({
   ev: v.literal(MODULE_REQUEST_EVENT),
@@ -665,8 +659,8 @@ export function sidecarReplySchema<R extends v.GenericSchema>(result: R): Sideca
   ]);
 }
 
-/** A reply as it travels: from the module, on its pipe (DR-0071), or over
- * `POST /op` (DR-0046) from a module of an earlier build, to the daemon. Its
+/** A reply as it travels: from the module, on its pipe (DR-0071), to the
+ * daemon. Its
  * `result` is the op's, and which op a reply answers is known only to
  * whoever sent the request, so the result is read there, by the op's schema
  * (`SIDECAR_OPS[op].result`), and not on the way. That keeps a result

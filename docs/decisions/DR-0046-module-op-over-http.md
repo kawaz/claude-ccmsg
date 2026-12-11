@@ -1,6 +1,6 @@
 # DR-0046: hooks module から daemon への要求を Unix socket 上の HTTP 単一エンドポイント (`POST /op`) に統合し、呼び出し元をソケット相手の PID で判定する
 
-- Status: Accepted (2026-10-28、kawaz 裁定) — ✅ 実装済み (daemon の `http.sock` の `POST /op` (`op-http.ts`、`http1.ts`、`peer-pid.ts`)、protocol の `module-op.ts` (socket の名前・`stateDirOf`・body の型)・`protocol-version.ts`・ErrorCode `unknown_peer`、module の `daemon-op.ts` と `send` / `peers` / 事実 / 案内 / サイドカーの依頼への返事の差し替え、CLI の `sidecar send-message` / `peer-list` / `facts` / `reply` の削除)。実機の確認は [findings 2026-10-28-mod-http-op](../findings/2026-10-28-mod-http-op.md)。今の版の module はこの口を使わない: module と daemon のやりとりは [DR-0071](./DR-0071-module-pipe-connection.md) の中継プロセスの接続を通る。この口を使うのは前の版の module で、daemon がこの口を開けておく期間と消す基準は DR-0071 §5 が定める
+- Status: Accepted (2026-10-28、kawaz 裁定) — 一部 Superseded by [DR-0071](./DR-0071-module-pipe-connection.md)。`http.sock` の `POST /op` の口 (§1・§2・§4)、§3 のリクエストごとの判定と同一プロセスの過去 id の記憶 (`PeerSessions`)、§6 の送り方 (`$.http.fetch`) と `outdated` の判定、§7 は DR-0071 の中継プロセスの接続が置き換え、口は v0.517.0 で削除した (DR-0071 §5)。相手のプロセスの `sessions/<pid>.json` と開始時刻で依頼元のセッションを決める判定 (§3、`peer-pid.ts`・`process-session.ts`、DR-0071 §4 は名乗りの接続の親のプロセスに適用する)、§5 の権限境界、§6 の結果の区分と tool が model へ返す文は有効。実機の確認は [findings 2026-10-28-mod-http-op](../findings/2026-10-28-mod-http-op.md)
 - Date: 2026-10-28
 
 ## Context
@@ -25,7 +25,7 @@ kawaz 2026-10-28 の裁定:
 
 ## Decision
 
-以下は本エンドポイントを使用する版の module と daemon の仕様である。現行版 module の通信経路は [DR-0071](./DR-0071-module-pipe-connection.md) が定める。
+`POST /op` の口に関わる節 (§1・§2・§4・§7、§3 と §6 の一部) は、置き換えた [DR-0071](./DR-0071-module-pipe-connection.md) が今の通信経路を定める。
 
 ```mermaid
 sequenceDiagram

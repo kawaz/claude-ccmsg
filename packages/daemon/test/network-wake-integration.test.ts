@@ -3,7 +3,9 @@
 // CCMSG_NETWORK_WATCH_FILE so the test drives actual transitions rather than
 // the in-process seams (those are covered in network-watch.test.ts). The wake
 // goes into a session's conversation (DR-0039 §9), so each session is a fake
-// harness (peer-harness.ts) whose state file names a live pid.
+// harness (peer-harness.ts) whose state file names a live pid: the stand-in
+// Claude Code process of a module run (module-run.ts), whose pipe names the
+// run when the session has a hooks module.
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -11,7 +13,7 @@ import * as path from "node:path";
 import {
   appendPushed,
   connect,
-  nameRun,
+  foldsCaughtUp,
   startTestDaemon,
   stopTestDaemon,
   type DaemonCtx,
@@ -19,7 +21,7 @@ import {
   userConn,
 } from "./helpers.ts";
 import { fakeHarness, type FakeHarness, parseEnvelope } from "./peer-harness.ts";
-import { perTestLivePid } from "../../testkit/src/live-pid.ts";
+import { type ModuleRun, startModuleRun } from "./module-run.ts";
 import { DIRECT_DELIVERY_DAEMON_SENDER, PROTOCOL_VERSION } from "@ccmsg/protocol";
 import { WAKE_TEXT } from "../src/session-wake.ts";
 import {
@@ -147,14 +149,15 @@ async function waitFor(what: string, ready: () => Promise<boolean>): Promise<voi
 }
 
 /** Say hello as `sid`, running in `harness`'s config dir with `transcript`,
- * and, with `module`, name a run of it as its sidecar does: the session then
- * has a hooks module, and the daemon folds its transcript. The connection
- * stays open for the run to stay live. */
+ * and, with `module`, name its run (`run`, whose stand-in process the harness
+ * is) on the run's pipe: the session then has a hooks module, and the daemon
+ * folds its transcript. The pipe stays open for the run to stay live. */
 async function stalledSession(
   ctx: DaemonCtx,
   sid: string,
   harness: FakeHarness,
   transcript: string,
+  run: ModuleRun,
   module: boolean,
 ): Promise<TestClient> {
   const c = await connect(ctx.sock);
@@ -167,8 +170,14 @@ async function stalledSession(
     transcript_path: transcript,
     config_dir: harness.configDir,
   });
-  if (module) await nameRun(ctx, c);
+  if (module) await nameModuleRun(ctx, run, sid);
   return c;
+}
+
+/** Name `run` as `sid` and wait for the folds to catch up. */
+async function nameModuleRun(ctx: DaemonCtx, run: ModuleRun, sid: string): Promise<void> {
+  expect((await run.name(sid)).ok).toBe(true);
+  await foldsCaughtUp(ctx);
 }
 
 /** The wakes `harness` has been sent so far. */
@@ -177,8 +186,6 @@ function wakesIn(harness: FakeHarness): number {
 }
 
 describe("network online wake", () => {
-  const livePid = perTestLivePid();
-
   test("回線復帰で API エラー停止中のセッションだけが、その停止につき 1 回起こされる", async () => {
     const f = await startFixture();
     const stuck = path.join(f.dir, `${A}.jsonl`);
@@ -187,16 +194,19 @@ describe("network online wake", () => {
     fs.writeFileSync(stuck, assistantLine("working") + apiErrorLine("API Error: 503"));
     fs.writeFileSync(healthy, apiErrorLine("API Error: 500") + assistantLine("recovered"));
     fs.writeFileSync(unmoduled, assistantLine("working") + apiErrorLine("API Error: 503"));
-    // A live pid each: the daemon reads one session per process.
-    const ha = fakeHarness(A, { pid: process.pid });
-    const hb = fakeHarness(B, { pid: livePid() });
-    const hc = fakeHarness(C, { pid: livePid() });
+    // A live pid each, a run's stand-in process: the daemon reads one session
+    // per process.
+    const [ra, rb, rc] = await Promise.all([A, B, C].map(() => startModuleRun(f.ctx)));
+    if (ra === undefined || rb === undefined || rc === undefined) throw new Error("no runs");
+    const ha = fakeHarness(A, { pid: ra.harnessPid, configDir: ra.configDir });
+    const hb = fakeHarness(B, { pid: rb.harnessPid, configDir: rb.configDir });
+    const hc = fakeHarness(C, { pid: rc.harnessPid, configDir: rc.configDir });
     const conns: TestClient[] = [];
     try {
-      const a = await stalledSession(f.ctx, A, ha, stuck, true);
+      const a = await stalledSession(f.ctx, A, ha, stuck, ra, true);
       conns.push(a);
-      conns.push(await stalledSession(f.ctx, B, hb, healthy, true));
-      const c = await stalledSession(f.ctx, C, hc, unmoduled, false);
+      conns.push(await stalledSession(f.ctx, B, hb, healthy, rb, true));
+      const c = await stalledSession(f.ctx, C, hc, unmoduled, rc, false);
       conns.push(c);
 
       // The wake reads the api-error fold, which is built asynchronously from
@@ -221,7 +231,7 @@ describe("network online wake", () => {
       // module, its transcript is read from the first byte, the stall is
       // listed, and the next recovery wakes it — and A's unchanged stall is
       // not poked again.
-      await nameRun(f.ctx, c);
+      await nameModuleRun(f.ctx, rc, C);
       await f.waitStall(C, ERR_TS);
       await f.setLink("offline");
       await f.setLink("online");
@@ -245,6 +255,7 @@ describe("network online wake", () => {
     } finally {
       f.close();
       for (const conn of conns) conn.close();
+      for (const run of [ra, rb, rc]) await run.close();
       await stopTestDaemon(f.ctx);
       for (const h of [ha, hb, hc]) h.dispose();
       fs.rmSync(f.dir, { recursive: true, force: true });

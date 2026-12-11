@@ -81,12 +81,7 @@ export interface UserPromptTry {
   id: string;
   /** Where the try was written (RunInbox's name). */
   to: string;
-  result:
-    | "unwritten"
-    | "write_uncertain"
-    | "accepted"
-    | "unconfirmed"
-    | `not_delivered:${UserPromptModuleReason}`;
+  result: "unwritten" | "accepted" | "unconfirmed" | `not_delivered:${UserPromptModuleReason}`;
 }
 
 /** What a person wrote for session `sid`, with the one-shot override of the
@@ -127,18 +122,14 @@ export async function userPrompt(
     const call = await callSidecar(to, sid, "prompt.send", args, remaining, deps);
     const { id } = call;
     // Only a request the run has none of may go to the next run. One that
-    // went in part-way (`uncertain`) and got no reply may still have reached
-    // the module, and the next run would put the text in a second time.
+    // went in and got no reply may still have reached the module, and the
+    // next run would put the text in a second time.
     if (call.write === "not_written") {
       tries.push({ id, to: to.name, result: "unwritten" });
       continue;
     }
     if (call.reply === undefined) {
-      tries.push({
-        id,
-        to: to.name,
-        result: call.write === "uncertain" ? "write_uncertain" : "unconfirmed",
-      });
+      tries.push({ id, to: to.name, result: "unconfirmed" });
       return { outcome: "unconfirmed", tries };
     }
     const read = readPromptSendReply(call.reply);

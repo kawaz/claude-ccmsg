@@ -8,8 +8,9 @@
 // takes the comment back the same way.
 //
 // The session is the test's own: a hello on the daemon's socket with a
-// transcript the test wrote, and a sidecar the test stands in for (it takes
-// the daemon's prompt.send and answers it as the module would, accepted).
+// transcript the test wrote, and a run of its hooks module the test stands in
+// for on a pipe (it takes the daemon's prompt.send and answers it as the
+// module would, accepted).
 // Nothing reaches a Claude Code session.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -23,7 +24,7 @@ import {
   userContentRow,
 } from "../../protocol/test/transcript-rows.ts";
 import { sessionConn, type TestClient } from "../../daemon/test/helpers.ts";
-import { fakeSidecar, nextRequest, sidecarReply } from "../../daemon/test/fake-sidecar.ts";
+import { type ModuleRun, openModuleRun } from "../../daemon/test/module-run.ts";
 import { BROWSERS, E2E_TIMEOUT_MS, skipsEngine, startWebui, type Webui } from "./harness.ts";
 
 const SID = "e2ec0000-0000-4000-8000-000000000001";
@@ -32,7 +33,7 @@ const id = (k: number) => `e2ec0000-0000-4000-8000-${String(k).padStart(12, "0")
 let dir: string;
 let webui: Webui;
 let session: TestClient;
-let sidecar: Awaited<ReturnType<typeof fakeSidecar>>;
+let moduleRun: ModuleRun;
 /** The texts the session was given (prompt.send), in order. */
 const given: string[] = [];
 
@@ -63,27 +64,21 @@ beforeAll(async () => {
     transcript_path: transcript,
     config_dir: configDir,
   });
-  sidecar = await fakeSidecar(
-    { sock: webui.sock, stateDir: path.dirname(webui.sock) },
-    SID,
-    "run1",
-  );
+  moduleRun = await openModuleRun({ sock: webui.sock }, SID, { configDir, cwd });
   // The module: each prompt.send is taken in (accepted), and its text kept.
   void (async () => {
     for (;;) {
-      const request = await nextRequest(sidecar).catch(() => null);
+      const request = await moduleRun.nextRequest().catch(() => null);
       if (request === null) return;
       if (request.op !== "prompt.send") continue;
       given.push(request.args.text);
-      await session.request(
-        sidecarReply({ id: request.id, ok: true, result: { outcome: "accepted" } }),
-      );
+      await moduleRun.reply({ id: request.id, ok: true, result: { outcome: "accepted" } });
     }
   })();
 }, E2E_TIMEOUT_MS);
 
 afterAll(async () => {
-  sidecar.close();
+  await moduleRun.close();
   await session.end();
   await webui.stop();
   fs.rmSync(dir, { recursive: true, force: true });

@@ -1528,7 +1528,6 @@ var SayToolInputSchema = object({ text: PeerTextSchema });
 var PeersToolInputSchema = pipe(looseObject({}), refusesFieldsOf("peers", ["cwd_prefix"], ["session_id", "cwd", "name", "pid", "agent_id", "text"]), object(PeerListEntries));
 
 var ConversationWakeRequestSchema = object({ op: literal("conversation_wake") });
-var AgyWakeRequestSchema = object({ op: literal("agy_wake") });
 var ConversationWakeResponseSchema = object({
   ok: literal(true),
   woken: boolean()
@@ -2304,7 +2303,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 42 };
+var PROTOCOL_VERSION = { major: 2, minor: 43 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -4272,8 +4271,7 @@ async function moduleHelloOf($, state, sid) {
     ...configDir ? { config_dir: configDir } : {},
     run_id: run.id,
     started_at: run.startedAt,
-    ...terminal !== undefined ? { hyoui_session_id: terminal } : {},
-    takes_requests: true
+    ...terminal !== undefined ? { hyoui_session_id: terminal } : {}
   };
 }
 async function readStateFile($, file) {

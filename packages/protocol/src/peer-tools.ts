@@ -1,7 +1,7 @@
 // The ccmsg tools an agent uses (DR-0039 §3) — send, say, peers — as
 // schemas (DR-0038): what the model writes into each tool, what the hooks
-// module asks the daemon with them (send_message / peer_list over `POST /op`,
-// DR-0046), and the daemon's reply.
+// module asks the daemon with them (send_message / peer_list on its pipe,
+// DR-0071), and the daemon's reply.
 //
 // The hooks module bundles this file, so it imports nothing but valibot,
 // parse.ts and response-error.ts.
@@ -161,7 +161,7 @@ export const PeerListResponseSchema = v.object({
 export type PeerListResponse = Output<typeof PeerListResponseSchema>;
 export const PeerListResponseTextSchema = jsonText(PeerListResponseSchema);
 
-/** The daemon's refusal of a request, as the wire and `POST /op` answer it:
+/** The daemon's refusal of a request, as the wire answers it:
  * its `msg` says why in words a reader can act on. */
 export const RefusalTextSchema = jsonText(ErrorResponseSchema);
 

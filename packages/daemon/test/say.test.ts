@@ -22,7 +22,7 @@
 //   - notification_list は対象セッションの全 say (main と agent transcript、既読含む) を
 //     時刻順に返す。初回のみ全読込し、以降は fold 行と push の差分で増やす (再読込しない)。
 //     検出した say は未読と agent_says に合流し、同一 id を二重計上しない
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -45,7 +45,8 @@ import {
 } from "../src/say-unread.ts";
 import { removeConn, type Conn } from "../src/server.ts";
 import { relayHasRead, relaysCaughtUp } from "../src/transcript-relay.ts";
-import { handingConn, type HandingConn } from "./drive-request.ts";
+import { handingConn, type HandingConn, namedHandingRun } from "./drive-request.ts";
+import { type StandIn, startStandIn } from "./module-run.ts";
 import { recordedSpeeches, sayRecorderScript } from "./say-recorder.ts";
 import {
   fixtureDir,
@@ -67,6 +68,22 @@ const B = "5a900000-0000-4000-8000-000000000002";
 const SESSION_A: Conn["identity"] = { role: "session", sid: A, cwd: "" };
 
 const tmpDir = perTestTmpDir();
+
+/** The stand-in processes of the runs a test named, stopped once it ends. */
+const standIns: StandIn[] = [];
+afterEach(async () => {
+  for (const standIn of standIns.splice(0)) await standIn.stop();
+});
+
+/** A run of A named on a connection the test hands requests on
+ * (namedHandingRun), its stand-in process recorded in a config dir of its
+ * own: the session is live, and the catch-up read it starts is under way
+ * when this returns. */
+async function namedRunOfA(ctx: InProcessDaemon, runId = "run1"): Promise<HandingConn> {
+  const standIn = await startStandIn();
+  standIns.push(standIn);
+  return namedHandingRun(ctx.daemon, A, standIn, { configDir: tmpDir("say-cfg-"), runId });
+}
 
 /** A daemon in this process whose say command records each speech (a say
  * recorder), and the speeches once they ended. */
@@ -132,8 +149,7 @@ async function liveWithCatchUpUnderWay(
   file: string,
 ): Promise<{ run: HandingConn; module: HandingConn }> {
   await sessionConn(ctx, A, { transcript_path: file });
-  const run = handingConn(ctx.daemon, SESSION_A);
-  run.hand({ op: "sidecar_hello", run_id: "run1", started_at: Date.now() });
+  const run = await namedRunOfA(ctx);
   return { run, module: handingConn(ctx.daemon, SESSION_A) };
 }
 
@@ -387,8 +403,7 @@ describe("say: the daemon speaks the pushed say calls", () => {
       await sessionConn(ctx, A, { transcript_path: file });
       fs.chmodSync(file, 0o000);
       try {
-        const run = handingConn(ctx.daemon, SESSION_A);
-        run.hand({ op: "sidecar_hello", run_id: "run1", started_at: Date.now() });
+        await namedRunOfA(ctx);
         const module = handingConn(ctx.daemon, SESSION_A);
         module.hand({
           op: "transcript_push",
@@ -428,8 +443,7 @@ describe("say: the daemon speaks the pushed say calls", () => {
       removeConn(ctx.daemon, run.conn);
       await relaysCaughtUp(ctx.daemon.transcriptRelay);
 
-      const again = handingConn(ctx.daemon, SESSION_A);
-      again.hand({ op: "sidecar_hello", run_id: "run2", started_at: Date.now() });
+      await namedRunOfA(ctx, "run2");
       await relaysCaughtUp(ctx.daemon.transcriptRelay);
       module.hand({ op: "transcript_push", rows: [sayRow({ text: "後の say" }, "toolu_after")] });
       expect((await speeches()).map((s) => s.spoken)).toEqual(["後の say"]);

@@ -4,7 +4,6 @@
 //
 //   state:  ${CCMSG_STATE_DIR:-${XDG_STATE_HOME:-~/.local/state}/ccmsg}
 //             daemon.sock / daemon.lock / daemon.pid / daemon.log
-//             http.sock (a hooks module's `POST /op`, DR-0046)
 //             say-read.json (which says the person has read, DR-0045 §7)
 //             userscript.js (the JavaScript built from userscript.ts when it
 //               was saved, DR-0057 §2)
@@ -13,7 +12,6 @@
 //             bookmarks.json (the Timeline items the person bookmarked, DR-0058)
 //             launch-settings/<sha-256>.json (the settings a start or a btw
 //               is handed, DR-0063 §4)
-//             sidecars/<sid>.<run id>.sock (DR-0035 §3)
 //   config: ${CCMSG_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/ccmsg}
 //             config.ts / config.js / config.json
 //             allowed-origins.json
@@ -29,18 +27,13 @@
 // (tests depend on them).
 import * as os from "node:os";
 import * as path from "node:path";
-import { isSessionIdShape } from "./ccmsg-address.ts";
-import { DAEMON_SOCKET, OP_HTTP_SOCKET, stateDirOf } from "./module-op.ts";
-import { parseWith } from "./parse.ts";
-import { SidecarRunIdSchema } from "./sidecar.ts";
+import { DAEMON_SOCKET, stateDirOf } from "./module-op.ts";
 
 export interface Paths {
   stateDir: string;
   configDir: string;
   dataDir: string;
   sock: string;
-  /** Where the daemon answers a hooks module's `POST /op` (DR-0046). */
-  httpSock: string;
   lock: string;
   pid: string;
   log: string;
@@ -99,9 +92,6 @@ export interface Paths {
    * path is meant to be pasted somewhere and read back later, possibly after
    * a daemon restart. */
   dumps: string;
-  /** `<stateDir>/sidecars`: where each session run's sidecar binds
-   * `<sid>.<run id>.sock` (DR-0035 §3). */
-  sidecars: string;
   /** `<configDir>/project-auto-mode.json`: each project's autoMode
    * (DR-0063 §2). In config/: the person may edit it by hand; the daemon
    * writes it only for the webui's changes. */
@@ -114,22 +104,6 @@ export interface Paths {
    * with, one `<launch id>/stdout|stderr` per launch, kept 7 days (DR-0018
    * §3.6). */
   launches: string;
-}
-
-/** The directory under the state dir where sidecars bind.
- *
- * Plural on purpose: kawaz/ccmsg (v2) keeps its own sidecars in `sidecar/`
- * under the same `~/.local/state/ccmsg` this daemon uses, and both plugins can
- * be loaded into one session run. Sharing a directory would have the two
- * sidecars of one run unlink each other's socket (DR-0035 §3). */
-export const SIDECAR_DIR = "sidecars";
-
-/** `<sid>.<run id>.sock`: one socket per run of a session, so two runs of one
- * session (a resume started twice) do not take each other's socket. */
-export function sidecarSocketName(sid: string, runId: string): string {
-  if (!isSessionIdShape(sid)) throw new RangeError(`not a session id: ${sid}`);
-  if (!parseWith(SidecarRunIdSchema, runId).ok) throw new RangeError(`not a run id: ${runId}`);
-  return `${sid}.${runId}.sock`;
 }
 
 /** The environment variables resolvePaths reads, besides the home directory
@@ -178,7 +152,6 @@ export function resolvePaths(env: NodeJS.ProcessEnv = process.env): Paths {
     configDir,
     dataDir,
     sock: path.join(stateDir, DAEMON_SOCKET),
-    httpSock: path.join(stateDir, OP_HTTP_SOCKET),
     lock: path.join(stateDir, "daemon.lock"),
     pid: path.join(stateDir, "daemon.pid"),
     log: path.join(stateDir, "daemon.log"),
@@ -194,7 +167,6 @@ export function resolvePaths(env: NodeJS.ProcessEnv = process.env): Paths {
     configJs: path.join(configDir, "config.js"),
     configTs: path.join(configDir, "config.ts"),
     dumps: path.join(dataDir, "dumps"),
-    sidecars: path.join(stateDir, SIDECAR_DIR),
     launches: path.join(stateDir, "launches"),
     projectAutoMode: path.join(configDir, "project-auto-mode.json"),
     launchSettingsDir: path.join(stateDir, "launch-settings"),

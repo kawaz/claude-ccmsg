@@ -200,12 +200,7 @@ function sessions(base: string) {
     );
     return startedAt;
   };
-  const name = (
-    sid: string,
-    runId: string,
-    takesRequests = true,
-    protocol: object = PROTOCOL_VERSION,
-  ): object => ({
+  const name = (sid: string, runId: string, protocol: object = PROTOCOL_VERSION): object => ({
     op: "module_hello",
     sid,
     protocol,
@@ -213,7 +208,6 @@ function sessions(base: string) {
     cwd,
     run_id: runId,
     started_at: Date.now(),
-    ...(takesRequests ? { takes_requests: true } : {}),
   });
   return { configDir, cwd, place: fs.realpathSync(cwd), write, writeThis, name };
 }
@@ -351,10 +345,8 @@ describe('owner "cwd"', () => {
       await first.close();
       endWatchesOfEndedProcesses(ctx.daemon, [
         {
-          sessionId: "another",
           pid: process.pid,
           startedAt: firstStart + 1,
-          configDir: s.configDir,
         },
       ]);
       const [start] = await third.nextOf("watch.start");
@@ -420,15 +412,13 @@ describe('owner "cwd"', () => {
       await first.ask(s.name(S1, "a1"));
       const id = await register(first, s.cwd, "0ms");
       s.write(old.pid, S2);
-      expect((await old.ask(s.name(S2, "b1", true, { major: 2, minor: 41 }))).ok).toBe(true);
+      expect((await old.ask(s.name(S2, "b1", { major: 2, minor: 41 }))).ok).toBe(true);
       // The first process ends: nothing goes to the older module's run.
       await first.close();
       endWatchesOfEndedProcesses(ctx.daemon, [
         {
-          sessionId: "another",
           pid: process.pid,
           startedAt: firstStart + 1,
-          configDir: s.configDir,
         },
       ]);
       expect(ctx.daemon.watches.get(id)).toBeUndefined();
@@ -487,19 +477,17 @@ describe('owner "cwd"', () => {
       await first.close();
       endWatchesOfEndedProcesses(ctx.daemon, [
         {
-          sessionId: "another",
           pid: process.pid,
           startedAt: firstStart + 1,
-          configDir: s.configDir,
         },
       ]);
       expect(savedOf(ctx)).toMatchObject({ watches: [{ record: { id } }] });
       expect(ctx.daemon.watches.get(id)).toBeUndefined();
       expect(ctx.daemon.watches.ofCwd(s.place)).toMatchObject([{ record: { id } }]);
-      // A session of the cwd names itself without taking requests: it may
-      // see and stop the parked one, which no run takes.
+      // A session of the cwd whose module is before 2.42 names itself: it
+      // may see and stop the parked one, which no run takes.
       s.write(other.pid, S2);
-      expect((await other.ask(s.name(S2, "b1", false))).ok).toBe(true);
+      expect((await other.ask(s.name(S2, "b1", { major: 2, minor: 41 }))).ok).toBe(true);
       expect(await other.ask({ op: "watch_status" })).toMatchObject({ watches: [{ id }] });
       expect(await other.ask({ op: "watch_abort", id })).toMatchObject({ ok: true, id });
       expect(await other.ask({ op: "watch_status" })).toMatchObject({ watches: [] });

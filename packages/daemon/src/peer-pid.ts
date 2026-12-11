@@ -1,4 +1,4 @@
-// The process at the other end of a Unix socket connection (DR-0046 §3), as
+// The process at the other end of a Unix socket connection (DR-0071 §4), as
 // the kernel tells it, which the process at that end does not write. Read
 // with getsockopt(2) through bun:ffi, as no Bun or node:net API gives it.
 //

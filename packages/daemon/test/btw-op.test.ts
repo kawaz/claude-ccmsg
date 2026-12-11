@@ -1,5 +1,5 @@
 // A btw comment over the wire (DR-0062 §14, DR-0060 §1): `comment_add` with
-// the btw flag, sent now, and the session's hooks module a fake sidecar the
+// the btw flag, sent now, and the session's hooks module a run on a pipe the
 // test answers: the daemon asks the module which ops it runs (`describe`) and
 // then `fork.ask`, and the module's result is the answer's record. What the
 // module is asked, what the tabs that look at the session are sent, and how a
@@ -15,7 +15,7 @@ import {
 } from "@ccmsg/protocol";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
 import { commentsFile } from "../src/comments.ts";
-import { fakeSidecar, nextRequest, sidecarReply } from "./fake-sidecar.ts";
+import { type ModuleRun, openModuleRun } from "./module-run.ts";
 import {
   sessionConn,
   startInProcessDaemon,
@@ -65,18 +65,14 @@ async function withDaemon(
   }
 }
 
-/** Answer the daemon's next request on `sidecar` (past session.facts) as the
- * module: describe with `ops`, and hand the request on to `then`. */
-async function answerDescribe(
-  sidecar: { lines: AsyncGenerator<string, void> },
-  module: TestClient,
-  ops: readonly string[],
-): Promise<void> {
-  const asked = await nextRequest(sidecar);
+/** Answer the daemon's next request to `run` (past session.facts) as the
+ * module: describe with `ops`. */
+async function answerDescribe(run: ModuleRun, ops: readonly string[]): Promise<void> {
+  const asked = await run.nextRequest();
   expect(asked.op).toBe("describe");
-  await module.requestOk(
-    sidecarReply({ id: asked.id, ok: true, result: { v: [1], ops: [...ops] } }),
-  );
+  expect(await run.reply({ id: asked.id, ok: true, result: { v: [1], ops: [...ops] } })).toEqual({
+    ok: true,
+  });
 }
 
 /** Ask a btw at the moment of the conversation from a tab of its own, and
@@ -126,20 +122,16 @@ describe("a btw comment asked of the session's module", () => {
     const dir = tmp("btw-op-");
     const files = sessionFiles(dir);
     await withDaemon(dir, async (ctx) => {
-      const module = await sessionConn(ctx, SID, {
+      await sessionConn(ctx, SID, {
         cwd: files.cwd,
         transcript_path: files.transcript,
       });
-      const sidecar = await fakeSidecar(
-        { sock: ctx.sock, stateDir: path.join(ctx.base, "s") },
-        SID,
-        "run1",
-      );
+      const moduleRun = await openModuleRun(ctx, SID, { cwd: files.cwd });
       try {
         const viewer = await viewerOf(ctx);
         const asking = askBtw(ctx, "さっきの単語は?");
-        await answerDescribe(sidecar, module, SIDECAR_OP_NAMES);
-        const fork: SidecarRequest = await nextRequest(sidecar);
+        await answerDescribe(moduleRun, SIDECAR_OP_NAMES);
+        const fork: SidecarRequest = await moduleRun.nextRequest();
         const { asker, question, outcome } = await asking;
         expect(outcome).toEqual({ kind: "comment", id: question.cid, outcome: "btw_started" });
         // Sent at the transcript's last row then: what the fork read up to.
@@ -151,13 +143,11 @@ describe("a btw comment asked of the session's module", () => {
         expect(parseCommentBlocks(fork.args.prompt.slice(prefix.length))).toEqual([
           { comment: question.cid, body: "さっきの単語は?" },
         ]);
-        await module.requestOk(
-          sidecarReply({
-            id: fork.id,
-            ok: true,
-            result: { outcome: "answered", text: "pelican", usage: USAGE, effort: "low" },
-          }),
-        );
+        await moduleRun.reply({
+          id: fork.id,
+          ok: true,
+          result: { outcome: "answered", text: "pelican", usage: USAGE, effort: "low" },
+        });
         expect(await endedAnswer(viewer, question.cid)).toMatchObject({
           status: "done",
           body: "pelican",
@@ -180,7 +170,7 @@ describe("a btw comment asked of the session's module", () => {
         ]);
         expect(fs.existsSync(commentsFile(path.join(ctx.base, "s"), SID))).toBe(true);
       } finally {
-        sidecar.close();
+        await moduleRun.close();
       }
     });
   });
@@ -191,21 +181,16 @@ describe("a btw comment asked of the session's module", () => {
     const dir = tmp("btw-op-");
     const files = sessionFiles(dir);
     await withDaemon(dir, async (ctx) => {
-      const module = await sessionConn(ctx, SID, {
+      await sessionConn(ctx, SID, {
         cwd: files.cwd,
         transcript_path: files.transcript,
       });
-      const sidecar = await fakeSidecar(
-        { sock: ctx.sock, stateDir: path.join(ctx.base, "s") },
-        SID,
-        "run1",
-      );
+      const moduleRun = await openModuleRun(ctx, SID, { cwd: files.cwd });
       try {
         const viewer = await viewerOf(ctx);
         const asking = askBtw(ctx, "q");
         await answerDescribe(
-          sidecar,
-          module,
+          moduleRun,
           SIDECAR_OP_NAMES.filter((op) => op !== "fork.ask" && op !== "fork.stop"),
         );
         const { question } = await asking;
@@ -213,7 +198,7 @@ describe("a btw comment asked of the session's module", () => {
         expect(answer.status).toBe("failed");
         expect(answer.error).toContain("再起動");
       } finally {
-        sidecar.close();
+        await moduleRun.close();
       }
     });
   });

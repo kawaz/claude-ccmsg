@@ -1,8 +1,9 @@
-// launch_tool, a session's `launch` tool over POST /op (DR-0018 §3.7): the
-// launch command's outcome when it ends within the daemon's wait, and
-// otherwise `running`, the outcome then going into the asking conversation
-// (a fake harness, peer-harness.ts, as the session; its state file names a
-// live pid because only running processes are sent to).
+// launch_tool, a session's `launch` tool (DR-0018 §3.7): the launch command's
+// outcome when it ends within the daemon's wait, and otherwise `running`, the
+// outcome then going into the asking conversation (a fake harness,
+// peer-harness.ts, as the session; its state file names the live stand-in
+// process of the session's module run, because only running processes are
+// sent to).
 //
 // 何を保証するか (各 test の doc comment 参照):
 //   - 待機時間内に終わった起動は、session_launch と同じ結果 (+ outcome: "done") を返す
@@ -25,12 +26,12 @@ import {
   type InProcessDaemon,
   type TestClient,
 } from "./helpers.ts";
-import { fakeHarness, parseEnvelope, sessionWithConfig, type FakeHarness } from "./peer-harness.ts";
+import { type ModuleRun, openHarnessedRun } from "./module-run.ts";
+import { parseEnvelope, sessionWithConfig, type FakeHarness } from "./peer-harness.ts";
 
 const tmp = perTestTmpDir();
 const SID = "aaaaaaaa-4444-4333-8444-555555555555";
 /** A process that runs for as long as the test does. */
-const LIVE_PID = process.pid;
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -77,15 +78,19 @@ async function daemon(config: CcmsgConfig): Promise<InProcessDaemon> {
   return ctx;
 }
 
-/** The session SID, as a fake harness its notices are written into, and a
- * connection that said hello as it with a run named (it has a module). */
-async function liveSession(ctx: InProcessDaemon): Promise<{ h: FakeHarness; c: TestClient }> {
-  const h = fakeHarness(SID, { pid: LIVE_PID });
-  cleanups.push(() => h.dispose());
+/** The session SID, as a fake harness its notices are written into, with a
+ * run named (it has a module), and a connection that said hello as it. */
+async function liveSession(
+  ctx: InProcessDaemon,
+): Promise<{ h: FakeHarness; c: TestClient; run: ModuleRun }> {
+  const { run, h } = await openHarnessedRun(ctx, SID);
+  cleanups.push(
+    () => h.dispose(),
+    () => run.close(),
+  );
   const c = await sessionWithConfig(ctx, SID, h.configDir);
-  await c.requestOk({ op: "sidecar_hello", run_id: "run1", started_at: Date.now() });
   cleanups.push(() => c.close());
-  return { h, c };
+  return { h, c, run };
 }
 
 describe("launch_tool", () => {
@@ -159,13 +164,13 @@ describe("launch_tool", () => {
   });
 
   // 何を保証するか: subagent からの起動結果はその subagent 宛て。subagent へ
-  // 届けられない場合 (ここでは module が応答しない) は、main には送らず
-  // daemon.log に残す。
+  // 届けられない場合 (ここでは module がその subagent は無いと答える) は、
+  // main には送らず daemon.log に残す。
   test("a subagent's launch past the wait is told to it, and logged when it cannot be", async () => {
     const dir = fs.realpathSync(tmp("ccmsg-launch-tool-"));
     const ctx = await daemon(launcherConfig(gatedCommand(dir), dir));
     ctx.daemon.toolWaitMs = 50;
-    const { h, c } = await liveSession(ctx);
+    const { h, c, run } = await liveSession(ctx);
     expect(
       await c.requestOk({
         op: "launch_tool",
@@ -174,6 +179,13 @@ describe("launch_tool", () => {
       }),
     ).toEqual({ ok: true, outcome: "running" });
     await releaseGate(dir);
+    const told = await run.nextRequest();
+    expect(told).toMatchObject({ op: "agent.send", args: { agentId: "a1" } });
+    await run.reply({
+      id: told.id,
+      ok: true,
+      result: { outcome: "not_delivered", reason: "no_agent", message: "no such agent" },
+    });
     await Promise.all(ctx.daemon.launches);
     await Promise.all(ctx.daemon.toolNotices);
     expect(fs.readFileSync(ctx.daemon.paths.log, "utf8")).toMatch(

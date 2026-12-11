@@ -36,6 +36,7 @@ import {
 import { loadConfig, type CcmsgConfig } from "../src/config.ts";
 import { Logger } from "../src/log.ts";
 import { createDaemon, listenUds, shutdownDaemon, type Daemon } from "../src/server.ts";
+import { type ModuleRun, type ModuleRunOptions, openModuleRun } from "./module-run.ts";
 
 const DAEMON_ENTRY = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 
@@ -308,13 +309,30 @@ export async function userConn(ctx: { sock: string }): Promise<TestClient> {
   return c;
 }
 
-/** Name a run of the session `c` said hello as, on `c`, as its sidecar does
- * (sidecar_hello): the session's hooks module is then live, and the daemon
- * folds its transcript until `c` closes (DR-0045 §3). Resolves once the folds
- * have caught up with the file as it stands (a user's `peers` waits for
- * that), so what the test writes next is read as what came after. */
-export async function nameRun(ctx: { sock: string }, c: TestClient): Promise<void> {
-  await c.requestOk({ op: "sidecar_hello", run_id: "run1", started_at: Date.now() });
+/** Name a run of session `sid` on a pipe of its own (openModuleRun), where
+ * its hello's `fields` say the session is: the session's hooks module is then
+ * live, and the daemon folds its transcript until the pipe closes
+ * (DR-0045 §3). Resolves once the folds have caught up with the file as it
+ * stands (a user's `peers` waits for that), so what the test writes next is
+ * read as what came after. */
+export async function nameRun(
+  ctx: { sock: string },
+  sid: string,
+  fields: SessionHelloFields = {},
+  options: ModuleRunOptions = {},
+): Promise<ModuleRun> {
+  const run = await openModuleRun(ctx, sid, {
+    ...(fields.config_dir !== undefined ? { configDir: fields.config_dir } : {}),
+    cwd: fields.cwd ?? "/tmp",
+    ...options,
+  });
+  await foldsCaughtUp(ctx);
+  return run;
+}
+
+/** Resolves once the folds of the live sessions have caught up with their
+ * files as they stand (a user's `peers` waits for that). */
+export async function foldsCaughtUp(ctx: { sock: string }): Promise<void> {
   const observer = await userConn(ctx);
   try {
     await observer.requestOk({ op: "peers" });
@@ -323,15 +341,17 @@ export async function nameRun(ctx: { sock: string }, c: TestClient): Promise<voi
   }
 }
 
-/** sessionConn, with a run of the session named on the same connection
- * (nameRun): a live session whose module pushes its rows on it. */
+/** sessionConn, with a run of the session named (nameRun) whose pipe closes
+ * when the connection does: a live session whose module pushes its rows on
+ * the connection, and goes with it. */
 export async function liveSessionConn(
   ctx: { sock: string },
   sid: string,
   fields: SessionHelloFields = {},
 ): Promise<TestClient> {
   const c = await sessionConn(ctx, sid, fields);
-  await nameRun(ctx, c);
+  const run = await nameRun(ctx, sid, fields);
+  c.alsoEnds(() => run.close());
   return c;
 }
 
@@ -927,21 +947,36 @@ export class TestClient {
       cwd: identity.cwd ?? "",
     });
   }
+  /** What ends with this connection: the pipe of the run named beside it
+   * (liveSessionConn). */
+  private alongside: Array<() => Promise<void>> = [];
+  /** End `close` when this connection is closed or ended. */
+  alsoEnds(close: () => Promise<void>): void {
+    this.alongside.push(close);
+  }
+  private endAlongside(): Promise<void[]> {
+    return Promise.all(this.alongside.splice(0).map((close) => close()));
+  }
   close(): void {
     try {
       this.socket?.end();
     } catch {
       // already closing
     }
+    void this.endAlongside();
     this.assertFrames();
   }
   /** Close this side and wait for the daemon to close its side. The daemon
    * closes a connection that has ended only after its close handler has let
    * go of it, so whatever the daemon does on a closing connection is done when
    * this resolves — the ordering a test needs before asserting what a close
-   * did not cause, or before a hello that has to come after the close. */
+   * did not cause, or before a hello that has to come after the close. What
+   * ends with it (alsoEnds) has exited too; the daemon's close of those is
+   * not waited for. */
   async end(): Promise<void> {
+    const alongside = this.endAlongside();
     this.close();
     await this.socketClosed.promise;
+    await alongside;
   }
 }

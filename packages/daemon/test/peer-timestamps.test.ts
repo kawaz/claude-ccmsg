@@ -2,9 +2,9 @@
 // idle 時間表示の元データ): connected_at はこの daemon プロセスで sid のエントリが
 // 最初に作られた時刻で再接続しても変わらない。last_activity_at はそのセッションが
 // 仕事をした request (会話に行が入った transcript_push、エージェントの ccmsg の
-// tool の request) で進み、接続 (hello)・サイドカーの名乗り (sidecar_hello)・読む
+// tool の request) で進み、接続 (hello)・module の run の名乗り (module_hello)・読む
 // だけの request (ping 等) では進まない (DR-0053 §3)。daemon が起動し直すと
-// サイドカーは名乗り直し、module は依頼のたびに hello するので、それらを活動と
+// module は名乗り直し、CLI はコマンドのたびに hello するので、それらを活動と
 // 数えると経過時間が「再起動からの時間」「最後の接続からの時間」になってしまう。
 //
 // peers 照会は別途繋いだ admin (role: "user") conn で行う (webui と同じ形)。
@@ -80,8 +80,8 @@ describe("peers timestamps", () => {
     }
   });
 
-  // 読むだけの request (ping)、同じ内容の hello の再送、サイドカーの名乗り (sidecar_hello) は活動ではない: どれも daemon の再起動や module の依頼のたびに起き、セッションが何かをしたことを意味しない。
-  test("ping・hello の再送・sidecar_hello では last_activity_at は進まない", async () => {
+  // 読むだけの request (ping)、同じ内容の hello の再送、module の run の名乗り (module_hello) は活動ではない: どれも daemon の再起動や module の接続のたびに起き、セッションが何かをしたことを意味しない。
+  test("ping・hello の再送・module_hello では last_activity_at は進まない", async () => {
     const ctx = await startInProcessDaemon();
     try {
       const c = await sessionConn(ctx, A);
@@ -97,7 +97,7 @@ describe("peers timestamps", () => {
         sid: A,
         cwd: "/tmp",
       });
-      await nameRun(ctx, c);
+      await nameRun(ctx, A);
       const second = await getPeer(admin, A);
       expect(second.last_activity_at).toBe(first.last_activity_at);
     } finally {

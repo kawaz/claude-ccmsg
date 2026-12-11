@@ -1,23 +1,12 @@
-// How a hooks module asks the daemon for something (DR-0046): one HTTP
-// request, `POST /op` over the daemon's `<state dir>/http.sock`, whose body is
-// a request of the wire with the `hello` it is asked under, and whose answer
-// is the wire's reply to it. The module's pipe (DR-0071) speaks the wire on
-// the daemon's `daemon.sock`, and tells a daemon from before an op by its
-// refusal of it.
+// What a hooks module and the daemon share of the module's connection: the
+// socket the module's pipe (DR-0071) speaks the wire on, the state dir it is
+// found in, how long the daemon takes to answer a request a tool's hook waits
+// on, and the refusal by which a module tells a daemon from before an op.
 //
-// The hooks module bundles this file, so it imports nothing at run time.
-import type { ProtocolVersion } from "./protocol-version.ts";
-import type { RequestInput } from "./request.ts";
+// The hooks module bundles this file, so it imports nothing.
 
 /** The socket the daemon speaks the wire on, in the state dir. */
 export const DAEMON_SOCKET = "daemon.sock";
-
-/** The socket the daemon answers `POST /op` on, beside DAEMON_SOCKET. Not
- * longer than it, so a state dir that takes that socket takes this one. */
-export const OP_HTTP_SOCKET = "http.sock";
-
-/** The one path of the socket. */
-export const OP_HTTP_PATH = "/op";
 
 /** The longest the daemon takes to answer a request a tool's hook waits on
  * (`send_message`, `launch_tool`, `agy_run`, and the ops it answers at once),
@@ -41,20 +30,6 @@ export function unknownOpText(op: string): string {
 export function unknownOpRefusalMsg(op: string): string {
   return `op: ${unknownOpText(op)}`;
 }
-
-/** What a request says of who asks, besides the process it comes from (the
- * daemon names the session by that process): the session id it means, which
- * the daemon checks against the process's, the build that asks, and the
- * wire's protocol version. */
-export interface OpHello {
-  readonly sid: string;
-  readonly ccmsg_version?: string;
-  readonly protocol: ProtocolVersion;
-}
-
-/** The body of `POST /op`: a request of the wire (no `request_id`, which the
- * daemon gives it) and what it says of who asks. */
-export type OpBody = RequestInput & { readonly hello: OpHello };
 
 /** The variables the state dir is found from. An empty value is as unset. */
 export interface StateDirEnv {

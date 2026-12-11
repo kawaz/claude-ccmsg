@@ -25,8 +25,9 @@ async function daemon(env: Record<string, string> = {}): Promise<DaemonCtx> {
 
 describe("the HTTP fallback's prepare", () => {
   test("a daemon with no HTTP listener does not prepare it", async () => {
-    const log = await daemonLogAfterStart(await daemon());
-    expect(log).toContain("op http listening on ");
+    const ctx = await daemon();
+    const log = await daemonLogAfterStart(ctx);
+    expect(log).toContain(`] listening on ${ctx.sock} `);
     expect(log).not.toContain(PREPARING);
   });
 

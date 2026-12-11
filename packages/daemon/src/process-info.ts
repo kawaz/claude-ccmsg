@@ -5,7 +5,7 @@
 // - The parent (DR-0071 §4): a hooks module's pipe is a child of the Claude
 //   Code process the module runs in, so the parent of the process at the
 //   other end of the pipe's connection is that Claude Code process.
-// - The start (DR-0046 §3, DR-0071 §4): a pid is reused once its process
+// - The start (DR-0071 §4): a pid is reused once its process
 //   ends, so a process is told from an earlier one that had its pid by when
 //   it started. process-session.ts takes a `sessions/<pid>.json` as the
 //   process's own only when the process started before the record was

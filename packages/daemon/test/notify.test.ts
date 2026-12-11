@@ -20,6 +20,7 @@ import {
   sessionWithConfig,
   type FakeHarness,
 } from "./peer-harness.ts";
+import { openHarnessedRun } from "./module-run.ts";
 
 const T = 15000;
 const SENDER = "aaaaaaaa-3333-4333-8444-555555555555";
@@ -44,12 +45,18 @@ async function daemon(): Promise<DaemonCtx> {
   return ctx;
 }
 
-/** Name a run of `sid` to the daemon, as its sidecar does, announcing the
- * session's config dir: the session then has a hooks module. */
-async function withModule(ctx: DaemonCtx, sid: string, configDir: string): Promise<void> {
-  const c = await sessionWithConfig(ctx, sid, configDir);
-  await c.requestOk({ op: "sidecar_hello", run_id: "run1", started_at: Date.now() });
+/** The session `sid` with a hooks module: a run named on its pipe, whose
+ * stand-in process is a fake harness's, and a hello announcing the session's
+ * config dir. */
+async function withModule(ctx: DaemonCtx, sid: string): Promise<FakeHarness> {
+  const { run, h } = await openHarnessedRun(ctx, sid);
+  cleanups.push(
+    () => h.dispose(),
+    () => run.close(),
+  );
+  const c = await sessionWithConfig(ctx, sid, h.configDir);
   cleanups.push(() => c.close());
+  return h;
 }
 
 async function notify(from: TestClient, text: string, sid?: string) {
@@ -62,8 +69,7 @@ describe("notify", () => {
     "without a sid it goes into the caller's own conversation, from the caller",
     async () => {
       const ctx = await daemon();
-      const own = harness(SENDER);
-      await withModule(ctx, SENDER, own.configDir);
+      const own = await withModule(ctx, SENDER);
       const a = await sessionWithConfig(ctx, SENDER, own.configDir);
 
       expect(await notify(a, "Monitor で just watch を起動して")).toEqual({
@@ -90,8 +96,7 @@ describe("notify", () => {
     "with a sid it goes into that session's conversation, from the caller",
     async () => {
       const ctx = await daemon();
-      const peer = harness(PEER);
-      await withModule(ctx, PEER, peer.configDir);
+      const peer = await withModule(ctx, PEER);
       const a = await sessionWithConfig(ctx, SENDER, peer.configDir);
 
       expect(await notify(a, "hello", PEER)).toEqual({ sid: PEER, outcome: "delivered" });
@@ -112,7 +117,7 @@ describe("notify", () => {
     async () => {
       const ctx = await daemon();
       const peer = harness(PEER);
-      // The session says where it runs, and no sidecar names a run of it.
+      // The session says where it runs, and no module names a run of it.
       const unnamed = await sessionWithConfig(ctx, PEER, peer.configDir);
       cleanups.push(() => unnamed.close());
       const a = await sessionWithConfig(ctx, SENDER, peer.configDir);

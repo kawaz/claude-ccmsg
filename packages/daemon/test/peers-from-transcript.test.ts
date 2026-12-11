@@ -4,7 +4,7 @@
 //   - daemon が知らないセッションを知ると (hello、agents の poll)、そのセッションを誰も開いていなくても、module が無くても、transcript を通読した値が peers に載って全 webui に push される
 //   - 通読は 1 本ずつ、登録の順に行い、1 本読めるたびにそのセッションの値を push する
 //   - transcript の値は live の新しい値を潰さない (last_activity_at は daemon が持つ値より新しい時だけ採る。last_user_input_at は live の fold があれば fold の値)
-//   - 名乗り直し (sidecar_hello) や hello の再送、daemon の再起動で経過時間が数え直しにならない (transcript の時刻のまま)
+//   - 名乗り直し (module_hello) や hello の再送、daemon の再起動で経過時間が数え直しにならない (transcript の時刻のまま)
 //   - 読めなかったセッションは値を付けずに次へ進み、daemon のログに 1 行残す
 //   - last_activity_at だけの変化は、すぐには push せず、待ちの窓の後にまとめて push する (activity のたびに全件を全タブへ送らない)
 //   - daemon を作り直した後も、既読はファイルから読み戻され、module のあるセッションの say / permit の未読の数は再起動の前と同じになる
@@ -136,7 +136,7 @@ function holdReads(ctx: InProcessDaemon): () => void {
 }
 
 describe("peers rows from the transcript", () => {
-  // The session is never opened (no session_status_subscribe) and has no module (no sidecar named): before the read, its row had no model, no idle time and no prompt time. The idle time is the turn's end (the last row with a timestamp), not the metadata rows after it, and not now.
+  // The session is never opened (no session_status_subscribe) and has no module (no run named): before the read, its row had no model, no idle time and no prompt time. The idle time is the turn's end (the last row with a timestamp), not the metadata rows after it, and not now.
   test("a session that appears is pushed with its transcript's values, unopened and without a module", async () => {
     const ctx = await inProcess();
     const dir = tmp("ccmsg-pft-");
@@ -215,15 +215,15 @@ describe("peers rows from the transcript", () => {
     expect(rowOf(ev.peers, A)?.last_user_input_at).toBe(T3);
   });
 
-  // Naming a run (what a sidecar does whenever the daemon starts) and saying hello again (what a hooks module does before every request) are not the session working: the idle time stays the transcript's.
+  // Naming a run (what a hooks module does whenever the daemon starts) and saying hello again (what the CLI does with every command run in the session) are not the session working: the idle time stays the transcript's.
   test("naming a run and saying hello again leave the idle time the transcript's", async () => {
     const ctx = await inProcess();
     const dir = tmp("ccmsg-pft-");
     const user = await subscribedUser(ctx);
     const file = transcriptOf(dir, A, turnLines(T1, "claude-fable-5-2", "low", T2));
-    const a = await sessionConn(ctx, A, { transcript_path: file });
+    await sessionConn(ctx, A, { transcript_path: file });
     await user.readEventUntil("peers", (e) => rowOf(e.peers, A)?.model !== undefined);
-    await nameRun(ctx, a);
+    await nameRun(ctx, A, { transcript_path: file });
     await sessionConn(ctx, A, { transcript_path: file });
     expect(rowOf((await user.requestOk({ op: "peers" })).peers, A)?.last_activity_at).toBe(T2);
   });
@@ -449,7 +449,7 @@ describe("a daemon started again", () => {
     await ctx.proc.exited;
   }
 
-  // Three sessions in the harness's register (`sessions/<pid>.json` naming a live process each) with their transcripts in `projects/`; none is opened. B's module names a run in each daemon, as its sidecar does once a daemon is up. Every row's idle time is its transcript's, in both daemons.
+  // Three sessions in the harness's register (`sessions/<pid>.json` naming a live process each) with their transcripts in `projects/`; none is opened. B's module names a run in each daemon, as it does once a daemon is up. Every row's idle time is its transcript's, in both daemons.
   test("the rows keep the transcript's times across the restart, with and without a module", async () => {
     const base = tmp("ccmsg-pft-restart-");
     const home = path.join(base, "home");
@@ -478,11 +478,9 @@ describe("a daemon started again", () => {
       const ctx = await agentsDaemon(base, home);
       try {
         const user = await subscribedUser(ctx);
-        const b = await sessionConn(ctx, B, {
-          transcript_path: path.join(project, `${B}.jsonl`),
-          config_dir: cfg,
-        });
-        await nameRun(ctx, b);
+        const fields = { transcript_path: path.join(project, `${B}.jsonl`), config_dir: cfg };
+        await sessionConn(ctx, B, fields);
+        await nameRun(ctx, B, fields);
         const { ev } = await user.readEventUntil("peers", (e) => allFilled(e.peers));
         for (const sid of ends.keys()) {
           expect(rowOf(ev.peers, sid)).toMatchObject({ model: "claude-fable-5-2", effort: "low" });

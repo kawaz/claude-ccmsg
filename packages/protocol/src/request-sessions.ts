@@ -524,31 +524,6 @@ export const SidecarReplyRequestSchema = v.object({
 });
 export type SidecarReplyRequest = Output<typeof SidecarReplyRequestSchema>;
 
-/** Name a run of the session to the daemon (session role, DR-0035 §3). The
- * session's sidecar sends it once it has bound its socket, on a connection of
- * its own that it keeps open for its life: the run counts among the session's
- * live runs — the ones a user_prompt is written to — until that connection
- * closes, and a sidecar whose daemon went away connects to the next one and
- * names the run again. The session is the connection's (its hello), and the
- * socket is `<sid>.<run_id>.sock` in the sidecar directory both sides derive
- * from the state dir, so no path is taken from the sender. */
-export const SidecarHelloRequestSchema = v.object({
-  op: v.literal("sidecar_hello"),
-  run_id: SidecarRunIdSchema,
-  /** When the run started (the hooks module was loaded), epoch ms. The daemon
-   * ties the run to its harness process by the session's row in `claude
-   * agents --json` whose start is nearest this. */
-  started_at: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
-  /** The run's CLAUDE_CONFIG_DIR as its hooks module reads it, which is where
-   * the daemon looks for that row; absent when the variable is unset. */
-  config_dir: v.optional(v.pipe(v.string(), v.nonEmpty())),
-  /** The hyoui terminal (its HYOUI_SESSION_ID) the run's hooks module presses
-   * Enter on; absent when the run has none, where a person's input cannot be
-   * submitted (`no_terminal`). */
-  hyoui_session_id: v.optional(v.pipe(v.string(), v.nonEmpty())),
-});
-export type SidecarHelloRequest = Output<typeof SidecarHelloRequestSchema>;
-
 /** A session's hooks module names its run, as the session, on the connection
  * its pipe holds to the daemon (`ccmsg sidecar pipe`, DR-0071 §3): the hello
  * of the connection and the name of the run in one line. It is the first
@@ -560,7 +535,8 @@ export type SidecarHelloRequest = Output<typeof SidecarHelloRequestSchema>;
  * takes that process's parent as the Claude Code process, and checks `sid`
  * against the parent's `sessions/<pid>.json` (DR-0071 §4); a mismatch is
  * refused as `unknown_peer`. The run counts among the session's live runs
- * until the connection closes. */
+ * until the connection closes, and takes the daemon's requests to the
+ * session's module on that connection (`module_request` pushes). */
 export const ModuleHelloRequestSchema = v.object({
   op: v.literal("module_hello"),
   sid: SessionIdSchema,
@@ -574,15 +550,15 @@ export const ModuleHelloRequestSchema = v.object({
   branch: v.optional(v.string()),
   /** The run's CLAUDE_CONFIG_DIR as its hooks module reads it; absent when
    * the variable is unset. */
-  config_dir: SidecarHelloRequestSchema.entries.config_dir,
-  run_id: SidecarHelloRequestSchema.entries.run_id,
-  started_at: SidecarHelloRequestSchema.entries.started_at,
-  hyoui_session_id: SidecarHelloRequestSchema.entries.hyoui_session_id,
-  /** The run takes the daemon's requests on this pipe (`module_request`
-   * pushes, DR-0071 §6 stage 4) and has no sidecar. Absent: they go to the
-   * socket the run's sidecar binds (a module of DR-0071 stages 1–3, which
-   * names the run on both). */
-  takes_requests: v.optional(v.literal(true)),
+  config_dir: v.optional(v.pipe(v.string(), v.nonEmpty())),
+  run_id: SidecarRunIdSchema,
+  /** When the run started (the hooks module was loaded), epoch ms: the
+   * order of a session's runs (the oldest is asked a user_prompt first). */
+  started_at: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+  /** The hyoui terminal (its HYOUI_SESSION_ID) the run's hooks module presses
+   * Enter on; absent when the run has none, where a person's input cannot be
+   * submitted (`no_terminal`). */
+  hyoui_session_id: v.optional(v.pipe(v.string(), v.nonEmpty())),
 });
 export type ModuleHelloRequest = Output<typeof ModuleHelloRequestSchema>;
 

@@ -1,6 +1,6 @@
 # DR-0071: hooks module と daemon の通信を常駐中継プロセス経由の常時接続 1 本に統合する
 
-- Status: Accepted (2026-12-07、kawaz 裁定) — 🚧 進行中 (段 1〜5 済み)
+- Status: Accepted (2026-12-07、kawaz 裁定) — ✅ 実装済み (段 1〜6。段 6 の旧口の削除は v0.517.0)
 - Date: 2026-12-07
 
 ## Context
@@ -115,6 +115,9 @@ flowchart LR
   - 段 5 まで完了し、新版 module が旧口を一切使っていないこと
   - 旧口を使う旧版 module のセッションが生存していないことを daemon で確認できること (daemon は hello で各セッションの `ccmsg_version` を把握する。確認方法と表示は Q10)
   - 廃止バージョンを決め、それ以前の module セッションは再起動が必要になる旨を本 DR と CHANGELOG に明記すること (DR-0002 §4「互換を切る場合は意図的な判断として DR に理由を書く」)
+- **段 6 の実施 (v0.517.0)**: daemon の旧口 (`http.sock` の `POST /op`、`sidecar_hello` とサイドカー socket への connect) と名乗りの `takes_requests` を削除した。名乗った run には、すべて中継接続へ依頼を書き込む
+  - 廃止基準のうち「旧版 module のセッションが生存していないことの確認」は、kawaz の指示 (2026-12-11「もう進めて良い」) で省いた。その時点で残っていた旧版 module のセッションは再起動が必要 (互換を切る判断、DR-0002 §4)
+  - 再起動が必要なセッション: v0.478.0 以前の plugin の module (段 4 より前) のセッションには daemon からの依頼 (web UI からの入力・中断・名前の変更・btw 等) が届かない。そのうち v0.477.0 以前の module (段 3 より前) は module からの依頼 (tool の `send` / `peers` / `launch`、セッション事実等) も daemon に届かない
 
 ### 6. 移行ステップ
 
@@ -127,7 +130,7 @@ flowchart LR
 | 3 | セッション事実 (`session_facts`)、tool `send` (`send_message`)、tool `peers` (`peer_list`)、agy (`agy_models` / `agy_run` / `agy_status` / `agy_abort`) |
 | 4 | daemon からの依頼 (旧サイドカー socket 経由のすべて: `prompt.send`、`describe`、`session.facts`、`agent.append`、`agent.send`、`notice.append`、`request.override`、`turn.abort`、`session.rename`、`fork.ask`、`fork.stop`) |
 | 5 | tool `permit` (`ccmsg sidecar permit` の `$.process.run`) |
-| 6 | daemon の旧口削除 (§5 の基準達成後) |
+| 6 | daemon の旧口削除 (§5、v0.517.0) |
 
 - 段 1〜3 の間、新版 module は中継プロセスとサイドカーを併用する。この期間の run カウント方法と表外 op の移行段は Q9 を参照
 - 段 1 の確認事項: findings の未確認点 (対話セッションで hook 終了後も同一 `token` を継続利用できるか、数時間維持した際の挙動、`send` 待ち上限)、Q7
@@ -149,7 +152,7 @@ flowchart LR
 
 ## Open Questions
 
-Q1〜Q6・Q9 は推しのとおり決定 (統括、2026-12-07。kawaz 方針内の実装判断)。Q7・Q11 は実測と §8 で決着済み。Q8 は kawaz 判断でクローズ。Q12 は段 3 の実機測定と統括判断 (案 B) で決定。未決は Q10 (段 6 着手前に決定) のみ。
+Q1〜Q6・Q9 は推しのとおり決定 (統括、2026-12-07。kawaz 方針内の実装判断)。Q7・Q11 は実測と §8 で決着済み。Q8 と Q10 は kawaz 判断でクローズ (Q10 は確認を省いて段 6 を実施、§5)。Q12 は段 3 の実機測定と統括判断 (案 B) で決定。
 
 ### Q1. 中継プロセスの接続先 socket
 
@@ -246,6 +249,8 @@ A を推す理由: `http.sock` を分けた DR-0046 §1 の理由が当てはま
 
 ### Q10. 旧版 module セッションが生存していないことの確認方法
 
+kawaz 2026-12-11: 確認を省いて段 6 を実施する (§5)。
+
 - 注意点: daemon がセッション単位で保持する `ccmsg_version` (`PeerInfo.ccmsg_version`) は直近 hello のバージョンであり、同 `sid` を名乗る CLI の hello でも上書きされるため、module 自身のバージョンとは限らない
 - 案:
   - 旧口 (`sidecar_hello`) で名乗っている run が 0 件であることを確認する
@@ -288,7 +293,7 @@ A を推す理由: `http.sock` を分けた DR-0046 §1 の理由が当てはま
 | `send_message`・`peer_list`・`launch_tool`・`permit_request`・`comment_reply`・`agy_run`・`agy_status`・`agy_abort` | 9 秒 | daemon の 8 秒期限 + 1 秒。hook の 10 秒予算内に module 側の「返事が無い」文を返せる |
 | `agy_models` | 20 秒 | 一覧取得が `agy models` (15 秒) を待つ場合があり、+5 秒を確保。hook は待たない (名乗り後に登録し、turn 開始時は非同期で再登録) |
 | `ping` | 3 秒 | prompt をブロックして待つため daemon 都合によらず 3 秒 (DR-0046 §6) |
-| `transcript_push`・`sidecar_reply`・`session_facts`・`agy_wake` | 10 秒 | hook は待たず、daemon も即時応答する (`agy_wake` は peer socket への書き込みの順番を待機してから応答する) |
+| `transcript_push`・`sidecar_reply`・`session_facts`・`conversation_wake` | 10 秒 | hook は待たず、daemon も即時応答する (`conversation_wake` は peer socket への書き込みの順番を待機してから応答する) |
 
 - 上限超過リクエストは `unanswered` とし、遅延到着した応答は破棄する。事実送信や行 push は直列実行のため、上限が無いと応答の無い 1 件が後続を永久に詰まらせる
 - 案内用 `ping` は先に run の名乗り完了を待つ (`namedWithin`、最長 3 秒。daemon socket 不在時は待たない)。初回 prompt 付き起動 (`launch` の `prompt` 等) では名乗り完了前に最初の prompt が走るため、待たないと `ccmsg_url` 行が欠落する。合計待ちは `prompt.submit` hook 内で最長 6 秒となり予算内に収まる
@@ -309,7 +314,7 @@ A を推す理由: `http.sock` を分けた DR-0046 §1 の理由が当てはま
 
 ## Consequences
 
-- **旧口廃止後に削除できるもの**: `http.sock` と自前 HTTP パーサ、リクエストごとの hello / pid 照合、`sidecars/` とサイドカー socket、daemon → サイドカーの connect、run とプロセスの推定対応付け (run のプロセスは §4 の検証済み pid で確定)。CLI の常駐 `ccmsg sidecar` は段 4、`ccmsg sidecar permit` は段 5 で削除済み。`PeerSessions` が不要になるかは Q3 に従う
+- **段 6 で削除したもの**: `http.sock` と自前 HTTP パーサ、リクエストごとの hello / pid 照合と同一プロセスの過去 session id 記憶 (`PeerSessions`、Q3)、`sidecar_hello` と `sidecars/` のサイドカー socket への connect、run とプロセスの推定対応付け (run のプロセスは §4 の検証済み pid で確定)、名乗りの `takes_requests`。CLI の常駐 `ccmsg sidecar` は段 4、`ccmsg sidecar permit` は段 5 で削除済み。前の daemon が残した `http.sock` と `sidecars/` は、daemon が読み書きせず消しもしない
 - セッションあたりの常駐子プロセス数は 1 つのまま (サイドカーが中継プロセスへ置換)。`permit` 呼び出しごとの CLI プロセス起動は段 5 で消滅した
 - 段 5 以降、tool `permit` は daemon を起動しない。daemon 不在時は許可依頼を出していない旨を返す (`send` / `peers` と同じ、DR-0046 §6)。daemon の起動契機は `ccmsg sidecar begin` とユーザの CLI に統一される
 - hello と依頼元照合の頻度がリクエストごとから接続ごと (および Q3 の名乗り直し時) に減る

@@ -10,26 +10,17 @@ import {
   SidecarRequestSchema,
 } from "@ccmsg/protocol";
 import { SidecarReplies } from "../src/sidecar-call.ts";
-import type { SidecarRun } from "../src/sidecar-runs.ts";
 import {
   RENAME_TITLE_MAX_LEN,
   renameSession,
   type SessionRenameDeps,
   validateRenameTitle,
 } from "../src/session-rename.ts";
+import { runOnPipe } from "./pipe-inbox.ts";
 import { startInProcessDaemon, stopInProcessDaemon, sessionConn, userConn } from "./helpers.ts";
 
 const SID = "11111111-2222-4333-8444-555555555555";
 const RequestTextSchema = jsonText(SidecarRequestSchema);
-
-function runOf(runId: string): SidecarRun {
-  return {
-    sid: SID,
-    runId,
-    startedAt: 1,
-    to: { kind: "sidecar", socket: `/sidecars/${SID}.${runId}.sock`, name: `${SID}.${runId}.sock` },
-  };
-}
 
 /** How a run behaves: takes no line, takes it and says nothing, answers a
  * result, or answers something that is not session.rename's. */
@@ -43,6 +34,19 @@ function deps(
   const replies = new SidecarReplies();
   let n = 0;
   const written: string[] = [];
+  const runOf = (runId: string) =>
+    runOnPipe(SID, runId, (line, via) => {
+      const behaviour = runs[runId];
+      if (behaviour === undefined || behaviour === "unwritten") return false;
+      written.push(line);
+      const read = parseWith(RequestTextSchema, line);
+      if (!read.ok) throw new Error(read.failure.summary);
+      if (behaviour === "silent") return true;
+      const result = behaviour === "garbled" ? { outcome: "sent" } : behaviour;
+      const reply: SidecarReply = { id: read.value.id, ok: true, result };
+      replies.take(reply, via);
+      return true;
+    });
   return {
     written,
     deps: {
@@ -55,19 +59,6 @@ function deps(
         movedOn: () => session.movedOn === true,
       },
       isRunning: () => session.running,
-      write: async (socket, line) => {
-        const runId = /\.([0-9a-z]+)\.sock$/.exec(socket)?.[1] ?? "";
-        const behaviour = runs[runId];
-        if (behaviour === undefined || behaviour === "unwritten") return "not_written";
-        written.push(line);
-        const read = parseWith(RequestTextSchema, line);
-        if (!read.ok) throw new Error(read.failure.summary);
-        if (behaviour === "silent") return "written";
-        const result = behaviour === "garbled" ? { outcome: "sent" } : behaviour;
-        const reply: SidecarReply = { id: read.value.id, ok: true, result };
-        replies.take(SID, reply);
-        return "written";
-      },
     },
   };
 }

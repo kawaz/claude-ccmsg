@@ -134,7 +134,6 @@ function sessionFiles(base: string) {
     config_dir: configDir,
     run_id: runId,
     started_at: Date.now(),
-    takes_requests: true,
   });
   return { configDir, write, name };
 }
@@ -159,10 +158,8 @@ async function answerNext(pipe: Pipe, op: string, outcome: string): Promise<Line
 
 /** One round of the agents poll that finds this process (the first of the
  * session) ended: its pid listed with another start. */
-function firstEnded(ctx: InProcessDaemon, configDir: string, startedAt: number): void {
-  endWatchesOfEndedProcesses(ctx.daemon, [
-    { sessionId: "another", pid: process.pid, startedAt: startedAt + 1, configDir },
-  ]);
+function firstEnded(ctx: InProcessDaemon, startedAt: number): void {
+  endWatchesOfEndedProcesses(ctx.daemon, [{ pid: process.pid, startedAt: startedAt + 1 }]);
 }
 
 function dirOf(ctx: InProcessDaemon, pid: number, startedAt: number): string {
@@ -213,17 +210,15 @@ describe('owner "session_id"', () => {
       expect(await second.ask({ op: "watch_abort", id })).toMatchObject(CONFLICT);
       expect(await first.ask({ op: "watch_status" })).toMatchObject({ watches: [{ id }] });
 
-      // The first process's pipe closes (its sidecar opened again, the
+      // The first process's pipe closes (its pipe opened again, the
       // daemon stopping): the process lives, so nothing moves.
       await first.close();
-      endWatchesOfEndedProcesses(ctx.daemon, [
-        { sessionId: SID, pid: process.pid, startedAt: firstStart, configDir: files.configDir },
-      ]);
+      endWatchesOfEndedProcesses(ctx.daemon, [{ pid: process.pid, startedAt: firstStart }]);
       expect(ctx.daemon.watches.get(id)?.runner.owner.pid).toBe(process.pid);
       expect(await second.ask({ op: "watch_status" })).toMatchObject(CONFLICT);
 
       // The first process ends: the second is asked to start it.
-      firstEnded(ctx, files.configDir, firstStart);
+      firstEnded(ctx, firstStart);
       const start = await answerNext(second, "watch.start", "started");
       expect(start).toMatchObject({
         record: { id, spec: SPEC, session_id: SID, dir: dirOf(ctx, second.pid, secondStart) },
@@ -270,7 +265,7 @@ describe('owner "session_id"', () => {
       expect(await again.ask({ op: "watch_status" })).toMatchObject({ watches: [{ id }] });
       expect(ctx.daemon.watches.get(id)?.runner.runId).toBe("a1");
       // It ends: the second takes it.
-      firstEnded(ctx, files.configDir, firstStart);
+      firstEnded(ctx, firstStart);
       const start = await answerNext(second, "watch.start", "started");
       expect(start).toMatchObject({ record: { id, dir: dirOf(ctx, second.pid, secondStart) } });
     } finally {
@@ -290,7 +285,7 @@ describe('owner "session_id"', () => {
       await first.ask(files.name("a1"));
       const id = String((await first.ask({ op: "watch_run", spec: SPEC, cwd: "/w" })).id);
       await first.close();
-      firstEnded(ctx, files.configDir, firstStart);
+      firstEnded(ctx, firstStart);
       expect(ctx.daemon.watches.get(id)).toBeUndefined();
       expect(savedOf(ctx)).toMatchObject({ watches: [{ record: { id } }] });
       const resumedStart = files.write(resumed.pid);
@@ -329,9 +324,7 @@ describe('owner "session_proc"', () => {
       ctx.daemon.watches.release(runner, id);
       expect(ctx.daemon.watches.get(id)).toBeUndefined();
       // A round of the poll that finds the process alive gives it again.
-      endWatchesOfEndedProcesses(ctx.daemon, [
-        { sessionId: SID, pid: process.pid, startedAt: start, configDir: files.configDir },
-      ]);
+      endWatchesOfEndedProcesses(ctx.daemon, [{ pid: process.pid, startedAt: start }]);
       expect(await answerNext(reloaded, "watch.start", "running")).toMatchObject({
         record: { id },
       });
@@ -369,16 +362,14 @@ describe("held for a process, holders after a restart, the current run, and savi
       expect((await other.ask(files.name("b1"))).ok).toBe(true);
       expect(await other.ask({ op: "watch_status" })).toMatchObject(CONFLICT);
       // A round of the poll with both alive: it goes to this process's run.
-      endWatchesOfEndedProcesses(ctx.daemon, [
-        { sessionId: SID, pid: process.pid, startedAt: firstStart, configDir: files.configDir },
-      ]);
+      endWatchesOfEndedProcesses(ctx.daemon, [{ pid: process.pid, startedAt: firstStart }]);
       expect(await answerNext(a2, "watch.start", "started")).toMatchObject({
         record: { id, dir: dirOf(ctx, process.pid, firstStart) },
       });
       expect(ctx.daemon.watches.get(id)?.runner.runId).toBe("a2");
       expect(await other.ask({ op: "watch_status" })).toMatchObject(CONFLICT);
       // This process ends: the other takes it.
-      firstEnded(ctx, files.configDir, firstStart);
+      firstEnded(ctx, firstStart);
       expect(await answerNext(other, "watch.start", "started")).toMatchObject({
         record: { id, dir: dirOf(ctx, other.pid, otherStart) },
       });
@@ -429,7 +420,7 @@ describe("held for a process, holders after a restart, the current run, and savi
       expect(await again.ask({ op: "watch_status" })).toMatchObject({ watches: [{ id: run.id }] });
       expect(await other.ask({ op: "watch_status" })).toMatchObject(CONFLICT);
       // This process ends: the other may register.
-      firstEnded(ctx, files.configDir, firstStart);
+      firstEnded(ctx, firstStart);
       expect(await other.ask({ op: "watch_run", spec, cwd: "/w" })).toMatchObject({ ok: true });
     } finally {
       await again.close();

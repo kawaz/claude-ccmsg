@@ -752,7 +752,6 @@ async function moduleHelloOf(
     run_id: run.id,
     started_at: run.startedAt,
     ...(terminal !== undefined ? { hyoui_session_id: terminal } : {}),
-    takes_requests: true,
   };
 }
 

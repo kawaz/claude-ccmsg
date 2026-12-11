@@ -10,7 +10,7 @@ import type { RunInbox } from "./sidecar-runs.ts";
 import type { SessionRunsView } from "./user-prompt.ts";
 
 /** How long the daemon waits for the modules to answer `turn.abort`: the
- * write, then the module's reply over `POST /op` (a few ms, DR-0046) —
+ * write, then the module's reply on its pipe (a few ms, DR-0071) —
  * the bound request.override has. */
 export const TURN_ABORT_DEADLINE_MS = 5_000;
 
@@ -34,14 +34,7 @@ export interface TurnAbortTry {
   id: string;
   /** Where the try was written (RunInbox's name). */
   to: string;
-  result:
-    | "unwritten"
-    | "write_uncertain"
-    | "unconfirmed"
-    | "unreadable"
-    | "aborted"
-    | "no_turn"
-    | "refused";
+  result: "unwritten" | "unconfirmed" | "unreadable" | "aborted" | "no_turn" | "refused";
 }
 
 /** turn_abort's answer: stopped, or the error the op replies with. */
@@ -70,8 +63,7 @@ async function tryRun(sid: string, to: RunInbox, deps: TurnAbortDeps): Promise<R
   const { id } = call;
   if (call.write === "not_written") return { attempt: { id, to: to.name, result: "unwritten" } };
   if (call.reply === undefined) {
-    const result = call.write === "uncertain" ? "write_uncertain" : "unconfirmed";
-    return { attempt: { id, to: to.name, result } };
+    return { attempt: { id, to: to.name, result: "unconfirmed" } };
   }
   // A failure, or a result not of turn.abort's shape (a module of another
   // ccmsg), says nothing of the turn.

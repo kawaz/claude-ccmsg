@@ -78,7 +78,7 @@ describe("wire protocol integration", () => {
       });
       expect(ack.ok).toBe(true);
 
-      // connected clients get a restarting signal so sidecars know to reconnect (DR-0002 §4)
+      // connected clients get a restarting signal so modules know to name their runs again (DR-0002 §4)
       const restart = await aSub.readEventUntil("restarting");
       expect(restart.ev.reason).toBe("test");
 

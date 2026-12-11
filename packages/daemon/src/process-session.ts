@@ -1,7 +1,7 @@
 // The Claude Code session a process runs, as Claude Code itself records it:
 // `<config dir>/sessions/<pid>.json`, in a config dir the daemon reaches. How
 // the daemon tells who asks from the process at the other end of a socket,
-// rather than from what the asker says (DR-0046 §3, DR-0071 §4).
+// rather than from what the asker says (DR-0071 §4).
 //
 // A record outlives its process when the process ends without removing it,
 // and the pid is then given to another process. So a record is the

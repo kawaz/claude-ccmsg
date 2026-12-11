@@ -13,7 +13,7 @@
 // launchctl の読み取りは差し替え (createLoginWatch)、daemon 自身のログインも
 // 試験の値にする。そのため OS によらず同じ結果になる。ただし接続の相手の
 // `asid` を読む試験は macOS でのみ行う (LOCAL_PEERTOKEN は macOS のみ)。
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { LoginIdentity } from "@ccmsg/protocol";
@@ -21,12 +21,12 @@ import { type GuiAsidRead, ownLogin } from "../src/login-identity.ts";
 import { createLoginWatch } from "../src/server.ts";
 import { writeMockBin } from "../../testkit/src/mock-bin.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
-import { handingConn } from "./drive-request.ts";
+import { namedHandingRun } from "./drive-request.ts";
+import { type StandIn, startStandIn } from "./module-run.ts";
 import { fakeHarness, sessionWithConfig } from "./peer-harness.ts";
 import {
   connect,
   isKind,
-  liveSessionConn,
   sessionConn,
   startInProcessDaemon,
   stopInProcessDaemon,
@@ -35,6 +35,12 @@ import {
 } from "./helpers.ts";
 
 const tmp = perTestTmpDir();
+
+/** The stand-in processes of the runs a test named, stopped once it ends. */
+const standIns: StandIn[] = [];
+afterEach(async () => {
+  for (const standIn of standIns.splice(0)) await standIn.stop();
+});
 const UUID = "F43D1F64-B0CE-4F28-B399-0D881D03E2F0";
 /** 試験の daemon 自身のログイン。`asid` は試験のプロセスの値とし、試験の
  * プロセスからの接続が「別のログインの接続」として読み直しの契機にならない
@@ -190,16 +196,16 @@ describe("peer_list does not carry a session's login", () => {
     try {
       fakeLogin(ctx, [{ state: "known", asid: 100023 }], OWN);
       // peer_list は Claude Code の記録 (sessions/<pid>.json) の生存中のセッションを
-      // 列挙するため、偽の harness の記録を置く。
-      const harness = fakeHarness(SID, { pid: process.pid });
+      // 列挙するため、偽の harness の記録を置く。その harness が run を名乗る
+      // プロセスの親 (セッションのプロセス) になる。
+      const standIn = await startStandIn();
+      standIns.push(standIn);
+      const harness = fakeHarness(SID, { pid: standIn.harnessPid });
       const session = await sessionWithConfig(ctx, SID, harness.configDir);
-      const identity = [...ctx.daemon.connections].find(
-        (conn) => conn.identity?.role === "session",
-      )?.identity;
-      if (identity === undefined || identity === null) throw new Error("no session connection");
-      const named = handingConn(ctx.daemon, identity);
-      named.conn.peerAsid = 4_242_424;
-      named.hand({ op: "sidecar_hello", run_id: "run1", started_at: Date.now() });
+      await namedHandingRun(ctx.daemon, SID, standIn, {
+        configDir: harness.configDir,
+        asid: 4_242_424,
+      });
       const user = await userConn(ctx);
       const row = (await user.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID);
       expect(row?.login).toEqual({ bootsessionuuid: UUID, asid: 4_242_424 });
@@ -288,25 +294,6 @@ describe.skipIf(process.platform !== "darwin")("what makes the daemon read again
       await d.requestOk({ op: "ping" });
       expect(other()).toBe(1);
       d.close();
-    } finally {
-      await stopInProcessDaemon(ctx);
-    }
-  });
-});
-
-describe("a session's login", () => {
-  // 旧版の module のサイドカーが名乗る run (sidecar_hello) も、その接続の
-  // 相手の `asid` をセッションのログインとする。接続は試験のプロセスから
-  // 行うため、値は試験のプロセスのログイン (macOS 以外では載らない)。
-  test("the run an earlier module's sidecar names carries the sidecar's login", async () => {
-    const ctx = await startInProcessDaemon();
-    try {
-      const session = await liveSessionConn(ctx, SID);
-      const user = await userConn(ctx);
-      const row = (await user.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID);
-      expect(row?.login).toEqual(ownLogin());
-      user.close();
-      session.close();
     } finally {
       await stopInProcessDaemon(ctx);
     }

@@ -25,6 +25,7 @@ import {
   userConn,
 } from "./helpers.ts";
 import { perTestLivePid } from "../../testkit/src/live-pid.ts";
+import { type ModuleRun, startModuleRun } from "./module-run.ts";
 
 // Short poll period so tests don't wait a real 5s per cycle; still exercised
 // via event-driven waits (readEventUntil), never a blind sleep for the "did
@@ -657,22 +658,18 @@ describe("session registry derived from the agents rows (DR-0034)", () => {
     });
   });
 
-  /** Name a run of `sid` to the daemon on a connection of its own, as its
-   * sidecar does (sidecar_hello); ending the connection is the run going. */
-  async function nameRun(
-    ctx: DaemonCtx,
-    sid: string,
-    runId: string,
-    hyouiSessionId?: string,
-  ): Promise<TestClient> {
-    const c = await sessionConn(ctx, sid);
-    await c.requestOk({
-      op: "sidecar_hello",
-      run_id: runId,
-      started_at: Date.now(),
-      ...(hyouiSessionId !== undefined ? { hyoui_session_id: hyouiSessionId } : {}),
-    });
-    return c;
+  /** The pipe of a run (module-run.ts) whose stand-in process is recorded
+   * in `dir`, with the terminal hy-1, not named yet: its process's row is
+   * written first, or the name (run.name) writes it. Closing the pipe is the
+   * run going. */
+  async function runIn(ctx: DaemonCtx, dir: string, cwd: string): Promise<ModuleRun> {
+    const run = await startModuleRun(ctx, { configDir: dir, cwd, hyouiSessionId: "hy-1" });
+    cleanups.push(() => run.close());
+    return run;
+  }
+
+  async function named(run: ModuleRun, sid: string): Promise<void> {
+    expect((await run.name(sid)).ok).toBe(true);
   }
 
   const SID_RUN = "7e000000-0000-4000-8000-000000000001";
@@ -688,75 +685,72 @@ describe("session registry derived from the agents rows (DR-0034)", () => {
   }
 
   // DR-0035 §3: the terminal is what the session's hooks module names. A row
-  // carries it from the run tied to its process, and the run's harness has
-  // to be alive for that, so the rows here name the test's own process.
+  // carries it from the run named from its process (the process the run's
+  // pipe is a child of), which has to be alive for that.
   test("行は名乗った run の端末 (hyoui_session_id) を持ち、名乗る前は持たない", async () => {
     await withRegistryFixture(async ({ ctx, dirA, setRows, cwd }) => {
       const u = await watcher(ctx);
-      setRows(dirA, [row(SID_RUN, cwd, { pid: process.pid, startedAt: Date.now() })]);
+      const run = await runIn(ctx, dirA, cwd);
+      const pid = run.harnessPid;
+      setRows(dirA, [row(SID_RUN, cwd, { pid, startedAt: Date.now() })]);
       const before = await u.readEventUntil("agents", (e) =>
         e.agents.some((a) => a.sessionId === SID_RUN),
       );
-      expect(terminalsOf(before.ev.agents, SID_RUN)).toEqual([
-        { pid: process.pid, terminal: undefined },
-      ]);
+      expect(terminalsOf(before.ev.agents, SID_RUN)).toEqual([{ pid, terminal: undefined }]);
 
-      const run = await nameRun(ctx, SID_RUN, "run1", "hy-1");
-      const named = await u.readEventUntil(
+      await named(run, SID_RUN);
+      const shown = await u.readEventUntil(
         "agents",
         (e) => terminalsOf(e.agents, SID_RUN)[0]?.terminal !== undefined,
       );
-      expect(terminalsOf(named.ev.agents, SID_RUN)).toEqual([
-        { pid: process.pid, terminal: "hy-1" },
-      ]);
+      expect(terminalsOf(shown.ev.agents, SID_RUN)).toEqual([{ pid, terminal: "hy-1" }]);
       const reply = await u.requestOk({ op: "agents" });
-      expect(terminalsOf(reply.agents, SID_RUN)).toEqual([{ pid: process.pid, terminal: "hy-1" }]);
+      expect(terminalsOf(reply.agents, SID_RUN)).toEqual([{ pid, terminal: "hy-1" }]);
       // A tab that subscribes now is handed the rows with the terminal.
       const late = await watcher(ctx);
       const caught = await late.readEventUntil("agents");
-      expect(terminalsOf(caught.ev.agents, SID_RUN)).toEqual([
-        { pid: process.pid, terminal: "hy-1" },
-      ]);
-      run.close();
+      expect(terminalsOf(caught.ev.agents, SID_RUN)).toEqual([{ pid, terminal: "hy-1" }]);
     });
   });
 
+  // The name writes the process's record (as Claude Code has by then) and is
+  // taken before a poll lists the row.
   test("名乗りが行より先でも、行が出た poll で行が端末を持つ", async () => {
-    await withRegistryFixture(async ({ ctx, dirA, setRows, cwd }) => {
+    await withRegistryFixture(async ({ ctx, dirA, cwd }) => {
       const u = await watcher(ctx);
-      const run = await nameRun(ctx, SID_RUN, "run1", "hy-1");
-      setRows(dirA, [row(SID_RUN, cwd, { pid: process.pid, startedAt: Date.now() })]);
+      const run = await runIn(ctx, dirA, cwd);
+      await named(run, SID_RUN);
       const { ev } = await u.readEventUntil(
         "agents",
         (e) => terminalsOf(e.agents, SID_RUN)[0]?.terminal !== undefined,
       );
-      expect(terminalsOf(ev.agents, SID_RUN)).toEqual([{ pid: process.pid, terminal: "hy-1" }]);
-      run.close();
+      expect(terminalsOf(ev.agents, SID_RUN)).toEqual([{ pid: run.harnessPid, terminal: "hy-1" }]);
     });
   });
 
-  // A session listed in two processes: the run is tied to the one whose start
-  // is nearest its own, and only that process's row is its terminal.
+  // A session listed in two processes: the run is tied to the process it was
+  // named from, and only that process's row is its terminal.
   test("同じ sid の別 process の行は、run の端末を持たない", async () => {
     await withRegistryFixture(async ({ ctx, dirA, setRows, cwd }) => {
       const u = await watcher(ctx);
+      const run = await runIn(ctx, dirA, cwd);
+      const pid = run.harnessPid;
       const other = livePid();
       setRows(dirA, [
-        row(SID_RUN, cwd, { pid: process.pid, startedAt: Date.now() }),
+        row(SID_RUN, cwd, { pid, startedAt: Date.now() }),
         row(SID_RUN, cwd, { pid: other, startedAt: 1 }),
       ]);
       await u.readEventUntil("agents", (e) => terminalsOf(e.agents, SID_RUN).length === 2);
-      const run = await nameRun(ctx, SID_RUN, "run1", "hy-1");
+      await named(run, SID_RUN);
       const { ev } = await u.readEventUntil("agents", (e) =>
         terminalsOf(e.agents, SID_RUN).some((r) => r.terminal !== undefined),
       );
       expect(terminalsOf(ev.agents, SID_RUN)).toEqual(
         [
-          { pid: process.pid, terminal: "hy-1" },
+          { pid, terminal: "hy-1" },
           { pid: other, terminal: undefined },
         ].toSorted((a, b) => a.pid - b.pid),
       );
-      run.close();
     });
   });
 
@@ -764,17 +758,20 @@ describe("session registry derived from the agents rows (DR-0034)", () => {
   test("run が去ると行は端末を持たない", async () => {
     await withRegistryFixture(async ({ ctx, dirA, setRows, cwd }) => {
       const u = await watcher(ctx);
-      setRows(dirA, [row(SID_RUN, cwd, { pid: process.pid, startedAt: Date.now() })]);
-      const run = await nameRun(ctx, SID_RUN, "run1", "hy-1");
+      const run = await runIn(ctx, dirA, cwd);
+      const pid = run.harnessPid;
+      setRows(dirA, [row(SID_RUN, cwd, { pid, startedAt: Date.now() })]);
+      await named(run, SID_RUN);
       await u.readEventUntil(
         "agents",
         (e) => terminalsOf(e.agents, SID_RUN)[0]?.terminal !== undefined,
       );
-      await run.end();
+      // The run's pipe goes, its process lives on.
+      await run.leave();
       const { ev } = await u.readEventUntil("agents", (e) =>
         terminalsOf(e.agents, SID_RUN).every((r) => r.terminal === undefined),
       );
-      expect(terminalsOf(ev.agents, SID_RUN)).toEqual([{ pid: process.pid, terminal: undefined }]);
+      expect(terminalsOf(ev.agents, SID_RUN)).toEqual([{ pid, terminal: undefined }]);
     });
   });
 

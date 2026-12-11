@@ -5,7 +5,7 @@
 // 判定する。major を上げる入れ替えでもクライアントが旧 daemon の終了を待つため)、拒否を
 // daemon.log に記録する。hello 不要の ping には応答する (クライアントが版を読み、
 // `ccmsg status` が pid を表示するため)。終了の処理を開始する前に hello を済ませた接続
-// は、終了の処理中も応答を受け取る。POST /op の hello は対象外 (op-http.test.ts)。
+// は、終了の処理中も応答を受け取る。
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { ErrorCode, PROTOCOL_VERSION } from "@ccmsg/protocol";

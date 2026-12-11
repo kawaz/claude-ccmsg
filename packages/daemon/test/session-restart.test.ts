@@ -28,7 +28,7 @@ import type { LaunchSettingsOutcome } from "../src/project-auto-mode.ts";
 import { restartSession, type SessionRestartDeps } from "../src/session-restart.ts";
 import { createLoginWatch } from "../src/server.ts";
 import { writeMockBin } from "../../testkit/src/mock-bin.ts";
-import { fakeSidecar, nextRequest, sidecarReply } from "./fake-sidecar.ts";
+import { openModuleRun } from "./module-run.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
 import {
   sessionConn,
@@ -754,28 +754,20 @@ describe("session_restart and the session override", () => {
         await proc.exited;
         const held = ctx.daemon.sessionOverrides.get(SID);
         // The resumed session's run names itself.
-        const run = await fakeSidecar(
-          { sock: ctx.sock, stateDir: ctx.daemon.paths.stateDir },
-          SID,
-          "run1",
-        );
+        const run = await openModuleRun(ctx, SID, { configDir: config.dir, cwd });
         try {
           const changed = user.request({ op: "request_override", session_id: SID, effort: "max" });
-          const first = await nextRequest(run);
-          await session.request(
-            sidecarReply({ id: first.id, ok: true, result: { outcome: "applied" } }),
-          );
+          const first = await run.nextRequest();
+          await run.reply({ id: first.id, ok: true, result: { outcome: "applied" } });
           // A resend comes before the change; the change names the field.
           if (first.op === "request.override" && !("clear_once" in first.args)) {
-            const second = await nextRequest(run);
-            await session.request(
-              sidecarReply({ id: second.id, ok: true, result: { outcome: "applied" } }),
-            );
+            const second = await run.nextRequest();
+            await run.reply({ id: second.id, ok: true, result: { outcome: "applied" } });
           }
           await changed;
           result = { input: commandInput(reply.stdout), held, first };
         } finally {
-          run.close();
+          await run.close();
         }
         session.close();
         user.close();

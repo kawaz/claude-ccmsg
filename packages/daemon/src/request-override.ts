@@ -34,7 +34,7 @@ import { callSidecar, type SidecarDeps } from "./sidecar-call.ts";
 import type { SidecarRun } from "./sidecar-runs.ts";
 
 /** How long the daemon waits for a module to answer `request.override`: the
- * write, then the module's reply over `POST /op` (a few ms, DR-0046). */
+ * write, then the module's reply on its pipe (a few ms, DR-0071). */
 export const REQUEST_OVERRIDE_DEADLINE_MS = 5_000;
 
 /** The session overrides the daemon holds, by session id. */
@@ -160,7 +160,7 @@ export interface RequestOverrideTry {
   id: string;
   /** Where the try was written (RunInbox's name). */
   to: string;
-  result: "unwritten" | "write_uncertain" | "applied" | "unconfirmed";
+  result: "unwritten" | "applied" | "unconfirmed";
 }
 
 /** Hand the session override in `args` (with the fields a person's change
@@ -182,14 +182,7 @@ export async function sendRequestOverride(
       if (call.write === "not_written") return { id, to: to.name, result: "unwritten" };
       if (call.reply?.ok === true && call.reply.value.ok)
         return { id, to: to.name, result: "applied" };
-      return {
-        id,
-        to: to.name,
-        result:
-          call.write === "uncertain" && call.reply === undefined
-            ? "write_uncertain"
-            : "unconfirmed",
-      };
+      return { id, to: to.name, result: "unconfirmed" };
     }),
   );
   if (tries.some((t) => t.result === "applied")) return { delivery: "applied", tries };

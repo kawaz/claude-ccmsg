@@ -29,9 +29,9 @@ import {
   sessionConn,
   testHomeEnv,
 } from "../../daemon/test/helpers.ts";
+import { openModuleRun, startModuleRun } from "../../daemon/test/module-run.ts";
 import { fakeHarness, parseEnvelope } from "../../daemon/test/peer-harness.ts";
 import { ownLogin, readUsersGuiAsid } from "../../daemon/src/login-identity.ts";
-import { connectIfRunning, helloRequest } from "../src/client.ts";
 import { CliStatusSchema, printed, served } from "./cli-output.ts";
 import { runCli, CLI } from "./run-cli.ts";
 
@@ -497,12 +497,17 @@ describe("ccmsg CLI end-to-end", () => {
   test("notify --self は自分の会話に入って exit 0、届かなければ理由を出して exit 1", async () => {
     const { env, cleanup } = makeEnv();
     const SELF = "50000003-0000-4000-8000-000000000000";
-    const own = fakeHarness(SELF, { pid: process.pid });
     // daemon が届けるのは、この config dir を受け持つ時か、セッションがこの
     // dir を名乗った時。ここでは前者にして、名乗りの経路に依らない。
-    const served1 = { ...env, CCMSG_CLAUDE_CONFIG_DIRS: own.configDir, CCMSG_SID: SELF };
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "ccmsg-cli-cfg-"));
+    const served1 = { ...env, CCMSG_CLAUDE_CONFIG_DIRS: configDir, CCMSG_SID: SELF };
     const notify = (): ReturnType<typeof runCli> =>
       runCli(["notify", "--self", "--text", "Monitor で just watch を起動して"], served1);
+    expect((await runCli(["daemon", "start"], served1)).code).toBe(0);
+    // セッションのプロセスは module の run (まだ名乗らない) のプロセスで、
+    // その記録が偽の harness の記録。
+    const module = await startModuleRun({ sock: resolvePaths(served1).sock }, { configDir });
+    const own = fakeHarness(SELF, { pid: module.harnessPid, configDir });
     try {
       const bare = await notify();
       expect(bare.code).toBe(1);
@@ -513,31 +518,22 @@ describe("ccmsg CLI end-to-end", () => {
       });
       expect(own.frames).toEqual([]);
 
-      // A module's run named as a sidecar of an earlier module names it
-      // (sidecar_hello): live while the connection is open.
-      const module = await connectIfRunning(resolvePaths(served1));
-      expect(module).not.toBeNull();
-      expect(
-        (await module?.request(helloRequest({ role: "session", sid: SELF, cwd: "" })))?.ok,
-      ).toBe(true);
-      expect(
-        (await module?.request({ op: "sidecar_hello", run_id: "run1", started_at: 1 }))?.ok,
-      ).toBe(true);
-      try {
-        const sent = await notify();
-        expect(sent.code).toBe(0);
-        expect(served("notify", sent.out).result).toEqual({ sid: SELF, outcome: "delivered" });
-        const { attrs, body } = parseEnvelope(await own.nextContent());
-        expect({ from: attrs.from, body }).toEqual({
-          from: `ccmsg:${SELF}`,
-          body: "Monitor で just watch を起動して",
-        });
-      } finally {
-        module?.close();
-      }
+      // The module names the run on its pipe (module_hello): live while the
+      // pipe's connection is open.
+      expect((await module.name(SELF)).ok).toBe(true);
+      const sent = await notify();
+      expect(sent.code).toBe(0);
+      expect(served("notify", sent.out).result).toEqual({ sid: SELF, outcome: "delivered" });
+      const { attrs, body } = parseEnvelope(await own.nextContent());
+      expect({ from: attrs.from, body }).toEqual({
+        from: `ccmsg:${SELF}`,
+        body: "Monitor で just watch を起動して",
+      });
     } finally {
+      await module.close();
       await runCli(["daemon", "stop"], env).catch(() => {});
       own.dispose();
+      fs.rmSync(configDir, { recursive: true, force: true });
       cleanup();
     }
   }, 30000);
@@ -623,20 +619,14 @@ describe("ccmsg CLI end-to-end", () => {
     const outside = "50000005-0000-4000-8000-000000000000";
     const noModule = "50000006-0000-4000-8000-000000000000";
     const opened: { close(): void }[] = [];
+    const runs: { close(): Promise<void> }[] = [];
     try {
       expect((await runCli(["daemon", "start"], env)).code).toBe(0);
       const sock = resolvePaths(env).sock;
-      const named = await sessionConn({ sock }, inHyoui);
-      opened.push(named);
-      await named.requestOk({
-        op: "sidecar_hello",
-        run_id: "runhyoui",
-        started_at: Date.now(),
-        hyoui_session_id: "hy-cli-1",
-      });
-      const unnamed = await sessionConn({ sock }, outside);
-      opened.push(unnamed);
-      await unnamed.requestOk({ op: "sidecar_hello", run_id: "runout", started_at: Date.now() });
+      runs.push(
+        await openModuleRun({ sock }, inHyoui, { runId: "runhyoui", hyouiSessionId: "hy-cli-1" }),
+      );
+      runs.push(await openModuleRun({ sock }, outside, { runId: "runout" }));
       const bare = await sessionConn({ sock }, noModule);
       opened.push(bare);
 
@@ -655,6 +645,7 @@ describe("ccmsg CLI end-to-end", () => {
       ]);
     } finally {
       for (const c of opened) c.close();
+      for (const run of runs) await run.close();
       await runCli(["daemon", "stop"], env).catch(() => {});
       cleanup();
     }

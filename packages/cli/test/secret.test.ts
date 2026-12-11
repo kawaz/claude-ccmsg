@@ -12,14 +12,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { perTestLivePid } from "../../testkit/src/live-pid.ts";
 import {
   type DaemonCtx,
   startTestDaemon,
   stopTestDaemon,
   userConn,
 } from "../../daemon/test/helpers.ts";
-import { fakeHarness, parseEnvelope, sessionWithConfig } from "../../daemon/test/peer-harness.ts";
+import { openHarnessedRun } from "../../daemon/test/module-run.ts";
+import { parseEnvelope, sessionWithConfig } from "../../daemon/test/peer-harness.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
 import { runCli } from "./run-cli.ts";
 
@@ -27,7 +27,6 @@ const T = 20000;
 const SID = "dddddddd-3333-4333-8444-555555555555";
 const SECRET = "test-secret-0123 \r\nline2 鍵\n";
 
-const livePid = perTestLivePid();
 const tmpDir = perTestTmpDir();
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -43,11 +42,13 @@ async function daemon(): Promise<DaemonCtx> {
 /** Hand SECRET to session SID as the webui does, and return the id its
  * notice names. */
 async function handed(ctx: DaemonCtx): Promise<string> {
-  const h = fakeHarness(SID, { pid: livePid() });
-  cleanups.push(() => h.dispose());
+  const { run, h } = await openHarnessedRun(ctx, SID);
+  cleanups.push(
+    () => h.dispose(),
+    () => run.close(),
+  );
   const s = await sessionWithConfig(ctx, SID, h.configDir);
   cleanups.push(() => s.close());
-  await s.requestOk({ op: "sidecar_hello", run_id: "run1", started_at: Date.now() });
   const user = await userConn(ctx);
   cleanups.push(() => user.close());
   await user.requestOk({ op: "secret_put", session_id: SID, value: SECRET });

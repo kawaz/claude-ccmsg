@@ -4,6 +4,7 @@
 // TestClient does, and a line that does not read fails the request.
 import * as path from "node:path";
 import {
+  PROTOCOL_VERSION,
   readDaemonFrame,
   resolvePaths,
   type ErrorResponse,
@@ -21,6 +22,7 @@ import {
   testProcessEnv,
   type StreamItem,
 } from "./helpers.ts";
+import { recordProcess, type StandIn } from "./module-run.ts";
 
 /** A Logger that writes nothing: the op tests read what a request is
  * answered with, not what the daemon logs on the way. */
@@ -108,19 +110,36 @@ function driveLine(
 export interface HandingConn {
   readonly conn: Conn;
   /** Hand `request` over and return its answer. Only for an op that answers
-   * with no wait on the way (sidecar_hello, transcript_push): it is done and
-   * answered when this returns, so the test's next step comes before
-   * anything the op set going (a catch-up read) moves on. An op answered
-   * later, or refused, is an error thrown. */
+   * with no wait on the way (transcript_push): it is done and answered when
+   * this returns, so the test's next step comes before anything the op set
+   * going (a catch-up read) moves on. An op answered later, or refused, is
+   * an error thrown. */
   hand<R extends RequestBody>(request: R): ResponseOf<R["op"]>;
+  /** Hand `request` over and resolve with the first line written after it,
+   * read as its answer, for an op that waits on the way (module_hello reads
+   * files): the test's next step comes right after the answer is written,
+   * before anything the op set going that waits on the event loop (a
+   * catch-up read) moves on. A refusal is an error thrown. */
+  handAwaited<R extends RequestBody>(request: R): Promise<ResponseOf<R["op"]>>;
 }
 
-export function handingConn(daemon: Daemon, identity: Conn["identity"]): HandingConn {
+/** `peer` is what the connection's transport would tell of the process at
+ * its other end (Conn's peerPid and peerAsid). */
+export function handingConn(
+  daemon: Daemon,
+  identity: Conn["identity"],
+  peer: Pick<Conn, "peerPid" | "peerAsid"> = {},
+): HandingConn {
   const written: string[] = [];
+  let onWrite: (() => void) | undefined;
   const conn: Conn = {
     identity,
     subscribed: false,
-    write: (line) => written.push(line.trimEnd()),
+    write: (line) => {
+      written.push(line.trimEnd());
+      onWrite?.();
+    },
+    ...peer,
   };
   // Register like the real transports do.
   daemon.connections.add(conn);
@@ -131,7 +150,48 @@ export function handingConn(daemon: Daemon, identity: Conn["identity"]): Handing
     if (answer === undefined) throw new Error(`${request.op} was not answered within the call`);
     return servedReply<R["op"]>(request.op, answer);
   }
-  return { conn, hand };
+  function handAwaited<R extends RequestBody>(request: R): Promise<ResponseOf<R["op"]>> {
+    const before = written.length;
+    const answered = Promise.withResolvers<string>();
+    onWrite = () => {
+      const answer = written[before];
+      if (answer === undefined) return;
+      onWrite = undefined;
+      answered.resolve(answer);
+    };
+    handleRequest(daemon, conn, JSON.stringify({ ...request, request_id: crypto.randomUUID() }));
+    onWrite();
+    return answered.promise.then((answer) => servedReply<R["op"]>(request.op, answer));
+  }
+  return { conn, hand, handAwaited };
+}
+
+/** A connection the test hands requests on, as the pipe of a run of session
+ * `sid` whose process is `standIn` (module-run.ts startStandIn), with the run
+ * named (module_hello) on it: the session is live, and what the name set
+ * going (the catch-up read of its transcript) is under way when this
+ * resolves. `configDir` is where the stand-in is recorded as running `sid`. */
+export async function namedHandingRun(
+  daemon: Daemon,
+  sid: string,
+  standIn: StandIn,
+  options: { configDir: string; runId?: string; asid?: number },
+): Promise<HandingConn> {
+  recordProcess(options.configDir, standIn.harnessPid, sid);
+  const run = handingConn(daemon, null, {
+    peerPid: () => standIn.childPid,
+    ...(options.asid !== undefined ? { peerAsid: options.asid } : {}),
+  });
+  await run.handAwaited({
+    op: "module_hello",
+    sid,
+    protocol: PROTOCOL_VERSION,
+    config_dir: options.configDir,
+    cwd: "/tmp",
+    run_id: options.runId ?? "run1",
+    started_at: Date.now(),
+  });
+  return run;
 }
 
 /** The line one request is answered with first. */

@@ -9,7 +9,7 @@
 // 取り消し stops a running one (`fork.stop`). The box is left cleared, closed
 // and unchecked.
 //
-// The session's hooks module is the test's: a fake sidecar (as the daemon's
+// The session's hooks module is the test's: a run on a pipe (as the daemon's
 // tests stand one in) that says it runs every op, keeps each `fork.ask` until
 // the test lets it go, then answers it whole, and answers a `fork.stop` by
 // stopping the fork it names. The session is the test's own too: a hello on
@@ -28,7 +28,7 @@ import {
   userContentRow,
 } from "../../protocol/test/transcript-rows.ts";
 import { shortTmpDir } from "../../testkit/src/tmp.ts";
-import { fakeSidecar, nextRequest, sidecarReply } from "../../daemon/test/fake-sidecar.ts";
+import { type ModuleRun, openModuleRun } from "../../daemon/test/module-run.ts";
 import { sessionConn, type TestClient } from "../../daemon/test/helpers.ts";
 import { BROWSERS, E2E_TIMEOUT_MS, skipsEngine, startWebui, type Webui } from "./harness.ts";
 
@@ -46,7 +46,7 @@ interface HeldFork {
 let dir: string;
 let webui: Webui;
 let session: TestClient;
-let sidecar: Awaited<ReturnType<typeof fakeSidecar>>;
+let moduleRun: ModuleRun;
 /** Every fork the module was asked, in order. */
 const forksAsked: HeldFork[] = [];
 /** The forks not answered yet. */
@@ -103,18 +103,13 @@ beforeAll(async () => {
     transcript_path: transcript,
     config_dir: configDir,
   });
-  sidecar = await fakeSidecar(
-    { sock: webui.sock, stateDir: path.dirname(webui.sock) },
-    SID,
-    "run1",
-  );
+  moduleRun = await openModuleRun({ sock: webui.sock }, SID, { configDir, cwd });
   // The module: it runs every op; a fork.ask is held, a fork.stop stops the
   // held fork it names.
-  const reply = (id: string, result: object) =>
-    session.request(sidecarReply({ id, ok: true, result }));
+  const reply = (id: string, result: object) => moduleRun.reply({ id, ok: true, result });
   void (async () => {
     for (;;) {
-      const request = await nextRequest(sidecar).catch(() => null);
+      const request = await moduleRun.nextRequest().catch(() => null);
       if (request === null) return;
       switch (request.op) {
         case "describe":
@@ -146,7 +141,7 @@ beforeAll(async () => {
   })();
 }, E2E_TIMEOUT_MS);
 afterAll(async () => {
-  sidecar.close();
+  await moduleRun.close();
   await session.end();
   await webui.stop();
   fs.rmSync(dir, { recursive: true, force: true });

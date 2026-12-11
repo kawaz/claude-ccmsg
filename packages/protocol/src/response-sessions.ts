@@ -208,7 +208,7 @@ export const PeerInfoSchema = v.object({
    * the daemon has judged it once. */
   input_readiness: v.optional(SessionInputReadinessSchema),
   /** The `HYOUI_SESSION_ID` a live run of the session named (module_hello,
-   * or an earlier module's sidecar_hello, DR-0035 §3): the terminal its hooks
+   * DR-0071 §3): the terminal its hooks
    * module presses Enter on, the same value `AgentInfo.hyoui_session_id`
    * carries per process. With several live runs naming one, the run that
    * started last. Absent while no live run names a terminal (no hooks module,
@@ -218,7 +218,7 @@ export const PeerInfoSchema = v.object({
   hyoui_session_id: v.optional(v.string()),
   /** The macOS login the session's process runs in (DR-0074 §7): the `asid`
    * the kernel tells of the process that named a live run of the session
-   * (module_hello, or an earlier module's sidecar_hello), a child of the
+   * (module_hello), a child of the
    * Claude Code process and of its login, with the daemon's own
    * `bootsessionuuid`. With several live runs, the run that started last
    * among those whose `asid` was read. Absent while no live run has one (no
@@ -470,13 +470,6 @@ export const SidecarReplyResponseSchema = v.object({
 });
 export type SidecarReplyResponse = Output<typeof SidecarReplyResponseSchema>;
 
-/** Payload of a sidecar_hello the daemon took: the run is live until the
- * connection closes. */
-export const SidecarHelloResponseSchema = v.object({
-  ok: v.literal(true),
-});
-export type SidecarHelloResponse = Output<typeof SidecarHelloResponseSchema>;
-
 /** Payload of a module_hello the daemon took: the connection is the
  * session's, and the run is live until it closes. */
 export const ModuleHelloResponseSchema = v.object({
@@ -647,7 +640,7 @@ export const AgentInfoSchema = v.object({
   /** the CLAUDE_CONFIG_DIR the session is in, as a realpath */
   config_dir: v.string(),
   /** The `HYOUI_SESSION_ID` the live run tied to this row's process named
-   *  (sidecar_hello, DR-0035 §3): the terminal its hooks module presses Enter
+   *  (module_hello, DR-0071 §3): the terminal its hooks module presses Enter
    *  on. Absent when no run is tied to the process (the session has no hooks
    *  module, or its module has not named the run yet) or the run named no
    *  terminal. Per process: resuming the same sessionId in a new process

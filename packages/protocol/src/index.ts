@@ -245,9 +245,9 @@ export const DEFAULT_ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 
 export const ErrorCode = {
   bad_request: "bad_request",
-  // POST /op (DR-0046): the process at the other end of the socket is not a
-  // Claude Code session this daemon reaches, or runs another session than the
-  // one its request names.
+  // module_hello (DR-0071 §4): the parent of the process at the other end of
+  // the socket is not a Claude Code session this daemon reaches, or runs
+  // another session than the one the name names.
   unknown_peer: "unknown_peer",
   hello_required: "hello_required",
   // hello (DR-0002 §4): the daemon is shutting down (a version upgrade, a

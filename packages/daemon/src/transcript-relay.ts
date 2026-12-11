@@ -11,8 +11,7 @@
 //
 // The file is read when the session's hooks module pushes the rows that went
 // into its conversation (`transcript_push`), and nothing watches it. A session
-// is live while its module has a run named (`module_hello`, or an earlier
-// module's `sidecar_hello`): then its folds
+// is live while its module has a run named (`module_hello`): then its folds
 // exist, and are caught up by one read of the file from its first byte. A
 // session with no module has neither folds nor a live Timeline; its transcript
 // is read with `transcript_read` and session_status's one-shot read.

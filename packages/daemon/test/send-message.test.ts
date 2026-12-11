@@ -38,6 +38,7 @@ import {
   sessionWithConfig,
   type FakeHarness,
 } from "./peer-harness.ts";
+import { openHarnessedRun } from "./module-run.ts";
 import { perTestLivePid } from "../../testkit/src/live-pid.ts";
 
 const ME = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -340,13 +341,23 @@ describe("send_message through the daemon", () => {
     return ctx;
   }
 
-  /** Name a run of `sid` to the daemon, as its sidecar does, announcing the
+  /** A fake harness of `sid` (with `opts`) that is the stand-in process of
+   * the session's module run, named on its pipe, and a hello announcing the
    * session's config dir: the session then has a hooks module, the daemon
    * reaches it in that dir, and it is sent to. */
-  async function withModule(ctx: DaemonCtx, sid: string, configDir: string): Promise<void> {
-    const c = await sessionWithConfig(ctx, sid, configDir);
-    await c.requestOk({ op: "sidecar_hello", run_id: "run1", started_at: Date.now() });
+  async function withModule(
+    ctx: DaemonCtx,
+    sid: string,
+    opts: Omit<NonNullable<Parameters<typeof spawnHarness>[1]>, "pid" | "configDir"> = {},
+  ): Promise<FakeHarness> {
+    const { run, h } = await openHarnessedRun(ctx, sid, opts);
+    cleanups.push(
+      () => h.dispose(),
+      () => run.close(),
+    );
+    const c = await sessionWithConfig(ctx, sid, h.configDir);
     cleanups.push(() => c.close());
+    return h;
   }
 
   async function send(from: TestClient, to: { session_id: string }, text: string) {
@@ -357,9 +368,8 @@ describe("send_message through the daemon", () => {
     "a session id reaches every run of the session",
     async () => {
       const ctx = await daemon();
-      const b1 = harness(PEER, { pid: LIVE_PID });
+      const b1 = await withModule(ctx, PEER);
       const b2 = harness(PEER, { pid: otherLivePid(), configDir: b1.configDir });
-      await withModule(ctx, PEER, b1.configDir);
       const a = await sessionWithConfig(ctx, SENDER, b1.configDir);
 
       expect(await send(a, { session_id: PEER }, "to both")).toEqual([
@@ -391,8 +401,7 @@ describe("send_message through the daemon", () => {
       const link = path.join(tempDir("ps-link-"), "ws");
       fs.symlinkSync(work, link);
       const ha = harness(SENDER, { pid: LIVE_PID, cwd: work });
-      const hb = harness(PEER, { pid: otherLivePid(), cwd: link });
-      await withModule(ctx, PEER, hb.configDir);
+      const hb = await withModule(ctx, PEER, { cwd: link });
       const a = await sessionWithConfig(ctx, SENDER, ha.configDir);
 
       expect(await send(a, { session_id: PEER }, "hello")).toEqual([
@@ -416,8 +425,7 @@ describe("send_message through the daemon", () => {
     "a re-hello without config_dir keeps the config dir the first hello announced",
     async () => {
       const ctx = await daemon();
-      const hb = harness(PEER, { pid: LIVE_PID });
-      await withModule(ctx, PEER, hb.configDir);
+      const hb = await withModule(ctx, PEER);
       await sessionWithConfig(ctx, PEER);
       const a = await sessionWithConfig(ctx, SENDER);
       expect(await send(a, { session_id: PEER }, "still here")).toEqual([
@@ -431,7 +439,7 @@ describe("send_message through the daemon", () => {
   // DR-0034 §2: a daemon at another state dir than the default serves no
   // config dir of its own. A session announcing its config dir is reached
   // there alone; the sessions beside it, which never said they are this
-  // daemon's, are not, even with a hooks module named.
+  // daemon's, are not.
   //
   // Both daemons here look for a run within a deadline (a send's read of the
   // state files, RUNS_SCAN_MS / INJECT_SCAN_MS), and a read that waits past
@@ -463,8 +471,32 @@ describe("send_message through the daemon", () => {
         console.error(`isolated daemon.log:\n${logs.isolated}`);
         console.error(`serving daemon.log:\n${logs.serving}`);
       });
-      const hb = harness(PEER, { pid: LIVE_PID });
-      stages.mark("harness made");
+      // PEER's harness is the stand-in process of PEER's module run on the
+      // serving daemon, in the dir that daemon serves.
+      const servedDir = tempDir("pi-cfg-");
+      const serving = await startTestDaemon({ ...PROBE, CCMSG_CLAUDE_CONFIG_DIRS: servedDir });
+      cleanups.push(async () => {
+        logs.serving = daemonLogOf(serving);
+        await stopTestDaemon(serving);
+        stages.mark("serving stopped");
+      });
+      stages.mark("serving started");
+      const { run: servedRun, h: hb } = await openHarnessedRun(
+        serving,
+        PEER,
+        {},
+        {
+          configDir: servedDir,
+        },
+      );
+      cleanups.push(
+        () => hb.dispose(),
+        async () => {
+          await servedRun.close();
+          stages.mark("serving run closed");
+        },
+      );
+      stages.mark("serving run named");
       const isolated = await startTestDaemon(PROBE);
       cleanups.push(async () => {
         logs.isolated = daemonLogOf(isolated);
@@ -472,16 +504,12 @@ describe("send_message through the daemon", () => {
         stages.mark("isolated stopped");
       });
       stages.mark("isolated started");
-      const peerRun = await connect(isolated.sock);
-      stages.mark("isolated run connected");
-      await sessionHello(peerRun, PEER);
-      stages.mark("isolated run hello");
-      await peerRun.requestOk({ op: "sidecar_hello", run_id: "run1", started_at: Date.now() });
-      cleanups.push(() => {
-        peerRun.close();
-        stages.mark("isolated run closed");
-      });
-      stages.mark("isolated run named");
+      // PEER as the isolated daemon knows it: a hello that names no config
+      // dir.
+      const peer = await connect(isolated.sock);
+      await sessionHello(peer, PEER);
+      cleanups.push(() => peer.close());
+      stages.mark("isolated peer hello");
       const a = await sessionWithConfig(isolated, SENDER, hb.configDir);
       stages.mark("isolated sender hello");
       expect(await send(a, { session_id: PEER }, "not for you")).toEqual([
@@ -489,30 +517,13 @@ describe("send_message through the daemon", () => {
       ]);
       stages.mark("isolated send");
       // The isolated daemon reads hb.configDir (SENDER announced it) and finds
-      // PEER's run there, which is not reached because PEER never announced
-      // the dir to it. A read that ran out of time or left the record out
+      // PEER's process there, which is not reached because PEER never
+      // announced the dir to it. A read that ran out of time or left the record out
       // would come to the same ended without that, so the read is to have
       // left nothing out.
       expect(reportLeftOutReads(isolated, "isolated")).toEqual([]);
       expect(hb.frames).toEqual([]);
 
-      const serving = await startTestDaemon({ ...PROBE, CCMSG_CLAUDE_CONFIG_DIRS: hb.configDir });
-      cleanups.push(async () => {
-        logs.serving = daemonLogOf(serving);
-        await stopTestDaemon(serving);
-        stages.mark("serving stopped");
-      });
-      stages.mark("serving started");
-      const servedRun = await connect(serving.sock);
-      stages.mark("serving run connected");
-      await sessionHello(servedRun, PEER);
-      stages.mark("serving run hello");
-      await servedRun.requestOk({ op: "sidecar_hello", run_id: "run1", started_at: Date.now() });
-      cleanups.push(() => {
-        servedRun.close();
-        stages.mark("serving run closed");
-      });
-      stages.mark("serving run named");
       const b = await sessionWithConfig(serving, SENDER);
       stages.mark("serving sender hello");
       const served = await send(b, { session_id: PEER }, "served");
@@ -534,9 +545,8 @@ describe("send_message through the daemon", () => {
     "a run refusing while another takes it is delivered; every run refusing is refused",
     async () => {
       const ctx = await daemon();
-      const b1 = harness(PEER, { pid: LIVE_PID });
+      const b1 = await withModule(ctx, PEER);
       const b2 = harness(PEER, { pid: otherLivePid(), configDir: b1.configDir });
-      await withModule(ctx, PEER, b1.configDir);
       b1.refuseWith = "denied";
       const a = await sessionWithConfig(ctx, SENDER, b1.configDir);
       expect(await send(a, { session_id: PEER }, "hi")).toEqual([
@@ -556,9 +566,8 @@ describe("send_message through the daemon", () => {
     "a write that does not finish in time is unconfirmed",
     async () => {
       const ctx = await daemon();
-      const hb = harness(PEER, { pid: LIVE_PID, stall: true });
+      const hb = await withModule(ctx, PEER, { stall: true });
       await hb.listening;
-      await withModule(ctx, PEER, hb.configDir);
       const a = await sessionWithConfig(ctx, SENDER, hb.configDir);
       expect(await send(a, { session_id: PEER }, "x".repeat(4 * 1024 * 1024))).toEqual([
         { sid: PEER, outcome: "unconfirmed" },
@@ -590,8 +599,7 @@ describe("send_message through the daemon", () => {
     "an earlier client's message_send, address_send and peer_send are refused with what became of them, and nothing arrives",
     async () => {
       const ctx = await daemon();
-      const hb = harness(PEER, { pid: LIVE_PID });
-      await withModule(ctx, PEER, hb.configDir);
+      const hb = await withModule(ctx, PEER);
       const a = await sessionWithConfig(ctx, SENDER, hb.configDir);
       const restart =
         "送ったのは古い版の ccmsg (起動時の plugin の hooks module、または開いたままの webui)。セッションを再起動すると最新の plugin が載る (webui はページを読み込み直す)";

@@ -162,7 +162,6 @@ async function setUp(): Promise<Setup> {
       cwd,
       run_id: "a1",
       started_at: Date.now(),
-      takes_requests: true,
     }),
   ).toMatchObject({ ok: true });
   const sessions: TestClient[] = [];

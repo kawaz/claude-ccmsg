@@ -175,13 +175,12 @@ describe("session_errors daemon op / push", () => {
       const file = path.join(dir, `${A}.jsonl`);
       fs.writeFileSync(file, apiErrorLine("Prompt is too long"));
       await sessionConn(ctx, A, { transcript_path: file });
-      const run = await sessionConn(ctx, A, { transcript_path: file });
-      await nameRun(ctx, run);
+      const run = await nameRun(ctx, A, { transcript_path: file });
       const user = await userConn(ctx);
       await user.request({ op: "subscribe" });
       expect((await user.requestOk({ op: "session_errors" })).errors).toHaveLength(1);
 
-      await run.end();
+      await run.close();
       const gone = await user.readEventUntil(
         "session_errors",
         (event) => event.errors.length === 0,
@@ -191,8 +190,7 @@ describe("session_errors daemon op / push", () => {
       const peers = await user.requestOk({ op: "peers" });
       expect(peers.peers.map((p) => p.sid)).toEqual([A]);
 
-      const next = await sessionConn(ctx, A, { transcript_path: file });
-      await nameRun(ctx, next);
+      await nameRun(ctx, A, { transcript_path: file });
       expect((await user.requestOk({ op: "session_errors" })).errors).toEqual([
         { sid: A, text: "Prompt is too long", timestamp: START },
       ]);

@@ -1472,7 +1472,7 @@ describe("the daemon's requests on the module's pipe", () => {
   // The name says the run takes the daemon's requests on the pipe, which is
   // how the daemon knows to write them there rather than to a sidecar's
   // socket (DR-0071 §5).
-  test("the name carries the run, the config dir and the terminal, and that requests go on the pipe", async () => {
+  test("the name carries the run, the config dir and the terminal", async () => {
     const fake = fakeEngine({
       env: { CLAUDE_CONFIG_DIR: "/h/.claude-a", HYOUI_SESSION_ID: "term-1" },
     });
@@ -1482,7 +1482,6 @@ describe("the daemon's requests on the module's pipe", () => {
     const [name] = namesOn(fake);
     expect(name?.config_dir).toBe("/h/.claude-a");
     expect(name?.hyoui_session_id).toBe("term-1");
-    expect(name?.takes_requests).toBe(true);
     expect(parseWith(SidecarRunIdSchema, name?.run_id).ok).toBe(true);
     // A time off the module's clock.
     expect(Number.isSafeInteger(name?.started_at)).toBe(true);
@@ -6617,7 +6616,6 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
       run_id: runId,
       started_at: startedAt,
       hyoui_session_id: "term-1",
-      takes_requests: true,
       request_id: "m1",
     });
     expect(fake.logs).toContain(
@@ -6700,7 +6698,7 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
   const DESCRIBE = '{"v":1,"op":"describe","id":"d1","args":{}}';
 
   // DR-0071 §6 stage 2: the rows that went into the conversation and the
-  // replies to the daemon's requests go on the pipe, not `POST /op`.
+  // replies to the daemon's requests go on the pipe.
   test("the rows and the replies go on the pipe as the run named there", async () => {
     const fake = fakeEngine();
     registerOn(fake);
@@ -6716,8 +6714,8 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
   });
 
   // DR-0071 Q5: a daemon from before the pipe's name is told by its refusal
-  // of the name; the rows do not go to it, nor by another way (POST /op, a
-  // sidecar for its requests): the session's next begin replaces that
+  // of the name; the rows do not go to it, nor by another way (a process
+  // spawned for its requests): the session's next begin replaces that
   // daemon.
   test("a daemon from before the pipe's name: rows are not sent (outdated), and no sidecar starts", async () => {
     const fake = fakeEngine({ sockets: "old" });
@@ -6793,8 +6791,8 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
   // the pipe, as the session the run is named as: the facts, the tools'
   // requests, the guidance's URL and the agy tool's list (the event samples
   // are written by the module itself, DR-0070 §5, and ask nothing of the
-  // daemon). The engine the module is given has no `$.http`: nothing goes by
-  // `POST /op`.
+  // daemon). The engine the module is given has no `$.http`: nothing goes
+  // another way.
   test("every request goes on the pipe as the session the run is named as", async () => {
     const fake = fakeEngine({
       env: { HOME: "/home/k", TMPDIR: "/tmp/s" },

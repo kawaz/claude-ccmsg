@@ -9,17 +9,18 @@
 // purpose keeps these lines in its run's log (reportLeftOutReads).
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import {
   type DaemonCtx,
   daemonLogOf,
   reportLeftOutReads,
-  sessionConn,
   startTestDaemon,
   stopTestDaemon,
   type TestClient,
 } from "./helpers.ts";
-import { fakeHarness, sessionWithConfig } from "./peer-harness.ts";
+import { openHarnessedRun } from "./module-run.ts";
+import { sessionWithConfig } from "./peer-harness.ts";
 
 const SENDER = "aaaaaaaa-3333-4333-8444-555555555555";
 const PEER = "bbbbbbbb-3333-4333-8444-555555555555";
@@ -54,28 +55,30 @@ function fifoIn(sessionsDir: string, name: string): () => void {
   return () => releaseFifo(fifo);
 }
 
-/** A daemon serving the config dir of a harness of PEER that runs in this
- * process, with PEER's module named, and a session to send from. `prepare`
- * changes the harness's `sessions/` first, and what it returns is run once
- * the test ends, before the daemon is stopped. */
-async function servedPeer(prepare: (sessionsDir: string) => () => void): Promise<{
+/** A daemon serving the config dir of a harness of PEER, the stand-in
+ * process (`pid`) of PEER's module run, named, and a session to send from.
+ * `prepare` changes the harness's `sessions/` once the run is named, and what
+ * it returns is run once the test ends, before the daemon is stopped. */
+async function servedPeer(prepare: (sessionsDir: string, pid: number) => () => void): Promise<{
   serving: DaemonCtx;
   sender: TestClient;
   sessionsDir: string;
+  pid: number;
 }> {
-  const hb = fakeHarness(PEER, { pid: process.pid });
-  cleanups.push(() => hb.dispose());
-  const sessionsDir = path.join(fs.realpathSync(hb.configDir), "sessions");
-  const release = prepare(sessionsDir);
-  const serving = await startTestDaemon({ CCMSG_CLAUDE_CONFIG_DIRS: hb.configDir });
+  const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-cfg-"));
+  cleanups.push(() => fs.rmSync(configDir, { recursive: true, force: true }));
+  const serving = await startTestDaemon({ CCMSG_CLAUDE_CONFIG_DIRS: configDir });
   cleanups.push(() => stopTestDaemon(serving));
-  cleanups.push(release);
-  const run = await sessionConn(serving, PEER);
-  await run.requestOk({ op: "sidecar_hello", run_id: "run1", started_at: Date.now() });
-  cleanups.push(() => run.close());
+  const { run, h } = await openHarnessedRun(serving, PEER, {}, { configDir });
+  cleanups.push(
+    () => h.dispose(),
+    () => run.close(),
+  );
+  const sessionsDir = path.join(fs.realpathSync(configDir), "sessions");
+  cleanups.push(prepare(sessionsDir, run.harnessPid));
   const sender = await sessionWithConfig(serving, SENDER);
   cleanups.push(() => sender.close());
-  return { serving, sender, sessionsDir };
+  return { serving, sender, sessionsDir, pid: run.harnessPid };
 }
 
 async function send(from: TestClient) {
@@ -123,10 +126,10 @@ describe("a send whose read of the session's files left something out", () => {
   test(
     "a key not read in time: no_peer_socket: scan_timed_out, with how far the read got",
     async () => {
-      // A key name for this process, so the runs' read (state files only)
+      // A key name for PEER's process, so the runs' read (state files only)
       // finds PEER and the peer socket's read of the keys waits on it.
-      const { serving, sender, sessionsDir } = await servedPeer((dir) =>
-        fifoIn(dir, `${String(process.pid)}.ffff.key`),
+      const { serving, sender, sessionsDir, pid } = await servedPeer((dir, harness) =>
+        fifoIn(dir, `${String(harness)}.ffff.key`),
       );
       expect(await send(sender)).toEqual([
         { sid: PEER, outcome: "not_delivered", reason: "no_peer_socket" },
@@ -134,7 +137,7 @@ describe("a send whose read of the session's files left something out", () => {
       const log = daemonLogOf(serving);
       expect(log).toMatch(
         new RegExp(
-          `\\[info\\] peer-inject \\S+ -> ${PEER}\\.${String(process.pid)} \\(send_message\\): ` +
+          `\\[info\\] peer-inject \\S+ -> ${PEER}\\.${String(pid)} \\(send_message\\): ` +
             `unavailable \\(no_peer_socket: scan_timed_out; ${lateScan(sessionsDir, 1, 2)}\\)\\n`,
         ),
       );
@@ -147,14 +150,14 @@ describe("a send whose read of the session's files left something out", () => {
     "a record that does not read: the sender is told ended, and the log says which file and why",
     async () => {
       // PEER's own state file, written over: the runs' read cannot take it.
-      const { serving, sender, sessionsDir } = await servedPeer((dir) => {
-        fs.writeFileSync(path.join(dir, `${String(process.pid)}.json`), "not json");
+      const { serving, sender, sessionsDir, pid } = await servedPeer((dir, harness) => {
+        fs.writeFileSync(path.join(dir, `${String(harness)}.json`), "not json");
         return () => {};
       });
       expect(await send(sender)).toEqual([
         { sid: PEER, outcome: "not_delivered", reason: "ended" },
       ]);
-      const record = path.join(sessionsDir, `${String(process.pid)}.json`);
+      const record = path.join(sessionsDir, `${String(pid)}.json`);
       expect(daemonLogOf(serving)).toMatch(
         new RegExp(
           `\\[warn\\] session runs: ${RegExp.escape(sessionsDir)} not read whole, left out: ` +

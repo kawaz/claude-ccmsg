@@ -1,7 +1,7 @@
 // The agent's reply to a comment (DR-0062 §5): the `comment_reply` tool, as
 // schemas (DR-0038). What the model writes into the tool, what the hooks
-// module asks the daemon with it (op `comment_reply` over `POST /op`,
-// DR-0046), the daemon's reply, and the text the tool answers when the reply
+// module asks the daemon with it (op `comment_reply` on its pipe, DR-0071),
+// the daemon's reply, and the text the tool answers when the reply
 // was recorded, which a reader of the transcript reads the reply's new cid
 // from (commentReplyRecorded).
 //

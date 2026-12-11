@@ -106,7 +106,6 @@ async function started() {
     config_dir: configDir,
     run_id: runId,
     started_at: Date.now(),
-    takes_requests: true,
   });
   return { ctx, startedAt, name };
 }

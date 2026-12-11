@@ -30,6 +30,7 @@ import {
   type TestClient,
   userConn,
 } from "./helpers.ts";
+import { openHarnessedRun } from "./module-run.ts";
 import { fakeHarness, parseEnvelope, sessionWithConfig, type FakeHarness } from "./peer-harness.ts";
 
 const T = 15000;
@@ -58,13 +59,17 @@ function harness(sid: string): FakeHarness {
   return h;
 }
 
-/** The session `sid` with a hooks module (a named run), reachable through
- * its harness. */
-async function withModule(ctx: DaemonCtx, sid: string, configDir: string): Promise<TestClient> {
-  const c = await sessionWithConfig(ctx, sid, configDir);
-  await c.requestOk({ op: "sidecar_hello", run_id: "run1", started_at: Date.now() });
+/** The session `sid` with a hooks module (a run named on its pipe, whose
+ * stand-in process is the harness's), reachable through its harness. */
+async function withModule(ctx: DaemonCtx, sid: string): Promise<FakeHarness> {
+  const { run, h } = await openHarnessedRun(ctx, sid);
+  cleanups.push(
+    () => h.dispose(),
+    () => run.close(),
+  );
+  const c = await sessionWithConfig(ctx, sid, h.configDir);
   cleanups.push(() => c.close());
-  return c;
+  return h;
 }
 
 async function subscribedUser(ctx: DaemonCtx): Promise<TestClient> {
@@ -98,8 +103,7 @@ describe("secret handoff", () => {
     "the session is told the id from ccmsg:daemon, and the id gives the value back as pasted, more than once",
     async () => {
       const ctx = await daemon();
-      const h = harness(SID);
-      await withModule(ctx, SID, h.configDir);
+      const h = await withModule(ctx, SID);
       const user = await subscribedUser(ctx);
 
       const put = await user.requestOk({ op: "secret_put", session_id: SID, value: SECRET });
@@ -126,8 +130,7 @@ describe("secret handoff", () => {
     "the replies and the pushes the webui gets carry neither the id nor the value",
     async () => {
       const ctx = await daemon();
-      const h = harness(SID);
-      await withModule(ctx, SID, h.configDir);
+      const h = await withModule(ctx, SID);
       const user = await subscribedUser(ctx);
 
       const put = await user.requestOk({ op: "secret_put", session_id: SID, value: SECRET });
@@ -158,8 +161,7 @@ describe("secret handoff", () => {
     "a new secret of a session replaces the old: the old id is of no use, and the status is the new one's",
     async () => {
       const ctx = await daemon();
-      const h = harness(SID);
-      await withModule(ctx, SID, h.configDir);
+      const h = await withModule(ctx, SID);
       const user = await subscribedUser(ctx);
       await user.requestOk({ op: "secret_put", session_id: SID, value: `${MARKER}-a` });
       const a = idOfNotice(parseEnvelope(await h.nextContent()).body);
@@ -179,8 +181,7 @@ describe("secret handoff", () => {
     "a secret whose notice did not arrive is not held, and the session's seat is left empty",
     async () => {
       const ctx = await daemon();
-      const h = harness(SID);
-      await withModule(ctx, SID, h.configDir);
+      const h = await withModule(ctx, SID);
       const user = await subscribedUser(ctx);
       await user.requestOk({ op: "secret_put", session_id: SID, value: `${MARKER}-a` });
       const a = idOfNotice(parseEnvelope(await h.nextContent()).body);
@@ -200,8 +201,7 @@ describe("secret handoff", () => {
     "削除 drops the session's secret; with none held it is not_found",
     async () => {
       const ctx = await daemon();
-      const h = harness(SID);
-      await withModule(ctx, SID, h.configDir);
+      const h = await withModule(ctx, SID);
       const user = await subscribedUser(ctx);
       await user.requestOk({ op: "secret_put", session_id: SID, value: SECRET });
       const id = idOfNotice(parseEnvelope(await h.nextContent()).body);
@@ -277,8 +277,7 @@ describe("secret handoff", () => {
     "the value is in no file of the daemon's state and data dirs, nor in a refusal",
     async () => {
       const ctx = await daemon();
-      const h = harness(SID);
-      await withModule(ctx, SID, h.configDir);
+      const h = await withModule(ctx, SID);
       const user = await subscribedUser(ctx);
 
       await user.requestOk({ op: "secret_put", session_id: SID, value: SECRET });

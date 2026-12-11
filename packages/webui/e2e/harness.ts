@@ -55,8 +55,7 @@ export interface Webui {
   stop: () => Promise<void>;
 }
 
-/** The daemon's line for an HTTP listener (`http listening on 127.0.0.1:<port>`),
- * not the op socket's (`op http listening on /…/http.sock`). */
+/** The daemon's line for an HTTP listener (`http listening on 127.0.0.1:<port>`). */
 const HTTP_LISTENING = /\bhttp listening on (\d\S*)/;
 
 /** A test daemon serving the webui on an ephemeral loopback port, for the

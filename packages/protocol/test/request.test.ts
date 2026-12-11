@@ -375,7 +375,6 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
     bad: [{ op: "agy_status" }, { op: "agy_status", status: { agyid: "c1", seq: 0 } }],
   },
   agy_models: { ok: { op: "agy_models" }, bad: [] },
-  agy_wake: { ok: { op: "agy_wake" }, bad: [] },
   conversation_wake: { ok: { op: "conversation_wake" }, bad: [] },
   watch_run: {
     ok: {
@@ -801,23 +800,6 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
     ok: { op: "sidecar_reply", reply: { id: "i1", ok: true, result: { outcome: "accepted" } } },
     bad: [{ op: "sidecar_reply" }, { op: "sidecar_reply", reply: { id: "i1", ok: false } }],
   },
-  sidecar_hello: {
-    ok: {
-      op: "sidecar_hello",
-      run_id: "mgq1k2x3abcd1234",
-      started_at: 1_791_955_713_123,
-      config_dir: "/h/.claude",
-      hyoui_session_id: "hy-1",
-    },
-    bad: [
-      { op: "sidecar_hello", started_at: 1 },
-      { op: "sidecar_hello", run_id: "../x", started_at: 1 },
-      { op: "sidecar_hello", run_id: "abc", started_at: 0 },
-      { op: "sidecar_hello", run_id: "abc", started_at: 1.5 },
-      { op: "sidecar_hello", run_id: "abc", started_at: 1, hyoui_session_id: "" },
-      { op: "sidecar_hello", run_id: "abc", started_at: 1, config_dir: "" },
-    ],
-  },
   module_hello: {
     ok: {
       op: "module_hello",
@@ -1183,6 +1165,18 @@ describe("readRequest: a line that is not a request is a failure", () => {
     });
   }
 
+  // A module's run is named on its pipe alone (DR-0071 §6 stage 6): the name
+  // the sidecar of an earlier build gave it is not read.
+  test("no sidecar_hello: a run is named by module_hello", () => {
+    expect(
+      readRequest(line({ op: "sidecar_hello", run_id: "run1", started_at: 1, request_id: "q1" })),
+    ).toMatchObject({
+      kind: "invalid_request",
+      frame: { op: "sidecar_hello", request_id: "q1" },
+      failure: { issues: [{ path: "op", message: "unknown op: sidecar_hello" }] },
+    });
+  });
+
   // A session sends to another with send_message alone (DR-0039 §3): the ops a
   // client of an earlier build sends with a message in them are not read, and
   // the refusal says they are gone and a restart loads the current plugin.
@@ -1209,6 +1203,7 @@ describe("readRequest: a line that is not a request is a failure", () => {
     ["peer_send", "send_message"],
     ["session_input", "user_prompt"],
     ["agent_input", "user_message"],
+    ["agy_wake", "conversation_wake"],
   ]) {
     test(`a renamed op is refused with its new name: ${old}`, () => {
       const read = readRequest(

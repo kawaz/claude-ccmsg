@@ -24,7 +24,7 @@ import {
   AgyRunRequestSchema,
   AgyStatusRequestSchema,
 } from "./agy.ts";
-import { AgyWakeRequestSchema, ConversationWakeRequestSchema } from "./conversation-wake.ts";
+import { ConversationWakeRequestSchema } from "./conversation-wake.ts";
 import {
   WatchAbortRequestSchema,
   WatchReportRequestSchema,
@@ -105,7 +105,6 @@ import {
   SessionStatusRequestSchema,
   SessionStatusSubscribeRequestSchema,
   SessionStatusUnsubscribeRequestSchema,
-  SidecarHelloRequestSchema,
   ModuleHelloRequestSchema,
   SessionFactsRequestSchema,
   SidecarReplyRequestSchema,
@@ -196,7 +195,6 @@ const OP_REQUEST_SCHEMAS = [
   AgyAbortRequestSchema,
   AgyModelsRequestSchema,
   ConversationWakeRequestSchema,
-  AgyWakeRequestSchema,
   WatchRunRequestSchema,
   WatchAbortRequestSchema,
   WatchStatusRequestSchema,
@@ -236,7 +234,6 @@ const OP_REQUEST_SCHEMAS = [
   ProjectAutoModeWriteRequestSchema,
   AutoModeDefaultsReadRequestSchema,
   SidecarReplyRequestSchema,
-  SidecarHelloRequestSchema,
   ModuleHelloRequestSchema,
   SessionFactsRequestSchema,
   SessionEnvRequestSchema,
@@ -305,6 +302,7 @@ export const RETIRED_OPS: ReadonlyMap<string, RequestOp | null> = new Map<string
     ["agent_input", "user_message"],
     ["message_send", null],
     ["address_send", null],
+    ["agy_wake", "conversation_wake"],
   ],
 );
 

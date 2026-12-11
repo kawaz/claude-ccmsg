@@ -25,7 +25,6 @@ import {
   liveSessionConn,
   nameRun,
   sessionConn,
-  sessionHello,
   userConn,
   fixtureDir,
 } from "./helpers.ts";
@@ -1079,7 +1078,7 @@ describe("fs_read_external: a session that is not live keeps its first canonical
     const ctx = await startInProcessDaemon();
     const fx = swapFixture();
     try {
-      const { session } = await notLiveSessionAtWithTranscript(ctx, A, fx.root, [
+      const { transcript } = await notLiveSessionAtWithTranscript(ctx, A, fx.root, [
         externalToolUse("r1", "Read", fx.target),
       ]);
       const user = await userConn(ctx);
@@ -1092,7 +1091,7 @@ describe("fs_read_external: a session that is not live keeps its first canonical
 
       fs.rmSync(fx.parent, { recursive: true, force: true });
       fs.symlinkSync(fx.replacement, fx.parent);
-      await nameRun(ctx, session);
+      await nameRun(ctx, A, { cwd: fx.root, transcript_path: transcript });
       for (const candidate of [fx.canonicalTarget, fx.exposed]) {
         const res = await user.requestError({ op: "fs_read_external", sid: A, path: candidate });
         expect(res.error.code).toBe("path_forbidden");
@@ -1116,16 +1115,14 @@ describe("fs_read_external: a session that is not live keeps its first canonical
       const { transcript } = await notLiveSessionAtWithTranscript(ctx, A, fx.root, [
         externalToolUse("r1", "Read", fx.target),
       ]);
-      // The run is named on a connection of its own, as a sidecar does, so
-      // that closing it ends the run while the session stays connected.
-      const run = await connect(ctx.sock);
-      await sessionHello(run, A, { cwd: fx.root, transcript_path: transcript });
-      await nameRun(ctx, run);
+      // The run is named on a pipe of its own, so that closing it ends the
+      // run while the session stays connected.
+      const run = await nameRun(ctx, A, { cwd: fx.root, transcript_path: transcript });
       const user = await userConn(ctx);
 
       fs.rmSync(fx.parent, { recursive: true, force: true });
       fs.symlinkSync(fx.replacement, fx.parent);
-      await run.end();
+      await run.close();
       const peers = await user.requestOk({ op: "peers" });
       expect(peers.peers.some((p) => p.sid === A)).toBe(true);
       for (const candidate of [fx.canonicalTarget, fx.exposed]) {

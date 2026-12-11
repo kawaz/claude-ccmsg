@@ -679,7 +679,7 @@ issue の議論で退けたもの。
 - 同じ cwd に `watch.stop` の `"moved"` と `watch.note` を知らない版の module (protocol 2.41 以前) のセッションしか居ない間、`"cwd"` の登録はどのセッションにも移らず、保存に待機のまま残る。そのセッションを起動し直す (版の違いは Web UI に出る、DR-0002 §4) か、2.42 以上のセッションが同じ cwd で名乗ると移る
 - 登録を結び付けるプロセスは、DR-0071 §4 の確認 (プロセスの開始が `sessions/<pid>.json` の `startedAt` より後なら、同じ pid の終わったプロセスの記録とみなして使わない) を通った pid と `startedAt` の組である。同じ pid が別の Claude Code のプロセスに使われた時は別の持ち主になる。Claude Code でないプロセスに使われた時は、そのプロセスが生きている間、終わったプロセスの登録と出力のファイルが終了と判定されずに残る (登録を実行する module は居ないため、`status` に出るだけで何も実行されない)
 - `owner: "session_proc"` の登録の中身は daemon のメモリにのみある (保存するのは実行している run だけ)。daemon が居ない間に module が読み込み直されると (plugin の hot reload)、登録は module からも daemon からも消え、再開されない
-- daemon の op `agy_wake` (DR-0077 段 3 より前の版の module が送る起床の依頼) は、そのセッションが居なくなるまで `conversation_wake` と同じに受ける (issue `2026-12-11-retire-agy-wake-op`)
+- daemon は op の旧名 `agy_wake` を受けず、`conversation_wake` への改名と再起動を伝えて断る (protocol の `RETIRED_OPS`、v0.517.0)。旧名を送る段 3 より前の版 (v0.511.0 以前の plugin) の module のセッションでは、agy の応答を足した後に止まった本体が起きない (応答は会話に残り、次の入力の後に読まれる) ため、再起動が必要
 - watch の子プロセスとの読み書き (`process.read` と標準入力への `process.send`) は、イベントの見本 (DR-0070) から除いていないため、見本の `process.*` の枠に入る
 - 待機中のセッションに通知が届くたびに、本文 `.` のみの起床メッセージが peer の文として会話に入る (DR-0066 §7 と同じ)
 - 通知は会話の行として残り、後の request のたびに載る。変化の多い出力を見張る登録は、コンテキストを消費し続ける
