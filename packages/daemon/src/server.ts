@@ -435,10 +435,12 @@ export interface Conn {
    * process, checked from the kernel, as the tool watch's registrations are
    * tied to it (DR-0077 §18). Present once a name was taken. */
   moduleRun?: WatchRunner;
-  /** The protocol the module named in that name (module_hello): whether
-   * it takes the requests of the tool watch's `owner: "cwd"` moves (DR-0077
-   * §18). Present with moduleRun. */
-  moduleProtocol?: ProtocolVersion;
+  /** The protocol the connection named as a session (a session role's
+   * hello, or module_hello): whether a module takes the requests of the tool
+   * watch's `owner: "cwd"` moves (DR-0077 §18), and whether a refusal of its
+   * op's arguments says its module is older than the daemon (DR-0002 §4).
+   * Present once such a hello was served. */
+  sessionProtocol?: ProtocolVersion;
 }
 
 interface SessionEntry {
@@ -3616,7 +3618,10 @@ async function handleOneRequest(
     }
     const { request_id: requestId, op } = read.frame;
     daemon.log.warn(`request ${logToken(op) ?? "?"} from ${from} refused: ${why}`);
-    activeRequest.run({ conn, requestId }, () => sendErr(conn, ErrorCode.invalid_args, why));
+    const older = olderModuleText(conn);
+    activeRequest.run({ conn, requestId }, () =>
+      sendErr(conn, ErrorCode.invalid_args, older === undefined ? why : `${why}。${older}`),
+    );
     return;
   }
   const request = read.request;
@@ -3769,6 +3774,26 @@ const ACTIVITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
  * sender's: as large as the sender likes. */
 const REFUSAL_MAX_CHARS = 400;
 
+/** What a refusal of an op whose arguments do not read adds for a session
+ * whose connection named an older minor of the daemon's major (DR-0002 §4):
+ * the op is most likely in the shape of that module's version, which the
+ * daemon does not take, and a newer module is what makes it work. Undefined
+ * for any other connection. */
+function olderModuleText(conn: Conn): string | undefined {
+  const named = conn.identity?.role === "session" ? conn.sessionProtocol : undefined;
+  if (
+    named === undefined ||
+    named.major !== PROTOCOL_VERSION.major ||
+    named.minor >= PROTOCOL_VERSION.minor
+  ) {
+    return undefined;
+  }
+  return (
+    `この module は daemon より古い版 (protocol ${formatProtocol(named)}、daemon は ${formatProtocol(PROTOCOL_VERSION)}) なので、引数の形が合わない。` +
+    "/reload-plugins かセッションの再起動で module を新しくする"
+  );
+}
+
 function clipRefusal(summary: string): string {
   return summary.length <= REFUSAL_MAX_CHARS
     ? summary
@@ -3891,7 +3916,7 @@ async function nameModuleRun(
     runId: run.runId,
   };
   conn.moduleRun = runner;
-  conn.moduleProtocol = req.protocol;
+  conn.sessionProtocol = req.protocol;
   // The reply goes out before the facts are asked: the module reads the name
   // as taken before the first of the requests on its pipe.
   send(conn, { ok: true });
@@ -4255,7 +4280,7 @@ function handOverCwdWatches(daemon: Daemon): void {
   for (const conn of daemon.connections) {
     const runner = conn.moduleRun;
     if (runner === undefined || !daemon.watches.isCurrent(runner)) continue;
-    if (!takesWatches(conn.moduleProtocol)) continue;
+    if (!takesWatches(conn.sessionProtocol)) continue;
     if (liveRunOf(daemon, runner) === undefined) continue;
     const cwd = moduleCwdOf(conn);
     if (cwd !== "") runs.push({ runner, cwd });
@@ -4350,7 +4375,7 @@ function handOverParkedWatches(daemon: Daemon): void {
     for (const conn of daemon.connections) {
       const runner = conn.moduleRun;
       if (runner?.sid !== sid || !daemon.watches.isCurrent(runner)) continue;
-      if (!takesWatches(conn.moduleProtocol)) continue;
+      if (!takesWatches(conn.sessionProtocol)) continue;
       if (liveRunOf(daemon, runner) === undefined) continue;
       runners.push(runner);
     }
@@ -4414,6 +4439,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       conn.identity = newId;
       // pushes ev:"peers" itself.
       if (newId.role === "session") {
+        conn.sessionProtocol = req.protocol;
         registerSession(daemon, newId, client);
         took.timerLateMs = timerLate();
         const slow = slowHelloText(newId.sid, performance.now() - helloStarted, took);

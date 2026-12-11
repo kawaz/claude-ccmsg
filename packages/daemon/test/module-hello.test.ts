@@ -9,9 +9,11 @@
 // tests write as Claude Code writes one.
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  ErrorResponseSchema,
   jsonText,
   JsonObjectSchema,
   parseWith,
@@ -635,6 +637,95 @@ describe("the daemon's requests on a pipe", () => {
       user.close();
       await older.close();
       await newer.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+// DR-0002 §4: a session whose connection named an older minor of the
+// daemon's major is served, and an op of it whose arguments the daemon's
+// schema refuses is told that its module is older than the daemon, and what
+// makes it new. A refusal for another reason, and one to a connection that
+// named the daemon's own protocol, is the text it is without that.
+describe("the refusal of an op's arguments to a session of an older protocol", () => {
+  const OLDER = { major: PROTOCOL_VERSION.major, minor: PROTOCOL_VERSION.minor - 1 };
+  const NOTE = `この module は daemon より古い版 (protocol ${String(OLDER.major)}.${String(OLDER.minor)}、daemon は ${String(PROTOCOL_VERSION.major)}.${String(PROTOCOL_VERSION.minor)}) なので、引数の形が合わない。/reload-plugins かセッションの再起動で module を新しくする`;
+  /** A call of the tool `session` in a shape the daemon's schema refuses:
+   * the target named by a field the op does not have. */
+  const UNREADABLE = { op: "session_tool", call: { op: "restart", sid: NEXT } };
+
+  /** The refusal `reply` carries. */
+  function refusalOf(reply: Record<string, unknown>): { code: string; msg: string } {
+    const read = parseWith(ErrorResponseSchema, reply);
+    if (!read.ok) throw new Error(`not a refusal: ${JSON.stringify(reply)}`);
+    return read.value.error;
+  }
+
+  // 何を保証するか: 古い minor を名乗った module の pipe で、引数の検査で断られた
+  // op の断りの文には、module が古いことと新しくする方法が添えられる
+  test("a module that named an older minor is told its module is older", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    try {
+      expect((await pipe.ask(nameOf(SID, configDir, { protocol: OLDER }))).ok).toBe(true);
+      const refused = refusalOf(await pipe.ask(UNREADABLE));
+      expect(refused.code).toBe("invalid_args");
+      expect(refused.msg).toContain("call.session_id: Invalid key");
+      expect(refused.msg).toContain(NOTE);
+    } finally {
+      await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // 何を保証するか: daemon と同じ版を名乗った module には、同じ断りに案内を添えない
+  test("a module of the daemon's protocol is not told so", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    try {
+      expect((await pipe.ask(nameOf(SID, configDir))).ok).toBe(true);
+      const refused = refusalOf(await pipe.ask(UNREADABLE));
+      expect(refused.code).toBe("invalid_args");
+      expect(refused.msg).toContain("call.session_id: Invalid key");
+      expect(refused.msg).not.toContain("module は daemon より古い版");
+    } finally {
+      await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // 何を保証するか: daemon.sock の session role の hello で古い minor を名乗った
+  // 接続にも、引数の検査の断りに案内を添える。引数は読めて別の理由で断る op
+  // (invalid_args であっても) には添えない
+  test("a session's hello of an older minor: told on an unreadable op, not on another refusal", async () => {
+    const root = fs.realpathSync(os.tmpdir());
+    const ctx = await startInProcessDaemon({
+      config: { session_launcher: { launch_command: ["/usr/bin/true"], root_dirs: [root] } },
+    });
+    const c = await connect(ctx.sock);
+    try {
+      await c.requestOk({
+        op: "hello",
+        protocol: OLDER,
+        role: "session",
+        sid: SID,
+        cwd: "/tmp",
+      });
+      const unreadable = await c.requestRefusal(UNREADABLE);
+      expect(unreadable.error.code).toBe("invalid_args");
+      expect(unreadable.error.msg).toContain(NOTE);
+      const other = await c.requestError({
+        op: "session_tool",
+        call: {
+          op: "continue",
+          cwd: path.join(root, `ccmsg-no-such-dir-${String(process.pid)}`),
+          prompt: "p",
+        },
+      });
+      expect(other.error.code).toBe("invalid_args");
+      expect(other.error.msg).not.toContain("module は daemon より古い版");
+    } finally {
+      c.close();
       await stopInProcessDaemon(ctx);
     }
   });
