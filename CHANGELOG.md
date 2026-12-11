@@ -2,6 +2,12 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.530.0 <a id="v0.530.0"></a>
+
+2026-12-11
+
+- background の task (Monitor・Bash の `run_in_background`・非同期の Agent) と workflow の終了の通知を、`queue-operation` の行に加えて、Claude Code が印を付けた `user` の行と `queued_command` の行からも読むようにした (DR-0020 Addendum 2026-12-11)。通知がそれらの行にだけある時に、終わった task が Status タブで `running` のまま残っていたのを直す。同じ通知が複数の行にある時は最初に読んだ行で終了にし、終了の時刻は後戻りさせない
+
 ## v0.529.0 <a id="v0.529.0"></a>
 
 2026-12-11
