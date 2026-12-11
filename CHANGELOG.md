@@ -2,6 +2,13 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.532.0 <a id="v0.532.0"></a>
+
+2026-12-11
+
+- ccmsg の tool が入力を断る時、断りの文の後に「この会話の tool の説明は前の版のものかもしれない」と今の版の例を添えるようにした (DR-0039 §3)。Claude Code は ToolSearch で読み込んだ tool の説明を会話に記録して使い続けるので、module を新しくしても会話の中の説明は古いままになるため
+- tool `session` / `watch` / `agy` の断りで、必須の field が無い時に「書けない field」と逆の文が出ていたのを、「必要な field が無い」に直した。`session` に `sid` 等の前の版の名前を渡した時は「session の tool に無い field」と断る。protocol は 2.47
+
 ## v0.531.0 <a id="v0.531.0"></a>
 
 2026-12-11
