@@ -13,6 +13,9 @@
 #
 # It judges no cwd and answers no trust dialog: a setup that needs either (or
 # its own claude, or its own session names) writes its own launch command.
+# It does not open a session that is running now: a resume (or a continue that
+# became one) of a session ccmsg's peers lists is refused, so two processes do
+# not write one transcript (a fork of it is a new session and is let through).
 # What it refuses (no jq, hyoui or claude in PATH, a launch context that does
 # not come) it refuses before claude starts, exiting 2 with the reason on
 # standard error.
@@ -22,6 +25,10 @@ set -eu
 [[ -n ${BASH:-} ]] && { echo "ccmsg default launch command: run it with zsh" >&2; exit 2; }
 
 setopt extended_glob
+
+# The plugin's CLI. CCMSG_CLI names another (the tests', which answers peers
+# without a daemon); it is read here, before the cleaning below drops CCMSG_*.
+ccmsg_cli=${CCMSG_CLI:-${0:A:h:h:h:h}/bin/ccmsg}
 
 fail() { print -ru2 -- "ccmsg default launch command: $*"; exit 2 }
 
@@ -66,14 +73,14 @@ run=()
 # under that same id). A model or effort the input leaves out is the
 # session's, as the daemon fills a resume (DR-0018 §3.2): the daemon fills
 # none for a continue, and a resume it read nothing for comes without them.
-# A session that is running now is chosen as claude chooses it, and then two
-# processes write it.
+# A session that is running now is chosen as claude chooses it, and refused
+# below.
 if [[ $continue == true || ( -n $resume && ( -z $model || -z $effort ) ) ]]; then
   ask=()
   if [[ $continue == true ]]; then ask+=(--continue); else ask+=(--resume "$resume"); fi
   [[ -n $model ]] && ask+=(--model "$model")
   [[ -n $effort ]] && ask+=(--effort "$effort")
-  context=$("${run[@]}" "${0:A:h:h:h:h}/bin/ccmsg" launch-context "${ask[@]}") ||
+  context=$("${run[@]}" "$ccmsg_cli" launch-context "${ask[@]}") ||
     fail "ccmsg launch-context did not answer, so the session to carry on is not known"
   picked=$(jq -r '.session_id // empty' <<< "$context")
   keep_continue=$(jq -r '.keep_continue // empty' <<< "$context")
@@ -83,6 +90,18 @@ if [[ $continue == true || ( -n $resume && ( -z $model || -z $effort ) ) ]]; the
   fi
   [[ -z $model ]] && model=$(jq -r '.model // empty' <<< "$context")
   [[ -z $effort ]] && effort=$(jq -r '.effort // empty' <<< "$context")
+fi
+
+# A resume of a session that is running now would make two processes write its
+# transcript: refuse it, as the ccmsg peers of the config dir the session
+# belongs to say. A fork writes a new session, and a continue left as
+# `--continue` names none to ask about.
+if [[ -n $resume && $fork_session != true ]]; then
+  peers=$("${run[@]}" "$ccmsg_cli" peers) ||
+    fail "ccmsg peers did not answer, so it is not known whether session $resume is running"
+  if [[ -n $(jq -r --arg sid "$resume" '.peers[]? | select(.sid == $sid) | .sid' <<< "$peers") ]]; then
+    fail "session $resume is already running, so it is not opened again; to open it afresh, restart it"
+  fi
 fi
 
 # Each model's effort when none is given.

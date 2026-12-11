@@ -6,7 +6,9 @@
 // jq, hyoui or claude it refuses before claude starts. A continue starts as
 // the `--resume` of the session `ccmsg launch-context` names (a `--continue`
 // still when it says `--resume` would refuse that session), and a continue or
-// a resume without a model or an effort takes the session's.
+// a resume without a model or an effort takes the session's. A resume of a
+// session that ccmsg peers lists (it is running) is refused before claude
+// starts; the tests answer peers themselves, so no daemon is reached.
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -96,15 +98,34 @@ function mockPath(
   };
 }
 
+const PLUGIN_CLI = path.join(import.meta.dir, "../../../bin/ccmsg");
+
+/** A stand-in for the plugin's CLI (the script's CCMSG_CLI): `peers` prints
+ * `peers`'s JSON, the rest (launch-context) runs the real CLI. `peers` null
+ * makes `peers` fail, as a daemon that does not answer. */
+function ccmsgCli(peers: unknown): string {
+  const dir = fs.realpathSync(tmp("ccmsg-cli-"));
+  const bin = path.join(dir, "ccmsg");
+  const answer = path.join(dir, "peers.json");
+  fs.writeFileSync(answer, JSON.stringify(peers));
+  writeMockBin(
+    bin,
+    `#!/bin/sh\nif [ "$1" = peers ]; then ${peers === null ? "exit 1" : `cat ${JSON.stringify(answer)}; exit 0`}; fi\nexec ${JSON.stringify(PLUGIN_CLI)} "$@"\n`,
+  );
+  return bin;
+}
+
+/** `peers` is what `ccmsg peers` answers: nobody running by default. */
 async function runDefault(
   stdin: string,
   env: Record<string, string>,
+  peers: unknown = { ok: true, peers: [] },
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const proc = Bun.spawn([which("zsh"), "-f", DEFAULT_LAUNCH_COMMAND_SCRIPT], {
     stdin: new Blob([stdin]),
     stdout: "pipe",
     stderr: "pipe",
-    env,
+    env: { CCMSG_CLI: ccmsgCli(peers), ...env },
   });
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -418,5 +439,80 @@ describe("the built-in launch command, a continue and a resume", () => {
     expect(run.code).toBe(2);
     expect(run.stderr).toContain("ccmsg launch-context did not answer");
     expect(read(mock.hyouiArgs)).toBe("");
+  });
+});
+
+// A session that is running now is not opened again (two processes would
+// write its transcript): ccmsg peers decides.
+describe("the built-in launch command, a session that is running", () => {
+  const running = { ok: true, peers: [{ sid: OTHER_SID }, { sid: SID }] };
+  const elsewhere = { ok: true, peers: [{ sid: OTHER_SID }] };
+
+  async function launch(
+    input: Record<string, unknown>,
+    peers: unknown,
+    sessions: readonly string[] = [],
+  ): Promise<{ code: number; stderr: string; args: string }> {
+    const mock = mockPath();
+    sessions.forEach((sid, i) => writeSession(mock.cfg, mock.cwd, sid, i));
+    const run = await runDefault(
+      JSON.stringify({ cwd: mock.cwd, ...input }),
+      { PATH: mock.PATH, CLAUDE_CONFIG_DIR: mock.cfg },
+      peers,
+    );
+    return { code: run.code, stderr: run.stderr, args: read(mock.hyouiArgs) };
+  }
+
+  test("a resume of a running session is refused before claude starts", async () => {
+    const run = await launch({ resume: SID, model: "opus", effort: "low" }, running);
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain(`session ${SID} is already running`);
+    expect(run.stderr).toContain("restart");
+    expect(run.args).toBe("");
+  });
+
+  test("a resume of a session that is not running starts", async () => {
+    const run = await launch({ resume: SID, model: "opus", effort: "low" }, elsewhere);
+    expect(run.code).toBe(0);
+    expect(run.args).toBe(
+      `[run][--detached][--][claude][--model][opus][--effort][low][--resume][${SID}]`,
+    );
+  });
+
+  test("a continue that names a running session is refused", async () => {
+    const run = await launch({ continue: true }, running, [SID]);
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain(`session ${SID} is already running`);
+    expect(run.args).toBe("");
+  });
+
+  test("a continue that names a session that is not running starts", async () => {
+    const run = await launch({ continue: true }, elsewhere, [SID]);
+    expect(run.code).toBe(0);
+    expect(run.args).toContain(`[--resume][${SID}]`);
+  });
+
+  test("a continue that stays --continue names none to ask about", async () => {
+    const run = await launch({ continue: true, model: "opus" }, running);
+    expect(run.code).toBe(0);
+    expect(run.args).toBe(
+      "[run][--detached][--][claude][--model][opus][--effort][medium][--continue]",
+    );
+  });
+
+  test("a fork of a running session starts: it is a new session", async () => {
+    const run = await launch(
+      { resume: SID, fork_session: true, session_id: NEW_SID, model: "opus", effort: "low" },
+      running,
+    );
+    expect(run.code).toBe(0);
+    expect(run.args).toContain(`[--resume][${SID}][--fork-session]`);
+  });
+
+  test("peers that does not answer is refused, not taken as nobody running", async () => {
+    const run = await launch({ resume: SID, model: "opus", effort: "low" }, null);
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain("ccmsg peers did not answer");
+    expect(run.args).toBe("");
   });
 });

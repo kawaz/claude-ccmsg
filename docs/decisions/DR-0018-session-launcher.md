@@ -284,7 +284,7 @@ session role (エージェント) からの `session_launch` を受理する。
 ## 7. 未確定
 
 - **response の `timed_out`**: timeout の SIGTERM (`exit_code: 143`) と起動コマンド自身の終了 143 を応答上で区別できない (`daemon.log` には `timed_out=true` を記録)。対話 claude 起動後の timeout で `session_id` が返らない点も含め、実害が出たら追加を検討する
-- **稼働中セッションへの `resume` / `continue`**: 同一 transcript へ 2 プロセスが書き込むことになる。現状は daemon で止めず (§2.3) tool description で注意喚起するに留めているが、起動コマンドまたは daemon で止めるべきかは未決
+- **稼働中セッションへの `resume` / `continue`**: 同一 transcript へ 2 プロセスが書き込むことになる。daemon では止めず (§2.3) tool description で注意喚起し、組み込み起動コマンドが `ccmsg peers` に載る sid の `resume` を拒否する (kawaz 2026-12-11、[launch-command](../design/launch-command.md) 「continue」)。fork と `--continue` のままの起動は対象外。独自の起動コマンドと daemon で止めるかは未決
 - **エージェント起動 `prompt` への発信者印**: 起動先でユーザ発言扱いになる (§3.8) ため、本文先頭に `ccmsg:<sid> から:` 相当の印 (DR-0039 §6 同型) を付けるかは未決 (起動コマンドが `CCMSG_LAUNCH_REQUESTED_BY` を見て付与可能)
 - **model が description の組み合わせ規則を守るか**: input schema に組み合わせ制約がない (§3.7) ため実モデルでの順守率は未観測 (違反時は handler 入口で短いエラーを返す)
 

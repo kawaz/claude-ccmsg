@@ -95,7 +95,7 @@ daemon が起動コマンドの環境に上書きする変数。`clean_env` / `k
 - **セッション選択**: `ccmsg launch-context --continue` を実行する (対話の claude を起動するため `--print` は付けない)。claude と同一環境 (`CLAUDE_CONFIG_DIR`、未設定時は `~/.claude`。cwd の `.envrc` で変わる場合はその適用後) かつ起動 cwd で実行し、stdout の 1 行 JSON から `session_id` を得る
 - **継続対象が無い場合**: `session_id` が返らなければ `--continue` のまま渡し、claude 自身にエラー (`No conversation found to continue`) で終了させる。claude の挙動を起動コマンド側で模倣しない
 - **選択アルゴリズム**: Claude Code 2.1.326 での実測に基づく ([findings 2026-11-17-claude-continue-session-pick-empirical](../findings/2026-11-17-claude-continue-session-pick-empirical.md))。将来 claude の選択規則が変わっても `--resume` で明示指定するため、選んだ id と別セッションが起動することはない (変わりうるのは `--continue` の選択結果との一致のみ)
-- **稼働中セッションの扱い**: 実行中セッションも選択対象になる (claude の `--continue` と同じ)。その場合、同一 id のプロセスが 2 つ起動し同じ transcript へ書き込む
+- **稼働中セッションの扱い**: 実行中セッションも選択対象になる (claude の `--continue` と同じ)。ただし組み込み起動コマンドは、`resume` (`continue` が `--resume` に置き換わった場合を含む) の対象が `ccmsg peers` に載っている (稼働中) なら、同一 transcript への二重書き込みを避けて起動せず終了コード 2 で拒否し、「既に動いているので開かない、開き直すなら restart を使う」旨を stderr に出す。`--continue` のまま渡す場合 (対象を決められない・`keep_continue`) と fork (`fork_session`) は対象外。`ccmsg peers` が答えない時も拒否する
 
 ### `keep_continue` の扱い
 
