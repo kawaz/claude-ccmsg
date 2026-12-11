@@ -124,77 +124,61 @@ export interface Box {
   right: number;
 }
 
-/** The gap between a bubble and the 💬 put beside it (at its right or left). */
-const LEFT_GAP = 4;
+/** The gap between a choice and the 💬 put by it, and between the 💬 and
+ * the edges of what is seen. */
+const GAP = 4;
 
-/** Where the 💬 of a choice goes (DR-0062 §3): outside the
- * bubble, at the middle of the choice's height, so that the system's menu of
- * the choice (above or below it) and the handles at its ends do not cover
- * it. Its column is just right of the bubble (a gap away from its right
- * edge), no further right than the item's right end (on a wide screen the
- * item's right end is far from a bubble that stops in the middle), when the
- * button fits between the bubble and the item's right end;
- * else, when it fits at the bubble's left (a bubble on the person's side),
- * just left of the bubble; else (no room either side) the right end of the
- * item, over the bubble. Of a choice taller than what is seen, the middle of
- * what is seen of it. What is in the way in that column (`avoid`: what
- * floats over the Timeline) is not covered: the button goes to the nearest
- * place free of it, off the choice's middle if need be. The item's top right
- * controls (「jsonl ☆」, `under`) are not covered either, and the button
- * stays below them (not up in the item before). Null when none of the choice
- * is seen, or no place is free.
- * `size` is the buttons' width, `height` their height (the side of one
- * button when absent): the 💬 and the btw stand one above the other. */
+/** Which end of a choice the person finished it at: its `end` (chosen going
+ * down or right, the selection's focus after its anchor) or its `start`
+ * (chosen going up or left). */
+export type ChoiceEnd = "start" | "end";
+
+/** Where the 💬 of a choice goes (DR-0062 §3): by the end the person
+ * finished the choice at, outside it — under the line of its end when
+ * finished there, above the line of its start when finished there — its
+ * middle at that end's column. Kept inside what is seen (`seen`) when that
+ * end is near or past its edges. When what floats over the page (`avoid`)
+ * is there, at the other end instead. Null when none of the choice is seen,
+ * or both ends are covered.
+ * `choice` is the choice's boxes in the order of its text, as a Range's
+ * getClientRects gives them for a choice that starts and ends inside text
+ * (its first box where it starts, its last where it ends). `size` is the
+ * button's side. */
 export function choiceButtonPlace(input: {
   choice: readonly Box[];
-  item: Box;
-  bubble: Box;
+  finishedAt: ChoiceEnd;
   seen: Box;
   avoid?: readonly Box[];
-  under?: readonly Box[];
   size: number;
-  height?: number;
 }): { left: number; top: number } | null {
-  const { choice, item, bubble, seen, size } = input;
-  const height = input.height ?? size;
-  if (choice.length === 0) return null;
-  const top = Math.max(Math.min(...choice.map((box) => box.top)), seen.top);
-  const bottom = Math.min(Math.max(...choice.map((box) => box.bottom)), seen.bottom);
-  if (bottom <= top) return null;
-  const rightRoom = item.right - bubble.right;
-  const leftRoom = bubble.left - item.left;
-  const left =
-    rightRoom >= size
-      ? Math.min(bubble.right + LEFT_GAP, item.right - size)
-      : leftRoom < size + LEFT_GAP
-        ? item.right - size
-        : bubble.left - LEFT_GAP - size;
-  // The stretches of the column's height free of what is in the way.
-  const blocked = [
-    ...(input.avoid ?? []),
-    // Field by field: a DOMRect's fields are its prototype's, not its own.
-    ...(input.under ?? []).map((box) => ({
-      top: Number.NEGATIVE_INFINITY,
-      bottom: box.bottom,
-      left: box.left,
-      right: box.right,
-    })),
-  ]
-    .filter((box) => box.left < left + size && box.right > left && box.bottom > box.top)
-    .toSorted((a, b) => a.top - b.top);
-  const free: Array<{ from: number; to: number }> = [];
-  let from = seen.top;
-  for (const box of blocked) {
-    if (box.top > from) free.push({ from, to: Math.min(box.top, seen.bottom) });
-    from = Math.max(from, box.bottom);
+  const { choice, seen, size } = input;
+  const first = choice[0];
+  const last = choice.at(-1);
+  if (first === undefined || last === undefined) return null;
+  if (!choice.some((box) => box.bottom > seen.top && box.top < seen.bottom)) return null;
+  const inside = (value: number, low: number, high: number): number =>
+    Math.max(low, Math.min(value, high));
+  const placeAt = (end: ChoiceEnd): { left: number; top: number } => {
+    const x = end === "end" ? last.right : first.left;
+    const y = end === "end" ? last.bottom + GAP : first.top - GAP - size;
+    return {
+      left: inside(x - size / 2, seen.left + GAP, seen.right - GAP - size),
+      top: inside(y, seen.top + GAP, seen.bottom - GAP - size),
+    };
+  };
+  // Field by field: a DOMRect's fields are its prototype's, not its own.
+  const covered = (at: { left: number; top: number }): boolean =>
+    (input.avoid ?? []).some(
+      (box) =>
+        box.left < at.left + size &&
+        box.right > at.left &&
+        box.top < at.top + size &&
+        box.bottom > at.top,
+    );
+  const ends: ChoiceEnd[] = input.finishedAt === "end" ? ["end", "start"] : ["start", "end"];
+  for (const end of ends) {
+    const at = placeAt(end);
+    if (!covered(at)) return at;
   }
-  if (from < seen.bottom) free.push({ from, to: seen.bottom });
-  const want = (top + bottom) / 2 - height / 2;
-  let best: number | null = null;
-  for (const stretch of free) {
-    if (stretch.to - stretch.from < height) continue;
-    const at = Math.min(Math.max(want, stretch.from), stretch.to - height);
-    if (best === null || Math.abs(at - want) < Math.abs(best - want)) best = at;
-  }
-  return best === null ? null : { left, top: best };
+  return null;
 }

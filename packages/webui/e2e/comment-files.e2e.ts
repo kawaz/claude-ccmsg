@@ -1,6 +1,7 @@
 // A comment on a quote in a file in a real browser (DR-0062 §2, §3, §12, §13,
-// P9, P20): choosing text in the Files tab's source brings a 💬 out over the
-// right end of the view's text at the middle of the choice's height; pressing
+// P9, P20): choosing text in the Files tab's source brings a 💬 out outside
+// the choice by the end it was finished at (under the line of its end, its
+// middle at the end's column); pressing
 // it opens the comment form (over the Files tab) with the file, its line and
 // the text chosen in its head; saving keeps a comment whose anchor is the
 // quote in the file (its path relative to the cwd, the view, the text and
@@ -163,25 +164,25 @@ for (const engine of BROWSERS) {
         await choose(page, words);
         const button = page.getByRole("button", { name: "選んだ箇所にコメントする" });
         await button.waitFor();
-        // Over the right end of the view's text, at the middle of the
-        // choice's height.
+        // Outside the choice by the end it was finished at (chosen going
+        // forward: its end): under the line of its end, its middle at the
+        // end's column (DR-0062 §3, kawaz 2026-12-11).
         const place = await page.evaluate(() => {
-          const chosen = document.getSelection()?.getRangeAt(0).getBoundingClientRect();
-          const body = document.querySelector(".viewer-body");
-          const at = document.querySelector(".tl-comment-choice-bar")?.getBoundingClientRect();
-          if (!chosen || !body || !at) return null;
-          const box = body.getBoundingClientRect();
+          const boxes = document.getSelection()?.getRangeAt(0).getClientRects();
+          const last = boxes?.[boxes.length - 1];
+          const at = document.querySelector(".tl-comment-choice")?.getBoundingClientRect();
+          if (!last || !at) return null;
           return {
-            middle: chosen.top + chosen.height / 2,
-            atMiddle: at.top + at.height / 2,
-            atRight: at.right,
-            textRight: box.left + body.clientLeft + body.clientWidth,
+            endRight: last.right,
+            endBottom: last.bottom,
+            atCenter: at.left + at.width / 2,
+            atTop: at.top,
           };
         });
         expect(place).not.toBeNull();
         if (place === null) return;
-        expect(Math.abs(place.atMiddle - place.middle)).toBeLessThan(2);
-        expect(Math.abs(place.atRight - place.textRight)).toBeLessThan(2);
+        expect(Math.abs(place.atCenter - place.endRight)).toBeLessThan(2);
+        expect(Math.abs(place.atTop - (place.endBottom + 4))).toBeLessThan(2);
 
         await button.click();
         const form = page.getByRole("dialog", { name: "コメントを書く" });

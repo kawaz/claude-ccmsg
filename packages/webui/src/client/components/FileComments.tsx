@@ -1,5 +1,5 @@
 // Comments on a quote in a file the Files tab shows (DR-0062 §2, §3, §12,
-// P20, P26, P31): the 💬 beside a choice made in the file's source or its
+// P20, P26, P31): the 💬 by a choice made in the file's source or its
 // markdown preview (FileChoiceButton), the comments on it found again in what
 // the file holds now, highlighted, with a 💬 after each (FileQuoteMarks), and
 // the comment form while one on a file is open (FileCommentFormFloat).
@@ -16,7 +16,7 @@ import { useContext, useLayoutEffect, useMemo, useRef, useState } from "preact/h
 import { rememberedTimelinePosition } from "../navigation.ts";
 import { timelineHref } from "../locator.ts";
 import type { CommentAnchor, CommentRecord, FileAnchor } from "@ccmsg/protocol";
-import { choiceButtonPlace, type Box } from "../comment-quote.ts";
+import { choiceButtonPlace, type Box, type ChoiceEnd } from "../comment-quote.ts";
 import { commentSelectionKey } from "../comment-view.ts";
 import {
   findPreviewQuote,
@@ -35,14 +35,15 @@ import { formNearOf, SessionCommentsContext, writtenAnchorOf } from "./timeline/
 import {
   boxesOf,
   BUTTON_SIZE,
-  CHOICE_BAR_HEIGHT,
   ChoiceButton,
   drawnTextOfAll,
+  finishedAtOf,
   floatingBoxes,
   offsetAt,
   rangeIn,
   sameMarks,
   setQuoteRanges,
+  textRangeIn,
   type DrawnText,
   type QuoteMark,
 } from "./timeline/comment-quotes.tsx";
@@ -311,7 +312,9 @@ export function FileQuoteMarks({
 }
 
 /** What of `region` is seen: within the viewer's scroller under its header,
- * within what the screen shows (the keyboard of a phone takes the rest). */
+ * within what the screen shows (the keyboard of a phone takes the rest), and
+ * across, the inner box that holds its text (inside the scroller, before a
+ * scroll bar of its own). */
 function seenOf(region: Element): Box {
   const win = region.ownerDocument.defaultView;
   const viewport = win?.visualViewport;
@@ -321,45 +324,35 @@ function seenOf(region: Element): Box {
   const own = region.getBoundingClientRect();
   const top = viewport?.offsetTop ?? 0;
   const bottom = top + (viewport?.height ?? win?.innerHeight ?? 0);
+  const scrollerRight =
+    scroller === null || box === undefined
+      ? own.right
+      : box.left + scroller.clientLeft + scroller.clientWidth;
   return {
     top: Math.max(header?.bottom ?? box?.top ?? top, own.top, top),
     bottom: Math.min(box?.bottom ?? bottom, own.bottom, bottom),
-    left: own.left,
-    right: own.right,
+    left: Math.max(own.left, box?.left ?? own.left),
+    right: Math.min(own.left + region.clientLeft + region.clientWidth, scrollerRight),
   };
 }
 
-/** The inner box of `region` that holds its text: its right end inside the
- * viewer's scroller and before a scroll bar of its own. */
-function textBoxOf(region: Element): Box {
-  const own = region.getBoundingClientRect();
-  const scroller = region.closest(".file-viewer");
-  const scrollerRight =
-    scroller === null
-      ? own.right
-      : scroller.getBoundingClientRect().left + scroller.clientLeft + scroller.clientWidth;
-  const right = Math.min(own.left + region.clientLeft + region.clientWidth, scrollerRight);
-  return { top: own.top, bottom: own.bottom, left: own.left, right };
-}
-
-/** A choice made in a file's view, and the quote a comment on it is on. */
+/** A choice made in a file's view, the quote a comment on it is on, the
+ * text chosen in it (textRangeIn) and the end it was finished at. */
 interface FileChosen {
   range: Range;
+  text: Range;
+  finishedAt: ChoiceEnd;
   quote: NonNullable<ReturnType<typeof sourceQuoteOf>>;
 }
 
 let fileChoiceSeq = 0;
 
-/** The 💬 beside a choice made in the file `path` shown as `view` in
- * `region` (DR-0062 §3, P9): pressing it opens the comment form on the quote
- * (a quote in a file: its path, the view, the text and what is around it, its
- * lines and column). A file has no bubble, so the button is over the right
- * end of the view's text, at the middle of the choice's height as in the
- * Timeline (the system's menu of the choice is above or below it, and its
- * handles at its ends), off what floats over the tab (the session's input,
- * the comment form) and off the text chosen: a choice that reaches the right
- * end there (a line filled to the end, a phone's narrow preview) has it at
- * the nearest place above or below it in that column. */
+/** The 💬 by a choice made in the file `path` shown as `view` in `region`
+ * (DR-0062 §3, P9): pressing it opens the comment form on the quote (a quote
+ * in a file: its path, the view, the text and what is around it, its lines
+ * and column). As in the Timeline, it is outside the choice by the end it
+ * was finished at (choiceButtonPlace), inside what of the view is seen, off
+ * what floats over the tab (the session's input, the comment form). */
 export function FileChoiceButton({
   region,
   view,
@@ -384,33 +377,32 @@ export function FileChoiceButton({
         const range = selection.getRangeAt(0);
         if (!region.contains(range.commonAncestorContainer)) return null;
         const { drawn, quoteOf } = viewOf(region, view, content);
-        const quote = quoteOf(
-          offsetAt(drawn, range.startContainer, range.startOffset),
-          offsetAt(drawn, range.endContainer, range.endOffset),
-        );
-        return quote === null ? null : { range: range.cloneRange(), quote };
+        const start = offsetAt(drawn, range.startContainer, range.startOffset);
+        const end = offsetAt(drawn, range.endContainer, range.endOffset);
+        const quote = quoteOf(start, end);
+        if (quote === null) return null;
+        return {
+          range: range.cloneRange(),
+          text: textRangeIn(drawn, start, end) ?? range.cloneRange(),
+          finishedAt: finishedAtOf(selection, range),
+          quote,
+        };
       }}
-      place={(chosen) => {
-        const text = textBoxOf(region);
-        const choice = boxesOf(chosen.range);
-        return choiceButtonPlace({
-          choice,
-          item: text,
-          bubble: text,
+      place={(chosen) =>
+        choiceButtonPlace({
+          choice: boxesOf(chosen.text),
+          finishedAt: chosen.finishedAt,
           seen: seenOf(region),
-          // Over the text, the button keeps off the text chosen too.
-          avoid: [...floatingBoxes(region.ownerDocument), ...choice],
+          avoid: floatingBoxes(region.ownerDocument),
           size: BUTTON_SIZE,
-          height: CHOICE_BAR_HEIGHT,
-        });
-      }}
-      press={(chosen, btw) => {
+        })
+      }
+      press={(chosen) => {
         fileChoiceSeq += 1;
         openForm(
           {
             key: `f:${path}#${String(fileChoiceSeq)}`,
             anchor: { kind: "file", path, view, ...chosen.quote },
-            btw,
           },
           null,
           formNearOf(chosen.range.getBoundingClientRect(), "chosen"),

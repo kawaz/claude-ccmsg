@@ -13346,17 +13346,12 @@ button.tl-comment-label {
   content: none;
 }
 
-/* 範囲選択の 💬 / btw ツールバー (SelectionToolbar、DR-0062 §3)。項目右の「jsonl ☆」帯で
- * 選択範囲の縦中央に縦並び配置する (位置は JS 計算、44px 角)。文字は返信と同様に
- * CSS content で描画し、z-index は項目操作・ツールバーより上、入力パネルより下。 */
-.tl-comment-choice-bar {
-  position: fixed;
-  display: flex;
-  flex-direction: column;
-  z-index: calc(var(--z-composer) - 1);
-}
-
+/* 範囲選択の 💬 (SelectionToolbar・FileChoiceButton、DR-0062 §3)。選択を終えた側の端の外
+ * (下へ終えたら終わりの行の下、上へ終えたら始まりの行の上) に置く (位置は JS 計算、44px 角)。
+ * 文字は返信と同様に CSS content で描画し、z-index は項目操作・ツールバーより上、入力パネルより下。 */
 .tl-comment-choice {
+  position: fixed;
+  z-index: calc(var(--z-composer) - 1);
   width: 44px;
   height: 44px;
   padding: 0;
@@ -13377,15 +13372,6 @@ button.tl-comment-label {
 
 .tl-comment-choice::before {
   content: "💬";
-}
-
-.tl-comment-choice-btw {
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-}
-
-.tl-comment-choice-btw::before {
-  content: "btw";
 }
 
 /* 範囲ハイライト (P31): 検索ハイライト (原色) と重なっても判別できるよう、

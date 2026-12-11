@@ -4,11 +4,11 @@
 //     (空白のみの選択は無効)
 //   - 再探索は現在テキストから引用文字列と前後コンテキストで行う: 位置ずれや空白/改行差を吸収し、
 //     同一文字列が複数ある場合は前後コンテキストで一意に絞る (絞れなければ不採用、1 か所なら採用)
-//   - 範囲選択の 💬 ボタンはバブル外の選択範囲垂直中央へ配置する: バブル右に空きがあれば項目右端、
-//     なければ左空きに配置 (右寄せバブル)、両方空きがあれば右、どちらもなければ項目右端。
-//     ビューポートより高い選択では可視部分の中央に置き、可視範囲外なら置かない
-//   - 同一列の障害物 (FAB・入力パネル・コメントフォーム・右パネルつまみ・右上の「jsonl ☆」) との
-//     重なりを避け、空き領域内で中央に最も近い位置へ配置する (右上コントロール付近では上へ逃げず下に置く)
+//   - 範囲選択の 💬 ボタンは選択を終えた側の端に置く: 下へ終えたら終わりの行の下、上へ終えたら
+//     始まりの行の上で、横は終えた端の点を真ん中にする。見えている所の端に近ければ内側に寄せ、
+//     選択がどこも見えていなければ置かない
+//   - 終えた側に浮いている物 (FAB・入力パネル・コメントフォーム等) があれば反対の端に置き、
+//     両方とも覆われていれば置かない
 import { describe, expect, test } from "bun:test";
 import { choiceButtonPlace, choiceIn, findQuote } from "../src/client/comment-quote.ts";
 
@@ -105,186 +105,112 @@ class RectLike {
 }
 
 describe("choiceButtonPlace", () => {
-  const item = { top: 0, bottom: 2000, left: 0, right: 1000 };
-  // A bubble on the agent's side: room at its right, its right edge near the
-  // item's right end, so the button's column is the item's right end (the
-  // place cases below are about the column's height, not its left).
-  const bubble = { top: 0, bottom: 2000, left: 0, right: 960 };
   const seen = { top: 100, bottom: 900, left: 0, right: 1000 };
-  const line = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 500 });
+  const size = 44;
+  // A choice of two lines: it starts in the middle of the first and ends in
+  // the second.
+  const twoLines = [
+    { top: 300, bottom: 320, left: 100, right: 600 },
+    { top: 320, bottom: 340, left: 0, right: 200 },
+  ];
 
-  // Just right of the bubble, not at the item's far right end (kawaz
-  // 2026-12-01: on a wide screen the item's right end is far from a bubble
-  // that stops in the middle); no further right than the item's right end.
-  test("just right of the bubble, no further right than the item's right end", () => {
-    const narrow = { top: 0, bottom: 2000, left: 0, right: 700 };
-    expect(
-      choiceButtonPlace({ choice: [line(300, 340)], item, bubble: narrow, seen, size: 44 }),
-    ).toEqual({ left: 704, top: 298 });
-    // Its right edge near the item's right end: at the item's right end.
-    const near = { top: 0, bottom: 2000, left: 0, right: 940 };
-    expect(
-      choiceButtonPlace({ choice: [line(300, 340)], item, bubble: near, seen, size: 44 }),
-    ).toEqual({ left: 944, top: 298 });
-    expect(
-      choiceButtonPlace({
-        choice: [line(300, 340)],
-        item,
-        bubble: { ...near, right: 955 },
-        seen,
-        size: 44,
-      }),
-    ).toEqual({ left: 956, top: 298 });
-  });
-
-  test("at the right end of the item, the middle of the choice's height", () => {
-    expect(
-      choiceButtonPlace({
-        choice: [
-          { top: 300, bottom: 320, left: 100, right: 600 },
-          { top: 320, bottom: 340, left: 0, right: 200 },
-        ],
-        item,
-        bubble,
-        seen,
-        size: 44,
-      }),
-    ).toEqual({ left: 956, top: 298 });
-  });
-
-  // 💬 の下に btw を並べた 2 段の高さでも、2 段の縦の真ん中が選択範囲の縦の真ん中に来る。
-  test("the 💬 above the btw: their middle at the middle of the choice's height", () => {
-    expect(
-      choiceButtonPlace({ choice: [line(300, 340)], item, bubble, seen, size: 44, height: 88 }),
-    ).toEqual({ left: 956, top: 276 });
-    // Near what is seen's bottom, both stay seen.
-    expect(
-      choiceButtonPlace({ choice: [line(880, 900)], item, bubble, seen, size: 44, height: 88 }),
-    ).toEqual({ left: 956, top: 812 });
-  });
-
-  test("a bubble on the person's side (no room at its right): just left of it; room both sides: right", () => {
-    const right = { top: 0, bottom: 2000, left: 600, right: 1000 };
-    expect(
-      choiceButtonPlace({ choice: [line(300, 340)], item, bubble: right, seen, size: 44 }),
-    ).toEqual({ left: 552, top: 298 });
-    const middle = { top: 0, bottom: 2000, left: 300, right: 700 };
-    expect(
-      choiceButtonPlace({ choice: [line(300, 340)], item, bubble: middle, seen, size: 44 }),
-    ).toEqual({ left: 704, top: 298 });
-    // No room either side (a task-notification's fields): over the bubble at
-    // the item's right end.
-    expect(
-      choiceButtonPlace({ choice: [line(300, 340)], item, bubble: item, seen, size: 44 }),
-    ).toEqual({ left: 956, top: 298 });
-  });
-
-  test("a choice taller than what is seen: the middle of what is seen of it", () => {
-    expect(choiceButtonPlace({ choice: [line(-500, 1500)], item, bubble, seen, size: 44 })).toEqual(
-      { left: 956, top: 478 },
-    );
-    // Its lower part seen: the middle of that part.
-    expect(choiceButtonPlace({ choice: [line(0, 300)], item, bubble, seen, size: 44 })).toEqual({
-      left: 956,
-      top: 178,
+  // 下へ選び終えたら、選択の終わりの行の下に、終わりの点を横の真ん中にして置く。
+  test("finished going down: under the line of its end, its middle at the end's column", () => {
+    expect(choiceButtonPlace({ choice: twoLines, finishedAt: "end", seen, size })).toEqual({
+      left: 178,
+      top: 344,
     });
   });
 
-  test("none of the choice seen: nowhere", () => {
+  // 上へ選び終えたら、選択の始まりの行の上に、始まりの点を横の真ん中にして置く。
+  test("finished going up: above the line of its start, its middle at the start's column", () => {
+    expect(choiceButtonPlace({ choice: twoLines, finishedAt: "start", seen, size })).toEqual({
+      left: 78,
+      top: 252,
+    });
+  });
+
+  // 端の点が画面の右端・左端に近い時は、はみ出さないよう内側に寄せる (縦はそのまま)。
+  test("an end near the right or left edge: kept inside what is seen", () => {
+    const right = [{ top: 300, bottom: 320, left: 700, right: 990 }];
+    expect(choiceButtonPlace({ choice: right, finishedAt: "end", seen, size })).toEqual({
+      left: 952,
+      top: 324,
+    });
+    const left = [{ top: 300, bottom: 320, left: 5, right: 300 }];
+    expect(choiceButtonPlace({ choice: left, finishedAt: "start", seen, size })).toEqual({
+      left: 4,
+      top: 252,
+    });
+  });
+
+  // 右端まで折り返した複数行の選択 (Files のプレビュー): 右端ではなく終わりの行の下、
+  // 終わりの点の下に置き、選んだ文字に被らない。
+  test("a choice of several lines wrapped to the right end: under its last line, not over it", () => {
+    const wrapped = [
+      { top: 300, bottom: 320, left: 400, right: 1000 },
+      { top: 320, bottom: 340, left: 0, right: 1000 },
+      { top: 340, bottom: 360, left: 0, right: 250 },
+    ];
+    expect(choiceButtonPlace({ choice: wrapped, finishedAt: "end", seen, size })).toEqual({
+      left: 228,
+      top: 364,
+    });
+    expect(choiceButtonPlace({ choice: wrapped, finishedAt: "start", seen, size })).toEqual({
+      left: 378,
+      top: 252,
+    });
+  });
+
+  // 終わりの点が見えている所の下端・上端に近い時、見えている所の外に出さず内側に寄せる。
+  // 終わりの点が見えている所の外 (長い選択) でも、選択の一部が見えていれば内側に置く。
+  test("an end near or past the bottom or top of what is seen: kept inside it", () => {
+    const low = [{ top: 860, bottom: 880, left: 0, right: 300 }];
+    expect(choiceButtonPlace({ choice: low, finishedAt: "end", seen, size })).toEqual({
+      left: 278,
+      top: 852,
+    });
+    const high = [{ top: 110, bottom: 130, left: 300, right: 600 }];
+    expect(choiceButtonPlace({ choice: high, finishedAt: "start", seen, size })).toEqual({
+      left: 278,
+      top: 104,
+    });
+    const tall = [
+      { top: 500, bottom: 520, left: 0, right: 1000 },
+      { top: 1480, bottom: 1500, left: 0, right: 400 },
+    ];
+    expect(choiceButtonPlace({ choice: tall, finishedAt: "end", seen, size })).toEqual({
+      left: 378,
+      top: 852,
+    });
+  });
+
+  test("none of the choice seen, or no choice: nowhere", () => {
+    const below = [{ top: 950, bottom: 980, left: 0, right: 300 }];
+    expect(choiceButtonPlace({ choice: below, finishedAt: "end", seen, size })).toBeNull();
+    expect(choiceButtonPlace({ choice: [], finishedAt: "end", seen, size })).toBeNull();
+  });
+
+  // 終わりの側に浮いている物 (FAB・入力のパネル・コメントのフォーム等) があれば、反対の端の外側に
+  // 置く。両方とも覆われていれば置かない。DOMRect の欄はプロトタイプの getter (自身の欄でない)。
+  test("what floats over the finishing end: the other end instead; both covered: nowhere", () => {
+    const fab = new RectLike(150, 330, 56, 56);
     expect(
-      choiceButtonPlace({ choice: [line(950, 980)], item, bubble, seen, size: 44 }),
+      choiceButtonPlace({ choice: twoLines, finishedAt: "end", seen, avoid: [fab], size }),
+    ).toEqual({ left: 78, top: 252 });
+    const panel = { top: 240, bottom: 400, left: 0, right: 1000 };
+    expect(
+      choiceButtonPlace({ choice: twoLines, finishedAt: "end", seen, avoid: [panel], size }),
     ).toBeNull();
-    expect(choiceButtonPlace({ choice: [], item, bubble, seen, size: 44 })).toBeNull();
-  });
-
-  test("what floats over the band's bottom (the input's button) keeps the button above it, off the middle if need be", () => {
-    const fab = { top: 820, bottom: 876, left: 940, right: 996 };
-    expect(
-      choiceButtonPlace({ choice: [line(830, 850)], item, bubble, seen, avoid: [fab], size: 44 }),
-    ).toEqual({ left: 956, top: 776 });
-    expect(
-      choiceButtonPlace({ choice: [line(700, 820)], item, bubble, seen, avoid: [fab], size: 44 }),
-    ).toEqual({ left: 956, top: 738 });
-    // Not in the column: no matter.
+    // Away from it: no matter.
     expect(
       choiceButtonPlace({
-        choice: [line(830, 850)],
-        item,
-        bubble,
+        choice: twoLines,
+        finishedAt: "end",
         seen,
-        avoid: [{ ...fab, left: 100, right: 156 }],
-        size: 44,
+        avoid: [new RectLike(900, 800, 56, 56)],
+        size,
       }),
-    ).toEqual({ left: 956, top: 818 });
-  });
-
-  test("the item's 「jsonl ☆」 at its top: a choice at the item's head puts the button below them", () => {
-    const corner = { top: 200, bottom: 220, left: 930, right: 1000 };
-    expect(
-      choiceButtonPlace({
-        choice: [line(205, 225)],
-        item: { ...item, top: 200 },
-        bubble,
-        seen,
-        under: [corner],
-        size: 44,
-      }),
-    ).toEqual({ left: 956, top: 220 });
-    // As the page gives them: a DOMRect's fields are its prototype's getters,
-    // not its own (a spread of one is empty).
-    expect(
-      choiceButtonPlace({
-        choice: [line(205, 225)],
-        item: { ...item, top: 200 },
-        bubble,
-        seen,
-        under: [new RectLike(930, 200, 70, 20)],
-        size: 44,
-      }),
-    ).toEqual({ left: 956, top: 220 });
-    // Below them even when above is nearer (not up in the item before).
-    expect(
-      choiceButtonPlace({
-        choice: [line(200, 212)],
-        item: { ...item, top: 200 },
-        bubble,
-        seen,
-        under: [{ ...corner, top: 200, bottom: 240 }],
-        size: 44,
-      }),
-    ).toEqual({ left: 956, top: 240 });
-  });
-
-  test("a handle in the middle of the band (the side panel's): the nearest place free of it", () => {
-    const handle = { top: 420, bottom: 480, left: 980, right: 1000 };
-    // The choice's middle a little above the handle: above it.
-    expect(
-      choiceButtonPlace({
-        choice: [line(420, 440)],
-        item,
-        bubble,
-        seen,
-        avoid: [handle],
-        size: 44,
-      }),
-    ).toEqual({ left: 956, top: 376 });
-    // A little below: below it.
-    expect(
-      choiceButtonPlace({
-        choice: [line(470, 490)],
-        item,
-        bubble,
-        seen,
-        avoid: [handle],
-        size: 44,
-      }),
-    ).toEqual({ left: 956, top: 480 });
-  });
-
-  test("a short choice at the edge of what is seen keeps the button inside it", () => {
-    expect(choiceButtonPlace({ choice: [line(100, 110)], item, bubble, seen, size: 44 })).toEqual({
-      left: 956,
-      top: 100,
-    });
+    ).toEqual({ left: 178, top: 344 });
   });
 });

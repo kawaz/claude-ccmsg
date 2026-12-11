@@ -1,7 +1,7 @@
 // A comment on a quote of a response in a real browser (DR-0062 §2, §3, §12,
-// P31): choosing text in a response's markdown brings a 💬 out in the band at
-// the right of the item, outside the bubble, at the middle of the choice's
-// height; pressing it opens the comment form with the text chosen in its
+// P31): choosing text in a response's markdown brings a 💬 out (no btw)
+// outside the choice by the end it was finished at (under the line of its
+// end, its middle at the end's column); pressing it opens the comment form with the text chosen in its
 // head; saving keeps a comment whose anchor is the quote (the row's uuid,
 // the response's start, the text chosen and the characters around it); and
 // the response then shows the quote highlighted, with a 💬 at the top right
@@ -132,50 +132,27 @@ for (const engine of BROWSERS) {
         await choose(page, words);
         const button = page.getByRole("button", { name: "選んだ箇所にコメントする" });
         await button.waitFor();
-        // In the band at the right of the item, outside the bubble, at the
-        // middle of the choice's height.
+        // Outside the choice by the end it was finished at (chosen going
+        // forward: its end): under the line of its end, its middle at the
+        // end's column (DR-0062 §3, kawaz 2026-12-11).
         const place = await page.evaluate(() => {
-          const range = document.getSelection()?.getRangeAt(0);
-          const chosen = range?.getBoundingClientRect();
-          const bubble = document.querySelector(".tl-bubble-assistant")?.getBoundingClientRect();
-          const item = document
-            .querySelector(".tl-bubble-assistant")
-            ?.closest(".tl-item")
-            ?.getBoundingClientRect();
-          const at = document.querySelector(".tl-comment-choice-bar")?.getBoundingClientRect();
-          if (!chosen || !bubble || !item || !at) return null;
-          // The item's top right controls (「jsonl ☆」): the toolbar stays below
-          // them (DR-0062 §3).
-          const corner = Math.max(
-            ...[
-              ...(document.querySelector(".tl-bubble-assistant")?.closest(".tl-item")?.children ??
-                []),
-            ]
-              .filter((el) => el.matches(".tl-item-raw-toggle, .tl-item-star, .tl-item-comments"))
-              .map((el) => el.getBoundingClientRect().bottom),
-          );
+          const boxes = document.getSelection()?.getRangeAt(0).getClientRects();
+          const last = boxes?.[boxes.length - 1];
+          const at = document.querySelector(".tl-comment-choice")?.getBoundingClientRect();
+          if (!last || !at) return null;
           return {
-            // The 💬 above the btw, their middle at the choice's middle, kept
-            // below the item's corner.
-            middle: Math.max(chosen.top + chosen.height / 2, corner + at.height / 2),
-            atMiddle: at.top + at.height / 2,
-            atLeft: at.left,
-            atRight: at.right,
-            bubbleRight: bubble.right,
-            itemRight: item.right,
+            endRight: last.right,
+            endBottom: last.bottom,
+            atCenter: at.left + at.width / 2,
+            atTop: at.top,
           };
         });
         expect(place).not.toBeNull();
         if (place === null) return;
-        expect(Math.abs(place.atMiddle - place.middle)).toBeLessThan(2);
-        // Just right of the bubble (a gap of 4), no further right than the
-        // item's right end (kawaz 2026-12-01).
-        expect(place.atLeft).toBeGreaterThanOrEqual(place.bubbleRight);
-        expect(place.atRight).toBeLessThanOrEqual(place.itemRight + 1);
-        expect(
-          Math.abs(place.atLeft - (place.bubbleRight + 4)) < 2 ||
-            Math.abs(place.atRight - place.itemRight) < 2,
-        ).toBe(true);
+        expect(Math.abs(place.atCenter - place.endRight)).toBeLessThan(2);
+        expect(Math.abs(place.atTop - (place.endBottom + 4))).toBeLessThan(2);
+        // Only the 💬: no btw by the choice.
+        expect(await page.locator(".tl-comment-choice").count()).toBe(1);
 
         const choice = await page.evaluate(() => {
           const box = document.getSelection()?.getRangeAt(0).getBoundingClientRect();
