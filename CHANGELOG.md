@@ -2,6 +2,13 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.518.0 <a id="v0.518.0"></a>
+
+2026-12-11
+
+- tool `launch` を tool `session` に置き換えた (DR-0078)。op は `launch` (新しく起動。effort は省略可で、省くと model ごとの既定) / `continue` (その cwd で最後に動いたセッションを続きから開く) / `resume` (止まっているセッションを sid で開く。transcript の cwd と最後の名前で開き、動いているセッションは断って `restart` を案内する) / `restart` (動いているセッションを止めて同じ sid で開き直す。model と effort は変えない) / `stop` (セッションを止める)。`continue` / `resume` / `restart` の最初のプロンプトは省くと `"process resumed"`。呼び出しは permission の判定を通る。自分のセッションを `restart` / `stop` すると結果は返らない
+- Web UI のセッションの作成のフォームは、新規の起動で effort を選ばせる。protocol の版を 2.44 にした
+
 ## v0.517.0 <a id="v0.517.0"></a>
 
 2026-12-11
