@@ -251,17 +251,20 @@ function sessionRunningText(call: SessionCall): string {
   return `${what}がまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く`;
 }
 
-/** What the tool answers when the pipe ended under a restart or a stop of
- * the session that asked (DR-0078 §9): the session's shutdown ends the
- * module's relay process before the daemon's reply, and this answer reaches
- * the conversation before the process goes. It says the session is being
- * stopped and the turn ends there, so the model neither checks with `peers`
- * nor calls again; a stop that failed leaves the session with its turn
- * ended, not waiting. */
+/** What the tool answers when the pipe ended before the reply to a restart
+ * or a stop of the session that asked (DR-0078 §9). In the stop's own course
+ * the session's shutdown ends the module's relay process first, and this
+ * answer reaches the conversation before the process goes; but a daemon's
+ * restart, the daemon dropping the connection, or the relay process failing
+ * ends the pipe the same way with the session left running. So it says the
+ * turn ends here, with nothing to do if the process goes, and that a next
+ * turn means the session was not stopped, to be checked with `peers` then. */
 function sessionStoppingSelfText(op: "restart" | "stop"): string {
-  return op === "restart"
-    ? "このセッション自身の restart なので、止める手順で daemon との接続が切れ、返事は無い。止めて開き直している途中なので、ここで turn を終える (`peers` での確かめや restart の呼び直しはしない)。開き直した後は最初のプロンプトで伝わる"
-    : "このセッション自身の stop なので、止める手順で daemon との接続が切れ、返事は無い。止めている途中なので、ここで turn を終える (`peers` での確かめや stop の呼び直しはしない)";
+  const after =
+    op === "restart"
+      ? "このプロセスは間もなく終わり、開き直した後の最初のプロンプトで伝わる"
+      : "このプロセスは間もなく終わる";
+  return `このセッション自身の ${op} を頼んだ後、返事の前に ccmsg の daemon との接続が切れた。止める手順によるものなら${after}ので、ここで turn を終える。終わらずに次の turn が来たら止まっていないので、その時に \`peers\` で確かめる`;
 }
 
 /** The `session` tool (DR-0078): ask the daemon to start, carry on, restart
@@ -269,8 +272,8 @@ function sessionStoppingSelfText(op: "restart" | "stop"): string {
  * for a call still running when the daemon answers, that its result comes
  * later into this conversation. Answered at `tool.run`, after the call went
  * through permission. A restart or a stop of this session itself whose pipe
- * ends before the reply answers only that the session is being stopped
- * (sessionStoppingSelfText). Never rejects.
+ * ends before the reply answers that the turn ends here, and what to check
+ * on a next turn (sessionStoppingSelfText). Never rejects.
  *
  * Design rationale: the input is read for the tool's fields alone (a
  * non-strict object), so the engine's own fields beside it (the tool's name,

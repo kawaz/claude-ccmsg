@@ -153,9 +153,11 @@ export type PipeAskOutcome =
 
 /** Why a request that went out has no reply:
  *
- * - `pipe_ended`: the request went out whole, and the pipe ended before the
- *   reply (its process is gone: the daemon closed the connection, or the
- *   session's shutdown ended it)
+ * - `pipe_ended`: the request went out whole, and no reply can come on this
+ *   pipe any more: its read ended or failed before the reply (the relay
+ *   process exited, as when the daemon closed the connection, the daemon
+ *   restarted or the session's shutdown ended it; or `$.process.read`
+ *   threw)
  * - `timeout`: the pipe is still open, and no reply came within the wait
  * - `send_failed`: part of the request went out, and the daemon read a
  *   broken line it answers nothing under */

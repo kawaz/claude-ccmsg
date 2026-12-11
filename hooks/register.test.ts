@@ -4407,27 +4407,47 @@ describe("the ccmsg tools", () => {
     });
 
     // DR-0078 §9: a restart or a stop of this session itself ends the pipe
-    // before the daemon's reply (the session's shutdown ends the module's
-    // relay process), and the tool's answer still reaches the conversation
-    // before the process goes. It says the session is being stopped and that
-    // the turn ends there, with nothing to check or call again.
-    test("a restart or a stop of this session whose pipe ended says it is being stopped, nothing to check", async () => {
-      const ending = () =>
+    // before the daemon's reply in the stop's own course (the session's
+    // shutdown ends the module's relay process), and the tool's answer still
+    // reaches the conversation before the process goes. The pipe's end alone
+    // does not tell that course from a daemon's restart or a relay process
+    // that failed, with the session left running: the answer ends the turn
+    // with nothing to do if the process goes, and says a next turn means the
+    // session was not stopped, to be checked with `peers` then.
+    const restartingSelf =
+      "このセッション自身の restart を頼んだ後、返事の前に ccmsg の daemon との接続が切れた。止める手順によるものならこのプロセスは間もなく終わり、開き直した後の最初のプロンプトで伝わるので、ここで turn を終える。終わらずに次の turn が来たら止まっていないので、その時に `peers` で確かめる";
+    const stoppingSelf =
+      "このセッション自身の stop を頼んだ後、返事の前に ccmsg の daemon との接続が切れた。止める手順によるものならこのプロセスは間もなく終わるので、ここで turn を終える。終わらずに次の turn が来たら止まっていないので、その時に `peers` で確かめる";
+
+    // The fake's relay process exits with code 1 once the request went out:
+    // the pipe ends by the relay's failure alone, and the session (the fake)
+    // runs on. The answer is the same as in the stop's own course.
+    test("a restart or a stop of this session whose relay process failed after the request says to end the turn, and to check on a next turn", async () => {
+      const failing = () =>
         daemonFake(async () => {
-          throw new Error("the pipe ends");
+          throw new Error("the relay process fails");
         });
-      expect(await runTool(await ending(), SESSION, { op: "restart", session_id: fake0 })).toBe(
-        "このセッション自身の restart なので、止める手順で daemon との接続が切れ、返事は無い。止めて開き直している途中なので、ここで turn を終える (`peers` での確かめや restart の呼び直しはしない)。開き直した後は最初のプロンプトで伝わる",
+      const restart = await failing();
+      expect(await runTool(restart, SESSION, { op: "restart", session_id: fake0 })).toBe(
+        restartingSelf,
       );
-      const stopped =
-        "このセッション自身の stop なので、止める手順で daemon との接続が切れ、返事は無い。止めている途中なので、ここで turn を終える (`peers` での確かめや stop の呼び直しはしない)";
-      expect(await runTool(await ending(), SESSION, { op: "stop", session_id: fake0 })).toBe(
-        stopped,
+      expect(restart.asked.map((a) => a.body)).toEqual([
+        {
+          op: "session_tool",
+          call: { op: "restart", session_id: fake0, prompt: "process resumed" },
+        },
+      ]);
+      expect(await runTool(await failing(), SESSION, { op: "stop", session_id: fake0 })).toBe(
+        stoppingSelf,
       );
       // A subagent's call stops the session it runs in, as the main thread's.
       expect(
-        await runTool(await ending(), SESSION, { op: "stop", session_id: fake0, agentId: "a1b2" }),
-      ).toBe(stopped);
+        await runTool(await failing(), SESSION, {
+          op: "stop",
+          session_id: fake0,
+          agentId: "a1b2",
+        }),
+      ).toBe(stoppingSelf);
     });
 
     // Only the pipe's end is taken as the stop under way: no reply within the
