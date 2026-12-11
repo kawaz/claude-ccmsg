@@ -272,7 +272,7 @@ interface StatusArgs {
 - `lifetime.scope` は登録の直下の `owner` (登録の持ち主) とし、値は `"session_proc"` / `"session_id"` / `"cwd"` とする (kawaz 2026-12-11。持ち主と読めば、継続したセッションとの競合も説明しやすい。`process` は見張っているコマンドのプロセスと、`session` は claude のプロセスと resume で続く会話のどちらとも読めるため)
 - 環境変数の名前 `CCMSG_WATCH_STATE` と、`scope` / `boundary` / `notify` / `fail_after` の既定値は、統括の案に 2 つのワークボードが賛成したもので、kawaz の「それで進めて」(2026-12-10) で確定とした
 
-## match と buffer (kawaz 2026-12-11、DR-0077 への反映と実装はこれから)
+## match と buffer (kawaz 2026-12-11、[DR-0077](../decisions/DR-0077-watch-tool.md) §1・§4・段 7 に反映済み)
 
 `message` の通知の条件を、次の `match` と `buffer` で表す。`notify` は無くす。
 
@@ -333,4 +333,4 @@ interface StatusArgs {
 
 ## 次に行うこと
 
-- 実装の段 1〜6 は済み。残りは [DR-0077](../decisions/DR-0077-watch-tool.md) の段 3〜6 の「実機の確認の手順」(モデルの応答が要るため、kawaz の許可を取ってから行う) だけである
+- 実装の段 1〜7 は済み。残りは [DR-0077](../decisions/DR-0077-watch-tool.md) の段 3〜7 の「実機の確認の手順」(モデルの応答が要るため、kawaz の許可を取ってから行う) だけである

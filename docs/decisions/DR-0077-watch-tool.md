@@ -1,9 +1,9 @@
 # DR-0077: コマンドの出力の変化をセッションのコンテキストに追加する tool `watch`
 
-- Status: Accepted (2026-12-10、kawaz 裁定) — 🚧 進行中 (段 1〜6 済み。段 3〜6 の実機の確認は未実施)
+- Status: Accepted (2026-12-10、kawaz 裁定) — 🚧 進行中 (段 1〜7 済み。段 3〜7 の実機の確認は未実施)
 - Date: 2026-12-10
 
-「Decision」の §1〜§12 は kawaz の裁定 ([issue 2026-12-08-watch-tool-command-output-to-context](../issue/2026-12-08-watch-tool-command-output-to-context.md)) を記載したもので、その末尾の「統括の判断 (2026-12-10)」は issue に定めの無い挙動を統括が決めたもの。「今の仕組みへの載せ方」(§13〜§21) は、それらを今の hooks module と daemon の仕組みで実現するために起草者が設計したもので、その判断は「統括の確認が要る判断」(W1〜W16) に列挙する。
+「Decision」の §1〜§12 は kawaz の裁定 ([issue 2026-12-08-watch-tool-command-output-to-context](../issue/2026-12-08-watch-tool-command-output-to-context.md)) を記載したもので、その末尾の「統括の判断 (2026-12-10)」と「統括の判断 (2026-12-11、match と buffer)」は issue に定めの無い挙動を統括が決めたもの。「今の仕組みへの載せ方」(§13〜§21) は、それらを今の hooks module と daemon の仕組みで実現するために起草者が設計したもので、その判断は「統括の確認が要る判断」(W1〜W16) に列挙する。
 
 ## Context
 
@@ -35,7 +35,8 @@
 
 - **daemon の役割**: daemon はコマンドを実行しない。登録を保存し、セッションの起動時に再開を module に伝えることに留める (§2)
 - **停止中のセッションを起こす経路**: セッションが存在しない間は何も実行しない (§2)
-- **出力を加工する機能**: 大きさを絞ること、比較から除く部分を落とすこと、出力のバッファリングを解くことは、コマンドの側で行う。tool が出力に加えるのは、ANSI のエスケープの除去と、比較のための trim に留める (§4、§5、§11)
+- **通知の本文を加工する機能**: 大きさを絞ること、出力のバッファリングを解くことは、コマンドの側で行う。tool が通知の本文に加えるのは、ANSI のエスケープの除去に留める。どの message を通知するかの判定 (`match`) は本文の写しに当て、通知の本文は変えない (§4、§5、§11)
+- **module で動く利用者の正規表現**: `match` の正規表現は watch の子プロセスで当て、module には通知する message だけを渡す。正規表現が終わらなくても止まるのは子プロセスである (§15)
 
 ## Decision
 
@@ -46,6 +47,9 @@ tool の名前は `watch`。実行は常に非同期で、`run` の結果は登�
 ```ts
 /** "500ms" "5s" "5m" "24h" のような期間の文字列 */
 type Duration = string;
+
+/** JS の RegExp の文字列。子プロセスが new RegExp(s, "v") に渡す。大文字小文字を区別しない時は "(?i:...)" */
+type Regex = string;
 
 /** tool の名前は watch。op で 3 つの形に分かれる */
 type WatchArgs = RunArgs | AbortArgs | StatusArgs;
@@ -60,10 +64,10 @@ interface RunArgs {
    * 登録の状態の JSON を登録ごとに 1 つのファイル (0600) に実行のたびに書き直し、そのパスを環境変数 CCMSG_WATCH_STATE で渡す
    */
   cmd: string;
-  /** 1 回の実行の上限。既定: 無制限 */
+  /** 1 回の実行の上限。default: 無制限 */
   run_timeout?: Duration;
   /**
-   * いつ起動し直すか。必須 (既定値は無い)
+   * いつ起動し直すか。必須 (default は無い)
    * - "never":    1 回だけ実行する
    * - "on_error": 終了コードが 0 以外なら起動し直す (間隔は 1 秒から倍々、上限 5 分、回数の上限なし)。0 で終わったら終了を通知して登録を終える
    * - { every }:  lifetime.since (無ければ登録の時刻) から every ごとの決まった時刻に起動する。下限 "1s" (下回る指定は登録を拒否する)。
@@ -71,43 +75,46 @@ interface RunArgs {
    */
   restart: "never" | "on_error" | { every: Duration };
   /**
-   * 登録の持ち主。持ち主が終われば登録も終わり、持ち主が引き継がれれば (resume、同じ cwd の次のセッション) 登録もついていく。既定: "session_proc"
+   * 登録の持ち主。持ち主が終われば登録も終わり、持ち主が引き継がれれば (resume、同じ cwd の次のセッション) 登録もついていく。default: "session_proc"
    * - "session_proc": このセッションを動かしている Claude Code のプロセス。その終了で終わる
    * - "session_id":   セッションの id。同じ session id の resume をまたいで続く
    * - "cwd":          cwd。daemon に保存し、同じ cwd の次のセッションへ引き継ぐ
    */
   owner?: "session_proc" | "session_id" | "cwd";
-  /** 登録がいつからいつまで生きるか。省くと全部が既定値 */
+  /** 登録がいつからいつまで生きるか。省くと全部が default */
   lifetime?: {
-    /** owner が "cwd" の時のみ。新しいセッションの起動から、登録をそこへ移すまでの待ち。既定: "5m" */
+    /** owner が "cwd" の時のみ。新しいセッションの起動から、登録をそこへ移すまでの待ち。default: "5m" */
     handoff_delay?: Duration;
-    /** 最初の起動をこの時刻まで待つ (ISO 8601、オフセット付き)。既定: 登録の直後。その時刻にセッションが無ければ、時刻を過ぎてから起動したセッションで最初の起動をする */
+    /** 最初の起動をこの時刻まで待つ (ISO 8601、オフセット付き)。default: 登録の直後。その時刻にセッションが無ければ、時刻を過ぎてから起動したセッションで最初の起動をする */
     since?: string;
-    /** この時刻で登録を終える (ISO 8601、オフセット付き)。実行中のコマンドは止め、終えたことを通知する。既定: 無期限。時刻を過ぎてから起動・resume したセッションでは再開しない */
+    /** この時刻で登録を終える (ISO 8601、オフセット付き)。実行中のコマンドは止め、終えたことを通知する。default: 無期限。時刻を過ぎてから起動・resume したセッションでは再開しない */
     until?: string;
   };
-  /** 出力から通知を作る。省くと全部が既定値 */
+  /** 出力から通知を作る。省くと全部が default */
   message?: {
     /**
-     * 出力をどこで区切って 1 回分の通知にするか。既定: "run"
+     * 出力をどこで区切って 1 つの message にするか。default: "run"
      * - "line":            改行ごと。実行中に随時通知する
      * - { idle: Duration }: 出力がその時間途切れたところ。実行中に随時通知する。行の途中では区切らず、途切れない出力は 60 秒で区切る
      * - "run":             1 回の実行の出力全体。終了時に通知する
      */
     boundary?: "line" | { idle: Duration } | "run";
-    /**
-     * いつ通知するか。既定: "changed"
-     * - "changed":  前回の出力から変わった時 (ANSI を除いて trim した全文のハッシュで比べる)。最初の回も通知する
-     * - "nonempty": 出力が空でない時。前回とは比べない
-     */
-    notify?: "changed" | "nonempty";
-    /** 1 回分が来るたびに待ちを延ばし、途切れて debounce の時間が経ったら送る。待ちの上限は 60 秒。既定: "0ms" */
-    debounce?: Duration;
-    /** 送ってから次を送るまでの最短の間隔。既定: "0ms" */
-    throttle?: Duration;
-    /** debounce と throttle の待ちの間に来た 1 回分のうち、新しい方から何個を 1 回の通知にまとめて送るか。それより古いものは捨てる。既定: 1 */
-    queue?: number;
-    /** 何回続けて失敗したら失敗を通知するか。失敗を通知した時だけ復旧も通知する。既定: 3 */
+    /** どの message を通知するか。判定は watch の子プロセスで行う */
+    match?: {
+      ignores?: Regex[];   // 1. この message を丸ごと捨てる
+      masks?: Regex[];     // 2. 判定用の写しの一部を空文字に潰す (時刻など。通知の本文は潰さない)
+      scopes?: Regex[];    // 3. 判定に使う部分を集める。無ければ masks を通した message 全体
+      patterns?: Regex[];  // 4. 判定に使う部分にマッチする message を選ぶ。scopes も patterns も無い時は ["."] (空でないもの)
+      changed?: boolean;   // 5. true なら、判定に使う部分が直前に選ばれた message から変わった時だけ選ぶ。default: true
+      extends?: { before?: number; after?: number };  // 6・7. 選ばれた message の前後を通知に足す (ignores で捨てた分は含まない)。default: 0
+    };
+    /** 通知の送り方。効くのは通知に対してで、溜める単位は通知の数 (message の数ではない) */
+    buffer?: {
+      debounce?: { wait?: Duration /* default "0ms" */; max_wait?: Duration /* default 無し (上限を付けない) */; max_count?: number };
+      throttle?: Duration;  // default "0ms"
+      queue?: number;       // 待ちの間に来た通知のうち、新しい方から何個を 1 回にまとめて送るか。default 1
+    };
+    /** 何回続けて失敗したら失敗を通知するか。失敗を通知した時だけ復旧も通知する。default: 3 */
     fail_after?: number;
   };
 }
@@ -147,19 +154,26 @@ interface StatusArgs {
 
 ### 4. 出力の区切りと通知の条件
 
-- `boundary` は「出力をどこで区切って 1 回分の通知にするか」の選択であり、`"line"` と `idle` は実行中に随時通知し、`"run"` は終了時に通知する
+- 出力を区切った 1 つ分を message と呼ぶ。`boundary` は「出力をどこで区切って 1 つの message にするか」の選択であり、`"line"` と `idle` は実行中に随時通知し、`"run"` は終了時に通知する
 - コマンドの出力のバッファリングは出す側の問題とし、tool は解かない (§11)
-- `"changed"` の判定は出力の全文を保持せず、ANSI のエスケープを除いて trim した全文のハッシュを前回と比べる。最初の回も通知する
-- `"nonempty"` は、差分をスクリプトの側で管理する用途のためのもので、出力が空の場合は通知しない。前回の出力との比較は行わない
-- `debounce` は、1 回分が来るたびに待ちを延ばし、途切れて `debounce` の時間が経ったら送る動作である。待ちの間に来た分のうち何個を 1 回の通知にまとめるかは `queue` が決める。`debounce`・`throttle`・`queue` は `boundary` によらず適用する (短い `every` の定期実行でも出力の変化が続けて起きるため)
-- 出力が途切れないコマンドのため、`debounce` の待ちの上限を 60 秒とする。超えた場合はその時点の出力を送信する
-- `boundary` が `"run"` の時、終了コードが 0 以外の回は、`fail_after` の規則 (§6) でのみ通知し、変化の判定に使わない (比較の前回の値も更新しない)。`notify` の値によらない。`"line"` と `idle` の時は、実行中に届いた 1 回分を先に通知するため、この規則を当てない (統括の判断)
+- 正規表現は JS の RegExp とする。tool の引数は JSON なので文字列で書き、watch の子プロセスが `new RegExp(s, "v")` に渡す。大文字小文字を区別しない時は `(?i:...)` と書く
+- `match` の判定は watch の子プロセスで行い、module に渡すのは通知する message だけである (利用者の正規表現が終わらなくても、止まるのは子プロセスである)。判定は次の順に行う
+  1. `ignores`: どれかに一致した message を丸ごと捨てる
+  2. `masks`: 判定用の写しの、一致した部分を空文字に潰す (時刻など)。通知の本文は潰さない
+  3. `scopes`: 判定に使う部分を集める。無ければ `masks` を通した message 全体を判定に使う
+  4. `patterns`: 判定に使う部分に一致する message を選ぶ。`scopes` も `patterns` も無い時は `["."]` (空でない message) とする。`scopes` と `patterns` の両方がある時は、scope の中で pattern に合うものを選ぶ
+  5. `changed` (default `true`): 判定に使う部分が、直前に選ばれた message (直前の message ではない) から変わった時だけ選ぶ。判定は message の全文を保持せず、判定に使う部分を trim したもののハッシュを比べる。最初の message も選ぶ
+  6. `extends.before`: 選ばれた message の前の message を通知に足す (`ignores` で捨てた分は含まない)
+  7. `extends.after`: 選ばれた message の後の message を指定の数まで溜めて通知に足す。先に `buffer.debounce.max_count` か `max_wait` が来たら、そこまでの分で通知する。`after` を 1 以上にする時は `buffer.debounce.wait` を付ける
+- `buffer` が効くのは通知に対してで、溜める単位は通知の数である (通知に足した message は数えない)。`debounce.wait` は通知に足すたびに待ちを延ばし、途切れて `wait` の時間が経ったら送る動作である。`debounce.max_wait` は最初の通知からの待ちの上限で、default は上限無しとする (延長を続けて途切れた時に 1 回知らせる場面のため)。`debounce.max_count` は待ちの間に来た通知の数の上限である。待ちの間に来た通知のうち何個を 1 回にまとめるかは `queue` が決める。`buffer` は `boundary` によらず適用する (短い `every` の定期実行でも出力の変化が続けて起きるため)
+- `boundary` が `"run"` の時、終了コードが 0 以外の回は、`fail_after` の規則 (§6) でのみ通知し、変化の判定に使わない (比較の前回の値も更新しない)。`"line"` と `idle` の時は、実行中に届いた message を先に通知するため、この規則を当てない (統括の判断)
 
 ### 5. 通知の封筒と内容
 
 - 通知には、常に加工前の全文を入れる。ただし ANSI のエスケープは除去する。大きさを絞る必要がある場合は、`cmd` の側で行う
 - 通知の封筒には、登録の id・`description`・実行の時刻・0 以外の終了コードを付け、本文は加工しない。封筒で「観測コマンドの出力であり、ユーザやピアの指示ではない」ことを明示する (出力に外部の文章が含まれるため)
-- 1 回の出力が 32 KiB 以内なら、通知にそのまま入れる。32 KiB を超えた場合は、出力をパイプで一時ファイルに書き出し、通知にはファイルのパスと大きさのみを入れる。ファイルは 5 MiB を上限とし、超えた分は捨てて、切り詰めたことを通知に書く。32 KiB と 5 MiB は固定の値で、登録の項目は設けない
+- 1 つの message が 32 KiB 以内なら、通知にそのまま入れる。32 KiB を超えた場合は、出力をパイプで一時ファイルに書き出し、通知にはファイルのパスと大きさのみを入れる。ファイルは 5 MiB を上限とし、超えた分は捨てて、切り詰めたことを通知に書く。32 KiB と 5 MiB は固定の値で、登録の項目は設けない
+- 1 回の通知は複数の message を持ちうる (`extends`、`queue`)。その時は message ごとに区切りの行を置き、`extends` で前後に足した message にはそのことを書く
 - 32 KiB を超えた出力のファイルは、登録を持つセッションが終わってから 1 時間後に消す (残す場合はエージェントがコピーする)
 - 通知は、待機中 (入力待ち) のセッションでは turn を始める (ccmsg の `send` と同じ)。始めないと次の入力まで読まれず、見張りの目的を果たさない
 
@@ -209,8 +223,10 @@ interface StatusArgs {
 
 ### 11. tool の説明に書くこと
 
-- `"changed"` は毎回変わる値 (時刻など) を含む出力では毎回通知する。除きたい部分はコマンドの側で落とす
-- `"line"` と `idle` を使うコマンドは 1 回分ごとに flush する (`stdbuf -oL`、`PYTHONUNBUFFERED=1` 等)
+- `match` の正規表現の書き方 (JS の RegExp に `"v"` で渡すこと、`(?i:...)`)、判定の順、`changed` の比べる相手が直前に選ばれた message であること
+- 毎回変わる値 (時刻など) を含む出力は、そのままでは毎回通知する。`masks` で潰すか `scopes` で比べる部分を絞る。コマンドの側で落としてもよい
+- `extends.after` を 1 以上にする時は `buffer.debounce.wait` を付けること。`buffer` が数えるのは通知の数であること
+- `"line"` と `idle` を使うコマンドは message ごとに flush する (`stdbuf -oL`、`PYTHONUNBUFFERED=1` 等)
 - `fail_after` は `every` と掛けた時間だけ失敗に気づかない
 
 ### 12. Web UI
@@ -237,11 +253,11 @@ interface StatusArgs {
 
 issue に定めの無い挙動を、統括が決めたもの。
 
-- **`"line"` / `idle` での失敗 (§4、§6)**: §4 の「終了コードが 0 以外の回は `fail_after` の規則でのみ通知し、変化の判定に使わない」は、`boundary` が `"run"` の時に限る。`"line"` と `idle` の時は、1 回分は届いた時点で `notify` の規則で通知し、比較の前回の値もその時点で更新する。実行が終了コード 0 以外で終わったら、その回を失敗として数える (§6)。通知済みの分は取り消さない。終了コードは実行が終わるまで分からず、実行中に届いた 1 回分の通知をそれで決められないためである
-- **`"changed"` の比較の単位 (§4)**: `boundary` によらず、前回の 1 回分と比べる (`"line"` では直前の行)。通知の単位が 1 回分であるためである
+- **`"line"` / `idle` での失敗 (§4、§6)**: §4 の「終了コードが 0 以外の回は `fail_after` の規則でのみ通知し、変化の判定に使わない」は、`boundary` が `"run"` の時に限る。`"line"` と `idle` の時は、message は届いた時点で `match` の規則で通知し、比較の前回の値もその時点で更新する。実行が終了コード 0 以外で終わったら、その回を失敗として数える (§6)。通知済みの分は取り消さない。終了コードは実行が終わるまで分からず、実行中に届いた message の通知をそれで決められないためである
+- **`changed` の比較の単位 (§4)**: `boundary` によらず、message を単位に比べる (`"line"` では行)。通知の単位が message であるためである
 - **失敗に数える回 (§6)**: `run_timeout` で止めた回と signal で終わった回は、失敗に数える。どちらも終了コード 0 の終了ではないためである
 - **失敗の再通知の時期 (§6)**: `fail_after` 回続いて失敗を通知した後、さらに `fail_after` 回続いた時に 1 回だけ再通知する
-- **`"never"` の登録の終わり (§3)**: 実行が終わったら登録を消す。終わったことの通知は足さず、`notify` の規則で通知が無い時は何も届かない。失敗で終わった時は §6 のとおりその場で失敗を通知する
+- **`"never"` の登録の終わり (§3)**: 実行が終わったら登録を消す。終わったことの通知は足さず、`match` の規則で通知が無い時は何も届かない。失敗で終わった時は §6 のとおりその場で失敗を通知する
 - **`since` と `until` の検査 (§3)**: `until` が登録の時刻より前、または `since` 以前の時は、登録の時点でエラーにする。一度も起動しない登録になるためである
 - **`Duration` の単位 (§1)**: `ms` / `s` / `m` / `h` / `d`
 - **登録の数の上限**: 設けない
@@ -256,6 +272,20 @@ issue に定めの無い挙動を、統括が決めたもの。
 - **`handoff_delay` と「5 分」(§8)**: 「5 分後に新しいセッションへ移動する」「5 分以内に新しいセッションが停止した場合」の 5 分は `handoff_delay` の値を指し、`last_activity_at` の「5 分以内」は固定の値である。`handoff_delay` は、新しいセッションの Claude Code のプロセスの起動時刻 (daemon が持つ記録の開始時刻) から数える。module の読み込み直しと daemon の再起動で期限を延ばさないためである (W12)
 - **daemon が居ない間の状態 (§10)**: 実行中の登録の状態 (回数、前回の実行の時刻と終了コード、前回の通知、比較のハッシュ、届いたか) の正本は、実行している module とする。module は daemon に接続し直した時に、実行中の全部の登録の状態を送り直し、daemon はそれで上書きする。daemon が居ない間に終わった登録も、接続し直した時に終わりを報告する (W9)
 
+### 統括の判断 (2026-12-11、match と buffer)
+
+issue の「match と buffer」の裁定 (kawaz 2026-12-11) に定めの無い所を、統括が決めたもの。
+
+- **分担 (§4、§15)**: 子プロセスが `match` の全部 (`ignores`・`masks`・`scopes`・`patterns`・`changed`、`extends` の before と after の message を選ぶこと) を行う。module は `buffer` (`debounce`・`throttle`・`queue`) と `fail_after` と封筒を持つ。`changed` の比較の前回の値の正本は module の写し (`hash`、W9) で、子には実行の開始 (`start`) で渡し、子は選んだ message の判定のハッシュを返す。module はそれで写しを更新する (`boundary: "run"` で終了コード 0 以外の回は通知も更新もしない、§4)。利用者の正規表現が終わらなくても module を止めないためである
+- **判定の写しの作り方 (§4)**: ANSI を除いた message の本文から作る。`ignores` は masks の前の本文に当て、どこかに一致したら捨てる。`masks` は全部の一致を空文字に置き換える。`scopes` は masks の後の写しから各正規表現の全部の一致を集め、正規表現の順・出現の順に `\n` でつなぐ。`patterns` は判定の文 (scopes があれば集めた部分、無ければ masks の後の写し) のどこかに一致したら選ぶ。scopes があってどれも一致しない message は選ばず、比較の値も変えない。比較は判定の文を trim したもののハッシュで行う
+- **空の message (§4)**: `patterns` の default の `["."]` により、空の message は選ばれない
+- **`extends.before` (§4)**: 同じ実行の中で、選ばれた message の前の、`ignores` で捨てていない message を最大 before 個足す。既に前の通知に入れた message は含めない。実行をまたがない (前の実行の出力は足さない)
+- **`extends.after` と `buffer.debounce` (§4)**: 選ばれた message (と before) で通知を 1 つ作り、それは module の debounce の待ちの中に入る。その後の `ignores` で捨てていない message を after 個まで同じ通知に足し、足すたびに debounce の待ちを延ばす。足している間に選ばれた message が来たら、同じ通知に足して残りの after を数え直す (grep -A と同じく 1 つのまとまりにする)。debounce の待ちが明けたら (`wait` が途切れた・`max_wait`・`max_count`)、その時点までの分で送り、まだ足していない after は足さない (その後に選ばれた message は新しい通知になる)。実行の終わりで after は打ち切る。`max_count` は待ちの中の通知の数で数え、通知に足した message は数えない
+- **after と wait の組 (§4)**: `extends.after` が 1 以上で `buffer.debounce.wait` が 0 (または省略) の登録は、登録の時点で断る。エラーの文は、どの項目をどうすればよいかを示す。待ちが無いと after を足す前に送ってしまい、after が効かないためである (kawaz「after に 1 以上を入れる時は debounce を付ける」)
+- **正規表現の検査 (§4)**: `new RegExp(s, "v")` にできない正規表現は登録の時点で断り、どの項目の何番目かを文に出す。子プロセスの `start` でもコンパイルに失敗したら `start_failed` にする
+- **本文の大きさ (§5)**: 32 KiB と 5 MiB の規則は message ごとに当てる。1 回の通知は複数の message を持ちうる
+- **終わらない正規表現**: 対策は入れない。影響は Consequences に書く
+
 ## 今の仕組みへの載せ方
 
 §13〜§21 は「統括の確認が要る判断」の表のとおりに書き、裁定待ちの箇所にはその旨を書く。op・依頼・CLI のサブコマンドの名前と行の形式は実装の段で決め、本 DR は誰が何を持つかと、守る性質を定める。
@@ -268,7 +298,7 @@ flowchart LR
         Agent["エージェント (本体の会話)"]
         subgraph Mod["hooks module"]
             Tool["tool watch の handler"]
-            Judge["登録ごとの起動と判定 (restart / notify / debounce / fail_after)"]
+            Judge["登録ごとの起動と送り方 (restart / buffer / fail_after)"]
             Note["通知の組み立てと会話への追加"]
         end
         Child["watch の子プロセス ($.process.open)"]
@@ -280,7 +310,7 @@ flowchart LR
     Tool <-->|"中継プロセスの接続の op"| Daemon
     Judge -->|"起動と停止の合図"| Child
     Child -->|"shell で実行"| Cmd
-    Child -->|"1 回分の出力と終了"| Judge
+    Child -->|"選んだ message と終了"| Judge
     Judge --> Note
     Note -->|"$.session.append"| Agent
     Note -->|"止まっている時だけ起床の依頼"| Daemon
@@ -291,8 +321,8 @@ flowchart LR
 
 | 持ち主 | 持つもの |
 |---|---|
-| hooks module | tool の登録と入力の検査、登録ごとの起動の時刻 (§3)、通知するかの判定とまとめ方 (§4)、失敗の数え方 (§6)、封筒の組み立てと会話への追加 (§5)、実行中の登録の状態の正本 (§10)、daemon への状態の報告 |
-| watch の子プロセス | `cmd` の起動と停止、状態のファイルの作成、出力の区切り・ANSI の除去・ファイルへの書き出し・ハッシュ (§15) |
+| hooks module | tool の登録と入力の検査、登録ごとの起動の時刻 (§3)、通知のまとめ方と送り方 (`buffer`、§4)、失敗の数え方 (§6)、封筒の組み立てと会話への追加 (§5)、実行中の登録の状態の正本 (§10)、daemon への状態の報告 |
+| watch の子プロセス | `cmd` の起動と停止、状態のファイルの作成、出力の区切り・ANSI の除去・ファイルへの書き出し、通知する message の選択 (`match`、§4、§15) |
 | daemon | 登録簿 (id の採番、`owner` が `"session_id"` / `"cwd"` の登録の保存)、どのプロセスが実行しているかの記録、状態の写し、再開・引き継ぎ・停止の依頼 (§7〜§9)、起床メッセージの書き込み、出力のファイルの置き場と削除、Web UI への配信 |
 
 ### 14. tool の登録と答え方 (W1)
@@ -316,15 +346,16 @@ module は `$.process.open` で ccmsg CLI のサブコマンドを起動し、`c
 
 - **残さない**: Claude Code のプロセスの終了 (`/exit`、異常終了)、module の unload、登録の停止 (`abort`、`until`、§8 の移動) のどれでも、`cmd` とその子孫のプロセスを残さない。子プロセスは自身の標準入力の終わりで `cmd` の process group を止めて終了する
 - **大きな本文を module に通さない**: module に渡すのは、32 KiB 以内の本文か、ファイルのパスと大きさである
+- **利用者の正規表現を module で当てない**: `match` の判定は子が行い、module に渡すのは通知する message だけである
 
-分担 (W3)。子プロセスは判断を持たず、判断は module に置く (中継プロセスと module の分担と同じ考え方、DR-0071 §2・§3)。
+分担 (W3)。子プロセスは、起動・停止・区切りなどの機械的な処理と、どの message を通知するかの判定 (`match`) を持つ。いつ起動するか、通知をどう送るか、失敗の扱いは module に置く (中継プロセスと module の分担と同じ考え方、DR-0071 §2・§3)。
 
 | watch の子プロセスが行うこと | module が行うこと |
 |---|---|
 | module から受けた状態の JSON を登録ごとの 1 つのファイル (0600) に書き直し、`CCMSG_WATCH_STATE` を付けて `cmd` を起動する。標準入力には何も渡さない | いつ起動するか (`restart`、`since`、`until`、`every` の時刻の並び、`on_error` の間隔) |
-| 標準出力を `boundary` で 1 回分に区切る (行と文字の途中で切らない、`idle` の 60 秒)。通知の本文にするのは標準出力である | 1 回分を通知するか (`notify`、ハッシュの比較と前回の値の保持) |
-| ANSI のエスケープを除き、32 KiB 以内は本文として、超えたらファイルに書き出して (5 MiB まで) パスと大きさを module に渡す | まとめ方 (`debounce`、`throttle`、`queue`) |
-| ANSI を除いて trim した全文のハッシュを求める | 失敗の数え方と復旧 (`fail_after`、§6) |
+| 標準出力を `boundary` で message に区切る (行と文字の途中で切らない、`idle` の 60 秒)。通知の本文にするのは標準出力である | 通知のまとめ方と送り方 (`buffer` の `debounce`、`throttle`、`queue`) |
+| ANSI のエスケープを除き、32 KiB 以内は本文として、超えたらファイルに書き出して (5 MiB まで) パスと大きさを module に渡す | 失敗の数え方と復旧 (`fail_after`、§6) |
+| `match` で通知する message を選び (§4)、選んだ message の判定のハッシュと、`extends` で前後に足す message を module に渡す | `changed` の比較の前回の値の正本 (写しの `hash`) を持ち、実行の開始で子に渡し、子が返したハッシュで更新する |
 | `run_timeout` と module の合図で `cmd` を止める。終わり方 (終了コード、signal、`run_timeout` で止めたか) と標準エラーの先頭の数行を module に渡す | 封筒の組み立て、会話への追加、状態の JSON の中身、daemon への報告 |
 
 `$.process` は argv をそのまま実行し shell を挟まないため、`cmd` は子プロセスが `/bin/sh -c` に渡して実行する (W4)。環境は Claude Code のプロセスの環境を継ぐため、セッションの起動時に適用された direnv の環境がそのまま渡る (§2)。
@@ -337,8 +368,9 @@ module から子へ:
 
 | `op` | 項目 | 子がすること |
 |---|---|---|
-| `start` | `id`、`cmd`、`cwd`、`dir`、`boundary` (`"line"` / `"run"` / `{ idle_ms }`)、`run_timeout_ms` (省略可)、`state` (オブジェクト) | `state` を状態のファイルに書き、`cmd` を 1 回実行する。同じ id の実行中は `refused` を返す |
+| `start` | `id`、`cmd`、`cwd`、`dir`、`boundary` (`"line"` / `"run"` / `{ idle_ms }`)、`run_timeout_ms` (省略可)、`match` (`ignores`・`masks`・`scopes`・`patterns`・`changed`・`before`・`after`。module が default を埋めて全部の項目を渡す)、`hash` (直前に選ばれた message の判定のハッシュ。無ければ省く)、`state` (オブジェクト) | `match` の正規表現をコンパイルし、`state` を状態のファイルに書き、`cmd` を 1 回実行する。同じ id の実行中は `refused` を返す |
 | `stop` | `id` | その id の実行を止める (実行中でなければ何もしない) |
+| `sent` | `id` | その id の実行で after を足していた通知を module が送ったので、以後その通知に足さない (実行中でなければ何もしない) |
 | `forget` | `id`、`dir` | `stop` と同じく止め、状態のファイルを消す (登録が消えた時) |
 
 子から module へ:
@@ -346,22 +378,25 @@ module から子へ:
 | `ev` | 項目 | いつ |
 |---|---|---|
 | `started` | `id`、`at`、`pid` (shell の pid で process group の番号)、`state_path` | `cmd` を起動した時 |
-| `message` | `id`、`at`、`bytes`、`hash`、`body` (`{ text }` か `{ file, kept_bytes }`) | 1 回分を区切った時。1 つの実行の `message` は `started` と `exit` の間に順に並ぶ |
-| `exit` | `id`、`at`、`code`、`signal`、`killed_by` (`"run_timeout"` / `"stop"` / `null`)、`stderr_head` | 実行が終わり、最後の 1 回分を送った後 |
-| `start_failed` | `id`、`at`、`error` | 状態のファイルを書けない、または shell を起動できない時。`started` と `exit` は来ない |
+| `message` | `id`、`at`、`bytes`、`hash`、`body` (`{ text }` か `{ file, kept_bytes }`)、`before` (`{ at, bytes, body }` の配列、古い順。無ければ省く)、`joins` (`true`。無ければ省く) | message を選んだ時。`before` は一緒に足す前の message、`joins` は after を足していた通知に足すこと (新しい通知を作らない) を表す |
+| `after` | `id`、`at`、`bytes`、`body` | 選んだ message の後の message を、その通知に足す時 |
+| `exit` | `id`、`at`、`code`、`signal`、`killed_by` (`"run_timeout"` / `"stop"` / `null`)、`stderr_head` | 実行が終わり、最後の message を送った後 |
+| `start_failed` | `id`、`at`、`error` | `match` の正規表現をコンパイルできない、状態のファイルを書けない、または shell を起動できない時。`started` と `exit` は来ない |
 | `refused` | `id` (省略可)、`reason` | 読めない行、実行中の id への `start`、状態のファイルを消せなかった `forget` (実行は止める) |
 
 - 時間は module が `Duration` を ms に直して渡し、時刻 (`at`) は epoch ms である
-- `bytes` は ANSI のエスケープを除いた UTF-8 のバイト数、`hash` は ANSI のエスケープを除いて trim した全文の SHA-256 (16 進) である。どちらも 5 MiB で捨てた部分を含む全文から求める
+- 1 つの実行の `message` と `after` は `started` と `exit` の間に順に並ぶ。子は通知しない message を module に書かない
+- `bytes` は ANSI のエスケープを除いた UTF-8 のバイト数で、5 MiB で捨てた部分を含む全文から求める。`hash` は判定の文 (§4) を trim したものの SHA-256 (16 進) である。判定は message の先頭 5 MiB (ファイルに残す分と同じ、文字の境目で切る) で行う (W23)
+- 正規表現は、`masks` と `scopes` を `"gv"` (全部の一致)、`ignores` と `patterns` を `"v"` でコンパイルする
 - `body` は、32 KiB (32768 バイト) 以内なら本文 (`text`)、超えたらファイルのパスと残したバイト数 (`kept_bytes`) である。ファイルは `dir` の下の `<id>-<UTC の時刻>-<8 桁の 16 進>.txt` (0600) で、先頭の 5 MiB を文字の境目で切って残す。`kept_bytes` が `bytes` より小さければ切り詰めている
 - 状態のファイルは `<dir>/<id>.state.json` (`watchStatePath`、0600) で、隣の一時ファイルに書いてから rename する。`dir` が無ければ 0700 で作る。`dir` は §19 の書いたプロセスごとのディレクトリで、module が渡す
 - `cmd` は `/bin/sh -c` で、`cwd` で、自身の process group (setsid) で実行し、標準入力は `/dev/null` である。環境は子の環境に `CCMSG_WATCH_STATE` を足したものである
 - 区切りの細則
-  - `"line"`: 改行を含めて 1 行を 1 回分にする。最後の改行の後に残った出力は、実行の終わりに 1 回分にする
-  - `"run"`: 実行の終わりに全体を 1 回分にする。出力が無くても空の 1 回分を送る
-  - `{ idle_ms }`: 出力が `idle_ms` 途切れた時、または 1 回分の始まりから 60 秒経った時に、最後の改行の後で切る。来ている途中の行は次の 1 回分に回す。ただし 32 KiB を超える 1 行は手元に溜めず、その行の途中で来た区切りはその行の終わりで切る。出力が来ても ANSI のエスケープだけなら、途切れとは数えない
+  - `"line"`: 改行を含めて 1 行を 1 つの message にする。最後の改行の後に残った出力は、実行の終わりに 1 つの message にする
+  - `"run"`: 実行の終わりに全体を 1 つの message にする。出力が無くても空の message にする (`patterns` の default では選ばれない)
+  - `{ idle_ms }`: 出力が `idle_ms` 途切れた時、または message の始まりから 60 秒経った時に、最後の改行の後で切る。来ている途中の行は次の message に回す。ただし 32 KiB を超える 1 行は手元に溜めず、その行の途中で来た区切りはその行の終わりで切る。出力が来ても ANSI のエスケープだけなら、途切れとは数えない
 - ANSI のエスケープとして除くのは、CSI (`ESC [` と 8 bit の CSI)、文字列の制御 (OSC / DCS / SOS / PM / APC を BEL か ST まで)、その他の `ESC` の並びである。`\r`・`\t`・文字列の外の BEL 等の制御文字は残す。改行等で途切れた並びはそこで終わり、その文字は残す
-- `stderr_head` は標準エラーの先頭の 10 行 (4 KiB まで) で、ANSI のエスケープを除く。標準エラーは 1 回分にしない
+- `stderr_head` は標準エラーの先頭の 10 行 (4 KiB まで) で、ANSI のエスケープを除く。標準エラーは message にしない
 - 止め方: process group に SIGTERM を送り、shell が終わり出力が閉じるか 1 秒経ったら SIGKILL を送る。`stop` / `forget` と `run_timeout_ms` に加え、shell が自分で終わった時もその group の残り (バックグラウンドに回したもの) を同じ手順で止める。標準入力の終わり、または子への SIGTERM / SIGINT / SIGHUP では、全部の実行の group を同じ手順で止めてから終わる。`setsid` 等で group を抜けたプロセスは対象外である
 - 実機の確認 ([findings 2026-12-10-watch-child-process](../findings/2026-12-10-watch-child-process.md)): `/exit`・Claude Code の SIGKILL・hot reload のどれでも、子は終わり、`cmd` の shell とバックグラウンドの `sleep` は 50 ms 以内に残らなかった
 
@@ -398,7 +433,7 @@ daemon から module へ (`module_request`、DR-0035 §3):
 | 実行の停止 | tool の `abort`、Web UI からの停止、§8 の移動 | `cmd` を止め、その登録の実行をやめる。`abort` と Web UI からの停止では、依頼が運ぶ `reason` で登録の終わりの文を足す (§16) |
 | 会話への追加 | §8 の通知と一覧 (§20) | `notice.append` と同じ形で本体の会話に足す |
 
-- daemon は、module の報告と送り直しで登録ごとの状態 (§10 の項目) と `"changed"` の比較の前回の値 (ハッシュ) の写しを持ち、実行の開始の依頼に含める (W9)。引き継いだ module は、そのセッションでの実行の回数を 0 から数え、前回の実行と通知の記録と比較の前回の値を引き継ぐ (比較の値を引き継がないと、移動のたびに「最初の回」として通知される)
+- daemon は、module の報告と送り直しで登録ごとの状態 (§10 の項目) と `changed` の比較の前回の値 (ハッシュ) の写しを持ち、実行の開始の依頼に含める (W9)。引き継いだ module は、そのセッションでの実行の回数を 0 から数え、前回の実行と通知の記録と比較の前回の値を引き継ぐ (比較の値を引き継がないと、移動のたびに「最初の回」として通知される)
 - daemon は登録の `cmd` を起動する経路を持たない (§2)
 
 #### 段 3 で決めた op と依頼の形
@@ -416,7 +451,7 @@ daemon から module へ (`module_request`、DR-0035 §3):
 | 実行の停止 | `watch.stop` (`module_request`) | `{ id, reason: "abort" \| "user_abort" \| "moved" }`。module は実行を止め、自分の tool の `abort` で止めたのでなければ、登録の終わりの文を起床無しで足す (W16)。`"moved"` (§8 の移動、段 5) では終わりの文を足さず、daemon に終わりを報告しない |
 | 会話への追加 | `watch.note` (`module_request`、段 5) | `{ text }` に `notice.append` と同じ答え (`appended` / `not_delivered`)。module は `text` を起床無しで本体の会話に足す (§20) |
 
-- 登録の写し (`WatchRecord`) は、id・`spec`・登録の時刻・`cwd`・出力のファイルの置き場・実行しているセッションの id・実行の回数・続いた失敗の数・前回の実行と前回の通知の記録に加え、module だけが読む `"changed"` の比較の値 (`hash`) と、続いた失敗のうち通知した回数 (`fail_noticed`、0〜2) を持つ (W9)
+- 登録の写し (`WatchRecord`) は、id・`spec`・登録の時刻・`cwd`・出力のファイルの置き場・実行しているセッションの id・実行の回数・続いた失敗の数・前回の実行と前回の通知の記録に加え、module だけが読む `changed` の比較の値 (`hash`、直前に選ばれた message の判定のハッシュ。実行の開始で子に渡す) と、続いた失敗のうち通知した回数 (`fail_noticed`、0〜2) を持つ (W9)
 - `status` と状態のファイル (§10) は、写しから `hash`・`fail_noticed`・置き場を除き、時刻を ISO 8601 (UTC) にし、種類 (`kind`、`every` の時は間隔の `every`) と段階 (`phase`: `running` / `failing` / `waiting`) を足したものである。状態のファイルは起動の直前の状態で書くため、`runs` と `last_run` は 1 つ前の実行までのものである
 - 終わりの報告の `reason` は、登録の終わりの文の 4 つ (`abort` / `user_abort` / `until` / `succeeded`) に、`"never"` の実行が終わった `done` と失敗した `failed` を加えたものである (後の 2 つでは終わりの文を足さない)。module の判定の終わりの理由にはもう 1 つ `moved` (§8 の移動) があり、これは daemon に報告しない
 - 1 つの登録が会話に足す文 (出力・失敗・復旧の通知、終わりの文) は、作った順に、前の追加が終わってから足す。前回の通知の記録 (`last_notice`) は過去に戻らない
@@ -518,7 +553,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 |---|---|---|---|
 | W1 | `watch` の handler の答え方。`tool.call` で `next` を呼ばずに答える形は permission の判定と auto mode の classifier を通らず、`tool.run` で答える形は通る | §2「登録に、ユーザの承認は不要」。前者は DR-0039 §3 の 6 つの tool の形 (`hooks/tools.ts` の `registerToolCalls`)、後者は `agy` の形 (DR-0066 C15・K12) | 確定 (kawaz 2026-12-11、WT-Q9: `tool.run` で判定に通す) |
 | W2 | `cmd` は、module が `$.process.open` で起動する ccmsg CLI のサブコマンド (watch の子プロセス) が実行する。§2 の「module が実行する」は「module の子プロセスとして実行する」と読む | `$.fs.write` と `$.process.run` の 4 MiB の上限では §5 の 5 MiB のファイルを作れない。Claude Code の終了を標準入力の終わりで検知できるのは `open` の子 (DR-0071 Context・§2) | 確定 (統括 2026-12-10) |
-| W3 | 子プロセスは機械的な処理 (起動・停止・区切り・ANSI・ファイル・ハッシュ) のみを持ち、判断 (起動の時刻、`notify`、`debounce` / `throttle` / `queue`、`fail_after`、封筒) は module が持つ。通知の本文は標準出力とし、標準エラーは §6 の失敗の通知の先頭の数行にのみ使う | DR-0071 §2・§3 の分担。判断が 1 か所にあれば、通知の条件を変える時に子プロセスを変えずに済む。標準エラーは、issue が失敗の通知に限って挙げている | 確定 (統括 2026-12-10) |
+| W3 | 子プロセスは機械的な処理 (起動・停止・区切り・ANSI・ファイル) と、どの message を通知するかの判定 (`match` の全部) を持つ。起動の時刻、通知の送り方 (`buffer`)、`fail_after`、封筒は module が持つ。`changed` の比較の前回の値の正本は module の写しで、実行の開始で子に渡す。通知の本文は標準出力とし、標準エラーは §6 の失敗の通知の先頭の数行にのみ使う | DR-0071 §2・§3 の分担。利用者の正規表現は終わらないことがあり、module で当てると module が止まる (統括の判断 2026-12-11)。比較の値を module が持てば、module の読み込み直しと登録の移動の後も同じ値で比べられる (W9)。標準エラーは、issue が失敗の通知に限って挙げている | 確定 (統括 2026-12-10) |
 | W4 | `cmd` は `/bin/sh -c` に渡す | `$.process` は argv をそのまま実行し shell を挟まない (rules リポの reference `claude-mods/dollar-api`) ため、shell は子プロセスが選ぶ。`/bin/sh` なら利用者の shell の設定ファイルに依らず、Claude Code のプロセスの環境だけで結果が決まる | 確定 (統括 2026-12-10) |
 | W5 | 通知は module が `$.session.append` で本体の会話に足し、止まっている時だけ起床メッセージで turn を始める (DR-0066 §7 の経路)。§5 の「封筒」は本文の前の先頭の行と読み、peer 注入の封筒は使わない。§5 の「`send` と同じ」は、止まっているセッションが peer の socket への書き込みで turn を始める点が同じ、と読む | peer 注入の封筒は Claude Code の peer の枠で「別のセッションからの文」として紹介され、§5 の「ピアの指示ではない」と食い違う (DR-0066 Alternatives「本体への応答を、封筒 (peer 注入) 1 本で届ける」と同じ理由)。skill は `ccmsg:` の封筒に `send` で返すよう教えている (DR-0039 §3)。`$.session.append` の文には Claude Code が「plugin からの文で、ユーザからではない」旨の行を前置する (DR-0066 C10)。本文が daemon を通らない (§2) | 確定 (統括 2026-12-10) |
 | W6 | 起こすかの判定は DR-0066 §7 と同じにする。turn の間に足した通知が含まれたと確認できないまま turn が終われば起こし、ユーザの中断で終わった turn では起こさない (その通知は次の turn で読まれる) | `hooks/conversation-append.ts` の判定を共用する。中断の直後に起こすと、ユーザが止めた本体を再開してしまう (DR-0066 §7) | 確定 (統括 2026-12-10) |
@@ -533,15 +568,18 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 | W15 | Web UI の一覧は、そのセッションの分 (範囲は tool の `status` と同じ) を `session_status` に載せ、停止は `user` role の op にする。項目は `status` の返り値と同じ (§10 の状態の項目、種類と段階、登録の時刻)。通知の本文は transcript の照合で表示する (§12、WT-Q11)。配信し直す契機は §21 の 2 つ | Status 画面の購読と `user` role の操作の前例 (DR-0020、DR-0028)。範囲・種類・段階は統括の判断 | 確定 (統括 2026-12-10・2026-12-11、WT-Q11 は kawaz 2026-12-10) |
 | W16 | 登録の終わりの文 (WT-Q14) は、登録を実行していた module が、出力の通知と同じ経路 (§16) で、実行していたセッションの本体の会話に足す。turn は始めない。`abort` を呼んだのが実行していたセッション自身なら、tool の結果で兼ねて足さない | 終わりの文のための経路を足さない (WT-Q14「特別な仕組みは足さない」)。kawaz「コンテキスト追加して終わり」 | 確定 (統括 2026-12-10) |
 | W17 | watch の子プロセスは module の 1 回の読み込みに 1 つとし、最初の登録の起動の時に開く。子が終わった時に実行中だった回は失敗として数え、次の起動の時に開き直す | `$.process.open` の同時の数の上限が分かっていない (「実装の時に確かめること」)。1 つで任意の数の登録を扱える (§15) | 確定 (統括 2026-12-11) |
-| W18 | 登録が自然に終わる時 (`"never"` の実行の終わり、`"on_error"` の成功、`until`) は、`debounce` / `throttle` の待ちの間に溜めた 1 回分をその場で送ってから終える。`abort` と Web UI の停止では送らずに捨てる | 自然な終わりで溜めた分を捨てると、`"never"` の 1 回の出力が届かない。止めたのはエージェントか人であり、その後の出力は求められていない | 確定 (統括 2026-12-11) |
+| W18 | 登録が自然に終わる時 (`"never"` の実行の終わり、`"on_error"` の成功、`until`) は、`buffer` の待ちの間に溜めた通知をその場で送ってから終える。`abort` と Web UI の停止では送らずに捨てる | 自然な終わりで溜めた分を捨てると、`"never"` の 1 回の出力が届かない。止めたのはエージェントか人であり、その後の出力は求められていない | 確定 (統括 2026-12-11) |
 | W19 | 復旧の通知は、復旧した回の出力の通知より前に足す | 読む順で「復旧した」と「その時の出力」が並ぶ | 確定 (統括 2026-12-11) |
-| W20 | `"nonempty"` の「空」は、ANSI を除いて trim した全文が空であること (子のハッシュが空の文字列の SHA-256)。`"changed"` は最初の回が空でも通知する | §4 の比較が trim した全文で行うため、空の判定もそれに揃える。`"changed"` の「最初の回も通知する」に例外を設けない | 確定 (統括 2026-12-11) |
+| W20 | 空の message は、`patterns` の default の `["."]` に一致しないことで選ばれない。`changed` の「最初の message も選ぶ」もこれに従う | 空かどうかの判定を別に持たず、`patterns` の default で表す (統括の判断 2026-12-11) | 確定 (統括 2026-12-11) |
 | W21 | `cmd` の cwd は `$.session.root()` (セッションのプロジェクトのディレクトリ。`/cd` で移った先) とする | §2「そのセッションの環境で実行」。Claude Code のプロセスの cwd を module から読む口は無い | 確定 (統括 2026-12-11) |
 | W22 | `"on_error"` と `{ every }` を `watch.start` で始め直す時は、写しの前回の実行から次の起動の時刻を導く (`on_error` は前回の終わりの時刻に、続いた失敗の数に応じた待ち (§3) を足した時刻、`every` は今の時刻の分を起動済みなら次の時刻)。`"never"` は、その 1 回が終わる前に読み込み直された時にもう 1 回実行する | §17 の写しに次の起動の時刻を持たずに、W9 の項目から導ける | 確定 (統括 2026-12-11) |
+| W23 | `match` の判定は、message の先頭 5 MiB (ファイルに残す分と同じ、文字の境目で切る) で行う。`bytes` は全文から数える | 判定には判定の文を手元に持つ必要があり、上限が無いと子のメモリが message の大きさだけ増える。通知でエージェントが読めるのも先頭 5 MiB である | 確認待ち |
+| W24 | module が after を足していた通知を送ったら、子に `sent` を書き、子はその通知に足すのをやめる。子が `sent` を受ける前に書いた `after` は module が捨て、`joins` の message は新しい通知にする | 統括の判断の「既に前の通知に入れた message は before に含めない」と「待ちが明けたら after を足さない」を、待ちを知らない子が守るため。`sent` を書くのは `extends.after` が 1 以上の登録だけである | 確認待ち |
+| W25 | daemon は、名乗りの protocol が 2.46 より前の module の run に、それが自分で登録していない登録 (同じセッションの他のプロセスの待機、同じ cwd の移動) を渡さない | 2.46 より前の module は `message.match` / `message.buffer` を持つ写しをスキーマで断り、登録が実行されないままその run に結び付く。`"cwd"` の移動の版の判定 (2.42) と同じ形にする | 確認待ち |
 
 ## 実装の段階
 
-リスクの高いもの (プロセスの寿命、turn の開始) を先に置く。段 1 と段 2 は互いに依らない。段 3 は段 1 と段 2 に、段 4 は段 3 に、段 5 は段 4 に、段 6 は段 3 に依る。各段は単独で push できる。
+リスクの高いもの (プロセスの寿命、turn の開始) を先に置く。段 1 と段 2 は互いに依らない。段 3 は段 1 と段 2 に、段 4 は段 3 に、段 5 は段 4 に、段 6 は段 3 に、段 7 は段 5 に依る。各段は単独で push できる。
 
 | 段 | 内容 |
 |---|---|
@@ -551,12 +589,13 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 | 4 | `owner: "session_id"` と、同じセッションの 2 つのプロセス (§7、§9、§18) |
 | 5 | `owner: "cwd"` (§8、§18、§20) |
 | 6 | Web UI (§12、§21) |
+| 7 | match と buffer (§1 の `message`、§4、§11、§15、統括の判断 2026-12-11) |
 
 ### 段 1: watch の子プロセス
 
 - **完了条件**:
   - 標準入力の終わり・停止の合図・`run_timeout` のそれぞれで、`cmd` とその子孫 (バックグラウンドに回したものを含む) が残らない
-  - 3 つの `boundary`、ANSI を含む出力、32 KiB の前後、5 MiB を超える出力、行の途中と文字の途中で届く出力が、§4・§5 のとおりの 1 回分になる
+  - 3 つの `boundary`、ANSI を含む出力、32 KiB の前後、5 MiB を超える出力、行の途中と文字の途中で届く出力が、§4・§5 のとおりの message になる
   - 状態のファイルが 0600 で作られ、`cmd` から `CCMSG_WATCH_STATE` で読める。`cmd` の標準入力からは何も読めない
 - **検証**: 実際に `cmd` を起こす CLI の試験 (親を SIGKILL した時の残りを含む)。隔離した試験用のセッションで、試験用の module から `$.process.open` で起動し、`/exit`・Claude Code の SIGKILL・plugin の hot reload のそれぞれで残らないことを確かめ、findings に記録する
 
@@ -628,6 +667,23 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
   2. 同じ cwd の他のセッション: `owner: "cwd"` (`handoff_delay` を `"1h"`) の登録の後に同じ cwd で 2 つ目のセッションを起動し、2 つ目の Status タブにもその登録が出て、1 つ目の報告で両方の画面が更新されることを確かめる
   3. 停止: 2 つ目の画面から停止し、1 つ目の会話に `登録が終わった` と `"reason":"user_abort"` の行が起床無しで入り、`ps` に `cmd` が残らず、両方の画面の一覧から消えることを確かめる
 
+### 段 7: match と buffer
+
+- **内容**: tool の入力の `message.match` と `message.buffer` (§1)、登録の時点の検査 (正規表現、after と wait の組)、子プロセスでの判定 (§4、§15 の `start` の `match` と `hash`、`message` の `before` と `joins`、`after`、`sent`)、module の `buffer`、tool の説明 (§11)、protocol の版の 2.46 への引き上げと、2.46 より前の module の run に他の登録を渡さないこと (W25)
+- **完了条件**:
+  - §4 の判定の順のとおりに、子プロセスが通知する message だけを module に渡す。`changed` の比べる相手は直前に選ばれた message で、最初の比べる相手は実行の開始で渡したハッシュである
+  - `extends.before` は前の通知と重ならず、実行をまたがない。`extends.after` は送るまでの間だけ同じ通知に足され、足している間に選ばれた message は同じ通知に入る。`max_wait` と `max_count` で送った後の after は足されない
+  - `buffer.debounce` の `max_wait` を省いた時は待ちに上限が無い。`max_count` と `queue` は通知の数で数える
+  - 不正な正規表現と、after が 1 以上で wait の無い登録は、登録の時点で項目を示して断られる
+  - 2.46 より前の module の run には、同じセッションの待機の登録も同じ cwd の登録も渡らない
+- **検証**: 子プロセスの判定の試験 (各項目の単体と組、実物の `cmd` を通した試験)、module の試験 (差し替えた時計で `wait`・`max_wait`・`max_count`・`throttle`・`queue`、after と joins)、daemon の試験 (版の混在)、実機の確認
+- **実装の試験** (済み): `packages/cli/test/watch-match.test.ts` (判定の順、各項目の単体、scopes と patterns の組、`changed` の比べる相手、`before` が前の通知と重ならないこと、`after` の数え直しと `sent` の後に足さないこと、不正な正規表現)、`packages/cli/test/watch-child.test.ts` (実物の `cmd` での default の判定と開始のハッシュ、`before` と `after` の行、`sent`、`start_failed`、判定とハッシュが先頭 5 MiB であること)、`packages/cli/test/watch-output.test.ts` (判定の文が先頭 5 MiB であること)、`hooks/watch-judge.test.ts` (子が選んだ message の通知とハッシュの保持、`wait`・`max_wait` の有無・`max_count`・`throttle`・`queue`、before と after と joins、送った後の after を捨てること、実行の終わり)、`hooks/watch.test.ts` (`start` の `match` と `hash`、登録の時点の拒否、`sent` を子に書くこと)、`packages/protocol/test/watch.test.ts` と `watch-child.test.ts` (スキーマ、`notify` 等を名前付きで断ること、検査の文、default、通知の文)、`packages/daemon/test/watch-session-op.test.ts` と `watch-cwd-op.test.ts` (protocol 2.45 を名乗った run に渡さないこと)
+- **実機の確認の手順** (未実施。モデルの応答が要るため、kawaz の許可を取ってから行う。準備と観測は段 3 の手順 1 と同じ):
+  1. masks: `{ "op": "run", "description": "m1", "cmd": "date +%H:%M:%S; echo ok", "restart": { "every": "10s" }, "message": { "match": { "masks": ["\\d\\d:\\d\\d:\\d\\d"] } } }` で、最初の 1 回だけ通知が届き、以後は届かないことを確かめる
+  2. extends: `{ "cmd": "for i in 1 2 3 4 5; do echo l$i; sleep 1; done; echo ERROR; for i in 6 7 8; do echo l$i; sleep 1; done", "restart": "never", "message": { "boundary": "line", "match": { "patterns": ["ERROR"], "extends": { "before": 2, "after": 2 } }, "buffer": { "debounce": { "wait": "3s" } } } }` で、`l4`・`l5`・`ERROR`・`l6`・`l7` の 1 つの通知が届き、`extends` の印が付くことを確かめる
+  3. 正規表現の拒否: `"patterns": ["("]` の登録が、項目と何番目かを示して断られることを確かめる
+  4. 版の混在: protocol 2.45 の plugin で起動したセッションと同じ cwd で `owner: "cwd"` の登録を作り、2.45 のセッションへ移らないことを確かめる
+
 ### 実装の時に確かめること
 
 - 今の版の Claude Code で、待機中の本体に `$.session.append` で足した文と起床メッセージが、DR-0066 C10 の実測 (2.1.332) と同じ形で最初の request に載るか (段 3 の最初)
@@ -647,7 +703,11 @@ issue の議論で退けたもの。
 | 定期実行を `when: "always"` と `interval` の 2 項目で表す | 最も多い使い方に 2 つの項目が要り、`interval` を書き忘れた時の既定値で重いコマンドが連続して走る。`interval` は前の起動の開始から数えるため時刻がずれていく |
 | `restart` に既定値を置く | `"never"` は watch という名前に反し、定期実行を既定にすると間隔の既定値の問題が出る |
 | 下限を下回る `every` を 1 秒に切り上げる | 指定と違う動作に気づけない |
-| `matcher` / `ignores` (比較に使う部分を正規表現で切り出す・置換する) | 正規表現の方言が曖昧。比較から除きたい部分はコマンドの側で落とす |
+| 比較から除く部分をコマンドの側で落とすことに限る (`match` を設けない) | 毎回変わる値を除くために、見張るコマンドごとに加工の処理を書き足すことになる。正規表現の方言は JS の RegExp (`"v"`) に決めたので、曖昧さは残らない (kawaz 2026-12-11) |
+| `notify: "changed" \| "nonempty"` | 変化で選ぶかと、空でないものを選ぶかは別の軸である。`match.changed` と `patterns` の default (`["."]`) で表す (kawaz 2026-12-11) |
+| `match` の判定を module で行う | 利用者の正規表現が終わらないと module が止まり、そのセッションの全部の tool と通知が止まる。子プロセスなら止まるのは子である (kawaz 2026-12-11) |
+| `debounce` の待ちの上限を固定の 60 秒にする | 延長を続けて途切れた時に 1 回だけ知らせたい場面で、途中で送ってしまう。上限は `max_wait` で登録ごとに決め、default は上限無しとする (kawaz 2026-12-11) |
+| `queue` で message の数を数える | `extends` で 1 つの通知が複数の message を持つため、message で数えると前後に足した分で通知が切れる。`buffer` は通知に効くので、通知の数で数える (kawaz 2026-12-11) |
 | 受け側でのバッファリングの解除 (疑似端末で実行する等) | バッファリングは出す側の問題。定期的な出力は基本的に `"run"` を使う |
 | パイプから読めた単位での区切り | コマンドのバッファリングと読み取りの都合で切れ目が一定しない |
 | `queue: "all" \| "last"` | `"all"` は上限が無く、待ちの間に来た分がいくらでも 1 回の通知に入る。上限を数で持つ |
@@ -657,7 +717,7 @@ issue の議論で退けたもの。
 | `owner` と `handoff_delay` を `restart` の下に置く | 登録の持ち主と寿命であり、起動し直しと関係なく効く。`owner` と `lifetime` に分ける |
 | 持ち主を `lifetime.scope` (`"process"` / `"session"` / `"cwd"`) で表す | `process` は見張っているコマンドのプロセスと読まれやすく、`session` は Claude Code のプロセスと resume で続く会話のどちらとも読める。持ち主として読める登録の直下の `owner` と、持ち主が何かを表す値にする (kawaz 2026-12-11) |
 | 1 回の実行の上限の名前を `timeout` にする | 1 回の実行の上限か登録の期限か曖昧。登録の期限は `until` |
-| `done_when` (この出力になったら登録を終える条件) | 正規表現の方言が曖昧。通知を受けたエージェントが自分で `abort` すれば終えられる (kawaz 2026-12-10) |
+| `done_when` (この出力になったら登録を終える条件) | 通知を受けたエージェントが自分で `abort` すれば終えられる (kawaz 2026-12-10) |
 | 同じセッションの 2 つのプロセスで、実行している側が終わっても残った側へ移さない | 残った側を閉じて resume し直すまで、登録が止まったままになる |
 
 ## Consequences
@@ -676,7 +736,11 @@ issue の議論で退けたもの。
 - 足せなかった一覧と予告は poll の回ごとに作り直すため、module が断り続けると 5 秒ごとに送り直す
 - 移動元の `watch.stop` の返事を待つ間に `abort` された登録は、移動元では黙って止まり、移動先では始まらないため、どのセッションの会話にも終わりの文が足されない (`abort` を呼んだ側の tool の結果だけが残る)
 - `"cwd"` の登録は、同じ cwd のセッションが無い間、保存に待機のまま残る (`until` の無い登録は期限が無い)。同じ cwd のセッションの `status` に出て、`abort` で消せる
-- 同じ cwd に `watch.stop` の `"moved"` と `watch.note` を知らない版の module (protocol 2.41 以前) のセッションしか居ない間、`"cwd"` の登録はどのセッションにも移らず、保存に待機のまま残る。そのセッションを起動し直す (版の違いは Web UI に出る、DR-0002 §4) か、2.42 以上のセッションが同じ cwd で名乗ると移る
+- 同じ cwd に protocol 2.46 より前の module のセッションしか居ない間、`"cwd"` の登録はどのセッションにも移らず、保存に待機のまま残る。同じセッションの他のプロセスが 2.46 より前の module だけの間、`"session_id"` の待機の登録もそのプロセスに渡らない (W25)。そのセッションを起動し直す (版の違いは Web UI に出る、DR-0002 §4) か、2.46 以上のセッションが名乗ると渡る
+- 2.46 より前の module は、`message.notify` 等の古い形の登録を daemon に送ると、daemon のスキーマで断られる (登録できなかった旨が返る)。`message` を省いた登録は受けられ、その module の判定で動く。daemon を 2.46 にした時に古い module が実行していた古い形の登録は、その module の報告がスキーマで断られるため、daemon の写しに戻らない (`status` と Web UI に出ず、`abort` が届かない)。実行はそのプロセスが終わるまで続く。保存されていた古い形の登録は、daemon の起動時に読めない項目として daemon.log に書いて除く
+- watch の子プロセスは module の 1 回の読み込みに 1 つで全部の登録を扱う (W17) ため、1 つの登録の正規表現が終わらないと、子が固まり、同じセッションの他の登録の実行と通知と、Claude Code の終了時の `cmd` の停止も止まる。module と他の tool は止まらない。対策は入れていない
+- `match` の判定は message の先頭 5 MiB で行う (W23)。5 MiB より後ろだけが変わった message は、変化として選ばれない
+- module が after を足していた通知を送ってから、子が `sent` を受けるまでの間に子が書いた after は捨てられ、以後の before にも入らない (W24)
 - 登録を結び付けるプロセスは、DR-0071 §4 の確認 (プロセスの開始が `sessions/<pid>.json` の `startedAt` より後なら、同じ pid の終わったプロセスの記録とみなして使わない) を通った pid と `startedAt` の組である。同じ pid が別の Claude Code のプロセスに使われた時は別の持ち主になる。Claude Code でないプロセスに使われた時は、そのプロセスが生きている間、終わったプロセスの登録と出力のファイルが終了と判定されずに残る (登録を実行する module は居ないため、`status` に出るだけで何も実行されない)
 - `owner: "session_proc"` の登録の中身は daemon のメモリにのみある (保存するのは実行している run だけ)。daemon が居ない間に module が読み込み直されると (plugin の hot reload)、登録は module からも daemon からも消え、再開されない
 - daemon は op の旧名 `agy_wake` を受けず、`conversation_wake` への改名と再起動を伝えて断る (protocol の `RETIRED_OPS`、v0.517.0)。旧名を送る段 3 より前の版 (v0.511.0 以前の plugin) の module のセッションでは、agy の応答を足した後に止まった本体が起きない (応答は会話に残り、次の入力の後に読まれる) ため、再起動が必要
