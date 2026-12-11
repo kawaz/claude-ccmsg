@@ -1,8 +1,10 @@
 ---
 title: "tool session で自分を restart すると、結果は返らないはずが「daemon から返事が無かった」の文が返る"
-status: open
+status: resolved
 category: bug
 created: 2026-12-11
+close_reason: implemented
+close_ref: "DR-0078 §9"
 ---
 
 # tool session で自分を restart すると、結果は返らないはずが「daemon から返事が無かった」の文が返る

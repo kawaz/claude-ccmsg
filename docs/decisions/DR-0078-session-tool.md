@@ -114,7 +114,8 @@ flowchart LR
 
 - `stop` で自分を止めると、プロセスと中継プロセスが終わり、daemon の答えはどこにも届かない。8 秒を超えた場合は通知を送らず、daemon.log に `session_tool: stop of the asking session <sid> ended (...): not told` を記録する
 - `restart` で自分を止めると、daemon は止まったのを確かめた後に同じ id を起動する。開き直したセッションは最初のプロンプト (`prompt`、既定 `process resumed`) で読む。止められずに `restart_timeout` になった場合はプロセスが残っているので、tool の結果としてその文が返る
-- 呼び出しの tool_use は transcript に結果の無いまま残る。resume の後にその tool_use を Claude Code がどう扱うかは確かめていない (§12 の手順 4)
+- 自分を止める手順では、daemon の返事より先に中継プロセスの接続が切れ、プロセスが終わる前に tool の結果が会話に入る (実機 2026-12-11、`restart` で観測。daemon は止める手順の間に接続を閉じないので、切れるのはセッションの側の終了処理による)。自分を対象にした `restart` / `stop` で、送った依頼の返事の前に接続が切れた (`unanswered` の `the pipe ended before the reply`) 時、module は「返事が無かった、`peers` で確かめる」ではなく、止めている途中なのでここで turn を終える (`peers` での確かめや呼び直しはしない) 旨だけを返す (`sessionStoppingSelfText`)。結果を返さずに待ち続ける形にしないのは、止める処理が失敗してプロセスが残った時にセッションが待ち続けないため。返事が待ちの上限 (`PIPE_REPLY_WAIT_MS`) までに来ない時と、依頼を送り切れなかった時は、他のセッションが対象の時と同じく確かめられなかった旨と `peers` の案内を返す
+- 呼び出しの tool_use は、上の文を結果として transcript に残る。resume の後にその tool_use を Claude Code がどう扱うかは確かめていない (「実機の確認の手順」の 4)
 
 ### 10. permission (統括の判断)
 
@@ -169,8 +170,8 @@ flowchart LR
 1. 準備: 作業コピーの plugin を `--plugin-dir` で読み、認証情報を抜いた隔離の config dir と隔離の `CCMSG_STATE_DIR` で daemon を起こし (`ccmsg daemon start`)、試験用のセッションを `--name "🤖ccmsg-verify-session"` で起動する。daemon の config には `session_launcher` (組み込みの起動コマンド、`root_dirs` に作業用の一時ディレクトリ) を置く。default の permission mode で始める。観測は daemon.log、module の debug log (`--debug`)、transcript の行、`ps -axo pid,command | grep claude`
 2. permission: `{ "op": "launch", "cwd": "<一時ディレクトリ>", "model": "haiku", "prompt": "準備して待て" }` を呼ばせ、確認のダイアログが出ること、No で何も起動せず、Yes で `session_id` が返って `peers` に新しいセッションが載ることを確かめる。effort を省略したので、起動したセッションが haiku の既定 (`low`) で動くことを Status 画面で確かめる
 3. 他のセッションの restart / stop / resume: 2 で起動したセッションを `restart` させ、同じ id で開き直って最初のプロンプトが `process resumed` であること、model / effort が変わらないことを確かめる。`stop` させて `{"terminated":true}` が返り、プロセスが消えることを確かめる。止まった後に `resume` させ、同じ cwd と同じ名前で開き直ることを確かめる。動いている間の `resume` が `restart` の案内で断られることを確かめる
-4. 自分の restart: 試験用のセッションに自分の sid で `restart` させる。結果が返らずにプロセスが終わり、同じ id で開き直ったセッションの最初のプロンプトが `process resumed` であること、`restart` の tool_use が resume の後の transcript でどう見えるか (結果の無い tool_use の扱い) を記録する。turn の途中の停止が 3 秒の猶予に収まるか (`restart_timeout` にならないか) を daemon.log の `session_restart:` 行で確かめる
-5. 自分の stop: 試験用のセッションに自分の sid で `stop` させ、プロセスが終わり、daemon.log に通知を送らなかった旨 (8 秒を超えた場合) または何も無いことを確かめる
+4. 自分の restart: 試験用のセッションに自分の sid で `restart` させる。止める手順で daemon の返事より先に中継プロセスの接続が切れ、プロセスが終わる前に tool の結果が会話に入る (2026-12-11 に実機で観測)。その結果が「止めて開き直している途中なので、ここで turn を終える」旨の文 (`sessionStoppingSelfText`) で、「返事が無かった」や `peers` の案内でないこと、モデルが `peers` や `restart` の呼び直しをせずに turn を終えること、プロセスが終わり、同じ id で開き直ったセッションの最初のプロンプトが `process resumed` であること、`restart` の tool_use とその結果が resume の後の transcript でどう見えるかを記録する。turn の途中の停止が 3 秒の猶予に収まるか (`restart_timeout` にならないか) を daemon.log の `session_restart:` 行で確かめる
+5. 自分の stop: 試験用のセッションに自分の sid で `stop` させ、結果が返らないか、返るなら「止めている途中なので、ここで turn を終える」旨の文であること、プロセスが終わり、daemon.log に通知を送らなかった旨 (8 秒を超えた場合) または何も無いことを確かめる
 6. auto mode: 試験用のセッションを auto mode にし、ユーザの依頼に無い他のセッションの `stop` を classifier が止めるか、依頼された `restart` を通すかを観測する
 7. subagent: subagent に `launch` を呼ばせ、ダイアログが本体の画面に出ること、遅れた結果 (起動コマンドに 9 秒以上かかるものに差し替えて) が subagent に届くことを確かめる
 

@@ -151,6 +151,11 @@ export type PipeAskOutcome =
   | { readonly kind: "not_sent"; readonly reason: string }
   | { readonly kind: "unanswered"; readonly reason: string };
 
+/** The reason of an `unanswered` whose pipe ended before the reply (the
+ * request went out whole, and the pipe's process is gone): what tells it
+ * from no reply within the wait, or a request not sent whole. */
+export const PIPE_ENDED_REASON = "the pipe ended before the reply";
+
 /** What came of asking the daemon as the run named on the pipe (pipeOp), as
  * DR-0046 §6 told the outcomes apart:
  *
@@ -459,7 +464,7 @@ async function readPipe(
   }
   open.ended = true;
   for (const settle of open.waiting.values()) {
-    settle({ kind: "unanswered", reason: "the pipe ended before the reply" });
+    settle({ kind: "unanswered", reason: PIPE_ENDED_REASON });
   }
   open.waiting.clear();
   const pipe = state.modulePipe;

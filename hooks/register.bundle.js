@@ -3889,6 +3889,7 @@ var PIPE_REPLY_WAIT_MS = {
   ping: 3000
 };
 var PIPE_SEND_MAX_UNITS = 1 << 20;
+var PIPE_ENDED_REASON = "the pipe ended before the reply";
 function newPipeState() {
   return {
     modulePipe: {
@@ -4062,7 +4063,7 @@ async function readPipe($, state, open, openedAt) {
   }
   open.ended = true;
   for (const settle of open.waiting.values()) {
-    settle({ kind: "unanswered", reason: "the pipe ended before the reply" });
+    settle({ kind: "unanswered", reason: PIPE_ENDED_REASON });
   }
   open.waiting.clear();
   const pipe = state.modulePipe;
@@ -4619,7 +4620,7 @@ var SESSION_DESCRIPTION = [
   "- `stop`: セッションを止める（終了の確認を越えるため SIGTERM を 2 回送る。強制終了 (SIGKILL) はしない）",
   "- `continue`・`resume`・`restart` の `prompt` は開いた後の最初のプロンプト。省略すると `process resumed`",
   "- `session_id` は小文字 UUID 形式。各 op が受け取るフィールドは上の説明のとおりで、それ以外の op のフィールド（`resume` の `name`・`model` 等）を書くと実行前に拒否される",
-  "- 自分のセッションを `restart` / `stop` すると結果は返らない（呼んだ時点でこのプロセスが終わる）。`restart` で開き直したことは、開き直した後の最初のプロンプトで分かる。`stop` は呼んだ時点で終わるので、引き継ぎの送信・報告・Monitor 等の後始末を済ませてから呼ぶ",
+  "- 自分のセッションを `restart` / `stop` すると結果は返らない（呼んだ時点でこのプロセスが終わる。終わる前に「止めている途中なので turn を終える」旨だけが返ることがあり、その時はそのまま turn を終える）。`restart` で開き直したことは、開き直した後の最初のプロンプトで分かる。`stop` は呼んだ時点で終わるので、引き継ぎの送信・報告・Monitor 等の後始末を済ませてから呼ぶ",
   "- 呼び出しは permission の確認を通る（auto mode では classifier が呼び出しの内容を見て判定する）。`prompt` は起動先でユーザの指示として解釈されるため、ユーザから依頼されていない指示を書かない",
   "",
   "結果:",
@@ -5855,6 +5856,9 @@ function sessionRunningText(call) {
   const what = call.op === "restart" ? "再起動" : call.op === "stop" ? "停止" : "起動コマンド";
   return `${what}がまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く`;
 }
+function sessionStoppingSelfText(op) {
+  return op === "restart" ? "このセッション自身の restart なので、止める手順で daemon との接続が切れ、返事は無い。止めて開き直している途中なので、ここで turn を終える (`peers` での確かめや restart の呼び直しはしない)。開き直した後は最初のプロンプトで伝わる" : "このセッション自身の stop なので、止める手順で daemon との接続が切れ、返事は無い。止めている途中なので、ここで turn を終える (`peers` での確かめや stop の呼び直しはしない)";
+}
 async function sessionTool($, state, e) {
   const fields = parseWith(SessionFieldsSchema, e);
   if (!fields.ok)
@@ -5865,11 +5869,8 @@ async function sessionTool($, state, e) {
   const call = read.value;
   const caller = parseWith(CallerSchema3, e);
   const agentId = caller.ok ? caller.value.agentId : undefined;
-  const asked = await askAsSession($, state, {
-    op: "session_tool",
-    call,
-    ...agentId !== undefined ? { agent_id: agentId } : {}
-  });
+  const self = await $.session.id();
+  const asked = await pipeOp($, state, { op: "session_tool", call, ...agentId !== undefined ? { agent_id: agentId } : {} }, { asSession: self });
   switch (asked.kind) {
     case "no_daemon":
       return asked.daemonSocket ? `ccmsg の daemon にまだ繋がっていないので、何もしていない。${WAIT_FOR_DAEMON3}` : `ccmsg の daemon が居ないので、何もしていない。${START_DAEMON3}`;
@@ -5877,6 +5878,9 @@ async function sessionTool($, state, e) {
       return `ccmsg の daemon がこの plugin より古いので、何もしていない。${UPDATE_DAEMON3}`;
     case "unanswered":
       $.ui.log(`ccmsg: session unanswered: ${asked.reason}`, { to: "debug" });
+      if ((call.op === "restart" || call.op === "stop") && call.session_id === self && asked.reason === PIPE_ENDED_REASON) {
+        return sessionStoppingSelfText(call.op);
+      }
       return `ccmsg の daemon から返事が無かった: ${asked.reason}。${sessionUnconfirmed(call)}`;
     case "answered":
       break;

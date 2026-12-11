@@ -4406,6 +4406,49 @@ describe("the ccmsg tools", () => {
       );
     });
 
+    // DR-0078 §9: a restart or a stop of this session itself ends the pipe
+    // before the daemon's reply (the session's shutdown ends the module's
+    // relay process), and the tool's answer still reaches the conversation
+    // before the process goes. It says the session is being stopped and that
+    // the turn ends there, with nothing to check or call again.
+    test("a restart or a stop of this session whose pipe ended says it is being stopped, nothing to check", async () => {
+      const ending = () =>
+        daemonFake(async () => {
+          throw new Error("the pipe ends");
+        });
+      expect(await runTool(await ending(), SESSION, { op: "restart", session_id: fake0 })).toBe(
+        "このセッション自身の restart なので、止める手順で daemon との接続が切れ、返事は無い。止めて開き直している途中なので、ここで turn を終える (`peers` での確かめや restart の呼び直しはしない)。開き直した後は最初のプロンプトで伝わる",
+      );
+      const stopped =
+        "このセッション自身の stop なので、止める手順で daemon との接続が切れ、返事は無い。止めている途中なので、ここで turn を終える (`peers` での確かめや stop の呼び直しはしない)";
+      expect(await runTool(await ending(), SESSION, { op: "stop", session_id: fake0 })).toBe(
+        stopped,
+      );
+      // A subagent's call stops the session it runs in, as the main thread's.
+      expect(
+        await runTool(await ending(), SESSION, { op: "stop", session_id: fake0, agentId: "a1b2" }),
+      ).toBe(stopped);
+    });
+
+    // Only the pipe's end is taken as the stop under way: no reply within the
+    // wait (the pipe still open) is unconfirmed for this session as for any,
+    // and so is an end of the pipe under a restart of another session.
+    test("a restart of this session with no reply in the wait, or of another whose pipe ended, is unconfirmed", async () => {
+      const silent = await daemonFake(async () => undefined);
+      const calling = runTool(silent, SESSION, { op: "restart", session_id: fake0 });
+      await settle();
+      lastTimer(silent).fn();
+      expect(await calling).toBe(
+        "ccmsg の daemon から返事が無かった: no reply within 9 s。restart が済んだか確かめられなかった。`peers` で確かめる",
+      );
+      const broken = await daemonFake(async () => {
+        throw new Error("the pipe ends");
+      });
+      expect(await runTool(broken, SESSION, { op: "restart", session_id: TARGET })).toBe(
+        "ccmsg の daemon から返事が無かった: the pipe ended before the reply。restart が済んだか確かめられなかった。`peers` で確かめる",
+      );
+    });
+
     test("a call whose handler fails is answered by its .catch", async () => {
       // A reply that does not read is logged, which throws here.
       const fake = await daemonFake(replying({ ok: true }));
