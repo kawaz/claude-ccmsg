@@ -523,6 +523,11 @@ export interface Daemon {
    * registered is forgotten once a round begun after the hello does not list
    * it (forgetUnlistedHellos). */
   agentsSeen: Map<string, string>;
+  /** When a restart saw each session's process gone (ms), keyed by sid: a poll
+   * round begun at or before it may list the session still, and does not
+   * register it again (syncSessionsFromAgents). An entry goes once a round
+   * begun after it has been read. */
+  restartedAt: Map<string, number>;
   /** The daemon's reading of each session's jsonl on its module's pushes,
    * for the Timelines the webui follows and the daemon's own folds
    * (transcript-relay.ts, DR-0045 §2 – §5). */
@@ -848,6 +853,7 @@ export function createDaemon(host: DaemonHost): Daemon {
     agyModels,
     agentsPoller: createAgentsPoller(),
     agentsSeen: new Map(),
+    restartedAt: new Map(),
     transcriptRelay: createTranscriptRelayStore(log, {
       trace,
       folds: [
@@ -1189,6 +1195,7 @@ function startRestart(
     kill: { ...productionKillDeps, configDirs: () => scopeDirsOf(daemon, sid) },
     runsAs: () => runsAsOfSession(daemon, sid),
     stopped: (resume) => {
+      daemon.restartedAt.set(sid, Date.now());
       forgetSession(daemon, sid);
       maybeBroadcastPeers(daemon);
       dropResumedOverride(daemon, sid, resume);
@@ -2102,7 +2109,13 @@ function readinessOf(daemon: Daemon, sid: string): SessionInputReadiness {
  *
  * The rows' names (`PeerInfo.name`) are taken first, for every sid the
  * registry holds, however it was registered. */
-async function syncSessionsFromAgents(daemon: Daemon, poll: AgentsPoll): Promise<void> {
+export async function syncSessionsFromAgents(daemon: Daemon, poll: AgentsPoll): Promise<void> {
+  // A round begun before a restart saw the process gone lists the session as
+  // it was; registering it from that would bring back the session the restart
+  // took out, and the resume that follows is refused as a running session.
+  for (const [sid, at] of daemon.restartedAt) {
+    if (poll.begunAt > at) daemon.restartedAt.delete(sid);
+  }
   daemon.sessionNames = sessionNamesOf(poll.agents);
   const answered = new Set(poll.answeredDirs);
   const listed = new Map<string, AgentInfo>();
@@ -2116,6 +2129,7 @@ async function syncSessionsFromAgents(daemon: Daemon, poll: AgentsPoll): Promise
     if (daemon.sessions.has(sid)) forgetSession(daemon, sid);
   }
   for (const [sid, agent] of listed) {
+    if (daemon.restartedAt.has(sid)) continue;
     daemon.agentsSeen.set(sid, agent.config_dir);
     if (daemon.sessions.has(sid)) continue;
     const cwd = agent.cwd ? await realpathOrSelf(agent.cwd) : "";

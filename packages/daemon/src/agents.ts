@@ -174,6 +174,9 @@ async function pollOne(configDir: string, log: AgentsLog): Promise<AgentInfo[] |
 }
 
 export interface AgentsPoll {
+  /** When the round began (ms): what it lists is the files as they were from
+   *  then on, so it says nothing of what happened to a session after. */
+  begunAt: number;
   agents: AgentInfo[];
   /** Config dirs read whole this round. A session missing from one of these
    *  is known to have ended; a session whose dir is not here is simply
@@ -190,13 +193,14 @@ export interface AgentsScope {
 /** Poll every config dir of `scope` in parallel and merge the rows of the
  * sessions it has. */
 export async function pollAgents(scope: AgentsScope, log: AgentsLog): Promise<AgentsPoll> {
+  const begunAt = Date.now();
   const dirs = scope.dirs;
   const results = await Promise.all(dirs.map((d) => pollOne(d, log)));
   const answeredDirs = dirs.filter((_, i) => results[i] !== null);
   const agents = results
     .flatMap((r) => r ?? [])
     .filter((row) => scope.has(row.config_dir, row.sessionId));
-  return { agents, answeredDirs };
+  return { begunAt, agents, answeredDirs };
 }
 
 /** Order-independent identity for change detection: sort by a stable key

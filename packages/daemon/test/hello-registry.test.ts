@@ -5,7 +5,13 @@
 // and the hello themselves are agents.test.ts's (a hello here would look for
 // the session's transcript in the machine's own config dirs).
 import { describe, expect, test } from "bun:test";
-import { forgetUnlistedHellos, type Conn, type Daemon } from "../src/server.ts";
+import {
+  forgetUnlistedHellos,
+  syncSessionsFromAgents,
+  type Conn,
+  type Daemon,
+} from "../src/server.ts";
+import type { AgentInfo } from "../../protocol/src/response-sessions.ts";
 import { requestOk, stubDaemon } from "./drive-request.ts";
 
 const SID = "4e110000-0000-4000-8000-0000000000aa";
@@ -67,6 +73,46 @@ describe("forgetUnlistedHellos", () => {
     const daemon = registered(DIR_A);
     daemon.agentsSeen.set(SID, DIR_A);
     forgetUnlistedHellos(daemon, [DIR_A], AT + 1);
+    expect(await listed(daemon)).toBe(true);
+  });
+});
+
+// A restart takes the session it stops out of the registry before the launch
+// command runs, which refuses a resume of a session ccmsg peers lists. A poll
+// round begun before the stop lists the session as it was, and does not
+// bring it back.
+describe("syncSessionsFromAgents after a restart", () => {
+  const STOPPED = AT + 1000;
+  const row = (): AgentInfo => ({
+    pid: 4242,
+    cwd: "/nonexistent/ccmsg-cwd",
+    kind: "interactive",
+    startedAt: AT,
+    sessionId: SID,
+    config_dir: DIR_A,
+  });
+  const round = (begunAt: number) => ({ begunAt, agents: [row()], answeredDirs: [DIR_A] });
+  const bare = (): Daemon => stubDaemon({ sessions: new Map() });
+
+  test("a round begun before the stop that finishes after it does not register the session", async () => {
+    const daemon = bare();
+    daemon.restartedAt.set(SID, STOPPED);
+    await syncSessionsFromAgents(daemon, round(STOPPED - 1));
+    expect(await listed(daemon)).toBe(false);
+    expect(daemon.restartedAt.has(SID)).toBe(true);
+  });
+
+  test("a round begun after the stop registers the resumed session", async () => {
+    const daemon = bare();
+    daemon.restartedAt.set(SID, STOPPED);
+    await syncSessionsFromAgents(daemon, round(STOPPED + 1));
+    expect(await listed(daemon)).toBe(true);
+    expect(daemon.restartedAt.has(SID)).toBe(false);
+  });
+
+  test("a session no restart stopped is registered by any round", async () => {
+    const daemon = bare();
+    await syncSessionsFromAgents(daemon, round(STOPPED - 1));
     expect(await listed(daemon)).toBe(true);
   });
 });

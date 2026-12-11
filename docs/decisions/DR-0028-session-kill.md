@@ -126,7 +126,7 @@ sequenceDiagram
    - `name`: 手順 2 の record の `name` (無ければ省略)
    - `prompt`: request の `prompt` (無ければ付けない)
 4. 2 連の SIGTERM で停止し、猶予 (3s) 内にプロセス消滅を確認するまで待つ (未検証: turn 実行中など停止に 3s 超かかる場合に `restart_timeout` になるか)。未確認なら `restart_timeout` を返して終了し、起動しない (旧・新プロセスが同一 transcript を同時オープンしないための順序であり、DR-0018 §2.3 の方針も守る)。SIGKILL への自動エスカレーションは行わない
-5. 消滅確認後、`session_kill` と同様に `sid` 登録を解除して `peers` を配信する (resume したセッションは hello または agents poll で復帰する。この登録解除は手順 6 の起動コマンドより前に行うので、組み込み起動コマンドの稼働中セッションの resume 拒否 ([launch-command](../design/launch-command.md)) は `peers` に載らない旧セッションに当たらない。`server.ts` の `startRestart` の `stopped` と `restartSession`)。また通し上書き ([DR-0041](./DR-0041-request-model-effort-override.md) §3) から手順 3 で起動入力へ入れた `model` / `effort` フィールドを削除する (resume したセッションは自身の値として引き継ぐため)
+5. 消滅確認後、`session_kill` と同様に `sid` 登録を解除して `peers` を配信する (resume したセッションは hello または agents poll で復帰する。この登録解除は手順 6 の起動コマンドより前に行うので、組み込み起動コマンドの稼働中セッションの resume 拒否 ([launch-command](../design/launch-command.md)) は `peers` に載らない旧セッションに当たらない。`server.ts` の `startRestart` の `stopped` と `restartSession`。停止の時刻を `restartedAt` に記録し、それ以前に始まった agents poll の一覧では `syncSessionsFromAgents` が再登録しない)。また通し上書き ([DR-0041](./DR-0041-request-model-effort-override.md) §3) から手順 3 で起動入力へ入れた `model` / `effort` フィールドを削除する (resume したセッションは自身の値として引き継ぐため)
 6. DR-0018 §3.5 の手順 4〜11 で起動コマンドを実行する (依頼者は `user`。`daemon.log` には `session_launch: …` も記録される)
 7. `daemon.log` に `session_restart: session_id=<sid> pid=<pid> terminated=<true|false> [exit_code=<N>] [error=<code>]` を 1 行記録する
 
