@@ -208,12 +208,12 @@ interface RunArgs {
   /** 登録がいつからいつまで、どこで生きるか。省くと全部が既定値 */
   lifetime?: {
     /**
-     * 既定: "process"
-     * - "process": Claude Code のプロセスの終了で終わる
-     * - "session": 同じセッションの resume をまたいで続く
-     * - "cwd":     daemon に保存し、同じ cwd の次のセッションへ引き継ぐ
+     * 既定: "session_proc"
+     * - "session_proc": このセッションを動かしている Claude Code のプロセスの終了で終わる
+     * - "session_id":   同じ session id の resume をまたいで続く
+     * - "cwd":          daemon に保存し、同じ cwd の次のセッションへ引き継ぐ
      */
-    scope?: "process" | "session" | "cwd";
+    scope?: "session_proc" | "session_id" | "cwd";
     /** scope が "cwd" の時のみ。新しいセッションの起動から、登録をそこへ移すまでの待ち。既定: "5m" */
     handoff_delay?: Duration;
     /** 最初の起動をこの時刻まで待つ (ISO 8601、オフセット付き)。既定: 登録の直後。その時刻にセッションが無ければ、時刻を過ぎてから起動したセッションで最初の起動をする */
@@ -269,6 +269,7 @@ interface StatusArgs {
 - 終了コードが 0 以外の回は、`fail_after` の規則でのみ通知し、変化の判定に使わない (`notify` によらない)。これは `boundary: "run"` の時で、`"line"` / `idle` では 1 回分は届いた時点で `notify` の規則で通知し、実行が 0 以外で終わった回を失敗に数える (統括の判断 2026-12-10、DR-0077 §4)
 - `changed` は毎回変わる値 (時刻など) を含む出力では毎回通知する。除きたい部分はコマンドの側で落とす。`"line"` と `idle` を使うコマンドは 1 回分ごとに flush する (`stdbuf -oL`、`PYTHONUNBUFFERED=1` 等)。どちらも tool の説明に書く
 - `fail_after` は `every` と掛けた時間だけ失敗に気づかないことを tool の説明に書く
+- `lifetime.scope` の値は `"session_proc"` / `"session_id"` / `"cwd"` とする (kawaz 2026-12-11。`process` は見張っているコマンドのプロセスと、`session` は claude のプロセスと resume で続く会話のどちらとも読めるため)
 - 環境変数の名前 `CCMSG_WATCH_STATE` と、`scope` / `boundary` / `notify` / `fail_after` の既定値は、統括の案に 2 つのワークボードが賛成したもので、kawaz の「それで進めて」(2026-12-10) で確定とした
 
 ## 利用側の意見
