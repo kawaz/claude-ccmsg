@@ -291,7 +291,7 @@ interface StatusArgs {
 - `buffer.debounce.max_wait` の default は無し (上限を付けない)。延長を続けて途切れた時に 1 回知らせる場面のため (kawaz 2026-12-11)。今の固定の 60 秒の上限は外す
 - スキーマの説明の語は「既定」ではなく「default」と書く (kawaz 2026-12-11)
 - 置き場所は `message` の中 (`message: { boundary, match, buffer, fail_after }`)
-- 未決: 用語の統一 (kawaz「boundary か message かに統一しない?」)。統括の推しは、区切った 1 つ分を「message」と呼び、`boundary` は区切り方の項目の名前としてだけ使う
+- 用語: 区切った 1 つ分を「message」と呼び、`boundary` は区切り方の項目の名前としてだけ使う。スキーマの説明の「boundary」(1 つ分) は「message」に書き換える (kawaz 2026-12-11)
 
 ## 利用側の意見
 
