@@ -1,6 +1,6 @@
 # DR-0054: TL の日付帯・空き日数表示・末尾の最終ターン経過時間と移動ピル
 
-- Status: Accepted (2026-11-17、kawaz 指示) — ✅ 実装済み (`timeline-day-marks.ts` の `calendarDayOf` / `itemSpanOf` / `dayMarksOf` / `tailBandOf` / `dayLabel`、`japan-holidays.ts`、`components/timeline/useDayMarks.ts` の `shownItems` / `mergeViewMarks` / `useDayMarks` / `lastRowTime`、`components/timeline/DayMarks.tsx` の `DayBand` / `DayGapMark` / `TurnIdleMark`、`components/agent-tree-view.ts` の `answersNoTurn`、`elapsed-words.ts`、`components/timeline/useDayJump.ts` の `stepDayBand` / `useDayJump`、app.css の `--hue-day` / `--day-band*`、`.tl-day` / `.tl-day-step` / `.tl-elapsed` と `data-tl-views` / `data-tl-top` / `aria-current` の規則、§10 の `Timeline` の `.tl-latest-prompt`・`components/timeline/useItemInView.ts`)
+- Status: Accepted (2026-11-17、kawaz 指示) — ✅ 実装済み (`timeline-day-marks.ts` の `calendarDayOf` / `itemSpanOf` / `dayMarksOf` / `tailBandOf` / `dayLabel`、`japan-holidays.ts`、`components/timeline/useDayMarks.ts` の `shownItems` / `mergeViewMarks` / `useDayMarks` / `lastRowTime`、`components/timeline/DayMarks.tsx` の `DayBand` / `DayGapMark` / `TurnIdleMark`、`components/agent-tree-view.ts` の `answersNoTurn`、`elapsed-words.ts`、`components/timeline/useDayJump.ts` の `stepDayBand` / `useDayJump`、app.css の `--hue-day` / `--day-band*`、`.tl-day` / `.tl-day-step` / `.tl-elapsed` と `data-tl-views` / `data-tl-top` / `aria-current` の規則、§10 の `Timeline` の `.tl-latest-prompt`・`components/timeline/useItemInView.ts`、§12 の `process-start.ts` の `currentProcessStart` / `processStartSlots`・`components/timeline/ProcessStartMark.tsx`・app.css の `.tl-process-start`)
 - Date: 2026-11-17
 
 ## Context
@@ -162,6 +162,18 @@ flowchart TD
 - **表示条件**: scroller 末尾の高さ 0 番兵 (`.tl-tail`) が表示領域外 (下端 2px 余裕、`useTailInView`) かつ最下部状態行箱 (`.tl-bottom-controls`) も表示領域外 (kawaz 2026-11-24、§10 と同時出現しない) の間だけ表示する。セッション入力パネルやコメントフォーム展開中は FAB と同様に隠し、範囲選択の 💬 ボタン回避領域 (`floatingBoxes`) に登録する。⤓ が存在する全画面 (フィルタ・agent TL 含む) で機能する
 - **配置**: scroller 末尾の `position: sticky; bottom: 0` 高さ 0 スロット (`.tl-bottom-pill-slot`) から `position: absolute` で中央・下端 `--space-9` 上に浮かせる。`#app` 縮小 (ソフトキーボード等) に自動追従し、右下の FAB と重ならない
 
+### 12. 今のプロセスの起動の印
+
+セッションの今の Claude Code のプロセスがいつ起動したかを Timeline の時刻の並びの中に 1 つ示す (kawaz 2026-12-11、[issue](../issue/archive/2026-12-11-tl-process-start-marker.md))。
+
+- **時刻の源**: transcript の行ではなく、プロセスの記録 (`sessions/<pid>.json` の `startedAt`) を使う。webui は agents の行 (`AgentInfo.startedAt` / `version`) として既に受け取っているので、新しい配信の経路は足さない。同じ session id の行が複数ある時 (2 つのプロセスが動いている) は `startedAt` が最も新しい 1 つを今のプロセスとする。agents の行が無いセッション (生きたプロセスが無い) には出さない
+- **置き方**: 窓外のバブルと同じく時刻だけで差し込む (`time-slots.ts` の `slotsByTime`)。新規の起動なら先頭、続いているセッションでは起動の前後の行の間、再起動や resume の直後は一番下になる。再起動で agents の行の `startedAt` が変われば前の位置から消えて新しい位置へ移る (key は 1 つで、同じ要素が動く)
+- **窓より古い起動**: 起動の時刻が読み込んだ範囲の最初の行より古く、まだ過去分が残っている (`atStart` でない) 間は出さない。窓の先頭に置くと、過去分を読んだ時に先頭から途中へ跳ぶため。過去分を読み込んで範囲に入った時にその位置に出る。先頭まで読んでいれば (`atStart`) 先頭に出る
+- **見方**: TL 全体 (`all`) だけに出し、フィルタ中は隠す (`data-notif` を持たないので app.css のフィルタの規則で隠れる)。§3 の対象項目には TL 全体の見方でだけ入り、その日の最初の項目なら §1 の帯がその上に付く。agent の TL には出さない (agent の transcript であり、セッションのプロセスではない)
+- **見た目と文言**: fork の継ぎ目 (`.tl-fork-divider`) と同じ細い罫と淡色の札。文言は `プロセス起動 HH:MM:SS · claude v<版>` (日は §1 の帯が示す。版は記録に無ければ省く)。hover で日時の全体を出す
+- **会話の行ではない**: §5 と同じく、位置・種類・jsonl の切り替えを持たず、文言は `data-label` から描き、`data-tl-marker="process-start"` で過去分の読み込みの位置合わせの対象から外す
+- **読んでいる位置**: 読み手の上で印が出入りする時 (agents の行が遅れて届く、再起動で移る) の位置の維持は、他の差し込みと同じくブラウザの scroll anchoring に任せる (useScrollHold.ts の rationale)。Chromium で、読んでいる行の上にあった印が再起動で一番下へ移った時、その行の位置の動きが 1px 未満であることを確かめた (2026-12-11)。scroll anchoring を持たない Safari 26 以前では印の高さの分だけ動く見込み (未検証)
+
 ## Alternatives Considered
 
 | 案 | 採らない理由 |
@@ -173,6 +185,8 @@ flowchart TD
 | 通常フローのまま IntersectionObserver の下端マージンで押し出し分を相殺する | 状態行が画面外へ押されているのに表示される矛盾や layout effect の複雑化を招く。絶対配置で浮かせれば押すこと自体が無くなる |
 | CSS anchor positioning で手前行の下端に付ける | 1007 行 TL で全行 `anchor-name` 付与により Chromium layout が 100ms → 1770ms、`:has(+ …)` 等でも WebKit 再計算が 3ms → 40〜2200ms へ悪化した |
 | 日付帯を `position: sticky` にする | TL 行に positioned 要素が増えると WebKit で O(N²) layout 劣化が起きる (findings 2026-11-15) |
+| 起動の印を transcript の行から取る | 起動の時刻はプロセスの記録 (`startedAt`) が正本で、webui に agents の行として既に届いている。transcript の行から推すと、どの行が起動に当たるかを決める規則が要る (§12) |
+| 窓より古い起動を窓の先頭に出す | 過去分を読んだ時に印が先頭から途中へ移り、位置が変わったように見える (§12) |
 | fold group 内部の行間にも帯を置く | fold group は 1 項目としてメモ化されており、開始と次項目で境目は十分分かる |
 
 ## Consequences

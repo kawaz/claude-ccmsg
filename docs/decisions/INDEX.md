@@ -56,7 +56,7 @@
 | [DR-0051](./DR-0051-file-editor-syntax-highlight.md) | Accepted (✅ 実装済み) | 据え置き | Files エディタでの Shiki 構文ハイライト維持（CSS Custom Highlight API + 増分トークン化） |
 | [DR-0052](./DR-0052-secret-handoff-to-session.md) | Accepted | 据え置き | Status タブからセッションへの秘密値の一時受け渡し（`secret_put` / `ccmsg secret take`） |
 | [DR-0053](./DR-0053-session-row-values-from-transcript.md) | Accepted (✅ 実装済み) | 据え置き | Sessions 一覧の経過時間・model/effort・最終プロンプト時刻を transcript 初回読込で補完 |
-| [DR-0054](./DR-0054-timeline-day-bands.md) | Accepted (✅ 実装済み) | 据え置き | Timeline の日付帯（祝日名・前後ジャンプ・空き時間表示）と待機中の末尾経過時間表示 |
+| [DR-0054](./DR-0054-timeline-day-bands.md) | Accepted (✅ 実装済み) | 据え置き | Timeline の日付帯（祝日名・前後ジャンプ・空き時間表示）と待機中の末尾経過時間表示、今のプロセスの起動の印 |
 | [DR-0056](./DR-0056-scroll-motion-by-cause.md) | Accepted (✅ 実装済み) | 据え置き | 原因別のスクロール演出（ユーザ操作は smooth、自動追従・復元は即時） |
 | [DR-0057](./DR-0057-webui-userscript.md) | Accepted (✅ 実装済み) | 据え置き | webui ユーザスクリプト（daemon での検査・トランスパイル、ブラウザ別有効化） |
 | [DR-0058](./DR-0058-timeline-bookmarks.md) | Accepted (✅ 実装済み) | 据え置き | Timeline 項目のブックマーク（⭐ フィルタ）・ユーザ発言フィルタ（👤）・`seek=true` 探索 |

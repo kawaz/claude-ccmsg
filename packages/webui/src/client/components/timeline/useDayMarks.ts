@@ -17,6 +17,7 @@ import type { PlacedBtw } from "../../btw-slots.ts";
 import type { TimelineFilter } from "../../locator.ts";
 import type { ListedBookmark } from "../../listed-bookmarks.ts";
 import type { PlacedComment, PlacedDraft, PlacedReply } from "../../comment-view.ts";
+import type { ProcessStart } from "../../process-start.ts";
 import {
   calendarDayOf,
   dayMarksOf,
@@ -41,8 +42,11 @@ export const localDayOf = calendarDayOf();
 /** A bubble merged into the Timeline by its time rather than drawn from a row
  * of the window (time-slots.ts): a worker's say, and under a filter the says,
  * requests for permission, bookmarked items and the person's prompts outside
- * the window. */
+ * the window. The mark of when the session's current process started
+ * (process-start.ts, DR-0054 §12) is merged in the same way: it is no bubble,
+ * but it is placed by its time alone as they are. */
 export type SlotBubble =
+  | { kind: "process-start"; item: ProcessStart }
   | { kind: "listed-permit"; item: SessionPermit }
   | { kind: "agent-say"; item: SessionSay }
   | { kind: "listed-say"; item: SessionSay }
@@ -83,9 +87,15 @@ export function slotBubbles(
     commentPending: readonly (readonly PlacedComment[])[];
     commentUnsent: readonly (readonly PlacedComment[])[];
     drafts: readonly (readonly PlacedDraft[])[];
+    /** The mark of the process start (process-start.ts processStartSlots):
+     * placed by its time. */
+    processStart: readonly (readonly ProcessStart[])[];
   },
 ): SlotBubble[] {
   return [
+    ...(slots.processStart[slot] ?? []).map(
+      (item): SlotBubble => ({ kind: "process-start", item }),
+    ),
     ...(slots.listedPermits[slot] ?? []).map(
       (item): SlotBubble => ({ kind: "listed-permit", item }),
     ),
@@ -126,6 +136,9 @@ export function slotBubbles(
 
 /** The key the Timeline gives a merged bubble (and the marks above it). */
 export function slotBubbleKey(bubble: SlotBubble): string {
+  // One mark whichever process it is, so a restart moves it (Preact keeps the
+  // element) instead of drawing a new one.
+  if (bubble.kind === "process-start") return "process-start";
   return bubble.kind === "listed-bookmark" ||
     bubble.kind === "listed-prompt" ||
     bubble.kind === "listed-search"
@@ -186,6 +199,8 @@ function groupShown(
 
 function bubbleShown(bubble: SlotBubble, filter: TimelineFilter | null): boolean {
   switch (bubble.kind) {
+    case "process-start":
+      return filter === null;
     case "listed-permit":
       return filter === "permit";
     case "agent-say":
@@ -221,7 +236,8 @@ export interface ShownItem {
     | PlacedBtw
     | PlacedComment
     | PlacedDraft
-    | PlacedReply;
+    | PlacedReply
+    | ProcessStart;
 }
 
 /** The items the Timeline shows under `filter`, top to bottom, in the order it

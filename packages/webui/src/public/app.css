@@ -7700,8 +7700,11 @@ a.tl-attachment-file-path {
 /* Fork seam: history above was copied from the ancestor session, below is this
  * session's own. Same labelled-hairline register as .tree-section-label, which
  * is the house form for "a break in the list" — solid and recessive, since a
- * heavier rule would read as a warning rather than a landmark. */
-.tl-fork-divider {
+ * heavier rule would read as a warning rather than a landmark.
+ * The start of the session's current process (DR-0054 §12) is the same kind of
+ * landmark and takes the same form. */
+.tl-fork-divider,
+.tl-process-start {
   display: flex;
   align-items: center;
   gap: var(--space-8);
@@ -7710,7 +7713,9 @@ a.tl-attachment-file-path {
   color: var(--fg-muted);
 }
 .tl-fork-divider::before,
-.tl-fork-divider::after {
+.tl-fork-divider::after,
+.tl-process-start::before,
+.tl-process-start::after {
   content: "";
   flex: 1;
   border-top: 1px solid var(--border);
@@ -7718,6 +7723,20 @@ a.tl-attachment-file-path {
 .tl-fork-divider-label {
   flex: 0 0 auto;
   letter-spacing: 0.02em;
+}
+/* 起動の印は会話の行ではないので選択とコピーに入らず、文言は `data-label` から
+ * 描く (日の帯と同じ。DayMarks.tsx の rationale)。狭い幅では札の中で折り返す。 */
+.tl-process-start {
+  user-select: none;
+}
+.tl-process-start-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+.tl-process-start-label::before {
+  content: attr(data-label);
 }
 .tl-fork-divider-label a {
   color: inherit;

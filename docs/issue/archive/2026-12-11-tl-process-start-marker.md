@@ -1,8 +1,9 @@
 ---
 title: "Timeline に、今のプロセスの起動時刻を示す項目を 1 つ出す"
-status: open
+status: resolved
 category: request
 created: 2026-12-11
+close_reason: implemented
 ---
 
 # Timeline に、今のプロセスの起動時刻を示す項目を 1 つ出す
@@ -20,6 +21,6 @@ webui の Timeline に、そのセッションの今の Claude Code のプロセ
 - 同じ session id で 2 つのプロセスが動いている時は、後から起動した方の 1 つだけを出す
 - 起動の時刻が、読み込んだ Timeline の範囲より古い時 (older を読む前) は、その範囲の中には出さず、older で読み込んだ時に正しい位置に出る
 
-## 次に行うこと
+## 実装 (2026-12-11)
 
-- 実装する
+[DR-0054](../../decisions/DR-0054-timeline-day-bands.md) §12 に記録した。起動の時刻は webui に既に届いている agents の行 (`AgentInfo.startedAt`、`sessions/<pid>.json` の `startedAt`) から取り、新しい配信の経路は足していない。置き場所は `packages/webui/src/client/process-start.ts`、描画は `components/timeline/ProcessStartMark.tsx`。

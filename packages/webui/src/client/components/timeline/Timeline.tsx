@@ -87,6 +87,7 @@ import { useBottomControlsInView, useItemInView, useTailInView } from "./useItem
 import { type PromptStepTargets } from "./PromptSteps.tsx";
 import { MergedItem } from "./bookmark.tsx";
 import { slotsByTime } from "../../time-slots.ts";
+import { currentProcessStart, processStartSlots, type ProcessStart } from "../../process-start.ts";
 import { anchoredSlots, placedBtws, type PlacedBtw } from "../../btw-slots.ts";
 import {
   commentBlocksOfLine,
@@ -173,6 +174,7 @@ import {
 import { CcmsgBubble } from "./ccmsg.tsx";
 import { TimelineLoginNotice } from "../LoginWarning.tsx";
 import { ForkDivider } from "./actions.tsx";
+import { ProcessStartMark } from "./ProcessStartMark.tsx";
 import { DayBand, DayGapMark, TurnIdleMark } from "./DayMarks.tsx";
 import { useDayJump } from "./useDayJump.ts";
 import { peerRepoSlug, peerWorkspaceLabel } from "../../peer-location.ts";
@@ -653,6 +655,30 @@ export function Timeline({
     () => slotsByTime(groups, listedPermits),
     [groups, listedPermits],
   );
+  // When the session's current process started (DR-0054 §12), from its
+  // agents row, merged in by its time. The session's own Timeline only: an
+  // agent's is the agent's transcript. Selected as its two values, so the
+  // object stays the same across the agents rows' other changes (status,
+  // turn) and the day marks date it once.
+  const processStartTs = useStoreState(store, (s) =>
+    agent ? null : (currentProcessStart(s.agents, sid)?.ts ?? null),
+  );
+  const processStartVersion = useStoreState(store, (s) =>
+    agent ? undefined : currentProcessStart(s.agents, sid)?.version,
+  );
+  const processStart = useMemo(
+    (): ProcessStart | null =>
+      processStartTs === null
+        ? null
+        : processStartVersion !== undefined
+          ? { ts: processStartTs, version: processStartVersion }
+          : { ts: processStartTs },
+    [processStartTs, processStartVersion],
+  );
+  const processStartSlotList = useMemo(
+    () => processStartSlots(groups, processStart, timeline.atStart),
+    [groups, processStart, timeline.atStart],
+  );
   // The session's bookmarks (DR-0058): the items' ☆ / ⭐, and under the ⭐
   // filter the bookmarked items, those outside the window from the rows the
   // daemon reads for them (useBookmarkRows), at their time. An agent's
@@ -838,8 +864,10 @@ export function Timeline({
       drafts: draftSlots,
       commentListed: commentListedSlots,
       commentReplyListed: commentReplyListedSlots,
+      processStart: processStartSlotList,
     }),
     [
+      processStartSlotList,
       btwCommentSlots,
       commentPendingSlots,
       commentUnsentSlots,
@@ -978,6 +1006,8 @@ export function Timeline({
   const commentNumbers = useMemo(() => threadNumbers(commentRecords), [commentRecords]);
   const bubbleNode = (bubble: SlotBubble) => {
     switch (bubble.kind) {
+      case "process-start":
+        return <ProcessStartMark key="process-start" start={bubble.item} />;
       case "listed-permit":
         return listedPermitNode(bubble.item);
       case "agent-say":
