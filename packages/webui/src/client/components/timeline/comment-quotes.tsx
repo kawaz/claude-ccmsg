@@ -478,6 +478,7 @@ export function SelectionToolbar() {
   if (regions === undefined || openForm === undefined) return null;
   return (
     <ChoiceButtons
+      formKey={comments?.form?.target.key ?? null}
       read={() => chosenIn(document, regions)}
       place={(chosen) =>
         choiceButtonPlaces({
@@ -486,9 +487,10 @@ export function SelectionToolbar() {
           size: BUTTON_SIZE,
         })
       }
-      press={(chosen) =>
-        openForm(chosen.form, null, formNearOf(chosen.range.getBoundingClientRect(), "chosen"))
-      }
+      press={(chosen) => {
+        openForm(chosen.form, null, formNearOf(chosen.range.getBoundingClientRect(), "chosen"));
+        return chosen.form.key;
+      }}
     />
   );
 }
@@ -498,13 +500,13 @@ export function SelectionToolbar() {
  * nothing), `place` where the buttons go for it (null: none),
  * and `press` opens its form, the same from either.
  *
- * They come out once the choice is made, not while it is being made: while a
- * pointer is down (a drag, a double click's word, a long press) or Shift is
- * held (keys extending it), a change of the selection takes them away, and
- * the choice is read when the pointer is released or Shift is let go. A
- * change of the selection with neither (a choice set by the page, select
- * all, a phone's handles moved) is read at once. Once out, they are put again
- * at once as what they are in scrolls and the screen changes size.
+ * They are out while the page's selection chooses something that can be
+ * commented on, whatever made it (a drag still going on, keys, a long press
+ * and a phone's handles, a choice set by the page): each change of the
+ * selection is read at once, and they move with it; the selection already
+ * made when they mount (a choice kept across a change of tab) is read then
+ * too. They are put again at
+ * once as what they are in scrolls and the screen changes size.
  *
  * Design rationale: placed by script from the choice's boxes, not by CSS
  * anchor positioning, which anchors to elements and not to a Range.
@@ -513,31 +515,39 @@ export function SelectionToolbar() {
  * moves no focus nor selection where it can), and while it is pressed a
  * change of the selection (a phone's tap clears it first) does not take them
  * away. The choice is the one read when it was made, so the press uses it
- * whatever the selection is by then. */
-export function ChoiceButtons<T>({
+ * whatever the selection is by then.
+ *
+ * While the form a press opened is open (`formKey` is the key `press`
+ * returned), they are not out for the choice it was opened on: not even when
+ * that same choice is read again. Another choice brings them out by it; once
+ * the form closes, they are out again by the choice still made. */
+export function ChoiceButtons<T extends { range: Range }>({
   read,
   place,
   press,
+  formKey,
 }: {
   read: () => T | null;
   place: (chosen: T) => { start: ButtonPlace; end: ButtonPlace } | null;
-  press: (chosen: T) => void;
+  /** Opens the form on `chosen`, and says its key. */
+  press: (chosen: T) => string;
+  /** The key of the comment form open (null: none). */
+  formKey: string | null;
 }) {
   const [chosen, setChosen] = useState<T | null>(null);
+  // The form a press opened, and the choice it was opened on.
+  const [opened, setOpened] = useState<{ key: string; range: Range } | null>(null);
+  const writing =
+    chosen !== null &&
+    opened !== null &&
+    opened.key === formKey &&
+    sameRange(opened.range, chosen.range);
   const startRef = useRef<HTMLButtonElement | null>(null);
   const endRef = useRef<HTMLButtonElement | null>(null);
   const pressing = useRef(false);
-  // A pointer down (not on a button) or Shift held: the choice is being made.
-  const pointing = useRef(false);
-  const extending = useRef(false);
-  const readNow = useEffectEvent(() => {
-    if (pressing.current) return;
-    setChosen(read());
-  });
   const selectionChanged = useEffectEvent(() => {
     if (pressing.current) return;
-    if (pointing.current || extending.current) setChosen(null);
-    else setChosen(read());
+    setChosen(read());
   });
   const putNow = useEffectEvent(() => {
     if (chosen === null) return;
@@ -548,54 +558,33 @@ export function ChoiceButtons<T>({
 
   useEffect(() => {
     const doc = document;
-    const pressed = (event: PointerEvent) => {
-      extending.current = event.shiftKey;
-      const on = event.target;
-      const onButton = (button: HTMLButtonElement | null): boolean =>
-        on instanceof Node && button?.contains(on) === true;
-      if (onButton(startRef.current) || onButton(endRef.current)) return;
-      pointing.current = true;
-    };
     const released = () => {
       pressing.current = false;
-      if (!pointing.current) return;
-      pointing.current = false;
-      readNow();
-    };
-    // Shift as the keys say it is (a key let go elsewhere is put right by the
-    // next key); let go, the choice the keys made is read.
-    const keyed = (event: KeyboardEvent) => {
-      const was = extending.current;
-      extending.current = event.shiftKey;
-      if (was && !event.shiftKey) readNow();
     };
     const viewport = doc.defaultView?.visualViewport;
     doc.addEventListener("selectionchange", selectionChanged);
     doc.addEventListener("scroll", putNow, true);
-    doc.addEventListener("pointerdown", pressed, true);
     doc.addEventListener("pointerup", released, true);
     doc.addEventListener("pointercancel", released, true);
-    doc.addEventListener("keydown", keyed, true);
-    doc.addEventListener("keyup", keyed, true);
     doc.defaultView?.addEventListener("resize", putNow);
     viewport?.addEventListener("resize", putNow);
     viewport?.addEventListener("scroll", putNow);
+    // The selection as it is when they come (a choice kept across a change of
+    // tab): read once with the subscription, as each change is after it.
+    selectionChanged();
     return () => {
       doc.removeEventListener("selectionchange", selectionChanged);
       doc.removeEventListener("scroll", putNow, true);
-      doc.removeEventListener("pointerdown", pressed, true);
       doc.removeEventListener("pointerup", released, true);
       doc.removeEventListener("pointercancel", released, true);
-      doc.removeEventListener("keydown", keyed, true);
-      doc.removeEventListener("keyup", keyed, true);
       doc.defaultView?.removeEventListener("resize", putNow);
       viewport?.removeEventListener("resize", putNow);
       viewport?.removeEventListener("scroll", putNow);
     };
   }, []);
-  useLayoutEffect(() => putNow(), [chosen]);
+  useLayoutEffect(() => putNow(), [chosen, writing]);
 
-  if (chosen === null) return null;
+  if (chosen === null || writing) return null;
   const label = "選んだ箇所にコメントする";
   const button = (ref: Ref<HTMLButtonElement>) => (
     <button
@@ -611,7 +600,7 @@ export function ChoiceButtons<T>({
       }}
       onClick={() => {
         pressing.current = false;
-        press(chosen);
+        setOpened({ key: press(chosen), range: chosen.range });
       }}
     />
   );
@@ -620,6 +609,16 @@ export function ChoiceButtons<T>({
       {button(startRef)}
       {button(endRef)}
     </>
+  );
+}
+
+/** Whether `a` and `b` choose the same: the same points at their two ends. */
+function sameRange(a: Range, b: Range): boolean {
+  return (
+    a.startContainer === b.startContainer &&
+    a.startOffset === b.startOffset &&
+    a.endContainer === b.endContainer &&
+    a.endOffset === b.endOffset
   );
 }
 

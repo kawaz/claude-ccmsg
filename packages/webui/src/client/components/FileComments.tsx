@@ -357,6 +357,7 @@ export function FileChoiceButtons({
   const { openForm } = host;
   return (
     <ChoiceButtons<FileChosen>
+      formKey={host.form?.target.key ?? null}
       read={() => {
         const selection = region.ownerDocument.getSelection();
         if (selection === null || selection.isCollapsed || selection.rangeCount === 0) {
@@ -384,14 +385,13 @@ export function FileChoiceButtons({
       }
       press={(chosen) => {
         fileChoiceSeq += 1;
+        const key = `f:${path}#${String(fileChoiceSeq)}`;
         openForm(
-          {
-            key: `f:${path}#${String(fileChoiceSeq)}`,
-            anchor: { kind: "file", path, view, ...chosen.quote },
-          },
+          { key, anchor: { kind: "file", path, view, ...chosen.quote } },
           null,
           formNearOf(chosen.range.getBoundingClientRect(), "chosen"),
         );
+        return key;
       }}
     />
   );

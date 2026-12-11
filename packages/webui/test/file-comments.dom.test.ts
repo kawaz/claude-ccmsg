@@ -4,6 +4,8 @@
 //   - Files のソース表示でテキスト選択すると 💬 ボタンが選択の両方の端に 1 つずつ (2 つ) 出、どちらの
 //     クリックでも同じパス・行番号・引用付きフォームが開く。
 //     保存時の comment_add は cwd 相対パス・source・引用・前後コンテキスト・行/列・行テキストの file アンカー
+//   - 💬 は今の選択で決まり、選択の両方の端が本文の中にある間は (選んでいる途中も) 出す。💬 から開いた
+//     フォームが開いている間はその選択に出さず、閉じたら残っている選択にすぐ出す
 //   - 行番号のみの選択ではボタンを出さない (対象は本文テキストのみ)
 //   - md プレビュー選択時は preview アンカーとなり、行範囲は対応する md ブロックの開始〜終了行 (列なし)
 //   - 対象ファイルのコメントは現在内容からテキスト再探索した位置の末尾に 💬 マーカーを表示する (行ずれにも対応)。
@@ -15,7 +17,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { resetCommentFormDrafts } from "../src/client/components/timeline/comment-form-drafts.ts";
 import { h, type ComponentChildren } from "preact";
 import { act } from "preact/test-utils";
-import type { CommentRecord, FileAnchor, UserComment } from "@ccmsg/protocol";
+import type { CommentRecord, FileAnchor, QueueSendItem, UserComment } from "@ccmsg/protocol";
 import { FileViewer } from "../src/client/components/FileViewer.tsx";
 import { FileCommentFormFloat } from "../src/client/components/FileComments.tsx";
 import { useSessionCommentsState } from "../src/client/components/session-comments.ts";
@@ -205,6 +207,16 @@ async function open(
         }),
       });
     },
+    // 送るは保存の後に溜めた分ごと送る (§11): 送れたと答え、フォームが閉じる。
+    queueSend: (_sid: string, items: readonly QueueSendItem[]) =>
+      Promise.resolve({
+        ok: true as const,
+        results: items.map((item) =>
+          item.kind === "comment"
+            ? { kind: "comment" as const, id: item.cid, outcome: "sent" as const }
+            : { kind: "draft" as const, id: item.id, outcome: "sent" as const },
+        ),
+      }),
   };
   const root = await mounted.mount(
     store,
@@ -462,6 +474,50 @@ describe("a comment on a quote in a file's markdown preview", () => {
     });
     expect(adds[0]?.anchor).not.toHaveProperty("col");
   });
+
+  // 何を保証するか (DR-0062 §3): 💬 を出すかは今の選択で決まる。選択の両方の端がプレビューの中に
+  // あれば、押したまま選んでいる途中 (drag) でも出す。プレビューとその外 (表示の切り替えのタブ) に
+  // またがる選択、プレビューの外だけの選択には出さない。
+  test("the 💬 are out while the choice is in the preview, while it is being made too; none from it out of it", async () => {
+    const { root } = await open();
+    const previewTab = [...root.querySelectorAll(".viewer-mode-btn")].find(
+      (tab) => tab.textContent === "プレビュー",
+    );
+    if (!(previewTab instanceof HTMLElement)) throw new Error("no プレビュー");
+    await act(() => previewTab.click());
+    const preview = element(root.querySelector(".viewer-preview"), "the preview");
+    await act(() => {
+      preview.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    });
+    await choose(preview, "片付け");
+    expect(choiceButtons()).toHaveLength(2);
+    await act(() => {
+      preview.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true }));
+    });
+    expect(choiceButtons()).toHaveLength(2);
+
+    await choose(previewTab, "プレビュー");
+    expect(choiceButtons()).toHaveLength(0);
+
+    const tabText = previewTab.firstChild;
+    const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+    let inside: Node | null = null;
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      if (node.nodeValue?.includes("片付け") === true) inside = node;
+    }
+    if (tabText === null || inside === null) throw new Error("no text to choose");
+    const range = document.createRange();
+    range.setStart(tabText, 0);
+    range.setEnd(inside, (inside.nodeValue ?? "").indexOf("片付け") + 3);
+    await act(() => {
+      const selection = document.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(document.getSelection()?.isCollapsed).toBe(false);
+    expect(choiceButtons()).toHaveLength(0);
+  });
 });
 
 describe("the quote the comment form is open on (DR-0062 §3)", () => {
@@ -478,6 +534,55 @@ describe("the quote the comment form is open on (DR-0062 §3)", () => {
     if (!(button instanceof HTMLButtonElement)) throw new Error("no ✕");
     await act(() => button.click());
   }
+
+  // 何を保証するか (DR-0062 §3): 💬 を押してフォームを開いたら、選択が残っていても 💬 を 2 つとも
+  // 出さない (選択が同じまま読み直されても)。フォームを閉じたら (✕・保存)、選び直さなくても残って
+  // いる選択に 2 つともすぐ出す。ソースとプレビューの両方で。
+  for (const view of ["source", "preview"] as const) {
+    test(`in the ${view}: the 💬 go while the form they opened is open, and come back once it closes`, async () => {
+      const { root } = await open();
+      if (view === "preview") {
+        const previewTab = [...root.querySelectorAll(".viewer-mode-btn")].find(
+          (tab) => tab.textContent === "プレビュー",
+        );
+        await act(() => (previewTab instanceof HTMLElement ? previewTab.click() : undefined));
+      }
+      const scope = element(
+        root.querySelector(view === "source" ? ".viewer-body" : ".viewer-preview"),
+        `the ${view}`,
+      );
+      await choose(scope, "片付け");
+      await act(() => choiceButtons()[0]?.click());
+      expect(document.querySelector(".tl-comment-float")).not.toBeNull();
+      expect(choiceButtons()).toHaveLength(0);
+      await act(() => {
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+      expect(choiceButtons()).toHaveLength(0);
+      await cancel();
+      expect(document.querySelector(".tl-comment-float")).toBeNull();
+      expect(choiceButtons()).toHaveLength(2);
+
+      await act(() => choiceButtons()[1]?.click());
+      expect(choiceButtons()).toHaveLength(0);
+      await save("ここは?");
+      expect(document.querySelector(".tl-comment-float")).toBeNull();
+      expect(choiceButtons()).toHaveLength(2);
+    });
+  }
+
+  // 何を保証するか (DR-0062 §3): フォームが開いている間でも、別の範囲を選び直せばその選択に
+  // 💬 を 2 つ出す。
+  test("in the source: another choice made while the form is open brings its 💬 out", async () => {
+    const { root } = await open();
+    const body = element(root.querySelector(".viewer-body"), "the source");
+    await choose(body, "順を決める");
+    await act(() => choiceButtons()[0]?.click());
+    expect(choiceButtons()).toHaveLength(0);
+    await choose(body, "片付け");
+    expect(document.querySelector(".tl-comment-float")).not.toBeNull();
+    expect(choiceButtons()).toHaveLength(2);
+  });
 
   test("in the source: painted while the form is open after the choice is gone, until ✕", async () => {
     const { root } = await open();

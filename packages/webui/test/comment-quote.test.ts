@@ -93,40 +93,46 @@ describe("choiceButtonPlaces", () => {
     { top: 320, bottom: 340, left: 0, right: 200 },
   ];
 
-  // 1 行の選択: 始まりの端は行の上に始まりの点を横の真ん中にして、終わりの端は行の下に終わりの点を
-  // 横の真ん中にして置く。
-  test("a choice of one line: above it at its start's column, under it at its end's column", () => {
+  // 1 行の選択: 始まりの端は行の上で始まりの点の左に、終わりの端は行の下で終わりの点の右に、
+  // どちらも点から 22px 空けて置く (点にある選択のハンドルを指で掴める 44px を空ける)。
+  test("a choice of one line: above it left of its start's point, under it right of its end's point, clear of the handles", () => {
     const one = [{ top: 300, bottom: 320, left: 100, right: 300 }];
     expect(places(one)).toEqual({
-      start: { left: 78, top: 252 },
-      end: { left: 278, top: 324 },
+      start: { left: 34, top: 252 },
+      end: { left: 322, top: 324 },
     });
   });
 
   // 複数行の選択: 始まりの端は最初の行の上、終わりの端は最後の行の下。
   test("a choice of several lines: above its first line, under its last line", () => {
     expect(places(twoLines)).toEqual({
-      start: { left: 78, top: 252 },
-      end: { left: 178, top: 344 },
+      start: { left: 34, top: 252 },
+      end: { left: 222, top: 344 },
     });
   });
 
-  // 端の点が画面の右端・左端に近い時は、はみ出さないよう内側に寄せる (縦はそのまま)。
-  test("an end near the right or left edge: kept inside what is seen", () => {
+  // 端の点が画面の右端・左端に近い時は、はみ出さないよう内側に寄せる (縦はそのまま)。寄せると
+  // ハンドルに被る時は点の反対側 (始まりは右、終わりは左) に置く。
+  test("an end near the right or left edge: kept inside what is seen, on the point's other side when that is over the handle", () => {
     const right = [{ top: 300, bottom: 320, left: 700, right: 990 }];
     expect(places(right)).toEqual({
-      start: { left: 678, top: 252 },
-      end: { left: 952, top: 324 },
+      start: { left: 634, top: 252 },
+      end: { left: 924, top: 324 },
     });
     const left = [{ top: 300, bottom: 320, left: 5, right: 300 }];
     expect(places(left)).toEqual({
-      start: { left: 4, top: 252 },
-      end: { left: 278, top: 324 },
+      start: { left: 27, top: 252 },
+      end: { left: 322, top: 324 },
     });
+    // Near the edge with room for its own side: it stays there.
+    const nearRight = [{ top: 300, bottom: 320, left: 700, right: 886 }];
+    expect(places(nearRight)?.end).toEqual({ left: 908, top: 324 });
+    const nearLeft = [{ top: 300, bottom: 320, left: 70, right: 300 }];
+    expect(places(nearLeft)?.start).toEqual({ left: 4, top: 252 });
   });
 
   // 右端まで折り返した複数行の選択 (Files のプレビュー): 右端ではなく最初の行の上・最後の行の下の
-  // 端の点に置き、選んだ文字に被らない。
+  // 端の点の横に置き、選んだ文字に被らない。
   test("a choice of several lines wrapped to the right end: above its first line and under its last, not over it", () => {
     const wrapped = [
       { top: 300, bottom: 320, left: 400, right: 1000 },
@@ -134,8 +140,8 @@ describe("choiceButtonPlaces", () => {
       { top: 340, bottom: 360, left: 0, right: 250 },
     ];
     expect(places(wrapped)).toEqual({
-      start: { left: 378, top: 252 },
-      end: { left: 228, top: 364 },
+      start: { left: 334, top: 252 },
+      end: { left: 272, top: 364 },
     });
   });
 
@@ -145,13 +151,13 @@ describe("choiceButtonPlaces", () => {
   test("up and down, each stays by its line, seen or not: both always, kept inside across only", () => {
     const low = [{ top: 860, bottom: 880, left: 0, right: 300 }];
     expect(places(low)).toEqual({
-      start: { left: 4, top: 812 },
-      end: { left: 278, top: 884 },
+      start: { left: 22, top: 812 },
+      end: { left: 322, top: 884 },
     });
     const high = [{ top: 110, bottom: 130, left: 300, right: 600 }];
     expect(places(high)).toEqual({
-      start: { left: 278, top: 62 },
-      end: { left: 578, top: 134 },
+      start: { left: 234, top: 62 },
+      end: { left: 622, top: 134 },
     });
     const middleOnly = [
       { top: -500, bottom: -480, left: 300, right: 1000 },
@@ -159,13 +165,13 @@ describe("choiceButtonPlaces", () => {
       { top: 1480, bottom: 1500, left: 0, right: 990 },
     ];
     expect(places(middleOnly)).toEqual({
-      start: { left: 278, top: -548 },
-      end: { left: 952, top: 1504 },
+      start: { left: 234, top: -548 },
+      end: { left: 924, top: 1504 },
     });
     const below = [{ top: 950, bottom: 980, left: 0, right: 300 }];
     expect(places(below)).toEqual({
-      start: { left: 4, top: 902 },
-      end: { left: 278, top: 984 },
+      start: { left: 22, top: 902 },
+      end: { left: 322, top: 984 },
     });
   });
 

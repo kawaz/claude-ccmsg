@@ -134,16 +134,24 @@ export interface ButtonPlace {
   top: number;
 }
 
+/** How far across from an end's point a 💬's near side keeps (DR-0062 §3):
+ * the touch's selection handle at the point (its knob, about 14px across on
+ * an iPad's Safari) is left room for a finger to take it, a target of 44px
+ * (the HIG's least) with the point at its middle. */
+const HANDLE_CLEAR = 22;
+
 /** Where the two 💬 of a choice go (DR-0062 §3), one at each end, outside
- * it, always both: at its start, above its first line, its middle at the
- * start's column; at its end, under its last line, its middle at the end's
- * column. Across, each is kept inside what is seen (`seen`, its left and
- * right) when near or past its sides; up and down, each stays by its line,
- * off what is seen when its line is (a scroll brings it in). Null when the
- * choice has no box. `choice` is the choice's boxes in the order of its
- * text, as a Range's getClientRects gives them for a choice that starts and
- * ends inside text (its first box where it starts, its last where it ends).
- * `size` is the button's side. */
+ * it, always both: at its start, above its first line, to the left of the
+ * start's point; at its end, under its last line, to the right of the end's
+ * point; each HANDLE_CLEAR off the point, clear of the selection's handle at
+ * it. Across, each is kept inside what is seen (`seen`, its left and right)
+ * when near or past its sides; when that would bring it over the handle, it
+ * goes to the point's other side. Up and down, each stays by its line, off
+ * what is seen when its line is (a scroll brings it in). Null when the choice
+ * has no box. `choice` is the choice's boxes in the order of its text, as a
+ * Range's getClientRects gives them for a choice that starts and ends inside
+ * text (its first box where it starts, its last where it ends). `size` is
+ * the button's side. */
 export function choiceButtonPlaces(input: {
   choice: readonly Box[];
   seen: Pick<Box, "left" | "right">;
@@ -153,12 +161,22 @@ export function choiceButtonPlaces(input: {
   const first = choice[0];
   const last = choice.at(-1);
   if (first === undefined || last === undefined) return null;
-  const placed = (x: number, top: number): ButtonPlace => ({
-    left: Math.max(seen.left + GAP, Math.min(x - size / 2, seen.right - GAP - size)),
-    top,
-  });
+  const inside = (left: number): number =>
+    Math.max(seen.left + GAP, Math.min(left, seen.right - GAP - size));
+  const leftOf = (point: number): number => inside(point - HANDLE_CLEAR - size);
+  const rightOf = (point: number): number => inside(point + HANDLE_CLEAR);
+  const clear = (left: number, point: number): boolean =>
+    left + size <= point - HANDLE_CLEAR || left >= point + HANDLE_CLEAR;
+  const startLeft = leftOf(first.left);
+  const endLeft = rightOf(last.right);
   return {
-    start: placed(first.left, first.top - GAP - size),
-    end: placed(last.right, last.bottom + GAP),
+    start: {
+      left: clear(startLeft, first.left) ? startLeft : rightOf(first.left),
+      top: first.top - GAP - size,
+    },
+    end: {
+      left: clear(endLeft, last.right) ? endLeft : leftOf(last.right),
+      top: last.bottom + GAP,
+    },
   };
 }

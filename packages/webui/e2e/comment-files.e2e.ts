@@ -165,8 +165,10 @@ for (const engine of BROWSERS) {
         const buttons = page.getByRole("button", { name: "選んだ箇所にコメントする" });
         await buttons.first().waitFor();
         // One at each end of the choice, outside it: above its first line,
-        // its middle at the start's column; under its last line, its middle
-        // at the end's column (DR-0062 §3, kawaz 2026-12-11).
+        // left of the start's point; under its last line, right of the end's
+        // point; each 22px off the point, clear of the selection's handle
+        // there (or on the point's other side when kept inside what is seen)
+        // (DR-0062 §3, kawaz 2026-12-11).
         expect(await buttons.count()).toBe(2);
         const place = await page.evaluate(() => {
           const boxes = document.getSelection()?.getRangeAt(0).getClientRects();
@@ -181,15 +183,18 @@ for (const engine of BROWSERS) {
             startTop: first.top,
             endRight: last.right,
             endBottom: last.bottom,
-            start: { center: start.left + start.width / 2, top: start.top, height: start.height },
-            end: { center: end.left + end.width / 2, top: end.top },
+            start: { left: start.left, right: start.right, top: start.top, height: start.height },
+            end: { left: end.left, right: end.right, top: end.top },
           };
         });
         expect(place).not.toBeNull();
         if (place === null) return;
-        expect(Math.abs(place.start.center - place.startLeft)).toBeLessThan(2);
+        const clearOf = (box: { left: number; right: number }, point: number, own: number) =>
+          Math.abs((own < 0 ? box.right + 22 : box.left - 22) - point) < 2 ||
+          Math.abs((own < 0 ? box.left - 22 : box.right + 22) - point) < 2;
+        expect(clearOf(place.start, place.startLeft, -1)).toBe(true);
         expect(Math.abs(place.start.top + place.start.height + 4 - place.startTop)).toBeLessThan(2);
-        expect(Math.abs(place.end.center - place.endRight)).toBeLessThan(2);
+        expect(clearOf(place.end, place.endRight, 1)).toBe(true);
         expect(Math.abs(place.end.top - (place.endBottom + 4))).toBeLessThan(2);
         // Either opens the same form: the one at its end is pressed here (the
         // one at its start in the Timeline's e2e).
@@ -202,6 +207,8 @@ for (const engine of BROWSERS) {
         expect(await form.locator(".tl-comment-kind").textContent()).toBe(
           `${FILE}:${String(lineNo)}`,
         );
+        // While the form the 💬 opened is open, no 💬 by the choice (DR-0062 §3).
+        expect(await page.locator(".tl-comment-choice").count()).toBe(0);
         // The engines share the daemon, and the one before leaves its comment
         // kept: each asks its own.
         const asked = `${engine.name()}: ここは?`;
@@ -269,6 +276,35 @@ for (const engine of BROWSERS) {
           const box = range.getBoundingClientRect();
           return box.top >= 0 && box.bottom <= window.innerHeight && box.height > 0;
         }, words);
+      },
+      E2E_TIMEOUT_MS,
+    );
+
+    // DR-0062 §3: the 💬 are out while the choice is in the file's text, while
+    // a drag is still making it too.
+    test(
+      "a drag in the source: the 💬 are out before the pointer is released",
+      async () => {
+        await page.evaluate(() => document.getSelection()?.removeAllRanges());
+        const box = await page.evaluate((target) => {
+          const text = [...document.querySelectorAll(".viewer-body .viewer-text")].find((el) =>
+            el.textContent?.includes(target),
+          );
+          const rect = text?.getBoundingClientRect();
+          return rect === undefined ? null : { x: rect.left, y: rect.top, h: rect.height };
+        }, words);
+        expect(box).not.toBeNull();
+        if (box === null) return;
+        const y = box.y + box.h / 2;
+        await page.mouse.move(box.x + 2, y);
+        await page.mouse.down();
+        await page.mouse.move(box.x + 60, y, { steps: 6 });
+        await page.locator(".tl-comment-choice").first().waitFor();
+        expect(await page.locator(".tl-comment-choice").count()).toBe(2);
+        await page.mouse.up();
+        expect(await page.locator(".tl-comment-choice").count()).toBe(2);
+        await page.evaluate(() => document.getSelection()?.removeAllRanges());
+        await page.locator(".tl-comment-choice").first().waitFor({ state: "detached" });
       },
       E2E_TIMEOUT_MS,
     );

@@ -3,8 +3,8 @@
 // 保証内容:
 //   - コメント可能なバブルの表示テキスト (応答の md・送信済みコメント本文) を選択すると 💬 ボタンだけが
 //     選択の両方の端に 1 つずつ (2 つ) 出 (btw のボタンは出さない)、どちらのクリックでも同じ引用付き
-//     フォームが開く。💬 は選択が終わった時 (押した
-//     pointer を離した時、Shift を離した時、それ以外の選択の変化はすぐ) に出し、選んでいる間は出さない。
+//     フォームが開く。💬 は今の選択で決まり、選択の両方の端が同じバブルの中にある間は (選んでいる途中も)
+//     出す。💬 から開いたフォームが開いている間はその選択に出さず、閉じたら残っている選択にすぐ出す。
 //     保存時は応答内なら selection アンカー、コメント内なら comment アンカーの comment_add を送る
 //   - 送信済みコメント本文は markdown 描画 (DR-0010 §6) であり、選択文字列・前後コンテキストは
 //     描画後テキストから取得し (記法記号を含めない)、範囲コメントも描画後テキスト上で再探索してハイライトする
@@ -19,7 +19,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { resetCommentFormDrafts } from "../src/client/components/timeline/comment-form-drafts.ts";
 import { h } from "preact";
 import { act } from "preact/test-utils";
-import { commentsPromptText, type CommentRecord, type UserComment } from "@ccmsg/protocol";
+import {
+  commentsPromptText,
+  type CommentRecord,
+  type QueueSendItem,
+  type UserComment,
+} from "@ccmsg/protocol";
 import type { AgentRef } from "../src/client/locator.ts";
 import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
 import { useApp } from "../src/client/context.ts";
@@ -126,6 +131,16 @@ async function open(
         comment: comment({ cid: "c9999", session_id: sid, body: input.body }),
       });
     },
+    // 送るは保存の後に溜めた分ごと送る (§11): 送れたと答え、フォームが閉じる。
+    queueSend: (_sid: string, items: readonly QueueSendItem[]) =>
+      Promise.resolve({
+        ok: true as const,
+        results: items.map((item) =>
+          item.kind === "comment"
+            ? { kind: "comment" as const, id: item.cid, outcome: "sent" as const }
+            : { kind: "draft" as const, id: item.id, outcome: "sent" as const },
+        ),
+      }),
   };
   const root = await mounted.mount(store, handle, h(TimelineOf, { agent: options.agent ?? null }));
   const read = ws.reads.at(-1);
@@ -280,10 +295,60 @@ describe("choosing text in a bubble (DR-0062 §3)", () => {
     expect(adds.map((add) => add.anchor)).toEqual([quote, quote]);
   });
 
-  // 何を保証するか (DR-0062 §3): 💬 は選択が終わった時に出す。押したまま選んでいる間
-  // (drag) は出さず、離した時に出す。Shift を押したまま (キーで選んでいる間) も出さず、
-  // Shift を離した時に出す。
-  test("the 💬 comes out once the choice is made: when the pointer is released, when Shift is let go", async () => {
+  // 何を保証するか (DR-0062 §3): 💬 を押してフォームを開いたら、選択が残っていても 💬 を 2 つとも
+  // 出さない (選択が同じまま読み直されても)。フォームを閉じたら (✕・保存)、選び直さなくても残って
+  // いる選択に 2 つともすぐ出す。
+  test("the 💬 go while the form they opened is open, and come back at the choice once it closes", async () => {
+    const { root } = await open(rows());
+    const text = instanceOf(
+      bubbleOf(root, ANSWER_UUID).querySelector("[data-comment-text]"),
+      HTMLElement,
+      "the response's text",
+    );
+    await choose(text, "状態ファイル");
+    await act(() => choiceButtons(root)[0]?.click());
+    expect(root.querySelector(".tl-comment-float")).not.toBeNull();
+    expect(choiceButtons(root)).toHaveLength(0);
+    // The same choice read again (the page hears of a change of the selection).
+    await act(() => {
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(choiceButtons(root)).toHaveLength(0);
+    const float = instanceOf(root.querySelector(".tl-comment-float"), HTMLElement, "the form");
+    await act(() =>
+      instanceOf(float.querySelector(".composer-panel-close"), HTMLButtonElement, "✕").click(),
+    );
+    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(choiceButtons(root)).toHaveLength(2);
+
+    await act(() => choiceButtons(root)[1]?.click());
+    expect(choiceButtons(root)).toHaveLength(0);
+    await save(root, "どこの?");
+    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(choiceButtons(root)).toHaveLength(2);
+  });
+
+  // 何を保証するか (DR-0062 §3): フォームが開いている間でも、別の範囲を選び直せばその選択に
+  // 💬 を 2 つ出す。
+  test("another choice made while the form is open brings its 💬 out", async () => {
+    const { root } = await open(rows());
+    const text = instanceOf(
+      bubbleOf(root, ANSWER_UUID).querySelector("[data-comment-text]"),
+      HTMLElement,
+      "the response's text",
+    );
+    await choose(text, "状態ファイル");
+    await act(() => choiceButtons(root)[0]?.click());
+    expect(choiceButtons(root)).toHaveLength(0);
+    await choose(text, "起動手順");
+    expect(root.querySelector(".tl-comment-float")).not.toBeNull();
+    expect(choiceButtons(root)).toHaveLength(2);
+  });
+
+  // 何を保証するか (DR-0062 §3): 💬 を出すかは今の選択で決まる。押したまま選んでいる途中 (drag) も、
+  // Shift を押したまま (キーで選んでいる途中) も、選択が吹き出しの中にあれば出し、選択が変われば
+  // それに付いて出たまま。選択が無くなれば消える。
+  test("the 💬 are out while the choice is in a bubble, while it is being made too, and go with it", async () => {
     const { root } = await open(rows());
     const text = instanceOf(
       bubbleOf(root, ANSWER_UUID).querySelector("[data-comment-text]"),
@@ -294,11 +359,13 @@ describe("choosing text in a bubble (DR-0062 §3)", () => {
       text.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
     });
     await choose(text, "状態ファイル");
-    expect(choiceButton(root)).toBeNull();
+    expect(choiceButtons(root)).toHaveLength(2);
+    await choose(text, "状態ファイルを書き直す");
+    expect(choiceButtons(root)).toHaveLength(2);
     await act(() => {
       text.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true }));
     });
-    expect(choiceButton(root)).not.toBeNull();
+    expect(choiceButtons(root)).toHaveLength(2);
 
     await act(() => {
       text.dispatchEvent(
@@ -306,11 +373,50 @@ describe("choosing text in a bubble (DR-0062 §3)", () => {
       );
     });
     await choose(text, "起動手順");
-    expect(choiceButton(root)).toBeNull();
+    expect(choiceButtons(root)).toHaveLength(2);
+
     await act(() => {
-      text.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift", bubbles: true }));
+      document.getSelection()?.removeAllRanges();
+      document.dispatchEvent(new Event("selectionchange"));
     });
-    expect(choiceButton(root)).not.toBeNull();
+    expect(choiceButtons(root)).toHaveLength(0);
+  });
+
+  // 何を保証するか (DR-0062 §3): 選択の両方の端がどちらも同じ吹き出しの中にある時だけ出す。
+  // 吹き出しとその外 (人の発言) にまたがる選択には出さない。
+  test("no 💬 for a choice from a bubble out of it", async () => {
+    const { root } = await open(rows());
+    const prompt = instanceOf(
+      root.querySelector(`[data-timeline-uuid="${uuidOf("u", 1)}"]`),
+      HTMLElement,
+      "u1",
+    );
+    const text = instanceOf(
+      bubbleOf(root, ANSWER_UUID).querySelector("[data-comment-text]"),
+      HTMLElement,
+      "the response's text",
+    );
+    const textNodeWith = (scope: Element, words: string): { node: Text; at: number } => {
+      const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        const at = node.nodeValue?.indexOf(words) ?? -1;
+        if (at >= 0 && node instanceof Text) return { node, at };
+      }
+      throw new Error(`no ${words} below the scope`);
+    };
+    const from = textNodeWith(prompt, "question");
+    const to = textNodeWith(text, "状態ファイル");
+    const range = document.createRange();
+    range.setStart(from.node, from.at);
+    range.setEnd(to.node, to.at + "状態ファイル".length);
+    await act(() => {
+      const selection = document.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(document.getSelection()?.isCollapsed).toBe(false);
+    expect(choiceButtons(root)).toHaveLength(0);
   });
 
   test("in a comment sent: a comment on that cid, with the text chosen", async () => {
