@@ -3,7 +3,7 @@
 // runs it; the state of a registration it runs is the module's, and this is
 // a copy, overwritten by the module's reports (W9).
 //
-// A registration of `scope: "process"` belongs to the process that
+// A registration of `owner: "session_proc"` belongs to the process that
 // registered it (W10): it lives while that process does, across the module's
 // loads and the daemon's restarts. The daemon keeps its content in memory
 // only; after a restart the module's report of what it runs gives it back
@@ -14,7 +14,7 @@
 // process is another owner (W11); which record is the process's own is
 // module_hello's to check (process-session.ts).
 //
-// A registration of `scope: "session"` belongs to the process that runs it
+// A registration of `owner: "session_id"` belongs to the process that runs it
 // as well, and is kept on disk with it, so it outlives the daemon. When that
 // process ends, it waits (parked) for a run of its session in another
 // process (a resume, or the other of two processes of the session), which
@@ -22,10 +22,10 @@
 // `until` passed is dropped then, not run again (§3).
 //
 // A registration a run took and could not be asked to start (its pipe was
-// gone) is parked held for its process, whatever its scope: only a run of
+// gone) is parked held for its process, whatever its owner: only a run of
 // that process takes it (the next that names itself, or the next round of
 // the agents poll), and the process holds the session meanwhile. When the
-// process ends, a `"process"` one ends with it, and a `"session"` one waits
+// process ends, a `"session_proc"` one ends with it, and a `"session_id"` one waits
 // for any run of its session. Held ones are kept on disk whole, since no
 // module runs them.
 //
@@ -75,15 +75,15 @@ export interface WatchEntry {
 
 /** A registration no run runs (parked): held for the process `held_for`
  * (a run of it could not be asked to start it), or, with none, a
- * `"session"` one waiting for any run of its session. */
+ * `"session_id"` one waiting for any run of its session. */
 interface Parked {
   readonly record: WatchRecord;
   readonly held_for?: WatchOwner;
 }
 
-/** What the registry keeps on disk: the `"session"` registrations, each
+/** What the registry keeps on disk: the `"session_id"` registrations, each
  * with the run that runs it, or parked; the parked ones held for a process,
- * of either scope; the runs whose `"process"` registrations hold their
+ * of either owner; the runs whose `"session_proc"` registrations hold their
  * session (`holders`); and the stops not yet forgotten (their process has
  * not ended). */
 export interface WatchSaved {
@@ -129,8 +129,8 @@ function ownerKey(owner: WatchOwner): string {
 
 /** Whether `record` is kept on disk and goes on in another process of its
  * session (§7). */
-function isSessionScope(record: WatchRecord): boolean {
-  return record.spec.lifetime?.scope === "session";
+function ownedBySessionId(record: WatchRecord): boolean {
+  return record.spec.owner === "session_id";
 }
 
 /** Whether `record`'s `until` is past at `now`: it is not run again (§3). */
@@ -153,7 +153,7 @@ export class WatchRegistry {
    * back), and the module is told to stop it. */
   readonly #stopped = new Map<string, { owner: WatchOwner; reason: WatchStopReason }>();
   readonly #parked = new Map<string, Parked>();
-  /** The runs whose `"process"` registrations held their session when the
+  /** The runs whose `"session_proc"` registrations held their session when the
    * daemon stopped, by ownerKey: they hold it until their process names
    * itself as another run (that load's registrations went with it), reports
    * (its registrations are known again), or ends. */
@@ -181,15 +181,15 @@ export class WatchRegistry {
   #saved(): WatchSaved {
     const holders = new Map(this.#restored);
     for (const { record, runner } of this.#entries.values()) {
-      if (!isSessionScope(record)) holders.set(ownerKey(runner.owner), runner);
+      if (!ownedBySessionId(record)) holders.set(ownerKey(runner.owner), runner);
     }
     return {
       watches: [
         ...[...this.#entries.values()]
-          .filter(({ record }) => isSessionScope(record))
+          .filter(({ record }) => ownedBySessionId(record))
           .map(({ record, runner }) => ({ record, runner })),
         ...[...this.#parked.values()]
-          .filter(({ record, held_for }) => held_for !== undefined || isSessionScope(record))
+          .filter(({ record, held_for }) => held_for !== undefined || ownedBySessionId(record))
           .map((parked) => ({ ...parked })),
       ],
       holders: [...holders.values()],
@@ -423,7 +423,7 @@ export class WatchRegistry {
   }
 
   /** `runner`, moved to, could not be asked to start `id` (its pipe was
-   * gone): it is parked held for `runner`'s process, whatever its scope,
+   * gone): it is parked held for `runner`'s process, whatever its owner,
    * for the next run of that process that names itself, or the next round
    * of the agents poll, to take (movedTo). */
   release(runner: WatchRunner, id: string): void {
@@ -463,8 +463,8 @@ export class WatchRegistry {
     return owners;
   }
 
-  /** `owner` ended: its `"process"` registrations end with it (W10), those
-   * parked for it as well; its `"session"` ones, run or held for it, are
+  /** `owner` ended: its `"session_proc"` registrations end with it (W10), those
+   * parked for it as well; its `"session_id"` ones, run or held for it, are
    * parked for any run of their session (§9, §18; one whose `until` passed
    * is dropped); and what was kept of its runs, its holds and its stopped
    * registrations goes. What ended with it. */
@@ -472,7 +472,7 @@ export class WatchRegistry {
     const gone: { readonly record: WatchRecord }[] = [];
     const now = this.#deps.now();
     const left = (record: WatchRecord): void => {
-      if (isSessionScope(record) && !untilPassed(record, now)) {
+      if (ownedBySessionId(record) && !untilPassed(record, now)) {
         this.#parked.set(record.id, { record });
       } else {
         gone.push({ record });

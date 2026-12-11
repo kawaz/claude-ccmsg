@@ -4,7 +4,7 @@
 //
 // 保証内容:
 //   - watch_run は id を採番し、このプロセスの出力のファイルの置き場 (`watch/<pid>-<開始時刻>`、
-//     持ち主の記録付き) と登録の時刻を返す。scope が "process" でない登録と、登録の時点の
+//     持ち主の記録付き) と登録の時刻を返す。owner が "cwd" の登録と、登録の時点の
 //     エラー (until が過去) は invalid_args で断る
 //   - watch_status は、このプロセスが実行している登録を種類と段階付きで返し、無い id は
 //     not_found
@@ -205,7 +205,7 @@ describe("the watch's ops", () => {
     }
   });
 
-  test('a scope other than "process", and an until passed, are refused', async () => {
+  test('an owner "cwd", and an until passed, are refused', async () => {
     const { ctx, name } = await started();
     const pipe = openPipe(ctx);
     try {
@@ -213,7 +213,7 @@ describe("the watch's ops", () => {
       expect(
         await pipe.ask({
           op: "watch_run",
-          spec: { ...SPEC, lifetime: { scope: "cwd" } },
+          spec: { ...SPEC, owner: "cwd" },
           cwd: "/w",
         }),
       ).toMatchObject({ ok: false, error: { code: "invalid_args" } });

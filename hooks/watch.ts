@@ -408,8 +408,8 @@ export async function watchTool<E>($: Engine, state: WatchHost, e: E): Promise<s
   const value = call.value;
   switch (value.op) {
     case "run": {
-      if (value.spec.lifetime?.scope === "cwd") {
-        return 'lifetime.scope "cwd" はまだ使えない (今は "process" と "session")。何もしていない';
+      if (value.spec.owner === "cwd") {
+        return 'owner "cwd" はまだ使えない (今は "session_proc" と "session_id")。何もしていない';
       }
       const now = await $.clock.now();
       const problem = watchSpecProblem(value.spec, now);

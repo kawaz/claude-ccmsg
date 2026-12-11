@@ -1,4 +1,4 @@
-// The tool watch's `scope: "session"` registrations on modules' pipes
+// The tool watch's `owner: "session_id"` registrations on modules' pipes
 // (DR-0077 §9, §17, §18), against the real pipe (`ccmsg sidecar pipe`). The
 // first process of the session is this test process; the second is a shell
 // that runs its pipe, so the pipe's parent is another process. Both have a
@@ -7,7 +7,7 @@
 // does (endWatchesOfEndedProcesses): its pid listed with another start.
 //
 // 保証内容:
-//   - watch_run は scope が "session" の登録を受け、実行している run と共に state dir に保存する
+//   - watch_run は owner が "session_id" の登録を受け、実行している run と共に state dir に保存する
 //   - 同じ session id の 2 つ目のプロセスからの watch_run / watch_abort / watch_status は、
 //     別のプロセスが実行している旨の conflict で断る
 //   - 1 つ目のプロセスの中継プロセスの接続が切れても、生きている間は登録は 2 つ目へ移らない
@@ -16,12 +16,12 @@
 //   - daemon を起こし直しても保存した登録が戻る: 同じ run の名乗り直しでは移らず、2 つ目の
 //     プロセスは断られ、1 つ目が終わったら 2 つ目へ渡る
 //   - 実行していたプロセスが終わった後に resume したプロセスは、名乗った時に登録を受け取る
-//   - 読み込み直しの run に watch.start を書けなかった "process" の登録 (待機に戻したもの) は、
+//   - 読み込み直しの run に watch.start を書けなかった "session_proc" の登録 (待機に戻したもの) は、
 //     次の poll の回でそのプロセスの今の run に watch.start で渡し直される
-//   - watch.start を書けなかった "session" の登録 (daemon の dropPipeWrite で書き込みを失敗させる) は、
+//   - watch.start を書けなかった "session_id" の登録 (daemon の dropPipeWrite で書き込みを失敗させる) は、
 //     そのプロセスが生きている間は他のプロセスに渡らず (他のプロセスは断られ続ける)、次の poll で
 //     同じプロセスの今の run に渡り、そのプロセスが終わったら他のプロセスに渡る
-//   - daemon を起こし直した後、"process" の登録だけを持つプロセスより先に名乗った同じセッションの
+//   - daemon を起こし直した後、"session_proc" の登録だけを持つプロセスより先に名乗った同じセッションの
 //     他のプロセスの watch_run は断られ、持つプロセスが終わったら受ける
 //   - module の読み込み直しで置き換えられた run の watch_run / watch_status は断られる
 import { describe, expect, test } from "bun:test";
@@ -45,7 +45,7 @@ const SPEC: WatchSpec = {
   description: "d",
   cmd: "date",
   restart: { every: "5m" },
-  lifetime: { scope: "session" },
+  owner: "session_id",
 };
 
 type Line = Record<string, unknown>;
@@ -180,7 +180,7 @@ function savedOf(ctx: InProcessDaemon): Line {
 
 const CONFLICT = { ok: false, error: { code: "conflict" } };
 
-describe('scope "session"', () => {
+describe('owner "session_id"', () => {
   test("saved, refused to the second process, moved to it when the first ends", async () => {
     const ctx = await startInProcessDaemon();
     const files = sessionFiles(ctx.base);
@@ -306,7 +306,7 @@ describe('scope "session"', () => {
   });
 });
 
-describe('scope "process"', () => {
+describe('owner "session_proc"', () => {
   test("one whose watch.start could not be written is given again at the next round of the poll", async () => {
     const ctx = await startInProcessDaemon();
     const files = sessionFiles(ctx.base);
@@ -346,7 +346,7 @@ describe('scope "process"', () => {
 });
 
 describe("held for a process, holders after a restart, the current run, and saving again", () => {
-  test("a session registration whose watch.start was not written waits for its process, then goes on in it, and to the other process only once it ended", async () => {
+  test("a session_id registration whose watch.start was not written waits for its process, then goes on in it, and to the other process only once it ended", async () => {
     const ctx = await startInProcessDaemon();
     const files = sessionFiles(ctx.base);
     const firstStart = files.write(process.pid);
@@ -390,7 +390,7 @@ describe("held for a process, holders after a restart, the current run, and savi
     }
   });
 
-  test("after a restart, a process with only process registrations holds the session against one that names itself first", async () => {
+  test("after a restart, a process with only session_proc registrations holds the session against one that names itself first", async () => {
     const first = await startInProcessDaemon();
     const files = sessionFiles(first.base);
     const firstStart = files.write(process.pid);

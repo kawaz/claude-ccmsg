@@ -1,6 +1,6 @@
 // What the tool `watch`'s registry keeps on disk (DR-0077 §17, §18):
-// `<state dir>/watch/registrations.json`, the `"session"` registrations, the
-// registrations parked for a process, the runs whose `"process"`
+// `<state dir>/watch/registrations.json`, the `"session_id"` registrations, the
+// registrations parked for a process, the runs whose `"session_proc"`
 // registrations hold their session, and the stops not yet heard by the
 // process that ran the registration, so they outlive the daemon's restarts. The registry says what is kept
 // (WatchSaved, watch-registry.ts); this reads and writes the file.
@@ -44,7 +44,7 @@ const SavedRunnerSchema = v.object({
 });
 
 /** A registration, and the run that runs it, or the process it is parked
- * for, or neither (a `"session"` one waiting for a run of its session). */
+ * for, or neither (a `"session_id"` one waiting for a run of its session). */
 const SavedWatchSchema = v.object({
   record: WatchRecordSchema,
   runner: v.optional(SavedRunnerSchema),

@@ -91,9 +91,13 @@ export const WatchRestartSchema = v.union([
   v.strictObject({ every: DurationSchema }),
 ]);
 
-/** How long the registration lives, and where (§1 `lifetime`). */
+/** Who owns the registration (§1 `owner`): it ends when its owner ends,
+ * and follows its owner when it is handed on. */
+export const WatchOwnerSchema = v.picklist(["session_proc", "session_id", "cwd"]);
+export type WatchOwnerKind = Output<typeof WatchOwnerSchema>;
+
+/** When the registration lives (§1 `lifetime`). */
 export const WatchLifetimeSchema = v.strictObject({
-  scope: v.optional(v.picklist(["process", "session", "cwd"])),
   handoff_delay: v.optional(DurationSchema),
   since: v.optional(InstantSchema),
   until: v.optional(InstantSchema),
@@ -127,6 +131,7 @@ export const WatchSpecSchema = v.strictObject(
     cmd: NonEmptySchema,
     run_timeout: v.optional(DurationSchema),
     restart: WatchRestartSchema,
+    owner: v.optional(WatchOwnerSchema),
     lifetime: v.optional(WatchLifetimeSchema),
     message: v.optional(WatchMessageSchema),
   },
@@ -143,6 +148,7 @@ export const WatchFieldsSchema = v.object({
   cmd: v.optional(NonEmptySchema),
   run_timeout: v.optional(DurationSchema),
   restart: v.optional(WatchRestartSchema),
+  owner: v.optional(WatchOwnerSchema),
   lifetime: v.optional(WatchLifetimeSchema),
   message: v.optional(WatchMessageSchema),
 });
@@ -188,8 +194,8 @@ export function watchSpecProblem(spec: WatchSpec, now: number): string | undefin
   if (typeof restart === "object" && durationMs(restart.every) < WATCH_EVERY_MIN_MS) {
     return `restart.every は "1s" 以上にする (指定: "${restart.every}")`;
   }
-  if (lifetime?.handoff_delay !== undefined && lifetime.scope !== "cwd") {
-    return 'lifetime.handoff_delay は scope が "cwd" の時だけ書ける';
+  if (lifetime?.handoff_delay !== undefined && spec.owner !== "cwd") {
+    return 'lifetime.handoff_delay は owner が "cwd" の時だけ書ける';
   }
   const idle = spec.message?.boundary;
   if (typeof idle === "object" && durationMs(idle.idle) < 1) {
@@ -222,7 +228,7 @@ export type WatchRestartPlan =
 export interface WatchPlan {
   readonly restart: WatchRestartPlan;
   readonly runTimeoutMs?: number;
-  readonly scope: "process" | "session" | "cwd";
+  readonly owner: WatchOwnerKind;
   /** The first start, epoch ms: `since`, or the registration's time. */
   readonly firstAt: number;
   readonly untilAt?: number;
@@ -246,7 +252,7 @@ export function watchPlanOf(spec: WatchSpec, registeredAt: number): WatchPlan {
         ? { kind: "every", everyMs: durationMs(restart.every) }
         : { kind: restart },
     ...(spec.run_timeout !== undefined ? { runTimeoutMs: durationMs(spec.run_timeout) } : {}),
-    scope: lifetime?.scope ?? "process",
+    owner: spec.owner ?? "session_proc",
     firstAt: since ?? registeredAt,
     ...(until !== undefined ? { untilAt: until } : {}),
     boundary: typeof boundary === "object" ? { idle_ms: durationMs(boundary.idle) } : boundary,

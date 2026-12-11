@@ -3529,12 +3529,11 @@ async function serveWatchOp(
   }
   switch (req.op) {
     case "watch_run": {
-      const scope = req.spec.lifetime?.scope ?? "process";
-      if (scope === "cwd") {
+      if (req.spec.owner === "cwd") {
         sendErr(
           conn,
           ErrorCode.invalid_args,
-          'lifetime.scope "cwd" はまだ使えない (今は "process" と "session")',
+          'owner "cwd" はまだ使えない (今は "session_proc" と "session_id")',
         );
         return;
       }
@@ -3668,8 +3667,8 @@ async function startMovedWatches(daemon: Daemon, runner: WatchRunner): Promise<v
 
 /** One round of the agents poll: the removals of the watch's files that
  * failed are tried again, and the processes that ran a registration or
- * own a directory of the watch's files and have ended. Their `"process"`
- * registrations end with them (W10), their `"session"` ones are parked, and
+ * own a directory of the watch's files and have ended. Their `"session_proc"`
+ * registrations end with them (W10), their `"session_id"` ones are parked, and
  * their files are removed an hour later (§19). Each session with a parked
  * registration then gives it to a run of the session in a living process
  * (§9, §18), when there is one. */

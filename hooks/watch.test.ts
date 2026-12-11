@@ -4,8 +4,8 @@
 //
 // 保証内容:
 //   - subagent / teammate の呼び出しは、daemon に何も頼まず「main のセッションだけ」と返す
-//   - scope が "cwd" の登録と、登録の時点のエラー (every が 1 秒未満) は、daemon に
-//     頼まずに断る。scope が "session" の登録は daemon に頼む
+//   - owner が "cwd" の登録と、登録の時点のエラー (every が 1 秒未満) は、daemon に
+//     頼まずに断る。owner が "session_id" の登録は daemon に頼む
 //   - run は daemon の watch_run で id と置き場を受けてから、watch の子プロセスを開いて
 //     start (id・cmd・cwd・置き場・boundary・状態の JSON) を書く
 //   - 子の出力の 1 回分は、`[ccmsg watch]` の封筒を付けて本体の会話に足され、turn の外なら
@@ -18,7 +18,7 @@
 //   - 子に start を書けなかった回は起動しなかった回 (失敗) として数え、その子には以後起動を
 //     書かず、次の起動で別の子を開く
 //   - daemon が報告への答えで止めたと言った登録は、watch.stop と同じく止めて終わりの文を足す
-//   - scope が "session" の登録は、daemon が登録を受けたら "process" と同じく実行を始める
+//   - owner が "session_id" の登録は、daemon が登録を受けたら "session_proc" と同じく実行を始める
 //   - 同じセッションの登録を別のプロセスが実行している間、daemon が断った run / abort / status は、
 //     その文言を返して何もしない (子を開かず、会話にも足さない)
 //   - resume したプロセスへの watch.start (同じ session id の写し) は、実行の回数を続ける
@@ -221,11 +221,11 @@ describe("who may call it", () => {
     expect(e.asked).toEqual([]);
   });
 
-  test('a scope "cwd", and an every under 1 s, are refused here', async () => {
+  test('an owner "cwd", and an every under 1 s, are refused here', async () => {
     const e = engine();
     await named(e);
-    expect(await watchTool(e.$, e.state, { ...RUN, lifetime: { scope: "cwd" } })).toBe(
-      'lifetime.scope "cwd" はまだ使えない (今は "process" と "session")。何もしていない',
+    expect(await watchTool(e.$, e.state, { ...RUN, owner: "cwd" })).toBe(
+      'owner "cwd" はまだ使えない (今は "session_proc" と "session_id")。何もしていない',
     );
     expect(await watchTool(e.$, e.state, { ...RUN, restart: { every: "500ms" } })).toContain(
       '"1s" 以上',
@@ -436,14 +436,17 @@ describe("the daemon's requests and the report again", () => {
   });
 });
 
-describe('scope "session"', () => {
-  test("is registered with the daemon and run as a process one is", async () => {
+describe('owner "session_id"', () => {
+  test("is registered with the daemon and run as a session_proc one is", async () => {
     const e = engine();
     await named(e);
-    const run = { ...RUN, lifetime: { scope: "session" } };
+    const run = { ...RUN, owner: "session_id" };
     expect(await watchTool(e.$, e.state, run)).toBe('{"id":"w1"}');
     await settle();
-    expect(e.asked[0]).toMatchObject({ op: "watch_run", spec: { lifetime: { scope: "session" } } });
+    expect(e.asked[0]).toMatchObject({
+      op: "watch_run",
+      spec: { owner: "session_id" },
+    });
     expect(e.childLines[0]).toMatchObject({ op: "start", id: "w1", dir: DIR });
   });
 
@@ -453,7 +456,7 @@ describe('scope "session"', () => {
     const msg =
       "同じセッションの watch の登録を別のプロセス (pid 4243) が実行しているので、このプロセスからは使えない (そのプロセスが終わると使える)";
     e.control.refusal = { code: "conflict", msg };
-    expect(await watchTool(e.$, e.state, { ...RUN, lifetime: { scope: "session" } })).toBe(
+    expect(await watchTool(e.$, e.state, { ...RUN, owner: "session_id" })).toBe(
       `登録できなかった: ${msg}`,
     );
     expect(await watchTool(e.$, e.state, { op: "abort", id: "w1" })).toBe(`止めなかった: ${msg}`);
@@ -472,7 +475,7 @@ describe('scope "session"', () => {
         description: "d",
         cmd: "date",
         restart: { every: "5m" },
-        lifetime: { scope: "session" },
+        owner: "session_id",
       },
       registered_at: Date.parse("2026-12-10T00:00:00Z"),
       cwd: "/work",

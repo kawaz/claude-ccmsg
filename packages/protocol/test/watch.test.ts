@@ -5,8 +5,8 @@
 //   - 期間は整数と単位 ms / s / m / h / d。時刻は ISO 8601 のオフセット付き
 //   - op ごとの strict な読み取り: run は restart 必須、op が取らない field は名前付きで拒否
 //   - 登録の時点でのエラー: every が 1 秒未満、until が登録の時刻以前または since 以前、
-//     scope が cwd でない handoff_delay
-//   - 省いた項目の既定値 (scope "process"、boundary "run"、notify "changed"、debounce /
+//     owner が cwd でない handoff_delay
+//   - 省いた項目の既定値 (owner "session_proc"、boundary "run"、notify "changed"、debounce /
 //     throttle 0、queue 1、fail_after 3)、最初の起動は since か登録の時刻
 //   - status の種類 (restart の値と every の間隔) と段階 (実行中・失敗中・起動待ち) は
 //     record から導く
@@ -106,7 +106,7 @@ describe("watchSpecProblem", () => {
       ),
     ).toContain("since");
   });
-  test("handoff_delay without scope cwd", () => {
+  test("handoff_delay without owner cwd", () => {
     expect(watchSpecProblem({ ...base, lifetime: { handoff_delay: "1m" } }, T0)).toContain(
       "handoff_delay",
     );
@@ -117,7 +117,7 @@ describe("watchPlanOf", () => {
   test("the defaults", () => {
     expect(watchPlanOf({ description: "d", cmd: "c", restart: "on_error" }, T0)).toEqual({
       restart: { kind: "on_error" },
-      scope: "process",
+      owner: "session_proc",
       firstAt: T0,
       boundary: "run",
       notify: "changed",

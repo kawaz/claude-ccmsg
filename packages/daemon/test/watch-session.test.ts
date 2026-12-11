@@ -1,12 +1,12 @@
-// The tool watch's `scope: "session"` registrations as the daemon holds them
+// The tool watch's `owner: "session_id"` registrations as the daemon holds them
 // (DR-0077 §7, §9, §17, §18): kept on disk, parked when their process ends,
 // and taken by a run of their session in another process.
 //
 // 保証内容:
-//   - "session" の登録は、実行している run と共に保存される。"process" の登録は中身を保存せず、
+//   - "session_id" の登録は、実行している run と共に保存される。"session_proc" の登録は中身を保存せず、
 //     実行している run だけをセッションを持つ側として保存する
-//   - 実行しているプロセスが終わると、"session" の登録は待機 (どのプロセスも実行していない)
-//     になって保存に残り、"process" の登録は消える。until を過ぎていたものは待機にせず消す
+//   - 実行しているプロセスが終わると、"session_id" の登録は待機 (どのプロセスも実行していない)
+//     になって保存に残り、"session_proc" の登録は消える。until を過ぎていたものは待機にせず消す
 //   - 同じ session id を名乗る他のプロセスの run は、待機の登録を受け取り、出力のファイルの
 //     置き場はそのプロセスのものになる (resume)。until を過ぎた登録は渡さずに消す。名乗りと
 //     プロセスの終了がどちらの順でも同じ結果になる
@@ -17,11 +17,11 @@
 //     登録の報告は、作り直しの後も登録を戻さず、止めたことを答える
 //   - 受け取った run に開始を頼めなかった登録は待機に戻る。待機の登録を実行している報告が
 //     来れば、その run のものになる
-//   - 読み込み直しの run に開始を頼めなかった登録は、scope によらずそのプロセスのための待機に
+//   - 読み込み直しの run に開始を頼めなかった登録は、owner によらずそのプロセスのための待機に
 //     なり (中身ごと保存する)、そのプロセスの今の run だけが受け取る (同じセッションの他の
-//     プロセスは受け取らず、その間も他の実行者を持つ)。プロセスが終わると、"process" の登録は
-//     終わり、"session" の登録はセッションの待機になる。daemon を作り直しても同じ
-//   - daemon を作り直した後、"process" の登録だけを持つプロセスは、名乗り直す前もセッションを
+//     プロセスは受け取らず、その間も他の実行者を持つ)。プロセスが終わると、"session_proc" の登録は
+//     終わり、"session_id" の登録はセッションの待機になる。daemon を作り直しても同じ
+//   - daemon を作り直した後、"session_proc" の登録だけを持つプロセスは、名乗り直す前もセッションを
 //     持つ側である。同じ run の報告で中身が戻り、別の run の名乗り (前の読み込みの登録は無い) と
 //     プロセスの終了で持つ側でなくなる
 //   - 同じセッションを持つプロセスが 2 つになっても、先に始まったプロセスが持つ側で、後の側
@@ -44,7 +44,7 @@ const SESSION: WatchSpec = {
   description: "d",
   cmd: "c",
   restart: { every: "5m" },
-  lifetime: { scope: "session" },
+  owner: "session_id",
 };
 const PROCESS: WatchSpec = { description: "p", cmd: "c", restart: "never" };
 /** The first process of the session, and a load of its module again. */
@@ -78,7 +78,7 @@ function registry(options: { saved?: WatchSaved; now?: { at: number } } = {}) {
 }
 
 describe("kept on disk", () => {
-  test("a session registration is saved with its run; of a process one, only its run, as holding the session", () => {
+  test("a session_id registration is saved with its run; of a session_proc one, only its run, as holding the session", () => {
     const { r, saves, last } = registry();
     r.register(PROCESS, "/w", dirOf(A), A);
     expect(last()).toEqual({ watches: [], holders: [A], stopped: [] });
@@ -125,7 +125,7 @@ describe("kept on disk", () => {
 });
 
 describe("the end of the process that runs it", () => {
-  test("parks a session registration and ends a process one", () => {
+  test("parks a session_id registration and ends a session_proc one", () => {
     const { r, last } = registry();
     const p = r.register(PROCESS, "/w", dirOf(A), A);
     const s = r.register(SESSION, "/w", dirOf(A), A);
@@ -136,10 +136,10 @@ describe("the end of the process that runs it", () => {
     expect(last()).toEqual({ watches: [{ record: s }], holders: [], stopped: [] });
   });
 
-  test("ends a session registration whose until passed", () => {
+  test("ends a session_id registration whose until passed", () => {
     const { r, clock } = registry();
     const s = r.register(
-      { ...SESSION, lifetime: { scope: "session", until: "1970-01-01T00:00:10Z" } },
+      { ...SESSION, owner: "session_id", lifetime: { until: "1970-01-01T00:00:10Z" } },
       "/w",
       dirOf(A),
       A,
@@ -179,7 +179,7 @@ describe("a run of the session in another process", () => {
   test("does not get one whose until passed, which is dropped", () => {
     const { r, clock, last } = registry();
     r.register(
-      { ...SESSION, lifetime: { scope: "session", until: "1970-01-01T00:00:10Z" } },
+      { ...SESSION, owner: "session_id", lifetime: { until: "1970-01-01T00:00:10Z" } },
       "/w",
       dirOf(A),
       A,
@@ -213,7 +213,7 @@ describe("a run of the session in another process", () => {
     expect(r.otherHolder(B)).toBeUndefined();
   });
 
-  test("a process registration of the first process holds the session as well, and ends with it", () => {
+  test("a session_proc registration of the first process holds the session as well, and ends with it", () => {
     const { r } = registry();
     const p = r.register(PROCESS, "/w", dirOf(A), A);
     expect(r.otherHolder(B)).toEqual(A.owner);
@@ -344,7 +344,7 @@ describe("the saved file", () => {
   });
 });
 
-describe("a process registration a load of the module could not be asked to start", () => {
+describe("a session_proc registration a load of the module could not be asked to start", () => {
   test("waits for its own process's current run, and ends with the process", () => {
     const { r, last } = registry();
     const p = r.register(PROCESS, "/w", dirOf(A), A);
@@ -369,7 +369,7 @@ describe("a process registration a load of the module could not be asked to star
 });
 
 describe("held for a process, holders after a restart, the current run, and saving again", () => {
-  test("a session registration a load could not be asked to start waits for its own process while it lives", () => {
+  test("a session_id registration a load could not be asked to start waits for its own process while it lives", () => {
     const { r, last } = registry();
     const s = r.register(SESSION, "/w", dirOf(A), A);
     expect(r.movedTo(A2).map((e) => e.record.id)).toEqual([s.id]);
@@ -399,7 +399,7 @@ describe("held for a process, holders after a restart, the current run, and savi
     expect(r.movedTo(A2).map((e) => e.record.id)).toEqual([s.id]);
   });
 
-  test("after a restart, the process of a process registration holds the session until it ends", () => {
+  test("after a restart, the process of a session_proc registration holds the session until it ends", () => {
     const first = registry();
     const p = first.r.register(PROCESS, "/w", dirOf(A), A);
     expect(first.last().holders).toEqual([A]);
