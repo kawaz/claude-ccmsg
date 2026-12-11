@@ -11,7 +11,7 @@
 //   - 見分ける欄が Claude Code の書く形で読めない行は会話の行として扱う (timestamp を返す)
 //   - timestamp の無い行・JSON でない行は返さない
 import { describe, expect, test } from "bun:test";
-import { conversationRowTime } from "../src/transcript-row.ts";
+import { conversationRowTime, pushedConversationRow } from "../src/transcript-row.ts";
 import {
   assistantRow,
   attachmentRow,
@@ -88,5 +88,27 @@ describe("conversationRowTime", () => {
     ).toBeUndefined();
     expect(conversationRowTime("not json")).toBeUndefined();
     expect(conversationRowTime("")).toBeUndefined();
+  });
+});
+
+// A push known to be the conversation's before its line is read: the model's
+// output, a tool's result, a person's prompt. The rest (a queue's record, a
+// SessionStart hook's record, the engine's notices, a prompt whose maker is
+// not said) is the line's to say.
+describe("pushedConversationRow", () => {
+  test("the model's output, a tool's result and a person's prompt", () => {
+    expect(pushedConversationRow({ door: "response" })).toBe(true);
+    expect(pushedConversationRow({ door: "tool-result" })).toBe(true);
+    expect(pushedConversationRow({ door: "prompt", origin: { kind: "human" } })).toBe(true);
+  });
+
+  test("not the rows a restart pushes, nor a prompt of another maker or none", () => {
+    expect(pushedConversationRow({ door: "queue", origin: { kind: "engine" } })).toBe(false);
+    expect(pushedConversationRow({ door: "hook-context", origin: { kind: "hook" } })).toBe(false);
+    expect(pushedConversationRow({ door: "prompt", origin: { kind: "task-notification" } })).toBe(
+      false,
+    );
+    expect(pushedConversationRow({ door: "prompt" })).toBe(false);
+    expect(pushedConversationRow({ door: "attachment", origin: { kind: "engine" } })).toBe(false);
   });
 });

@@ -6330,9 +6330,11 @@ function registerToolCalls(on, state) {
   }));
 }
 
+var AppendOriginSchema = fallback(optional(looseObject({ kind: string(), event: optional(string()) })), undefined);
 var SessionAppendInputSchema = looseObject({
   uuid: string(),
   door: string(),
+  origin: AppendOriginSchema,
   agentId: optional(string()),
   message: JsonValueSchema
 });
@@ -6352,6 +6354,12 @@ function rowAppended($, state, input, result) {
   state.unpushed.push({
     uuid: input.uuid,
     door: input.door,
+    ...input.origin !== undefined ? {
+      origin: {
+        kind: input.origin.kind,
+        ...input.origin.event !== undefined ? { event: input.origin.event } : {}
+      }
+    } : {},
     ...input.agentId !== undefined ? { agent_id: input.agentId } : {},
     message: input.message
   });

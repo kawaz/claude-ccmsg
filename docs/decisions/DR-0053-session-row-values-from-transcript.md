@@ -69,10 +69,12 @@ daemon が未読の sid を知り `transcript_path` が確定した時点で 1 �
 - **最終時点の model / effort**: sidechain でも `<synthetic>` でもない最後の `type: "assistant"` 行から、Session Search と共通の `launchContextFromRow` で `message.model` と行直下 `effort` の組を取る (`effort` 無し行に前行の `effort` を混ぜない)
 - **最終プロンプト時刻**: live fold と同一関数 (`session-user-input.ts` の `userInputAtOfLine` / `classifyUserInputRow`) でユーザ入力と判定された行の `timestamp` 最大値 (task-notification・peer 中継・`tool_result` を除外)。ツールの実行中にユーザが入力したプロンプトの `queued_command` の attachment の行 (`origin.kind:"human"`) は、Timeline がユーザの吹き出しとして表示する判定 (protocol の `queuedPersonPrompt`) と同じ判定で含め、行の `timestamp` (キューへの投入の時刻) を使う
 
-`last_activity_at` の供給元は次の 4 つとし、現在値より新しい場合のみ更新する (別端末の時計進み等による逆行を防ぐ):
+`last_activity_at` の供給元は次の 5 つとし、現在値より新しい場合のみ更新する (別端末の時計進み等による逆行を防ぐ):
 
 - **通読値**: 上の最後の活動時刻
 - **live の transcript の行**: module のあるセッションで、`transcript_push` を受けて daemon が読み進めた main thread の行 (DR-0045 §5 の fold、`session-activity.ts`) を、通読と同じ `conversationRowTime` で判定し、会話の行の `timestamp` を採る。push の時刻ではなく行の時刻を使うのは、再起動の時に module が SessionStart の hook の記録や queue の行も push するため (実測 2026-12-11、event samples の `session.append:hook-context` に `origin.event: "SessionStart"` の行、`session.append:queue` に task-notification の行)。セッションが live になった時の先頭からの読み直し (catch-up) の行は採らず、それまでの値は通読値に任せる (§1 の通読が終わるまで活動を未確定とする判定、DR-0077 §8 を保つため)
+- **会話の行と分かる main thread の行の push**: `transcript_push` の main thread の行のうち、行を読む前に会話の行と分かるもの (protocol の `pushedConversationRow`: door が `response` (model の出力)・`tool-result`、または door が `prompt` で `origin.kind` が `human` (人の入力)) は、push の時刻を採る。relay が行を読めない場合 (ファイルが無い・読めない、行の書き込みが relay の待ち `RELAY_WAIT_MS` を越える、JSON として読めない、catch-up の途中) にも活動を取りこぼさないため。後で行を読めた時は行の時刻で上書きしうるが、後戻りはしない。それ以外の push (door `queue`、`hook-context`、engine や他のセッションが作った `prompt` 等) は、会話の行でない 3 種類に当たるかを行が決めるので、push では動かさず行を読んだ時に判定する
+  - module は push の行に `origin` (`{ kind, event? }`、`session.append` の origin の種類と hook の event) を付ける (protocol 2.47)。2.47 より前の module の push は `origin` を持たないので、`prompt` の push は人の入力と分からず、行を読めた時だけ動く (`response`・`tool-result` は `origin` が無くても push の時刻を採る)
 - **agent の行の push**: `transcript_push` のうち subagent・teammate の行 (`agent_id` あり、door が `queue` でないもの) は、そのファイルを読まないので push の時刻を採る
 - **活動として数える op (`ACTIVITY_OPS`)**: `send_message`、`notify`、`peer_list`、`session_tool`、`agy_run`、`agy_status`、`agy_abort`、`permit_request`、`comment_reply` (完了の時刻を採る)
 - **活動とみなさない op**: `hello` (接続のみ)、`sidecar_hello` (daemon 再起動時の再名乗りで経過時間がリセットされるのを防ぐ)、`sidecar_reply` (daemon 起点の応答)、`session_facts` (webui の上書き操作でも飛ぶため。turn は live の transcript の行で数える)、読み取り専用 op (`ping`、`peers`、`read` 等)

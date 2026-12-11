@@ -121,6 +121,23 @@ export function conversationRowTime(line: string): string | undefined {
   return stamped.ok ? stamped.value.timestamp : undefined;
 }
 
+/** Whether a row a hooks module pushed (`transcript_push`, by the door it
+ * went in by and what made it) is known to be a row of the conversation
+ * before its line is read (DR-0053 §3): the model's output (`response`), a
+ * tool's result (`tool-result`), and a prompt a person typed (`prompt` made
+ * by `human`). None of these is a row conversationRowTime leaves out (a
+ * queue's record comes by `queue`, a SessionStart hook's record by
+ * `hook-context`, and a row kept in the transcript only is the engine's, not
+ * the person's or the model's). Every other push answers false: whether it is
+ * one of those is the line's to say. */
+export function pushedConversationRow(row: {
+  readonly door: string;
+  readonly origin?: { readonly kind: string } | undefined;
+}): boolean {
+  if (row.door === "response" || row.door === "tool-result") return true;
+  return row.door === "prompt" && row.origin?.kind === "human";
+}
+
 // --- messages ---------------------------------------------------------------------
 
 /** What a user row says: text, or blocks (tool results, text, images). */

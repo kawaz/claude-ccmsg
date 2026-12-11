@@ -10,6 +10,8 @@
 //   - 再起動で書かれる行 (queue の出し入れの記録・SessionStart の hook の記録・transcript だけに記録された行) を push しても last_activity_at は動かない
 //   - 再起動の後に会話の行が書かれて push されると、その行の timestamp になる
 //   - agent (subagent・teammate) の会話の行の push は、その agent のファイルを読まずに push の時刻で動かす (queue の行は除く)
+//   - main thread の push のうち会話の行と分かるもの (応答・tool の結果・人の入力、protocol の pushedConversationRow) は、行が読めなくても push の時刻で動かす: ファイルが無い・読めない・行が RELAY_WAIT_MS より遅れて書かれる・catch-up の途中、のどれでも人の入力が失われない
+//   - 行が読めない時、再起動の行 (queue・SessionStart の hook の記録・engine の通知) と、何から作られたかを名乗らない古い module の prompt の push は動かさない
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -23,10 +25,12 @@ import {
   systemRow,
   userContentRow,
 } from "../../protocol/test/transcript-rows.ts";
+import type { TurnSlice } from "../src/event-loop.ts";
+import { openModuleRun } from "./module-run.ts";
 import {
   foldsCaughtUp,
+  sessionConn,
   liveSessionConn,
-  pushRows,
   startInProcessDaemon,
   stopInProcessDaemon,
   type InProcessDaemon,
@@ -61,19 +65,30 @@ function transcriptFile(rows: readonly JsonObject[]): string {
   return file;
 }
 
-/** Append `rows` to `file` and push those with a uuid (a queue-operation has
- * none, and its push names no line), as the module does. */
+/** A row the module pushes: the line it writes to the file, and the door
+ * it went in by and what made it, as the module says them. */
+interface Pushed {
+  row: JsonObject;
+  door: string;
+  origin?: { kind: string; event?: string };
+}
+
+/** Append the rows' lines to `file` and push them, as the module does. A
+ * queue's push names no line (a `queue-operation` row has no uuid). */
 async function appendAndPush(
   session: TestClient,
   file: string,
-  rows: readonly JsonObject[],
+  pushed: readonly Pushed[],
 ): Promise<void> {
-  const stamped = rows.map((row) =>
-    row.type === "queue-operation" ? row : { ...row, uuid: crypto.randomUUID() },
-  );
-  fs.appendFileSync(file, stamped.map((row) => `${line(row)}\n`).join(""));
-  const uuids = stamped.flatMap((row) => (typeof row.uuid === "string" ? [row.uuid] : []));
-  await pushRows(session, uuids);
+  const stamped = pushed.map(({ row, door, origin }) => {
+    const uuid = crypto.randomUUID();
+    return {
+      line: row.type === "queue-operation" ? row : { ...row, uuid },
+      push: { uuid, door, ...(origin ? { origin } : {}), message: {} },
+    };
+  });
+  fs.appendFileSync(file, stamped.map(({ line: row }) => `${line(row)}\n`).join(""));
+  await session.requestOk({ op: "transcript_push", rows: stamped.map(({ push }) => push) });
 }
 
 async function activityOf(ctx: { sock: string }): Promise<string | undefined> {
@@ -87,34 +102,47 @@ async function activityOf(ctx: { sock: string }): Promise<string | undefined> {
   }
 }
 
+const HUMAN = { kind: "human" };
+
 const NOTICE = "<task-notification>\n<status>stopped</status>\n</task-notification>";
 
 /** What a restart writes: the stopping process's queued notices, the new
  * one's SessionStart hook record and the notice kept in the transcript only. */
-const RESTART_ROWS: readonly JsonObject[] = [
-  queueOperationRow({ content: NOTICE.replace("stopped", "killed"), timestamp: STARTED }),
-  queueOperationRow({ operation: "dequeue", timestamp: STARTED }),
-  attachmentRow(
-    {
-      type: "hook_success",
-      hookName: "SessionStart:resume",
-      hookEvent: "SessionStart",
-      toolUseID: "t",
-      content: "",
-      command: "hook.sh",
-      exitCode: 0,
-      durationMs: 5,
-      stdout: "",
-      stderr: "",
-    },
-    { timestamp: STARTED },
-  ),
-  userContentRow(NOTICE, {
-    promptSource: "system",
+const RESTART_ROWS: readonly Pushed[] = [
+  {
+    row: queueOperationRow({ content: NOTICE.replace("stopped", "killed"), timestamp: STARTED }),
+    door: "queue",
+    origin: { kind: "engine" },
+  },
+  {
+    row: attachmentRow(
+      {
+        type: "hook_success",
+        hookName: "SessionStart:resume",
+        hookEvent: "SessionStart",
+        toolUseID: "t",
+        content: "",
+        command: "hook.sh",
+        exitCode: 0,
+        durationMs: 5,
+        stdout: "",
+        stderr: "",
+      },
+      { timestamp: STARTED },
+    ),
+    door: "hook-context",
+    origin: { kind: "hook", event: "SessionStart" },
+  },
+  {
+    row: userContentRow(NOTICE, {
+      promptSource: "system",
+      origin: { kind: "task-notification" },
+      queueTranscriptOnly: true,
+      timestamp: STARTED,
+    }),
+    door: "prompt",
     origin: { kind: "task-notification" },
-    queueTranscriptOnly: true,
-    timestamp: STARTED,
-  }),
+  },
 ];
 
 const TURN: readonly JsonObject[] = [
@@ -133,19 +161,43 @@ describe("last_activity_at of a live session", () => {
     expect(await activityOf(ctx)).toBe(ENDED);
   });
 
+  // A message from another session is a push whose maker (a peer) does not
+  // tell it apart from the rows a restart writes: its line's time moves it.
   test("a row of the conversation after the restart moves it to that row's time", async () => {
     const ctx = await inProcess();
     const file = transcriptFile(TURN);
     const a = await liveSessionConn(ctx, A, { transcript_path: file });
     await appendAndPush(a, file, RESTART_ROWS);
     await appendAndPush(a, file, [
-      userContentRow("next", {
-        promptSource: "typed",
-        origin: { kind: "human" },
-        timestamp: PROMPTED,
-      }),
+      {
+        row: userContentRow("a message", {
+          promptSource: "system",
+          origin: { kind: "peer" },
+          isMeta: true,
+          timestamp: PROMPTED,
+        }),
+        door: "prompt",
+        origin: { kind: "peer" },
+      },
     ]);
     expect(await activityOf(ctx)).toBe(PROMPTED);
+  });
+
+  // A person's prompt after the restart: the push moves it at once.
+  test("a person's prompt after the restart moves it", async () => {
+    const ctx = await inProcess();
+    const file = transcriptFile(TURN);
+    const a = await liveSessionConn(ctx, A, { transcript_path: file });
+    await appendAndPush(a, file, RESTART_ROWS);
+    const before = Date.now();
+    await appendAndPush(a, file, [
+      {
+        row: userContentRow("next", { promptSource: "typed", origin: HUMAN, timestamp: PROMPTED }),
+        door: "prompt",
+        origin: HUMAN,
+      },
+    ]);
+    expect(Date.parse((await activityOf(ctx)) ?? "")).toBeGreaterThanOrEqual(before);
   });
 
   // An agent's rows are in its own file, which the session's reading does not
@@ -172,5 +224,115 @@ describe("last_activity_at of a live session", () => {
       rows: [{ uuid: crypto.randomUUID(), door: "queue", agent_id: "a1", message: {} }],
     });
     expect(await activityOf(ctx)).toBe(ENDED);
+  });
+});
+
+/** A push of one main-thread row, not written to the file: what the module
+ * says of it (`door`, `origin`). */
+async function pushUnwritten(
+  session: TestClient,
+  door: string,
+  origin?: { kind: string; event?: string },
+): Promise<void> {
+  await session.requestOk({
+    op: "transcript_push",
+    rows: [{ uuid: crypto.randomUUID(), door, ...(origin ? { origin } : {}), message: {} }],
+  });
+}
+
+/** The session's value as the daemon holds it now, not waiting for the
+ * reading of its file (a user's `peers` waits for the catch-ups). */
+function heldActivity(ctx: InProcessDaemon): string | undefined {
+  return ctx.daemon.sessions.get(A)?.lastActivityAt;
+}
+
+describe("last_activity_at when the pushed row is not read", () => {
+  test("a person's prompt moves it while the session's file is not there", async () => {
+    const ctx = await inProcess();
+    const missing = path.join(
+      fs.realpathSync(os.tmpdir()),
+      `ccmsg-act-none-${crypto.randomUUID()}.jsonl`,
+    );
+    const a = await liveSessionConn(ctx, A, { transcript_path: missing });
+    const before = Date.now();
+    await pushUnwritten(a, "prompt", HUMAN);
+    expect(Date.parse(heldActivity(ctx) ?? "")).toBeGreaterThanOrEqual(before);
+  });
+
+  test("a person's prompt moves it while the session's file cannot be read", async () => {
+    const ctx = await inProcess();
+    const file = transcriptFile(TURN);
+    const a = await liveSessionConn(ctx, A, { transcript_path: file });
+    fs.chmodSync(file, 0o000);
+    cleanups.push(() => fs.chmodSync(file, 0o600));
+    const before = Date.now();
+    await pushUnwritten(a, "prompt", HUMAN);
+    expect(Date.parse(heldActivity(ctx) ?? "")).toBeGreaterThanOrEqual(before);
+  });
+
+  // The line is written later than the relay waits for it (RELAY_WAIT_MS):
+  // the push moves the value at once, without waiting for the line.
+  test("a person's prompt moves it before its line is written", async () => {
+    const ctx = await inProcess();
+    const file = transcriptFile(TURN);
+    const a = await liveSessionConn(ctx, A, { transcript_path: file });
+    const before = Date.now();
+    await pushUnwritten(a, "prompt", HUMAN);
+    expect(Date.parse(heldActivity(ctx) ?? "")).toBeGreaterThanOrEqual(before);
+  });
+
+  test("a person's prompt moves it while the catch-up of the file is under way", async () => {
+    const ctx = await inProcess();
+    const file = transcriptFile(TURN);
+    // The catch-up passes the loop after its first line and stays there.
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    ctx.daemon.transcriptRelay.slice = (): TurnSlice => {
+      let asked = 0;
+      return {
+        spent: () => asked++ > 0,
+        pass: async () => {
+          held.resolve();
+          await release.promise;
+        },
+      };
+    };
+    cleanups.push(() => release.resolve());
+    const a = await sessionConn(ctx, A, { transcript_path: file });
+    await ctx.daemon.transcriptFactsReads(async () => {});
+    const run = await openModuleRun(ctx, A, { cwd: "/tmp" });
+    cleanups.push(() => run.close());
+    await held.promise;
+    const before = Date.now();
+    await pushUnwritten(a, "prompt", HUMAN);
+    expect(Date.parse(heldActivity(ctx) ?? "")).toBeGreaterThanOrEqual(before);
+  });
+
+  test("the model's output and a tool's result move it, also from a module that does not say what made them", async () => {
+    for (const door of ["response", "tool-result"]) {
+      const ctx = await inProcess();
+      const file = transcriptFile(TURN);
+      const a = await liveSessionConn(ctx, A, { transcript_path: file });
+      const before = Date.now();
+      await pushUnwritten(a, door);
+      expect(Date.parse(heldActivity(ctx) ?? "")).toBeGreaterThanOrEqual(before);
+    }
+  });
+
+  // The pushes a restart makes, and a prompt whose maker is not said (a
+  // module before protocol 2.47): whether they are the conversation's is the
+  // line's to say, and the line is not read.
+  test("a restart's pushes and a prompt of unknown maker do not move it", async () => {
+    const ctx = await inProcess();
+    const file = transcriptFile(TURN);
+    const a = await liveSessionConn(ctx, A, { transcript_path: file });
+    expect(await activityOf(ctx)).toBe(ENDED);
+    fs.chmodSync(file, 0o000);
+    cleanups.push(() => fs.chmodSync(file, 0o600));
+    await pushUnwritten(a, "queue", { kind: "engine" });
+    await pushUnwritten(a, "hook-context", { kind: "hook", event: "SessionStart" });
+    await pushUnwritten(a, "prompt", { kind: "task-notification" });
+    await pushUnwritten(a, "prompt");
+    expect(heldActivity(ctx)).toBe(ENDED);
   });
 });

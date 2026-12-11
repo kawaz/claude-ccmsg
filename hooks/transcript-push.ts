@@ -17,11 +17,21 @@ import type { Engine } from "./engine.ts";
 import { type PipeState, pipeOp } from "./module-pipe.ts";
 import type { LifecycleState } from "./session-lifecycle.ts";
 
+/** What made the row, as the module passes it on: the kind and, for a
+ * hook's row, the hook's event. An origin that does not read in this shape
+ * is left out, and the row is pushed without it. */
+const AppendOriginSchema = v.fallback(
+  v.optional(v.looseObject({ kind: v.string(), event: v.optional(v.string()) })),
+  undefined,
+);
+
 /** What the module reads of `session.append`: the row's uuid, the door it
- * went in by, whose conversation it is in, and the row as the engine has it. */
+ * went in by, what made it, whose conversation it is in, and the row as the
+ * engine has it. */
 export const SessionAppendInputSchema = v.looseObject({
   uuid: v.string(),
   door: v.string(),
+  origin: AppendOriginSchema,
   agentId: v.optional(v.string()),
   message: JsonValueSchema,
 });
@@ -64,6 +74,14 @@ export function rowAppended<R>(
   state.unpushed.push({
     uuid: input.uuid,
     door: input.door,
+    ...(input.origin !== undefined
+      ? {
+          origin: {
+            kind: input.origin.kind,
+            ...(input.origin.event !== undefined ? { event: input.origin.event } : {}),
+          },
+        }
+      : {}),
     ...(input.agentId !== undefined ? { agent_id: input.agentId } : {}),
     message: input.message,
   });

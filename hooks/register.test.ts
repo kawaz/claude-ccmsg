@@ -6304,8 +6304,9 @@ describe("transcript_push", () => {
     await settle();
   }
 
-  // 何を保証するか: 行は会話に入った後に、uuid・door・中身をそのまま渡す。
-  // subagent の行は agent_id を付ける。module は中身を読まない。
+  // 何を保証するか: 行は会話に入った後に、uuid・door・何から作られたか (origin の
+  // kind と、hook の行なら event)・中身をそのまま渡す。subagent の行は agent_id を
+  // 付ける。module は中身を読まない。
   test("a row that went in is pushed as it is, a subagent's with its agent id", async () => {
     const fake = fakeEngine();
     registerOn(fake);
@@ -6320,10 +6321,38 @@ describe("transcript_push", () => {
     );
     await settle();
     expect(fake.pushes.map(rowsOf)).toEqual([
-      [{ uuid: ROW.uuid, door: "response", message: ROW.message }],
+      [{ uuid: ROW.uuid, door: "response", origin: { kind: "model" }, message: ROW.message }],
       [{ uuid: "u2", door: "prompt", agent_id: "a0ea5ee99e172bc5c", message: { type: "user" } }],
     ]);
     expect(fake.pushes[0]?.["op"]).toBe("transcript_push");
+  });
+
+  // 何を保証するか: hook の行は origin の event (SessionStart 等) を渡す。daemon は
+  // それで、行を読む前に会話の行か分かる push を見分ける (DR-0053 §3)。origin が
+  // この形で読めない行は origin を付けずに渡す (行は落とさない)。
+  test("a hook's row passes its event, and a row whose origin does not read goes without it", async () => {
+    const fake = fakeEngine();
+    registerOn(fake);
+    await started(fake);
+    const hookRow = {
+      uuid: "u3",
+      door: "hook-context",
+      origin: { kind: "hook", event: "SessionStart" },
+      message: { type: "attachment", content: [{ type: "text", text: "a note" }] },
+    };
+    await fire(fake, "session.append", hookRow, async () => ({}));
+    await settle();
+    await fire(
+      fake,
+      "session.append",
+      { uuid: "u4", door: "prompt", origin: "not an object", message: { type: "user" } },
+      async () => ({}),
+    );
+    await settle();
+    expect(fake.pushes.map(rowsOf)).toEqual([
+      [{ ...hookRow }],
+      [{ uuid: "u4", door: "prompt", message: { type: "user" } }],
+    ]);
   });
 
   // 何を保証するか: engine か下の plugin が拒んだ行は会話に無いので渡さない。

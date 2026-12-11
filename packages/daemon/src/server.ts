@@ -62,6 +62,7 @@ import {
   watchStatusOf,
   otherMajorCcmsgVersion,
   parseWith,
+  pushedConversationRow,
   TranscriptRowTimestampLineSchema,
   migrateLegacyConfigFiles,
   type AutoModeSections,
@@ -6431,11 +6432,17 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       for (const [agentId, ofAgent] of agentUuids) {
         relayPushedToAgent(daemon.transcriptRelay, sid, agentId, ofAgent);
       }
-      // An agent's row is the session working (DR-0053 §3): its file is not
-      // the session's reading, so the push's time stands for the row's.
-      if (agentUuids.size > 0 && movedActivity(daemon, sid, nowIso())) {
-        maybeBroadcastPeers(daemon);
-      }
+      // The session working, at the push's time (DR-0053 §3): an agent's row
+      // (its file is not the session's reading), and a main-thread row known
+      // to be the conversation's before its line is read
+      // (pushedConversationRow), so that a line not read (no file, a file
+      // that does not read, a line written past the relay's wait, a
+      // catch-up under way) does not lose it. Every other main-thread row
+      // moves it by its own time once its line is read (session-activity.ts).
+      const working = req.rows.some((row) =>
+        row.agent_id !== undefined ? row.door !== "queue" : pushedConversationRow(row),
+      );
+      if (working && movedActivity(daemon, sid, nowIso())) maybeBroadcastPeers(daemon);
       // Rows went into the conversation, so its file is there now if it was not when last looked at (DR-0053 §1).
       const pushedFor = daemon.sessions.get(sid);
       if (pushedFor !== undefined) queueTranscriptFacts(daemon, pushedFor);
