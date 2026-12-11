@@ -8,6 +8,9 @@
 //     他のプロセスが実行している id は受けない。終わりの報告で消す
 //   - 同じプロセスの別の run (module の読み込み直し) が名乗ると、登録はその run に移り、
 //     開始を伝える対象になる。同じ run の名乗り直しでは移らない
+//   - 読み込み直した run の module が登録を受けない版 (takesParked が false) なら、登録は
+//     そのプロセスのための待機になり、受ける版の run が名乗ると渡る。待機のままそのプロセスが
+//     終わると、通常の終了の判定に乗る
 //   - プロセスの終了は、一覧に開始時刻ごと載っていないことと、pid が生きていないか別の
 //     開始時刻で載っていることで判定する。生きていて一覧に無いだけでは終了としない
 //   - 出力のファイルのディレクトリは、終了の時刻を記録に書いてから 1 時間後に消える。
@@ -91,6 +94,25 @@ describe("WatchRegistry", () => {
     expect(r.movedTo(A2).map((e) => e.record.id)).toEqual(["w1"]);
     expect(r.get("w1")?.runner).toEqual(A2);
     expect(r.movedTo(B)).toEqual([]);
+  });
+
+  test("a run of the same process whose module does not take them: they wait for the process, and go to a run that takes them", () => {
+    const r = registry();
+    r.register(SPEC, "/w", "/s", A);
+    const A3: WatchRunner = { ...A, runId: "r3" };
+    expect(r.movedTo(A2, { takesParked: false })).toEqual([]);
+    expect(r.get("w1")).toBeUndefined();
+    // Held for the process: it still holds its session.
+    expect(r.otherHolder(B)).toBeUndefined();
+    expect(r.otherHolder({ ...B, sid: "s-a" })).toEqual(A.owner);
+    expect(r.movedTo(A3).map((e) => e.record.id)).toEqual(["w1"]);
+    expect(r.get("w1")?.runner).toEqual(A3);
+    // Waiting when the process ends: a session_proc one ends with it.
+    const other = registry();
+    other.register(SPEC, "/w", "/s", A);
+    other.movedTo(A2, { takesParked: false });
+    expect(other.processEnded(A.owner).map((e) => e.record.id)).toEqual(["w1"]);
+    expect(other.movedTo(A3)).toEqual([]);
   });
 
   test("a report of the load replaced, on its way as the new load named itself, is not taken", () => {

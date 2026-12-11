@@ -366,7 +366,7 @@ describe("match (§4): the child tells only the messages it selects", () => {
       }),
     );
     await child.next("after", "w1");
-    child.send({ op: "sent", id: "w1" });
+    child.send({ op: "sent", id: "w1", group: 1 });
     // The lines are taken in order: once a later one was acted on, so was the sent.
     child.send(startOf(dir, "probe", "true"));
     await child.next("started", "probe");
@@ -378,6 +378,7 @@ describe("match (§4): the child tells only the messages it selects", () => {
     const second = await child.next("message", "w1", 1);
     expect(bodyText(second)).toBe("HIT 2\n");
     expect(second.joins).toBeUndefined();
+    expect(second.group).toBe(2);
     expect(second.before?.map((p) => p.body)).toEqual([{ text: "b\n" }]);
   });
 

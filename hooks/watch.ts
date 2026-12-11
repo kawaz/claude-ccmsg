@@ -245,8 +245,8 @@ function judgeHost($: Engine, state: WatchHost, recordOf: () => WatchRecord): Ju
     stop: (id) => {
       void toChild($, state, { op: "stop", id });
     },
-    sent: (id) => {
-      void toChild($, state, { op: "sent", id });
+    sent: (id, group) => {
+      void toChild($, state, { op: "sent", id, group });
     },
     notify: async (text) => {
       const sid = state.sid ?? (await $.session.id());

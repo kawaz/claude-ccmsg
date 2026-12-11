@@ -36,8 +36,9 @@ export interface JudgeHost {
   start(record: WatchRecord): void;
   /** Stop the command's run. */
   stop(id: string): void;
-  /** Tell the watch child the notice it was adding to went out. */
-  sent(id: string): void;
+  /** Tell the watch child the notice whose last group is `group` was
+   * closed: it adds the messages after that group no more (W24). */
+  sent(id: string, group: number): void;
   /** Add a notice to the conversation and wake it when it stopped (§5,
    * §16): whether the text went in. */
   notify(text: string): Promise<boolean>;
@@ -76,22 +77,29 @@ export class WatchJudge {
   readonly #plan: WatchPlan;
   readonly #host: JudgeHost;
   #startTimer: { cancel(): void } | undefined;
+  #closeTimer: { cancel(): void } | undefined;
   #sendTimer: { cancel(): void } | undefined;
   #untilTimer: { cancel(): void } | undefined;
   /** The run on now: asked to start, until its `exit` (or `start_failed`). */
   #running: RunInfo | undefined;
   /** With `boundary: "run"`, the run's message and its hash, held until the
    * run ends. */
-  #pendingRun: { readonly piece: WatchNoticePiece; readonly hash: string } | undefined;
-  /** The notices waiting to be sent, the newest `queue` of them. */
+  #pendingRun:
+    | { readonly piece: WatchNoticePiece; readonly hash: string; readonly group: number }
+    | undefined;
+  /** The notices in the debounce wait, the newest `queue` of them. */
   #waiting: Waiting[] = [];
-  /** The notice the child is adding to (`extends.after`), until it is sent
-   * or its run ends. */
-  #open: Waiting | undefined;
-  /** How many notices came since the last send (`max_count`), kept or not. */
+  /** The notice the child is adding to (`extends.after`) and its last group,
+   * until the wait ends or its run does. */
+  #open: { readonly notice: Waiting; group: number } | undefined;
+  /** How many notices came in the debounce wait (`max_count`), kept or
+   * not. */
   #arrived = 0;
   #firstPendingAt: number | undefined;
   #lastArrivalAt = 0;
+  /** The notices whose wait ended, closed, waiting for the throttle: the
+   * newest `queue` of them. */
+  #closed: Waiting[] = [];
   #lastSentAt: number | undefined;
   /** With `every`, the index of the last time started (from `firstAt`). */
   #lastSlot = -1;
@@ -173,7 +181,7 @@ export class WatchJudge {
         this.#message(ev);
         return;
       case "after":
-        this.#after({ at: ev.at, bytes: ev.bytes, body: ev.body }, ev.at);
+        this.#after(ev);
         return;
       case "exit":
         this.#exited(ev.at, {
@@ -264,66 +272,111 @@ export class WatchJudge {
     if (run === undefined) return;
     const piece: WatchNoticePiece = { at: ev.at, bytes: ev.bytes, body: ev.body };
     if (this.#plan.boundary === "run") {
-      this.#pendingRun = { piece, hash: ev.hash };
+      this.#pendingRun = { piece, hash: ev.hash, group: ev.group };
       return;
     }
     this.#record = { ...this.#record, hash: ev.hash };
-    this.#add(
-      [
-        ...(ev.before ?? []).map((before) => ({ piece: before, run, extends: "before" as const })),
-        { piece, run },
-      ],
-      ev.joins === true,
-      ev.at,
-    );
-  }
-
-  /** A message the child added after a selected one: to the notice it was
-   * adding to, while that waits; dropped once it was sent. */
-  #after(piece: WatchNoticePiece, now: number): void {
-    const run = this.#running;
-    if (run === undefined || this.#open === undefined) return;
-    this.#add([{ piece, run, extends: "after" }], true, now);
-  }
-
-  /** `messages` into the notice the child is adding to (`joins`, while it
-   * waits), or into a new one. Either puts the send off by the wait. */
-  #add(messages: readonly WatchNoticeMessage[], joins: boolean, now: number): void {
+    const messages: WatchNoticeMessage[] = [
+      ...(ev.before ?? []).map((before) => ({ piece: before, run, extends: "before" as const })),
+      { piece, run },
+    ];
     const open = this.#open;
-    if (joins && open !== undefined) {
-      open.messages.push(...messages);
-    } else {
-      const notice: Waiting = { messages: [...messages] };
-      this.#waiting.push(notice);
-      while (this.#waiting.length > this.#plan.queue) this.#waiting.shift();
-      // Added to only while its run is on, and only when there is an after.
-      this.#open = this.#running !== undefined && this.#plan.match.after > 0 ? notice : undefined;
-      this.#arrived++;
+    if (ev.joins !== undefined && open !== undefined && open.group === ev.joins) {
+      // The notice of the group it joins is still in the wait: it goes on
+      // as of this group (W24).
+      open.notice.messages.push(...messages);
+      open.group = ev.group;
+      this.#arrival(ev.at);
+      return;
     }
+    this.#begin(messages, ev.group, ev.at);
+  }
+
+  /** A message the child added after the selected one of `group`: to that
+   * group's notice while it is in the wait; dropped once it was closed. */
+  #after(ev: Extract<WatchChildEvent, { ev: "after" }>): void {
+    const run = this.#running;
+    const open = this.#open;
+    if (run === undefined || open === undefined || open.group !== ev.group) return;
+    open.notice.messages.push({
+      piece: { at: ev.at, bytes: ev.bytes, body: ev.body },
+      run,
+      extends: "after",
+    });
+    this.#arrival(ev.at);
+  }
+
+  /** A new notice of `messages` into the wait. The child adds to it while
+   * its run is on, when there is an after. */
+  #begin(messages: readonly WatchNoticeMessage[], group: number, now: number): void {
+    const notice: Waiting = { messages: [...messages] };
+    this.#waiting.push(notice);
+    while (this.#waiting.length > this.#plan.queue) this.#waiting.shift();
+    this.#open =
+      this.#running !== undefined && this.#plan.match.after > 0 ? { notice, group } : undefined;
+    this.#arrived++;
+    this.#arrival(now);
+  }
+
+  /** Something came into the wait: it is put off by `debounce.wait`, and
+   * ends at `max_count` notices. */
+  #arrival(now: number): void {
     this.#firstPendingAt ??= now;
     this.#lastArrivalAt = now;
     const { maxCount } = this.#plan;
     if (maxCount !== undefined && this.#arrived >= maxCount) {
-      void this.#flush(now);
+      this.#close(now);
       return;
     }
-    this.#armSend(now);
+    this.#armClose(now);
   }
 
-  /** The time the waiting notices go (§4 `buffer`): `debounce.wait` after
-   * the last addition (`max_wait` from the first at most, when set), and
-   * `throttle` after the last send. */
-  #armSend(now: number): void {
-    const { waitMs, maxWaitMs, throttleMs } = this.#plan;
+  /** The end of the debounce wait (§4 `buffer`): `debounce.wait` after the
+   * last addition, `max_wait` from the first at most, when set. */
+  #armClose(now: number): void {
+    const { waitMs, maxWaitMs } = this.#plan;
     const first = this.#firstPendingAt ?? now;
-    const debounceAt =
+    const at =
       maxWaitMs === undefined
         ? this.#lastArrivalAt + waitMs
         : Math.min(this.#lastArrivalAt + waitMs, first + maxWaitMs);
-    const throttleAt = this.#lastSentAt === undefined ? debounceAt : this.#lastSentAt + throttleMs;
-    const at = Math.max(debounceAt, throttleAt);
-    this.#sendTimer?.cancel();
-    this.#sendTimer = undefined;
+    this.#closeTimer?.cancel();
+    this.#closeTimer = undefined;
+    if (at <= now) {
+      this.#close(now);
+      return;
+    }
+    this.#closeTimer = this.#host.after(at - now, (t) => {
+      this.#closeTimer = undefined;
+      this.#close(t);
+    });
+  }
+
+  /** The debounce wait ended (`wait`, `max_wait`, `max_count`): its notices
+   * are closed, nothing more is added to them (the child is told, W24), and
+   * they wait for the throttle with those closed before, the newest
+   * `queue` of them. */
+  #close(now: number): void {
+    this.#closeTimer?.cancel();
+    this.#closeTimer = undefined;
+    if (this.#waiting.length === 0) return;
+    const open = this.#open;
+    this.#open = undefined;
+    if (open !== undefined) this.#host.sent(this.#record.id, open.group);
+    this.#closed = [...this.#closed, ...this.#waiting].slice(-this.#plan.queue);
+    this.#waiting = [];
+    this.#arrived = 0;
+    this.#firstPendingAt = undefined;
+    this.#armSend(now);
+  }
+
+  /** The time the closed notices go: `throttle` after the last send. */
+  #armSend(now: number): void {
+    if (this.#closed.length === 0 || this.#sendTimer !== undefined) return;
+    const at =
+      this.#lastSentAt === undefined
+        ? now
+        : Math.max(now, this.#lastSentAt + this.#plan.throttleMs);
     if (at <= now) {
       void this.#send(now);
       return;
@@ -335,16 +388,10 @@ export class WatchJudge {
   }
 
   async #send(now: number): Promise<void> {
-    const notices = this.#waiting;
+    const notices = this.#closed;
     if (notices.length === 0) return;
-    this.#waiting = [];
-    this.#arrived = 0;
-    this.#firstPendingAt = undefined;
+    this.#closed = [];
     this.#lastSentAt = now;
-    if (this.#open !== undefined) {
-      this.#open = undefined;
-      this.#host.sent(this.#record.id);
-    }
     const { id, spec } = this.#record;
     const messages = notices.flatMap((notice) => notice.messages);
     const delivered = await this.#tell(watchOutputText(id, spec.description, messages));
@@ -362,6 +409,7 @@ export class WatchJudge {
 
   /** Send what is gathered now, whatever the waits: the registration ends. */
   async #flush(now: number): Promise<void> {
+    this.#close(now);
     this.#sendTimer?.cancel();
     this.#sendTimer = undefined;
     await this.#send(now);
@@ -437,7 +485,7 @@ export class WatchJudge {
     if (!failed) this.#record = { ...this.#record, failures: 0, fail_noticed: 0 };
     if (pending !== undefined && !failed) {
       this.#record = { ...this.#record, hash: pending.hash };
-      this.#add([{ piece: pending.piece, run }], false, at);
+      this.#begin([{ piece: pending.piece, run }], pending.group, at);
     }
     void this.#afterRun(at, run, failed, how.stderrHead, how.error);
   }
@@ -513,9 +561,11 @@ export class WatchJudge {
     if (this.#ended) return;
     this.#ended = true;
     this.#startTimer?.cancel();
+    this.#closeTimer?.cancel();
     this.#sendTimer?.cancel();
     this.#untilTimer?.cancel();
     this.#waiting = [];
+    this.#closed = [];
     this.#open = undefined;
     this.#host.ended(this.#record.id, reason);
   }

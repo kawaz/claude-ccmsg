@@ -19,7 +19,13 @@
 //    of this run, none dropped and none already in a notice.
 // 7. `after`: up to that many messages after a selected one are added to its
 //    notice. One selected meanwhile joins the notice and counts them again.
-//    Once the module says the notice went out (`sent`), none is added.
+//    Once the module says it closed the notice (`sent`), none is added.
+//
+// Each selected message has a group of its own (1 up in a run); the messages
+// after it carry it, and one selected while they are counted names the
+// group it joins. The module writes `sent` with the last group of the notice
+// it closed, which may reach the child after it went past that group: only
+// a sent of the group being counted stops it (DR-0077 W24).
 //
 // A regular expression that never ends stops the child, not the module that
 // asked it (統括の判断): that is why this is the child's.
@@ -77,17 +83,19 @@ export function compileMatch(
 export type CutMessage = FinishedPiece & { readonly at: number };
 
 /** What a message comes to: selected, with its hash, the messages before it
- * that go with it, and whether it joins the notice of the one selected
- * before it; added after a selected one; or nothing (undefined). */
+ * that go with it, its group, and the group it joins (that of the one
+ * selected before it, whose after were being counted); added after the
+ * selected one of `group`; or nothing (undefined). */
 export type Selection =
   | {
       readonly kind: "message";
       readonly piece: WatchPiece;
       readonly hash: string;
       readonly before: readonly WatchPiece[];
-      readonly joins: boolean;
+      readonly group: number;
+      readonly joins?: number;
     }
-  | { readonly kind: "after"; readonly piece: WatchPiece };
+  | { readonly kind: "after"; readonly piece: WatchPiece; readonly group: number };
 
 /** The selection of one run's messages, in the order they are cut. */
 export class MessageSelector {
@@ -99,6 +107,8 @@ export class MessageSelector {
   #held: WatchPiece[] = [];
   /** How many more messages go after the selected one. */
   #afterLeft = 0;
+  /** The group of the message selected last. */
+  #group = 0;
 
   constructor(match: CompiledMatch, lastHash: string | undefined) {
     this.#match = match;
@@ -113,7 +123,7 @@ export class MessageSelector {
     if (hash === undefined) {
       if (this.#afterLeft > 0) {
         this.#afterLeft--;
-        return { kind: "after", piece };
+        return { kind: "after", piece, group: this.#group };
       }
       if (before > 0) {
         this.#held.push(piece);
@@ -122,16 +132,25 @@ export class MessageSelector {
       return undefined;
     }
     this.#lastHash = hash;
-    const joins = this.#afterLeft > 0;
-    const held = joins ? [] : this.#held;
+    const joins = this.#afterLeft > 0 ? this.#group : undefined;
+    const held = joins !== undefined ? [] : this.#held;
     this.#held = [];
     this.#afterLeft = after;
-    return { kind: "message", piece, hash, before: held, joins };
+    this.#group++;
+    return {
+      kind: "message",
+      piece,
+      hash,
+      before: held,
+      group: this.#group,
+      ...(joins !== undefined ? { joins } : {}),
+    };
   }
 
-  /** The notice being added to went out: nothing more is added to it. */
-  sent(): void {
-    this.#afterLeft = 0;
+  /** The module closed the notice whose last group is `group`: when that is
+   * the group being added to, nothing more is added. */
+  sent(group: number): void {
+    if (group === this.#group) this.#afterLeft = 0;
   }
 
   /** The hash of the text judged when the message is selected, or undefined

@@ -1574,9 +1574,11 @@ var WatchStopRequestSchema = strictObject({
   op: literal("stop"),
   id: WatchIdSchema
 });
+var GroupSchema = pipe(number(), integer(), minValue(1));
 var WatchSentRequestSchema = strictObject({
   op: literal("sent"),
-  id: WatchIdSchema
+  id: WatchIdSchema,
+  group: GroupSchema
 });
 var WatchForgetRequestSchema = strictObject({
   op: literal("forget"),
@@ -1614,14 +1616,16 @@ var WatchMessageEventSchema = strictObject({
   hash: Sha256Schema,
   body: WatchBodySchema,
   before: optional(array(WatchPieceSchema)),
-  joins: optional(literal(true))
+  group: GroupSchema,
+  joins: optional(GroupSchema)
 });
 var WatchAfterEventSchema = strictObject({
   ev: literal("after"),
   id: WatchIdSchema,
   at: EpochMsSchema,
   bytes: ByteCountSchema,
-  body: WatchBodySchema
+  body: WatchBodySchema,
+  group: GroupSchema
 });
 var WatchExitEventSchema = strictObject({
   ev: literal("exit"),
@@ -3179,6 +3183,7 @@ class WatchJudge {
   #plan;
   #host;
   #startTimer;
+  #closeTimer;
   #sendTimer;
   #untilTimer;
   #running;
@@ -3188,6 +3193,7 @@ class WatchJudge {
   #arrived = 0;
   #firstPendingAt;
   #lastArrivalAt = 0;
+  #closed = [];
   #lastSentAt;
   #lastSlot = -1;
   #ended = false;
@@ -3250,7 +3256,7 @@ class WatchJudge {
         this.#message(ev);
         return;
       case "after":
-        this.#after({ at: ev.at, bytes: ev.bytes, body: ev.body }, ev.at);
+        this.#after(ev);
         return;
       case "exit":
         this.#exited(ev.at, {
@@ -3327,50 +3333,88 @@ class WatchJudge {
       return;
     const piece = { at: ev.at, bytes: ev.bytes, body: ev.body };
     if (this.#plan.boundary === "run") {
-      this.#pendingRun = { piece, hash: ev.hash };
+      this.#pendingRun = { piece, hash: ev.hash, group: ev.group };
       return;
     }
     this.#record = { ...this.#record, hash: ev.hash };
-    this.#add([
+    const messages = [
       ...(ev.before ?? []).map((before) => ({ piece: before, run, extends: "before" })),
       { piece, run }
-    ], ev.joins === true, ev.at);
-  }
-  #after(piece, now) {
-    const run = this.#running;
-    if (run === undefined || this.#open === undefined)
-      return;
-    this.#add([{ piece, run, extends: "after" }], true, now);
-  }
-  #add(messages, joins, now) {
+    ];
     const open = this.#open;
-    if (joins && open !== undefined) {
-      open.messages.push(...messages);
-    } else {
-      const notice = { messages: [...messages] };
-      this.#waiting.push(notice);
-      while (this.#waiting.length > this.#plan.queue)
-        this.#waiting.shift();
-      this.#open = this.#running !== undefined && this.#plan.match.after > 0 ? notice : undefined;
-      this.#arrived++;
+    if (ev.joins !== undefined && open !== undefined && open.group === ev.joins) {
+      open.notice.messages.push(...messages);
+      open.group = ev.group;
+      this.#arrival(ev.at);
+      return;
     }
+    this.#begin(messages, ev.group, ev.at);
+  }
+  #after(ev) {
+    const run = this.#running;
+    const open = this.#open;
+    if (run === undefined || open === undefined || open.group !== ev.group)
+      return;
+    open.notice.messages.push({
+      piece: { at: ev.at, bytes: ev.bytes, body: ev.body },
+      run,
+      extends: "after"
+    });
+    this.#arrival(ev.at);
+  }
+  #begin(messages, group, now) {
+    const notice = { messages: [...messages] };
+    this.#waiting.push(notice);
+    while (this.#waiting.length > this.#plan.queue)
+      this.#waiting.shift();
+    this.#open = this.#running !== undefined && this.#plan.match.after > 0 ? { notice, group } : undefined;
+    this.#arrived++;
+    this.#arrival(now);
+  }
+  #arrival(now) {
     this.#firstPendingAt ??= now;
     this.#lastArrivalAt = now;
     const { maxCount } = this.#plan;
     if (maxCount !== undefined && this.#arrived >= maxCount) {
-      this.#flush(now);
+      this.#close(now);
       return;
     }
+    this.#armClose(now);
+  }
+  #armClose(now) {
+    const { waitMs, maxWaitMs } = this.#plan;
+    const first = this.#firstPendingAt ?? now;
+    const at = maxWaitMs === undefined ? this.#lastArrivalAt + waitMs : Math.min(this.#lastArrivalAt + waitMs, first + maxWaitMs);
+    this.#closeTimer?.cancel();
+    this.#closeTimer = undefined;
+    if (at <= now) {
+      this.#close(now);
+      return;
+    }
+    this.#closeTimer = this.#host.after(at - now, (t) => {
+      this.#closeTimer = undefined;
+      this.#close(t);
+    });
+  }
+  #close(now) {
+    this.#closeTimer?.cancel();
+    this.#closeTimer = undefined;
+    if (this.#waiting.length === 0)
+      return;
+    const open = this.#open;
+    this.#open = undefined;
+    if (open !== undefined)
+      this.#host.sent(this.#record.id, open.group);
+    this.#closed = [...this.#closed, ...this.#waiting].slice(-this.#plan.queue);
+    this.#waiting = [];
+    this.#arrived = 0;
+    this.#firstPendingAt = undefined;
     this.#armSend(now);
   }
   #armSend(now) {
-    const { waitMs, maxWaitMs, throttleMs } = this.#plan;
-    const first = this.#firstPendingAt ?? now;
-    const debounceAt = maxWaitMs === undefined ? this.#lastArrivalAt + waitMs : Math.min(this.#lastArrivalAt + waitMs, first + maxWaitMs);
-    const throttleAt = this.#lastSentAt === undefined ? debounceAt : this.#lastSentAt + throttleMs;
-    const at = Math.max(debounceAt, throttleAt);
-    this.#sendTimer?.cancel();
-    this.#sendTimer = undefined;
+    if (this.#closed.length === 0 || this.#sendTimer !== undefined)
+      return;
+    const at = this.#lastSentAt === undefined ? now : Math.max(now, this.#lastSentAt + this.#plan.throttleMs);
     if (at <= now) {
       this.#send(now);
       return;
@@ -3381,17 +3425,11 @@ class WatchJudge {
     });
   }
   async#send(now) {
-    const notices = this.#waiting;
+    const notices = this.#closed;
     if (notices.length === 0)
       return;
-    this.#waiting = [];
-    this.#arrived = 0;
-    this.#firstPendingAt = undefined;
+    this.#closed = [];
     this.#lastSentAt = now;
-    if (this.#open !== undefined) {
-      this.#open = undefined;
-      this.#host.sent(this.#record.id);
-    }
     const { id, spec } = this.#record;
     const messages = notices.flatMap((notice) => notice.messages);
     const delivered = await this.#tell(watchOutputText(id, spec.description, messages));
@@ -3406,6 +3444,7 @@ class WatchJudge {
       this.#host.report(this.#record);
   }
   async#flush(now) {
+    this.#close(now);
     this.#sendTimer?.cancel();
     this.#sendTimer = undefined;
     await this.#send(now);
@@ -3463,7 +3502,7 @@ class WatchJudge {
       this.#record = { ...this.#record, failures: 0, fail_noticed: 0 };
     if (pending !== undefined && !failed) {
       this.#record = { ...this.#record, hash: pending.hash };
-      this.#add([{ piece: pending.piece, run }], false, at);
+      this.#begin([{ piece: pending.piece, run }], pending.group, at);
     }
     this.#afterRun(at, run, failed, how.stderrHead, how.error);
   }
@@ -3525,9 +3564,11 @@ class WatchJudge {
       return;
     this.#ended = true;
     this.#startTimer?.cancel();
+    this.#closeTimer?.cancel();
     this.#sendTimer?.cancel();
     this.#untilTimer?.cancel();
     this.#waiting = [];
+    this.#closed = [];
     this.#open = undefined;
     this.#host.ended(this.#record.id, reason);
   }
@@ -3676,8 +3717,8 @@ function judgeHost($, state, recordOf) {
     stop: (id) => {
       toChild($, state, { op: "stop", id });
     },
-    sent: (id) => {
-      toChild($, state, { op: "sent", id });
+    sent: (id, group) => {
+      toChild($, state, { op: "sent", id, group });
     },
     notify: async (text) => {
       const sid = state.sid ?? await $.session.id();

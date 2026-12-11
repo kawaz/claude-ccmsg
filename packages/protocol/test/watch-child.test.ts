@@ -48,7 +48,9 @@ describe("WatchChildRequestLineSchema", () => {
 
   test("stop, sent and forget read with their fields", () => {
     expect(parseWith(WatchChildRequestLineSchema, line({ op: "stop", id: "w1" })).ok).toBe(true);
-    expect(parseWith(WatchChildRequestLineSchema, line({ op: "sent", id: "w1" })).ok).toBe(true);
+    expect(
+      parseWith(WatchChildRequestLineSchema, line({ op: "sent", id: "w1", group: 3 })).ok,
+    ).toBe(true);
     expect(
       parseWith(WatchChildRequestLineSchema, line({ op: "forget", id: "w1", dir: "/d" })).ok,
     ).toBe(true);
@@ -72,7 +74,9 @@ describe("WatchChildRequestLineSchema", () => {
       { ...start, match: { ...start.match, changed: undefined } },
     ],
     ["a match of a negative before", { ...start, match: { ...start.match, before: -1 } }],
-    ["a sent without its id", { op: "sent" }],
+    ["a sent without its id", { op: "sent", group: 1 }],
+    ["a sent without its group", { op: "sent", id: "w1" }],
+    ["a sent of group 0", { op: "sent", id: "w1", group: 0 }],
     ["a forget without its dir", { op: "forget", id: "w1" }],
   ] as const) {
     test(`refused: ${name}`, () => {
@@ -91,11 +95,19 @@ describe("WatchChildEventLineSchema", () => {
     ["started", { ev: "started", id: "w1", at: 1, pid: 42, state_path: "/d/w1.state.json" }],
     [
       "a message in its line",
-      { ev: "message", id: "w1", at: 1, bytes: 3, hash, body: { text: "hi\n" } },
+      { ev: "message", id: "w1", at: 1, bytes: 3, hash, body: { text: "hi\n" }, group: 1 },
     ],
     [
       "a message in a file",
-      { ev: "message", id: "w1", at: 1, bytes: 9e6, hash, body: { file: "/d/f", kept_bytes: 5 } },
+      {
+        ev: "message",
+        id: "w1",
+        at: 1,
+        bytes: 9e6,
+        hash,
+        body: { file: "/d/f", kept_bytes: 5 },
+        group: 1,
+      },
     ],
     [
       "an exit by its code",
@@ -131,10 +143,11 @@ describe("WatchChildEventLineSchema", () => {
         hash,
         body: { text: "hit" },
         before: [{ at: 1, bytes: 1, body: { text: "b" } }],
-        joins: true,
+        group: 2,
+        joins: 1,
       },
     ],
-    ["an after", { ev: "after", id: "w1", at: 1, bytes: 1, body: { text: "a" } }],
+    ["an after", { ev: "after", id: "w1", at: 1, bytes: 1, body: { text: "a" }, group: 2 }],
     ["start_failed", { ev: "start_failed", id: "w1", at: 1, error: "ENOENT" }],
     ["refused without an id", { ev: "refused", reason: "not a request" }],
   ] as const) {
@@ -144,7 +157,15 @@ describe("WatchChildEventLineSchema", () => {
   }
 
   test("refused: a hash that is not SHA-256 hex, a body of both kinds", () => {
-    const message = { ev: "message", id: "w1", at: 1, bytes: 1, hash, body: { text: "x" } };
+    const message = {
+      ev: "message",
+      id: "w1",
+      at: 1,
+      bytes: 1,
+      hash,
+      body: { text: "x" },
+      group: 1,
+    };
     expect(parseWith(WatchChildEventLineSchema, line({ ...message, hash: "abc" })).ok).toBe(false);
     expect(
       parseWith(
@@ -152,12 +173,21 @@ describe("WatchChildEventLineSchema", () => {
         line({ ...message, body: { text: "x", file: "/f", kept_bytes: 1 } }),
       ).ok,
     ).toBe(false);
-    // joins is there only when it joins; an after has no hash.
-    expect(parseWith(WatchChildEventLineSchema, line({ ...message, joins: false })).ok).toBe(false);
+    // joins names the group it joins; a message and an after name their group; an after has no hash.
+    expect(parseWith(WatchChildEventLineSchema, line({ ...message, joins: true })).ok).toBe(false);
+    expect(parseWith(WatchChildEventLineSchema, line({ ...message, group: undefined })).ok).toBe(
+      false,
+    );
     expect(
       parseWith(
         WatchChildEventLineSchema,
-        line({ ev: "after", id: "w1", at: 1, bytes: 1, hash, body: { text: "a" } }),
+        line({ ev: "after", id: "w1", at: 1, bytes: 1, hash, body: { text: "a" }, group: 1 }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseWith(
+        WatchChildEventLineSchema,
+        line({ ev: "after", id: "w1", at: 1, bytes: 1, body: { text: "a" } }),
       ).ok,
     ).toBe(false);
   });

@@ -137,13 +137,18 @@ export const WatchStopRequestSchema = v.strictObject({
   id: WatchIdSchema,
 });
 
-/** `sent`: the notice the run of `id` was adding to went out (the module's
- * `buffer` ended its wait). The messages after it are added to it no more:
- * a message selected next begins a new notice, with the messages before it.
- * Nothing when no run of `id` is on. */
+const GroupSchema = v.pipe(v.number(), v.integer(), v.minValue(1));
+
+/** `sent`: the module closed the notice whose last group is `group` (the
+ * wait of its `buffer` ended). When the run of `id` is adding the messages
+ * after that group, it adds them no more: a message selected next begins a
+ * new notice, with the messages before it. A sent of another group (one
+ * the child went past before it read this) changes nothing, nor one when no
+ * run of `id` is on. */
 export const WatchSentRequestSchema = v.strictObject({
   op: v.literal("sent"),
   id: WatchIdSchema,
+  group: GroupSchema,
 });
 
 /** `forget`: the registration is gone. Stop its run as `stop` does, and
@@ -201,10 +206,13 @@ export type WatchPiece = Output<typeof WatchPieceSchema>;
 /** `message`: a message selected to be told (§4), with `hash`, the SHA-256
  * (hex) of its text judged, trimmed (what `changed` compares the next one
  * to). `before`: the messages before it that go with it (`extends.before`),
- * oldest first, absent when none. `joins`: it adds to the notice of the
- * message selected before it, whose `after` were still being added, and
- * begins no new one (absent: it begins one). A run's messages come between
- * its `started` and its `exit`, in order. */
+ * oldest first, absent when none. `group`: the number the child gives each
+ * selected message, 1 up in a run; the messages added after it carry it.
+ * `joins`: the group whose `after` were still being added when it was
+ * selected: while the module has not closed that group's notice, it adds
+ * to it, and the notice goes on as of this group; once it closed it, this
+ * begins a new notice (absent: it begins one). A run's messages come
+ * between its `started` and its `exit`, in order. */
 export const WatchMessageEventSchema = v.strictObject({
   ev: v.literal("message"),
   id: WatchIdSchema,
@@ -213,11 +221,13 @@ export const WatchMessageEventSchema = v.strictObject({
   hash: Sha256Schema,
   body: WatchBodySchema,
   before: v.optional(v.array(WatchPieceSchema)),
-  joins: v.optional(v.literal(true)),
+  group: GroupSchema,
+  joins: v.optional(GroupSchema),
 });
 export type WatchMessageEvent = Output<typeof WatchMessageEventSchema>;
 
-/** `after`: a message after a selected one, added to its notice
+/** `after`: a message after the selected one of `group`, added to the
+ * notice of that group while the module has not closed it
  * (`extends.after`). */
 export const WatchAfterEventSchema = v.strictObject({
   ev: v.literal("after"),
@@ -225,6 +235,7 @@ export const WatchAfterEventSchema = v.strictObject({
   at: EpochMsSchema,
   bytes: ByteCountSchema,
   body: WatchBodySchema,
+  group: GroupSchema,
 });
 
 /** `exit`: the run of `id` ended at `at`: the shell's exit code, or the

@@ -152,10 +152,10 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
         if (selection === undefined) return;
         const { at, bytes, body } = selection.piece;
         if (selection.kind === "after") {
-          send({ ev: "after", id, at, bytes, body });
+          send({ ev: "after", id, at, bytes, body, group: selection.group });
           return;
         }
-        const { hash, before, joins } = selection;
+        const { hash, before, group, joins } = selection;
         send({
           ev: "message",
           id,
@@ -164,7 +164,8 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
           hash,
           body,
           ...(before.length > 0 ? { before: [...before] } : {}),
-          ...(joins ? { joins: true } : {}),
+          group,
+          ...(joins !== undefined ? { joins } : {}),
         });
       },
     });
@@ -241,7 +242,7 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
         stop(request.id);
         return;
       case "sent":
-        runs.get(request.id)?.selector.sent();
+        runs.get(request.id)?.selector.sent(request.group);
         return;
       case "forget":
         stop(request.id);

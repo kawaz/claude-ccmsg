@@ -14,8 +14,11 @@
 //     ない) と比べる。最初の比べる相手は start で受けたハッシュ。false なら比べない
 //   - extends.before は選ばれた message の前の、捨てていない、まだ通知に入れていない message を
 //     最大 before 個。extends.after はその後の message を after 個まで同じ通知に足し、足している
-//     間に選ばれた message は同じ通知に足して残りを数え直す。sent (module が通知を送った) の後は
+//     間に選ばれた message は同じ通知に足して残りを数え直す。sent (module が通知を閉じた) の後は
 //     足さない
+//   - 選ばれた message は通知のまとまりごとの番号 (group) を新しく持ち、after はその番号を持つ。
+//     after を数えている間に選ばれた message は、その前の番号に joins する。sent は番号が今
+//     数えているまとまりの時だけ止める (遅れて届いた前のまとまりの sent は、後のまとまりを止めない)
 //   - new RegExp(s, "v") にできない正規表現は、項目と何番目かを文にして断る。(?i:...) は使える
 import { describe, expect, test } from "bun:test";
 import * as crypto from "node:crypto";
@@ -48,11 +51,31 @@ function message(text: string) {
 
 /** What `selector` makes of each text, in a short form: `M:<text>` for a
  * selected one (`M+` when it joins), with `[before…]`, `A:<text>` for one
- * added after, `-` for none. */
+ * added after, `-` for none. `<sent:N>` tells it the group N was sent. */
 function run(selector: MessageSelector, texts: readonly string[]): string[] {
-  return texts.map((text) =>
-    text === "<sent>" ? (selector.sent(), "sent") : short(selector.take(message(text))),
-  );
+  return texts.map((text) => {
+    const sent = /^<sent:(\d+)>$/.exec(text);
+    if (sent !== null) {
+      selector.sent(Number(sent[1]));
+      return "sent";
+    }
+    return short(selector.take(message(text)));
+  });
+}
+
+/** Each selection's group, and the group it joins (`M2+1`, `A2`, `-`). */
+function groups(selector: MessageSelector, texts: readonly string[]): string[] {
+  return texts.map((text) => {
+    const sent = /^<sent:(\d+)>$/.exec(text);
+    if (sent !== null) {
+      selector.sent(Number(sent[1]));
+      return "sent";
+    }
+    const selection = selector.take(message(text));
+    if (selection === undefined) return "-";
+    if (selection.kind === "after") return `A${String(selection.group)}`;
+    return `M${String(selection.group)}${selection.joins !== undefined ? `+${String(selection.joins)}` : ""}`;
+  });
 }
 
 function bodyText(piece: { body: { text: string } | { file: string } }): string {
@@ -63,7 +86,7 @@ function short(selection: Selection | undefined): string {
   if (selection === undefined) return "-";
   if (selection.kind === "after") return `A:${bodyText(selection.piece)}`;
   const before = selection.before.map(bodyText);
-  return `M${selection.joins ? "+" : ""}:${bodyText(selection.piece)}${before.length > 0 ? `[${before.join(",")}]` : ""}`;
+  return `M${selection.joins !== undefined ? "+" : ""}:${bodyText(selection.piece)}${before.length > 0 ? `[${before.join(",")}]` : ""}`;
 }
 
 describe("each part", () => {
@@ -209,7 +232,7 @@ describe("extends", () => {
 
   test("after: once the notice was sent, the rest are not added, and are before of the next", () => {
     const selector = selectorOf({ patterns: ["HIT"], after: 3, before: 1 });
-    expect(run(selector, ["HIT 1", "a", "<sent>", "b", "HIT 2", "c"])).toEqual([
+    expect(run(selector, ["HIT 1", "a", "<sent:1>", "b", "HIT 2", "c"])).toEqual([
       "M:HIT 1",
       "A:a",
       "sent",
@@ -217,6 +240,36 @@ describe("extends", () => {
       "M:HIT 2[b]",
       "A:c",
     ]);
+  });
+
+  test("groups: each selected message a new one, joining the one whose after it came in; an after of the one it follows", () => {
+    const selector = selectorOf({ patterns: ["HIT"], after: 1 });
+    expect(groups(selector, ["HIT 1", "a", "b", "HIT 2", "HIT 3", "c", "d"])).toEqual([
+      "M1",
+      "A1",
+      "-",
+      "M2",
+      "M3+2",
+      "A3",
+      "-",
+    ]);
+  });
+
+  test("a late sent of a group before does not stop the after of a later one", () => {
+    // The module closed HIT 1's notice and wrote sent 1; HIT 2 was selected
+    // before the child read it.
+    const selector = selectorOf({ patterns: ["HIT"], after: 2 });
+    expect(groups(selector, ["HIT 1", "HIT 2", "<sent:1>", "a", "b", "c"])).toEqual([
+      "M1",
+      "M2+1",
+      "sent",
+      "A2",
+      "A2",
+      "-",
+    ]);
+    // A sent of the group being added to stops it.
+    const other = selectorOf({ patterns: ["HIT"], after: 2 });
+    expect(groups(other, ["HIT 1", "HIT 2", "<sent:2>", "a"])).toEqual(["M1", "M2+1", "sent", "-"]);
   });
 
   test("a message after one is judged too: selected, it joins; not selected, it is added", () => {

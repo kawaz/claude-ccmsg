@@ -624,7 +624,9 @@ export class WatchRegistry {
    * another run goes: that load's registrations went with it. A run whose
    * module does not take a registration it did not make (`takesParked`
    * false: one of an earlier protocol, the server's takesWatches) is given
-   * none of the parked ones. */
+   * none: those its process ran under another run are parked held for its
+   * process instead, for a run of it that takes them (or its end, as any
+   * held for it), and the parked ones stay. */
   movedTo(
     runner: WatchRunner,
     { takesParked }: { readonly takesParked: boolean } = { takesParked: true },
@@ -636,6 +638,15 @@ export class WatchRegistry {
     for (const entry of this.#entries.values()) {
       if (!sameOwner(entry.runner.owner, runner.owner)) continue;
       if (entry.runner.runId === runner.runId) continue;
+      if (!takesParked) {
+        this.#entries.delete(entry.record.id);
+        this.#parked.set(entry.record.id, {
+          record: entry.record,
+          held_for: runner.owner,
+          ...(entry.handoff !== undefined ? { handoff: entry.handoff } : {}),
+        });
+        continue;
+      }
       entry.runner = runner;
       moved.push(entry);
     }

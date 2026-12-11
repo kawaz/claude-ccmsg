@@ -286,6 +286,7 @@ describe("run", () => {
       bytes: 6,
       hash: "a".repeat(64),
       body: { text: "green\n" },
+      group: 1,
     });
     write({
       ev: "exit",
@@ -384,12 +385,13 @@ describe("match and buffer", () => {
       bytes: 4,
       hash: "d".repeat(64),
       body: { text: "HIT\n" },
+      group: 1,
     });
     await settle();
     expect(e.appended).toHaveLength(1);
     expect(e.appended[0]).toEndWith("\nHIT\n");
-    expect(e.childLines.slice(1)).toEqual([{ op: "sent", id: "w1" }]);
-    write({ ev: "after", id: "w1", at: 3, bytes: 2, body: { text: "a\n" } });
+    expect(e.childLines.slice(1)).toEqual([{ op: "sent", id: "w1", group: 1 }]);
+    write({ ev: "after", id: "w1", at: 3, bytes: 2, body: { text: "a\n" }, group: 1 });
     write({ ev: "exit", id: "w1", at: 4, code: 0, signal: null, killed_by: null, stderr_head: "" });
     await settle();
     expect(e.appended).toHaveLength(1);

@@ -164,8 +164,11 @@ interface StatusArgs {
   4. `patterns`: 判定に使う部分に一致する message を選ぶ。`scopes` も `patterns` も無い時は `["."]` (空でない message) とする。`scopes` と `patterns` の両方がある時は、scope の中で pattern に合うものを選ぶ
   5. `changed` (default `true`): 判定に使う部分が、直前に選ばれた message (直前の message ではない) から変わった時だけ選ぶ。判定は message の全文を保持せず、判定に使う部分を trim したもののハッシュを比べる。最初の message も選ぶ
   6. `extends.before`: 選ばれた message の前の message を通知に足す (`ignores` で捨てた分は含まない)
-  7. `extends.after`: 選ばれた message の後の message を指定の数まで溜めて通知に足す。先に `buffer.debounce.max_count` か `max_wait` が来たら、そこまでの分で通知する。`after` を 1 以上にする時は `buffer.debounce.wait` を付ける
-- `buffer` が効くのは通知に対してで、溜める単位は通知の数である (通知に足した message は数えない)。`debounce.wait` は通知に足すたびに待ちを延ばし、途切れて `wait` の時間が経ったら送る動作である。`debounce.max_wait` は最初の通知からの待ちの上限で、default は上限無しとする (延長を続けて途切れた時に 1 回知らせる場面のため)。`debounce.max_count` は待ちの間に来た通知の数の上限である。待ちの間に来た通知のうち何個を 1 回にまとめるかは `queue` が決める。`buffer` は `boundary` によらず適用する (短い `every` の定期実行でも出力の変化が続けて起きるため)
+  7. `extends.after`: 選ばれた message の後の message を指定の数まで溜めて通知に足す。先に `buffer.debounce.max_count` か `max_wait` が来たら、そこまでの分で通知を閉じる。`after` を 1 以上にする時は `buffer.debounce.wait` を付ける
+- `buffer` が効くのは通知に対してで、溜める単位は通知の数である (通知に足した message は数えない)。`buffer` は `boundary` によらず適用する (短い `every` の定期実行でも出力の変化が続けて起きるため)
+  - **debounce の待ち**: 通知に足すたびに `debounce.wait` だけ延び、途切れて `wait` の時間が経つと終わる。`debounce.max_wait` は最初の通知からの待ちの上限で、default は上限無しとする (延長を続けて途切れた時に 1 回知らせる場面のため)。`debounce.max_count` は待ちの間に来た通知の数の上限である。待ちが終わると (`wait`・`max_wait`・`max_count` のどれでも)、その間の通知を閉じ、以後 message を足さない
+  - **throttle の時刻**: 閉じた通知は、前に送ってから `throttle` の時間が経つまで待って送る。debounce の待ちの終わりと throttle の時刻は別に決まり、throttle を待つ間も通知を閉じたままにする
+  - **queue**: debounce の待ちの間に来た通知と、throttle を待つ間に閉じた通知のそれぞれで、新しい方から `queue` 個を残し、1 回にまとめて送る
 - `boundary` が `"run"` の時、終了コードが 0 以外の回は、`fail_after` の規則 (§6) でのみ通知し、変化の判定に使わない (比較の前回の値も更新しない)。`"line"` と `idle` の時は、実行中に届いた message を先に通知するため、この規則を当てない (統括の判断)
 
 ### 5. 通知の封筒と内容
@@ -280,10 +283,11 @@ issue の「match と buffer」の裁定 (kawaz 2026-12-11) に定めの無い�
 - **判定の写しの作り方 (§4)**: ANSI を除いた message の本文から作る。`ignores` は masks の前の本文に当て、どこかに一致したら捨てる。`masks` は全部の一致を空文字に置き換える。`scopes` は masks の後の写しから各正規表現の全部の一致を集め、正規表現の順・出現の順に `\n` でつなぐ。`patterns` は判定の文 (scopes があれば集めた部分、無ければ masks の後の写し) のどこかに一致したら選ぶ。scopes があってどれも一致しない message は選ばず、比較の値も変えない。比較は判定の文を trim したもののハッシュで行う
 - **空の message (§4)**: `patterns` の default の `["."]` により、空の message は選ばれない
 - **`extends.before` (§4)**: 同じ実行の中で、選ばれた message の前の、`ignores` で捨てていない message を最大 before 個足す。既に前の通知に入れた message は含めない。実行をまたがない (前の実行の出力は足さない)
-- **`extends.after` と `buffer.debounce` (§4)**: 選ばれた message (と before) で通知を 1 つ作り、それは module の debounce の待ちの中に入る。その後の `ignores` で捨てていない message を after 個まで同じ通知に足し、足すたびに debounce の待ちを延ばす。足している間に選ばれた message が来たら、同じ通知に足して残りの after を数え直す (grep -A と同じく 1 つのまとまりにする)。debounce の待ちが明けたら (`wait` が途切れた・`max_wait`・`max_count`)、その時点までの分で送り、まだ足していない after は足さない (その後に選ばれた message は新しい通知になる)。実行の終わりで after は打ち切る。`max_count` は待ちの中の通知の数で数え、通知に足した message は数えない
+- **`extends.after` と `buffer.debounce` (§4)**: 選ばれた message (と before) で通知を 1 つ作り、それは module の debounce の待ちの中に入る。その後の `ignores` で捨てていない message を after 個まで同じ通知に足し、足すたびに debounce の待ちを延ばす。足している間に選ばれた message が来たら、同じ通知に足して残りの after を数え直す (grep -A と同じく 1 つのまとまりにする)。debounce の待ちが明けたら (`wait` が途切れた・`max_wait`・`max_count`)、その時点までの分で通知を閉じ、まだ足していない after は足さない (その後に選ばれた message は新しい通知になる)。実行の終わりで after は打ち切る。`max_count` は待ちの中の通知の数で数え、通知に足した message は数えない
 - **after と wait の組 (§4)**: `extends.after` が 1 以上で `buffer.debounce.wait` が 0 (または省略) の登録は、登録の時点で断る。エラーの文は、どの項目をどうすればよいかを示す。待ちが無いと after を足す前に送ってしまい、after が効かないためである (kawaz「after に 1 以上を入れる時は debounce を付ける」)
 - **正規表現の検査 (§4)**: `new RegExp(s, "v")` にできない正規表現は登録の時点で断り、どの項目の何番目かを文に出す。子プロセスの `start` でもコンパイルに失敗したら `start_failed` にする
 - **本文の大きさ (§5)**: 32 KiB と 5 MiB の規則は message ごとに当てる。1 回の通知は複数の message を持ちうる
+- **debounce の待ちの終わりと throttle (§4)**: debounce の待ちが終わった時 (`wait`・`max_wait`・`max_count` のどれでも) に通知を閉じて子に伝え (W24)、閉じた通知は throttle の時刻まで待って送る。throttle を待つ間に閉じた通知が複数溜まったら、`queue` の規則 (新しい方から `queue` 個を 1 回にまとめる) で送る。待ちの終わりと送る時刻を 1 つの時刻にすると、`max_count` で待ちが終わった通知が throttle を無視して送られ、`max_wait` で待ちが終わった通知が throttle の間も閉じずに後の message を受けるためである
 - **終わらない正規表現**: 対策は入れない。影響は Consequences に書く
 
 ## 今の仕組みへの載せ方
@@ -370,7 +374,7 @@ module から子へ:
 |---|---|---|
 | `start` | `id`、`cmd`、`cwd`、`dir`、`boundary` (`"line"` / `"run"` / `{ idle_ms }`)、`run_timeout_ms` (省略可)、`match` (`ignores`・`masks`・`scopes`・`patterns`・`changed`・`before`・`after`。module が default を埋めて全部の項目を渡す)、`hash` (直前に選ばれた message の判定のハッシュ。無ければ省く)、`state` (オブジェクト) | `match` の正規表現をコンパイルし、`state` を状態のファイルに書き、`cmd` を 1 回実行する。同じ id の実行中は `refused` を返す |
 | `stop` | `id` | その id の実行を止める (実行中でなければ何もしない) |
-| `sent` | `id` | その id の実行で after を足していた通知を module が送ったので、以後その通知に足さない (実行中でなければ何もしない) |
+| `sent` | `id`、`group` | module が、最後のまとまりが `group` の通知を閉じた。子がその `group` の after を数えていれば、以後足さない。別の `group` (子が読む前に先へ進んだ) と、実行中でない時は何もしない (W24) |
 | `forget` | `id`、`dir` | `stop` と同じく止め、状態のファイルを消す (登録が消えた時) |
 
 子から module へ:
@@ -378,8 +382,8 @@ module から子へ:
 | `ev` | 項目 | いつ |
 |---|---|---|
 | `started` | `id`、`at`、`pid` (shell の pid で process group の番号)、`state_path` | `cmd` を起動した時 |
-| `message` | `id`、`at`、`bytes`、`hash`、`body` (`{ text }` か `{ file, kept_bytes }`)、`before` (`{ at, bytes, body }` の配列、古い順。無ければ省く)、`joins` (`true`。無ければ省く) | message を選んだ時。`before` は一緒に足す前の message、`joins` は after を足していた通知に足すこと (新しい通知を作らない) を表す |
-| `after` | `id`、`at`、`bytes`、`body` | 選んだ message の後の message を、その通知に足す時 |
+| `message` | `id`、`at`、`bytes`、`hash`、`body` (`{ text }` か `{ file, kept_bytes }`)、`before` (`{ at, bytes, body }` の配列、古い順。無ければ省く)、`group` (選んだ message ごとに実行の中で 1 から振る番号)、`joins` (after を数えていたまとまりの `group`。無ければ省く) | message を選んだ時。`before` は一緒に足す前の message である。`joins` があれば、module はその `group` の通知がまだ閉じていない時にそこへ足し、通知はこの `group` のまとまりとして続く。閉じていれば新しい通知にする |
+| `after` | `id`、`at`、`bytes`、`body`、`group` | 選んだ message の後の message を足す時。module は、その `group` の通知がまだ閉じていなければ足し、閉じていれば捨てる |
 | `exit` | `id`、`at`、`code`、`signal`、`killed_by` (`"run_timeout"` / `"stop"` / `null`)、`stderr_head` | 実行が終わり、最後の message を送った後 |
 | `start_failed` | `id`、`at`、`error` | `match` の正規表現をコンパイルできない、状態のファイルを書けない、または shell を起動できない時。`started` と `exit` は来ない |
 | `refused` | `id` (省略可)、`reason` | 読めない行、実行中の id への `start`、状態のファイルを消せなかった `forget` (実行は止める) |
@@ -488,7 +492,7 @@ daemon から module へ (`module_request`、DR-0035 §3):
 - daemon が居ない間に起動したセッションでは、module が名乗れた時点で上の判定が行われる。期限を過ぎてから名乗ったセッションへは、その時点で移動する
 - **段 5 で決めた判定** (`packages/daemon/src/watch-registry.ts` の `handOffByCwd` と `movesCalledOff`、`server.ts` の `handOverCwdWatches`)
   - `"cwd"` の登録は、登録した run の名乗りの所在を属する cwd として持ち、実行している run または待機と共に保存する (保存の `handoff`)。属する cwd は移動で変わらない。cwd を名乗っていない run からの `owner: "cwd"` の登録は断る
-  - 移動先の候補は、名乗りの所在が属する cwd と同じ run のうち、そのプロセスの今の run で接続が生きていて、名乗りの protocol の版が 2.42 以上 (`watch.stop` の `"moved"` と `watch.note` を扱える) のものである (統括 2026-12-11)。版の足りない module のセッションと §9 の後から起動した側 (同じセッションを他のプロセスが持つ run) は除き、何も足さない。版の足りないセッションへ移すと、そこから移す時の停止が届かず 2 つのセッションで実行が続くためである。module の無いセッションと停止中のセッションは名乗らないので候補にならない (§2)
+  - 移動先の候補は、名乗りの所在が属する cwd と同じ run のうち、そのプロセスの今の run で接続が生きていて、名乗りの protocol の版が 2.46 以上 (`message.match` / `message.buffer` を読め、`watch.stop` の `"moved"` と `watch.note` を扱える、W25) のものである (統括 2026-12-11)。版の足りない module のセッションと §9 の後から起動した側 (同じセッションを他のプロセスが持つ run) は除き、何も足さない。版の足りないセッションへ移すと、そこから移す時の停止が届かず 2 つのセッションで実行が続くためである。module の無いセッションと停止中のセッションは名乗らないので候補にならない (§2)
   - 判定は、run が名乗った時と agents の poll の 1 回ごとに行う。判定は登録簿を同期で書き換え、module への依頼は後で行う
   - **登録ごとの仕事の順序**: daemon が登録を run で始める仕事 (移動の停止と開始、名乗りでの開始し直し、待機からの受け渡し) は、登録ごとに 1 列に並べ、前の仕事の module の返事 (または待ちの上限) の後に次を行う (`server.ts` の `queueWatchOp`)。開始は、その直前に「登録がまだあり、開始する run がまだその登録を実行する run か」を確かめ、違えば開始しない (`startWatchIn`)。このため、移動元の `watch.stop` の返事を待つ間に (a) 登録が `abort` で消えた、(b) 次の移動が決まった、(c) 移動元へ戻した、(d) 移動先が待機になった時、前の移動の開始は行われず、移動元へ戻す開始はその `watch.stop` の返事の後になる。tool の `abort` の停止は、tool の答えの時間予算 (8 秒) に収めるためこの列に並べず、登録を先に消してから停止を頼む (消した後の開始は上の確かめで止まる)
   - **移動元で終わった登録**: 移動元のプロセスが、`watch.stop` (`"moved"`) を受け取る前にその登録を終えた (`until`、`on_error` の成功、`never` の実行の終わり) と報告したら、その報告を受けて登録を終える (止めた記録 `"moved"` があるプロセスからの終わりの報告として識別する)。移動先には開始せず (上の確かめで止まる)、開始していれば `watch.stop` (`"moved"`) で黙って止め、移動先にも止めた記録を持つ。終わりの文は移動元の module が足した 1 回だけになる
@@ -574,8 +578,8 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 | W21 | `cmd` の cwd は `$.session.root()` (セッションのプロジェクトのディレクトリ。`/cd` で移った先) とする | §2「そのセッションの環境で実行」。Claude Code のプロセスの cwd を module から読む口は無い | 確定 (統括 2026-12-11) |
 | W22 | `"on_error"` と `{ every }` を `watch.start` で始め直す時は、写しの前回の実行から次の起動の時刻を導く (`on_error` は前回の終わりの時刻に、続いた失敗の数に応じた待ち (§3) を足した時刻、`every` は今の時刻の分を起動済みなら次の時刻)。`"never"` は、その 1 回が終わる前に読み込み直された時にもう 1 回実行する | §17 の写しに次の起動の時刻を持たずに、W9 の項目から導ける | 確定 (統括 2026-12-11) |
 | W23 | `match` の判定は、message の先頭 5 MiB (ファイルに残す分と同じ、文字の境目で切る) で行う。`bytes` は全文から数える | 判定には判定の文を手元に持つ必要があり、上限が無いと子のメモリが message の大きさだけ増える。通知でエージェントが読めるのも先頭 5 MiB である | 確認待ち |
-| W24 | module が after を足していた通知を送ったら、子に `sent` を書き、子はその通知に足すのをやめる。子が `sent` を受ける前に書いた `after` は module が捨て、`joins` の message は新しい通知にする | 統括の判断の「既に前の通知に入れた message は before に含めない」と「待ちが明けたら after を足さない」を、待ちを知らない子が守るため。`sent` を書くのは `extends.after` が 1 以上の登録だけである | 確認待ち |
-| W25 | daemon は、名乗りの protocol が 2.46 より前の module の run に、それが自分で登録していない登録 (同じセッションの他のプロセスの待機、同じ cwd の移動) を渡さない | 2.46 より前の module は `message.match` / `message.buffer` を持つ写しをスキーマで断り、登録が実行されないままその run に結び付く。`"cwd"` の移動の版の判定 (2.42) と同じ形にする | 確認待ち |
+| W24 | 子は選んだ message ごとに実行の中で 1 から番号 (`group`) を振り、after はその番号を、after を数えている間に選んだ message は数えていたまとまりの番号を `joins` に持つ。module は debounce の待ちが終わって通知を閉じたら、その通知の最後のまとまりの番号で子に `sent` を書き、子はその番号のまとまりの after を数えている時だけ止める。module は、`joins` の番号の通知がまだ閉じていなければそこへ足して通知をこの番号のまとまりとして続け、閉じていれば新しい通知にする。after は、その番号の通知が閉じていなければ足し、閉じていれば捨てる | 統括の判断の「既に前の通知に入れた message は before に含めない」と「待ちが明けたら after を足さない」を、待ちを知らない子が守るため。`sent` は子に遅れて届くので、番号が無いと、子が `sent` を読む前に選んで module が新しい通知にした message の after を、遅れた `sent` が止めてしまう。`sent` を書くのは `extends.after` が 1 以上の登録だけである | 確認待ち |
+| W25 | daemon は、名乗りの protocol が 2.46 より前の module の run に、それが自分で登録していない登録を渡さない。同じセッションの他のプロセスの待機、同じ cwd の移動に加え、同じプロセスで前の run が実行していた登録 (module の読み込み直し) も渡さず、そのプロセスのための待機にする。2.46 以上の run が名乗ると渡し、待機のままプロセスが終われば §18 の終了の判定に乗る | 2.46 より前の module は `message.match` / `message.buffer` を持つ写しをスキーマで断り、登録が実行されないままその run に結び付く。`"cwd"` の移動の版の判定と同じ形にする | 確認待ち |
 
 ## 実装の段階
 
@@ -646,7 +650,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 
 - **完了条件**: §8 の 6 項目 (待ってからの移動、既存のセッションの終了での移動、新しいセッションの停止での取り消し、保持しているセッションの終了での再開、`last_activity_at` による既存のセッションへの通知の有無、起動時の一覧)。待ちの期限は、module の読み込み直しと daemon の再起動で延びない。module の無いセッションと停止中のセッションには、daemon が何も起こさない (§2)
 - **検証**: daemon の試験 (差し替えた時計)、実機の確認 (同じ cwd に 2 つ目のセッションを起動、短い `handoff_delay`)
-- **実装の試験** (済み): `packages/daemon/test/watch-cwd.test.ts` (差し替えた時計の登録簿: `last_activity_at` の分からない間の予告の保留と daemon の作り直しをまたぐ保留、足せなかった一覧と予告の作り直し、移動元で終わった登録の終わりと移動先の停止、`owner` と `handoff` の合わない保存の項目を除くこと、保存、期限の前後、予告と一覧の 1 回だけ、`last_activity_at` による予告と取り消しの有無、新しいセッションの停止での取り消し、新しいセッション 2 つ、別の cwd・登録より前のセッション・§9 の後から起動した側、module の読み込み直しと daemon の作り直しで期限が延びず繰り返さないこと、実行しているプロセスの終了での即時の移動と待機と次のセッションへの移動、登録より前に起動していたセッションが初めて受け取った時の一覧と登録したセッションに一覧を足さないこと、resume での回数の継続、`until`、`watch.start` を書けなかった時の待機と元のプロセスへの戻り、`status` / `abort` の範囲、保存のファイル)、`packages/daemon/test/watch-cwd-op.test.ts` (実物の中継プロセス: 移動元の `watch.stop` の返事を止めている間の `abort`・次の移動・移動元への戻しで、消した登録を開始しないこと・前の移動先で開始しないこと・移動元への開始が停止の返事の後になること、transcript の読み込みを止めている間は予告せず読み終えた後の poll で予告すること、書けなかった一覧を次の poll で足すこと、protocol 2.41 を名乗った run には渡さず何も足さないこと、`handoff_delay` が `"0ms"` の登録の名乗りでの移動 (元へ `watch.stop` の `"moved"`、先へ `watch.start` と `watch.note` の一覧)、`"1h"` の登録の予告・一覧・新しいセッションの終了での取り消し、実行しているプロセスの終了で最も新しいセッションへ渡すこと、daemon の起こし直しで属する cwd と `seen` が戻り繰り返さないこと、他のセッションが実行している登録と待機の登録の `status` と `abort`)、`hooks/watch.test.ts` (`"cwd"` の登録、`watch.stop` と報告への答えの `"moved"` で黙って止めて報告しないこと、`watch.note`)、`packages/protocol/test/watch.test.ts` (文の形、停止の理由)
+- **実装の試験** (済み): `packages/daemon/test/watch-cwd.test.ts` (差し替えた時計の登録簿: `last_activity_at` の分からない間の予告の保留と daemon の作り直しをまたぐ保留、足せなかった一覧と予告の作り直し、移動元で終わった登録の終わりと移動先の停止、`owner` と `handoff` の合わない保存の項目を除くこと、保存、期限の前後、予告と一覧の 1 回だけ、`last_activity_at` による予告と取り消しの有無、新しいセッションの停止での取り消し、新しいセッション 2 つ、別の cwd・登録より前のセッション・§9 の後から起動した側、module の読み込み直しと daemon の作り直しで期限が延びず繰り返さないこと、実行しているプロセスの終了での即時の移動と待機と次のセッションへの移動、登録より前に起動していたセッションが初めて受け取った時の一覧と登録したセッションに一覧を足さないこと、resume での回数の継続、`until`、`watch.start` を書けなかった時の待機と元のプロセスへの戻り、`status` / `abort` の範囲、保存のファイル)、`packages/daemon/test/watch-cwd-op.test.ts` (実物の中継プロセス: 移動元の `watch.stop` の返事を止めている間の `abort`・次の移動・移動元への戻しで、消した登録を開始しないこと・前の移動先で開始しないこと・移動元への開始が停止の返事の後になること、transcript の読み込みを止めている間は予告せず読み終えた後の poll で予告すること、書けなかった一覧を次の poll で足すこと、protocol 2.46 より前を名乗った run には渡さず何も足さないこと、`handoff_delay` が `"0ms"` の登録の名乗りでの移動 (元へ `watch.stop` の `"moved"`、先へ `watch.start` と `watch.note` の一覧)、`"1h"` の登録の予告・一覧・新しいセッションの終了での取り消し、実行しているプロセスの終了で最も新しいセッションへ渡すこと、daemon の起こし直しで属する cwd と `seen` が戻り繰り返さないこと、他のセッションが実行している登録と待機の登録の `status` と `abort`)、`hooks/watch.test.ts` (`"cwd"` の登録、`watch.stop` と報告への答えの `"moved"` で黙って止めて報告しないこと、`watch.note`)、`packages/protocol/test/watch.test.ts` (文の形、停止の理由)
 - **実機の確認の手順** (未実施。モデルの応答が要るため、kawaz の許可を取ってから行う。準備と観測は段 3 の手順 1 と同じで、加えて `<state dir>/watch/registrations.json` を見る。2 つ目以降のセッションは同じ cwd・同じ `--plugin-dir`・同じ config dir で別の端末から起動する):
   1. 待ってからの移動: 1 つ目のセッションで `{ "op": "run", "description": "c1", "cmd": "date +%s", "restart": { "every": "20s" }, "owner": "cwd", "lifetime": { "handoff_delay": "1m" } }` を登録させ、`registrations.json` に `runner` と `handoff` (`cwd` が所在の realpath) 付きで載ることを確かめる。1 つ目に何か入力して `last_activity_at` を新しくしてから 2 つ目を起動する。2 つ目の会話に一覧 (`moves_at` 付き) が、1 つ目の会話に予告が入り、どちらも turn を始めないこと。1 分の間は 1 つ目に通知が届き続け、1 分 (と最大 5 秒) の後に daemon.log に `moves to` が出て、1 つ目は終わりの文無しで止まり (`ps` に `cmd` が残らない)、2 つ目に通知が届き始めること。2 つ目の `status` の `session_id` が 2 つ目で `runs` が 0 から数えること、1 つ目の `status` にも出ること
   2. 取り消し: 1 と同じ登録 (`handoff_delay` を `"5m"`) の後に 2 つ目を起動し、1 分以内に 2 つ目を `/exit` する。1 つ目に取り消しが入り、5 分を過ぎても移らないこと。1 つ目を 5 分以上放置してから 2 つ目を起動した時は予告が入らないこと
@@ -672,12 +676,13 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 - **内容**: tool の入力の `message.match` と `message.buffer` (§1)、登録の時点の検査 (正規表現、after と wait の組)、子プロセスでの判定 (§4、§15 の `start` の `match` と `hash`、`message` の `before` と `joins`、`after`、`sent`)、module の `buffer`、tool の説明 (§11)、protocol の版の 2.46 への引き上げと、2.46 より前の module の run に他の登録を渡さないこと (W25)
 - **完了条件**:
   - §4 の判定の順のとおりに、子プロセスが通知する message だけを module に渡す。`changed` の比べる相手は直前に選ばれた message で、最初の比べる相手は実行の開始で渡したハッシュである
-  - `extends.before` は前の通知と重ならず、実行をまたがない。`extends.after` は送るまでの間だけ同じ通知に足され、足している間に選ばれた message は同じ通知に入る。`max_wait` と `max_count` で送った後の after は足されない
+  - `extends.before` は前の通知と重ならず、実行をまたがない。`extends.after` は通知を閉じるまでの間だけ同じ通知に足され、足している間に選ばれた message は同じ通知に入る。閉じた後の after は足されない。子に遅れて届いた `sent` は、閉じた後に選ばれた message の after を止めない
+  - debounce の待ちの終わりで通知を閉じ、閉じた通知は throttle の時刻まで待って送る。throttle を待つ間に閉じた通知は `queue` の規則で 1 回にまとめる
   - `buffer.debounce` の `max_wait` を省いた時は待ちに上限が無い。`max_count` と `queue` は通知の数で数える
   - 不正な正規表現と、after が 1 以上で wait の無い登録は、登録の時点で項目を示して断られる
-  - 2.46 より前の module の run には、同じセッションの待機の登録も同じ cwd の登録も渡らない
+  - 2.46 より前の module の run には、同じセッションの待機の登録も同じ cwd の登録も、同じプロセスの前の run の登録も渡らない
 - **検証**: 子プロセスの判定の試験 (各項目の単体と組、実物の `cmd` を通した試験)、module の試験 (差し替えた時計で `wait`・`max_wait`・`max_count`・`throttle`・`queue`、after と joins)、daemon の試験 (版の混在)、実機の確認
-- **実装の試験** (済み): `packages/cli/test/watch-match.test.ts` (判定の順、各項目の単体、scopes と patterns の組、`changed` の比べる相手、`before` が前の通知と重ならないこと、`after` の数え直しと `sent` の後に足さないこと、不正な正規表現)、`packages/cli/test/watch-child.test.ts` (実物の `cmd` での default の判定と開始のハッシュ、`before` と `after` の行、`sent`、`start_failed`、判定とハッシュが先頭 5 MiB であること)、`packages/cli/test/watch-output.test.ts` (判定の文が先頭 5 MiB であること)、`hooks/watch-judge.test.ts` (子が選んだ message の通知とハッシュの保持、`wait`・`max_wait` の有無・`max_count`・`throttle`・`queue`、before と after と joins、送った後の after を捨てること、実行の終わり)、`hooks/watch.test.ts` (`start` の `match` と `hash`、登録の時点の拒否、`sent` を子に書くこと)、`packages/protocol/test/watch.test.ts` と `watch-child.test.ts` (スキーマ、`notify` 等を名前付きで断ること、検査の文、default、通知の文)、`packages/daemon/test/watch-session-op.test.ts` と `watch-cwd-op.test.ts` (protocol 2.45 を名乗った run に渡さないこと)
+- **実装の試験** (済み): `packages/cli/test/watch-match.test.ts` (判定の順、各項目の単体、scopes と patterns の組、`changed` の比べる相手、`before` が前の通知と重ならないこと、`after` の数え直しと `sent` の後に足さないこと、`group` と `joins`、遅れた前のまとまりの `sent` が後のまとまりを止めないこと、不正な正規表現)、`packages/cli/test/watch-child.test.ts` (実物の `cmd` での default の判定と開始のハッシュ、`before` と `after` の行、`sent`、`start_failed`、判定とハッシュが先頭 5 MiB であること)、`packages/cli/test/watch-output.test.ts` (判定の文が先頭 5 MiB であること)、`hooks/watch-judge.test.ts` (子が選んだ message の通知とハッシュの保持、`wait`・`max_wait` の有無・`max_count`・`throttle`・`queue`、`max_count` と `max_wait` で閉じた通知が throttle を待つこと、throttle を待つ間に閉じた通知の `queue`、before と after と joins、閉じた後の after を捨てること、実行の終わり、子 (`MessageSelector`) とつないだ時系列で遅れた `sent` が後の after を止めないこと)、`hooks/watch.test.ts` (`start` の `match` と `hash`、登録の時点の拒否、`sent` を子に書くこと)、`packages/protocol/test/watch.test.ts` と `watch-child.test.ts` (スキーマ、`notify` 等を名前付きで断ること、検査の文、default、通知の文)、`packages/daemon/test/watch-session-op.test.ts` と `watch-cwd-op.test.ts` (protocol 2.45 を名乗った run に渡さないこと、同じプロセスで 2.45 に読み込み直した run に渡さず 2.46 の run に渡すこと)、`packages/daemon/test/watch-registry.test.ts` (同じプロセスの版の足りない run の登録をそのプロセスのための待機にすること)
 - **実機の確認の手順** (未実施。モデルの応答が要るため、kawaz の許可を取ってから行う。準備と観測は段 3 の手順 1 と同じ):
   1. masks: `{ "op": "run", "description": "m1", "cmd": "date +%H:%M:%S; echo ok", "restart": { "every": "10s" }, "message": { "match": { "masks": ["\\d\\d:\\d\\d:\\d\\d"] } } }` で、最初の 1 回だけ通知が届き、以後は届かないことを確かめる
   2. extends: `{ "cmd": "for i in 1 2 3 4 5; do echo l$i; sleep 1; done; echo ERROR; for i in 6 7 8; do echo l$i; sleep 1; done", "restart": "never", "message": { "boundary": "line", "match": { "patterns": ["ERROR"], "extends": { "before": 2, "after": 2 } }, "buffer": { "debounce": { "wait": "3s" } } } }` で、`l4`・`l5`・`ERROR`・`l6`・`l7` の 1 つの通知が届き、`extends` の印が付くことを確かめる
@@ -736,11 +741,12 @@ issue の議論で退けたもの。
 - 足せなかった一覧と予告は poll の回ごとに作り直すため、module が断り続けると 5 秒ごとに送り直す
 - 移動元の `watch.stop` の返事を待つ間に `abort` された登録は、移動元では黙って止まり、移動先では始まらないため、どのセッションの会話にも終わりの文が足されない (`abort` を呼んだ側の tool の結果だけが残る)
 - `"cwd"` の登録は、同じ cwd のセッションが無い間、保存に待機のまま残る (`until` の無い登録は期限が無い)。同じ cwd のセッションの `status` に出て、`abort` で消せる
-- 同じ cwd に protocol 2.46 より前の module のセッションしか居ない間、`"cwd"` の登録はどのセッションにも移らず、保存に待機のまま残る。同じセッションの他のプロセスが 2.46 より前の module だけの間、`"session_id"` の待機の登録もそのプロセスに渡らない (W25)。そのセッションを起動し直す (版の違いは Web UI に出る、DR-0002 §4) か、2.46 以上のセッションが名乗ると渡る
-- 2.46 より前の module は、`message.notify` 等の古い形の登録を daemon に送ると、daemon のスキーマで断られる (登録できなかった旨が返る)。`message` を省いた登録は受けられ、その module の判定で動く。daemon を 2.46 にした時に古い module が実行していた古い形の登録は、その module の報告がスキーマで断られるため、daemon の写しに戻らない (`status` と Web UI に出ず、`abort` が届かない)。実行はそのプロセスが終わるまで続く。保存されていた古い形の登録は、daemon の起動時に読めない項目として daemon.log に書いて除く
+- 同じ cwd に protocol 2.46 より前の module のセッションしか居ない間、`"cwd"` の登録はどのセッションにも移らず、保存に待機のまま残る。同じセッションの他のプロセスが 2.46 より前の module だけの間、`"session_id"` の待機の登録もそのプロセスに渡らない。同じプロセスの module が 2.46 より前の版に読み込み直された間、そのプロセスの登録は実行されない (W25)。そのセッションを起動し直す (版の違いは Web UI に出る、DR-0002 §4) か、2.46 以上のセッションが名乗ると渡る
+- 保存された登録のうち daemon のスキーマで読めないものは、daemon の起動時に daemon.log に書いて除く。同じく、module の報告のうち読めない写しは受けないため、その登録は `status` と Web UI に出ず、`abort` が届かない (実行はそのプロセスが終わるまで続く)
 - watch の子プロセスは module の 1 回の読み込みに 1 つで全部の登録を扱う (W17) ため、1 つの登録の正規表現が終わらないと、子が固まり、同じセッションの他の登録の実行と通知と、Claude Code の終了時の `cmd` の停止も止まる。module と他の tool は止まらない。対策は入れていない
 - `match` の判定は message の先頭 5 MiB で行う (W23)。5 MiB より後ろだけが変わった message は、変化として選ばれない
-- module が after を足していた通知を送ってから、子が `sent` を受けるまでの間に子が書いた after は捨てられ、以後の before にも入らない (W24)
+- module が通知を閉じてから、子が `sent` を受けるまでの間に子が書いたそのまとまりの after は捨てられ、以後の before にも入らない。同じ間に選ばれた `joins` の message は before を持たない新しい通知になる (W24)
+- `extends.before` / `extends.after` に上限は無く、大きくすると子と module が保持する message の数も増える
 - 登録を結び付けるプロセスは、DR-0071 §4 の確認 (プロセスの開始が `sessions/<pid>.json` の `startedAt` より後なら、同じ pid の終わったプロセスの記録とみなして使わない) を通った pid と `startedAt` の組である。同じ pid が別の Claude Code のプロセスに使われた時は別の持ち主になる。Claude Code でないプロセスに使われた時は、そのプロセスが生きている間、終わったプロセスの登録と出力のファイルが終了と判定されずに残る (登録を実行する module は居ないため、`status` に出るだけで何も実行されない)
 - `owner: "session_proc"` の登録の中身は daemon のメモリにのみある (保存するのは実行している run だけ)。daemon が居ない間に module が読み込み直されると (plugin の hot reload)、登録は module からも daemon からも消え、再開されない
 - daemon は op の旧名 `agy_wake` を受けず、`conversation_wake` への改名と再起動を伝えて断る (protocol の `RETIRED_OPS`、v0.517.0)。旧名を送る段 3 より前の版 (v0.511.0 以前の plugin) の module のセッションでは、agy の応答を足した後に止まった本体が起きない (応答は会話に残り、次の入力の後に読まれる) ため、再起動が必要
