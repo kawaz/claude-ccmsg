@@ -1,11 +1,18 @@
-// The process at the other end of a Unix socket connection (DR-0046 §3): the
-// kernel's own record of who connected, which the connecting process cannot
-// choose. Read with getsockopt(2) through bun:ffi, as no Bun or node:net API
-// gives it.
+// The process at the other end of a Unix socket connection (DR-0046 §3), as
+// the kernel tells it, which the process at that end does not write. Read
+// with getsockopt(2) through bun:ffi, as no Bun or node:net API gives it.
 //
-// - macOS: `LOCAL_PEERPID` at level `SOL_LOCAL` (<sys/un.h>), the pid as an int
+// - macOS: `LOCAL_PEERPID` at level `SOL_LOCAL` (<sys/un.h>), the pid as an
+//   int: the process that last sent or received on that end, not a record
+//   of the one that connected. It stays after that process ends, when the
+//   pid may become another process's
 // - Linux: `SO_PEERCRED` at level `SOL_SOCKET` (<asm-generic/socket.h>), a
-//   `struct ucred { pid_t pid; uid_t uid; gid_t gid; }`
+//   `struct ucred { pid_t pid; uid_t uid; gid_t gid; }`: the process that
+//   connected, as of connect(2) (unix(7))
+//
+// Either way the pid tells a process, not a session: the session is the one
+// its `sessions/<pid>.json` names, taken only when the process started
+// before the record was written (process-session.ts).
 //
 // Verified with a Bun.listen server and a child connecting to it, Bun 1.4.2,
 // on macOS 26 (arm64) and in the oven/bun:1.4.2 image (Linux, glibc).

@@ -66,6 +66,7 @@ sequenceDiagram
 
 - daemon は接続受諾時にカーネルから相手プロセスの PID を取得する (`peer-pid.ts`、`bun:ffi` 経由の `getsockopt`、macOS: `SOL_LOCAL` / `LOCAL_PEERPID`、Linux: `SOL_SOCKET` / `SO_PEERCRED`)。ただし macOS の `LOCAL_PEERPID` は connect 時の記録ではなく「相手端を最後に送受信したプロセスの PID」であり、プロセス終了後も再利用された別プロセスを指しうる (procline findings `2026-11-15-socketpair-peer-after-fork-exec` で 48 秒の PID 再利用を再現済み)。また fork や `SCM_RIGHTS` で fd を渡せばそのプロセス PID になる
 - 取得した PID に対応する `<config dir>/sessions/<pid>.json` (Claude Code のプロセス別 state file) を daemon の到達可能 config dir 内で探索する。対象は daemon が serve する dir (`CCMSG_CLAUDE_CONFIG_DIRS`、既定 state dir なら `$HOME/.claude*`) とサイドカー `hello` で登録された dir (`sessionScope`)。ファイルの `pid` が一致し `sessionId` が到達範囲にあれば、そのセッションと config dir を呼び出し元として確定する
+- 記録がそのプロセス自身のものであることを開始時刻で確かめる: プロセスの開始時刻 (`process-info.ts`、macOS は `proc_pidinfo` の `pbi_start_tvsec`、Linux は `/proc/<pid>/stat` の starttime) が記録の `startedAt` 以前でなければ、同じ PID を持っていた終了済みプロセスの記録とみなして使わない。`startedAt` が無い記録や開始時刻を読めないプロセスも使わない (`process-session.ts`、裁定は issue `2026-11-27-http-op-peer-pid-reuse`)
 - 見つからない場合や PID 取得失敗時は ErrorCode `unknown_peer` で拒否し op を実行しない (`process <pid> is not a Claude Code session in a config dir this daemon reaches`)
 - body の `hello` には PID から導出できない情報のみを含める:
   - `sid`: module が意図するセッション (`$.session.id()`)。PID から確定した `sessionId` と不一致なら `unknown_peer` で拒否し (`process <pid> runs session <a>, not <b> (its id may have just changed: /clear, /resume)`)、`/clear` 直後の id ずれによる誤送信を防ぐ
@@ -94,7 +95,7 @@ sequenceDiagram
 
 - `http.sock` のパーミッションは `0600` で同一 UID プロセスのみ接続でき、さらに daemon 到達範囲の state file が指す Claude Code セッションプロセスのみ実行できる
 - ブラウザの fetch / WebSocket は Unix socket に接続できないため、Origin・送信元 IP・`Host` ヘッダの検証は行わない (module は `http://ccmsg/op` を指定する)
-- 防げる脅威と限界: 同一 UID の別プロセス (Bash 内スクリプト等) が body で他セッションの sid を騙る誤送信や単純な成りすましを防げる。一方、同一 UID プロセスは `sessions/<自PID>.json` を自作できるため悪意ある同 UID プロセスまでは防げない (終了済みセッションの PID 再利用も同様、§3・[DR-0034](./DR-0034-peer-socket-injection.md))。`daemon.sock` も同 UID に開いており、同一の信頼境界にある
+- 防げる脅威と限界: 同一 UID の別プロセス (Bash 内スクリプト等) が body で他セッションの sid を騙る誤送信や単純な成りすましを防げる。一方、同一 UID プロセスは `sessions/<自PID>.json` を自作できるため悪意ある同 UID プロセスまでは防げない。終了済みセッションの記録が残ったまま PID が再利用された場合の偶発的な取り違えは、§3 の開始時刻の確認で防ぐ。`daemon.sock` も同 UID に開いており、同一の信頼境界にある
 
 ### 6. module 側クライアント
 

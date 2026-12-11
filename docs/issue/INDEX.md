@@ -15,7 +15,6 @@
 | 2026-12-01 | task | open | [claude-code-2-1-333](./2026-12-01-claude-code-2-1-333.md) | Claude Code 2.1.333 の変化 (/compact の行が session.append に届く、session.state と prompt.submit の wait false) への対応 |  |
 | 2026-11-30 | idea | open | [say-permit-nothing-to-reply](./2026-11-30-say-permit-nothing-to-reply.md) | say と permit の後に、本文で「声をかけた」「許可を求めた」と言い直させない |  |
 | 2026-11-29 | request | open | [agy-in-timeline](./2026-11-29-agy-in-timeline.md) | agy の会話を webui の Timeline とエージェントの一覧で読めるようにする |  |
-| 2026-11-27 | task | open | [http-op-peer-pid-reuse](./2026-11-27-http-op-peer-pid-reuse.md) | http.sock の頼み手の決め方を、pid の再利用で取り違えない形にするか決める |  |
 | 2026-11-26 | idea | open | [idle-notification-drop-duplicate-result](./2026-11-26-idle-notification-drop-duplicate-result.md) | teammate の待機通知の result を、報告が別に届いている時は落とす |  |
 | 2026-11-25 | request | open | [agy-tool](./2026-11-25-agy-tool.md) | agy (Antigravity の CLI) を ccmsg の tool から会話として使う |  |
 | 2026-11-23 | task | open | [btw-leftovers-after-fork-migration](./2026-11-23-btw-leftovers-after-fork-migration.md) | btw を module の fork に替えた後に残った小さい後片付け |  |

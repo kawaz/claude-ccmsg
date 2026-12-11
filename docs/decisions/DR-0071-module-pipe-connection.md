@@ -99,7 +99,7 @@ flowchart LR
 - daemon は接続受理時に相手プロセス (中継プロセス) の pid をカーネルから取得する (`peer-pid.ts`)。その親 pid (PPID) を Claude Code プロセスとみなし、daemon が到達できる config dir から `<config dir>/sessions/<pid>.json` を探して名乗りの `session_id` と照合する
 - PID 取得は接続時に 1 回行う
 - 該当ファイルが見つからない、または名乗りと `session_id` が一致しない場合は `unknown_peer` で拒否する (DR-0046 §3)
-- PID 再利用による取り違えの理論的性質 (issue `2026-11-27-http-op-peer-pid-reuse`) は従来と変わらない (当該 issue の裁定は本 DR の対象外)
+- 親プロセスの開始時刻が記録の `startedAt` 以前であることも確かめ、満たさない記録 (同じ PID を持っていた終了済みセッションの記録) は使わない (DR-0046 §3、issue `2026-11-27-http-op-peer-pid-reuse`)。新しいセッションの記録が書かれる前に名乗りが届いた場合も、古い記録のセッションと取り違えず `unknown_peer` で拒否する
 - 保護範囲と非保護範囲は DR-0046 §5 と同じ (同一 uid の悪意あるプロセスを遮断する境界ではない)
 - 親 pid の取得方法と中継プロセスの親が Claude Code プロセスであることの実証は Q7 を参照
 

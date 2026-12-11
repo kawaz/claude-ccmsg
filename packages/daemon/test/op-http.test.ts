@@ -30,17 +30,25 @@ import {
 } from "./helpers.ts";
 import { fakeHarness, parseEnvelope } from "./peer-harness.ts";
 import { perTestLivePid } from "../../testkit/src/live-pid.ts";
+import { processStartedAt } from "../src/process-info.ts";
 
 const SID = "0b000000-0000-4000-8000-000000000001";
 const HELLO = { sid: SID, protocol: PROTOCOL_VERSION } as const;
 
 /** Write `<configDir>/sessions/<pid>.json` naming `sid`, as Claude Code
- * writes one for its process. */
-function recordSession(configDir: string, pid: number, sid: string, cwd = "/tmp"): void {
+ * writes one for its process: `startedAt` after the process started, as
+ * Claude Code's is. */
+function recordSession(
+  configDir: string,
+  pid: number,
+  sid: string,
+  cwd = "/tmp",
+  startedAt: number = Date.now(),
+): void {
   fs.mkdirSync(path.join(configDir, "sessions"), { recursive: true });
   fs.writeFileSync(
     path.join(configDir, "sessions", `${String(pid)}.json`),
-    JSON.stringify({ pid, sessionId: sid, cwd, startedAt: 1, kind: "interactive" }),
+    JSON.stringify({ pid, sessionId: sid, cwd, startedAt, kind: "interactive" }),
   );
 }
 
@@ -206,6 +214,18 @@ describe("POST /op", () => {
       });
       expect(ctx.daemon.sessionFacts.get(SID)).toBeUndefined();
       expect(ctx.daemon.sessionFacts.get(other)).toBeUndefined();
+      // A record written before this process started is an ended process's
+      // that had the pid, and names nobody.
+      const ownStart = processStartedAt(process.pid);
+      if (ownStart === undefined) throw new Error("this process's start cannot be read");
+      recordSession(configDir, process.pid, SID, "/tmp", ownStart - 60_000);
+      expect(
+        refusedReply("an earlier process's", (await post(ctx, asked(facts))).text).error,
+      ).toEqual({
+        code: "unknown_peer",
+        msg: `process ${String(process.pid)} started after its sessions/${String(process.pid)}.json was written: the record is of an earlier process that had the pid`,
+      });
+      expect(ctx.daemon.sessionFacts.get(SID)).toBeUndefined();
       // A file that is not this process's (its pid field another) names nobody.
       fs.writeFileSync(
         path.join(configDir, "sessions", `${String(process.pid)}.json`),

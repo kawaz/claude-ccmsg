@@ -24,9 +24,9 @@ import {
   type SidecarRequest,
 } from "@ccmsg/protocol";
 import { ownLogin } from "../src/login-identity.ts";
+import { processStartedAt } from "../src/process-info.ts";
 import { createLoginWatch } from "../src/server.ts";
 import { listenOpHttp } from "../src/op-http.ts";
-import { parentOfStat, parentPid } from "../src/parent-pid.ts";
 import { fakeSidecar, requestIn } from "./fake-sidecar.ts";
 import {
   connect,
@@ -46,12 +46,18 @@ const RUN = "mgq1k2x3abcd1234";
 const LineSchema = jsonText(JsonObjectSchema);
 
 /** Write `<configDir>/sessions/<pid>.json` naming `sid`, as Claude Code
- * writes one for its process (and rewrites when /clear starts a new id). */
-function recordSession(configDir: string, pid: number, sid: string): void {
+ * writes one for its process (and rewrites when /clear starts a new id):
+ * `startedAt` after the process started, as Claude Code's is. */
+function recordSession(
+  configDir: string,
+  pid: number,
+  sid: string,
+  startedAt: number = Date.now(),
+): void {
   fs.mkdirSync(path.join(configDir, "sessions"), { recursive: true });
   fs.writeFileSync(
     path.join(configDir, "sessions", `${String(pid)}.json`),
-    JSON.stringify({ pid, sessionId: sid, cwd: "/tmp", startedAt: 1, kind: "interactive" }),
+    JSON.stringify({ pid, sessionId: sid, cwd: "/tmp", startedAt, kind: "interactive" }),
   );
 }
 
@@ -290,6 +296,28 @@ describe("module_hello on a pipe", () => {
         "unknown_peer",
         `process ${String(process.pid)} is not a Claude Code session in a config dir this daemon reaches`,
       ]);
+    } finally {
+      await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // The parent's pid was an ended session's, whose record is still there:
+  // the record was written before the parent started, and is not used.
+  test("a parent that started after its record was written is refused", async () => {
+    const { ctx, configDir } = await started();
+    const ownStart = processStartedAt(process.pid);
+    if (ownStart === undefined) throw new Error("this process's start cannot be read");
+    recordSession(configDir, process.pid, SID, ownStart - 60_000);
+    const pipe = openPipe(ctx);
+    try {
+      const reply = await pipe.ask(nameOf(SID, configDir));
+      const refusal = refusedReply("module_hello", JSON.stringify(reply)).error;
+      expect([refusal.code, refusal.msg]).toEqual([
+        "unknown_peer",
+        `process ${String(process.pid)} started after its sessions/${String(process.pid)}.json was written: the record is of an earlier process that had the pid`,
+      ]);
+      expect(ctx.daemon.sidecarRuns.liveOf(SID)).toEqual([]);
     } finally {
       await pipe.close();
       await stopInProcessDaemon(ctx);
@@ -775,25 +803,5 @@ describe("the daemon's requests on a pipe", () => {
       await pipe.close();
       await stopInProcessDaemon(ctx);
     }
-  });
-});
-
-describe("parentPid", () => {
-  test("this process's parent", () => {
-    expect(parentPid(process.pid)).toBe(process.ppid);
-  });
-
-  test("no such process, and no pid", () => {
-    expect(parentPid(2 ** 30)).toBeUndefined();
-    expect(parentPid(0)).toBeUndefined();
-    expect(parentPid(-1)).toBeUndefined();
-  });
-
-  // The command name sits in parentheses and may hold both spaces and
-  // parentheses itself.
-  test("a /proc stat line is read after the last parenthesis", () => {
-    expect(parentOfStat("123 (a) b (c) S 456 123 123 0 -1")).toBe(456);
-    expect(parentOfStat("123 (bun) S 0 1 1")).toBeUndefined();
-    expect(parentOfStat("")).toBeUndefined();
   });
 });

@@ -1,9 +1,10 @@
 ---
 title: http.sock の頼み手の決め方を、pid の再利用で取り違えない形にするか決める
-status: open
+status: resolved
 category: task
 created: 2026-11-27
 origin: 自リポ (暗号・プロセス保護の文書の見直し)
+close_reason: implemented
 ---
 
 # http.sock の頼み手の決め方を、pid の再利用で取り違えない形にするか決める
@@ -34,7 +35,12 @@ DR-0046 §5 はこの認証を「偶然の名乗り間違いや雑ななりす�
 
 案 3: プロセスの開始時刻が記録 (`sessions/<pid>.json`) の作成時刻より前であることを確かめ、満たさない記録は使わない。`http.sock` と `module_hello` の両方の経路に入れる。
 
+## 実装
+
+- 両方の経路が使う `packages/daemon/src/process-session.ts` の `sessionOfProcess` で、プロセスの開始時刻 (`packages/daemon/src/process-info.ts` の `processStartedAt`) が記録の `startedAt` 以前であることを確かめる。満たさない記録、`startedAt` の無い記録、開始時刻を読めないプロセスは使わない (`unknown_peer`)
+- 記録の作成時刻には記録の中の `startedAt` を使う。実機 (2 つの config dir の 29 プロセス、Claude Code 2.1.334〜2.1.345、2026-12-11) で、`startedAt` はカーネルのプロセスの開始時刻の 230〜700 ms 後、ファイルの作成時刻 (birth time) の 0〜5 ms 前で、書き直されても変わらなかった。ファイルの作成時刻は Linux のファイルシステムによっては取れないため使わない
+
 ## 受け入れ条件
 
-- [ ] 上記 3 案のいずれを採るか決定し、DR-0046 (または新規 DR) に反映する
-- [ ] `packages/daemon/src/peer-pid.ts` のコメントを macOS の実際の仕様に合わせる
+- [x] 上記 3 案のいずれを採るか決定し、DR-0046 (または新規 DR) に反映する
+- [x] `packages/daemon/src/peer-pid.ts` のコメントを macOS の実際の仕様に合わせる

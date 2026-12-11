@@ -165,7 +165,7 @@ import {
 import { deriveLocation, type LocationRead, timedLocationIo } from "./repo-derive.ts";
 import { fsProbeSpec, probeFs } from "./fs-probe.ts";
 import { normalizeConfigDir } from "./config-dir.ts";
-import { parentPid } from "./parent-pid.ts";
+import { parentPid } from "./process-info.ts";
 import { socketPeerAsid, socketPeerPid } from "./peer-pid.ts";
 import {
   type GuiAsidRead,
