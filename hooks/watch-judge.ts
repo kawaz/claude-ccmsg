@@ -1,24 +1,23 @@
 // One registration of the tool `watch` as the module runs it (DR-0077 §3–§6,
 // §10, 統括の判断): when its command starts (`restart`, `since`, `until`,
-// `every`'s fixed times, `on_error`'s waits), which pieces of its output are
-// told (`notify`) and how they are gathered into a notice (`debounce`,
+// `every`'s fixed times, `on_error`'s waits), how the messages the watch
+// child selected are gathered into notices and sent (`buffer`: `debounce`,
 // `throttle`, `queue`), how its failures are counted and told
-// (`fail_after`), and when it ends. The watch child runs the command and cuts
-// its output (W3); this decides.
+// (`fail_after`), and when it ends. The watch child runs the command, cuts
+// its output into messages and selects those to tell (`match`, W3).
 //
 // Nothing here touches the engine: the host it is given starts and stops the
 // command, adds the texts to the conversation, reports to the daemon and
 // keeps time, so the judge is tried against a clock the test moves.
 import type { WatchChildEvent } from "@ccmsg/protocol/watch-child";
 import {
-  EMPTY_PIECE_HASH,
   isFailedRun,
-  WATCH_DEBOUNCE_MAX_MS,
   WATCH_RETRY_FIRST_MS,
   WATCH_RETRY_MAX_MS,
   type WatchEndReason,
   watchEndText,
   watchFailureText,
+  type WatchNoticeMessage,
   type WatchNoticePiece,
   type WatchNoticeRun,
   watchOutputText,
@@ -37,6 +36,8 @@ export interface JudgeHost {
   start(record: WatchRecord): void;
   /** Stop the command's run. */
   stop(id: string): void;
+  /** Tell the watch child the notice it was adding to went out. */
+  sent(id: string): void;
   /** Add a notice to the conversation and wake it when it stopped (§5,
    * §16): whether the text went in. */
   notify(text: string): Promise<boolean>;
@@ -59,9 +60,9 @@ interface RunInfo extends WatchNoticeRun {
   timedOut?: boolean;
 }
 
-interface Queued {
-  readonly piece: WatchNoticePiece;
-  readonly run: RunInfo;
+/** A notice waiting to be sent: the messages it has so far. */
+interface Waiting {
+  readonly messages: WatchNoticeMessage[];
 }
 
 /** `on_error`'s wait before the next start after `failures` failures in a
@@ -79,10 +80,16 @@ export class WatchJudge {
   #untilTimer: { cancel(): void } | undefined;
   /** The run on now: asked to start, until its `exit` (or `start_failed`). */
   #running: RunInfo | undefined;
-  /** With `boundary: "run"`, the run's piece and its hash, held until the
+  /** With `boundary: "run"`, the run's message and its hash, held until the
    * run ends. */
   #pendingRun: { readonly piece: WatchNoticePiece; readonly hash: string } | undefined;
-  #queue: Queued[] = [];
+  /** The notices waiting to be sent, the newest `queue` of them. */
+  #waiting: Waiting[] = [];
+  /** The notice the child is adding to (`extends.after`), until it is sent
+   * or its run ends. */
+  #open: Waiting | undefined;
+  /** How many notices came since the last send (`max_count`), kept or not. */
+  #arrived = 0;
   #firstPendingAt: number | undefined;
   #lastArrivalAt = 0;
   #lastSentAt: number | undefined;
@@ -163,7 +170,10 @@ export class WatchJudge {
         this.#started(ev.at);
         return;
       case "message":
-        this.#message({ at: ev.at, bytes: ev.bytes, body: ev.body }, ev.hash, ev.at);
+        this.#message(ev);
+        return;
+      case "after":
+        this.#after({ at: ev.at, bytes: ev.bytes, body: ev.body }, ev.at);
         return;
       case "exit":
         this.#exited(ev.at, {
@@ -246,42 +256,70 @@ export class WatchJudge {
 
   // --- output ---------------------------------------------------------------------
 
-  #message(piece: WatchNoticePiece, hash: string, now: number): void {
+  /** A message the child selected (§4). With `boundary: "run"` it waits for
+   * the run's end; otherwise its hash is what the next one is compared to,
+   * at once (統括の判断 2026-12-10), and it goes into a notice. */
+  #message(ev: Extract<WatchChildEvent, { ev: "message" }>): void {
     const run = this.#running;
     if (run === undefined) return;
+    const piece: WatchNoticePiece = { at: ev.at, bytes: ev.bytes, body: ev.body };
     if (this.#plan.boundary === "run") {
-      this.#pendingRun = { piece, hash };
+      this.#pendingRun = { piece, hash: ev.hash };
       return;
     }
-    this.#judge(piece, hash, run, now);
+    this.#record = { ...this.#record, hash: ev.hash };
+    this.#add(
+      [
+        ...(ev.before ?? []).map((before) => ({ piece: before, run, extends: "before" as const })),
+        { piece, run },
+      ],
+      ev.joins === true,
+      ev.at,
+    );
   }
 
-  /** Whether a piece is told (§4): "changed" against the last piece
-   * compared, "nonempty" when it is not empty once trimmed. */
-  #judge(piece: WatchNoticePiece, hash: string, run: RunInfo, now: number): void {
-    if (this.#plan.notify === "changed") {
-      if (hash === this.#record.hash) return;
-      this.#record = { ...this.#record, hash };
-    } else if (hash === EMPTY_PIECE_HASH) {
-      return;
+  /** A message the child added after a selected one: to the notice it was
+   * adding to, while that waits; dropped once it was sent. */
+  #after(piece: WatchNoticePiece, now: number): void {
+    const run = this.#running;
+    if (run === undefined || this.#open === undefined) return;
+    this.#add([{ piece, run, extends: "after" }], true, now);
+  }
+
+  /** `messages` into the notice the child is adding to (`joins`, while it
+   * waits), or into a new one. Either puts the send off by the wait. */
+  #add(messages: readonly WatchNoticeMessage[], joins: boolean, now: number): void {
+    const open = this.#open;
+    if (joins && open !== undefined) {
+      open.messages.push(...messages);
+    } else {
+      const notice: Waiting = { messages: [...messages] };
+      this.#waiting.push(notice);
+      while (this.#waiting.length > this.#plan.queue) this.#waiting.shift();
+      // Added to only while its run is on, and only when there is an after.
+      this.#open = this.#running !== undefined && this.#plan.match.after > 0 ? notice : undefined;
+      this.#arrived++;
     }
-    this.#queue.push({ piece, run });
-    while (this.#queue.length > this.#plan.queue) this.#queue.shift();
     this.#firstPendingAt ??= now;
     this.#lastArrivalAt = now;
+    const { maxCount } = this.#plan;
+    if (maxCount !== undefined && this.#arrived >= maxCount) {
+      void this.#flush(now);
+      return;
+    }
     this.#armSend(now);
   }
 
-  /** The time the gathered pieces go: when `debounce` has passed since the
-   * last came (60 s from the first at most), and `throttle` since the last
-   * notice. */
+  /** The time the waiting notices go (§4 `buffer`): `debounce.wait` after
+   * the last addition (`max_wait` from the first at most, when set), and
+   * `throttle` after the last send. */
   #armSend(now: number): void {
-    const { debounceMs, throttleMs } = this.#plan;
+    const { waitMs, maxWaitMs, throttleMs } = this.#plan;
     const first = this.#firstPendingAt ?? now;
     const debounceAt =
-      debounceMs > 0
-        ? Math.min(this.#lastArrivalAt + debounceMs, first + WATCH_DEBOUNCE_MAX_MS)
-        : this.#lastArrivalAt;
+      maxWaitMs === undefined
+        ? this.#lastArrivalAt + waitMs
+        : Math.min(this.#lastArrivalAt + waitMs, first + maxWaitMs);
     const throttleAt = this.#lastSentAt === undefined ? debounceAt : this.#lastSentAt + throttleMs;
     const at = Math.max(debounceAt, throttleAt);
     this.#sendTimer?.cancel();
@@ -297,13 +335,19 @@ export class WatchJudge {
   }
 
   async #send(now: number): Promise<void> {
-    const items = this.#queue;
-    if (items.length === 0) return;
-    this.#queue = [];
+    const notices = this.#waiting;
+    if (notices.length === 0) return;
+    this.#waiting = [];
+    this.#arrived = 0;
     this.#firstPendingAt = undefined;
     this.#lastSentAt = now;
+    if (this.#open !== undefined) {
+      this.#open = undefined;
+      this.#host.sent(this.#record.id);
+    }
     const { id, spec } = this.#record;
-    const delivered = await this.#tell(watchOutputText(id, spec.description, items));
+    const messages = notices.flatMap((notice) => notice.messages);
+    const delivered = await this.#tell(watchOutputText(id, spec.description, messages));
     // Added in order, so a later notice is never recorded before this one;
     // the check keeps the record from going back all the same.
     const last = this.#record.last_notice;
@@ -360,6 +404,9 @@ export class WatchJudge {
     // An exit with no run on (the child ended between runs) changes nothing.
     if (run === undefined) return;
     this.#running = undefined;
+    // Nothing is added after the run's end (extends.after does not cross
+    // runs); its notice waits for its send.
+    this.#open = undefined;
     run.code = how.code;
     run.signal = how.signal;
     if (how.timedOut) run.timedOut = true;
@@ -388,7 +435,10 @@ export class WatchJudge {
       void this.#tell(watchRecoveryText(id, spec.description, run.startedAt));
     }
     if (!failed) this.#record = { ...this.#record, failures: 0, fail_noticed: 0 };
-    if (pending !== undefined && !failed) this.#judge(pending.piece, pending.hash, run, at);
+    if (pending !== undefined && !failed) {
+      this.#record = { ...this.#record, hash: pending.hash };
+      this.#add([{ piece: pending.piece, run }], false, at);
+    }
     void this.#afterRun(at, run, failed, how.stderrHead, how.error);
   }
 
@@ -465,7 +515,8 @@ export class WatchJudge {
     this.#startTimer?.cancel();
     this.#sendTimer?.cancel();
     this.#untilTimer?.cancel();
-    this.#queue = [];
+    this.#waiting = [];
+    this.#open = undefined;
     this.#host.ended(this.#record.id, reason);
   }
 }

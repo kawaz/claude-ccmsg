@@ -21,8 +21,8 @@
 //   - 実行しているプロセスが終わると、次の poll の回で同じ cwd の最も新しいセッションへ待たずに
 //     watch.start で渡す
 //   - daemon を起こし直しても、属する cwd と見つけたセッションが戻り、一覧と予告を繰り返さない
-//   - 名乗りの protocol が 2.42 より前の module の run には、移さず何も足さない。2.42 以上の run が
-//     名乗ると、そちらへ移る
+//   - 名乗りの protocol が 2.46 より前の module (message.match / message.buffer を読めない) の run
+//     には、移さず何も足さない。2.46 以上の run が名乗ると、そちらへ移る
 //   - 登録ごとの daemon の仕事 (移動の停止と開始、開始し直し) は順に行う。移動元の watch.stop の
 //     返事を待つ間に、(a) その登録が abort されたら移動先で開始しない、(b) 次の移動が決まったら
 //     前の移動先では開始せず次の移動先で開始する、(c) 移動先が終わって移動元へ戻ったら、移動元へは
@@ -401,7 +401,7 @@ describe('owner "cwd"', () => {
     }
   });
 
-  test("a run of a module before 2.42 is given nothing and told nothing; one of 2.42 takes it", async () => {
+  test("a run of a module before 2.46 is given nothing and told nothing; one of 2.46 takes it", async () => {
     const ctx = await startInProcessDaemon();
     const s = sessions(ctx.base);
     const firstStart = s.writeThis(S1);
@@ -412,7 +412,7 @@ describe('owner "cwd"', () => {
       await first.ask(s.name(S1, "a1"));
       const id = await register(first, s.cwd, "0ms");
       s.write(old.pid, S2);
-      expect((await old.ask(s.name(S2, "b1", { major: 2, minor: 41 }))).ok).toBe(true);
+      expect((await old.ask(s.name(S2, "b1", { major: 2, minor: 45 }))).ok).toBe(true);
       // The first process ends: nothing goes to the older module's run.
       await first.close();
       endWatchesOfEndedProcesses(ctx.daemon, [
@@ -484,10 +484,10 @@ describe('owner "cwd"', () => {
       expect(savedOf(ctx)).toMatchObject({ watches: [{ record: { id } }] });
       expect(ctx.daemon.watches.get(id)).toBeUndefined();
       expect(ctx.daemon.watches.ofCwd(s.place)).toMatchObject([{ record: { id } }]);
-      // A session of the cwd whose module is before 2.42 names itself: it
+      // A session of the cwd whose module is before 2.46 names itself: it
       // may see and stop the parked one, which no run takes.
       s.write(other.pid, S2);
-      expect((await other.ask(s.name(S2, "b1", { major: 2, minor: 41 }))).ok).toBe(true);
+      expect((await other.ask(s.name(S2, "b1", { major: 2, minor: 45 }))).ok).toBe(true);
       expect(await other.ask({ op: "watch_status" })).toMatchObject({ watches: [{ id }] });
       expect(await other.ask({ op: "watch_abort", id })).toMatchObject({ ok: true, id });
       expect(await other.ask({ op: "watch_status" })).toMatchObject({ watches: [] });

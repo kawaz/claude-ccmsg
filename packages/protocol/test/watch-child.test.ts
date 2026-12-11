@@ -17,6 +17,15 @@ const start = {
   cwd: "/work",
   dir: "/state/watch/p1",
   boundary: "line",
+  match: {
+    ignores: [],
+    masks: [],
+    scopes: [],
+    patterns: ["."],
+    changed: true,
+    before: 0,
+    after: 0,
+  },
   state: { runs: 0 },
 } as const;
 
@@ -30,8 +39,16 @@ describe("WatchChildRequestLineSchema", () => {
     ).toBe(true);
   });
 
-  test("stop and forget read with their fields", () => {
+  test("a start reads with the hash of the message selected last, or none", () => {
+    expect(
+      parseWith(WatchChildRequestLineSchema, line({ ...start, hash: "f".repeat(64) })).ok,
+    ).toBe(true);
+    expect(parseWith(WatchChildRequestLineSchema, line({ ...start, hash: "f" })).ok).toBe(false);
+  });
+
+  test("stop, sent and forget read with their fields", () => {
     expect(parseWith(WatchChildRequestLineSchema, line({ op: "stop", id: "w1" })).ok).toBe(true);
+    expect(parseWith(WatchChildRequestLineSchema, line({ op: "sent", id: "w1" })).ok).toBe(true);
     expect(
       parseWith(WatchChildRequestLineSchema, line({ op: "forget", id: "w1", dir: "/d" })).ok,
     ).toBe(true);
@@ -49,6 +66,13 @@ describe("WatchChildRequestLineSchema", () => {
     ["a fractional run timeout", { ...start, run_timeout_ms: 1.5 }],
     ["a state that is not an object", { ...start, state: [1] }],
     ["a field it does not know", { ...start, notify: "changed" }],
+    ["a start without its match", { ...start, match: undefined }],
+    [
+      "a match without a field (the module fills them all)",
+      { ...start, match: { ...start.match, changed: undefined } },
+    ],
+    ["a match of a negative before", { ...start, match: { ...start.match, before: -1 } }],
+    ["a sent without its id", { op: "sent" }],
     ["a forget without its dir", { op: "forget", id: "w1" }],
   ] as const) {
     test(`refused: ${name}`, () => {
@@ -97,6 +121,20 @@ describe("WatchChildEventLineSchema", () => {
         stderr_head: "e\n",
       },
     ],
+    [
+      "a message with the messages before it, that joins the notice before",
+      {
+        ev: "message",
+        id: "w1",
+        at: 2,
+        bytes: 3,
+        hash,
+        body: { text: "hit" },
+        before: [{ at: 1, bytes: 1, body: { text: "b" } }],
+        joins: true,
+      },
+    ],
+    ["an after", { ev: "after", id: "w1", at: 1, bytes: 1, body: { text: "a" } }],
     ["start_failed", { ev: "start_failed", id: "w1", at: 1, error: "ENOENT" }],
     ["refused without an id", { ev: "refused", reason: "not a request" }],
   ] as const) {
@@ -112,6 +150,14 @@ describe("WatchChildEventLineSchema", () => {
       parseWith(
         WatchChildEventLineSchema,
         line({ ...message, body: { text: "x", file: "/f", kept_bytes: 1 } }),
+      ).ok,
+    ).toBe(false);
+    // joins is there only when it joins; an after has no hash.
+    expect(parseWith(WatchChildEventLineSchema, line({ ...message, joins: false })).ok).toBe(false);
+    expect(
+      parseWith(
+        WatchChildEventLineSchema,
+        line({ ev: "after", id: "w1", at: 1, bytes: 1, hash, body: { text: "a" } }),
       ).ok,
     ).toBe(false);
   });

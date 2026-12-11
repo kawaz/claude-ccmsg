@@ -1,9 +1,10 @@
 // What the watch child (`ccmsg sidecar watch`, DR-0077 §15) does to a run's
 // output, as it comes in chunks: strip ANSI escapes (AnsiStripper), cut the
-// standard output into pieces by the boundary (PieceCutter), keep each piece
-// in memory or, past WATCH_INLINE_MAX_BYTES, in a file of at most
-// WATCH_FILE_MAX_BYTES (PieceSink), hash the piece trimmed (TrimmedHash), and
-// keep the first lines of the standard error (StderrHead).
+// standard output into messages by the boundary (PieceCutter), keep each
+// message in memory or, past WATCH_INLINE_MAX_BYTES, in a file of at most
+// WATCH_FILE_MAX_BYTES, with the text to judge it by (PieceSink), and keep
+// the first lines of the standard error (StderrHead). Which messages are
+// told is watch-match.ts's.
 //
 // Each takes text as it arrives, split anywhere: inside a line, inside an
 // escape sequence. A character split between two reads is whole by then
@@ -127,70 +128,14 @@ export class AnsiStripper {
   }
 }
 
-// --- the hash ----------------------------------------------------------------
-
-/** Whitespace as String.prototype.trim takes it (the same set as `\s`). */
-const WHITESPACE = /\s/;
-const NON_WHITESPACE = /\S/;
-
-/** How much whitespace text a pending run gives the hash at once. */
-const PENDING_FEED_CHARS = 64 * 1024;
-
-/** The SHA-256 (hex) of text that comes in chunks, taken as if the whole
- * text were trimmed first. Leading whitespace is dropped; whitespace after
- * the last other character so far is held, as runs of one character, until
- * another character shows it is inside the text. Held runs take memory by
- * how many times the character changes, not by their length. */
-export class TrimmedHash {
-  private readonly hasher = crypto.createHash("sha256");
-  private started = false;
-  private pending: { char: string; count: number }[] = [];
-
-  push(text: string): void {
-    let rest = text;
-    if (!this.started) {
-      const first = rest.search(NON_WHITESPACE);
-      if (first < 0) return;
-      this.started = true;
-      rest = rest.slice(first);
-    }
-    let last = rest.length - 1;
-    while (last >= 0 && WHITESPACE.test(rest.charAt(last))) last--;
-    if (last >= 0) {
-      this.feedPending();
-      this.hasher.update(rest.slice(0, last + 1), "utf8");
-    }
-    this.hold(rest.slice(last + 1));
-  }
-
-  digest(): string {
-    return this.hasher.digest("hex");
-  }
-
-  private hold(whitespace: string): void {
-    for (const char of whitespace) {
-      const run = this.pending.at(-1);
-      if (run !== undefined && run.char === char) run.count++;
-      else this.pending.push({ char, count: 1 });
-    }
-  }
-
-  private feedPending(): void {
-    for (const { char, count } of this.pending) {
-      for (let left = count; left > 0; left -= PENDING_FEED_CHARS) {
-        this.hasher.update(char.repeat(Math.min(left, PENDING_FEED_CHARS)), "utf8");
-      }
-    }
-    this.pending = [];
-  }
-}
-
 // --- one piece ---------------------------------------------------------------
 
-/** A piece as it goes into a `message` line. */
+/** A message as it is cut: its size, its body as a line carries it, and
+ * the text to judge it by (`match`): its first WATCH_FILE_MAX_BYTES, the
+ * part the file keeps and the agent can read. */
 export interface FinishedPiece {
   readonly bytes: number;
-  readonly hash: string;
+  readonly text: string;
   readonly body: WatchBody;
 }
 
@@ -212,17 +157,20 @@ export function spillFileName(id: string, now: Date): string {
   return `${id}-${stamp}-${crypto.randomBytes(4).toString("hex")}.txt`;
 }
 
-/** One piece of output, as it grows: in memory while it fits
+/** One message of output, as it grows: in memory while it fits
  * WATCH_INLINE_MAX_BYTES, then in a file (mode 0600) that keeps its first
  * WATCH_FILE_MAX_BYTES, cut at a character's end. Every byte counts towards
- * `bytes` and the hash, kept or not. A file that cannot be made or written
- * keeps what it has so far, and `kept_bytes` says how much that is.
+ * `bytes`, kept or not. A file that cannot be made or written keeps what it
+ * has so far, and `kept_bytes` says how much that is. The text to judge it
+ * by is its first WATCH_FILE_MAX_BYTES, held in memory whatever the file
+ * kept.
  *
  * Design rationale: the file is written with blocking calls. The child does
  * nothing else that waits on it, a write is at most a chunk of the pipe, and
  * the order of the writes is then the order of the output without a queue. */
 export class PieceSink {
-  private readonly hash = new TrimmedHash();
+  private judged: string[] = [];
+  private judgedBytes = 0;
   private parts: string[] = [];
   private memoryBytes = 0;
   private total = 0;
@@ -239,7 +187,7 @@ export class PieceSink {
     if (text === "") return;
     const size = Buffer.byteLength(text, "utf8");
     this.total += size;
-    this.hash.push(text);
+    this.judge(text, size);
     if (this.file === undefined) {
       if (this.memoryBytes + size <= WATCH_INLINE_MAX_BYTES) {
         this.parts.push(text);
@@ -256,16 +204,32 @@ export class PieceSink {
   }
 
   finish(): FinishedPiece {
-    const hash = this.hash.digest();
+    const text = this.judged.join("");
     if (this.file === undefined) {
-      return { bytes: this.total, hash, body: { text: this.parts.join("") } };
+      return { bytes: this.total, text, body: { text: this.parts.join("") } };
     }
     if (this.file.fd !== undefined) fs.closeSync(this.file.fd);
     return {
       bytes: this.total,
-      hash,
+      text,
       body: { file: this.file.path, kept_bytes: this.file.kept },
     };
+  }
+
+  /** Hold `text` (`size` bytes) to judge by, up to WATCH_FILE_MAX_BYTES,
+   * cut at a character's end. */
+  private judge(text: string, size: number): void {
+    const room = WATCH_FILE_MAX_BYTES - this.judgedBytes;
+    if (room <= 0) return;
+    if (size <= room) {
+      this.judged.push(text);
+      this.judgedBytes += size;
+      return;
+    }
+    // encodeInto reads whole characters only, so the cut is at one's end.
+    const { read, written } = new TextEncoder().encodeInto(text, new Uint8Array(room));
+    this.judged.push(text.slice(0, read));
+    this.judgedBytes += written;
   }
 
   private spill(): void {
@@ -321,7 +285,7 @@ export interface CutterOptions {
   readonly timers?: Timers;
 }
 
-/** Cuts a run's standard output, ANSI escapes stripped, into pieces by its
+/** Cuts a run's standard output, ANSI escapes stripped, into messages by its
  * boundary (DR-0077 §4):
  *
  * - `line`: a piece per line, its newline kept. What follows the last

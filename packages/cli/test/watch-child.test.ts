@@ -18,6 +18,7 @@ import {
   WATCH_INLINE_MAX_BYTES,
   WatchChildEventLineSchema,
   type WatchChildEvent,
+  type WatchChildMatch,
   type WatchChildRequest,
   type WatchStartRequest,
 } from "@ccmsg/protocol";
@@ -140,6 +141,18 @@ function isGone(pid: number): boolean {
   return stat === "" || stat.startsWith("Z");
 }
 
+/** A match that selects every message, the same or empty too: each
+ * message the run's output is cut into comes as it was cut. */
+const EVERY_MESSAGE: WatchChildMatch = {
+  ignores: [],
+  masks: [],
+  scopes: [],
+  patterns: [],
+  changed: false,
+  before: 0,
+  after: 0,
+};
+
 function startOf(
   dir: string,
   id: string,
@@ -153,13 +166,14 @@ function startOf(
     cwd: dir,
     dir: path.join(dir, "watch"),
     boundary: "run",
+    match: EVERY_MESSAGE,
     state: { id },
     ...more,
   };
 }
 
 /** The text of a message's body, read from its file when it is in one. */
-function bodyText(event: EventOf<"message">): string {
+function bodyText(event: EventOf<"message"> | EventOf<"after">): string {
   return "text" in event.body ? event.body.text : fs.readFileSync(event.body.file, "utf8");
 }
 
@@ -237,7 +251,7 @@ describe("pieces (§4, §5)", () => {
     expect(fs.statSync(over.body.file).mode & 0o777).toBe(0o600);
   });
 
-  test("run: past 5 MiB the file keeps 5 MiB; bytes and the hash are of all of it", async () => {
+  test("run: past 5 MiB the file keeps 5 MiB, and the hash is of that; bytes are of all of it", async () => {
     const dir = tmpDir("ccmsg-wc-");
     const child = inProcess();
     const size = 6 * 1024 * 1024;
@@ -246,7 +260,7 @@ describe("pieces (§4, §5)", () => {
     child.end();
     await child.done;
     expect(big.bytes).toBe(size);
-    expect(big.hash).toBe(sha256("y".repeat(size)));
+    expect(big.hash).toBe(sha256("y".repeat(WATCH_FILE_MAX_BYTES)));
     if (!("file" in big.body)) throw new Error("not in a file");
     expect(big.body.kept_bytes).toBe(WATCH_FILE_MAX_BYTES);
     expect(fs.statSync(big.body.file).size).toBe(WATCH_FILE_MAX_BYTES);
@@ -290,6 +304,96 @@ describe("pieces (§4, §5)", () => {
     expect(exit.code).toBe(4);
     expect(exit.stderr_head).toBe(Array.from({ length: 10 }, (_, i) => `e${String(i)}\n`).join(""));
     expect(child.of("message", "w1").map(bodyText)).toEqual(["out\n"]);
+  });
+});
+
+describe("match (§4): the child tells only the messages it selects", () => {
+  const DEFAULT: WatchChildMatch = { ...EVERY_MESSAGE, patterns: ["."], changed: true };
+
+  test("the default: an empty message and a repeat of the one selected last are not told; the start's hash is the first compared", async () => {
+    const dir = tmpDir("ccmsg-wc-");
+    const child = inProcess();
+    child.send(
+      startOf(dir, "w1", "printf 'a\\nb\\nb\\n\\na\\n'", {
+        boundary: "line",
+        match: DEFAULT,
+        hash: sha256("a"),
+      }),
+    );
+    await child.next("exit", "w1");
+    child.end();
+    await child.done;
+    expect(child.of("message", "w1").map(bodyText)).toEqual(["b\n", "a\n"]);
+    expect(child.of("message", "w1").map((m) => m.hash)).toEqual([sha256("b"), sha256("a")]);
+  });
+
+  test("before and after: the messages around a selected one go with it", async () => {
+    const dir = tmpDir("ccmsg-wc-");
+    const child = inProcess();
+    child.send(
+      startOf(dir, "w1", "printf 'x\\nw\\nHIT 1\\ny\\nz\\n'", {
+        boundary: "line",
+        match: { ...DEFAULT, patterns: ["HIT"], before: 1, after: 1 },
+      }),
+    );
+    await child.next("exit", "w1");
+    child.end();
+    await child.done;
+    const message = await child.next("message", "w1");
+    expect(bodyText(message)).toBe("HIT 1\n");
+    expect(message.before?.map((p) => p.body)).toEqual([{ text: "w\n" }]);
+    expect(message.joins).toBeUndefined();
+    expect(child.of("after", "w1").map((a) => a.body)).toEqual([{ text: "y\n" }]);
+    // The order on the line: the message, then what was added after it, then the exit.
+    expect(child.events.filter((e) => "id" in e && e.id === "w1").map((e) => e.ev)).toEqual([
+      "started",
+      "message",
+      "after",
+      "exit",
+    ]);
+  });
+
+  test("sent: the messages after it are not added to the notice that went out", async () => {
+    const dir = tmpDir("ccmsg-wc-");
+    const gate = path.join(dir, "gate");
+    expect(Bun.spawnSync(["mkfifo", gate]).exitCode).toBe(0);
+    const child = inProcess();
+    const cmd = `printf 'HIT 1\\na\\n'; read x < '${gate}'; printf 'b\\nHIT 2\\n'`;
+    child.send(
+      startOf(dir, "w1", cmd, {
+        boundary: "line",
+        match: { ...DEFAULT, patterns: ["HIT"], before: 1, after: 5 },
+      }),
+    );
+    await child.next("after", "w1");
+    child.send({ op: "sent", id: "w1" });
+    // The lines are taken in order: once a later one was acted on, so was the sent.
+    child.send(startOf(dir, "probe", "true"));
+    await child.next("started", "probe");
+    await fs.promises.writeFile(gate, "go\n");
+    await child.next("exit", "w1");
+    child.end();
+    await child.done;
+    expect(child.of("after", "w1").map(bodyText)).toEqual(["a\n"]);
+    const second = await child.next("message", "w1", 1);
+    expect(bodyText(second)).toBe("HIT 2\n");
+    expect(second.joins).toBeUndefined();
+    expect(second.before?.map((p) => p.body)).toEqual([{ text: "b\n" }]);
+  });
+
+  test("a regular expression that does not compile: start_failed, naming it, and nothing run", async () => {
+    const dir = tmpDir("ccmsg-wc-");
+    const child = inProcess();
+    const marker = path.join(dir, "ran");
+    child.send(
+      startOf(dir, "w1", `touch '${marker}'`, { match: { ...DEFAULT, masks: ["(?i:ok)", "[(]"] } }),
+    );
+    const failed = await child.next("start_failed", "w1");
+    expect(failed.error).toContain("message.match.masks[1]");
+    child.end();
+    await child.done;
+    expect(child.events.filter((e) => "id" in e && e.id === "w1")).toEqual([failed]);
+    expect(fs.existsSync(marker)).toBe(false);
   });
 });
 

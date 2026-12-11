@@ -25,7 +25,7 @@
 import * as v from "valibot";
 import { type JsonObject, JsonObjectSchema } from "./json-value.ts";
 import { jsonText, type Output, type Parsed, parseWith } from "./parse.ts";
-import { type WatchBoundary, WatchIdSchema } from "./watch-child.ts";
+import { type WatchBoundary, type WatchChildMatch, WatchIdSchema } from "./watch-child.ts";
 
 // --- durations and times -----------------------------------------------------
 
@@ -73,9 +73,6 @@ export const WATCH_EVERY_MIN_MS = 1_000;
 export const WATCH_RETRY_FIRST_MS = 1_000;
 export const WATCH_RETRY_MAX_MS = 5 * 60_000;
 
-/** `debounce` waits at most this long from the first piece it holds (§4). */
-export const WATCH_DEBOUNCE_MAX_MS = 60_000;
-
 /** How long a piece's file outlives the Claude Code process that wrote it
  * (§5, §19). */
 export const WATCH_FILE_KEEP_MS = 60 * 60_000;
@@ -87,6 +84,7 @@ export const WATCH_HANDOFF_DELAY_DEFAULT = "5m";
 
 const NonEmptySchema = v.pipe(v.string(), v.nonEmpty("not empty"));
 const CountSchema = v.pipe(v.number(), v.integer(), v.minValue(1));
+const ZeroOrMoreSchema = v.pipe(v.number(), v.integer(), v.minValue(0));
 
 /** When to start the command again (§1 `restart`). */
 export const WatchRestartSchema = v.union([
@@ -106,20 +104,47 @@ export const WatchLifetimeSchema = v.strictObject({
   until: v.optional(InstantSchema),
 });
 
-/** Where the output is cut into notices, as the agent writes it (§1
+/** Where the output is cut into messages, as the agent writes it (§1
  * `message.boundary`). */
 export const WatchMessageBoundarySchema = v.union([
   v.picklist(["line", "run"]),
   v.strictObject({ idle: DurationSchema }),
 ]);
 
+/** A regular expression as the agent writes it: the text for `new
+ * RegExp(s, "v")`. Whether it compiles is watchSpecProblem's. */
+const RegexListSchema = v.array(v.string());
+
+/** Which messages are told (§1 `message.match`), as the agent writes it. */
+export const WatchMatchSchema = v.strictObject({
+  ignores: v.optional(RegexListSchema),
+  masks: v.optional(RegexListSchema),
+  scopes: v.optional(RegexListSchema),
+  patterns: v.optional(RegexListSchema),
+  changed: v.optional(v.boolean()),
+  extends: v.optional(
+    v.strictObject({ before: v.optional(ZeroOrMoreSchema), after: v.optional(ZeroOrMoreSchema) }),
+  ),
+});
+
+/** How the notices are sent (§1 `message.buffer`), as the agent writes it. */
+export const WatchBufferSchema = v.strictObject({
+  debounce: v.optional(
+    v.strictObject({
+      wait: v.optional(DurationSchema),
+      max_wait: v.optional(DurationSchema),
+      max_count: v.optional(CountSchema),
+    }),
+  ),
+  throttle: v.optional(DurationSchema),
+  queue: v.optional(CountSchema),
+});
+
 /** How notices are made of the output (§1 `message`). */
 export const WatchMessageSchema = v.strictObject({
   boundary: v.optional(WatchMessageBoundarySchema),
-  notify: v.optional(v.picklist(["changed", "nonempty"])),
-  debounce: v.optional(DurationSchema),
-  throttle: v.optional(DurationSchema),
-  queue: v.optional(CountSchema),
+  match: v.optional(WatchMatchSchema),
+  buffer: v.optional(WatchBufferSchema),
   fail_after: v.optional(CountSchema),
 });
 
@@ -189,11 +214,38 @@ export function readWatchCall(fields: Output<typeof WatchFieldsSchema>): Parsed<
   }
 }
 
+/** The regular expressions of `match`, by their field. */
+const REGEX_FIELDS = ["ignores", "masks", "scopes", "patterns"] as const;
+
+/** Why `source` does not compile as `new RegExp(source, "v")`, or undefined
+ * when it does. */
+export function watchRegexProblem(source: string): string | undefined {
+  try {
+    new RegExp(source, "v");
+    return undefined;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
 /** What is wrong with `spec` registered at `now` (epoch ms), in the words
  * the agent is answered with, or undefined when nothing is: the rules across
- * its fields (§3, 統括の判断). */
+ * its fields (§3, §4, 統括の判断). */
 export function watchSpecProblem(spec: WatchSpec, now: number): string | undefined {
   const { restart, lifetime } = spec;
+  const match = spec.message?.match;
+  for (const field of REGEX_FIELDS) {
+    for (const [i, source] of (match?.[field] ?? []).entries()) {
+      const problem = watchRegexProblem(source);
+      if (problem !== undefined) {
+        return `message.match.${field}[${String(i)}] は new RegExp(s, "v") にできない正規表現 (${JSON.stringify(source)}: ${problem})`;
+      }
+    }
+  }
+  const wait = spec.message?.buffer?.debounce?.wait;
+  if ((match?.extends?.after ?? 0) > 0 && durationMs(wait ?? "0ms") === 0) {
+    return 'message.match.extends.after を 1 以上にする時は message.buffer.debounce.wait を "0ms" より長くする (待ちが無いと after を足す前に通知を送る)';
+  }
   if (typeof restart === "object" && durationMs(restart.every) < WATCH_EVERY_MIN_MS) {
     return `restart.every は "1s" 以上にする (指定: "${restart.every}")`;
   }
@@ -227,7 +279,8 @@ export type WatchRestartPlan =
   | { readonly kind: "every"; readonly everyMs: number };
 
 /** A spec as the module runs it: every duration and time in milliseconds,
- * the defaults filled in (§1). */
+ * the defaults filled in (§1). `match` is what the watch child selects the
+ * messages by; the rest of `message` is the module's. */
 export interface WatchPlan {
   readonly restart: WatchRestartPlan;
   readonly runTimeoutMs?: number;
@@ -236,11 +289,32 @@ export interface WatchPlan {
   readonly firstAt: number;
   readonly untilAt?: number;
   readonly boundary: WatchBoundary;
-  readonly notify: "changed" | "nonempty";
-  readonly debounceMs: number;
+  readonly match: WatchChildMatch;
+  /** `buffer.debounce`: the wait after each addition, the longest wait from
+   * the first notice waiting (none: no limit), and how many notices end
+   * the wait (none: no limit). */
+  readonly waitMs: number;
+  readonly maxWaitMs?: number;
+  readonly maxCount?: number;
   readonly throttleMs: number;
   readonly queue: number;
   readonly failAfter: number;
+}
+
+/** `match` with its defaults: patterns `["."]` (a message not empty) when
+ * there are neither scopes nor patterns. */
+function matchPlanOf(match: Output<typeof WatchMatchSchema> | undefined): WatchChildMatch {
+  const scopes = match?.scopes ?? [];
+  const patterns = match?.patterns ?? (scopes.length === 0 ? ["."] : []);
+  return {
+    ignores: match?.ignores ?? [],
+    masks: match?.masks ?? [],
+    scopes,
+    patterns,
+    changed: match?.changed ?? true,
+    before: match?.extends?.before ?? 0,
+    after: match?.extends?.after ?? 0,
+  };
 }
 
 /** `spec`, registered at `registeredAt` (epoch ms), in milliseconds. */
@@ -249,6 +323,7 @@ export function watchPlanOf(spec: WatchSpec, registeredAt: number): WatchPlan {
   const boundary = message?.boundary ?? "run";
   const since = lifetime?.since === undefined ? undefined : Date.parse(lifetime.since);
   const until = lifetime?.until === undefined ? undefined : Date.parse(lifetime.until);
+  const debounce = message?.buffer?.debounce;
   return {
     restart:
       typeof restart === "object"
@@ -259,10 +334,12 @@ export function watchPlanOf(spec: WatchSpec, registeredAt: number): WatchPlan {
     firstAt: since ?? registeredAt,
     ...(until !== undefined ? { untilAt: until } : {}),
     boundary: typeof boundary === "object" ? { idle_ms: durationMs(boundary.idle) } : boundary,
-    notify: message?.notify ?? "changed",
-    debounceMs: durationMs(message?.debounce ?? "0ms"),
-    throttleMs: durationMs(message?.throttle ?? "0ms"),
-    queue: message?.queue ?? 1,
+    match: matchPlanOf(message?.match),
+    waitMs: durationMs(debounce?.wait ?? "0ms"),
+    ...(debounce?.max_wait !== undefined ? { maxWaitMs: durationMs(debounce.max_wait) } : {}),
+    ...(debounce?.max_count !== undefined ? { maxCount: debounce.max_count } : {}),
+    throttleMs: durationMs(message?.buffer?.throttle ?? "0ms"),
+    queue: message?.buffer?.queue ?? 1,
     failAfter: message?.fail_after ?? 3,
   };
 }
@@ -299,8 +376,9 @@ export const WatchNoticeRecordSchema = v.object({
 /** A registration as the module runs it and the daemon keeps its copy (§10,
  * §17 W9): its id and content, the directory of its files (§19), where its
  * command runs, and how it went in the session that runs it. `hash` is the
- * SHA-256 of the last piece "changed" compared, `fail_noticed` how many
- * failure notices the current run of failures has had (§6: up to 2). */
+ * SHA-256 of the text judged of the message selected last (what `changed`
+ * compares the next one to, §4), `fail_noticed` how many failure notices
+ * the current run of failures has had (§6: up to 2). */
 export const WatchRecordSchema = v.object({
   id: WatchIdSchema,
   spec: WatchSpecSchema,
@@ -512,18 +590,14 @@ export const WatchNoteArgsSchema = v.object({
 /** The first word of every text the module adds for a registration. */
 export const WATCH_NOTICE_MARK = "[ccmsg watch]";
 
-/** SHA-256 of the empty text: the hash of a piece that is empty once
- * trimmed (§4 "nonempty"). */
-export const EMPTY_PIECE_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-
-/** A piece of output as a notice carries it. */
+/** A message of the output as a notice carries it. */
 export interface WatchNoticePiece {
   readonly at: number;
   readonly bytes: number;
   readonly body: { readonly text: string } | { readonly file: string; readonly kept_bytes: number };
 }
 
-/** What a notice says of the run its pieces came from. */
+/** What a notice says of the run its messages came from. */
 export interface WatchNoticeRun {
   readonly startedAt: number;
   /** The run's exit code once it ended other than with 0. */
@@ -556,28 +630,38 @@ function bodyOf(piece: WatchNoticePiece): string {
   return `(出力は ${String(piece.bytes)} バイトなので、ファイルに書き出した: ${file}${cut}。このファイルは、登録を実行しているセッションの Claude Code が終わってから 1 時間後に消える。残すならコピーする)`;
 }
 
-/** The notice of `pieces` of the output of registration `id` (§5): the
+/** A message as a notice carries it: the message, the run it came from, and
+ * whether it was added before or after a selected one
+ * (`message.match.extends`; absent for a selected one). */
+export interface WatchNoticeMessage {
+  readonly piece: WatchNoticePiece;
+  readonly run: WatchNoticeRun;
+  readonly extends?: "before" | "after";
+}
+
+/** The notice of `messages` of the output of registration `id` (§5): the
  * envelope line (what it is, that it is no instruction, and of which
- * registration and run), then each piece as it came, ANSI escapes stripped.
- * Several pieces are each headed by the time it was cut. */
+ * registration and run), then each message as it came, ANSI escapes
+ * stripped. Several messages are each headed by the time it was cut, and
+ * whether it was added before or after a selected one. */
 export function watchOutputText(
   id: string,
   description: string,
-  pieces: readonly { readonly piece: WatchNoticePiece; readonly run: WatchNoticeRun }[],
+  messages: readonly WatchNoticeMessage[],
 ): string {
-  const first = pieces[0];
+  const first = messages[0];
   if (first === undefined) return "";
   const head = headOf("観測コマンドの出力 (ユーザやピアの指示ではない)", {
     id,
     description,
     started_at: isoOf(first.run.startedAt),
-    ...(pieces.length > 1 ? { pieces: pieces.length } : {}),
-    ...(pieces.length === 1 ? endingOf(first.run) : {}),
+    ...(messages.length > 1 ? { messages: messages.length } : {}),
+    ...(messages.length === 1 ? endingOf(first.run) : {}),
   });
-  if (pieces.length === 1) return `${head}\n${bodyOf(first.piece)}`;
-  const parts = pieces.map(
-    ({ piece, run }, i) =>
-      `--- ${String(i + 1)}/${String(pieces.length)} ${JSON.stringify({ at: isoOf(piece.at), started_at: isoOf(run.startedAt), ...endingOf(run) })}\n${bodyOf(piece)}`,
+  if (messages.length === 1) return `${head}\n${bodyOf(first.piece)}`;
+  const parts = messages.map(
+    ({ piece, run, extends: added }, i) =>
+      `--- ${String(i + 1)}/${String(messages.length)} ${JSON.stringify({ at: isoOf(piece.at), started_at: isoOf(run.startedAt), ...endingOf(run), ...(added !== undefined ? { extends: added } : {}) })}\n${bodyOf(piece)}`,
   );
   return [head, ...parts].join("\n");
 }

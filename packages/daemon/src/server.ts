@@ -3901,7 +3901,7 @@ async function nameModuleRun(
   // of the agents poll tells.
   daemon.agentsRound?.live.add(run.sid);
   void refreshProcessEnded(daemon.sessionStatus, daemon.sessions, daemon.log);
-  void startMovedWatches(daemon, runner);
+  void startMovedWatches(daemon, runner, takesWatches(req.protocol));
   handOverCwdWatches(daemon);
   // Asked at every name (DR-0071 Q5): a daemon started again has none of the
   // facts the module sent before.
@@ -4136,13 +4136,18 @@ async function stopWatch(
 
 /** The module run `runner` was named, or is a run a parked registration
  * may go to: the registrations its process ran under an earlier load of the
- * module, and the parked ones it takes (movedTo), are its now, and it is
- * asked to start each (watch.start, §18). One it could not be asked of is
- * parked again, for the next name or the next round of the agents poll. */
-async function startMovedWatches(daemon: Daemon, runner: WatchRunner): Promise<void> {
+ * module, and the parked ones it takes (movedTo, none when its module does
+ * not take them, takesWatches), are its now, and it is asked to start each
+ * (watch.start, §18). One it could not be asked of is parked again, for the
+ * next name or the next round of the agents poll. */
+async function startMovedWatches(
+  daemon: Daemon,
+  runner: WatchRunner,
+  takesParked: boolean,
+): Promise<void> {
   await Promise.all(
     daemon.watches
-      .movedTo(runner)
+      .movedTo(runner, { takesParked })
       .map((entry) =>
         queueWatchOp(daemon, entry.record.id, () => startWatchIn(daemon, runner, entry.record.id)),
       ),
@@ -4219,18 +4224,23 @@ function activityOf(daemon: Daemon, sid: string): WatchActivity {
   return "unknown";
 }
 
-/** The first protocol whose module takes an `owner: "cwd"` registration:
- * it knows watch.stop's `"moved"` and watch.note (DR-0077 §18). */
-const WATCH_CWD_PROTOCOL = { major: 2, minor: 42 } as const;
+/** The first protocol whose module takes a registration it did not make
+ * itself (another process's of its session, one of its cwd moved to it): it
+ * reads `message.match` and `message.buffer` (DR-0077 §1), and knows
+ * watch.stop's `"moved"` and watch.note (§18). */
+const WATCH_MODULE_PROTOCOL = { major: 2, minor: 46 } as const;
 
-/** Whether a module that named `protocol` may take an `owner: "cwd"`
- * registration. One of an earlier version would not stop it when it moves
- * on, and would run it beside the session it moved to. */
-function takesCwdWatches(protocol: ProtocolVersion | undefined): boolean {
+/** Whether a module that named `protocol` may take a registration it did
+ * not make itself. One of an earlier version refuses a record whose spec
+ * has `match` or `buffer` (its schema does not know them), and the
+ * registration would stay bound to a run that does not run it; and one
+ * before 2.42 would not stop an `owner: "cwd"` one when it moves on, and
+ * would run it beside the session it moved to. */
+function takesWatches(protocol: ProtocolVersion | undefined): boolean {
   return (
     protocol !== undefined &&
-    protocol.major === WATCH_CWD_PROTOCOL.major &&
-    protocol.minor >= WATCH_CWD_PROTOCOL.minor
+    protocol.major === WATCH_MODULE_PROTOCOL.major &&
+    protocol.minor >= WATCH_MODULE_PROTOCOL.minor
   );
 }
 
@@ -4245,7 +4255,7 @@ function handOverCwdWatches(daemon: Daemon): void {
   for (const conn of daemon.connections) {
     const runner = conn.moduleRun;
     if (runner === undefined || !daemon.watches.isCurrent(runner)) continue;
-    if (!takesCwdWatches(conn.moduleProtocol)) continue;
+    if (!takesWatches(conn.moduleProtocol)) continue;
     if (liveRunOf(daemon, runner) === undefined) continue;
     const cwd = moduleCwdOf(conn);
     if (cwd !== "") runs.push({ runner, cwd });
@@ -4340,11 +4350,12 @@ function handOverParkedWatches(daemon: Daemon): void {
     for (const conn of daemon.connections) {
       const runner = conn.moduleRun;
       if (runner?.sid !== sid || !daemon.watches.isCurrent(runner)) continue;
+      if (!takesWatches(conn.moduleProtocol)) continue;
       if (liveRunOf(daemon, runner) === undefined) continue;
       runners.push(runner);
     }
     runners.sort((a, b) => a.owner.startedAt - b.owner.startedAt);
-    for (const runner of runners) void startMovedWatches(daemon, runner);
+    for (const runner of runners) void startMovedWatches(daemon, runner, true);
   }
 }
 

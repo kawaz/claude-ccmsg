@@ -8,8 +8,9 @@
 //   `status` are the daemon's to answer.
 // - The command runs in the watch child (`ccmsg sidecar watch`, §15), one
 //   child for the load, opened when the first registration starts and again
-//   after it ended. Its lines go to each registration's judge
-//   (watch-judge.ts), which decides what is told.
+//   after it ended. The child selects the messages to tell (`match`); its
+//   lines go to each registration's judge (watch-judge.ts), which gathers
+//   them into notices and sends them (`buffer`).
 // - Notices go into the main conversation the way agy's responses do
 //   (conversation-append.ts, §16): with a wake for the output, the failures
 //   and the recovery, without one for the text that a registration ended.
@@ -182,12 +183,14 @@ async function startFailed($: Engine, state: WatchHost, id: string, error: strin
 
 /** Write `request` to a watch child: a start to the child new runs start
  * on (opened when there is none), a stop or a forget to the child the
- * registration's run is on (or that one). A start that cannot be written is
- * a run that did not start, and the child that refused it is left behind
- * (no more runs start on it). Other refusals are logged. */
+ * registration's run is on (or that one), a sent to the child the run is on
+ * only. A start that cannot be written is a run that did not start, and the
+ * child that refused it is left behind (no more runs start on it). Other
+ * refusals are logged. */
 async function toChild($: Engine, state: WatchHost, request: WatchChildRequest): Promise<void> {
   const holding =
     request.op === "start" ? undefined : state.watch.children.find((c) => c.runs.has(request.id));
+  if (request.op === "sent" && holding === undefined) return;
   const child = holding ?? (await watchChild($, state));
   if (child === undefined) {
     if (request.op === "start") {
@@ -234,11 +237,16 @@ function judgeHost($: Engine, state: WatchHost, recordOf: () => WatchRecord): Ju
         dir: record.dir,
         boundary: plan.boundary,
         ...(plan.runTimeoutMs !== undefined ? { run_timeout_ms: plan.runTimeoutMs } : {}),
+        match: plan.match,
+        ...(record.hash !== undefined ? { hash: record.hash } : {}),
         state: watchStatusOf(record),
       });
     },
     stop: (id) => {
       void toChild($, state, { op: "stop", id });
+    },
+    sent: (id) => {
+      void toChild($, state, { op: "sent", id });
     },
     notify: async (text) => {
       const sid = state.sid ?? (await $.session.id());

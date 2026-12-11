@@ -3,19 +3,22 @@
 //
 // The module holds the child open (`$.process.open`) and writes one request
 // a line to its standard input: run a registration's `cmd` once (`start`),
-// stop that run (`stop`), or stop it and remove the registration's state
-// file (`forget`). The child writes one event a line to its standard output:
-// a run started, one piece of its output (`message`), how it ended, or why a
-// line was refused. Every line names the registration (`id`), so one child
+// stop that run (`stop`), say the notice it was adding to went out (`sent`),
+// or stop it and remove the registration's state file (`forget`). The child
+// writes one event a line to its standard output: a run started, a message
+// of its output selected to be told (`message`, with the messages before it
+// that go with it), one added after it (`after`), how the run ended, or why
+// a line was refused. Every line names the registration (`id`), so one child
 // can run the commands of any number of registrations, one run of each at a
 // time.
 //
-// The child decides nothing (DR-0077 W3): when to start a run, whether a
-// piece is worth telling the agent, and what a failure means are the
-// module's. What the child does is mechanical: it cuts the standard output
-// into pieces by the boundary it is given, strips ANSI escapes, keeps a
-// piece over WATCH_INLINE_MAX_BYTES in a file, hashes the piece, and stops
-// the command's process group.
+// The child cuts the standard output into messages by the boundary it is
+// given, strips ANSI escapes, keeps a message over WATCH_INLINE_MAX_BYTES in
+// a file, and stops the command's process group. It also selects the
+// messages to tell by `match` (DR-0077 §4, W3): a regular expression of the
+// agent's that never ends stops the child, not the module. When to start a
+// run, how the notices are sent (`buffer`), and what a failure means are the
+// module's.
 //
 // The hooks module bundles this file, so it imports nothing but valibot,
 // parse.ts and json-value.ts.
@@ -27,16 +30,17 @@ import { jsonText, type Output } from "./parse.ts";
  * its `cmd` (DR-0077 §10). */
 export const WATCH_STATE_ENV = "CCMSG_WATCH_STATE";
 
-/** A piece of at most this many bytes (UTF-8, ANSI escapes stripped) is
+/** A message of at most this many bytes (UTF-8, ANSI escapes stripped) is
  * carried in its `message` line; a longer one is kept in a file (§5). */
 export const WATCH_INLINE_MAX_BYTES = 32 * 1024;
 
-/** A piece's file keeps at most this many bytes; the rest is dropped, and
- * the `message` line says how much was kept (§5). */
+/** A message's file keeps at most this many bytes; the rest is dropped, and
+ * the `message` line says how much was kept (§5). `match` judges a message
+ * by as much of it, the part the agent can read. */
 export const WATCH_FILE_MAX_BYTES = 5 * 1024 * 1024;
 
 /** With an `idle` boundary, output that does not pause is cut this long
- * after its piece began (§1 `message.boundary`). */
+ * after its message began (§1 `message.boundary`). */
 export const WATCH_IDLE_CUT_MAX_MS = 60_000;
 
 /** How much of the standard error an `exit` line carries: its first lines,
@@ -62,7 +66,7 @@ const PositiveMsSchema = v.pipe(v.number(), v.integer(), v.minValue(1));
 const EpochMsSchema = v.pipe(v.number(), v.integer(), v.minValue(0));
 const ByteCountSchema = v.pipe(v.number(), v.integer(), v.minValue(0));
 
-/** Where the standard output is cut into pieces (§1 `message.boundary`):
+/** Where the standard output is cut into messages (§1 `message.boundary`):
  * after every line, after it paused for `idle_ms` (never inside a line), or
  * once for the whole run, when it ended. */
 export const WatchBoundarySchema = v.union([
@@ -78,12 +82,40 @@ const WatchStateSchema = v.lazy((input) =>
   Array.isArray(input) ? v.never("the state is an object") : JsonObjectSchema,
 );
 
+const Sha256Schema = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/, "a SHA-256 in hex"));
+const ZeroOrMoreSchema = v.pipe(v.number(), v.integer(), v.minValue(0));
+
+/** Which messages are told (§1 `message.match`), every field filled by the
+ * module (the defaults of watchPlanOf): each regular expression is the
+ * agent's text, for `new RegExp(s, "v")`. A message is dropped when an
+ * `ignores` one matches it anywhere. Its copy to judge by has each `masks`
+ * one's matches made empty; `scopes`, when there are any, collect their
+ * matches out of that copy, and a message none of them match is not
+ * selected. It is selected when a `patterns` one matches the text judged
+ * (the collected matches, or the masked copy), when there are any; and,
+ * with `changed`, when the text judged, trimmed, differs from that of the
+ * message selected last. Up to `before` messages before a selected one,
+ * and up to `after` after it, go with it (none dropped by `ignores`). */
+export const WatchChildMatchSchema = v.strictObject({
+  ignores: v.array(v.string()),
+  masks: v.array(v.string()),
+  scopes: v.array(v.string()),
+  patterns: v.array(v.string()),
+  changed: v.boolean(),
+  before: ZeroOrMoreSchema,
+  after: ZeroOrMoreSchema,
+});
+export type WatchChildMatch = Output<typeof WatchChildMatchSchema>;
+
 /** `start`: run `cmd` once, with `/bin/sh -c`, in `cwd`, in its own process
  * group, its standard input empty. Before it starts, `state` is written to
  * the registration's state file (watchStatePath(dir, id), mode 0600), named
- * to the command by WATCH_STATE_ENV. A piece too long for its line is kept
+ * to the command by WATCH_STATE_ENV. A message too long for its line is kept
  * in a file under `dir`. `run_timeout_ms`, when given, stops the run that
- * long after it started. Refused while a run of the same `id` is on. */
+ * long after it started. Its messages are selected by `match`, `hash` the
+ * SHA-256 of the text judged of the one selected last (none yet: absent).
+ * Refused while a run of the same `id` is on; a `match` whose regular
+ * expression does not compile is a run that did not start. */
 export const WatchStartRequestSchema = v.strictObject({
   op: v.literal("start"),
   id: WatchIdSchema,
@@ -92,6 +124,8 @@ export const WatchStartRequestSchema = v.strictObject({
   dir: AbsolutePathSchema,
   boundary: WatchBoundarySchema,
   run_timeout_ms: v.optional(PositiveMsSchema),
+  match: WatchChildMatchSchema,
+  hash: v.optional(Sha256Schema),
   state: WatchStateSchema,
 });
 export type WatchStartRequest = Output<typeof WatchStartRequestSchema>;
@@ -100,6 +134,15 @@ export type WatchStartRequest = Output<typeof WatchStartRequestSchema>;
  * Its `exit` line says it was stopped (`killed_by: "stop"`). */
 export const WatchStopRequestSchema = v.strictObject({
   op: v.literal("stop"),
+  id: WatchIdSchema,
+});
+
+/** `sent`: the notice the run of `id` was adding to went out (the module's
+ * `buffer` ended its wait). The messages after it are added to it no more:
+ * a message selected next begins a new notice, with the messages before it.
+ * Nothing when no run of `id` is on. */
+export const WatchSentRequestSchema = v.strictObject({
+  op: v.literal("sent"),
   id: WatchIdSchema,
 });
 
@@ -115,6 +158,7 @@ export const WatchForgetRequestSchema = v.strictObject({
 export const WatchChildRequestSchema = v.variant("op", [
   WatchStartRequestSchema,
   WatchStopRequestSchema,
+  WatchSentRequestSchema,
   WatchForgetRequestSchema,
 ]);
 export type WatchChildRequest = Output<typeof WatchChildRequestSchema>;
@@ -136,28 +180,52 @@ export const WatchStartedEventSchema = v.strictObject({
   state_path: AbsolutePathSchema,
 });
 
-/** A piece's text: in the line, or in a file of which `kept_bytes` bytes
- * were kept (fewer than the piece's `bytes` when it was cut short). */
+/** A message's text: in the line, or in a file of which `kept_bytes` bytes
+ * were kept (fewer than the message's `bytes` when it was cut short). */
 export const WatchBodySchema = v.union([
   v.strictObject({ text: v.string() }),
   v.strictObject({ file: AbsolutePathSchema, kept_bytes: ByteCountSchema }),
 ]);
 export type WatchBody = Output<typeof WatchBodySchema>;
 
-/** `message`: one piece of the run's standard output, cut at `at`: its
- * size (`bytes`, UTF-8, ANSI escapes stripped), the SHA-256 (hex) of its
- * text with ANSI escapes stripped and trimmed (what `notify: "changed"`
- * compares, §4), and its text. A run's pieces come between its `started`
- * and its `exit`, in order. */
+/** A message of the run's standard output, cut at `at`: its size (`bytes`,
+ * UTF-8, ANSI escapes stripped, what was dropped past WATCH_FILE_MAX_BYTES
+ * counted) and its text. */
+export const WatchPieceSchema = v.strictObject({
+  at: EpochMsSchema,
+  bytes: ByteCountSchema,
+  body: WatchBodySchema,
+});
+export type WatchPiece = Output<typeof WatchPieceSchema>;
+
+/** `message`: a message selected to be told (§4), with `hash`, the SHA-256
+ * (hex) of its text judged, trimmed (what `changed` compares the next one
+ * to). `before`: the messages before it that go with it (`extends.before`),
+ * oldest first, absent when none. `joins`: it adds to the notice of the
+ * message selected before it, whose `after` were still being added, and
+ * begins no new one (absent: it begins one). A run's messages come between
+ * its `started` and its `exit`, in order. */
 export const WatchMessageEventSchema = v.strictObject({
   ev: v.literal("message"),
   id: WatchIdSchema,
   at: EpochMsSchema,
   bytes: ByteCountSchema,
-  hash: v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/, "a SHA-256 in hex")),
+  hash: Sha256Schema,
   body: WatchBodySchema,
+  before: v.optional(v.array(WatchPieceSchema)),
+  joins: v.optional(v.literal(true)),
 });
 export type WatchMessageEvent = Output<typeof WatchMessageEventSchema>;
+
+/** `after`: a message after a selected one, added to its notice
+ * (`extends.after`). */
+export const WatchAfterEventSchema = v.strictObject({
+  ev: v.literal("after"),
+  id: WatchIdSchema,
+  at: EpochMsSchema,
+  bytes: ByteCountSchema,
+  body: WatchBodySchema,
+});
 
 /** `exit`: the run of `id` ended at `at`: the shell's exit code, or the
  * signal it ended by; whether the child stopped it (`killed_by`: its
@@ -174,9 +242,9 @@ export const WatchExitEventSchema = v.strictObject({
 });
 export type WatchExitEvent = Output<typeof WatchExitEventSchema>;
 
-/** `start_failed`: the run of `id` did not start (its state file could not
- * be written, or the shell could not be spawned): no `started` and no
- * `exit` come for it. */
+/** `start_failed`: the run of `id` did not start (a regular expression of
+ * its `match` did not compile, its state file could not be written, or the
+ * shell could not be spawned): no `started` and no `exit` come for it. */
 export const WatchStartFailedEventSchema = v.strictObject({
   ev: v.literal("start_failed"),
   id: WatchIdSchema,
@@ -197,6 +265,7 @@ export const WatchRefusedEventSchema = v.strictObject({
 export const WatchChildEventSchema = v.variant("ev", [
   WatchStartedEventSchema,
   WatchMessageEventSchema,
+  WatchAfterEventSchema,
   WatchExitEventSchema,
   WatchStartFailedEventSchema,
   WatchRefusedEventSchema,

@@ -1,10 +1,9 @@
 // What the watch child does to a run's output (DR-0077 §4, §5, §15): ANSI
-// escapes stripped, pieces cut by the boundary, kept in the line up to
-// 32 KiB and in a file of at most 5 MiB past it, hashed trimmed, and the
-// first lines of the standard error. Each part is fed its input split at
+// escapes stripped, messages cut by the boundary, kept in the line up to
+// 32 KiB and in a file of at most 5 MiB past it, the text to judge them by
+// (their first 5 MiB), and the first lines of the standard error. Each part is fed its input split at
 // every place a pipe could split it.
 import { describe, expect, test } from "bun:test";
-import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import {
   WATCH_FILE_MAX_BYTES,
@@ -20,13 +19,10 @@ import {
   spillFileName,
   StderrHead,
   type Timers,
-  TrimmedHash,
 } from "../src/watch-output.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
 
 const tmpDir = perTestTmpDir();
-
-const sha256 = (text: string): string => crypto.createHash("sha256").update(text).digest("hex");
 
 describe("AnsiStripper", () => {
   for (const [name, input, want] of [
@@ -64,42 +60,6 @@ describe("AnsiStripper", () => {
   });
 });
 
-describe("TrimmedHash", () => {
-  const hashOf = (chunks: readonly string[]): string => {
-    const hash = new TrimmedHash();
-    for (const chunk of chunks) hash.push(chunk);
-    return hash.digest();
-  };
-
-  for (const [name, text] of [
-    ["text inside whitespace", "  \n\thello world \n\n"],
-    ["whitespace inside the text kept", "a \n b\t\tc"],
-    ["only whitespace", " \n\t \n"],
-    ["empty", ""],
-    ["unicode spaces (trim's set)", "　 x ﻿y  "],
-    ["many lines", "line 1\nline 2\n\nline 3\n   "],
-  ] as const) {
-    test(`${name}: the hash of the trimmed text, split anywhere`, () => {
-      const want = sha256(text.trim());
-      for (let i = 0; i <= text.length; i++) {
-        for (let j = i; j <= text.length; j++) {
-          expect(hashOf([text.slice(0, i), text.slice(i, j), text.slice(j)])).toBe(want);
-        }
-      }
-    });
-  }
-
-  test("a long run of trailing whitespace is hashed when text follows it", () => {
-    const gap = "\n".repeat(200_000);
-    expect(hashOf(["a", gap, "b", gap])).toBe(sha256(`a${gap}b`));
-  });
-
-  test("the same text, other surrounding whitespace: the same hash", () => {
-    expect(hashOf(["\n\nok\n"])).toBe(hashOf(["ok"]));
-    expect(hashOf(["ok 1"])).not.toBe(hashOf(["ok 2"]));
-  });
-});
-
 describe("PieceSink", () => {
   const sinkIn = (dir: string): PieceSink => new PieceSink({ dir, id: "w1" });
 
@@ -111,7 +71,7 @@ describe("PieceSink", () => {
     const piece = sink.finish();
     expect(piece).toEqual({
       bytes: WATCH_INLINE_MAX_BYTES,
-      hash: sha256(text.trim()),
+      text,
       body: { text },
     });
   });
@@ -129,7 +89,7 @@ describe("PieceSink", () => {
     expect(piece.body.file.startsWith(`${dir}/w1-`)).toBe(true);
     expect(fs.readFileSync(piece.body.file, "utf8")).toBe(text);
     expect(fs.statSync(piece.body.file).mode & 0o777).toBe(0o600);
-    expect(piece.hash).toBe(sha256(text));
+    expect(piece.text).toBe(text);
   });
 
   test("bytes are UTF-8 bytes: multibyte text crosses 32 KiB by its bytes", () => {
@@ -141,7 +101,7 @@ describe("PieceSink", () => {
     expect("file" in piece.body).toBe(true);
   });
 
-  test("past 5 MiB the file keeps the first 5 MiB, cut at a character's end; bytes and hash count all", () => {
+  test("past 5 MiB the file keeps the first 5 MiB, cut at a character's end, and so does the text judged; bytes count all", () => {
     const sink = sinkIn(tmpDir("ccmsg-wo-"));
     // 1 byte, then 3-byte characters: 5 MiB - 1 is not a multiple of 3 past
     // the first byte, so the cut falls inside a character.
@@ -162,7 +122,7 @@ describe("PieceSink", () => {
     // Whole characters only: it decodes without a replacement character.
     const decoded = new TextDecoder("utf-8", { fatal: true }).decode(kept);
     expect(text.startsWith(decoded)).toBe(true);
-    expect(piece.hash).toBe(sha256(text.trim()));
+    expect(piece.text).toBe(decoded);
   });
 
   test("a dir it cannot write to: the piece says nothing was kept", () => {
@@ -173,6 +133,8 @@ describe("PieceSink", () => {
     expect(piece.body.file.startsWith("/nonexistent-ccmsg-dir/w1-")).toBe(true);
     expect(piece.body.kept_bytes).toBe(0);
     expect(piece.bytes).toBe(WATCH_INLINE_MAX_BYTES + 1);
+    // Judged all the same, by what came.
+    expect(piece.text).toBe("z".repeat(WATCH_INLINE_MAX_BYTES + 1));
   });
 
   test("spillFileName: the id, when, and random digits", () => {
@@ -268,7 +230,7 @@ describe("PieceCutter", () => {
 
     const empty = cutterOf("run");
     empty.cutter.end();
-    expect(empty.pieces).toEqual([{ bytes: 0, hash: sha256(""), body: { text: "" } }]);
+    expect(empty.pieces).toEqual([{ bytes: 0, text: "", body: { text: "" } }]);
   });
 
   test("idle: a piece once the output paused, cut after the last newline", () => {

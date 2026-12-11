@@ -621,8 +621,14 @@ export class WatchRegistry {
    * now. A parked one of its session whose `until` passed is dropped
    * instead. Those its own run runs already are left: the module goes on
    * with them and reports them again. A restored hold of its process under
-   * another run goes: that load's registrations went with it. */
-  movedTo(runner: WatchRunner): WatchEntry[] {
+   * another run goes: that load's registrations went with it. A run whose
+   * module does not take a registration it did not make (`takesParked`
+   * false: one of an earlier protocol, the server's takesWatches) is given
+   * none of the parked ones. */
+  movedTo(
+    runner: WatchRunner,
+    { takesParked }: { readonly takesParked: boolean } = { takesParked: true },
+  ): WatchEntry[] {
     const key = ownerKey(runner.owner);
     this.#currentRun.set(key, runner.runId);
     if (this.#restored.get(key)?.runId !== runner.runId) this.#restored.delete(key);
@@ -635,7 +641,7 @@ export class WatchRegistry {
     }
     const free = this.otherHolder(runner) === undefined;
     const now = this.#deps.now();
-    for (const { record, held_for, handoff } of this.#parked.values()) {
+    for (const { record, held_for, handoff } of takesParked ? this.#parked.values() : []) {
       if (held_for !== undefined) {
         if (!sameOwner(held_for, runner.owner)) continue;
         this.#parked.delete(record.id);

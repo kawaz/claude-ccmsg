@@ -8,8 +8,12 @@
 //     "cwd" の登録は daemon に頼む
 //   - run は daemon の watch_run で id と置き場を受けてから、watch の子プロセスを開いて
 //     start (id・cmd・cwd・置き場・boundary・状態の JSON) を書く
-//   - 子の出力の 1 回分は、`[ccmsg watch]` の封筒を付けて本体の会話に足され、turn の外なら
-//     起床を daemon に頼む (conversation_wake)。状態は watch_report で daemon に送る
+//   - start は match (default を埋めたもの) と、record の比較の値 (直前に選ばれた message の
+//     判定のハッシュ) を子に渡す。不正な正規表現と、extends.after が 1 以上で debounce.wait が
+//     0 の登録は daemon に頼まずに断る
+//   - 子が選んだ message は、`[ccmsg watch]` の封筒を付けて本体の会話に足され、turn の外なら
+//     起床を daemon に頼む (conversation_wake)。状態は watch_report で daemon に送る。after を
+//     足している通知を送ったら、子に sent を書く
 //   - 自分の abort は子の実行を止めて状態のファイルを消させ、返り値が終わりの文を兼ねる
 //     (会話には足さない)。daemon の watch.stop (Web UI 等) は終わりの文を起こさずに足す
 //   - daemon の watch.start は、record の内容で実行を始める
@@ -302,6 +306,93 @@ describe("run", () => {
       running: [{ id: "w1", runs: 1, last_notice: { delivered: true, session_id: SID } }],
       ended: [],
     });
+  });
+});
+
+describe("match and buffer", () => {
+  test("the start carries the match with its defaults, and no hash before a message was selected", async () => {
+    const e = engine();
+    await named(e);
+    await watchTool(e.$, e.state, RUN);
+    await settle();
+    expect(e.childLines[0]?.match).toEqual({
+      ignores: [],
+      masks: [],
+      scopes: [],
+      patterns: ["."],
+      changed: true,
+      before: 0,
+      after: 0,
+    });
+    expect(e.childLines[0]?.hash).toBeUndefined();
+  });
+
+  test("a watch.start carries the hash of the record to the child", async () => {
+    const e = engine();
+    await named(e);
+    const record: WatchRecord = {
+      id: "w5",
+      spec: { description: "d", cmd: "date", restart: { every: "5m" } },
+      registered_at: Date.parse("2026-12-10T00:00:00Z"),
+      cwd: "/work",
+      dir: DIR,
+      session_id: SID,
+      runs: 1,
+      failures: 0,
+      fail_noticed: 0,
+      hash: "c".repeat(64),
+    };
+    await replyTo(e.$, e.state, SID, e.state.generation, {
+      v: 1,
+      op: "watch.start",
+      id: "q5",
+      args: { record },
+    });
+    await settle();
+    expect(e.childLines[0]).toMatchObject({ op: "start", id: "w5", hash: "c".repeat(64) });
+  });
+
+  test("an after without a debounce wait, and a regular expression that does not compile, are refused here", async () => {
+    const e = engine();
+    await named(e);
+    expect(
+      await watchTool(e.$, e.state, { ...RUN, message: { match: { extends: { after: 2 } } } }),
+    ).toContain("message.buffer.debounce.wait");
+    expect(
+      await watchTool(e.$, e.state, { ...RUN, message: { match: { ignores: ["(x"] } } }),
+    ).toContain("message.match.ignores[0]");
+    expect(e.asked).toEqual([]);
+  });
+
+  test("a notice sent while the child adds after to it: the child is told it was sent, and what comes after is dropped", async () => {
+    const e = engine();
+    await named(e);
+    const message = {
+      boundary: "line",
+      match: { patterns: ["HIT"], extends: { after: 2 } },
+      buffer: { debounce: { wait: "1s", max_count: 1 } },
+    };
+    await watchTool(e.$, e.state, { ...RUN, restart: "never", message });
+    await settle();
+    expect(e.childLines[0]?.match).toMatchObject({ patterns: ["HIT"], after: 2 });
+    const write = (line: object): void => e.child().write(`${JSON.stringify(line)}\n`);
+    write({ ev: "started", id: "w1", at: 1, pid: 77, state_path: `${DIR}/w1.state.json` });
+    write({
+      ev: "message",
+      id: "w1",
+      at: 2,
+      bytes: 4,
+      hash: "d".repeat(64),
+      body: { text: "HIT\n" },
+    });
+    await settle();
+    expect(e.appended).toHaveLength(1);
+    expect(e.appended[0]).toEndWith("\nHIT\n");
+    expect(e.childLines.slice(1)).toEqual([{ op: "sent", id: "w1" }]);
+    write({ ev: "after", id: "w1", at: 3, bytes: 2, body: { text: "a\n" } });
+    write({ ev: "exit", id: "w1", at: 4, code: 0, signal: null, killed_by: null, stderr_head: "" });
+    await settle();
+    expect(e.appended).toHaveLength(1);
   });
 });
 

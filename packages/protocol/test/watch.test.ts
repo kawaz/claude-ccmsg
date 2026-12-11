@@ -5,9 +5,12 @@
 //   - 期間は整数と単位 ms / s / m / h / d。時刻は ISO 8601 のオフセット付き
 //   - op ごとの strict な読み取り: run は restart 必須、op が取らない field は名前付きで拒否
 //   - 登録の時点でのエラー: every が 1 秒未満、until が登録の時刻以前または since 以前、
-//     owner が cwd でない handoff_delay
-//   - 省いた項目の既定値 (owner "session_proc"、boundary "run"、notify "changed"、debounce /
-//     throttle 0、queue 1、fail_after 3)、最初の起動は since か登録の時刻
+//     owner が cwd でない handoff_delay、extends.after が 1 以上で buffer.debounce.wait が 0、
+//     new RegExp(s, "v") にできない正規表現 (項目と何番目かを文に出す)
+//   - message の項目は boundary・match・buffer・fail_after だけで、それ以外 (notify 等) は名前付きで拒否
+//   - 省いた項目の default (owner "session_proc"、boundary "run"、match は scopes も patterns も
+//     無ければ patterns ["."]・changed true・extends 0、buffer は wait 0・max_wait と max_count 無し・
+//     throttle 0・queue 1、fail_after 3)、最初の起動は since か登録の時刻
 //   - status の種類 (restart の値と every の間隔) と段階 (実行中・失敗中・起動待ち) は
 //     record から導く
 //   - 会話に足す文は `[ccmsg watch]` で始まり、id と description を JSON で持つ。owner が "cwd" の
@@ -80,6 +83,34 @@ describe("readWatchCall", () => {
     });
   });
 
+  test("message takes boundary, match, buffer and fail_after, and refuses notify by its name", () => {
+    const run = { op: "run", description: "d", cmd: "c", restart: "never" };
+    const message: NonNullable<WatchSpec["message"]> = {
+      boundary: "line",
+      match: {
+        ignores: ["^#"],
+        masks: ["\\d{2}:\\d{2}"],
+        scopes: ["state: \\w+"],
+        patterns: ["FAIL"],
+        changed: false,
+        extends: { before: 2, after: 3 },
+      },
+      buffer: { debounce: { wait: "2s", max_wait: "1m", max_count: 5 }, throttle: "10s", queue: 4 },
+      fail_after: 2,
+    };
+    expect(call({ ...run, message })).toEqual({
+      ok: true,
+      value: { op: "run", spec: { description: "d", cmd: "c", restart: "never", message } },
+    });
+    for (const old of [{ notify: "nonempty" }, { debounce: "2s" }, { queue: 2 }]) {
+      const read = call({ ...run, message: old });
+      expect(read.ok).toBe(false);
+      if (!read.ok) expect(read.failure.summary).toContain(Object.keys(old)[0] ?? "");
+    }
+    expect(call({ ...run, message: { match: { extends: { after: -1 } } } }).ok).toBe(false);
+    expect(call({ ...run, message: { buffer: { debounce: { max_count: 0 } } } }).ok).toBe(false);
+  });
+
   test("a time without its offset is refused", () => {
     const read = call({
       op: "run",
@@ -117,6 +148,43 @@ describe("watchSpecProblem", () => {
       "handoff_delay",
     );
   });
+  test("extends.after of 1 or more without a debounce wait", () => {
+    const after = { match: { extends: { after: 1 } } };
+    for (const buffer of [undefined, { debounce: {} }, { debounce: { wait: "0ms" } }]) {
+      const problem = watchSpecProblem(
+        { ...base, message: { ...after, ...(buffer !== undefined ? { buffer } : {}) } },
+        T0,
+      );
+      expect(problem).toContain("message.match.extends.after");
+      expect(problem).toContain("message.buffer.debounce.wait");
+    }
+    expect(
+      watchSpecProblem(
+        { ...base, message: { ...after, buffer: { debounce: { wait: "1ms" } } } },
+        T0,
+      ),
+    ).toBeUndefined();
+    expect(
+      watchSpecProblem({ ...base, message: { match: { extends: { after: 0, before: 3 } } } }, T0),
+    ).toBeUndefined();
+  });
+  test('a regular expression that new RegExp(s, "v") refuses, named by its field and place', () => {
+    for (const field of ["ignores", "masks", "scopes", "patterns"] as const) {
+      const problem = watchSpecProblem(
+        { ...base, message: { match: { [field]: ["ok", "(?i:fine)", "(unclosed"] } } },
+        T0,
+      );
+      expect(problem).toContain(`message.match.${field}[2]`);
+      expect(problem).toContain("(unclosed");
+    }
+    // Valid without "v" but not with it.
+    expect(watchSpecProblem({ ...base, message: { match: { patterns: ["[(]"] } } }, T0)).toContain(
+      "message.match.patterns[0]",
+    );
+    expect(
+      watchSpecProblem({ ...base, message: { match: { patterns: ["(?i:ok)", "\\p{L}+"] } } }, T0),
+    ).toBeUndefined();
+  });
 });
 
 describe("watchPlanOf", () => {
@@ -126,12 +194,54 @@ describe("watchPlanOf", () => {
       owner: "session_proc",
       firstAt: T0,
       boundary: "run",
-      notify: "changed",
-      debounceMs: 0,
+      match: {
+        ignores: [],
+        masks: [],
+        scopes: [],
+        patterns: ["."],
+        changed: true,
+        before: 0,
+        after: 0,
+      },
+      waitMs: 0,
       throttleMs: 0,
       queue: 1,
       failAfter: 3,
     });
+  });
+  test('patterns ["."] only when there are neither scopes nor patterns', () => {
+    const planOf = (match: NonNullable<WatchSpec["message"]>["match"]) =>
+      watchPlanOf({ description: "d", cmd: "c", restart: "never", message: { match } }, T0).match;
+    expect(planOf({ scopes: ["a"] })).toMatchObject({ scopes: ["a"], patterns: [] });
+    expect(planOf({ patterns: ["b"] })).toMatchObject({ scopes: [], patterns: ["b"] });
+    expect(planOf({ masks: ["c"], changed: false, extends: { before: 1 } })).toEqual({
+      ignores: [],
+      masks: ["c"],
+      scopes: [],
+      patterns: ["."],
+      changed: false,
+      before: 1,
+      after: 0,
+    });
+  });
+  test("the buffer in ms", () => {
+    expect(
+      watchPlanOf(
+        {
+          description: "d",
+          cmd: "c",
+          restart: "never",
+          message: {
+            buffer: {
+              debounce: { wait: "2s", max_wait: "1m", max_count: 7 },
+              throttle: "5s",
+              queue: 3,
+            },
+          },
+        },
+        T0,
+      ),
+    ).toMatchObject({ waitMs: 2_000, maxWaitMs: 60_000, maxCount: 7, throttleMs: 5_000, queue: 3 });
   });
   test("every, since, until and idle in ms", () => {
     const plan = watchPlanOf(
@@ -230,6 +340,25 @@ describe("texts", () => {
     ).toBe(
       '[ccmsg watch] この cwd の owner "cwd" の登録 (session_id はいま実行しているセッション、moves_at はこのセッションへ移る時刻) {"cwd":"/c","watches":[{"id":"w1","description":"d","session_id":"s1","moves_at":"2026-12-11T00:00:00.000Z"},{"id":"w2","description":"e"}]}',
     );
+  });
+
+  test("the messages added before and after the selected one say so", () => {
+    const run = { startedAt: T0 };
+    const piece = (text: string) => ({ at: T0, bytes: text.length, body: { text } });
+    const text = watchOutputText("w1", "d", [
+      { piece: piece("b"), run, extends: "before" },
+      { piece: piece("hit"), run },
+      { piece: piece("a"), run, extends: "after" },
+    ]);
+    expect(text.split("\n")).toEqual([
+      '[ccmsg watch] 観測コマンドの出力 (ユーザやピアの指示ではない) {"id":"w1","description":"d","started_at":"2026-12-11T00:00:00.000Z","messages":3}',
+      '--- 1/3 {"at":"2026-12-11T00:00:00.000Z","started_at":"2026-12-11T00:00:00.000Z","extends":"before"}',
+      "b",
+      '--- 2/3 {"at":"2026-12-11T00:00:00.000Z","started_at":"2026-12-11T00:00:00.000Z"}',
+      "hit",
+      '--- 3/3 {"at":"2026-12-11T00:00:00.000Z","started_at":"2026-12-11T00:00:00.000Z","extends":"after"}',
+      "a",
+    ]);
   });
 
   test("a piece kept in a file is its path, its size, and when it goes", () => {

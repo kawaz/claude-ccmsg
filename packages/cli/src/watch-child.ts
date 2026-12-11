@@ -4,11 +4,12 @@
 // events from its standard output, one JSON line each
 // (packages/protocol/src/watch-child.ts).
 //
-// The child decides nothing (W3). For a `start` it writes the registration's
-// state file, runs `cmd` with `/bin/sh -c` (W4) in a process group of its
-// own with an empty standard input, cuts the standard output into pieces,
-// and says how the run ended. When to start, whether a piece is told, and
-// what a failure means are the module's.
+// For a `start` it writes the registration's state file, runs `cmd` with
+// `/bin/sh -c` (W4) in a process group of its own with an empty standard
+// input, cuts the standard output into messages, tells the module those its
+// `match` selects (watch-match.ts, W3), and says how the run ended. When to
+// start, how the notices are sent, and what a failure means are the
+// module's.
 //
 // It leaves nothing running (§15 "残さない"). A run is its shell's process
 // group: when the shell ends, when `run_timeout_ms` runs out, and on a
@@ -29,6 +30,7 @@ import {
   type WatchChildEvent,
   type WatchStartRequest,
 } from "@ccmsg/protocol";
+import { compileMatch, MessageSelector } from "./watch-match.ts";
 import { AnsiStripper, PieceCutter, StderrHead, type Timers, realTimers } from "./watch-output.ts";
 
 /** How long a group has after SIGTERM before SIGKILL. */
@@ -51,6 +53,7 @@ export interface WatchChildOptions {
 
 interface Run {
   readonly proc: Bun.Subprocess<"ignore", "pipe", "pipe">;
+  readonly selector: MessageSelector;
   killedBy: "run_timeout" | "stop" | null;
   /** The shell ended and its output closed. */
   readonly settled: Promise<unknown>;
@@ -105,6 +108,12 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
       send({ ev: "refused", id, reason: `a run of ${id} is on` });
       return;
     }
+    const match = compileMatch(request.match);
+    if (!match.ok) {
+      send({ ev: "start_failed", id, at: now(), error: match.error });
+      return;
+    }
+    const selector = new MessageSelector(match.value, request.hash);
     const statePath = watchStatePath(request.dir, id);
     try {
       fs.mkdirSync(request.dir, { recursive: true, mode: 0o700 });
@@ -139,7 +148,24 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
       place: { dir: request.dir, id },
       timers,
       emit: (piece) => {
-        send({ ev: "message", id, at: now(), ...piece });
+        const selection = selector.take({ ...piece, at: now() });
+        if (selection === undefined) return;
+        const { at, bytes, body } = selection.piece;
+        if (selection.kind === "after") {
+          send({ ev: "after", id, at, bytes, body });
+          return;
+        }
+        const { hash, before, joins } = selection;
+        send({
+          ev: "message",
+          id,
+          at,
+          bytes,
+          hash,
+          body,
+          ...(before.length > 0 ? { before: [...before] } : {}),
+          ...(joins ? { joins: true } : {}),
+        });
       },
     });
     const stdoutRead = readText(proc.stdout, new AnsiStripper(), (text) => {
@@ -152,6 +178,7 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
     const outputClosed = Promise.all([stdoutRead.done, stderrRead.done]);
     const run: Run = {
       proc,
+      selector,
       killedBy: null,
       settled: Promise.all([proc.exited, outputClosed]),
     };
@@ -212,6 +239,9 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
         return;
       case "stop":
         stop(request.id);
+        return;
+      case "sent":
+        runs.get(request.id)?.selector.sent();
         return;
       case "forget":
         stop(request.id);

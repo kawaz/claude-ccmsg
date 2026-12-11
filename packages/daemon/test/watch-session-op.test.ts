@@ -24,6 +24,8 @@
 //   - daemon を起こし直した後、"session_proc" の登録だけを持つプロセスより先に名乗った同じセッションの
 //     他のプロセスの watch_run は断られ、持つプロセスが終わったら受ける
 //   - module の読み込み直しで置き換えられた run の watch_run / watch_status は断られる
+//   - 名乗りの protocol が 2.46 より前の module (message.match / message.buffer を読めない) の run
+//     には、セッションの待機の登録を渡さない。2.46 以上の run が名乗ると、そちらへ渡す
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -127,10 +129,10 @@ function sessionFiles(base: string) {
     );
     return startedAt;
   };
-  const name = (runId: string): object => ({
+  const name = (runId: string, protocol: object = PROTOCOL_VERSION): object => ({
     op: "module_hello",
     sid: SID,
-    protocol: PROTOCOL_VERSION,
+    protocol,
     config_dir: configDir,
     run_id: runId,
     started_at: Date.now(),
@@ -296,6 +298,40 @@ describe('owner "session_id"', () => {
     } finally {
       await first.close();
       await resumed.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+describe("modules of an earlier protocol", () => {
+  test("a run of a module before 2.46 is not given the session's parked registration; one of 2.46 is", async () => {
+    const ctx = await startInProcessDaemon();
+    const files = sessionFiles(ctx.base);
+    const firstStart = files.write(process.pid);
+    const first = openPipe(ctx.daemon.paths.stateDir);
+    const old = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    const fresh = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await first.ask(files.name("a1"));
+      const id = String((await first.ask({ op: "watch_run", spec: SPEC, cwd: "/w" })).id);
+      await first.close();
+      firstEnded(ctx, firstStart);
+      files.write(old.pid);
+      expect((await old.ask(files.name("o1", { major: 2, minor: 45 }))).ok).toBe(true);
+      // A round of the poll: the parked one is still not given to it.
+      endWatchesOfEndedProcesses(ctx.daemon, []);
+      expect(ctx.daemon.watches.get(id)).toBeUndefined();
+      const saved = savedOf(ctx);
+      expect(saved).toMatchObject({ watches: [{ record: { id } }] });
+      expect(JSON.stringify(saved)).not.toContain('"runner"');
+      const freshStart = files.write(fresh.pid);
+      expect((await fresh.ask(files.name("f1"))).ok).toBe(true);
+      const start = await answerNext(fresh, "watch.start", "started");
+      expect(start).toMatchObject({ record: { id, dir: dirOf(ctx, fresh.pid, freshStart) } });
+    } finally {
+      await first.close();
+      await old.close();
+      await fresh.close();
       await stopInProcessDaemon(ctx);
     }
   });

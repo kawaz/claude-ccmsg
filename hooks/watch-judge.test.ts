@@ -10,12 +10,17 @@
 //     終わりの文 (`succeeded`、起こさない) を足して登録を終える
 //   - `never`: 1 回だけ実行して終える。失敗は `fail_after` によらずその場で通知する。
 //     終わりの文は足さない
-//   - `notify`: "changed" は前の 1 回分と比べ、最初の回も通知する。"nonempty" は空 (trim
-//     して空) を通知しない
+//   - 子が選んだ message (match は子が行う) を通知し、その判定のハッシュを比較の前回の値として
+//     record に持ち、次の起動で子に渡す
 //   - `boundary: "run"` で 0 以外で終わった回は、通知も比較の値の更新もしない。"line" は
 //     届いた時点で通知する
-//   - `debounce` は 1 回分ごとに待ちを延ばし (上限 60 秒)、`throttle` は送る間隔の下限、
-//     `queue` は待ちの間に来た新しい方から何個をまとめるか
+//   - `buffer.debounce` は通知に足すたびに待ちを `wait` だけ延ばし、`max_wait` (default は上限
+//     無し) か `max_count` (待ちの中の通知の数) で打ち切って送る。`throttle` は送る間隔の下限、
+//     `queue` は待ちの間に来た通知のうち新しい方から何個をまとめるか (数えるのは通知で、通知に
+//     足した message ではない)
+//   - extends: 選ばれた message は前の message (before) と共に新しい通知になり、その後の after は
+//     送るまでの間だけ同じ通知に足す。送った後に届いた after は捨て、送ったことを子に伝える
+//     (sent)。joins の message は、送る前なら同じ通知に足し、送った後なら新しい通知にする
 //   - `fail_after` 回続いた失敗を 1 回通知し、さらに同じ回数続いた時に 1 回だけ再通知する。
 //     失敗を通知した時だけ復旧を通知する。signal と run_timeout も失敗に数える
 //   - `until` で実行を止め、終わりの文 (`until`) を足して終える。`since` まで起動しない
@@ -26,13 +31,14 @@
 //   - 実行していない時に届いた終わり (回と回の間に子が終わった) は何も変えない
 import { describe, expect, test } from "bun:test";
 import type { WatchChildEvent } from "@ccmsg/protocol/watch-child";
-import { EMPTY_PIECE_HASH, type WatchRecord, type WatchSpec } from "@ccmsg/protocol/watch";
+import { type WatchRecord, type WatchSpec } from "@ccmsg/protocol/watch";
 import { type JudgeHost, retryWaitMs, WatchJudge } from "./watch-judge.ts";
 
 const T0 = Date.parse("2026-12-11T00:00:00Z");
 const ID = "w1";
 const H1 = "1".repeat(64);
 const H2 = "2".repeat(64);
+const H3 = "3".repeat(64);
 
 interface Timer {
   at: number;
@@ -53,6 +59,7 @@ function world(options: { hold?: boolean } = {}) {
   const notes: string[] = [];
   const reports: WatchRecord[] = [];
   const ends: string[] = [];
+  const sents: number[] = [];
   const host: JudgeHost = {
     after: (ms, fn) => {
       const timer = { at: clock.now + ms, fn, cancelled: false };
@@ -68,6 +75,9 @@ function world(options: { hold?: boolean } = {}) {
     },
     stop: () => {
       stops.push(clock.now);
+    },
+    sent: () => {
+      sents.push(clock.now);
     },
     notify: async (text) => {
       notices.push({ at: clock.now, text });
@@ -119,6 +129,7 @@ function world(options: { hold?: boolean } = {}) {
     notes,
     reports,
     ends,
+    sents,
     advance,
     sleepUntil,
     held,
@@ -152,8 +163,35 @@ function spec(over: Partial<WatchSpec> & Pick<WatchSpec, "restart">): WatchSpec 
 function started(at: number): WatchChildEvent {
   return { ev: "started", id: ID, at, pid: 100, state_path: "/s/watch/1-2/w1.state.json" };
 }
-function message(at: number, text: string, hash: string): WatchChildEvent {
-  return { ev: "message", id: ID, at, bytes: text.length, hash, body: { text } };
+function message(
+  at: number,
+  text: string,
+  hash: string,
+  more: { before?: readonly string[]; joins?: true } = {},
+): WatchChildEvent {
+  return {
+    ev: "message",
+    id: ID,
+    at,
+    bytes: text.length,
+    hash,
+    body: { text },
+    ...(more.before !== undefined
+      ? { before: more.before.map((b) => ({ at, bytes: b.length, body: { text: b } })) }
+      : {}),
+    ...(more.joins === true ? { joins: true } : {}),
+  };
+}
+function after(at: number, text: string): WatchChildEvent {
+  return { ev: "after", id: ID, at, bytes: text.length, body: { text } };
+}
+/** The bodies of a notice, in order (its envelope and the heads of its parts
+ * left out). */
+function bodies(text: string): string[] {
+  return text
+    .split("\n")
+    .slice(1)
+    .filter((line) => !line.startsWith("--- "));
 }
 function exit(
   at: number,
@@ -289,7 +327,7 @@ describe("on_error", () => {
     );
     judge.begin(T0);
     for (const wait of [1_000, 2_000, 4_000]) {
-      await runOnce(w, judge, "", EMPTY_PIECE_HASH, 1);
+      await runOnce(w, judge, "", H3, 1);
       const before = w.starts.length;
       await w.advance(w.clock.now + wait - 1);
       expect(w.starts).toHaveLength(before);
@@ -354,30 +392,33 @@ describe("never", () => {
   });
 });
 
-describe("notify", () => {
-  test('"changed" tells the first piece and each change, not a repeat', async () => {
+describe("the messages the child selected", () => {
+  test("each is told, its hash kept for the next start (the child compares)", async () => {
     const w = world();
     const judge = new WatchJudge(recordOf(spec({ restart: { every: "1s" } })), w.host);
     judge.begin(T0);
-    for (const [i, hash] of [H1, H1, H2, H2, H1].entries()) {
-      await w.advance(T0 + i * 1_000);
-      await runOnce(w, judge, hash.slice(0, 1), hash, 0);
-    }
-    expect(w.notices.map((n) => n.text.split("\n")[1])).toEqual(["1", "2", "1"]);
+    await runOnce(w, judge, "1", H1, 0);
+    await w.advance(T0 + 1_000);
+    // What the child sends is told: a repeat would not have been sent.
+    await runOnce(w, judge, "1", H1, 0);
+    await w.advance(T0 + 2_000);
+    expect(w.notices.map((n) => n.text.split("\n")[1])).toEqual(["1", "1"]);
+    expect(w.starts.map((s) => s.record.hash)).toEqual([undefined, H1, H1]);
+    expect(judge.record.hash).toBe(H1);
   });
 
-  test('"nonempty" tells every piece but the empty ones', async () => {
+  test("a run with no message selected tells nothing and keeps the hash", async () => {
     const w = world();
     const judge = new WatchJudge(
-      recordOf(spec({ restart: { every: "1s" }, message: { notify: "nonempty" } })),
+      recordOf(spec({ restart: { every: "1s" } }), { hash: H2 }),
       w.host,
     );
     judge.begin(T0);
-    for (const [i, hash] of [H1, EMPTY_PIECE_HASH, H1].entries()) {
-      await w.advance(T0 + i * 1_000);
-      await runOnce(w, judge, hash === EMPTY_PIECE_HASH ? "" : "x", hash, 0);
-    }
-    expect(w.notices).toHaveLength(2);
+    judge.onEvent(started(T0));
+    judge.onEvent(exit(T0 + 1, 0));
+    await w.advance(T0 + 1_000);
+    expect(w.notices).toEqual([]);
+    expect(w.starts[1]?.record.hash).toBe(H2);
   });
 
   test('with boundary "run", a failed run is neither told nor compared', async () => {
@@ -391,12 +432,12 @@ describe("notify", () => {
     await w.advance(T0 + 1_000);
     await runOnce(w, judge, "b", H2, 1);
     await w.advance(T0 + 2_000);
-    // The same as the last told: not told again, the failed one not counted.
-    await runOnce(w, judge, "a", H1, 0);
     expect(w.notices.map((n) => n.text.split("\n")[1])).toEqual(["a"]);
+    // The failed run's message does not move what the next run is compared to.
+    expect(w.starts[2]?.record.hash).toBe(H1);
   });
 
-  test('with boundary "line", each line is told as it comes, a failed run\'s too', async () => {
+  test('with boundary "line", each line is told as it comes, a failed run\'s too, and its hash kept at once', async () => {
     const w = world();
     const judge = new WatchJudge(
       recordOf(spec({ restart: "never", message: { boundary: "line" } })),
@@ -409,6 +450,7 @@ describe("notify", () => {
     judge.onEvent(message(T0 + 2, "y\n", H2));
     await settle();
     expect(w.notices).toHaveLength(2);
+    expect(judge.record.hash).toBe(H2);
     judge.onEvent(exit(T0 + 3, 1));
     await settle();
     expect(w.notices).toHaveLength(3);
@@ -416,13 +458,11 @@ describe("notify", () => {
   });
 });
 
-describe("debounce, throttle and queue", () => {
-  function lines(over: WatchSpec["message"]) {
+describe("buffer", () => {
+  function lines(over: NonNullable<WatchSpec["message"]>) {
     const w = world();
     const judge = new WatchJudge(
-      recordOf(
-        spec({ restart: "never", message: { boundary: "line", notify: "nonempty", ...over } }),
-      ),
+      recordOf(spec({ restart: "never", message: { boundary: "line", ...over } })),
       w.host,
     );
     judge.begin(T0);
@@ -432,11 +472,16 @@ describe("debounce, throttle and queue", () => {
       judge.onEvent(message(at, text, H1));
       await settle();
     };
-    return { w, judge, line };
+    const event = async (at: number, ev: WatchChildEvent): Promise<void> => {
+      await w.advance(at);
+      judge.onEvent(ev);
+      await settle();
+    };
+    return { w, judge, line, event };
   }
 
-  test("debounce waits until the pieces pause, and sends the newest `queue` of them", async () => {
-    const { w, line } = lines({ debounce: "2s", queue: 2 });
+  test("debounce.wait waits until the notices pause, and sends the newest `queue` of them", async () => {
+    const { w, line } = lines({ buffer: { debounce: { wait: "2s" }, queue: 2 } });
     await line(T0 + 0, "a");
     await line(T0 + 1_000, "b");
     await line(T0 + 2_500, "c");
@@ -445,20 +490,44 @@ describe("debounce, throttle and queue", () => {
     await w.advance(T0 + 4_500);
     expect(w.notices).toHaveLength(1);
     const text = w.notices[0]?.text ?? "";
-    expect(text).toContain('"pieces":2');
-    expect(text).not.toContain("\na");
-    expect(text).toContain("\nb");
-    expect(text).toContain("\nc");
+    expect(text).toContain('"messages":2');
+    expect(bodies(text)).toEqual(["b", "c"]);
   });
 
-  test("debounce waits 60 s at most from the first piece", async () => {
-    const { w, line } = lines({ debounce: "5s", queue: 100 });
+  test("debounce.wait has no limit without max_wait", async () => {
+    const { w, line } = lines({ buffer: { debounce: { wait: "5s" }, queue: 100 } });
+    for (let at = 0; at <= 120_000; at += 1_000) await line(T0 + at, String(at));
+    expect(w.notices).toEqual([]);
+    await w.advance(T0 + 125_000);
+    expect(w.notices.map((n) => n.at - T0)).toEqual([125_000]);
+  });
+
+  test("debounce.max_wait sends at that long from the first notice waiting", async () => {
+    const { w, line } = lines({
+      buffer: { debounce: { wait: "5s", max_wait: "1m" }, queue: 100 },
+    });
     for (let at = 0; at <= 70_000; at += 1_000) await line(T0 + at, String(at));
     expect(w.notices.map((n) => n.at - T0)[0]).toBe(60_000);
   });
 
+  test("debounce.max_count sends once that many notices came in the wait, kept or not", async () => {
+    const { w, line } = lines({ buffer: { debounce: { wait: "10s", max_count: 3 }, queue: 1 } });
+    await line(T0 + 0, "a");
+    await line(T0 + 1_000, "b");
+    expect(w.notices).toEqual([]);
+    await line(T0 + 2_000, "c");
+    expect(w.notices.map((n) => n.at - T0)).toEqual([2_000]);
+    expect(bodies(w.notices[0]?.text ?? "")).toEqual(["c"]);
+    // The count starts again after the send.
+    await line(T0 + 3_000, "d");
+    await w.advance(T0 + 12_999);
+    expect(w.notices).toHaveLength(1);
+    await w.advance(T0 + 13_000);
+    expect(w.notices.map((n) => n.at - T0)).toEqual([2_000, 13_000]);
+  });
+
   test("throttle keeps notices apart, gathering what comes meanwhile", async () => {
-    const { w, line } = lines({ throttle: "10s", queue: 5 });
+    const { w, line } = lines({ buffer: { throttle: "10s", queue: 5 } });
     await line(T0 + 0, "a");
     expect(w.notices.map((n) => n.at - T0)).toEqual([0]);
     await line(T0 + 1_000, "b");
@@ -467,14 +536,115 @@ describe("debounce, throttle and queue", () => {
     expect(w.notices).toHaveLength(1);
     await w.advance(T0 + 10_000);
     expect(w.notices.map((n) => n.at - T0)).toEqual([0, 10_000]);
-    expect(w.notices[1]?.text).toContain('"pieces":2');
+    expect(w.notices[1]?.text).toContain('"messages":2');
   });
 
-  test("with neither, each piece goes at once", async () => {
+  test("with no wait, each notice goes at once", async () => {
     const { w, line } = lines({});
     await line(T0 + 0, "a");
     await line(T0 + 1, "b");
     expect(w.notices.map((n) => n.at - T0)).toEqual([0, 1]);
+  });
+
+  test("a send tells the child the notice it adds after to went out", async () => {
+    const { w, line } = lines({
+      match: { extends: { after: 1 } },
+      buffer: { debounce: { wait: "1s" } },
+    });
+    await line(T0, "a");
+    expect(w.sents).toEqual([]);
+    await w.advance(T0 + 1_000);
+    expect(w.sents).toEqual([T0 + 1_000]);
+    // Without an after, the child adds to no notice: nothing to tell it.
+    const none = lines({ buffer: { debounce: { wait: "1s" } } });
+    await none.line(T0, "a");
+    await none.w.advance(T0 + 1_000);
+    expect(none.w.notices).toHaveLength(1);
+    expect(none.w.sents).toEqual([]);
+  });
+});
+
+describe("extends (the messages before and after a selected one)", () => {
+  function lines(over: NonNullable<WatchSpec["message"]>) {
+    const w = world();
+    const judge = new WatchJudge(
+      recordOf(
+        spec({
+          restart: "never",
+          message: { boundary: "line", match: { extends: { before: 2, after: 5 } }, ...over },
+        }),
+      ),
+      w.host,
+    );
+    judge.begin(T0);
+    judge.onEvent(started(T0));
+    const event = async (at: number, ev: WatchChildEvent): Promise<void> => {
+      await w.advance(at);
+      judge.onEvent(ev);
+      await settle();
+    };
+    return { w, judge, event };
+  }
+  const BUFFER = { debounce: { wait: "2s" }, queue: 10 };
+
+  test("one notice: the messages before, the selected one, then each after, each after putting the send off", async () => {
+    const { w, event } = lines({ buffer: BUFFER });
+    await event(T0, message(T0, "hit", H1, { before: ["b1", "b2"] }));
+    await event(T0 + 1_500, after(T0 + 1_500, "a1"));
+    await event(T0 + 3_000, after(T0 + 3_000, "a2"));
+    await w.advance(T0 + 4_999);
+    expect(w.notices).toEqual([]);
+    await w.advance(T0 + 5_000);
+    const text = w.notices[0]?.text ?? "";
+    expect(text).toContain('"messages":5');
+    expect(bodies(text)).toEqual(["b1", "b2", "hit", "a1", "a2"]);
+    expect(text).toContain('"extends":"before"');
+    expect(text).toContain('"extends":"after"');
+  });
+
+  test("a message that joins is added to the notice not yet sent, and counts as one notice", async () => {
+    const { w, event } = lines({ buffer: { debounce: { wait: "2s", max_count: 2 }, queue: 10 } });
+    await event(T0, message(T0, "hit 1", H1));
+    await event(T0 + 1_000, after(T0 + 1_000, "a"));
+    await event(T0 + 1_500, message(T0 + 1_500, "hit 2", H2, { joins: true }));
+    expect(w.notices).toEqual([]);
+    await w.advance(T0 + 3_500);
+    expect(bodies(w.notices[0]?.text ?? "")).toEqual(["hit 1", "a", "hit 2"]);
+  });
+
+  test("max_wait cuts the notice: what comes after it is dropped, a message that joins begins a new one", async () => {
+    const { w, event } = lines({
+      buffer: { debounce: { wait: "2s", max_wait: "3s" }, queue: 10 },
+    });
+    await event(T0, message(T0, "hit 1", H1));
+    await event(T0 + 1_500, after(T0 + 1_500, "a1"));
+    await event(T0 + 2_900, after(T0 + 2_900, "a2"));
+    await w.advance(T0 + 3_000);
+    expect(bodies(w.notices[0]?.text ?? "")).toEqual(["hit 1", "a1", "a2"]);
+    expect(w.sents).toEqual([T0 + 3_000]);
+    await event(T0 + 3_100, after(T0 + 3_100, "a3"));
+    await event(T0 + 3_200, message(T0 + 3_200, "hit 2", H2, { joins: true }));
+    await w.advance(T0 + 6_200);
+    expect(w.notices).toHaveLength(2);
+    expect(bodies(w.notices[1]?.text ?? "")).toEqual(["hit 2"]);
+  });
+
+  test("max_count cuts the notice the same way", async () => {
+    const { w, event } = lines({ buffer: { debounce: { wait: "2s", max_count: 1 }, queue: 10 } });
+    await event(T0, message(T0, "hit", H1, { before: ["b"] }));
+    expect(bodies(w.notices[0]?.text ?? "")).toEqual(["b", "hit"]);
+    await event(T0 + 100, after(T0 + 100, "a"));
+    await w.advance(T0 + 5_000);
+    expect(w.notices).toHaveLength(1);
+  });
+
+  test("the end of the run ends the adding: the notice waits for its send", async () => {
+    const { w, judge, event } = lines({ buffer: BUFFER });
+    await event(T0, message(T0, "hit", H1));
+    judge.onEvent(exit(T0 + 100, 0));
+    await settle();
+    // A natural end sends what waits at once (W18).
+    expect(bodies(w.notices[0]?.text ?? "")).toEqual(["hit"]);
   });
 });
 
@@ -520,7 +690,7 @@ describe("fail_after", () => {
     const w2 = world();
     const ok = new WatchJudge(recordOf(spec({ restart: { every: "1s" } })), w2.host);
     ok.begin(T0);
-    await runOnce(w2, ok, "", EMPTY_PIECE_HASH, 1);
+    await runOnce(w2, ok, "", H3, 1);
     await w2.advance(T0 + 1_000);
     await runOnce(w2, ok, "x", H1, 0);
     expect(w2.notices.map((n) => n.text.split(" ")[2])).toEqual(["観測コマンドの出力"]);
@@ -531,7 +701,7 @@ describe("the order of the texts", () => {
   test("each text waits for the one before it, and the record of the last notice never goes back", async () => {
     const w = world({ hold: true });
     const judge = new WatchJudge(
-      recordOf(spec({ restart: "never", message: { boundary: "line", notify: "nonempty" } })),
+      recordOf(spec({ restart: "never", message: { boundary: "line" } })),
       w.host,
     );
     judge.begin(T0);
@@ -628,7 +798,12 @@ describe("until and abort", () => {
   test("abort stops the run, drops what was gathered, and adds nothing", async () => {
     const w = world();
     const judge = new WatchJudge(
-      recordOf(spec({ restart: "never", message: { boundary: "line", debounce: "5s" } })),
+      recordOf(
+        spec({
+          restart: "never",
+          message: { boundary: "line", buffer: { debounce: { wait: "5s" } } },
+        }),
+      ),
       w.host,
     );
     judge.begin(T0);
