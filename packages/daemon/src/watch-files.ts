@@ -50,6 +50,8 @@ interface Known {
   owner: WatchOwner;
   endedAt?: number;
   removal?: { cancel(): void };
+  /** Its removal was due and failed: tried again by retryRemovals. */
+  due?: boolean;
 }
 
 export class WatchFiles {
@@ -124,14 +126,27 @@ export class WatchFiles {
     });
   }
 
+  /** Remove the directory `name`. One that cannot be removed is kept
+   * known, and tried again at the next retryRemovals. */
   #remove(name: string): void {
     if (!DIR_NAME_RE.test(name)) return;
-    this.#known.delete(name);
+    const known = this.#known.get(name);
     try {
       fs.rmSync(path.join(this.#deps.root, name), { recursive: true, force: true });
-      this.#deps.log.info(`watch files: removed ${name}`);
     } catch (e) {
+      if (known !== undefined) known.due = true;
       this.#deps.log.warn(`watch files: ${name} is not removed: ${errorText(e)}`);
+      return;
+    }
+    this.#known.delete(name);
+    this.#deps.log.info(`watch files: removed ${name}`);
+  }
+
+  /** Try again the removals that were due and failed (each round of the
+   * agents poll). */
+  retryRemovals(): void {
+    for (const [name, known] of this.#known) {
+      if (known.due === true) this.#remove(name);
     }
   }
 

@@ -191,6 +191,14 @@ describe("the watch's ops", () => {
       });
       expect(await aborted).toMatchObject({ ok: true, id });
       expect(await pipe.ask({ op: "watch_status" })).toMatchObject({ watches: [] });
+      // The module's report of it, sent before the stop reached it, does not
+      // bring it back, and says it was stopped.
+      expect(await pipe.ask({ op: "watch_report", running: [record], ended: [] })).toEqual({
+        ok: true,
+        stopped: [{ id, reason: "abort" }],
+        request_id: expect.any(String),
+      });
+      expect(await pipe.ask({ op: "watch_status" })).toMatchObject({ watches: [] });
     } finally {
       await pipe.close();
       await stopInProcessDaemon(ctx);
@@ -238,6 +246,43 @@ describe("the watch's ops", () => {
       expect(start.args).toMatchObject({ record: { id: run.id, spec: SPEC, cwd: "/w" } });
     } finally {
       await second.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("the replaced load's report, on its way as the new load named itself, is not taken", async () => {
+    const { ctx, name } = await started();
+    const old = openPipe(ctx);
+    const fresh = openPipe(ctx);
+    try {
+      await old.ask(name("run1"));
+      const run = await old.ask({ op: "watch_run", spec: SPEC, cwd: "/w" });
+      expect((await fresh.ask(name("run2"))).ok).toBe(true);
+      await nextRequest(fresh, "watch.start");
+      const stale = {
+        id: run.id,
+        spec: SPEC,
+        registered_at: Number(run.registered_at),
+        cwd: "/w",
+        dir: run.dir,
+        session_id: SID,
+        runs: 7,
+        failures: 0,
+        fail_noticed: 0,
+      };
+      expect(await old.ask({ op: "watch_report", running: [stale], ended: [] })).toMatchObject({
+        ok: true,
+        stopped: [],
+      });
+      expect(
+        await old.ask({ op: "watch_report", running: [], ended: [{ id: run.id, reason: "done" }] }),
+      ).toMatchObject({ ok: true });
+      expect(await fresh.ask({ op: "watch_status" })).toMatchObject({
+        watches: [{ id: run.id, runs: 0 }],
+      });
+    } finally {
+      await old.close();
+      await fresh.close();
       await stopInProcessDaemon(ctx);
     }
   });

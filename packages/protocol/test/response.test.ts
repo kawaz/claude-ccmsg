@@ -392,7 +392,10 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
   watch_run: [{ ok: true, id: "w1", dir: "/s/watch/1-2", registered_at: 5 }],
   watch_abort: [{ ok: true, id: "w1" }],
   watch_status: [{ ok: true, watches: [{ id: "w1", phase: "waiting" }] }],
-  watch_report: [{ ok: true }],
+  watch_report: [
+    { ok: true, stopped: [] },
+    { ok: true, stopped: [{ id: "w1", reason: "user_abort" }] },
+  ],
   agy_response_read: [{ ok: true, text: "全文" }],
   agy_step_output_read: [{ ok: true, text: "道具の出力の全文" }],
   session_kill: [{ ok: true, terminated: false }],

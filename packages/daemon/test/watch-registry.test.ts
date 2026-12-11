@@ -11,7 +11,10 @@
 //   - プロセスの終了は、一覧に開始時刻ごと載っていないことと、pid が生きていないか別の
 //     開始時刻で載っていることで判定する。生きていて一覧に無いだけでは終了としない
 //   - 出力のファイルのディレクトリは、終了の時刻を記録に書いてから 1 時間後に消える。
-//     daemon を作り直しても (scan)、記録の時刻から同じ時刻に消える。形の違う名前は消さない
+//     daemon を作り直しても (scan)、記録の時刻から同じ時刻に消える。形の違う名前は消さない。
+//     削除に失敗したものは、消せるまで次の機会 (agents の poll の回) に再試行する
+//   - 同じプロセスでも、読み込み直しで置き換えられた run の報告・終わりは受けない。止めた登録の
+//     報告は受けず (登録を戻さない)、止めたことを答える
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -57,6 +60,7 @@ describe("WatchRegistry", () => {
     expect(r.report(A, [{ ...w1, runs: 2 }, lost], [])).toEqual({
       taken: ["w1", "w7"],
       refused: [],
+      stopped: [],
     });
     expect(r.get("w1")?.record.runs).toBe(2);
     expect(r.get("w7")?.runner).toEqual(A);
@@ -70,6 +74,7 @@ describe("WatchRegistry", () => {
     expect(r.report(B, [w1], [{ id: "w1", reason: "abort" }])).toEqual({
       taken: [],
       refused: ["w1", "w1"],
+      stopped: [],
     });
     expect(r.get("w1")?.runner).toEqual(A);
   });
@@ -81,6 +86,48 @@ describe("WatchRegistry", () => {
     expect(r.movedTo(A2).map((e) => e.record.id)).toEqual(["w1"]);
     expect(r.get("w1")?.runner).toEqual(A2);
     expect(r.movedTo(B)).toEqual([]);
+  });
+
+  test("a report of the load replaced, on its way as the new load named itself, is not taken", () => {
+    const r = registry();
+    const w1 = r.register(SPEC, "/w", "/s", A);
+    expect(r.movedTo(A2).map((e) => e.record.id)).toEqual(["w1"]);
+    expect(r.report(A, [{ ...w1, runs: 9 }], [])).toEqual({
+      taken: [],
+      refused: ["w1"],
+      stopped: [],
+    });
+    expect(r.get("w1")?.runner).toEqual(A2);
+    expect(r.get("w1")?.record.runs).toBe(0);
+    expect(r.report(A, [], [{ id: "w1", reason: "done" }]).refused).toEqual(["w1"]);
+    expect(r.get("w1")).toBeDefined();
+    expect(r.report(A2, [{ ...w1, runs: 1 }], []).taken).toEqual(["w1"]);
+    expect(r.get("w1")?.record.runs).toBe(1);
+  });
+
+  test("after a daemon restart, the run that names itself first is the process's", () => {
+    const r = registry();
+    const w1: WatchRecord = { ...r.register(SPEC, "/w", "/s", A), id: "w9" };
+    const again = registry();
+    expect(again.movedTo(A2)).toEqual([]);
+    expect(again.report(A, [w1], []).refused).toEqual(["w9"]);
+    expect(again.report(A2, [w1], []).taken).toEqual(["w9"]);
+  });
+
+  test("a registration stopped is not brought back by a report of it, which says it was stopped", () => {
+    const r = registry();
+    const w1 = r.register(SPEC, "/w", "/s", A);
+    expect(r.remove("w1", "user_abort")?.record.id).toBe("w1");
+    expect(r.report(A, [{ ...w1, runs: 3 }], [])).toEqual({
+      taken: [],
+      refused: ["w1"],
+      stopped: [{ id: "w1", reason: "user_abort" }],
+    });
+    expect(r.get("w1")).toBeUndefined();
+    expect(r.remove("nope", "abort")).toBeUndefined();
+    // What is kept of the stop goes with the process.
+    r.processEnded(A.owner);
+    expect(r.report(A, [w1], []).taken).toEqual(["w1"]);
   });
 
   test("a process that ended takes its registrations with it", () => {
@@ -193,6 +240,28 @@ describe("WatchFiles", () => {
     again.fire(20_000 + WATCH_FILE_KEEP_MS);
     expect(fs.existsSync(dir)).toBe(false);
     expect(fs.existsSync(path.join(root, "not-ours"))).toBe(true);
+  });
+
+  test("a removal that failed is tried again, until it is done", () => {
+    const root = rootDir();
+    const clock = { now: 10_000 };
+    const { watchFiles, fire } = files(root, clock);
+    const dir = watchFiles.ensure(A.owner);
+    watchFiles.ended(A.owner, 20_000);
+    // The root is not writable: the directory cannot be removed from it.
+    fs.chmodSync(root, 0o500);
+    try {
+      fire(20_000 + WATCH_FILE_KEEP_MS);
+      expect(fs.existsSync(dir)).toBe(true);
+      watchFiles.retryRemovals();
+      expect(fs.existsSync(dir)).toBe(true);
+    } finally {
+      fs.chmodSync(root, 0o700);
+    }
+    watchFiles.retryRemovals();
+    expect(fs.existsSync(dir)).toBe(false);
+    // Done once: nothing is left to try.
+    watchFiles.retryRemovals();
   });
 
   test("one whose owner had not ended is kept until the owner is found gone", () => {

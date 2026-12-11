@@ -43,17 +43,25 @@ import { lineSplitter, type PipeOpOutcome, pipeOp } from "./module-pipe.ts";
 import type { LifecycleState } from "./session-lifecycle.ts";
 import { type JudgeHost, WatchJudge } from "./watch-judge.ts";
 
-/** The child the module holds open for the registrations' commands. */
+/** A child the module holds open for the registrations' commands. */
 interface WatchChild {
   readonly token: string;
+  /** It ended, or a write to it was refused: no run is started on it. */
   ended: boolean;
+  /** The registrations whose run was started on it and has not ended:
+   * only their lines are taken from it, and their stops go to it. */
+  readonly runs: Set<string>;
 }
 
 export interface WatchToolState {
   watch: {
     /** The registrations this load runs, by id. */
     judges: Map<string, WatchJudge>;
+    /** The child new runs start on. */
     child?: WatchChild;
+    /** Every child still read: the one above, and one left behind (a write
+     * to it was refused) whose runs are still on. */
+    children: WatchChild[];
     /** The open under way, so two starts open one child. */
     opening?: Promise<WatchChild | undefined>;
     /** Registrations that ended while the daemon could not be told. */
@@ -68,7 +76,13 @@ export interface WatchToolState {
 
 export function newWatchToolState(): WatchToolState {
   return {
-    watch: { judges: new Map(), endedUntold: [], ownAborts: new Set(), listening: false },
+    watch: {
+      judges: new Map(),
+      children: [],
+      endedUntold: [],
+      ownAborts: new Set(),
+      listening: false,
+    },
   };
 }
 
@@ -101,14 +115,16 @@ async function openWatchChild($: Engine, state: WatchHost): Promise<WatchChild |
     $.ui.log(`ccmsg watch: the watch child is not opened: ${errorText(e)}`, { to: "debug" });
     return undefined;
   }
-  const child: WatchChild = { token: opened.token, ended: false };
+  const child: WatchChild = { token: opened.token, ended: false, runs: new Set() };
   state.watch.child = child;
+  state.watch.children.push(child);
   void readWatchChild($, state, child);
   return child;
 }
 
-/** Read the child until it ends, each line to its registration's judge.
- * When it ends, every run on is ended with it (a failure). */
+/** Read the child until it ends, each line of a run started on it to its
+ * registration's judge. When it ends, every run still on it is ended with
+ * it (a failure). */
 async function readWatchChild($: Engine, state: WatchHost, child: WatchChild): Promise<void> {
   const onLine = lineSplitter((line) => {
     const read = parseWith(WatchChildEventLineSchema, line);
@@ -124,7 +140,9 @@ async function readWatchChild($: Engine, state: WatchHost, child: WatchChild): P
         to: "debug",
       });
     }
-    if (ev.id !== undefined) state.watch.judges.get(ev.id)?.onEvent(ev);
+    if (ev.id === undefined || !child.runs.has(ev.id)) return;
+    if (ev.ev === "exit" || ev.ev === "start_failed") child.runs.delete(ev.id);
+    state.watch.judges.get(ev.id)?.onEvent(ev);
   });
   try {
     for (;;) {
@@ -137,11 +155,14 @@ async function readWatchChild($: Engine, state: WatchHost, child: WatchChild): P
     $.ui.log(`ccmsg watch: ${errorText(e)}`, { to: "debug" });
   }
   child.ended = true;
+  state.watch.children = state.watch.children.filter((c) => c !== child);
   const at = await $.clock.now();
-  for (const judge of state.watch.judges.values()) {
-    judge.onEvent({
+  const left = [...child.runs];
+  child.runs.clear();
+  for (const id of left) {
+    state.watch.judges.get(id)?.onEvent({
       ev: "exit",
-      id: judge.id,
+      id,
       at,
       code: null,
       signal: null,
@@ -151,26 +172,43 @@ async function readWatchChild($: Engine, state: WatchHost, child: WatchChild): P
   }
 }
 
-/** Write `request` to the watch child; logged when it does not go. */
+/** Tell the judge of `id` its run did not start, for `error`. */
+async function startFailed($: Engine, state: WatchHost, id: string, error: string): Promise<void> {
+  state.watch.judges.get(id)?.onEvent({ ev: "start_failed", id, at: await $.clock.now(), error });
+}
+
+/** Write `request` to a watch child: a start to the child new runs start
+ * on (opened when there is none), a stop or a forget to the child the
+ * registration's run is on (or that one). A start that cannot be written is
+ * a run that did not start, and the child that refused it is left behind
+ * (no more runs start on it). Other refusals are logged. */
 async function toChild($: Engine, state: WatchHost, request: WatchChildRequest): Promise<void> {
-  const child = await watchChild($, state);
+  const holding =
+    request.op === "start" ? undefined : state.watch.children.find((c) => c.runs.has(request.id));
+  const child = holding ?? (await watchChild($, state));
   if (child === undefined) {
     if (request.op === "start") {
-      state.watch.judges.get(request.id)?.onEvent({
-        ev: "start_failed",
-        id: request.id,
-        at: await $.clock.now(),
-        error: "watch の子プロセスを起動できなかった",
-      });
+      await startFailed($, state, request.id, "watch の子プロセスを起動できなかった");
     }
     return;
   }
+  if (request.op === "start") child.runs.add(request.id);
   try {
     await $.process.send({ token: child.token, text: `${JSON.stringify(request)}\n` });
   } catch (e) {
     $.ui.log(`ccmsg watch: ${request.op} ${request.id} not sent: ${errorText(e)}`, {
       to: "debug",
     });
+    if (request.op !== "start") return;
+    child.runs.delete(request.id);
+    child.ended = true;
+    if (state.watch.child === child) state.watch.child = undefined;
+    await startFailed(
+      $,
+      state,
+      request.id,
+      `watch の子プロセスに起動を書けなかった: ${errorText(e)}`,
+    );
   }
 }
 
@@ -204,11 +242,9 @@ function judgeHost($: Engine, state: WatchHost, recordOf: () => WatchRecord): Ju
       const appended = await appendToConversation($, state, { sid }, text, { wake: true });
       return appended.outcome === "appended";
     },
-    note: (text) => {
-      void (async () => {
-        const sid = state.sid ?? (await $.session.id());
-        await appendToConversation($, state, { sid }, text, { wake: false });
-      })();
+    note: async (text) => {
+      const sid = state.sid ?? (await $.session.id());
+      await appendToConversation($, state, { sid }, text, { wake: false });
     },
     report: (record) => {
       void reportWatches($, state, [record], []);
@@ -250,7 +286,13 @@ async function reportWatches(
     running: [...running],
     ended: [...ended],
   });
-  if (asked.kind === "answered" && parseWith(WatchReportResponseTextSchema, asked.text).ok) return;
+  const answered =
+    asked.kind === "answered" ? parseWith(WatchReportResponseTextSchema, asked.text) : undefined;
+  if (answered?.ok === true) {
+    // Stopped from outside while the stop did not reach this module.
+    for (const stop of answered.value.stopped) await stopWatch($, state, stop);
+    return;
+  }
   for (const end of ended) {
     if (!state.watch.endedUntold.some((told) => told.id === end.id)) {
       state.watch.endedUntold.push(end);
@@ -290,9 +332,9 @@ export async function startWatch(
   return { outcome: "started" };
 }
 
-/** watch.stop (§17): stop the registration `id`. Its end is added to the
- * conversation unless this module's own `abort` stopped it, whose result
- * says so (W16). */
+/** watch.stop (§17), and a stop the daemon's answer to a report tells:
+ * stop the registration `id`. Its end is added to the conversation unless
+ * this module's own `abort` stopped it, whose result says so (W16). */
 export async function stopWatch(
   $: Engine,
   state: WatchHost,

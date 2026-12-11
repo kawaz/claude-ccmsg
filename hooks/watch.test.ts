@@ -15,6 +15,9 @@
 //   - daemon の watch.start は、record の内容で実行を始める
 //   - daemon が名乗りを受け直すと、実行中の全部の登録を watch_report で送り直す
 //   - daemon が居ない時は何もしない旨を返す
+//   - 子に start を書けなかった回は起動しなかった回 (失敗) として数え、その子には以後起動を
+//     書かず、次の起動で別の子を開く
+//   - daemon が報告への答えで止めたと言った登録は、watch.stop と同じく止めて終わりの文を足す
 import { describe, expect, test } from "bun:test";
 import type { JsonObject } from "@ccmsg/protocol";
 import type { Engine } from "./engine.ts";
@@ -46,6 +49,12 @@ function engine(options: { socket?: boolean } = {}) {
   const logs: string[] = [];
   const clock = { now: Date.parse("2026-12-11T00:00:00Z") };
   let ids = 0;
+  /** How many writes to the watch child to refuse; which records the
+   * daemon answers a report with as stopped. */
+  const control: { refuseChildSends: number; stopped: { id: string; reason: string }[] } = {
+    refuseChildSends: 0,
+    stopped: [],
+  };
   let pendingAbort: { pipe: FakePipe; request: JsonObject } | undefined;
   const answer = (pipe: FakePipe, request: JsonObject, body: object): void => {
     pipe.write(`${JSON.stringify({ ...body, request_id: request.request_id })}\n`);
@@ -98,6 +107,9 @@ function engine(options: { socket?: boolean } = {}) {
       case "conversation_wake":
         answer(pipe, request, { ok: true, woken: true });
         return;
+      case "watch_report":
+        answer(pipe, request, { ok: true, stopped: control.stopped });
+        return;
       default:
         answer(pipe, request, { ok: true });
     }
@@ -126,7 +138,14 @@ function engine(options: { socket?: boolean } = {}) {
       run: unused,
       spawn: unused,
       open: (request) => pipes.open(request),
-      send: (input) => pipes.send(input),
+      send: async (input) => {
+        const to = pipes.opened.find((p) => p.token === input.token);
+        if (to?.argv.includes("watch") === true && control.refuseChildSends > 0) {
+          control.refuseChildSends -= 1;
+          throw new Error("HooksError: process.send: the child's input is closed");
+        }
+        return pipes.send(input);
+      },
       read: (input) => pipes.read(input),
     },
     tool: { register: unused },
@@ -159,7 +178,7 @@ function engine(options: { socket?: boolean } = {}) {
     if (found === undefined) throw new Error("no pipe");
     return found;
   };
-  return { $, state, asked, childLines, appended, logs, pipes, child, daemonPipe };
+  return { $, state, asked, childLines, appended, logs, pipes, child, daemonPipe, control };
 }
 
 async function named(e: ReturnType<typeof engine>): Promise<void> {
@@ -267,6 +286,25 @@ describe("run", () => {
   });
 });
 
+describe("the watch child", () => {
+  test("a start the child does not take is a run that did not start, and the next start opens another child", async () => {
+    const e = engine();
+    await named(e);
+    e.control.refuseChildSends = 1;
+    expect(await watchTool(e.$, e.state, { ...RUN, restart: "never" })).toBe('{"id":"w1"}');
+    await settle();
+    expect(e.appended).toHaveLength(1);
+    expect(e.appended[0]).toStartWith("[ccmsg watch] 観測コマンドが失敗した");
+    expect(e.appended[0]).toContain("watch の子プロセスに起動を書けなかった");
+    await watchTool(e.$, e.state, RUN);
+    await settle();
+    const children = e.pipes.opened.filter((p) => p.argv.includes("watch"));
+    expect(children).toHaveLength(2);
+    expect(children[0]?.requests).toEqual([]);
+    expect(children[1]?.requests.find((r) => r.op === "start")).toMatchObject({ id: "w2" });
+  });
+});
+
 describe("the end of a registration", () => {
   test("its own abort stops the run, has the state file removed, and says it ended (the daemon's watch.stop adds nothing)", async () => {
     const e = engine();
@@ -286,6 +324,26 @@ describe("the end of a registration", () => {
       { op: "forget", id: "w1", dir: DIR },
     ]);
     expect(e.appended).toEqual([]);
+  });
+
+  test("a record the daemon's answer to a report says was stopped is stopped, its end added without a wake", async () => {
+    const e = engine();
+    await named(e);
+    await watchTool(e.$, e.state, RUN);
+    await settle();
+    e.control.stopped = [{ id: "w1", reason: "user_abort" }];
+    e.child().write(
+      `${JSON.stringify({ ev: "started", id: "w1", at: 1, pid: 77, state_path: `${DIR}/w1.state.json` })}\n`,
+    );
+    await settle();
+    expect(e.appended).toEqual([
+      '[ccmsg watch] 登録が終わった {"id":"w1","description":"PR の checks","reason":"user_abort"}',
+    ]);
+    expect(e.childLines.slice(1)).toEqual([
+      { op: "stop", id: "w1" },
+      { op: "forget", id: "w1", dir: DIR },
+    ]);
+    expect(e.asked.map((a) => a.op)).not.toContain("conversation_wake");
   });
 
   test("the daemon's watch.stop adds the end, without a wake", async () => {

@@ -1868,7 +1868,10 @@ var WatchReportRequestSchema = object({
   running: array(WatchRecordSchema),
   ended: array(WatchEndedSchema)
 });
-var WatchReportResponseSchema = object({ ok: literal(true) });
+var WatchReportResponseSchema = object({
+  ok: literal(true),
+  stopped: array(object({ id: WatchIdSchema, reason: picklist(["abort", "user_abort"]) }))
+});
 var WatchStartArgsSchema = object({ record: WatchRecordSchema });
 var WatchStartResultSchema = object({
   outcome: picklist(["started", "running"])
@@ -3108,6 +3111,7 @@ class WatchJudge {
   #lastSentAt;
   #lastSlot = -1;
   #ended = false;
+  #told = Promise.resolve();
   constructor(record, host) {
     this.#record = record;
     this.#plan = watchPlanOf(record.spec, record.registered_at);
@@ -3284,11 +3288,14 @@ class WatchJudge {
     this.#firstPendingAt = undefined;
     this.#lastSentAt = now;
     const { id, spec } = this.#record;
-    const delivered = await this.#host.notify(watchOutputText(id, spec.description, items));
-    this.#record = {
-      ...this.#record,
-      last_notice: { at: now, session_id: this.#host.sessionId(), delivered }
-    };
+    const delivered = await this.#tell(watchOutputText(id, spec.description, items));
+    const last = this.#record.last_notice;
+    if (last === undefined || last.at <= now) {
+      this.#record = {
+        ...this.#record,
+        last_notice: { at: now, session_id: this.#host.sessionId(), delivered }
+      };
+    }
     if (!this.#ended)
       this.#host.report(this.#record);
   }
@@ -3296,6 +3303,24 @@ class WatchJudge {
     this.#sendTimer?.cancel();
     this.#sendTimer = undefined;
     await this.#send(now);
+  }
+  #tell(text) {
+    const told = this.#told.then(() => this.#host.notify(text));
+    this.#told = told.then(() => {
+      return;
+    }, () => {
+      return;
+    });
+    return told;
+  }
+  #noteText(text) {
+    const noted = this.#told.then(() => this.#host.note(text));
+    this.#told = noted.then(() => {
+      return;
+    }, () => {
+      return;
+    });
+    return noted;
   }
   #exited(at, how) {
     const run = this.#running;
@@ -3325,7 +3350,7 @@ class WatchJudge {
     this.#pendingRun = undefined;
     if (!failed && this.#record.fail_noticed > 0) {
       const { id, spec } = this.#record;
-      this.#host.notify(watchRecoveryText(id, spec.description, run.startedAt));
+      this.#tell(watchRecoveryText(id, spec.description, run.startedAt));
     }
     if (!failed)
       this.#record = { ...this.#record, failures: 0, fail_noticed: 0 };
@@ -3342,14 +3367,14 @@ class WatchJudge {
       const failureText = watchFailureText(id, spec.description, failures, { ...run, ...error !== undefined ? { error } : {} }, stderrHead);
       if (restart.kind === "never") {
         await this.#flush(at);
-        await this.#host.notify(failureText);
+        await this.#tell(failureText);
         this.#finish("failed");
         return;
       }
       const told = this.#record.fail_noticed;
       if (failures === failAfter && told === 0 || failures === 2 * failAfter && told === 1) {
         this.#record = { ...this.#record, fail_noticed: told + 1 };
-        this.#host.notify(failureText);
+        this.#tell(failureText);
       }
       if (restart.kind === "on_error") {
         this.#startAt(at + retryWaitMs(failures), at);
@@ -3366,7 +3391,7 @@ class WatchJudge {
         return;
       case "on_error":
         await this.#flush(at);
-        this.#host.note(watchEndText(id, spec.description, "succeeded"));
+        this.#noteText(watchEndText(id, spec.description, "succeeded"));
         this.#finish("succeeded");
         return;
       case "every":
@@ -3382,7 +3407,7 @@ class WatchJudge {
     this.#flush(now).then(() => {
       if (this.#ended)
         return;
-      this.#host.note(watchEndText(this.#record.id, this.#record.spec.description, "until"));
+      this.#noteText(watchEndText(this.#record.id, this.#record.spec.description, "until"));
       this.#finish("until");
     });
   }
@@ -3400,7 +3425,13 @@ class WatchJudge {
 
 function newWatchToolState() {
   return {
-    watch: { judges: new Map, endedUntold: [], ownAborts: new Set, listening: false }
+    watch: {
+      judges: new Map,
+      children: [],
+      endedUntold: [],
+      ownAborts: new Set,
+      listening: false
+    }
   };
 }
 function watchChildArgv(root) {
@@ -3423,8 +3454,9 @@ async function openWatchChild($, state) {
     $.ui.log(`ccmsg watch: the watch child is not opened: ${errorText(e)}`, { to: "debug" });
     return;
   }
-  const child = { token: opened.token, ended: false };
+  const child = { token: opened.token, ended: false, runs: new Set };
   state.watch.child = child;
+  state.watch.children.push(child);
   readWatchChild($, state, child);
   return child;
 }
@@ -3443,8 +3475,11 @@ async function readWatchChild($, state, child) {
         to: "debug"
       });
     }
-    if (ev.id !== undefined)
-      state.watch.judges.get(ev.id)?.onEvent(ev);
+    if (ev.id === undefined || !child.runs.has(ev.id))
+      return;
+    if (ev.ev === "exit" || ev.ev === "start_failed")
+      child.runs.delete(ev.id);
+    state.watch.judges.get(ev.id)?.onEvent(ev);
   });
   try {
     for (;; ) {
@@ -3460,11 +3495,14 @@ async function readWatchChild($, state, child) {
     $.ui.log(`ccmsg watch: ${errorText(e)}`, { to: "debug" });
   }
   child.ended = true;
+  state.watch.children = state.watch.children.filter((c) => c !== child);
   const at = await $.clock.now();
-  for (const judge of state.watch.judges.values()) {
-    judge.onEvent({
+  const left = [...child.runs];
+  child.runs.clear();
+  for (const id of left) {
+    state.watch.judges.get(id)?.onEvent({
       ev: "exit",
-      id: judge.id,
+      id,
       at,
       code: null,
       signal: null,
@@ -3473,19 +3511,20 @@ async function readWatchChild($, state, child) {
     });
   }
 }
+async function startFailed($, state, id, error) {
+  state.watch.judges.get(id)?.onEvent({ ev: "start_failed", id, at: await $.clock.now(), error });
+}
 async function toChild($, state, request) {
-  const child = await watchChild($, state);
+  const holding = request.op === "start" ? undefined : state.watch.children.find((c) => c.runs.has(request.id));
+  const child = holding ?? await watchChild($, state);
   if (child === undefined) {
     if (request.op === "start") {
-      state.watch.judges.get(request.id)?.onEvent({
-        ev: "start_failed",
-        id: request.id,
-        at: await $.clock.now(),
-        error: "watch の子プロセスを起動できなかった"
-      });
+      await startFailed($, state, request.id, "watch の子プロセスを起動できなかった");
     }
     return;
   }
+  if (request.op === "start")
+    child.runs.add(request.id);
   try {
     await $.process.send({ token: child.token, text: `${JSON.stringify(request)}
 ` });
@@ -3493,6 +3532,13 @@ async function toChild($, state, request) {
     $.ui.log(`ccmsg watch: ${request.op} ${request.id} not sent: ${errorText(e)}`, {
       to: "debug"
     });
+    if (request.op !== "start")
+      return;
+    child.runs.delete(request.id);
+    child.ended = true;
+    if (state.watch.child === child)
+      state.watch.child = undefined;
+    await startFailed($, state, request.id, `watch の子プロセスに起動を書けなかった: ${errorText(e)}`);
   }
 }
 function judgeHost($, state, recordOf) {
@@ -3521,11 +3567,9 @@ function judgeHost($, state, recordOf) {
       const appended = await appendToConversation($, state, { sid }, text, { wake: true });
       return appended.outcome === "appended";
     },
-    note: (text) => {
-      (async () => {
-        const sid = state.sid ?? await $.session.id();
-        await appendToConversation($, state, { sid }, text, { wake: false });
-      })();
+    note: async (text) => {
+      const sid = state.sid ?? await $.session.id();
+      await appendToConversation($, state, { sid }, text, { wake: false });
     },
     report: (record) => {
       reportWatches($, state, [record], []);
@@ -3554,8 +3598,12 @@ async function reportWatches($, state, running, ended) {
     running: [...running],
     ended: [...ended]
   });
-  if (asked.kind === "answered" && parseWith(WatchReportResponseTextSchema, asked.text).ok)
+  const answered = asked.kind === "answered" ? parseWith(WatchReportResponseTextSchema, asked.text) : undefined;
+  if (answered?.ok === true) {
+    for (const stop of answered.value.stopped)
+      await stopWatch($, state, stop);
     return;
+  }
   for (const end of ended) {
     if (!state.watch.endedUntold.some((told) => told.id === end.id)) {
       state.watch.endedUntold.push(end);

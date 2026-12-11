@@ -329,7 +329,7 @@ module は `$.process.open` で ccmsg CLI のサブコマンドを起動し、`c
 
 #### 子プロセスと module の間の行 (段 1 で決めた形)
 
-サブコマンドは引数の無い `ccmsg sidecar watch` で、daemon には接続しない。module は標準入力に依頼を、子は標準出力に出来事を、それぞれ 1 行 1 JSON で書く。スキーマは `packages/protocol/src/watch-child.ts` (`WatchChildRequestSchema` / `WatchChildEventSchema`) が正本で、どの行も登録の id を持つ。1 つの子が任意の数の登録を扱え、同じ id の実行は同時に 1 つである。子は module の 1 回の読み込みに 1 つで、最初の登録の起動の時に開き、終わったら次の起動の時に開き直す (段 3。子が終わった時に実行中だった回は、失敗として数える)。
+サブコマンドは引数の無い `ccmsg sidecar watch` で、daemon には接続しない。module は標準入力に依頼を、子は標準出力に出来事を、それぞれ 1 行 1 JSON で書く。スキーマは `packages/protocol/src/watch-child.ts` (`WatchChildRequestSchema` / `WatchChildEventSchema`) が正本で、どの行も登録の id を持つ。1 つの子が任意の数の登録を扱え、同じ id の実行は同時に 1 つである。子は module の 1 回の読み込みに 1 つで、最初の登録の起動の時に開き、終わったら次の起動の時に開き直す (段 3。子が終わった時に実行中だった回は、失敗として数える)。子への `start` の書き込みが断られた回は起動しなかった回 (失敗) として数え、その子には以後起動を書かずに次の起動で別の子を開く。断られた子は、その上の実行が終わるまで読み続け、その実行の停止はその子に書く。
 
 module から子へ:
 
@@ -408,7 +408,7 @@ daemon から module へ (`module_request`、DR-0035 §3):
 | 登録 | `watch_run` | `{ spec, cwd }` に `{ id, dir, registered_at }` で答える。`spec` は tool の `run` の入力から `op` を除いたもの (エージェントが書いたままの期間と時刻) で、`cwd` は `$.session.root()`。`scope` が `"process"` でない登録と、登録の時点のエラー (統括の判断の `since` / `until` の検査、`every` の下限) は `invalid_args` で断る |
 | 停止 | `watch_abort` | `{ id }`。登録簿から消してから、実行している run に `watch.stop` (`reason: "abort"`) を頼み、その返事 (最大 5 秒) の後に `{ id }` で答える |
 | 状態 | `watch_status` | `{ id? }` に、範囲の登録の `status` の形 (`watchStatusOf`) の配列で答える。無い id は `not_found` |
-| 状態の報告と送り直し | `watch_report` | `{ running: 登録の写し[], ended: { id, reason }[] }`。変化のたびに 1 件ずつ、名乗りを受け直された時に全部を送る (同じ op)。daemon は `running` を写しとして上書きし (知らない id も受ける。daemon の再起動で失ったものはこれで戻る)、`ended` を消す。他のプロセスが実行している id は受けない |
+| 状態の報告と送り直し | `watch_report` | `{ running: 登録の写し[], ended: { id, reason }[] }`。変化のたびに 1 件ずつ、名乗りを受け直された時に全部を送る (同じ op)。daemon は `running` を写しとして上書きし (知らない id も受ける。daemon の再起動で失ったものはこれで戻る)、`ended` を消す。他のプロセスが実行している id は受けない。同じプロセスでも、そのプロセスの今の run (最後に名乗った run) でない run の報告は、写しも終わりも受けない (読み込み直しで置き換えられた module の報告が、新しい run の名乗りと入れ違いに届くため)。止めた登録 (`watch_abort`、Web UI の停止) は、そのプロセスが終わるまで止めたことを覚え、その報告を受けずに `{ stopped: { id, reason }[] }` で答える。module は答えの `stopped` を `watch.stop` と同じに扱う (止めて、自分の `abort` でなければ終わりの文を足す) |
 | 起床の依頼 | `conversation_wake` | 引数無し、`{ woken }` で答える (§16) |
 | 実行の開始 | `watch.start` (`module_request`) | `{ record }` (登録の写し)。module はその内容で判定を始める。既に実行している id には `running` と答える。写しのセッションが違えば、実行の回数を 0 から数える (W9) |
 | 実行の停止 | `watch.stop` (`module_request`) | `{ id, reason: "abort" \| "user_abort" }`。module は実行を止め、自分の tool の `abort` で止めたのでなければ、登録の終わりの文を起床無しで足す (W16) |
@@ -416,6 +416,7 @@ daemon から module へ (`module_request`、DR-0035 §3):
 - 登録の写し (`WatchRecord`) は、id・`spec`・登録の時刻・`cwd`・出力のファイルの置き場・実行しているセッションの id・実行の回数・続いた失敗の数・前回の実行と前回の通知の記録に加え、module だけが読む `"changed"` の比較の値 (`hash`) と、続いた失敗のうち通知した回数 (`fail_noticed`、0〜2) を持つ (W9)
 - `status` と状態のファイル (§10) は、写しから `hash`・`fail_noticed`・置き場を除き、時刻を ISO 8601 (UTC) にし、種類 (`kind`、`every` の時は間隔の `every`) と段階 (`phase`: `running` / `failing` / `waiting`) を足したものである。状態のファイルは起動の直前の状態で書くため、`runs` と `last_run` は 1 つ前の実行までのものである
 - 終わりの報告の `reason` は、登録の終わりの文の 4 つ (`abort` / `user_abort` / `until` / `succeeded`) に、`"never"` の実行が終わった `done` と失敗した `failed` を加えたものである (後の 2 つでは終わりの文を足さない)
+- 1 つの登録が会話に足す文 (出力・失敗・復旧の通知、終わりの文) は、作った順に、前の追加が終わってから足す。前回の通知の記録 (`last_notice`) は過去に戻らない
 - daemon は登録を、名乗りで確かめたプロセス (pid と `sessions/<pid>.json` の `startedAt` の組、DR-0071 §4 の確認を通ったもの) に結び付ける。同じプロセスの別の run (module の読み込み直し) が名乗ると、そのプロセスの登録をその run に移して `watch.start` を頼む。同じ run の名乗り直し (中継プロセスの開き直し、daemon の再起動) では移さず、module の `watch_report` で写しを受け直す
 
 ### 18. 寿命の判定は Claude Code のプロセスで行う (W10〜W12)
@@ -436,7 +437,7 @@ daemon から module へ (`module_request`、DR-0035 §3):
 - daemon が削除するのは、名前の形が合うディレクトリだけである (名前の形を確かめてから消す点は `packages/daemon/src/launch-output.ts` と同じ)
 - 通知には、ファイルが消える時期 (登録を実行しているセッションが終わってから 1 時間後) を書く
 - 状態のファイル (§10) は登録ごとに 1 つで、watch の子プロセスが実行のたびに書き直す。登録が消えた時に消す (WT-Q12)
-- 段 3 で決めた形: ディレクトリは `<state dir>/watch/<pid>-<startedAt>/` (0700)、記録はその中の `owner.json` (`{ pid, started_at, ended_at? }`、0600、隣の一時ファイルから rename) である。持ち主の終了は、agents の poll の 1 回ごとに、登録簿の行に pid と開始時刻の組で載っておらず、かつ pid のプロセスが居ないか同じ pid が別の開始時刻で載っていることで判定する。pid のプロセスが生きていて行に載っていないだけ (その config dir が読めなかった回) では終了としない。daemon の起動時の読み込みで終了の時刻が無かったディレクトリは、この判定で終了を知った時点の時刻を書く (`packages/daemon/src/watch-files.ts`、`watch-registry.ts` の `endedOwners`)
+- 段 3 で決めた形: ディレクトリは `<state dir>/watch/<pid>-<startedAt>/` (0700)、記録はその中の `owner.json` (`{ pid, started_at, ended_at? }`、0600、隣の一時ファイルから rename) である。削除に失敗したディレクトリは記録を持ち続け、agents の poll の 1 回ごとに消せるまで再試行する。持ち主の終了は、agents の poll の 1 回ごとに、登録簿の行に pid と開始時刻の組で載っておらず、かつ pid のプロセスが居ないか同じ pid が別の開始時刻で載っていることで判定する。pid のプロセスが生きていて行に載っていないだけ (その config dir が読めなかった回) では終了としない。daemon の起動時の読み込みで終了の時刻が無かったディレクトリは、この判定で終了を知った時点の時刻を書く (`packages/daemon/src/watch-files.ts`、`watch-registry.ts` の `endedOwners`)
 
 ### 20. daemon が組み立てて会話に足す文 (W14)
 
@@ -548,7 +549,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 
 - **完了条件**: Status 画面に、そのセッションが実行している登録と同じ cwd の `"cwd"` の登録が、種類と段階を含めて出る。状態の報告で更新され、他のセッションが実行している `"cwd"` の登録の変化でも更新される。停止の操作で登録が消え、実行していたセッションの会話に終わりの文が足される
 - **検証**: webui の試験、隔離した daemon での画面の確認
-- **段 3 からの申し送り**: daemon は登録を消してから module に `watch.stop` を頼む。この依頼が module に届かないと、module は実行を続け、次の `watch_report` で登録が daemon に戻る。tool の `abort` は呼んだ module 自身もその場で止めるので段 3 では起きないが、Web UI の停止では起きる。停止した id を daemon が覚えて、その id の報告を受け付けない形で塞ぐ
+- **段 3 からの申し送り**: daemon は登録を消してから module に `watch.stop` を頼む。この依頼が module に届かなくても、止めた id の報告を daemon は受けず (登録は戻らない)、その報告への答えの `stopped` で module が止める (段 3 で入れた、§17 の `watch_report`)。Web UI の停止は `watch_abort` と同じく `remove(id, "user_abort")` で止めれば、この仕組みに載る
 
 ### 実装の時に確かめること
 

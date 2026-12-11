@@ -20,6 +20,10 @@
 //     失敗を通知した時だけ復旧を通知する。signal と run_timeout も失敗に数える
 //   - `until` で実行を止め、終わりの文 (`until`) を足して終える。`since` まで起動しない
 //   - 状態のファイルに書く record は、起動の直前の状態 (前回の実行) である
+//   - 会話に足す文 (通知・終わりの文) は登録ごとに作った順に 1 つずつ足し、前の追加が終わる
+//     まで次を足さない。前回の通知の記録は過去に戻らない。復旧の通知は、先の追加が保留中でも
+//     復旧した回の出力より前に入る (W19)
+//   - 実行していない時に届いた終わり (回と回の間に子が終わった) は何も変えない
 import { describe, expect, test } from "bun:test";
 import type { WatchChildEvent } from "@ccmsg/protocol/watch-child";
 import { EMPTY_PIECE_HASH, type WatchRecord, type WatchSpec } from "@ccmsg/protocol/watch";
@@ -38,7 +42,9 @@ interface Timer {
 
 /** A host whose clock the test moves (`advance`), recording what the judge
  * did. */
-function world() {
+function world(options: { hold?: boolean } = {}) {
+  /** With `hold`, each notice waits until the test releases it (in turn). */
+  const held: (() => void)[] = [];
   const clock = { now: T0 };
   const timers: Timer[] = [];
   const starts: { at: number; record: WatchRecord }[] = [];
@@ -65,9 +71,10 @@ function world() {
     },
     notify: async (text) => {
       notices.push({ at: clock.now, text });
+      if (options.hold === true) await new Promise<void>((release) => held.push(release));
       return true;
     },
-    note: (text) => {
+    note: async (text) => {
       notes.push(text);
     },
     report: (record) => {
@@ -103,7 +110,19 @@ function world() {
       await settle();
     }
   }
-  return { clock, host, starts, stops, notices, notes, reports, ends, advance, sleepUntil };
+  return {
+    clock,
+    host,
+    starts,
+    stops,
+    notices,
+    notes,
+    reports,
+    ends,
+    advance,
+    sleepUntil,
+    held,
+  };
 }
 
 async function settle(): Promise<void> {
@@ -505,6 +524,59 @@ describe("fail_after", () => {
     await w2.advance(T0 + 1_000);
     await runOnce(w2, ok, "x", H1, 0);
     expect(w2.notices.map((n) => n.text.split(" ")[2])).toEqual(["観測コマンドの出力"]);
+  });
+});
+
+describe("the order of the texts", () => {
+  test("each text waits for the one before it, and the record of the last notice never goes back", async () => {
+    const w = world({ hold: true });
+    const judge = new WatchJudge(
+      recordOf(spec({ restart: "never", message: { boundary: "line", notify: "nonempty" } })),
+      w.host,
+    );
+    judge.begin(T0);
+    judge.onEvent(started(T0));
+    judge.onEvent(message(T0 + 1, "a\n", H1));
+    await w.advance(T0 + 5);
+    judge.onEvent(message(T0 + 5, "b\n", H2));
+    await settle();
+    // The second waits until the first went in.
+    expect(w.notices.map((n) => n.text.split("\n")[1])).toEqual(["a"]);
+    w.held.shift()?.();
+    await settle();
+    expect(w.notices.map((n) => n.text.split("\n")[1])).toEqual(["a", "b"]);
+    w.held.shift()?.();
+    await settle();
+    expect(judge.record.last_notice?.at).toBe(T0 + 5);
+  });
+
+  test("a recovery goes in before the output of the run that recovered, while an earlier text is still going in (W19)", async () => {
+    const w = world({ hold: true });
+    const judge = new WatchJudge(
+      recordOf(spec({ restart: { every: "1s" }, message: { fail_after: 1 } })),
+      w.host,
+    );
+    judge.begin(T0);
+    judge.onEvent(started(T0));
+    judge.onEvent(exit(T0, 1));
+    await settle();
+    // The failure notice is held; the next run recovers meanwhile.
+    expect(w.notices).toHaveLength(1);
+    await w.advance(T0 + 1_000);
+    judge.onEvent(started(T0 + 1_000));
+    judge.onEvent(message(T0 + 1_000, "ok", H1));
+    judge.onEvent(exit(T0 + 1_000, 0));
+    await settle();
+    expect(w.notices).toHaveLength(1);
+    for (let i = 0; i < 3; i++) {
+      w.held.shift()?.();
+      await settle();
+    }
+    expect(w.notices.map((n) => n.text.split(" ")[2])).toEqual([
+      "観測コマンドが失敗した",
+      "観測コマンドが失敗から復旧した",
+      "観測コマンドの出力",
+    ]);
   });
 });
 

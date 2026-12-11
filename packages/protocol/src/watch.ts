@@ -444,13 +444,21 @@ export type WatchEnded = Output<typeof WatchEndedSchema>;
 /** watch_report (§17): the records of the registrations the module runs, as
  * they are now, and the registrations it ended. Sent as each changes, and
  * all of them again once the run is named again (the daemon started again,
- * the pipe opened again), the daemon's copies overwritten by them. */
+ * the pipe opened again), the daemon's copies overwritten by them. A report
+ * of a run its process no longer runs them under (a load of the module that
+ * was replaced) is not taken, nor a record of a registration stopped. */
 export const WatchReportRequestSchema = v.object({
   op: v.literal("watch_report"),
   running: v.array(WatchRecordSchema),
   ended: v.array(WatchEndedSchema),
 });
-export const WatchReportResponseSchema = v.object({ ok: v.literal(true) });
+/** The answer: of the records reported, those stopped from outside the
+ * module (`abort` whose watch.stop did not reach it, the Web UI), which the
+ * daemon did not take back, for the module to stop as watch.stop does. */
+export const WatchReportResponseSchema = v.object({
+  ok: v.literal(true),
+  stopped: v.array(v.object({ id: WatchIdSchema, reason: v.picklist(["abort", "user_abort"]) })),
+});
 
 // --- the daemon's requests to the module ---------------------------------------
 

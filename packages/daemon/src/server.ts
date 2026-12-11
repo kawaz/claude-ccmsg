@@ -3517,19 +3517,22 @@ async function serveWatchOp(
         sendErr(conn, ErrorCode.not_found, watchNotFound(req.id));
         return;
       }
-      daemon.watches.remove(req.id);
+      daemon.watches.remove(req.id, "abort");
       await stopWatch(daemon, entry, "abort");
       send(conn, { ok: true, id: req.id });
       return;
     }
     case "watch_report": {
-      const { refused } = daemon.watches.report(runner, req.running, req.ended);
+      // A report of a load replaced, of a registration another process runs,
+      // or of one stopped is not taken; the module is told which of its
+      // records were stopped, and stops them (DR-0077 §17).
+      const { refused, stopped } = daemon.watches.report(runner, req.running, req.ended);
       if (refused.length > 0) {
         daemon.log.warn(
-          `watch_report of ${runner.sid}.${runner.runId}: not taken (another process runs them): ${refused.join(", ")}`,
+          `watch_report of ${runner.sid}.${runner.runId}: not taken: ${refused.join(", ")}`,
         );
       }
-      send(conn, { ok: true });
+      send(conn, { ok: true, stopped: [...stopped] });
       return;
     }
   }
@@ -3595,11 +3598,13 @@ async function startMovedWatches(daemon: Daemon, runner: WatchRunner): Promise<v
   }
 }
 
-/** One round of the agents poll: the processes that ran a registration or
+/** One round of the agents poll: the removals of the watch's files that
+ * failed are tried again, and the processes that ran a registration or
  * own a directory of the watch's files and have ended. Their `"process"`
  * registrations end with them (W10), and their files are removed an hour
  * later (§19). */
 function endWatchesOfEndedProcesses(daemon: Daemon, rows: readonly AgentRow[]): void {
+  daemon.watchFiles.retryRemovals();
   const owners = [...daemon.watches.owners()];
   for (const owner of daemon.watchFiles.liveOwners()) {
     if (!owners.some((known) => sameOwner(known, owner))) owners.push(owner);

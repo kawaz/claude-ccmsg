@@ -41,7 +41,7 @@ export interface JudgeHost {
    * §16): whether the text went in. */
   notify(text: string): Promise<boolean>;
   /** Add a text to the conversation without starting a turn (W16). */
-  note(text: string): void;
+  note(text: string): Promise<void>;
   /** Tell the daemon the record as it is now (§17). */
   report(record: WatchRecord): void;
   /** The registration ended for `reason`: forget it and tell the daemon. */
@@ -89,6 +89,9 @@ export class WatchJudge {
   /** With `every`, the index of the last time started (from `firstAt`). */
   #lastSlot = -1;
   #ended = false;
+  /** The texts this registration adds go into the conversation one after
+   * another, in the order they were made: each waits for the one before. */
+  #told: Promise<void> = Promise.resolve();
 
   constructor(record: WatchRecord, host: JudgeHost) {
     this.#record = record;
@@ -300,11 +303,16 @@ export class WatchJudge {
     this.#firstPendingAt = undefined;
     this.#lastSentAt = now;
     const { id, spec } = this.#record;
-    const delivered = await this.#host.notify(watchOutputText(id, spec.description, items));
-    this.#record = {
-      ...this.#record,
-      last_notice: { at: now, session_id: this.#host.sessionId(), delivered },
-    };
+    const delivered = await this.#tell(watchOutputText(id, spec.description, items));
+    // Added in order, so a later notice is never recorded before this one;
+    // the check keeps the record from going back all the same.
+    const last = this.#record.last_notice;
+    if (last === undefined || last.at <= now) {
+      this.#record = {
+        ...this.#record,
+        last_notice: { at: now, session_id: this.#host.sessionId(), delivered },
+      };
+    }
     if (!this.#ended) this.#host.report(this.#record);
   }
 
@@ -313,6 +321,26 @@ export class WatchJudge {
     this.#sendTimer?.cancel();
     this.#sendTimer = undefined;
     await this.#send(now);
+  }
+
+  /** Add a notice after the texts made before it: whether it went in. */
+  #tell(text: string): Promise<boolean> {
+    const told = this.#told.then(() => this.#host.notify(text));
+    this.#told = told.then(
+      () => undefined,
+      () => undefined,
+    );
+    return told;
+  }
+
+  /** Add a text that starts no turn, after the texts made before it. */
+  #noteText(text: string): Promise<void> {
+    const noted = this.#told.then(() => this.#host.note(text));
+    this.#told = noted.then(
+      () => undefined,
+      () => undefined,
+    );
+    return noted;
   }
 
   // --- the end of a run -------------------------------------------------------------
@@ -357,7 +385,7 @@ export class WatchJudge {
     // A recovery is told before the output of the run that recovered.
     if (!failed && this.#record.fail_noticed > 0) {
       const { id, spec } = this.#record;
-      void this.#host.notify(watchRecoveryText(id, spec.description, run.startedAt));
+      void this.#tell(watchRecoveryText(id, spec.description, run.startedAt));
     }
     if (!failed) this.#record = { ...this.#record, failures: 0, fail_noticed: 0 };
     if (pending !== undefined && !failed) this.#judge(pending.piece, pending.hash, run, at);
@@ -386,14 +414,14 @@ export class WatchJudge {
       if (restart.kind === "never") {
         // One run only: its failure is told at once (§6, WT-Q10).
         await this.#flush(at);
-        await this.#host.notify(failureText);
+        await this.#tell(failureText);
         this.#finish("failed");
         return;
       }
       const told = this.#record.fail_noticed;
       if ((failures === failAfter && told === 0) || (failures === 2 * failAfter && told === 1)) {
         this.#record = { ...this.#record, fail_noticed: told + 1 };
-        void this.#host.notify(failureText);
+        void this.#tell(failureText);
       }
       if (restart.kind === "on_error") {
         this.#startAt(at + retryWaitMs(failures), at);
@@ -410,7 +438,7 @@ export class WatchJudge {
         return;
       case "on_error":
         await this.#flush(at);
-        this.#host.note(watchEndText(id, spec.description, "succeeded"));
+        void this.#noteText(watchEndText(id, spec.description, "succeeded"));
         this.#finish("succeeded");
         return;
       case "every":
@@ -426,7 +454,7 @@ export class WatchJudge {
     if (this.#running !== undefined) this.#host.stop(this.#record.id);
     void this.#flush(now).then(() => {
       if (this.#ended) return;
-      this.#host.note(watchEndText(this.#record.id, this.#record.spec.description, "until"));
+      void this.#noteText(watchEndText(this.#record.id, this.#record.spec.description, "until"));
       this.#finish("until");
     });
   }

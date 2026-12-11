@@ -15,6 +15,9 @@
 // which processes ended (processEnded), and gives it the time.
 import type { WatchEnded, WatchRecord, WatchSpec } from "@ccmsg/protocol";
 
+/** How a registration was stopped from outside the module that runs it. */
+export type WatchStopReason = "abort" | "user_abort";
+
 /** The Claude Code process that runs a registration: its pid, and its
  * start as its `sessions/<pid>.json` records it (`startedAt`), the record
  * module_hello took as the process's own (process-session.ts, DR-0071 §4).
@@ -49,16 +52,32 @@ export interface WatchRegistryDeps {
   newId(): string;
 }
 
-/** What a report changed: the ids it took, and the ids it could not take (a
- * registration another process runs). */
+/** What a report changed: the ids it took, the ids it could not take (a
+ * registration another process runs, or a report of a run the process no
+ * longer runs them under), and of the records it reported, those that were
+ * stopped (`abort`, the Web UI), for the module to stop. */
 export interface ReportTaken {
   readonly taken: readonly string[];
   readonly refused: readonly string[];
+  readonly stopped: readonly { readonly id: string; readonly reason: WatchStopReason }[];
+}
+
+function ownerKey(owner: WatchOwner): string {
+  return `${String(owner.pid)}-${String(owner.startedAt)}`;
 }
 
 export class WatchRegistry {
   readonly #deps: WatchRegistryDeps;
   readonly #entries = new Map<string, WatchEntry>();
+  /** The run each process runs its registrations under now, by ownerKey:
+   * the run that last named itself (or registered, or reported first after
+   * the daemon started). A report of another run of the process is of a
+   * load of its module that was replaced (§18), and is not taken. */
+  readonly #currentRun = new Map<string, string>();
+  /** The registrations stopped from outside the module that ran them, until
+   * their process ends: a report of one is not taken (it would bring it
+   * back), and the module is told to stop it. */
+  readonly #stopped = new Map<string, { owner: WatchOwner; reason: WatchStopReason }>();
 
   constructor(deps: WatchRegistryDeps) {
     this.#deps = deps;
@@ -81,6 +100,7 @@ export class WatchRegistry {
       fail_noticed: 0,
     };
     this.#entries.set(id, { record, runner });
+    this.#currentRun.set(ownerKey(runner.owner), runner.runId);
     return record;
   }
 
@@ -95,26 +115,50 @@ export class WatchRegistry {
     return [...this.#entries.values()].filter((entry) => sameOwner(entry.runner.owner, owner));
   }
 
-  /** Remove `id`: what it was, or undefined when there was none. */
-  remove(id: string): WatchEntry | undefined {
+  /** Stop `id` for `reason`: remove it, and keep that it was stopped, so a
+   * report of it from its module (which may not have heard of the stop yet)
+   * does not bring it back. What it was, or undefined when there was none. */
+  remove(id: string, reason: WatchStopReason): WatchEntry | undefined {
     const entry = this.#entries.get(id);
+    if (entry === undefined) return undefined;
     this.#entries.delete(id);
+    this.#stopped.set(id, { owner: entry.runner.owner, reason });
     return entry;
   }
 
   /** The module of `runner` reports the records it runs and the
-   * registrations it ended. A record it runs is taken as its copy whether
-   * or not the daemon knew it (one the daemon lost to a restart comes back
-   * so), unless another process runs that id; an end removes the
-   * registration when this process ran it. */
+   * registrations it ended. Nothing is taken from a run its process no
+   * longer runs them under (a load replaced, whose report was on its way as
+   * the new load named itself). A record it runs is taken as its copy
+   * whether or not the daemon knew it (one the daemon lost to a restart
+   * comes back so), unless another process runs that id or it was stopped,
+   * which the answer says; an end removes the registration when this
+   * process ran it. */
   report(
     runner: WatchRunner,
     running: readonly WatchRecord[],
     ended: readonly WatchEnded[],
   ): ReportTaken {
+    const key = ownerKey(runner.owner);
+    const current = this.#currentRun.get(key);
+    if (current !== undefined && current !== runner.runId) {
+      return {
+        taken: [],
+        refused: [...running.map((record) => record.id), ...ended.map((end) => end.id)],
+        stopped: [],
+      };
+    }
+    this.#currentRun.set(key, runner.runId);
     const taken: string[] = [];
     const refused: string[] = [];
+    const stopped: { id: string; reason: WatchStopReason }[] = [];
     for (const record of running) {
+      const stop = this.#stopped.get(record.id);
+      if (stop !== undefined && sameOwner(stop.owner, runner.owner)) {
+        stopped.push({ id: record.id, reason: stop.reason });
+        refused.push(record.id);
+        continue;
+      }
       const held = this.#entries.get(record.id);
       if (held !== undefined && !sameOwner(held.runner.owner, runner.owner)) {
         refused.push(record.id);
@@ -133,7 +177,7 @@ export class WatchRegistry {
       this.#entries.delete(end.id);
       taken.push(end.id);
     }
-    return { taken, refused };
+    return { taken, refused, stopped };
   }
 
   /** `runner` named itself: the registrations its process runs under
@@ -142,6 +186,7 @@ export class WatchRegistry {
    * own run runs already are left: the module goes on with them and reports
    * them again. */
   movedTo(runner: WatchRunner): WatchEntry[] {
+    this.#currentRun.set(ownerKey(runner.owner), runner.runId);
     const moved: WatchEntry[] = [];
     for (const entry of this.#entries.values()) {
       if (!sameOwner(entry.runner.owner, runner.owner)) continue;
@@ -161,10 +206,15 @@ export class WatchRegistry {
     return owners;
   }
 
-  /** `owner` ended: its `"process"` registrations end with it (W10). */
+  /** `owner` ended: its `"process"` registrations end with it (W10), and
+   * what was kept of its runs and its stopped registrations goes. */
   processEnded(owner: WatchOwner): WatchEntry[] {
     const gone = this.ofOwner(owner);
     for (const entry of gone) this.#entries.delete(entry.record.id);
+    this.#currentRun.delete(ownerKey(owner));
+    for (const [id, stop] of this.#stopped) {
+      if (sameOwner(stop.owner, owner)) this.#stopped.delete(id);
+    }
     return gone;
   }
 }
