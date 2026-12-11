@@ -46,6 +46,7 @@ function engine(options: { socket?: boolean } = {}) {
   const logs: string[] = [];
   const clock = { now: Date.parse("2026-12-11T00:00:00Z") };
   let ids = 0;
+  let pendingAbort: { pipe: FakePipe; request: JsonObject } | undefined;
   const answer = (pipe: FakePipe, request: JsonObject, body: object): void => {
     pipe.write(`${JSON.stringify({ ...body, request_id: request.request_id })}\n`);
   };
@@ -54,7 +55,7 @@ function engine(options: { socket?: boolean } = {}) {
       childLines.push(request);
       return;
     }
-    if (request.op !== "module_hello") asked.push(request);
+    if (request.op !== "module_hello" && request.op !== "sidecar_reply") asked.push(request);
     switch (request.op) {
       case "watch_run":
         answer(pipe, request, {
@@ -65,7 +66,31 @@ function engine(options: { socket?: boolean } = {}) {
         });
         return;
       case "watch_abort":
-        answer(pipe, request, { ok: true, id: request.id });
+        // As the daemon does: the module that runs it is asked watch.stop,
+        // and the abort is answered once it replied.
+        pendingAbort = { pipe, request };
+        pipe.write(
+          `${JSON.stringify({
+            ev: "module_request",
+            sid: SID,
+            request: {
+              v: 1,
+              op: "watch.stop",
+              id: "q-stop",
+              args: { id: request.id, reason: "abort" },
+            },
+          })}\n`,
+        );
+        return;
+      case "sidecar_reply":
+        answer(pipe, request, { ok: true });
+        if (pendingAbort !== undefined) {
+          answer(pendingAbort.pipe, pendingAbort.request, {
+            ok: true,
+            id: pendingAbort.request.id,
+          });
+          pendingAbort = undefined;
+        }
         return;
       case "watch_status":
         answer(pipe, request, { ok: true, watches: [{ id: "w1", phase: "waiting" }] });
@@ -243,7 +268,7 @@ describe("run", () => {
 });
 
 describe("the end of a registration", () => {
-  test("its own abort stops the run, has the state file removed, and says it ended", async () => {
+  test("its own abort stops the run, has the state file removed, and says it ended (the daemon's watch.stop adds nothing)", async () => {
     const e = engine();
     await named(e);
     await watchTool(e.$, e.state, RUN);

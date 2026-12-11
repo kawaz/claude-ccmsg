@@ -1,6 +1,6 @@
 # DR-0077: コマンドの出力の変化をセッションのコンテキストに追加する tool `watch`
 
-- Status: Accepted (2026-12-10、kawaz 裁定) — ⬜ 未実装
+- Status: Accepted (2026-12-10、kawaz 裁定) — 🚧 進行中 (段 1〜3 済み。段 3 の実機の確認は未実施)
 - Date: 2026-12-10
 
 「Decision」の §1〜§12 は kawaz の裁定 ([issue 2026-12-08-watch-tool-command-output-to-context](../issue/2026-12-08-watch-tool-command-output-to-context.md)) を記載したもので、その末尾の「統括の判断 (2026-12-10)」は issue に定めの無い挙動を統括が決めたもの。「今の仕組みへの載せ方」(§13〜§21) は、それらを今の hooks module と daemon の仕組みで実現するために起草者が設計したもので、その判断は「統括の確認が要る判断」(W1〜W16) に列挙する。
@@ -224,8 +224,8 @@ interface StatusArgs {
 |---|---|
 | tool の `abort` | `"abort"` |
 | Web UI での停止 (§12) | `"user_abort"` |
-| `until` に達した (§3) | 綴りは実装で決める |
-| `"on_error"` の登録が終了コード 0 で終わった (§3) | 綴りは実装で決める |
+| `until` に達した (§3) | `"until"` |
+| `"on_error"` の登録が終了コード 0 で終わった (§3) | `"succeeded"` |
 
 `"never"` の登録の終わりには、この文を足さない (統括の判断)。失敗で終わった時は §6 の失敗の通知が届く。
 
@@ -329,7 +329,7 @@ module は `$.process.open` で ccmsg CLI のサブコマンドを起動し、`c
 
 #### 子プロセスと module の間の行 (段 1 で決めた形)
 
-サブコマンドは引数の無い `ccmsg sidecar watch` で、daemon には接続しない。module は標準入力に依頼を、子は標準出力に出来事を、それぞれ 1 行 1 JSON で書く。スキーマは `packages/protocol/src/watch-child.ts` (`WatchChildRequestSchema` / `WatchChildEventSchema`) が正本で、どの行も登録の id を持つ。1 つの子が任意の数の登録を扱え、同じ id の実行は同時に 1 つである。子をセッションに 1 つにするか登録ごとにするかは段 3 で決める。
+サブコマンドは引数の無い `ccmsg sidecar watch` で、daemon には接続しない。module は標準入力に依頼を、子は標準出力に出来事を、それぞれ 1 行 1 JSON で書く。スキーマは `packages/protocol/src/watch-child.ts` (`WatchChildRequestSchema` / `WatchChildEventSchema`) が正本で、どの行も登録の id を持つ。1 つの子が任意の数の登録を扱え、同じ id の実行は同時に 1 つである。子は module の 1 回の読み込みに 1 つで、最初の登録の起動の時に開き、終わったら次の起動の時に開き直す (段 3。子が終わった時に実行中だった回は、失敗として数える)。
 
 module から子へ:
 
@@ -366,7 +366,7 @@ module から子へ:
 ### 16. 通知を会話に足し、turn を始める (W5〜W7)
 
 - module は、封筒 (§5 の項目を書いた先頭の行) と本文を 1 つの文にして、`$.session.append` で本体の会話に足す。daemon を通さないため、daemon が居ない間も通知は会話に入る
-- 足した時に本体が turn の外に居れば、起床メッセージ (本文 `.` のみ) で turn を始める。本体へは module が daemon に依頼し、daemon が peer の socket に書く (op `agy_wake` と同じ書き込み、DR-0066 §7・K17)。daemon が居ない間は起こせず、通知は次に始まった turn の最初の request に載る
+- 足した時に本体が turn の外に居れば、起床メッセージ (本文 `.` のみ) で turn を始める。本体へは module が daemon に依頼し、daemon が peer の socket に書く (op `conversation_wake`、DR-0066 §7・K17。agy の応答の起床と共用するため、段 3 で op の名前を `agy_wake` から改めた)。daemon が居ない間は起こせず、通知は次に始まった turn の最初の request に載る
 - turn の間に足した通知は、その turn の次の request に載る。含まれたと確認できないまま turn が終わった時は起床メッセージで次の turn を始め、ユーザの中断で終わった turn では起こさない (DR-0066 §7 の判定と期限をそのまま使う、W6)
 - agy の応答と共用の仕組みで足す。共用の関数は `hooks/conversation-append.ts` の `appendToConversation($, state, to, text, { wake })` で、agy の応答 (`hooks/agy.ts` の `appendNotice`) もこれを呼ぶ。通知は `wake: true`、登録の終わりの文 (W16) は `wake: false` で足す
 - §5 の「封筒」は、この先頭の行を指すものと読む。peer 注入の封筒 (`<cross-session-message>`、DR-0034 §2) は使わない (W5)
@@ -399,6 +399,25 @@ daemon から module へ (`module_request`、DR-0035 §3):
 - daemon は、module の報告と送り直しで登録ごとの状態 (§10 の項目) と `"changed"` の比較の前回の値 (ハッシュ) の写しを持ち、実行の開始の依頼に含める (W9)。引き継いだ module は、そのセッションでの実行の回数を 0 から数え、前回の実行と通知の記録と比較の前回の値を引き継ぐ (比較の値を引き継がないと、移動のたびに「最初の回」として通知される)
 - daemon は登録の `cmd` を起動する経路を持たない (§2)
 
+#### 段 3 で決めた op と依頼の形
+
+スキーマは `packages/protocol/src/watch.ts` が正本である。
+
+| 役割 | op / 依頼 | 形 |
+|---|---|---|
+| 登録 | `watch_run` | `{ spec, cwd }` に `{ id, dir, registered_at }` で答える。`spec` は tool の `run` の入力から `op` を除いたもの (エージェントが書いたままの期間と時刻) で、`cwd` は `$.session.root()`。`scope` が `"process"` でない登録と、登録の時点のエラー (統括の判断の `since` / `until` の検査、`every` の下限) は `invalid_args` で断る |
+| 停止 | `watch_abort` | `{ id }`。登録簿から消してから、実行している run に `watch.stop` (`reason: "abort"`) を頼み、その返事 (最大 5 秒) の後に `{ id }` で答える |
+| 状態 | `watch_status` | `{ id? }` に、範囲の登録の `status` の形 (`watchStatusOf`) の配列で答える。無い id は `not_found` |
+| 状態の報告と送り直し | `watch_report` | `{ running: 登録の写し[], ended: { id, reason }[] }`。変化のたびに 1 件ずつ、名乗りを受け直された時に全部を送る (同じ op)。daemon は `running` を写しとして上書きし (知らない id も受ける。daemon の再起動で失ったものはこれで戻る)、`ended` を消す。他のプロセスが実行している id は受けない |
+| 起床の依頼 | `conversation_wake` | 引数無し、`{ woken }` で答える (§16) |
+| 実行の開始 | `watch.start` (`module_request`) | `{ record }` (登録の写し)。module はその内容で判定を始める。既に実行している id には `running` と答える。写しのセッションが違えば、実行の回数を 0 から数える (W9) |
+| 実行の停止 | `watch.stop` (`module_request`) | `{ id, reason: "abort" \| "user_abort" }`。module は実行を止め、自分の tool の `abort` で止めたのでなければ、登録の終わりの文を起床無しで足す (W16) |
+
+- 登録の写し (`WatchRecord`) は、id・`spec`・登録の時刻・`cwd`・出力のファイルの置き場・実行しているセッションの id・実行の回数・続いた失敗の数・前回の実行と前回の通知の記録に加え、module だけが読む `"changed"` の比較の値 (`hash`) と、続いた失敗のうち通知した回数 (`fail_noticed`、0〜2) を持つ (W9)
+- `status` と状態のファイル (§10) は、写しから `hash`・`fail_noticed`・置き場を除き、時刻を ISO 8601 (UTC) にし、種類 (`kind`、`every` の時は間隔の `every`) と段階 (`phase`: `running` / `failing` / `waiting`) を足したものである。状態のファイルは起動の直前の状態で書くため、`runs` と `last_run` は 1 つ前の実行までのものである
+- 終わりの報告の `reason` は、登録の終わりの文の 4 つ (`abort` / `user_abort` / `until` / `succeeded`) に、`"never"` の実行が終わった `done` と失敗した `failed` を加えたものである (後の 2 つでは終わりの文を足さない)
+- daemon は登録を、名乗りで確かめたプロセス (pid と `sessions/<pid>.json` の `startedAt` の組、DR-0071 §4 の確認を通ったもの) に結び付ける。同じプロセスの別の run (module の読み込み直し) が名乗ると、そのプロセスの登録をその run に移して `watch.start` を頼む。同じ run の名乗り直し (中継プロセスの開き直し、daemon の再起動) では移さず、module の `watch_report` で写しを受け直す
+
 ### 18. 寿命の判定は Claude Code のプロセスで行う (W10〜W12)
 
 - **プロセスの識別と終了**: daemon は、登録を実行しているプロセスを、名乗りで検証した pid (DR-0071 §4) と登録簿の開始時刻 (`startedAt`) の組で記録する。セッションの終了はこのプロセスの終了で判定し、登録簿の監視と 5 秒周期の読み直し (DR-0034 §5) で知る。中継プロセスの接続の切断と module の読み込み直しは終了とみなさず、プロセスが生きている間は同じプロセスからの名乗り直しを待つ。`scope` の判定、§8 の移動、§9 の移動、出力のファイルの削除の起点 (§19) は、すべてこの判定を使う (W11)
@@ -417,6 +436,7 @@ daemon から module へ (`module_request`、DR-0035 §3):
 - daemon が削除するのは、名前の形が合うディレクトリだけである (名前の形を確かめてから消す点は `packages/daemon/src/launch-output.ts` と同じ)
 - 通知には、ファイルが消える時期 (登録を実行しているセッションが終わってから 1 時間後) を書く
 - 状態のファイル (§10) は登録ごとに 1 つで、watch の子プロセスが実行のたびに書き直す。登録が消えた時に消す (WT-Q12)
+- 段 3 で決めた形: ディレクトリは `<state dir>/watch/<pid>-<startedAt>/` (0700)、記録はその中の `owner.json` (`{ pid, started_at, ended_at? }`、0600、隣の一時ファイルから rename) である。持ち主の終了は、agents の poll の 1 回ごとに、登録簿の行に pid と開始時刻の組で載っておらず、かつ pid のプロセスが居ないか同じ pid が別の開始時刻で載っていることで判定する。pid のプロセスが生きていて行に載っていないだけ (その config dir が読めなかった回) では終了としない。daemon の起動時の読み込みで終了の時刻が無かったディレクトリは、この判定で終了を知った時点の時刻を書く (`packages/daemon/src/watch-files.ts`、`watch-registry.ts` の `endedOwners`)
 
 ### 20. daemon が組み立てて会話に足す文 (W14)
 
@@ -455,6 +475,12 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 | W14 | §8 の既存のセッションへの通知と `"cwd"` の登録の一覧は、daemon が `notice.append` と同じ形の依頼で足し、turn を始めない | §5 が turn を始める理由 (見張りの目的) は出力の通知のもの。移動の予告と取り消しは対応が要らない。最初の turn の前に足した文はその turn の最初の request に載る (DR-0039 §5、DR-0066 C10) | 確定 (統括 2026-12-10) |
 | W15 | Web UI の一覧は、そのセッションの分 (範囲は tool の `status` と同じ) を `session_status` に載せ、停止は `user` role の op にする。項目は `status` の返り値と同じ (§10 の状態の項目、種類と段階、登録の時刻)。通知の本文は transcript の照合で表示する (§12、WT-Q11)。配信し直す契機は §21 の 2 つ | Status 画面の購読と `user` role の操作の前例 (DR-0020、DR-0028)。範囲・種類・段階は統括の判断 | 確定 (統括 2026-12-10、WT-Q11 は kawaz 2026-12-10)。配信の契機は確認待ち |
 | W16 | 登録の終わりの文 (WT-Q14) は、登録を実行していた module が、出力の通知と同じ経路 (§16) で、実行していたセッションの本体の会話に足す。turn は始めない。`abort` を呼んだのが実行していたセッション自身なら、tool の結果で兼ねて足さない | 終わりの文のための経路を足さない (WT-Q14「特別な仕組みは足さない」)。kawaz「コンテキスト追加して終わり」 | 確定 (統括 2026-12-10) |
+| W17 | watch の子プロセスは module の 1 回の読み込みに 1 つとし、最初の登録の起動の時に開く。子が終わった時に実行中だった回は失敗として数え、次の起動の時に開き直す | `$.process.open` の同時の数の上限が分かっていない (「実装の時に確かめること」)。1 つで任意の数の登録を扱える (§15) | 確認待ち (段 3 の実装者) |
+| W18 | 登録が自然に終わる時 (`"never"` の実行の終わり、`"on_error"` の成功、`until`) は、`debounce` / `throttle` の待ちの間に溜めた 1 回分をその場で送ってから終える。`abort` と Web UI の停止では送らずに捨てる | 自然な終わりで溜めた分を捨てると、`"never"` の 1 回の出力が届かない。止めたのはエージェントか人であり、その後の出力は求められていない | 確認待ち (段 3 の実装者) |
+| W19 | 復旧の通知は、復旧した回の出力の通知より前に足す | 読む順で「復旧した」と「その時の出力」が並ぶ | 確認待ち (段 3 の実装者) |
+| W20 | `"nonempty"` の「空」は、ANSI を除いて trim した全文が空であること (子のハッシュが空の文字列の SHA-256)。`"changed"` は最初の回が空でも通知する | §4 の比較が trim した全文で行うため、空の判定もそれに揃える。`"changed"` の「最初の回も通知する」に例外を設けない | 確認待ち (段 3 の実装者) |
+| W21 | `cmd` の cwd は `$.session.root()` (セッションのプロジェクトのディレクトリ。`/cd` で移った先) とする | §2「そのセッションの環境で実行」。Claude Code のプロセスの cwd を module から読む口は無い | 確認待ち (段 3 の実装者) |
+| W22 | `"on_error"` と `{ every }` を `watch.start` で始め直す時は、写しの前回の実行から次の起動の時刻を導く (`on_error` は前回の終わりの時刻に、続いた失敗の数に応じた待ち (§3) を足した時刻、`every` は今の時刻の分を起動済みなら次の時刻)。`"never"` は、その 1 回が終わる前に読み込み直された時にもう 1 回実行する | §17 の写しに次の起動の時刻を持たずに、W9 の項目から導ける | 確認待ち (段 3 の実装者) |
 
 ## 実装の段階
 
@@ -492,6 +518,18 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
   - 中継プロセスの接続の切断と daemon の再起動では、登録が消えず、実行も止まらない
   - 出力のファイルは、書いたプロセスの終了から 1 時間後に消える。その間に daemon を再起動しても、同じ時刻に消える
 - **検証**: module の試験 (偽の engine と偽の子プロセス、差し替えた時計で `every` の時刻の並び・逃した回・`on_error` の間隔・`debounce`・`throttle`・`queue`・`fail_after`)、daemon の試験 (差し替えた時計で出力のファイルの削除、削除の予約の後の daemon の再起動)、隔離した試験用のセッションでの実機の確認 (上の 4 つ、32 KiB を超える出力、`until`、daemon を止めている間の実行・通知・終了と、起こし直した後の状態)
+- **実装の試験** (済み): `hooks/watch-judge.test.ts` (差し替えた時計の判定)、`hooks/watch.test.ts` (偽の engine・中継プロセス・子プロセスでの tool と依頼)、`packages/protocol/test/watch.test.ts`、`packages/daemon/test/watch-registry.test.ts` (登録簿・終了の判定・置き場の削除と daemon の作り直し)、`packages/daemon/test/watch-op.test.ts` (実物の中継プロセスでの op と `watch.stop` / `watch.start`)
+- **実機の確認の手順** (未実施。モデルの応答が要るため、kawaz の許可を取ってから行う):
+  1. 準備: 作業コピーの plugin を `--plugin-dir` で読み、認証情報を抜いた隔離の config dir と隔離の `CCMSG_STATE_DIR` で daemon を起こし (`ccmsg daemon start`)、試験用のセッションを `--name "🤖ccmsg-verify-watch"` で起動する。auto mode にするか、`.claude/settings.local.json` の `permissions.allow` に `mcp__ccmsg-v1__watch` を完全一致で入れる。観測は daemon.log、module の debug log (`--debug`)、transcript の行、`ps -axo pid,pgid,command | grep 'sidecar watch'`
+  2. 待機中: `{ "op": "run", "description": "t1", "cmd": "date +%s", "restart": { "every": "20s" } }` を登録させ、応答を終えて待機させる。20 秒ごとに `[ccmsg watch]` の通知の行が transcript に入り、その直後に本文 `.` の peer の行が入って turn が始まること、daemon.log に `conversation_wake: <sid> woken` が出ることを確かめる
+  3. turn の実行中: `{ "op": "run", "description": "t2", "cmd": "echo hi", "restart": "never" }` を登録させた同じ turn で `sleep 15` を Bash で実行させる。通知がその turn の次の request に載り (tool の結果の後)、turn の終わりに起床が送られない (または 1 回だけ) ことを確かめる
+  4. 最後の応答の stream の途中: `every` を 30 秒にした登録の起動の時刻に合わせて長い応答を書かせる。通知が応答の後に入り、turn の終わりに起床で次の turn が始まって読まれることを確かめる
+  5. ユーザが中断した後: 長い turn の途中で通知が入る時刻に Esc で中断する。起床が送られず、次にユーザが入力した turn の最初の request に通知が載ることを確かめる
+  6. 32 KiB を超える出力: `{ "cmd": "head -c 40000 /dev/zero | tr '\\0' a", "restart": "never" }` で、通知にファイルのパスと大きさだけが入り、ファイルが `<state dir>/watch/<pid>-<startedAt>/` に 0600 で在ることを確かめる。`head -c 6000000` では切り詰めの旨が入ること
+  7. `until`: 1 分後の `until` を付けた `every: "10s"` の登録で、1 分後に実行が止まり (`ps` に `cmd` が残らない)、`登録が終わった` と `"reason":"until"` の行が起床無しで入ることを確かめる
+  8. daemon を止めている間: `every: "10s"` の登録の後に `ccmsg daemon stop` し、通知が続いて会話に入ること (起床はされない)、`"never"` の登録がその間に終わることを確かめる。`ccmsg daemon start` の後に `status` が実際の回数と前回の実行を返し、終わった登録が出ないことを確かめる
+  9. 出力のファイルの削除: 6 のセッションを `/exit` し、`owner.json` に `ended_at` が書かれ、1 時間後にディレクトリが消えることを確かめる (途中で daemon を再起動しても同じ時刻に消えること)
+  10. module の読み込み直し: plugin の hot reload の後に、登録が `watch.start` で再開し (daemon.log の `started again`)、`status` の `runs` が続いていることを確かめる
 
 ### 段 4: `scope: "session"` と 2 つのプロセス
 
@@ -550,7 +588,10 @@ issue の議論で退けたもの。
 - daemon が居ない間に終わった `"session"` / `"cwd"` の登録は、終わりを報告する前に実行していたプロセスが終了すると、保存に残り、次の再開でもう一度実行される (`until` を過ぎた登録は再開しない)
 - プロセスが生きたまま module が居なくなった間 (plugin を無効にした等) は、登録は実行されず、他のプロセスへも移らない (§18)
 - §8 と §9 の移動は、プロセスの終了を daemon が知った時に起きる。登録簿の監視と 5 秒周期の読み直しによるため、終了から数秒遅れることがある
-- 登録簿の記録が残ったまま同じ pid が別のプロセスに再利用された時の取り違えの性質は、DR-0071 §4 と変わらない (issue `2026-11-27-http-op-peer-pid-reuse`)
+- 登録を結び付けるプロセスは、DR-0071 §4 の確認 (プロセスの開始が `sessions/<pid>.json` の `startedAt` より後なら、同じ pid の終わったプロセスの記録とみなして使わない) を通った pid と `startedAt` の組である。同じ pid が別の Claude Code のプロセスに使われた時は別の持ち主になる。Claude Code でないプロセスに使われた時は、そのプロセスが生きている間、終わったプロセスの登録と出力のファイルが終了と判定されずに残る (登録を実行する module は居ないため、`status` に出るだけで何も実行されない)
+- `scope: "process"` の登録は daemon のメモリにのみある。daemon が居ない間に module が読み込み直されると (plugin の hot reload)、登録は module からも daemon からも消え、再開されない
+- daemon の op `agy_wake` (DR-0077 段 3 より前の版の module が送る起床の依頼) は、そのセッションが居なくなるまで `conversation_wake` と同じに受ける (issue `2026-12-11-retire-agy-wake-op`)
+- watch の子プロセスとの読み書き (`process.read` と標準入力への `process.send`) は、イベントの見本 (DR-0070) から除いていないため、見本の `process.*` の枠に入る
 - 待機中のセッションに通知が届くたびに、本文 `.` のみの起床メッセージが peer の文として会話に入る (DR-0066 §7 と同じ)
 - 通知は会話の行として残り、後の request のたびに載る。変化の多い出力を見張る登録は、コンテキストを消費し続ける
 - セッションごとの常駐の子プロセスが、中継プロセスに加えて増える (1 つの子が任意の数の登録を扱える形にしたため、数は段 3 で決まる)

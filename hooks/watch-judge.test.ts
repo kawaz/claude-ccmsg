@@ -508,6 +508,19 @@ describe("fail_after", () => {
   });
 });
 
+describe("the watch child", () => {
+  test("an exit with no run on (the child ended between runs) changes nothing", async () => {
+    const w = world();
+    const judge = new WatchJudge(recordOf(spec({ restart: { every: "10s" } })), w.host);
+    judge.begin(T0);
+    await runOnce(w, judge, "a", H1, 0);
+    judge.onEvent(exit(T0 + 1_000, null, { stderr_head: "watch の子プロセスが終わった" }));
+    await w.advance(T0 + 10_000);
+    expect(judge.record.failures).toBe(0);
+    expect(w.starts.map((s) => s.at - T0)).toEqual([0, 10_000]);
+  });
+});
+
 describe("until and abort", () => {
   test("until stops the run on, adds the text of the end, and starts no more", async () => {
     const w = world();

@@ -328,7 +328,9 @@ export class WatchJudge {
       error?: string;
     },
   ): void {
-    const run = this.#running ?? { startedAt: at };
+    const run = this.#running;
+    // An exit with no run on (the child ended between runs) changes nothing.
+    if (run === undefined) return;
     this.#running = undefined;
     run.code = how.code;
     run.signal = how.signal;

@@ -3298,7 +3298,9 @@ class WatchJudge {
     await this.#send(now);
   }
   #exited(at, how) {
-    const run = this.#running ?? { startedAt: at };
+    const run = this.#running;
+    if (run === undefined)
+      return;
     this.#running = undefined;
     run.code = how.code;
     run.signal = how.signal;
@@ -3671,6 +3673,7 @@ async function watchTool($, state, e) {
     }
     case "abort": {
       const { id } = value;
+      const description = state.watch.judges.get(id)?.record.spec.description;
       state.watch.ownAborts.add(id);
       try {
         const asked = await pipeOp($, state, { op: "watch_abort", id });
@@ -3680,9 +3683,7 @@ async function watchTool($, state, e) {
           const why = refusalOf(asked.text);
           return why !== undefined ? `止めなかった: ${why}` : "ccmsg が停止の結果を返さなかった";
         }
-        const judge = state.watch.judges.get(id);
-        const description = judge?.record.spec.description;
-        judge?.abort("abort");
+        state.watch.judges.get(id)?.abort("abort");
         return description !== undefined ? watchEndText(id, description, "abort") : JSON.stringify({ id, reason: "abort" });
       } finally {
         state.watch.ownAborts.delete(id);

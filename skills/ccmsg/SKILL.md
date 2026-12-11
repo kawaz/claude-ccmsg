@@ -1,13 +1,13 @@
 ---
 name: ccmsg
-description: ccmsg の tool (send / say / peers / launch / permit / comment_reply / agy) で別セッションへの送信、ユーザ通知、セッション起動、auto mode の許可依頼、コメント返信、agy への依頼を行う。各 tool の使い方は ToolSearch で読み込む description に記載。他セッションからの <cross-session-message> や `ccmsg:<session_id> から:` を受信した時、および応答に図・数式を描く時に参照する。{"comment":"<cid>",…} を受信したら、コメントごとに mcp__ccmsg-v1__comment_reply { cid, body } で返信し、本文に重複して書かない（返信のみで完結すれば本文は nothing_to_reply の 1 語。tool が無い場合は本文で返す）。
+description: ccmsg の tool (send / say / peers / launch / permit / comment_reply / agy / watch) で別セッションへの送信、ユーザ通知、セッション起動、auto mode の許可依頼、コメント返信、agy への依頼、コマンドの出力の変化の見張りを行う。各 tool の使い方は ToolSearch で読み込む description に記載。他セッションからの <cross-session-message> や `ccmsg:<session_id> から:` を受信した時、および応答に図・数式を描く時に参照する。{"comment":"<cid>",…} を受信したら、コメントごとに mcp__ccmsg-v1__comment_reply { cid, body } で返信し、本文に重複して書かない（返信のみで完結すれば本文は nothing_to_reply の 1 語。tool が無い場合は本文で返す）。
 ---
 
 # ccmsg
 
-同一ユーザが起動している他の Claude Code セッションとの連携、ユーザへの通知、セッション起動、許可依頼、コメント返信、`agy` への依頼を行うためのスキル。
+同一ユーザが起動している他の Claude Code セッションとの連携、ユーザへの通知、セッション起動、許可依頼、コメント返信、`agy` への依頼、コマンドの出力の変化の見張りを行うためのスキル。
 
-7 つの tool はすべて deferred 登録されている。未読み込みの tool は `ToolSearch` に `select:<フルネーム>` を渡して schema と description を読み込む。本ファイルには、tool 呼び出し前に知っておくべき受信・返信・描画の規約をまとめる。
+8 つの tool はすべて deferred 登録されている。未読み込みの tool は `ToolSearch` に `select:<フルネーム>` を渡して schema と description を読み込む。本ファイルには、tool 呼び出し前に知っておくべき受信・返信・描画の規約をまとめる。
 
 | tool                           | 用途                                                             |
 | ------------------------------ | ---------------------------------------------------------------- |
@@ -18,6 +18,7 @@ description: ccmsg の tool (send / say / peers / launch / permit / comment_repl
 | `mcp__ccmsg-v1__permit`        | auto mode の classifier に止められた操作の許可を求める           |
 | `mcp__ccmsg-v1__comment_reply` | web UI からのコメントに返信する                                  |
 | `mcp__ccmsg-v1__agy`           | `agy` の会話へ非同期で依頼する                                   |
+| `mcp__ccmsg-v1__watch`         | コマンドの出力が変わった時に、この会話へ追加させる               |
 
 ## 届いたメッセージへの返信ルール
 
@@ -30,7 +31,7 @@ description: ccmsg の tool (send / say / peers / launch / permit / comment_repl
 | `from="ccmsg:daemon"` の封筒                                            | ccmsg 自身のシステム通知（回線復帰など）         | 返信しない                                                                                    |
 | 親からの文の先頭が `ccmsg:<session_id> から:`（subagent / teammate 時） | 親ではなく別セッションからの転送メッセージ       | `SendMessage` ではなく `mcp__ccmsg-v1__send` で `<session_id>` に返信                         |
 | 親からの文の先頭が `ccmsg:daemon から:`（subagent / teammate 時）       | ccmsg 自身のシステム通知                         | 返信しない                                                                                    |
-| 本文が `.` のみ（封筒なし、または親からの文）                           | `agy` 応答追加の wakeup 合図                     | 返信せず、追加された `agyid:` の本文を読む（使い方は `mcp__ccmsg-v1__agy` の description）    |
+| 本文が `.` のみ（封筒なし、または親からの文）                           | ccmsg が会話に足した文を読ませる起床の合図       | 返信せず、追加された `agyid:` の応答や `[ccmsg watch]` の通知を読む（各 tool の description） |
 
 ## コメントへの返信 (`mcp__ccmsg-v1__comment_reply`)
 
