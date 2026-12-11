@@ -27,5 +27,9 @@ resume はプロンプトを与えなければ request を 1 度も送らない�
 
 ## 次に行うこと
 
-- 上の除外の条件を daemon が追えるかを確かめる (特に Cron / ScheduleWakeup の予定)
-- DR を起草し、実装する
+除外の条件の追い方と判定の材料は [DR-0079](../decisions/DR-0079-auto-restart-stale-sessions.md) にまとめた。
+
+- DR-0079 の「統括の確認が要る判断」(A1〜A22) を確定する (A14・A16・A17 は裁定待ち)
+- DR-0079 の段 1 (判定の材料) を実装する
+- `restartSession` と `session_restart` の handler を変えている作業の合流の後に、段 2 (見回りと再起動) と段 3 (Web UI) を実装する
+- DR-0071 段 6 (古い版の口の削除) は、段 2 で古い版のセッションを再起動した後に行う (DR-0079 A8)
