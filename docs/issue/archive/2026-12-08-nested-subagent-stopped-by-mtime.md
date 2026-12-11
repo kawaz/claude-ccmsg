@@ -3,7 +3,8 @@ title: "深さ 1 以上の subagent は、transcript の更新が 2 分無いと
 status: resolved
 category: bug
 created: 2026-12-08
-close_reason: ["dr/DR-0025:implemented", "dr/DR-0072:implemented"]
+close_reason: implemented
+close_ref: [DR-0025, DR-0072]
 ---
 
 # 深さ 1 以上の subagent は、transcript の更新が 2 分無いと stopped (終了) と判定され、エージェントツリーで灰色に表示される
@@ -12,7 +13,7 @@ close_reason: ["dr/DR-0025:implemented", "dr/DR-0072:implemented"]
 
 daemon の `packages/daemon/src/session-status.ts` (`readAgentTree` の state の決定) は、親を持つ subagent (深さ 1 以上) の state を、transcript のファイルの更新時刻のみで決める。更新から `AGENT_LIVE_MTIME_WINDOW_MS` (2 分) 以内なら `active`、それ以外は `stopped` とする。
 
-そのため、時間のかかる tool (テストの実行、ビルド、長い Bash など) を実行中の孫の agent は、2 分後に `stopped` になる。エージェントツリーの行のデザインの変更 ([issue](archive/2026-12-08-agent-tree-row-redesign.md)) で、終了した行はラベルを灰色にするため、点の色のみで示していた時より誤りが目立つ。
+そのため、時間のかかる tool (テストの実行、ビルド、長い Bash など) を実行中の孫の agent は、2 分後に `stopped` になる。エージェントツリーの行のデザインの変更 ([issue](2026-12-08-agent-tree-row-redesign.md)) で、終了した行はラベルを灰色にするため、点の色のみで示していた時より誤りが目立つ。
 
 深さ 0 の subagent は、fold の背景タスクの状態か、記録が無い場合は `unknown` (灰色にしない) になる。
 
@@ -74,7 +75,7 @@ Claude Code 2.1.301 以降は、agent の終了時に meta.json へ `finished: t
 ## 次に行うこと
 
 - 上記の選択肢の裁定を受けて、DR-0025 §2 を変更し、失敗するテストを追加してから実装する
-- fork の親の決定 (`findParent` が fork 自身の transcript を親とする) は、[別の issue](archive/2026-12-08-fork-parent-is-itself.md) で修正した。選択肢 2 の前提の 1 つは満たされた
+- fork の親の決定 (`findParent` が fork 自身の transcript を親とする) は、[別の issue](2026-12-08-fork-parent-is-itself.md) で修正した。選択肢 2 の前提の 1 つは満たされた
 
 ## 決定 (kawaz 2026-12-09)
 
@@ -95,7 +96,7 @@ Claude Code 2.1.301 以降は、agent の終了時に meta.json へ `finished: t
 
 ## イベントの確認の結果 (2026-12-09)
 
-詳細は [findings](../findings/2026-12-09-subagent-start-stop-events.md)。要点:
+詳細は [findings](../../findings/2026-12-09-subagent-start-stop-events.md)。要点:
 
 - `SubagentStop` は終了の合図に使えない。1 回の run で 2 回来ることがある (Stop hook が turn の終わりを止めた場合)、kill (TaskStop) では module に届かない、終了の状態と親の agent id を持たない、teammate では turn ごとに来る、engine 内部の agent の分も来る
 - run の終わりの合図として最も広いのは agentId 付きの `turn.complete` で、kill でも届く (`isAborted`)。完了の後に再開した agent は、再び `turn.start` から始まる

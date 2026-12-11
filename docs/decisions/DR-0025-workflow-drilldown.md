@@ -87,7 +87,7 @@ flowchart LR
     - member は自分の `phase_index` と一致する phase に入る。`phase_index` が無いか一致する phase が無い場合は `unassigned` に入る
     - run の `done` / `total` は、`phases` がある場合は各 phase の `done` / `total` の合計とする (`phase_index` が無い、または title 付き phase に属さない agent は計上されないため、run の総 agent 数と一致しない場合がある)
     - `phases` が無い run (state 未生成) では全 member が `unassigned` に入り、`total` は member 数、`done` は §1 の掘り下げの state が `done` の member 数とする
-- **ノードの `state`** は `active` と `inactive` の 2 つで、イベントだけで決める (kawaz 2026-12-11、[issue](../issue/2026-12-08-nested-subagent-stopped-by-mtime.md) の「決定 (kawaz 2026-12-11、QUESTIONS NS-Q1)」)。subagent (深さを問わず)・teammate・workflow の member に同じ規則を使う
+- **ノードの `state`** は `active` と `inactive` の 2 つで、イベントだけで決める (kawaz 2026-12-11、[issue](../issue/archive/2026-12-08-nested-subagent-stopped-by-mtime.md) の「決定 (kawaz 2026-12-11、QUESTIONS NS-Q1)」)。subagent (深さを問わず)・teammate・workflow の member に同じ規則を使う
   - agent の `turn.start` (`agentId` 付き) で `active` になり、`turn.complete` から 3 分 (`AGENT_INACTIVE_AFTER_MS`) 後に `inactive` になる。3 分以内に次の `turn.start` が来たら `active` のまま
   - 元は hooks module が送る facts の `subagents` (いま turn を実行中の agent の一覧、DR-0039 §6) のみ。module は一覧が変わるたびに一覧の全体を送り直し、daemon は一覧から外れた agent ごとに、その facts を受けた時刻 (daemon の時計) を turn の終わりとして記録する (`agent-activity.ts`)。記録は daemon のメモリのみに置き、daemon の再起動で消える
   - 一覧に無く、3 分以内に一覧から外れた記録も無い agent は `inactive` とする (module の無いセッション、module が一覧を読む前、daemon の再起動の後、module が送り直した一覧に無い agent)
@@ -213,7 +213,7 @@ flowchart LR
 
 ## Alternatives Considered
 
-- **agent の状態を transcript の更新時刻で推定する**: 不採用。時間のかかる tool を実行中の agent は transcript が数分更新されず、動作中でも止まったと判定される ([issue](../issue/2026-12-08-nested-subagent-stopped-by-mtime.md) の「確認できている事実」)
+- **agent の状態を transcript の更新時刻で推定する**: 不採用。時間のかかる tool を実行中の agent は transcript が数分更新されず、動作中でも止まったと判定される ([issue](../issue/archive/2026-12-08-nested-subagent-stopped-by-mtime.md) の「確認できている事実」)
 - **agent の状態を記録 (`meta.json` の `finished`、セッション自身の transcript の `<task-notification>`、親の transcript の `Agent` の `tool_result`、fold の background と teammates) で決める**: 不採用。完了した agent も同じ id で再開するため、「終わった」は最終の状態ではない。また kill された agent は `finished` を持たない、workflow の member と teammate は終了の記録の形が異なる、など種類ごとに規則が分かれる。module が既に送っている turn の実行中の一覧で、すべての種類を同じ規則で決められる (kawaz 2026-12-11)
 - **終了の合図に `SubagentStop` (または `agent.report`) を使う**: 不採用。`SubagentStop` は 1 回の run で複数回来ることがあり、kill では module に届かない。`agent.report` は workflow の member と teammate で来ない ([findings](../findings/2026-12-09-subagent-start-stop-events.md))。`turn.complete` (`agentId` 付き) は kill でも届く
 - **3 分の猶予を module が持ち、turn を終えて 3 分以内の agent も facts の一覧に含める**: 不採用。facts の `subagents` は「いま turn を実行中で、会話に文を足せる agent」(DR-0039 §6) であり、入力欄の宛先と Timeline の判定 (`answersNoTurn`) もこの意味で読む。猶予は状態の表示の都合であり、表示を作る daemon が持つ

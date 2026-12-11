@@ -30,7 +30,7 @@ daemon の `packages/daemon/src/session-status.ts` の fold は、background の
 ## 影響する箇所
 
 - Status タブの background の一覧 (`session_status` の `background`): 終了した task が `running` と表示され続ける
-- エージェントツリーの深さ 0 の agent: `readAgentTree` は fold の `running` を `active` と表示するため、`Agent` の 17 件は終了した後も `active` と表示され続ける。孫以下の終了の判定の見直し ([issue](../2026-12-08-nested-subagent-stopped-by-mtime.md)) で深さ 0 の判定も変わる場合は、その結果に合わせて影響を見直す
+- エージェントツリーの深さ 0 の agent: `readAgentTree` は fold の `running` を `active` と表示するため、`Agent` の 17 件は終了した後も `active` と表示され続ける。孫以下の終了の判定の見直し ([issue](2026-12-08-nested-subagent-stopped-by-mtime.md)) で深さ 0 の判定も変わる場合は、その結果に合わせて影響を見直す
 - `Monitor` と `Bash` の task は、エージェントツリーに表示されないため、Status タブのみが影響を受ける
 
 ## 「通知の行が起動の結果の行より後」の 19 件の原因

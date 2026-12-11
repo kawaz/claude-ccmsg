@@ -14,7 +14,7 @@ daemon の `readAgentTree` (`packages/daemon/src/session-status.ts`) の `findPa
 
 ## 確認できている事実
 
-- 深さ 1 以上の subagent の終了の判定の調査 ([issue](../2026-12-08-nested-subagent-stopped-by-mtime.md)) で判明した
+- 深さ 1 以上の subagent の終了の判定の調査 ([issue](2026-12-08-nested-subagent-stopped-by-mtime.md)) で判明した
 - 実データで、subagent が起動した fork (plugin の btw を除く) 30 件 (8 セッション) のすべてで、自分の transcript に起動の tool_use があった。うち 4 件は 3 つ以上の transcript にあった
 - この 8 セッションを `readAgentTree` で読み取りのみで読ませると、30 件のうち 18 件が木に現れなかった
 

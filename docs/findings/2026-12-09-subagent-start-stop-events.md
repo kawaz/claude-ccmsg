@@ -2,7 +2,7 @@
 
 - Date: 2026-12-09
 - 対象: Claude Code 2.1.337 の実装 (静的読解)、2.1.334〜2.1.339 のイベントの見本 (実データ)。2.1.339 以降の実行ファイルは JS が bytecode 化されており読めないため、静的読解は 2.1.337 のみ
-- 動機: [issue 2026-12-08-nested-subagent-stopped-by-mtime](../issue/2026-12-08-nested-subagent-stopped-by-mtime.md) の「方針の変更」(kawaz「実装に着手する前にイベントの確認からやれ」)。深さ 1 以上の agent の終了を、transcript / meta.json の記録ではなく hooks module に届くイベントで取れるかを、ケースごとに確かめる
+- 動機: [issue 2026-12-08-nested-subagent-stopped-by-mtime](../issue/archive/2026-12-08-nested-subagent-stopped-by-mtime.md) の「方針の変更」(kawaz「実装に着手する前にイベントの確認からやれ」)。深さ 1 以上の agent の終了を、transcript / meta.json の記録ではなく hooks module に届くイベントで取れるかを、ケースごとに確かめる
 - 方法:
   - 静的: `~/.local/share/claude/versions/2.1.337` (Mach-O) の埋め込み JS (オフセット約 323M〜400M) を切り出し、`SubagentStart` / `SubagentStop` の hook input を組み立てる関数、その呼び出し元、`agent.report` / `turn.complete` の発火箇所を辿った。minified の識別子は chunk ごとに再利用されるため、`import{...}from"/$bunfs/root/chunk-*.js"` で同じ chunk の名前かを確認した
   - 実データ (読み取りのみ): daemon の state dir の `sessions/<sid>.event-samples/` (35 セッション分) から agent に関わる種別 (`classic.SubagentStart`・`classic.SubagentStop`・`agent.spawn`・`agent.report`・`turn.start`・`turn.complete` (`agentId` 付き)・`classic.*ToolUse_TaskStop`) の 1071 行を集め、`agent_id` ごとに `received_at` で並べた。各 agent を、セッションの `subagents/agent-<id>.meta.json` (深さ = `parentAgentId` の有無、fork、teammate) と、親の transcript の `Agent` の `tool_result` (`toolUseResult.status`)、セッション自身の transcript の `queue-operation` (`enqueue`) の `<task-notification>` と突き合わせた
