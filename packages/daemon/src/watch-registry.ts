@@ -45,9 +45,11 @@
 // does not move), to the newest such one. When the process that runs it
 // ends, it is parked for its cwd, and the newest run of the cwd takes it,
 // with no wait. Each session found started since it was registered is kept
-// with it (`seen`), so the list at that session's start, and the word to
-// the session that runs it that it will move there, are said once, across
-// restarts; and when that session ends before the move, the word that it
+// with it (`seen`; the registering session is in it from the start), and so
+// is an older session found taking it when the process that ran it ended:
+// the list at that session's start, or when it first takes it, and the word
+// to the session that runs it that it will move there, are said once,
+// across restarts; and when that session ends before the move, the word that it
 // will not (movesCalledOff).
 //
 // The stops (`#stopped`) are kept on disk too, so a report of a registration
@@ -371,7 +373,10 @@ export class WatchRegistry {
     this.#entries.set(id, {
       record,
       runner,
-      ...(spec.owner === "cwd" ? { handoff: { cwd: place, seen: [] } } : {}),
+      // The registering session is found already: it is shown no list.
+      ...(spec.owner === "cwd"
+        ? { handoff: { cwd: place, seen: [{ owner: runner.owner, sid: runner.sid, told: false }] } }
+        : {}),
     });
     const key = ownerKey(runner.owner);
     if (!this.#currentRun.has(key)) this.#currentRun.set(key, runner.runId);
@@ -528,7 +533,7 @@ export class WatchRegistry {
         held?.handoff ??
         this.#parked.get(record.id)?.handoff ??
         (record.spec.owner === "cwd" && place !== undefined && place !== ""
-          ? { cwd: place, seen: [] }
+          ? { cwd: place, seen: [{ owner: runner.owner, sid: runner.sid, told: false }] }
           : undefined);
       this.#parked.delete(record.id);
       this.#entries.set(record.id, {
@@ -748,7 +753,8 @@ export class WatchRegistry {
    *   not move: the module that runs it ends it, and a parked one is
    *   dropped
    * - a session of the cwd found started no earlier than a registration was
-   *   registered is shown the list of the cwd's registrations, and the
+   *   registered, or found taking it (one older, when the process that ran
+   *   it ended), is shown the list of the cwd's registrations, and the
    *   session that runs one that will move there later is told so when
    *   `recentlyActive` says it worked lately; each once
    *
@@ -798,7 +804,11 @@ export class WatchRegistry {
       const found: WatchSeen[] = [];
       for (const run of open) {
         const { owner } = run.runner;
-        if (run.cwd !== handoff.cwd || owner.startedAt < record.registered_at) continue;
+        if (run.cwd !== handoff.cwd) continue;
+        // A session found: one started since it was registered, or one that
+        // takes it (an older session, when the one that ran it ended).
+        const runsIt = runner !== undefined && sameOwner(runner.owner, owner);
+        if (owner.startedAt < record.registered_at && !runsIt) continue;
         if (handoff.seen.some((seen) => sameOwner(seen.owner, owner))) continue;
         const at = owner.startedAt + handoffDelayMs(record);
         const later = runner !== undefined && owner.startedAt > runner.owner.startedAt && now < at;

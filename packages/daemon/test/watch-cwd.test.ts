@@ -5,7 +5,8 @@
 // process that runs them ends.
 //
 // 保証内容:
-//   - "cwd" の登録は、実行している run と、属する cwd (名乗りの所在) と共に保存される
+//   - "cwd" の登録は、実行している run と、属する cwd (名乗りの所在) と、見つけたセッション (最初は
+//     登録したセッション) と共に保存される
 //   - 同じ cwd で登録より後かつ実行しているプロセスより後に起動したセッションには、その起動から
 //     handoff_delay が経つまで移さず、経ったら移す (出力のファイルの置き場はそのプロセスのもの、
 //     session_id はそのセッション、実行の回数は 0 から)。移した元のプロセスの報告は登録を戻さず、
@@ -17,6 +18,8 @@
 //   - 実行しているプロセスが終わると、待たずに同じ cwd の最も新しいセッションへ移す。同じ cwd に
 //     セッションが無ければ保存して待ち、次に名乗ったセッションへ移して一覧を見せる。同じセッションの
 //     プロセスへ移した時は実行の回数を続ける
+//   - 登録より前に起動していたセッションも、初めて受け取った時に一覧を 1 回見せる。登録したセッション
+//     には見せない
 //   - 同じ cwd の新しいセッションが 2 つある時は、それぞれの期限で移り、期限を過ぎたものが複数なら
 //     最も新しいセッションへ移す
 //   - 別の cwd のセッション、登録より前に起動したセッション、同じセッションの後から起動した
@@ -107,7 +110,13 @@ describe("kept on disk", () => {
   test("with the run that runs it and the cwd it belongs to", () => {
     const { last, record } = registered();
     expect(last()).toEqual({
-      watches: [{ record, runner: P, handoff: { cwd: CWD, seen: [] } }],
+      watches: [
+        {
+          record,
+          runner: P,
+          handoff: { cwd: CWD, seen: [{ owner: P.owner, sid: "s-p", told: false }] },
+        },
+      ],
       holders: [],
       stopped: [],
     });
@@ -140,7 +149,13 @@ describe("a new session of the cwd", () => {
     expect(r.handOffByCwd(runs, ACTIVE).moves).toEqual([]);
     clock.at = 16_000;
     const moved = r.handOffByCwd(runs, ACTIVE);
-    const handoff = { cwd: CWD, seen: [{ owner: N.owner, sid: "s-n", told: true }] };
+    const handoff = {
+      cwd: CWD,
+      seen: [
+        { owner: P.owner, sid: "s-p", told: false },
+        { owner: N.owner, sid: "s-n", told: true },
+      ],
+    };
     const now = { ...record, dir: dirOf(N), session_id: "s-n", runs: 0 };
     expect(moved).toEqual({
       moves: [{ entry: { record: now, runner: N, handoff }, from: P }],
@@ -265,6 +280,7 @@ describe("the end of the process that runs it", () => {
     r.processEnded(P.owner);
     expect(r.handOffByCwd([live(X, "/x")], ACTIVE)).toEqual({ moves: [], notes: [] });
     expect(last().watches).toEqual([{ record, handoff: { cwd: CWD, seen: [] } }]);
+    expect(r.owners()).toEqual([]);
     expect(r.parkedSessions()).toEqual([]);
     clock.at = 6_500;
     const round = r.handOffByCwd([live(N)], ACTIVE);
@@ -275,6 +291,33 @@ describe("the end of the process that runs it", () => {
         text: watchCwdListText(CWD, [{ id: record.id, description: "checks", session_id: "s-n" }]),
       },
     ]);
+  });
+
+  test("an older session that takes it is shown the list once, when it first takes it", () => {
+    const { r, clock, record } = registered();
+    r.processEnded(P.owner);
+    clock.at = 6_500;
+    const round = r.handOffByCwd([live(O)], ACTIVE);
+    expect(round.moves.map((m) => m.entry.runner)).toEqual([O]);
+    expect(round.notes).toEqual([
+      {
+        to: O,
+        text: watchCwdListText(CWD, [{ id: record.id, description: "checks", session_id: "s-o" }]),
+      },
+    ]);
+    expect(r.handOffByCwd([live(O)], ACTIVE)).toEqual({ moves: [], notes: [] });
+  });
+
+  test("the session that registered it is shown no list, even when it takes it back", () => {
+    const { r, clock, record } = registered();
+    expect(r.handOffByCwd([live(P)], ACTIVE)).toEqual({ moves: [], notes: [] });
+    clock.at = 16_000;
+    r.handOffByCwd([live(P), live(N)], ACTIVE);
+    r.release(N, record.id);
+    r.processEnded(N.owner);
+    const back = r.handOffByCwd([live(P)], ACTIVE);
+    expect(back.moves.map((m) => m.entry.runner)).toEqual([P]);
+    expect(back.notes).toEqual([]);
   });
 
   test("moved to a process of the same session (a resume), it goes on counting its runs", () => {

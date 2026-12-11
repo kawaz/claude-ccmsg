@@ -21,6 +21,8 @@
 //   - 実行しているプロセスが終わると、次の poll の回で同じ cwd の最も新しいセッションへ待たずに
 //     watch.start で渡す
 //   - daemon を起こし直しても、属する cwd と見つけたセッションが戻り、一覧と予告を繰り返さない
+//   - 名乗りの protocol が 2.42 より前の module の run には、移さず何も足さない。2.42 以上の run が
+//     名乗ると、そちらへ移る
 //   - 同じ cwd の他のセッションは、他のセッションが実行している登録を status で見て、abort で
 //     止められる (実行しているセッションに watch.stop の reason "abort")。待機の登録も見て消せる
 import { describe, expect, test } from "bun:test";
@@ -181,10 +183,15 @@ function sessions(base: string) {
     );
     return startedAt;
   };
-  const name = (sid: string, runId: string, takesRequests = true): object => ({
+  const name = (
+    sid: string,
+    runId: string,
+    takesRequests = true,
+    protocol: object = PROTOCOL_VERSION,
+  ): object => ({
     op: "module_hello",
     sid,
-    protocol: PROTOCOL_VERSION,
+    protocol,
     config_dir: configDir,
     cwd,
     run_id: runId,
@@ -234,7 +241,7 @@ describe('owner "cwd"', () => {
           {
             record: { id, session_id: S1, dir: dirOf(ctx, process.pid, firstStart) },
             runner: { pid: process.pid, sid: S1, run_id: "a1" },
-            handoff: { cwd: s.place, seen: [] },
+            handoff: { cwd: s.place, seen: [{ pid: process.pid, sid: S1, told: false }] },
           },
         ],
       });
@@ -367,6 +374,7 @@ describe('owner "cwd"', () => {
       const handoff = ctx.daemon.watches.get(id)?.handoff;
       expect(handoff?.cwd).toBe(s.place);
       expect(handoff?.seen.map((seen) => [seen.owner.pid, seen.sid, seen.told])).toEqual([
+        [process.pid, S1, false],
         [b.pid, S2, false],
       ]);
       // The first names itself again as the same run: it goes on with it,
@@ -377,6 +385,47 @@ describe('owner "cwd"', () => {
       expect(again.requests).toEqual([]);
     } finally {
       await again.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("a run of a module before 2.42 is given nothing and told nothing; one of 2.42 takes it", async () => {
+    const ctx = await startInProcessDaemon();
+    const s = sessions(ctx.base);
+    const firstStart = s.writeThis(S1);
+    const first = openPipe(ctx.daemon.paths.stateDir);
+    const old = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    const third = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await first.ask(s.name(S1, "a1"));
+      const id = await register(first, s.cwd, "0ms");
+      s.write(old.pid, S2);
+      expect((await old.ask(s.name(S2, "b1", true, { major: 2, minor: 41 }))).ok).toBe(true);
+      // The first process ends: nothing goes to the older module's run.
+      await first.close();
+      endWatchesOfEndedProcesses(ctx.daemon, [
+        {
+          sessionId: "another",
+          pid: process.pid,
+          startedAt: firstStart + 1,
+          configDir: s.configDir,
+        },
+      ]);
+      expect(ctx.daemon.watches.get(id)).toBeUndefined();
+      expect(ctx.daemon.watches.ofCwd(s.place)).toMatchObject([{ record: { id } }]);
+      const thirdStart = s.write(third.pid, S3);
+      await third.ask(s.name(S3, "c1"));
+      const [start] = await third.nextOf("watch.start");
+      expect(start).toMatchObject({
+        record: { id, session_id: S3, dir: dirOf(ctx, third.pid, thirdStart) },
+      });
+      await third.nextOf("watch.note");
+      endWatchesOfEndedProcesses(ctx.daemon, []);
+      expect(old.requests).toEqual([]);
+    } finally {
+      await first.close();
+      await old.close();
+      await third.close();
       await stopInProcessDaemon(ctx);
     }
   });

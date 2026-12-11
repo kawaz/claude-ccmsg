@@ -415,6 +415,10 @@ export interface Conn {
    * process, checked from the kernel, as the tool watch's registrations are
    * tied to it (DR-0077 §18). Present once a name was taken. */
   moduleRun?: WatchRunner;
+  /** The protocol the module named in that name (module_hello): whether
+   * it takes the requests of the tool watch's `owner: "cwd"` moves (DR-0077
+   * §18). Present with moduleRun. */
+  moduleProtocol?: ProtocolVersion;
 }
 
 interface SessionEntry {
@@ -3477,6 +3481,7 @@ async function nameModuleRun(
     runId: run.runId,
   };
   conn.moduleRun = runner;
+  conn.moduleProtocol = req.protocol;
   // The reply goes out before the facts are asked: a module that takes
   // requests on its pipe reads the name as taken before the first of them.
   send(conn, { ok: true });
@@ -3719,16 +3724,33 @@ function recentlyActive(daemon: Daemon, sid: string): boolean {
   return Number.isFinite(ms) && Date.now() - ms <= WATCH_NOTE_ACTIVE_MS;
 }
 
+/** The first protocol whose module takes an `owner: "cwd"` registration:
+ * it knows watch.stop's `"moved"` and watch.note (DR-0077 §18). */
+const WATCH_CWD_PROTOCOL = { major: 2, minor: 42 } as const;
+
+/** Whether a module that named `protocol` may take an `owner: "cwd"`
+ * registration. One of an earlier version would not stop it when it moves
+ * on, and would run it beside the session it moved to. */
+function takesCwdWatches(protocol: ProtocolVersion | undefined): boolean {
+  return (
+    protocol !== undefined &&
+    protocol.major === WATCH_CWD_PROTOCOL.major &&
+    protocol.minor >= WATCH_CWD_PROTOCOL.minor
+  );
+}
+
 /** One round of the `owner: "cwd"` registrations (DR-0077 §8, §18, §20):
  * over the runs that may take one (each process's current run on a live
- * pipe, with the location it named), they move, and the texts of their
- * moves are added. Asked when a module names itself and at each round of
- * the agents poll. */
+ * pipe, of a module that takes them, with the location it named), they
+ * move, and the texts of their moves are added. A run of an earlier module
+ * is left out: nothing moves to it, and it is told nothing. Asked when a
+ * module names itself and at each round of the agents poll. */
 function handOverCwdWatches(daemon: Daemon): void {
   const runs: WatchLiveRun[] = [];
   for (const conn of daemon.connections) {
     const runner = conn.moduleRun;
     if (runner === undefined || !daemon.watches.isCurrent(runner)) continue;
+    if (!takesCwdWatches(conn.moduleProtocol)) continue;
     if (liveRunOf(daemon, runner) === undefined) continue;
     const cwd = moduleCwdOf(conn);
     if (cwd !== "") runs.push({ runner, cwd });
