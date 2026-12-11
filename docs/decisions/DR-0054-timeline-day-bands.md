@@ -1,6 +1,6 @@
 # DR-0054: TL の日付帯・空き日数表示・末尾の最終ターン経過時間と移動ピル
 
-- Status: Accepted (2026-11-17、kawaz 指示) — ✅ 実装済み (`timeline-day-marks.ts` の `calendarDayOf` / `itemSpanOf` / `dayMarksOf` / `tailBandOf` / `dayLabel`、`japan-holidays.ts`、`components/timeline/useDayMarks.ts` の `shownItems` / `mergeViewMarks` / `useDayMarks` / `lastRowTime`、`components/timeline/DayMarks.tsx` の `DayBand` / `DayGapMark` / `TurnIdleMark`、`components/agent-tree-view.ts` の `answersNoTurn`、`elapsed-words.ts`、`components/timeline/useDayJump.ts` の `stepDayBand` / `useDayJump`、app.css の `--hue-day` / `--day-band*`、`.tl-day` / `.tl-day-step` / `.tl-elapsed` と `data-tl-views` / `data-tl-top` / `aria-current` の規則、§10 の `Timeline` の `.tl-latest-prompt`・`components/timeline/useItemInView.ts`、§12 の `process-start.ts` の `currentProcessStart` / `processStartSlots`・`components/timeline/ProcessStartMark.tsx`・app.css の `.tl-process-start`)
+- Status: Accepted (2026-11-17、kawaz 指示) — ✅ 実装済み (`timeline-day-marks.ts` の `calendarDayOf` / `itemSpanOf` / `dayMarksOf` / `tailBandOf` / `dayLabel`、`japan-holidays.ts`、`components/timeline/useDayMarks.ts` の `shownItems` / `mergeViewMarks` / `useDayMarks`、`last-conversation-time.ts` の `lastConversationTime` (protocol の `TranscriptRowActivitySchema`)、`components/timeline/DayMarks.tsx` の `DayBand` / `DayGapMark` / `TurnIdleMark`、`components/agent-tree-view.ts` の `answersNoTurn`、`elapsed-words.ts`、`components/timeline/useDayJump.ts` の `stepDayBand` / `useDayJump`、app.css の `--hue-day` / `--day-band*`、`.tl-day` / `.tl-day-step` / `.tl-elapsed` と `data-tl-views` / `data-tl-top` / `aria-current` の規則、§10 の `Timeline` の `.tl-latest-prompt`・`components/timeline/useItemInView.ts`、§12 の `process-start.ts` の `currentProcessStart` / `processStartSlots`・`components/timeline/ProcessStartMark.tsx`・app.css の `.tl-process-start`)
 - Date: 2026-11-17
 
 ## Context
@@ -103,7 +103,12 @@ flowchart TD
   - 一覧不在 (module 非搭載含む)・status 未着・該当ノード不在時は出さない (本体の `turn` を代用しない)
 - **見た目と配置**: §2 の空き表示と同一部品 (`.tl-elapsed`) を使い、下側継ぎ目を省いて左端 (assistant 吹き出し左端) に寄せる (右下の `.session-input-fab` との重なり回避)。上側継ぎ目は CSS grid / subgrid で主語 (`1分`) の左右中央へ自動配置する (kawaz 2026-11-25「: の左右位置だけどその下の 1分 とか少し大きめフォントで出てるやつにたいして左右中央の位置あたりにある方が見やすい。今だと左の壁際に謎の線があるみたいに見えちゃう」)
 - **末尾余白との関係**: 末尾マーカー群は `.tl-lines` の最後の子として並べ、TL 下端の逃げ余白は `.tl-lines` の `padding-bottom` が担う (最下部スクロール時にマーカーの下に余白が残り、TL 下ミニパネルがその余白内へ引き上げられる)
-- **文言と起点**: `3時間（3h20m）` (1 分未満は括弧省略、支援技術ラベル `最後のターンから3時間20分`)。起点は読込済み transcript の最終時刻付き行の `timestamp` とし、resume / `/clear` でリセットされる module の `idle.since` は使わない。`useSecondTick` で毎秒更新する。module 非搭載・status 未着時は推測表示しない
+- **文言と起点**: `3時間（3h20m）` (1 分未満は括弧省略、支援技術ラベル `最後のターンから3時間20分`)。起点は読込済み transcript のうち会話の行の最後の `timestamp` とし、resume / `/clear` でリセットされる module の `idle.since` は使わない。`useSecondTick` で毎秒更新する。module 非搭載・status 未着時は推測表示しない
+- **会話の行ではない行** (kawaz 2026-12-11「再起動からの時間なんて全く興味ないです」): 再起動 (人の再起動・resume、[DR-0079](./DR-0079-auto-restart-stale-sessions.md) の prompt 無しの resume) では、止まるプロセスと起動したプロセスが会話の中身でない行を書く。次の行は起点にせず、その前の最後の行を起点にする。§12 の起動の印はこの起点と関係なく `startedAt` で置く
+  - queue の出し入れの記録 (`type: "queue-operation"`): 止まるプロセスが止めた task の通知を積んで取り出す。queue から会話に届いたものは別の行 (`type: "user"`) として書かれ、そちらが起点になる
+  - transcript だけに記録された行 (`queueTranscriptOnly: true`): 起動したプロセスが、前のプロセスで止まった task の通知をこの形で書く。model に渡されず turn が走らないので、通常の稼働中に書かれたものも起点にしない
+  - SessionStart の hook の記録 (`type: "attachment"` で `attachment.hookEvent` が `SessionStart` の行): プロセスの起動で書かれる
+  - これらを見分ける欄が Claude Code の書く形で読めない行は会話の行として扱う (起点にする)。起動の時に書かれる行でも、会話の行と欄で見分けられないものは会話の行として扱う
 - **本体待機中の稼働 agent 数** (kawaz 2026-11-24「メインが何かを待ってるのか単にとまってるのかの見分けとして、最後に出てる `⚫︎ 1 active agent[s]` `1分（1m23s）` みたいなのを出す」「時間が day 系の仲間のパーツだよ」「workflow の run を待ってるなら出すんじゃね？」):
   - 本体 TL で末尾経過時間が出ている間、稼働中の teammate・subagent・workflow run が 1 以上あれば、点線継ぎ目の上に `● 1 active agent` / `● 2 active agents` を左寄せ表示する (kawaz 2026-11-25「N active agents / : / 1分 () とかの位置の方が良い」)
   - 件数は Timeline のエージェント一覧 ([DR-0072](./DR-0072-agent-tree-one-tree.md)) と同じ `agent_tree` から数える: `agent_tree.agents` の最上位の agent のうち、自身または配下が `active` / `running` / `progress` / `spawned` のもの (kawaz 2026-11-24「live と spawned は初期プロンプトで動いてるか一度ターンが終わって 2 度目以降の指令で動いてるかの違いしかない」) + 終了していない workflow の run の数 (run 単位で 1、内部 agent は数えない)。エージェント一覧の行の inactive の判定 (DR-0072 §5) とは別の数え方で、DR-0072 §19 のとおり変えない
@@ -198,6 +203,7 @@ flowchart TD
 - 末尾経過時間の毎秒更新は 822 行 TL で Chromium 約 2ms / WebKit 4〜5ms。fold 開閉・live 追記は帯導入前後で差無し (Chromium 18〜32ms / WebKit 27〜62ms)、帯判定計算は約 0.24ms (初回暦日計算込み約 1.5ms)
 - ↑ / ↓ ジャンプは smooth 時間 (DR-0056: WebKit 約 0.2s、Chromium 最大 1.5s) と必要時の 1 ページ読込 (Chromium 約 150ms / WebKit 約 230ms) が加わる
 - ブラウザのタイムゾーンはページオープン時の値が維持される
+- SESSIONS の行の経過時間 ([DR-0053](./DR-0053-session-row-values-from-transcript.md) §3 の `last_activity_at`) は時刻付きの全行と活動の op から取り、§4 の会話の行ではない行も数える。再起動の直後は SESSIONS の行が再起動からの時間、TL の末尾が最後の会話からの時間を示し、両者が食い違う
 
 ## 関連
 

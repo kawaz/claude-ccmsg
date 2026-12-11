@@ -459,16 +459,3 @@ export function useDayMarks(
     [all, prompt, search, say, permit, bookmark, comment, today],
   );
 }
-
-/** When the last row of the loaded window that carries a time was written
- * (epoch ms), or null when none does. */
-export function lastRowTime(parsed: readonly ParsedLine[]): number | null {
-  for (let i = parsed.length - 1; i >= 0; i--) {
-    const line = parsed[i];
-    const ts = line === undefined ? null : lineTs(line);
-    if (ts === null) continue;
-    const ms = Date.parse(ts);
-    if (!Number.isNaN(ms)) return ms;
-  }
-  return null;
-}

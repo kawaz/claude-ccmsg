@@ -79,6 +79,21 @@ export const TranscriptRowTimestampSchema = v.looseObject({
 });
 export const TranscriptRowTimestampLineSchema = jsonText(TranscriptRowTimestampSchema);
 
+/** Any row, read for its time and the fields that tell a row Claude Code
+ * writes beside the conversation (the queue's records, a row it keeps in the
+ * transcript only, a hook's record and its event) from a row of the
+ * conversation. */
+export const TranscriptRowActivitySchema = v.looseObject({
+  type: RowHeadEntries.type,
+  timestamp: v.optional(RowHeadEntries.timestamp),
+  /** true on a row Claude Code records without handing it to the model. */
+  queueTranscriptOnly: v.optional(v.boolean()),
+  /** An attachment row's attachment; a hook's record names its event. */
+  attachment: v.optional(v.looseObject({ hookEvent: v.optional(v.string()) })),
+});
+export type TranscriptRowActivity = Output<typeof TranscriptRowActivitySchema>;
+export const TranscriptRowActivityLineSchema = jsonText(TranscriptRowActivitySchema);
+
 // --- messages ---------------------------------------------------------------------
 
 /** What a user row says: text, or blocks (tool results, text, images). */

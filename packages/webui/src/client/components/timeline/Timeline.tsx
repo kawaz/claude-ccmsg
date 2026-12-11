@@ -176,13 +176,13 @@ import { CcmsgBubble } from "./ccmsg.tsx";
 import { TimelineLoginNotice } from "../LoginWarning.tsx";
 import { ForkDivider } from "./actions.tsx";
 import { ProcessStartMark } from "./ProcessStartMark.tsx";
+import { lastConversationTime } from "../../last-conversation-time.ts";
 import { DayBand, DayGapMark, TurnIdleMark } from "./DayMarks.tsx";
 import { useDayJump } from "./useDayJump.ts";
 import { peerRepoSlug, peerWorkspaceLabel } from "../../peer-location.ts";
 import { sessionBookmarkForSid, sessionBookmarkTitle } from "../../session-bookmarks.ts";
 import {
   groupMarkKey,
-  lastRowTime,
   localDayOf,
   shownItems,
   slotBubbleKey,
@@ -1437,11 +1437,12 @@ export function Timeline({
   });
   // When the last turn ended, for the mark at the bottom (DR-0054 §4): shown
   // while the session's hooks module says the thread this Timeline shows (the
-  // main thread, or the agent) answers none, and dated by the last row the
-  // transcript has (a turn's rows are written as it ends). Without the
+  // main thread, or the agent) answers none, and dated by the last row of the
+  // conversation the transcript has (a turn's rows are written as it ends;
+  // the rows a restart writes are not the conversation's). Without the
   // module's word there is no mark.
-  const lastRowAt = useMemo(() => lastRowTime(parsed), [parsed]);
-  const turnEndedAt = answersNoTurn(sessionStatus, agent ?? null) ? lastRowAt : null;
+  const lastConversationAt = useMemo(() => lastConversationTime(timeline.lines), [timeline.lines]);
+  const turnEndedAt = answersNoTurn(sessionStatus, agent ?? null) ? lastConversationAt : null;
   // What the main thread waits on, said above that mark (DR-0054 §4): on the
   // session's own Timeline only (an agent's mark is the agent's turn).
   const agentsAtWork = agent ? 0 : workingAgentCount(sessionStatus?.agent_tree);
