@@ -7,6 +7,7 @@
 | 2026-07-10 | design | idea | [webrtc-datachannel-transport](./2026-07-10-webrtc-datachannel-transport.md) | WebRTC DataChannel transport 構想 |  |
 | 2026-07-10 | design | idea | [webui-bun-fullstack-serving](./2026-07-10-webui-bun-fullstack-serving.md) | Bun 1.3 fullstack 機能への webui 配信経路置換検討 |  |
 | 2026-12-11 | design | open | [auto-restart-stale-idle-sessions](./2026-12-11-auto-restart-stale-idle-sessions.md) | 版の古い、長く止まっているセッションを daemon が自動で再起動する |  |
+| 2026-12-11 | request | open | [tl-process-start-marker](./2026-12-11-tl-process-start-marker.md) | Timeline に、今のプロセスの起動時刻を示す項目を 1 つ出す |  |
 | 2026-12-10 | bug | open | [task-notification-without-queue-operation](./2026-12-10-task-notification-without-queue-operation.md) | background の task の終了の通知が queue-operation の行に無く、user の行か queued_command の行にだけある時、fold が通知を読まず、task が running のまま残る |  |
 | 2026-12-09 | task | open | [remove-event-samples-op](./2026-12-09-remove-event-samples-op.md) | 古い版の module のための op event_samples の受け口を、古い版のセッションが居なくなったことを確認してから削除する |  |
 | 2026-12-08 | design | open | [watch-tool-command-output-to-context](./2026-12-08-watch-tool-command-output-to-context.md) | コマンドの出力の変化をセッションのコンテキストに追加する tool の設計 |  |
