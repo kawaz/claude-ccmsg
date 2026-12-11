@@ -276,7 +276,7 @@ interface StatusArgs {
 
 `message` の通知の条件を、次の `match` と `buffer` で表す。`notify` は無くす。
 
-- 正規表現は JS の RegExp。tool の引数は JSON なので文字列で書き、子プロセスが `new RegExp(s, "v")` に渡す。大文字小文字を区別しない時は `(?i:...)` (Bun 1.4.4 で確認)。JSON の文字列なので `\d` は `"\\d"` と書く旨を tool の説明に書く
+- 正規表現は JS の RegExp。tool の引数は JSON なので文字列で書き、子プロセスが `new RegExp(s, "v")` に渡す。大文字小文字を区別しない時は `(?i:...)` (Bun 1.4.4 で確認)
 - フィルタは watch の子プロセスでかけ、module に渡すのは通知する分だけ (ReDoS で固まっても止まるのは子プロセス)
 - 処理の順:
   1. `ignores`: boundary を丸ごと捨てる
