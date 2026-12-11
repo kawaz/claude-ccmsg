@@ -159,12 +159,7 @@ import {
   sessionUserInputFold,
   type SessionUserInputStore,
 } from "./session-user-input.ts";
-import {
-  type ActivityHolder,
-  knownActivity,
-  pendingInput,
-  sessionActivityFold,
-} from "./session-activity.ts";
+import { sessionActivityFold } from "./session-activity.ts";
 import { createNetworkWatch, fileNetworkSource, type NetworkWatch } from "./network-watch.ts";
 import { holdTestLifeline, type TestLifeline } from "./test-lifeline.ts";
 import { createKeyedSerial, createSerial, type KeyedSerial, type Serial } from "./serial.ts";
@@ -316,7 +311,7 @@ import {
   scanTranscriptLines,
   transcriptRead,
 } from "./transcript.ts";
-import { readTranscriptFacts, type TranscriptFacts } from "./transcript-facts.ts";
+import { isLater, readTranscriptFacts, type TranscriptFacts } from "./transcript-facts.ts";
 import {
   agentRefOf,
   createTranscriptRelayStore,
@@ -480,10 +475,8 @@ interface SessionEntry {
    * value that jumps on every reconnect). Only forgetting the sid (see
    * forgetSession) followed by a fresh hello resets it. */
   connectedAt: string;
-  /** When the session last did something (DR-0053 §3, session-activity.ts): `lastActivityAt` (what the peers rows show), `knownActivityAt` (the times of the transcript's rows of the conversation, the whole read's and the live reading's, the pushes of its agents' rows, and the requests by which it worked) and `pendingInputs` (the person's inputs pushed whose lines are not read yet). */
-  lastActivityAt?: ActivityHolder["lastActivityAt"];
-  knownActivityAt?: ActivityHolder["knownActivityAt"];
-  pendingInputs?: ActivityHolder["pendingInputs"];
+  /** ISO time the session last did something (DR-0053 §3): the latest of the times of the transcript's rows of the conversation, read when the daemon first knew the session (fromTranscript) and as the reading of a live session's transcript folds them (session-activity.ts), the pushes of its agents' rows and of the person's inputs, and the requests by which the session worked since (ACTIVITY_OPS, stamped at handleOneRequest's end). Unset while neither has said anything. Never moves back: a read older than what the daemon holds is not taken. */
+  lastActivityAt?: string;
   /** The whole read of the session's transcript (transcript-facts.ts), queued once the daemon knows the session and where its transcript is, and done once per entry (queueTranscriptFacts). Absent until queued, and again after a read that found no file there yet or whose file the entry no longer names, so that the next event queues it again. */
   fromTranscript?: { state: "queued" } | { state: "read"; facts: TranscriptFacts };
 }
@@ -894,7 +887,7 @@ export function createDaemon(host: DaemonHost): Daemon {
           sessionUserInputFold(daemon.sessionUserInputs, sid, () => maybeBroadcastPeers(daemon)),
         (sid) =>
           sessionActivityFold(
-            () => daemon.sessions.get(sid),
+            (at) => movedActivity(daemon, sid, at),
             () => maybeBroadcastPeers(daemon),
           ),
         (sid) => sayUnreadFold(daemon.sayUnread, sid, () => broadcastSayUnread(daemon)),
@@ -2511,7 +2504,9 @@ function queueTranscriptFacts(daemon: Daemon, entry: SessionEntry): void {
 /** Hold what `entry`'s transcript said and push the peers rows with it now, without waiting for the activity push (DR-0053 §2). The last activity is taken only when it is later than the one held: a request the session made while the file was read is newer than anything in it. */
 function takeTranscriptFacts(daemon: Daemon, entry: SessionEntry, facts: TranscriptFacts): void {
   entry.fromTranscript = { state: "read", facts };
-  if (facts.lastActivityAt !== undefined) knownActivity(entry, facts.lastActivityAt);
+  if (facts.lastActivityAt !== undefined && isLater(facts.lastActivityAt, entry.lastActivityAt)) {
+    entry.lastActivityAt = facts.lastActivityAt;
+  }
   maybeBroadcastPeers(daemon, "now");
 }
 
@@ -3664,9 +3659,19 @@ async function handleOneRequest(
   // The single choke point for "this sid did something" (DR-0053 §3): a request of the session's own work (ACTIVITY_OPS) moves its last activity once it is done. The push that carries it waits (maybeBroadcastPeers).
   const id = conn.identity;
   if (id && id.role === "session" && ACTIVITY_OPS.has(request.op)) {
-    const entry = daemon.sessions.get(id.sid);
-    if (entry !== undefined && knownActivity(entry, nowIso())) maybeBroadcastPeers(daemon);
+    if (movedActivity(daemon, id.sid, nowIso())) maybeBroadcastPeers(daemon);
   }
+}
+
+/** Move session `sid`'s last activity (DR-0053 §3) to `at` when that is later
+ * than what it holds, answering whether it moved. Never back: a time read off
+ * the transcript can be ahead of this daemon's clock. The push that carries a
+ * move is the caller's (maybeBroadcastPeers). */
+function movedActivity(daemon: Daemon, sid: string, at: string): boolean {
+  const entry = daemon.sessions.get(sid);
+  if (entry === undefined || !isLater(at, entry.lastActivityAt)) return false;
+  entry.lastActivityAt = at;
+  return true;
 }
 
 /** What a session's hello says of the session (role "session"), as the
@@ -6411,31 +6416,22 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       if (takeAgentSaysOf(daemon.sayUnread, sid, req.rows, new Date().toISOString())) {
         broadcastSayUnread(daemon);
       }
-      // The session working, at the push's time (DR-0053 §3,
-      // session-activity.ts): an agent's row (its file is not the session's
-      // reading) is known; a person's input (pushedPersonInput) whose line is
-      // not read yet holds the push's time until its line is read, so that a
-      // line not read (no file, a file that does not read, a line written
-      // past the relay's wait, a catch-up under way) does not lose it. A row
-      // already read (an assistant row pushed again after `/compact`) moves
-      // nothing, and every other row moves it by its line's time.
-      const activityOf = daemon.sessions.get(sid);
-      if (activityOf !== undefined) {
-        const at = nowIso();
-        let moved = false;
-        for (const row of req.rows) {
-          if (row.agent_id !== undefined) {
-            if (row.door !== "queue" && knownActivity(activityOf, at)) moved = true;
-          } else if (
-            pushedPersonInput(row) &&
-            !relayHasRead(daemon.transcriptRelay, sid, row.uuid) &&
-            pendingInput(activityOf, row.uuid, at)
-          ) {
-            moved = true;
-          }
-        }
-        if (moved) maybeBroadcastPeers(daemon);
-      }
+      // The session working, at the push's time (DR-0053 §3): an agent's row
+      // (its file is not the session's reading), and a person's input
+      // (pushedPersonInput), which the module pushes as Claude Code takes it
+      // into the conversation, so the push's time is when the conversation
+      // moved, whether or not its line can be read (no file, a file that does
+      // not read, a line written past the relay's wait, a catch-up under
+      // way). An input already read (delivered again) moves nothing, and
+      // every other main-thread row moves it by its line's time once read
+      // (session-activity.ts): an assistant row pushed again after
+      // `/compact`, with no new line, does not.
+      const working = req.rows.some((row) =>
+        row.agent_id !== undefined
+          ? row.door !== "queue"
+          : pushedPersonInput(row) && !relayHasRead(daemon.transcriptRelay, sid, row.uuid),
+      );
+      if (working && movedActivity(daemon, sid, nowIso())) maybeBroadcastPeers(daemon);
       const uuids = req.rows.flatMap((row) =>
         row.agent_id === undefined && row.door !== "queue" ? [row.uuid] : [],
       );

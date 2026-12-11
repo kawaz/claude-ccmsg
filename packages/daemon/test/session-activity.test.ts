@@ -12,7 +12,7 @@
 //   - agent (subagent・teammate) の会話の行の push は、その agent のファイルを読まずに push の時刻で動かす (queue の行は除く)
 //   - main thread の push のうち人の入力 (door prompt か delivery で origin が composer。protocol の pushedPersonInput) は、行が読めなくても push の時刻で動かす: ファイルが無い・読めない・行が RELAY_WAIT_MS より遅れて書かれる・catch-up の途中、のどれでも人の入力が失われない
 //   - 応答と tool の結果は行の時刻でだけ動かす: /compact の後に同じ uuid で再び来る応答の push (jsonl に新しい行は無い) では動かない
-//   - 人の入力の push の時刻は、その行を読むまでの暫定: 行を読めたら行の時刻に置き換える (前に戻ってもよい)。ただし、既に読んだ会話の行の時刻より前には戻さない
+//   - 人の入力の push の時刻は確定の値: 後でその行 (時刻はそれより前) を読んでも戻らない
 //   - 既に読んだ uuid の人の入力の push (再配信) では動かない
 //   - 行が読めない時、再起動の行 (queue・SessionStart の hook の記録・engine の通知)、他の作り手 (peer・task-notification・coordinator・engine) の prompt、何から作られたかを名乗らない古い module の prompt の push は動かさない
 import { afterEach, describe, expect, test } from "bun:test";
@@ -48,7 +48,6 @@ const ASKED = "2026-11-01T01:00:00.000Z";
 const ENDED = "2026-11-01T01:05:00.000Z";
 const STARTED = "2026-11-01T15:40:00.000Z";
 const PROMPTED = "2026-11-01T15:45:00.000Z";
-const STARTED_LATER = "2026-11-01T16:00:00.000Z";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -197,12 +196,13 @@ describe("last_activity_at of a live session", () => {
     expect(await activityOf(ctx)).toBe(PROMPTED);
   });
 
-  // A person's prompt after the restart, its line read at its push: its line's time.
-  test("a person's prompt after the restart moves it to its line's time", async () => {
+  // A person's prompt after the restart: the push moves it to the push's time.
+  test("a person's prompt after the restart moves it", async () => {
     const ctx = await inProcess();
     const file = transcriptFile(TURN);
     const a = await liveSessionConn(ctx, A, { transcript_path: file });
     await appendAndPush(a, file, RESTART_ROWS);
+    const before = Date.now();
     await appendAndPush(a, file, [
       {
         row: userContentRow("next", { promptSource: "typed", origin: HUMAN, timestamp: PROMPTED }),
@@ -210,7 +210,7 @@ describe("last_activity_at of a live session", () => {
         origin: COMPOSER,
       },
     ]);
-    expect(await activityOf(ctx)).toBe(PROMPTED);
+    expect(Date.parse((await activityOf(ctx)) ?? "")).toBeGreaterThanOrEqual(before);
   });
 
   // An agent's rows are in its own file, which the session's reading does not
@@ -412,34 +412,21 @@ async function appendPeerRow(session: TestClient, file: string, timestamp: strin
 }
 
 describe("a person's input pushed before its line is read", () => {
-  // The line's time is far before the push's clock (a row pushed late): once
-  // the line is read, the session shows the line's time, not the push's.
-  test("shows the push's time until the line is read, then the line's", async () => {
+  // The push's time is when the conversation moved: the line read later,
+  // whose time is far before the push's clock, does not move it back.
+  test("holds the push's time after its line is read", async () => {
     const ctx = await inProcess();
     const file = transcriptFile(TURN);
     const a = await liveSessionConn(ctx, A, { transcript_path: file });
     const uuid = crypto.randomUUID();
     const before = Date.now();
     await pushOne(a, uuid, "prompt", COMPOSER);
-    expect(Date.parse(heldActivity(ctx) ?? "")).toBeGreaterThanOrEqual(before);
+    const pushed = heldActivity(ctx);
+    expect(Date.parse(pushed ?? "")).toBeGreaterThanOrEqual(before);
     fs.appendFileSync(file, promptLine(uuid, PROMPTED));
     // A push the relay reads the file on at.
     await appendPeerRow(a, file, ASKED);
-    expect(heldActivity(ctx)).toBe(PROMPTED);
-  });
-
-  // A row of the conversation read after the input's push, later than the
-  // input's line: the value does not go back below it.
-  test("does not go back below a later row of the conversation already read", async () => {
-    const ctx = await inProcess();
-    const file = transcriptFile(TURN);
-    const a = await liveSessionConn(ctx, A, { transcript_path: file });
-    const uuid = crypto.randomUUID();
-    await pushOne(a, uuid, "prompt", COMPOSER);
-    await appendPeerRow(a, file, STARTED_LATER);
-    fs.appendFileSync(file, promptLine(uuid, PROMPTED));
-    await appendPeerRow(a, file, ASKED);
-    expect(heldActivity(ctx)).toBe(STARTED_LATER);
+    expect(heldActivity(ctx)).toBe(pushed);
   });
 
   // The same input delivered again (its uuid's line already read) is not
