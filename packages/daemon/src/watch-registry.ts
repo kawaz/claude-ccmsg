@@ -17,7 +17,10 @@
 // in another process (a resume, or the other of two processes of the
 // session), which takes it when no other living process runs a registration
 // of the session (§9, §18). One whose `until` passed is dropped then, not
-// run again (§3). The stops (`#stopped`) are kept on disk too, so a report
+// run again (§3). A `"process"` registration a run took and could not be
+// asked to start (its pipe was gone) is parked as well, held for its own
+// process: the next run of that process that names itself, or the next
+// round of the agents poll, takes it, and it ends with the process. The stops (`#stopped`) are kept on disk too, so a report
 // of a registration stopped does not bring it back after a restart.
 //
 // Nothing here reads processes or the clock on its own: the daemon tells it
@@ -119,11 +122,12 @@ export class WatchRegistry {
    * their process ends: a report of one is not taken (it would bring it
    * back), and the module is told to stop it. */
   readonly #stopped = new Map<string, { owner: WatchOwner; reason: WatchStopReason }>();
-  /** The `"session"` registrations no process runs: their process ended
-   * while no run of their session could take them, or the run that took
-   * them could not be asked to start them. A run of the session takes them
-   * (movedTo). */
-  readonly #parked = new Map<string, WatchRecord>();
+  /** The registrations no run runs: `"session"` ones whose process ended
+   * while no run of their session could take them, and the ones a run took
+   * and could not be asked to start. A `"process"` one is held for its
+   * process (`owner`), whose current run takes it; a `"session"` one has no
+   * owner, and a run of its session takes it (movedTo). */
+  readonly #parked = new Map<string, { record: WatchRecord; owner?: WatchOwner }>();
   /** What was last given to `save`, as JSON: a change that leaves it the
    * same writes nothing. */
   #lastSaved: string;
@@ -131,7 +135,7 @@ export class WatchRegistry {
   constructor(deps: WatchRegistryDeps) {
     this.#deps = deps;
     for (const { record, runner } of deps.saved?.watches ?? []) {
-      if (runner === undefined) this.#parked.set(record.id, record);
+      if (runner === undefined) this.#parked.set(record.id, { record });
       else this.#entries.set(record.id, { record, runner });
     }
     for (const { id, owner, reason } of deps.saved?.stopped ?? []) {
@@ -146,7 +150,9 @@ export class WatchRegistry {
         ...[...this.#entries.values()]
           .filter(({ record }) => isSessionScope(record))
           .map(({ record, runner }) => ({ record, runner })),
-        ...[...this.#parked.values()].map((record) => ({ record })),
+        ...[...this.#parked.values()]
+          .filter(({ record }) => isSessionScope(record))
+          .map(({ record }) => ({ record })),
       ],
       stopped: [...this.#stopped].map(([id, { owner, reason }]) => ({ id, owner, reason })),
     };
@@ -204,6 +210,10 @@ export class WatchRegistry {
         return holder.owner;
       }
     }
+    for (const { record, owner } of this.#parked.values()) {
+      if (owner === undefined || record.session_id !== runner.sid) continue;
+      if (!sameOwner(owner, runner.owner)) return owner;
+    }
     return undefined;
   }
 
@@ -253,7 +263,11 @@ export class WatchRegistry {
         continue;
       }
       const held = this.#entries.get(record.id);
-      if (held !== undefined && !sameOwner(held.runner.owner, runner.owner)) {
+      const heldFor = this.#parked.get(record.id)?.owner;
+      if (
+        (held !== undefined && !sameOwner(held.runner.owner, runner.owner)) ||
+        (heldFor !== undefined && !sameOwner(heldFor, runner.owner))
+      ) {
         refused.push(record.id);
         continue;
       }
@@ -277,12 +291,13 @@ export class WatchRegistry {
 
   /** `runner` named itself: the registrations it is to start now. They are
    * those its process runs under another run (the module was loaded again,
-   * and its watch child ended with the old load, §18), and, when no other
-   * process runs a registration of its session, the parked ones of its
-   * session (a resume, or the end of the process that ran them, §9), whose
-   * files go to its process's directory now. A parked one whose `until`
-   * passed is dropped instead. Those its own run runs already are left: the
-   * module goes on with them and reports them again. */
+   * and its watch child ended with the old load, §18), the parked ones held
+   * for its process, and, when no other process runs a registration of its
+   * session, the parked ones of its session (a resume, or the end of the
+   * process that ran them, §9), whose files go to its process's directory
+   * now. A parked one of its session whose `until` passed is dropped
+   * instead. Those its own run runs already are left: the module goes on
+   * with them and reports them again. */
   movedTo(runner: WatchRunner): WatchEntry[] {
     this.#currentRun.set(ownerKey(runner.owner), runner.runId);
     const moved: WatchEntry[] = [];
@@ -292,37 +307,50 @@ export class WatchRegistry {
       entry.runner = runner;
       moved.push(entry);
     }
-    if (this.otherHolder(runner) === undefined) {
-      const now = this.#deps.now();
-      for (const record of this.#parked.values()) {
-        if (record.session_id !== runner.sid) continue;
-        if (untilPassed(record, now)) {
-          this.#parked.delete(record.id);
-          continue;
-        }
-        const dir = this.#deps.dirOf(runner.owner);
-        if (dir === undefined) continue;
+    const free = this.otherHolder(runner) === undefined;
+    const now = this.#deps.now();
+    for (const { record, owner } of this.#parked.values()) {
+      if (owner !== undefined) {
+        if (!sameOwner(owner, runner.owner)) continue;
         this.#parked.delete(record.id);
-        const entry: WatchEntry = { record: { ...record, dir }, runner };
+        const entry: WatchEntry = { record, runner };
         this.#entries.set(record.id, entry);
         moved.push(entry);
+        continue;
       }
+      if (!free || record.session_id !== runner.sid) continue;
+      if (untilPassed(record, now)) {
+        this.#parked.delete(record.id);
+        continue;
+      }
+      const dir = this.#deps.dirOf(runner.owner);
+      if (dir === undefined) continue;
+      this.#parked.delete(record.id);
+      const entry: WatchEntry = { record: { ...record, dir }, runner };
+      this.#entries.set(record.id, entry);
+      moved.push(entry);
     }
     this.#save();
     return moved;
   }
 
   /** `runner`, moved to, could not be asked to start `id` (its pipe was
-   * gone): a `"session"` one is parked again, for the next run of its
-   * session that names itself to take it. */
+   * gone): it is parked, a `"process"` one held for its process, for the
+   * next run that names itself or the next round of the agents poll to take
+   * (movedTo). */
   release(runner: WatchRunner, id: string): void {
     const entry = this.#entries.get(id);
-    if (entry === undefined || !isSessionScope(entry.record)) return;
+    if (entry === undefined) return;
     if (!sameOwner(entry.runner.owner, runner.owner) || entry.runner.runId !== runner.runId) {
       return;
     }
     this.#entries.delete(id);
-    this.#parked.set(id, entry.record);
+    this.#parked.set(
+      id,
+      isSessionScope(entry.record)
+        ? { record: entry.record }
+        : { record: entry.record, owner: runner.owner },
+    );
     this.#save();
   }
 
@@ -334,35 +362,43 @@ export class WatchRegistry {
 
   /** The sessions with a parked registration. */
   parkedSessions(): string[] {
-    return [...new Set([...this.#parked.values()].map((record) => record.session_id))];
+    return [...new Set([...this.#parked.values()].map(({ record }) => record.session_id))];
   }
 
   /** The processes the registry holds anything of: those that run a
-   * registration, and those whose stops it keeps. */
+   * registration, those a parked registration is held for, and those whose
+   * stops it keeps. */
   owners(): WatchOwner[] {
     const owners: WatchOwner[] = [];
     const add = (owner: WatchOwner): void => {
       if (!owners.some((known) => sameOwner(known, owner))) owners.push(owner);
     };
     for (const { runner } of this.#entries.values()) add(runner.owner);
+    for (const { owner } of this.#parked.values()) if (owner !== undefined) add(owner);
     for (const { owner } of this.#stopped.values()) add(owner);
     return owners;
   }
 
-  /** `owner` ended: its `"process"` registrations end with it (W10), its
-   * `"session"` ones are parked for another run of their session (§9, §18;
-   * one whose `until` passed is dropped), and what was kept of its runs and
-   * its stopped registrations goes. What ended with it. */
-  processEnded(owner: WatchOwner): WatchEntry[] {
-    const gone: WatchEntry[] = [];
+  /** `owner` ended: its `"process"` registrations end with it (W10), those
+   * parked for it as well, its `"session"` ones are parked for another run
+   * of their session (§9, §18; one whose `until` passed is dropped), and
+   * what was kept of its runs and its stopped registrations goes. What ended
+   * with it. */
+  processEnded(owner: WatchOwner): { readonly record: WatchRecord }[] {
+    const gone: { readonly record: WatchRecord }[] = [];
     const now = this.#deps.now();
     for (const entry of this.ofOwner(owner)) {
       this.#entries.delete(entry.record.id);
       if (isSessionScope(entry.record) && !untilPassed(entry.record, now)) {
-        this.#parked.set(entry.record.id, entry.record);
+        this.#parked.set(entry.record.id, { record: entry.record });
       } else {
         gone.push(entry);
       }
+    }
+    for (const [id, { record, owner: heldFor }] of this.#parked) {
+      if (heldFor === undefined || !sameOwner(heldFor, owner)) continue;
+      this.#parked.delete(id);
+      gone.push({ record });
     }
     this.#currentRun.delete(ownerKey(owner));
     for (const [id, stop] of this.#stopped) {

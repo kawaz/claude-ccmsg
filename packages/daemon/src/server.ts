@@ -3624,11 +3624,11 @@ async function stopWatch(
   );
 }
 
-/** The module run `runner` was named, or is the run a parked registration
- * of its session goes to: the registrations its process ran under an
- * earlier load of the module, and the parked ones of its session it takes
- * (movedTo), are its now, and it is asked to start each (watch.start, §18).
- * A `"session"` one it could not be asked of is parked again. */
+/** The module run `runner` was named, or is a run a parked registration
+ * may go to: the registrations its process ran under an earlier load of the
+ * module, and the parked ones it takes (movedTo), are its now, and it is
+ * asked to start each (watch.start, §18). One it could not be asked of is
+ * parked again, for the next name or the next round of the agents poll. */
 async function startMovedWatches(daemon: Daemon, runner: WatchRunner): Promise<void> {
   const moved = daemon.watches.movedTo(runner);
   if (moved.length === 0) return;
@@ -3679,23 +3679,24 @@ export function endWatchesOfEndedProcesses(daemon: Daemon, rows: readonly AgentR
   handOverParkedWatches(daemon);
 }
 
-/** Each session with a parked registration (its process ended): the run of
- * the session that takes it. It is the run its process runs registrations
- * under now, on a live pipe, of a process no other process of the session
- * holds registrations against (§9): the one that runs the session's
- * registrations when one does, else, of several, the one that started
- * first. */
+/** Each session with a parked registration: its runs that may take it,
+ * each the run its process runs registrations under now, on a live pipe,
+ * asked in the order their processes started (movedTo). A run takes the
+ * parked registrations held for its own process (a `"process"` one it could
+ * not be asked to start), and the session's other parked ones when no other
+ * process runs a registration of the session (§9): of several processes,
+ * the first started that may. */
 function handOverParkedWatches(daemon: Daemon): void {
   for (const sid of daemon.watches.parkedSessions()) {
-    let to: WatchRunner | undefined;
+    const runners: WatchRunner[] = [];
     for (const conn of daemon.connections) {
       const runner = conn.moduleRun;
       if (runner?.sid !== sid || !daemon.watches.isCurrent(runner)) continue;
-      if (daemon.watches.otherHolder(runner) !== undefined) continue;
       if (liveRunOf(daemon, runner) === undefined) continue;
-      if (to === undefined || runner.owner.startedAt < to.owner.startedAt) to = runner;
+      runners.push(runner);
     }
-    if (to !== undefined) void startMovedWatches(daemon, to);
+    runners.sort((a, b) => a.owner.startedAt - b.owner.startedAt);
+    for (const runner of runners) void startMovedWatches(daemon, runner);
   }
 }
 

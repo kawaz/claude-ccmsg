@@ -16,6 +16,8 @@
 //   - daemon を起こし直しても保存した登録が戻る: 同じ run の名乗り直しでは移らず、2 つ目の
 //     プロセスは断られ、1 つ目が終わったら 2 つ目へ渡る
 //   - 実行していたプロセスが終わった後に resume したプロセスは、名乗った時に登録を受け取る
+//   - 読み込み直しの run に watch.start を書けなかった "process" の登録 (待機に戻したもの) は、
+//     次の poll の回でそのプロセスの今の run に watch.start で渡し直される
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -293,6 +295,45 @@ describe('scope "session"', () => {
     } finally {
       await first.close();
       await resumed.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+describe('scope "process"', () => {
+  test("one whose watch.start could not be written is given again at the next round of the poll", async () => {
+    const ctx = await startInProcessDaemon();
+    const files = sessionFiles(ctx.base);
+    const start = files.write(process.pid);
+    const before = openPipe(ctx.daemon.paths.stateDir);
+    const reloaded = openPipe(ctx.daemon.paths.stateDir);
+    try {
+      await before.ask(files.name("a1"));
+      const spec: WatchSpec = { description: "p", cmd: "date", restart: { every: "5m" } };
+      const id = String((await before.ask({ op: "watch_run", spec, cwd: "/w" })).id);
+      await before.close();
+      expect((await reloaded.ask(files.name("a2"))).ok).toBe(true);
+      expect(await answerNext(reloaded, "watch.start", "started")).toMatchObject({
+        record: { id },
+      });
+      // As startMovedWatches does when the request is not written: parked
+      // for the process.
+      const runner = ctx.daemon.watches.get(id)?.runner;
+      if (runner === undefined) throw new Error("not held");
+      ctx.daemon.watches.release(runner, id);
+      expect(ctx.daemon.watches.get(id)).toBeUndefined();
+      // A round of the poll that finds the process alive gives it again.
+      endWatchesOfEndedProcesses(ctx.daemon, [
+        { sessionId: SID, pid: process.pid, startedAt: start, configDir: files.configDir },
+      ]);
+      expect(await answerNext(reloaded, "watch.start", "running")).toMatchObject({
+        record: { id },
+      });
+      expect(ctx.daemon.watches.get(id)?.runner.runId).toBe("a2");
+      expect(await reloaded.ask({ op: "watch_status" })).toMatchObject({ watches: [{ id }] });
+    } finally {
+      await before.close();
+      await reloaded.close();
       await stopInProcessDaemon(ctx);
     }
   });

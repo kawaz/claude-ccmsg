@@ -16,6 +16,9 @@
 //     登録の報告は、作り直しの後も登録を戻さず、止めたことを答える
 //   - 受け取った run に開始を頼めなかった登録は待機に戻る。待機の登録を実行している報告が
 //     来れば、その run のものになる
+//   - 読み込み直しの run に開始を頼めなかった "process" の登録は、そのプロセスのための待機に
+//     なり、そのプロセスの今の run だけが受け取る (同じセッションの他のプロセスは受け取らず、
+//     その間も他の実行者を持つ)。プロセスが終わればその登録も終わる。保存はしない
 //   - 保存は、変わった時だけ行う
 //   - 保存のファイルは 0600 で書かれ、読めない項目は除いて読み、無いファイルは空として読む
 import { afterEach, describe, expect, test } from "bun:test";
@@ -321,5 +324,29 @@ describe("the saved file", () => {
     expect(warnings).toHaveLength(2);
     fs.writeFileSync(file, "{");
     expect(readWatchSaved(file, log)).toEqual({ watches: [], stopped: [] });
+  });
+});
+
+describe("a process registration a load of the module could not be asked to start", () => {
+  test("waits for its own process's current run, and ends with the process", () => {
+    const { r, saves } = registry();
+    const p = r.register(PROCESS, "/w", dirOf(A), A);
+    expect(r.movedTo(A2).map((e) => e.record.id)).toEqual([p.id]);
+    r.release(A2, p.id);
+    expect(r.get(p.id)).toBeUndefined();
+    expect(r.parkedSessions()).toEqual([SID]);
+    expect(r.owners()).toEqual([A.owner]);
+    expect(saves).toEqual([]);
+    // Another process of the session takes nothing, and is refused meanwhile.
+    expect(r.otherHolder(B)).toEqual(A.owner);
+    expect(r.movedTo(B)).toEqual([]);
+    expect(r.report(B, [p], []).refused).toEqual([p.id]);
+    // The process's current run takes it again (the next round of the poll).
+    expect(r.movedTo(A2)).toEqual([{ record: p, runner: A2 }]);
+    expect(r.parkedSessions()).toEqual([]);
+    r.release(A2, p.id);
+    expect(r.processEnded(A.owner).map((e) => e.record.id)).toEqual([p.id]);
+    expect(r.parkedSessions()).toEqual([]);
+    expect(r.owners()).toEqual([]);
   });
 });
