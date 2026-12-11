@@ -858,6 +858,32 @@ describe("restartSession", () => {
     expect(calls).toEqual({ launches: [], stopped: 0 });
   });
 
+  // The launch command refuses a resume of a session ccmsg peers lists, so
+  // the stopped session is out of the daemon's registry (stopped) before the
+  // command runs.
+  test("the stopped session is forgotten before the launch command is run", async () => {
+    const order: string[] = [];
+    const calls: { launches: LaunchInput[]; stopped: number } = { launches: [], stopped: 0 };
+    const base = restartDeps(fakeKill(false, []), calls);
+    const outcome = await restartSession(
+      SID,
+      {},
+      {
+        ...base,
+        stopped: (resume) => {
+          order.push("stopped");
+          base.stopped(resume);
+        },
+        launch: (launch, settings) => {
+          order.push("launch");
+          return base.launch(launch, settings);
+        },
+      },
+    );
+    expect(outcome.ok).toBe(true);
+    expect(order).toEqual(["stopped", "launch"]);
+  });
+
   test("the resume carries the request's prompt", async () => {
     const calls: { launches: LaunchInput[]; stopped: number } = { launches: [], stopped: 0 };
     const outcome = await restartSession(
