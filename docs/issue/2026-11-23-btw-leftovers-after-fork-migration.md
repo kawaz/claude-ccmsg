@@ -35,10 +35,12 @@ v0.352.0〜v0.359.0 で btw の fork を、セッションの hooks module が C
   - 2026-12-09 確認できた: 回答した 11 件すべてで、fork が受けた指示に前置き (`<btw>`) が付き、最終の応答は 1 つの文の塊で、質問した人の言語 (日本語) で質問に直接答える書き出しだった。課題の言い直しの行・英語の報告の体裁は 0 件。見出しを含むものが 1 件あるが、一覧と使い方の説明を求められた答えの本文の節分けで、報告の見出しではない
 - [x] fork 内でツール (ファイル読み取り・編集) を利用できるか
   - 2026-12-09 確認できた (1 件): 12 件中 1 件の fork が `Bash` (ディレクトリの一覧) と `Write` (issue のファイルの新規作成) を使い、どちらの tool_result もエラー無しだった。作られたファイルはその後リポジトリに commit されている。他の 11 件は tool を使っていない。`Read`・`Edit` の利用は実データに無く、未観測
-- [ ] 本体セッションの TL や会話に fork 終了通知が残らないか
+- [x] 本体セッションの TL や会話に fork 終了通知が残らないか
+  - 2026-12-11 確認できた: kawaz が btw を出したセッションの TL を webui で見て、btw の問答は出て fork の終了の行は出ないこと、リロードしても問答が TL に残ることを確かめた (QUESTIONS BT-C1 b)。同じセッションの新しい btw 2 件でも、本体の transcript に fork の agentId は現れない (調べるコマンド自身の行を除く)
   - 2026-12-09 本体の会話は確認できた・TL の表示は実データでは判定できない: 12 件 (取り消しの 1 件を含む) すべてで、本体の transcript に fork の agentId と起動の toolUseId が 1 度も現れない (`task-notification`・`queue-operation` の行を含む)。fork の実行中の時間帯に本体へ書かれた行は、本体自身の応答と無関係な別セッションからのメッセージの 2 行のみ。本体の transcript に残る `tools-used` の行はセッション累計の tool 名の集合で、fork 固有の行ではない。TL は transcript から描くため残らないはずだが、webui の画面は見ていない。判定するには、btw を 1 件出したセッションを webui で開き、TL に fork の終了の行が無いことを目視する
 - [x] 長いセッション (Opus / Fable) で吹き出し足元の usage の cache 書き込みが小さく、`daemon.log` に `comment_btw_cache_miss` が出ないか
   - 2026-12-09 確認できた: `daemon.log` (2026-11-19〜2026-12-09) と `daemon.log.1` に `comment_btw_cache_miss` は 0 件。回答した 11 件の usage (コメント記録の回答の行と `comment_btw_end` で同じ値) は cache 読み込みが 125,395〜467,108 token に対し cache 書き込みが 1,168〜4,655 token。最大の 4,655 は tool を使った 1 件 (複数 request の合計)。Opus は 1 件 (読み込み 398,834・書き込み 1,282) のみ
+  - 2026-12-11 追記: `comment_btw_cache_miss` が 1 件出た (Opus、cache 書き込み 418,406 token)。その btw の前の本体の最後の応答は約 14 時間前で、本体の prompt の cache が期限切れだったためと見られる (本体が長く止まっていた後の btw では、fork が本体の cache を使えないのは仕組みどおり)。本体が動いている間の btw (同じセッションのもう 1 件) は cache 書き込み 1,901 token
 - [x] 取り消し操作で fork が停止するか
   - 2026-12-09 確認できた (1 件): 取り消しは 12 件中 1 件。`comment_btw_cancel` の 35ms 後に fork の transcript に `[Request interrupted by user]` の行が書かれ、その 27ms 後に `btw_fork_stop` (`why=canceled outcome=stopped`) が記録された。以後 fork の応答の行は無く、meta.json は `finished: true`、回答の行は `canceled`・usage 無し
 - [ ] `/compact`・`/clear` 直後の btw が「本体が次に応答した後にもう一度」でブロックされるか

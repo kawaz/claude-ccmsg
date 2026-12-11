@@ -28,9 +28,11 @@
 - [ ] b: a に加えて、module の一覧が無いセッションだけ transcript の更新から 2 分を動作中とみなす。module の無いセッションでも動作中が出るが、そこでは今回の誤表示がそのまま残り、判定の経路が 2 つになる
 - [x] c: 終了の状態もイベントから取る (module が送る一覧に終了の状態を足す)。記録より数秒早く反映されるが、module と facts の型の変更が要り、workflow の member と teammate では終了の状態のイベントが来ないため記録も結局要る
 
-### BT-C1 btw の過去の問答の写しと TL の表示
+### BT-C1 btw の過去の問答の写し
 
-btw の実環境の確認項目 ([issue](issue/2026-11-23-btw-leftovers-after-fork-migration.md)) のうち、実データでは判定できず、実物の daemon の状態を変える (または画面を見る) 必要がある 2 点。旧方式の btw を使ったセッションが 3 つ残っている (2026-11-22 に btw を使ったもの)。
+btw の実環境の確認項目 ([issue](issue/2026-11-23-btw-leftovers-after-fork-migration.md)) のうち、旧方式の問答の写し。旧方式の btw のファイルが残っているのは次の 3 セッション (2026-11-22)。まだどれも写されていない (`daemon.log` に `btw_copy` が無く、ファイルも残っている)。
 
-- [x] a: 2026-11-22 に btw を使ったセッションのどれかを webui で開くと、過去の btw の問答が TL に質問と回答として出る (開いた後に統括が `daemon.log` の `btw_copy` と `<sid>.btw.jsonl` の削除を確かめる)
-- [x] b: btw を使ったことのあるセッションの TL に、btw の fork の終了の行 (task-notification 等) が出ていない
+- claude-ccmsg/main のセッション (名前 "red")
+- claude-ccmsg/dr62-measure の 🤖ccmsg-verify-dr62 のセッション 2 つ
+
+- [ ] a: 上のどれかを webui で開くと、過去の btw の問答が TL に質問と回答として出る (開いた後に統括が `btw_copy` とファイルの削除を確かめる)
