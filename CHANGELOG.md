@@ -2,6 +2,13 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.512.0 <a id="v0.512.0"></a>
+
+2026-12-11
+
+- 新しい tool `watch` を追加した (DR-0077)。コマンドを実行し、出力が変わった時だけ通知としてセッションの会話に足す。待機中のセッションでは通知で turn が始まる。`restart` (`"never"` / `"on_error"` / `{ every }`)、`lifetime` (`since` / `until`)、`message` (`boundary`・`notify`・`debounce`・`throttle`・`queue`・`fail_after`) を指定できる。今の版では `scope: "process"` (Claude Code のプロセスの終了で終わる) のみ。呼び出しは permission の判定を通り、main のセッションからだけ使える
+- daemon の op `agy_wake` を `conversation_wake` に改名した (古い版の module のため旧名も当面受ける)。protocol の版を 2.40 にした
+
 ## v0.511.0 <a id="v0.511.0"></a>
 
 2026-12-11
