@@ -1,10 +1,10 @@
 ---
 title: tool session で必須の field が無い時に「この op には書けない field」と逆の文言で断る
 status: resolved
-close_reason: implemented
-close_ref: kzvxqkov (fix(session-tool): 必須の field が無い時と op が受けない field の文を分け、…)
 category: bug
 created: 2026-12-11
+close_reason: implemented
+close_ref: DR-0039 §3
 ---
 
 # tool session で必須の field が無い時に「この op には書けない field」と逆の文言で断る
