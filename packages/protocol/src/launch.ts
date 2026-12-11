@@ -212,7 +212,8 @@ export const LaunchInputSchema = v.pipe(
 export type LaunchInput = Output<typeof LaunchInputSchema>;
 
 /** The environment variable the daemon names who asked for a launch in:
- * `user` (the person, from the webui) or the asking session's id. It is put
+ * `user` (the person, from the webui), the asking session's id, or `daemon`
+ * (the daemon's own restart of a session, DR-0079). It is put
  * over the launch command's environment after clean_env / keep_env, so it
  * always arrives. Who asked is not a claude option, so it is not a field of
  * the command's input. */

@@ -155,12 +155,20 @@ export function formatClockTime(iso: string | null): string {
  * 併記する。`now` は呼び出し側が数分おきの粗更新 tick で渡す。 */
 export function formatMsgTime(iso: string | null, now: number = Date.now()): string {
   if (!iso) return "";
+  const at = formatDateTime(iso);
+  if (at === "") return "";
+  return `${at} · ${formatDuration(now - new Date(iso).getTime())}`;
+}
+
+/** "2026-07-15 10:46:59" in the viewer's local timezone; "" for a
+ * missing/unparseable timestamp. */
+export function formatDateTime(iso: string | null): string {
+  if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   const pad = (n: number) => String(n).padStart(2, "0");
   const ymd = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  const hms = d.toTimeString().slice(0, 8);
-  return `${ymd} ${hms} · ${formatDuration(now - d.getTime())}`;
+  return `${ymd} ${d.toTimeString().slice(0, 8)}`;
 }
 
 /** Unread say count per session sid (DR-0045 §7), for the Sessions list's 🔔

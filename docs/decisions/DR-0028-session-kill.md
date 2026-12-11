@@ -203,7 +203,7 @@ sequenceDiagram
 
 - **webui が `session_kill` → 待機 → `session_launch` を 3 往復する**: 停止観測と起動の順序制御が webui 側に寄り、途中切断で停止しっぱなしになる。停止前の事前検証も webui からは完結できない (record の `cwd` は daemon が読む)
 - **停止前に cron / schedule の有無を調べて文面を出し分ける**: 不採用 (kawaz 2026-10-25)。正確な一覧は `Stop` hook 入力の `session_crons` にしか出ず、[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §1 で廃止した `classic.*` hook が必要になる
-- **猶予超過時に SIGKILL へ自動昇格して起動する**: 本 DR の原則 (daemon が自動で不可逆操作をしない) を維持。止まらなければ `restart_timeout` を返し、ユーザが危険ゾーンの強制終了を選択する
+- **猶予超過時に SIGKILL へ自動昇格して起動する**: 本 DR の原則 (daemon が自動で不可逆操作をしない) を維持。止まらなければ `restart_timeout` を返し、ユーザが危険ゾーンの強制終了を選択する。版の古い、長く止まっているセッションに限り、daemon が restart の手順 (SIGKILL なし) を自分で依頼する ([DR-0079](./DR-0079-auto-restart-stale-sessions.md))
 
 ### Consequences
 

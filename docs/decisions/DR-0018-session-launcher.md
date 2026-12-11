@@ -29,7 +29,7 @@ claude のオプションをそのままフィールド化した型付き入力�
 
 ### 2.3 やらないこと
 
-- **プロセス管理** (kawaz: 「プロセス管理したがりがちなのを抑制するため『深追いしない』と言った」): 起動後の pid 追跡・stdin 送信・終了監視・進捗表示・自動再起動は行わない。起動コマンドの実行結果を返したら完了とする
+- **プロセス管理** (kawaz: 「プロセス管理したがりがちなのを抑制するため『深追いしない』と言った」): 起動後の pid 追跡・stdin 送信・終了監視・進捗表示・自動再起動は行わない。起動コマンドの実行結果を返したら完了とする。版の古い、長く止まっているセッションを daemon が見回って再起動することは、[DR-0079](./DR-0079-auto-restart-stale-sessions.md) で別に定める
 - **起動先セッションへの到達確認**: 起動先が hello で名乗れば既存経路で `peers` に載る ([DR-0009](./DR-0009-session-transcript-access.md))。確認は呼び出し元 (エージェントなら `peers`) の責務とする
 - **終了コードの解釈**: 成否判断は呼び出し元へ委ねる
 - config の UI 編集 (手編集で十分)
@@ -165,7 +165,7 @@ claude は `--model` 無しの `--resume` (`--fork-session` 含む) を元セッ
 3. daemon 終了処理中または同時実行数が `launch_max_concurrency` に達していれば `launch_busy`
 4. `cwd` を realpath 解決して既存ディレクトリを確認 (失敗時は `invalid_args`)。`resume` 時は未指定 `model` / `effort` を §3.2 の規則で補完
 5. 新規または `fork_session` なら `session_id` (UUID v4) を生成
-6. 固定済み絶対パスの `launch_command` を shell なしで独立 process group (`setsid`) として spawn (cwd は 4 の realpath、環境は `clean_env` / `keep_env` 適用 + `TMPDIR` 置換 + `CCMSG_LAUNCH_REQUESTED_BY` (`user` または依頼元 sid) 上乗せ、stdin に §3.3 の JSON を改行なしで書いて close)。spawn 失敗時 (`ENOENT` / `EACCES` 等) は `launch_command_unavailable` を返し手順 10 のログにも記録する
+6. 固定済み絶対パスの `launch_command` を shell なしで独立 process group (`setsid`) として spawn (cwd は 4 の realpath、環境は `clean_env` / `keep_env` 適用 + `TMPDIR` 置換 + `CCMSG_LAUNCH_REQUESTED_BY` (`user`、依頼元 sid、または [DR-0079](./DR-0079-auto-restart-stale-sessions.md) の自動の再起動の `daemon`) 上乗せ、stdin に §3.3 の JSON を改行なしで書いて close)。spawn 失敗時 (`ENOENT` / `EACCES` 等) は `launch_command_unavailable` を返し手順 10 のログにも記録する
 7. `launch_timeout_seconds` 超過時は process group へ SIGTERM、500ms 後に SIGKILL を送る (さらに 500ms 待っても終了未確認なら `exit_code: 137` として続行)。timeout 終了後は残存 group メンバーにも SIGKILL を送る (コマンドが `setsid` で切り離した子には届かない。正常終了時は何も止めない)
 8. `stdout` / `stderr` を spawn 直後から非同期読み取りする (pipe 詰まり防止)。取り込み上限は各 1 MiB (超過分はバイト数のみカウント)。プロセス終了後の pipe EOF 待ちは最長 500ms で打ち切る (残存子が書き端を握り続けるケースへの対策)
 9. 4096 bytes 以上の出力は退避ファイルへ書き込み本文を差し替える (§3.6)

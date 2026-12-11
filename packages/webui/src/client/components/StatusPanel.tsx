@@ -16,6 +16,7 @@ import {
   type AgentInfo,
   type ErrorResponse,
   type SessionEnvResponse,
+  type SessionAutoRestart,
   type SessionKillResponse,
   type SessionRestartResponse,
   type SessionStatusSnapshot,
@@ -203,6 +204,7 @@ function SessionControls({
   restartOffered,
   ended,
   restart,
+  autoRestart,
 }: {
   sid: string;
   shown: boolean;
@@ -213,6 +215,8 @@ function SessionControls({
   /** The session ended: its 再起動 resumes it as a launch. */
   ended: boolean;
   restart: SessionRestart;
+  /** The last restart the daemon did of the session on its own (DR-0079). */
+  autoRestart: SessionAutoRestart | undefined;
 }) {
   const { store } = useApp();
   const launchAvailable = useStoreState(store, (s) => s.launchAvailable);
@@ -237,6 +241,7 @@ function SessionControls({
           restartShown={restartOffered || restart.busy}
           ended={ended}
           blocked={anyBusy}
+          autoRestart={autoRestart}
         />
       ) : null}
       <KillZone
@@ -903,6 +908,7 @@ export function StatusPanel({
         restartOffered={restartable}
         ended={ended}
         restart={restart}
+        autoRestart={snapshot?.auto_restart}
       />
     </div>
   );

@@ -1,13 +1,13 @@
 # DR-0079: 版の古い、長く止まっているセッションを daemon が自動で再起動する
 
-- Status: Accepted (2026-12-11、kawaz 裁定) — ⬜ 未実装
+- Status: Accepted (2026-12-11、kawaz 裁定) — ✅ 実装済み (実機の確認は未実施)
 - Date: 2026-12-11
 
-「Decision」の §1〜§5 は kawaz の裁定 ([issue 2026-12-11-auto-restart-stale-idle-sessions](../issue/2026-12-11-auto-restart-stale-idle-sessions.md)) を記載したもの。「判定の材料と載せ方」(§6〜§11) は、それを今の daemon と hooks module の仕組みで実現するために起草者が調べて設計したもので、その判断は「統括の確認が要る判断」(A1〜A22) に列挙する。
+「Decision」の §1〜§5 は kawaz の裁定 ([issue 2026-12-11-auto-restart-stale-idle-sessions](../issue/archive/2026-12-11-auto-restart-stale-idle-sessions.md)) を記載したもの。「判定の材料と載せ方」(§6〜§11) は、それを今の daemon と hooks module の仕組みで実現するために起草者が調べて設計したもので、その判断は「統括の確認が要る判断」(A1〜A25) に列挙する。
 
 ## Context
 
-resume は prompt を与えなければ request を 1 度も送らないため、止まっているセッションを再起動しても、キャッシュの書き込みの費用は発生しない (issue の背景)。一方で、古い版の ccmsg の module や Claude Code で動いたまま放置されているセッションが多く、古い版の module のための互換の口 ([DR-0071](./DR-0071-module-pipe-connection.md) 段 6、issue `2026-12-07-dr0071-stage6-remove-old-ports`) を消せずにいる。
+resume は prompt を与えなければ request を 1 度も送らないため、止まっているセッションを再起動しても、キャッシュの書き込みの費用は発生しない (issue の背景)。一方で、古い版の ccmsg の module や Claude Code で動いたまま放置されているセッションが多い。古い版の module のための互換の口は削除しており ([DR-0071](./DR-0071-module-pipe-connection.md) 段 6、v0.517.0)、その口しか持たない版の module のセッションは daemon に名乗れず、facts も送れない。
 
 2026-12-11 の観測 (2 つの config dir の生きているセッションの `sessions/<pid>.json` と transcript を読み取りのみで、daemon の fold (`scanTranscript`) に通した):
 
@@ -27,7 +27,7 @@ resume は prompt を与えなければ request を 1 度も送らないため�
 
 | 情報 | 取れる所 | 注記 |
 |---|---|---|
-| セッションの module の版 | module の名乗り (`module_hello` の `ccmsg_version`、plugin の `package.json` の `version`)。DR-0071 より前の module は、サイドカーの接続の `hello` の `ccmsg_version` | daemon は名乗りの版を `SessionEntry.ccmsgVersion` に入れるが、この値は「その sid の最後の hello」であり、セッションの Bash から実行した `ccmsg` CLI (PATH ランチャー経由で、その config dir に入っている最新の版) の hello で上書きされる。run の記録 (`sidecar-runs.ts`) は版を持たない |
+| セッションの module の版 | module の名乗り (`module_hello` の `ccmsg_version`、plugin の `package.json` の `version`) | daemon は名乗りの版を `SessionEntry.ccmsgVersion` に入れるが、この値は「その sid の最後の hello」であり、セッションの Bash から実行した `ccmsg` CLI (PATH ランチャー経由で、その config dir に入っている最新の版) の hello で上書きされる。本 DR で run の記録 (`sidecar-runs.ts` の `ccmsgVersion`) に名乗りの版を持たせた (§7) |
 | 入っている最新の module の版 | `<config dir>/plugins/installed_plugins.json` の `plugins["ccmsg-v1@ccmsg-v1"]` の user scope の `version` | PATH ランチャー (`packages/cli/path-launcher.sh`) と同じ読み方。config dir ごとに違いうる |
 | セッションの Claude Code の版 | `sessions/<pid>.json` の `version` (agents の poll の行 `AgentInfo.version`) | プロセスごと。resume した新しいプロセスはそのプロセスの版を書く |
 | 入っている最新の Claude Code の版 | `claude --version` (daemon の PATH)。daemon の `claudeVersion` は `claude_update` の後にしか持たず、メモリのみ ([DR-0043](./DR-0043-sidebar-folds-and-globals.md) §5.3・§6) | DR-0043 §5.3 の表示は「最後に起動したセッションの版」と `claude_update` の観測の新しい方 |
@@ -37,7 +37,7 @@ resume は prompt を与えなければ request を 1 度も送らないため�
 
 ## 目的
 
-利用者の操作なしに、止まっているセッションを、入っている最新の ccmsg の module と Claude Code で動く状態に揃える。古い版の module のための互換の口を残す期間を短くする。
+利用者の操作なしに、止まっているセッションを、入っている最新の ccmsg の module と Claude Code で動く状態に揃える。
 
 増やしたくないもの:
 
@@ -74,6 +74,8 @@ resume は prompt を与えなければ request を 1 度も送らないため�
 - in-process の teammate、動いている subagent
 - `watch` の登録 (`owner` によらない)。ずっと静かでキャッシュが切れている時に、resume の後に `watch` の通知がコンテキストに足されると、全部の書き込みが発生するため
 
+teammate の扱い (kawaz 2026-12-11、A14): teammate は agent と同じ扱いとし、in-process かどうかで分けない。turn を実行中の agent (teammate を含む) と background の task を追えていれば足りる。止まっている teammate は、再起動の後に SendMessage で再開できる。
+
 ## 判定の材料と載せ方
 
 ### 6. 見回り (A1、A2、A20)
@@ -82,44 +84,49 @@ resume は prompt を与えなければ request を 1 度も送らないため�
 - 候補は agents の poll の行 (`kind` が `interactive` のもの) から作る。1 回の見回りで再起動するのは 1 つで、§8 の止まっている時間が最も長いものを選ぶ
 - 選んだセッションは、再起動の直前に §7〜§9 の条件を読み直し、外れていればその回は再起動しない (選んでから止めるまでに turn が始まった場合)
 - daemon の終了中、起動コマンドの設定 (`session_launcher`) が無い時、同時の起動の数が `launch_max_concurrency` に達している時は、その回は見送る
+- 直前の読み直しは、daemon が持つ値 (agents の行、facts、`watch` の登録、ログイン) を読み直す。transcript から読む条件 (§9 の background の task と Cron) は turn の中でしか増えず、turn が始まれば facts の `turn` が変わるため、読み直さない
+- 候補の選択は、daemon が持つ値で判定できる条件 (§7、§8、§9 の transcript 以外) で絞り、止まっている時間の長い順に transcript の条件を読む。transcript で外れたものは飛ばし、次の候補を読む
 
 ### 7. 版の比較 (A3〜A6)
 
 - **module**: セッションの今の run の名乗りの版と、そのセッションの config dir の `installed_plugins.json` の版を比べる。run の記録に名乗りの版を持たせる (`SessionEntry.ccmsgVersion` は CLI の hello で上書きされるため使わない)。daemon 自身の版とは比べない (その config dir の plugin が古いと、再起動しても版が上がらない)
 - **Claude Code**: `sessions/<pid>.json` の `version` と、見回りごとに読む daemon の PATH の `claude --version` を比べる
 - 版は `@ccmsg/protocol` の `compareVersions` で比べ (DR-0002 §4 と同じ)、どちらかが読めない軸は「古い」としない
-- 自動の再起動の後も同じ軸で古いままのセッションは、その軸の入っている最新の版が変わるまで対象にしない (起動コマンドが別の claude を使う場合、その config dir の plugin が更新されない場合の繰り返しを止める)
+- 自動の再起動の後も同じ軸で古いままのセッションは、その軸の入っている最新の版が変わるまで対象にしない (起動コマンドが別の claude を使う場合、その config dir の plugin が更新されない場合の繰り返しを止める)。resume しなかった再起動 (起動コマンドの失敗、停止の前の拒否) も同じに扱う (A23)
+- module の版は、agents の行のプロセスの run (同じ pid の run のうち最後に名乗ったもの) の名乗りの版とする。版は `x.y.z` (接尾辞可) の形のみを読み、それ以外は読めない軸とする
 
 ### 8. 止まっている時間 (A7、A8)
 
 - 本体の最後の `turn.complete` の時刻は、module の facts の `turn` が `idle` の時の `since` とする。`turn` が `responding` のセッションは対象にしない
 - `since` は起動・module の読み込み直し・`/clear`・`/resume` でも更新されるため、turn が 1 度も無いセッションは、起動 (または module の読み込み直し) から 6 時間で対象になる
-- facts の無いセッション (module が無い、名乗る前、古い版の口を消した後の古い版の module) は対象にしない
+- facts の無いセッション (module が無い、名乗る前、古い版の口しか持たない古い版の module) は対象にしない
 
-### 9. 除外の条件ごとの追い方 (A9〜A14、A17〜A19)
+### 9. 除外の条件ごとの追い方 (A9〜A14、A17〜A19、A24)
 
 | 条件 | 追い方 | 追えるか | 根拠と漏れ |
 |---|---|---|---|
-| background の Bash・Monitor | `sessions/<pid>.json` の `status` が `shell` なら外す。加えて、fold の `state.background` の `kind` が `bash` / `monitor` で `running` のもののうち、`started_at` がそのプロセスの `startedAt` 以降のものがあれば外す | 追える | `shell` は Claude Code 自身の値で、fold の取りこぼしを受けない。2026-12-11 の観測では、`shell` の 3 つはどれも fold でも Bash か Monitor が `running` だった。fold だけで `running` の Monitor が 2 つあり子プロセスの無いセッションは `status` が `idle` だった。fold の値をプロセスで区切らないと、30 日以内に Claude Code の版が変わった transcript 44 のうち 8 で、最後に版が変わるより前 (前のプロセス) に始めた Monitor 134 が `running` のまま残り、そのセッションは永久に外れる。issue `2026-12-10-task-notification-without-queue-operation` の取りこぼしは、今のプロセスの task を `running` に残すだけで、外す側に倒れる (再起動されないだけ) |
-| Cron (`CronCreate`) | transcript から生きている予定を組み立てる。`CronCreate` の結果 (`toolUseResult` の `id`・`recurring`・`nextFireAt`) を足し、`CronDelete` の入力の `id` と、one-shot では発火の行 (`type: "system"`、`subtype: "scheduled_task_fire"`、`taskId`) で消す。recurring は結果の文の `Auto-expires after N days` の期限まで生きているとみなし、読めなければ削除まで生きているとみなす。生きている予定があれば外す | 追える (組み立て) | 予定はディスクに書かれず、resume の時に Claude Code が transcript から同じ id で復元する ([findings 2026-10-25-cron-schedule-persistence](../findings/2026-10-25-cron-schedule-persistence.md))。予定の一覧が出る口は `Stop` hook の入力の `session_crons` のみで、module は `classic.*` を使わない ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §1)。期限の日数は版で違う (3 日と 7 日を観測)。subagent の `CronCreate` (subagent の transcript に書かれる) が本体の予定になるかは未確認 |
+| background の Bash・Monitor | `sessions/<pid>.json` の `status` が `shell` なら外す。加えて、fold の `state.background` の `kind` が `bash` / `monitor` で `running` のもののうち、`started_at` がそのプロセスの `startedAt` 以降のものがあれば外す (`started_at` が読めないものは数えない)。fold は見回りの時に transcript を 1 度読み直して作る (Cron の組み立てと同じ読み取り) | 追える | `shell` は Claude Code 自身の値で、fold の取りこぼしを受けない。2026-12-11 の観測では、`shell` の 3 つはどれも fold でも Bash か Monitor が `running` だった。fold だけで `running` の Monitor が 2 つあり子プロセスの無いセッションは `status` が `idle` だった。fold の値をプロセスで区切らないと、30 日以内に Claude Code の版が変わった transcript 44 のうち 8 で、最後に版が変わるより前 (前のプロセス) に始めた Monitor 134 が `running` のまま残り、そのセッションは永久に外れる。issue `2026-12-10-task-notification-without-queue-operation` の取りこぼしは、今のプロセスの task を `running` に残すだけで、外す側に倒れる (再起動されないだけ) |
+| Cron (`CronCreate`) | transcript から生きている予定を組み立てる。`CronCreate` の結果 (`toolUseResult` の `id`・`recurring`。tool_result が 1 つの行のみ) を足し、`CronDelete` の入力の `id` と、one-shot では発火の行 (`type: "system"`、`subtype: "scheduled_task_fire"`、`taskId`) で消す。recurring は結果の文の `Auto-expires after N days` の期限まで生きているとみなし、読めなければ削除まで生きているとみなす。生きている予定があれば外す | 追える (組み立て) | 予定はディスクに書かれず、resume の時に Claude Code が transcript から同じ id で復元する ([findings 2026-10-25-cron-schedule-persistence](../findings/2026-10-25-cron-schedule-persistence.md))。予定の一覧が出る口は `Stop` hook の入力の `session_crons` のみで、module は `classic.*` を使わない ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §1)。期限の日数は版で違う (3 日と 7 日を観測)。subagent の `CronCreate` (subagent の transcript に書かれる) が本体の予定になるかは未確認。発火の行に `taskId` を書かない版 (2026-08 の transcript で観測) の one-shot は消せず、生きているとみなす (外す側に倒れる) |
 | ScheduleWakeup | 判定しない (§1 の 6 時間の条件に含まれる) | 6 時間の条件で足りる | `delaySeconds` は Claude Code が [60, 3600] に丸める (2.1.345 の tool の説明、結果の `clampedDelaySeconds`)。予定は turn の中で登録され、発火すると turn を始めるため、最後の turn から 6 時間経っていれば生きている予定は無い。resume は ScheduleWakeup の予定を復元しない (findings 2026-10-25) |
 | 動いている subagent | module の facts の `subagents` (turn を実行中の subagent) が空でなければ外す。加えて、fold の `state.background` の `kind` が `agent` で `running` のうち、`started_at` がそのプロセスの `startedAt` 以降のものがあれば外す | 追える | facts は module の `$.agent.list()` と turn の event から作る |
-| in-process の teammate | fold の `state.teammates` に、そのプロセスの `startedAt` 以降に spawn し `stopped` でないものがあれば外す | 外す側に倒して追える (生存は追えない) | fold の teammate の状態は生存を表さない (shutdown や終わりの通知を読まない)。teammate を spawn した transcript 232 で、spawn した 2768 のうち 2311 が transcript の終わりで `stopped` でない。生存は module の `$.agent.list()` (teammate は終了から数秒で消える) で分かるが、今の facts には turn を実行中のものしか載らない |
+| teammate | agent と同じ扱い (kawaz 2026-12-11、A14)。turn を実行中の teammate は facts の `subagents` に載り、動いている subagent と同じく外す。background の task として動いているものは、background の行で外す。transcript に spawn があるだけでは外さない | 追える | facts の `subagents` は turn を実行中の subagent と teammate を載せる (`SessionFactsSubagentSchema`)。fold の teammate の状態は生存を表さない (shutdown や終わりの通知を読まない。spawn した transcript 232 で、spawn した 2768 のうち 2311 が transcript の終わりで `stopped` でない) ため使わない。止まっている teammate は再起動の後に SendMessage で再開できる |
 | `watch` の登録 | Status の一覧と同じ範囲 (`watchesOfSession`: そのセッションの run が実行している登録と、そのセッションの cwd の `owner: "cwd"` の登録) が空でないか、そのセッションに待機の登録がある (`parkedSessions`) なら外す | 追える | 登録簿は daemon が持つ (`watch-registry.ts`)。cwd の登録を外す理由: 再起動したセッションは、その cwd の登録の後に起動した最も新しいセッションになり、`handoff_delay` の後に登録が移ってくる ([DR-0077](./DR-0077-watch-tool.md) §8) |
 | model の文脈接尾辞 | 外さない (kawaz 2026-12-11、A17)。resume の起動の入力の `model` は簡易名のみで接尾辞は落ちるが、起動の側 (利用者の起動コマンド) で `[1m]` を付ける仕組みがあり困らない | — | DR-0028 restart の Consequences |
-| 別のログイン | run の `asid` が現在のログインと違うセッションは外す | 追える | DR-0074 §7・§9 |
+| 別のログイン | run の `asid`、daemon 自身のログイン、現在のログインの 3 つが一致しないセッションは外す。現在のログインが「ログインなし」「不明」の時と、run の `asid` が読めない時も外す。macOS 以外 (daemon 自身のログインが無い) はこの条件で外さない。現在のログインは見回りと直前の読み直しのたびに読み直す (A24) | 追える | DR-0074 §6・§7・§9。daemon が古いログインに残っている間は、起動したセッションが古いログインに入る |
 | 2 つのプロセス | 同じ sid が 2 つのプロセスで動いているセッションは外す | 追える | DR-0077 §9 |
 
 ### 10. 再起動の仕方 (A15、A16)
 
 - DR-0028 restart の手順 (`restartSession`) を、prompt・model・effort を指定せずに使う。model と effort は今の手順どおりセッションの値を引き継ぎ、停止と起動の前の検証もそのまま通す
+- `session_restart` と tool `session` の restart と同じ入口 (`startRestart`) を通し、同時の起動の数と daemon の終了の待ち合わせを共有する。起動コマンドへの依頼者 (`CCMSG_LAUNCH_REQUESTED_BY`) は `daemon` (A25)
 - 開く先は起動コマンドに委ねる。組み込みの起動コマンドは hyoui で開く (DR-0018 §3.1)。自前の起動コマンドで hyoui に載せるかは、その起動コマンドの責務とする
 - hyoui に居ないセッション (run が `hyoui_session_id` を名乗っていないもの) も対象にする。その端末では claude が終了し、resume したセッションは hyoui の新しい端末に載る
 
 ### 11. 記録 (A21)
 
-- daemon.log に、再起動ごとに 1 行 `auto_restart: session_id=<sid> reason=<module|claude|both> module=<今の版>-><入っている版> claude=<今の版>-><入っている版> idle_hours=<N>` を記録する (続いて DR-0028 の `session_restart:` の行も出る)。外した理由は記録しない
-- daemon はセッションごとに最後の自動の再起動 (時刻と理由) をメモリに持ち、`session_status` に載せる。Web UI の Status 画面は、DR-0028 の再起動の結果と同じ場所に「自動で再起動しました (時刻、理由)」を表示する
+- daemon.log に、再起動ごとに 1 行 `auto_restart: session_id=<sid> reason=<module|claude|both> module=<今の版>-><入っている版> claude=<今の版>-><入っている版> idle_hours=<N>` を記録する (続いて DR-0028 の `session_restart:` の行も出る)。読めない版は `-`、`idle_hours` は時間の切り捨て。外した理由は記録しない
+- daemon はセッションごとに最後の自動の再起動をメモリに持ち (最大 512 セッション、古いものから捨てる)、`session_status` の `auto_restart` (`at`・`reason`・古かった軸の `module` / `claude` の `{ from, to }`・resume しなかった時の `failure`) に載せる。記録した時に、そのセッションの Status を購読しているタブへ push する
+- Web UI の Status 画面は、セッション操作の DR-0028 の再起動の結果と同じ場所に、「版が古く長く止まっていたので、自動で再起動しました」と時刻・古かった軸の版を表示する。resume しなかった時は error の色で、そう書き、`failure` を添える
 
 ## 統括の確認が要る判断
 
@@ -134,38 +141,41 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 | A5 | Claude Code の「入っている最新」は、見回りごとに読む daemon の PATH の `claude --version` (§7)。DR-0043 §5.3 の「最後に起動したセッションの版」を使う案もある | 起動コマンドが起こす claude に最も近い。後者はメモリの値が daemon の再起動で消え、別の claude で起動したセッションが混ざる | 確定 (統括 2026-12-11) |
 | A6 | 自動の再起動の後も同じ軸で古いままのセッションは、その軸の入っている最新の版が変わるまで対象にしない。記録は daemon のメモリ (§7) | 無いと、起動コマンドが別の claude を使う場合 (cwd ごとに claude を切り替える起動コマンド等) に、6 時間ごとに再起動を繰り返す (再起動で `since` が起動の時刻になるため)。メモリなので daemon の再起動の後に 1 回余分に起きうる | 確定 (統括 2026-12-11) |
 | A7 | 最後の `turn.complete` は facts の `turn` の `idle` の `since` とし、turn が 1 度も無いセッションは起動または module の読み込み直しから 6 時間で対象にする (§8) | facts は `turn.complete` と起動・読み込み直しを区別しない。区別するには module の facts を変える | 確定 (統括 2026-12-11) |
-| A8 | facts の無いセッションは対象にしない (§8)。そのため、DR-0071 段 6 で古い版の口を消すのは、本 DR の実装で古い版のセッションを再起動した後にする | 古い版の口を先に消すと、古い版の module は facts を送れず、本 DR の対象から永久に外れる。代わりに `sessions/<pid>.json` の `statusUpdatedAt` を使う案もあるが、§1 の `turn.complete` と意味が違う | 確認待ち |
+| A8 | facts の無いセッションは対象にしない (§8)。古い版の口は DR-0071 段 6 で削除済み (v0.517.0、kawaz の指示) のため、その口しか持たない古い版の module のセッションは本 DR の対象にならず、手で再起動する | `sessions/<pid>.json` の `statusUpdatedAt` を使う案もあるが、§1 の `turn.complete` と意味が違う | 確定 (統括 2026-12-11) |
 | A9 | background の Bash・Monitor は、`status` の `shell` と、今のプロセスで始めた fold の `running` のどちらかがあれば外す (§9) | fold の値を transcript 全体で使うと、前のプロセスの Monitor が残り永久に外れる (観測 8/44)。`shell` は Claude Code 自身の値 | 確定 (統括 2026-12-11) |
 | A10 | §4 の「考慮しない」は、ダイアログが出ているセッションを特別に扱わないと読む。`status` の `waiting` だけでは外さない | ダイアログの多くは turn の中で出て、その間 `turn` は `responding` のため §8 で対象にならない | 確定 (統括 2026-12-11) |
 | A11 | Cron は transcript から生きている予定を組み立てる (§9)。`CronCreate` を 1 度でも呼んだプロセスを外す案もある | Claude Code も resume の時に transcript から予定を復元する。保守側の案は、one-shot が発火した後も外れ続ける | 確定 (統括 2026-12-11) |
 | A12 | ScheduleWakeup は判定しない (§9) | 予定は最長 3600 秒で、発火が turn を始めるため、6 時間の条件で足りる | 確定 (統括 2026-12-11) |
 | A13 | 動いている subagent は facts の `subagents` と、今のプロセスで始めた fold の `agent` の `running` で外す (§9) | facts は turn を実行中のもののみ。background の agent は turn の合間を fold で補う | 確定 (統括 2026-12-11) |
-| A14 | in-process の teammate は、今のプロセスで spawn し fold で `stopped` でないものがあれば外す (§9)。生存を正確に追うには、module の facts に `$.agent.list()` の終わっていない teammate を足す (protocol の変更) | fold は teammate の終わりを読まない (観測 2311/2768)。プロセスで区切れば、次の再起動で外れなくなる | 確定 (統括 2026-12-11、保守側で始める) |
+| A14 | teammate は agent と同じ扱いにする。turn を実行中の teammate (facts の `subagents`) と background の task で外し、transcript の spawn だけでは外さない (§5、§9) | kawaz「今のチームメートってタダのagentと扱いは基本同じなはずなのでin-processも何もない。turn.completeとかイベントちゃんと取ってバックグラウンドとか抱えてるかをちゃんと追えてれば良い」。止まっている teammate は再起動の後に SendMessage で再開できる | 確定 (kawaz 2026-12-11) |
 | A15 | 再起動は DR-0028 restart の手順を prompt・model・effort なしで使い、依頼者は daemon とする (§10) | §1「プロンプト無しの resume」。検証・停止・起動の順序を共有する | 確定 (統括 2026-12-11) |
 | A16 | hyoui に居ないセッションも対象にする (§10) | §5 に外す条件が無く、§2 は開く先のみを定める。その端末のタブでは claude が終了する | 確定 (kawaz 2026-12-11「する」) |
 | A17 | model の文脈接尾辞 (`[1m]` 等) を持つセッションも外さない (§9) | kawaz「今困ってないので問題ない。僕の場合はかってに `[1m]` をつける仕組みがある」 | 確定 (kawaz 2026-12-11) |
 | A18 | 別のログインのセッションは外す (§9) | daemon のログインで起動し直すことになり、DR-0074 §5 が自動の再起動を避けた場面に当たる | 確定 (統括 2026-12-11) |
 | A19 | 同じ sid が 2 つのプロセスで動いているセッションは外す (§9) | どちらのプロセスを止めるかを restart の手順が選ばない | 確定 (統括 2026-12-11) |
 | A20 | 候補は agents の poll の行の `kind` が `interactive` のもの (§6) | `-p` で起動したセッションは ccmsg で管理しない (DR-0071 kawaz 2026-12-07) | 確定 (統括 2026-12-11) |
-| A21 | 記録は daemon.log の `auto_restart:` の行と、メモリに持つ最後の自動の再起動を `session_status` に載せて Status 画面に出す (§11) | 利用者が「なぜ端末が変わったか」を後から確かめられる。protocol の minor を上げる | 確定 (統括 2026-12-11) |
+| A21 | 記録は daemon.log の `auto_restart:` の行と、メモリに持つ最後の自動の再起動を `session_status` に載せて Status 画面に出す (§11) | 利用者が「なぜ端末が変わったか」を後から確かめられる。`session_status` の項目は webui だけが読むため、protocol の版は動かさない (`protocol-version.ts` の規則) | 確定 (統括 2026-12-11) |
 | A22 | DR-0018・DR-0028・DR-0074 §5 の「自動で再起動しない」記述に、本 DR への参照を足す | 既存の DR の記述と本 DR が食い違って読める | 確定 (統括 2026-12-11) |
+| A23 | resume しなかった自動の再起動 (起動コマンドの失敗、停止の前の拒否) も記録し、A6 の繰り返しの防止を同じに効かせる (§7)。`launch_busy` など起動を始めなかったものは記録しない | 記録しないと、止まっている時間の最も長いセッションが同じ理由で失敗し続け、見回りのたびに選ばれて他のセッションが再起動されない | 確認待ち (実装済み) |
+| A24 | 別のログイン (A18) は、run の `asid`・daemon 自身のログイン・現在のログインの 3 つの一致で判定し、現在のログインが分からない時と run の `asid` が読めない時も外す (§9) | daemon が古いログインに残っている間 (クライアントによる入れ替えの前、DR-0074 §10) は、起動したセッションが古いログインに入る | 確認待ち (実装済み) |
+| A25 | 起動コマンドへの依頼者 (`CCMSG_LAUNCH_REQUESTED_BY`) は `daemon` とする (§10) | `user` (人) とセッションの id のどちらでもない依頼者。起動コマンドが cwd の信頼判定を分けられる ([launch-command](../design/launch-command.md)) | 確認待ち (実装済み) |
 
 ## 実装の段階
 
-段 2 は `restartSession` と `session_restart` の handler を変えている作業 (tool `session` と古い版の口の削除) の合流の後に始める。段 1 はそれに依らない。
+3 段とも実装済み (2026-12-11)。実機の確認は未実施 (「実機の確認の手順」)。
 
-| 段 | 内容 |
-|---|---|
-| 1 | 判定の材料: run の記録に名乗りの版を持たせる。`installed_plugins.json` と `claude --version` の読み取り。§7〜§9 の判定を純粋な関数にする |
-| 2 | 見回りと再起動: 60 分の見回り、候補の選択と直前の読み直し、`restartSession` の呼び出し (`session_restart` の handler と依存の組み立てを共有する)、daemon.log の行 |
-| 3 | Web UI: `session_status` の最後の自動の再起動と、Status 画面の表示 |
+| 段 | 内容 | 実装 |
+|---|---|---|
+| 1 | 判定の材料: run の記録に名乗りの版を持たせる。`installed_plugins.json` と `claude --version` の読み取り。§7〜§9 の判定を純粋な関数にする | `packages/daemon/src/sidecar-runs.ts` の `ccmsgVersion`、`packages/daemon/src/auto-restart.ts` の `readInstalledModuleVersion`・`claudeVersionOfOutput`・`judgeSession`・`foldHoldsWork`・`CronSchedules`・`transcriptHoldsWork` |
+| 2 | 見回りと再起動: 60 分の見回り、候補の選択と直前の読み直し、`startRestart` の呼び出し、daemon.log の行 | `auto-restart.ts` の `AutoRestartPatrol`、`packages/daemon/src/server.ts` の `createAutoRestartPatrol` (daemon の状態からの組み立て)。見回りは agents の poll と同じく `startDaemon` で始め、shutdown で止める |
+| 3 | Web UI: `session_status` の最後の自動の再起動と、Status 画面の表示 | `packages/protocol/src/session-status.ts` の `SessionAutoRestartSchema` (`auto_restart`)、`packages/webui/src/client/components/StatusSessionForms.tsx` の `AutoRestartCard`、`packages/webui/src/client/session-status-view.ts` の `autoRestartText` |
 
 ### 段 1: 判定の材料
 
 - **完了条件**:
   - run の記録が名乗りの版を持ち、同じ sid の CLI の hello で変わらない
   - 版の比較が、片方の軸が読めない時に「古い」としない
-  - §9 の各条件が、プロセスの `startedAt` より前に始めた task・teammate を数えない
+  - §9 の各条件が、プロセスの `startedAt` より前に始めた task を数えない
   - Cron の組み立てが、one-shot の発火、`CronDelete`、recurring の期限 (3 日と 7 日の文) で予定を消す
 
 ### 段 2: 見回りと再起動
@@ -179,11 +189,22 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 
 - **完了条件**: 自動で再起動したセッションの Status 画面に、時刻と理由が出る
 
-### 実装の時に確かめること
+### テスト
 
-- prompt なしの resume が request を送らないこと (issue の前提。hooks module の `session.start` の処理と、他の plugin の `SessionStart` が会話に文を足しても request は起きないこと)
-- 待機中の main で background の subagent が動いている時の `sessions/<pid>.json` の `status`
-- in-process の teammate が resume で戻るか (戻らなければ、プロセスで区切る A14 の前提が成り立つ)
+- `packages/daemon/test/auto-restart.test.ts`: 版の読み取りと比較、6 時間の判定、除外の条件ごと、transcript の background の task と Cron の組み立て、見回りの間隔 (時計は差し替え)、1 回に 1 つ・止まっている時間の長い順、直前の読み直し、記録と daemon.log の行、A6、A23
+- `packages/daemon/test/auto-restart-op.test.ts`: daemon の中で 1 回の見回りを回し、fakeClaude のプロセスを止めて prompt なしで resume を依頼する (依頼者 `daemon`)。daemon.log の行の順と `session_status` の `auto_restart`。起動コマンドの設定が無ければ見送る
+- `packages/daemon/test/module-hello.test.ts`: run の記録の版が CLI の hello で変わらない
+- `packages/webui/test/status-restart.dom.test.ts`: Status 画面の表示 (resume した時、しなかった時)
+
+### 実機の確認の手順
+
+いずれも未実施。実物の daemon とセッションで行う。
+
+1. **prompt なしの resume が request を送らないこと** (issue の前提): 試験用の config dir でセッションを 1 つ起動して 1 turn 応答させ、止めてから `claude --resume <sid>` を prompt なしで起動する。LLM gateway のリクエストのダンプ (または `~/.claude*/projects/.../<sid>.jsonl` の assistant の行) で、resume から入力までに request が 1 つも無いことを確かめる。hooks module の `session.start` と他の plugin の `SessionStart` が会話に文を足す場合も同じに確かめる
+2. **待機中の main で background の subagent が動いている時の `sessions/<pid>.json` の `status`**: `run_in_background` の Agent を起動して main の turn を終えた状態で、`status` が `idle` か別の値かを読む (`idle` なら §9 の fold の `agent` の `running` で外れることを、Status 画面の background の一覧と合わせて確かめる)
+3. **見回りの一巡**: 6 時間の待ちと 60 分の見回りを実機で待つのは重いため、捨てる workspace で `AUTO_RESTART_IDLE_MS`・`AUTO_RESTART_PATROL_MS` (`packages/daemon/src/auto-restart.ts`) を数分に縮めた build の隔離 daemon (`/verify` の手順) を使う。Claude Code を 1 つ前の版で起動した試験用セッションを止めておき、1 回の見回りで 1 つだけ再起動され、hyoui の新しい端末に resume したセッションが載り、daemon.log に `auto_restart:` と `session_restart:` の行が順に出て、Status 画面に「自動で再起動しました」が出ることを確かめる
+4. **除外の確認**: 同じ隔離 daemon で、Monitor を動かしているセッション、`CronCreate` の予定を持つセッション、`watch` の登録を持つセッションが再起動されないことを確かめる
+5. **A6**: 起動コマンドが別の版の claude を起こす設定で、再起動の後のセッションが次の見回りで選ばれないことを確かめる
 
 ## Alternatives Considered
 
@@ -201,14 +222,18 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 - 自動で再起動したセッションの端末は閉じ、resume したセッションは起動コマンドが開く新しい端末 (組み込みでは hyoui) に載る。hyoui に居なかったセッションでは、その端末のタブで claude が終了する (A16)
 - 起動時の引数のうち起動の入力に無いもの (`--settings`、`--plugin-dir`、permission mode 等) は起動コマンドの既定になる (DR-0028 restart の Consequences と同じ)
 - 古い版のセッションは、版が古くなってから最大で「最後の turn から 6 時間」と「見回りの順番待ち」の後に新しい版になる。1 回に 1 つのため、候補が多いと全部が終わるまでその数の時間かかる (A2)
-- fold が終わりを読まない background の task (issue `2026-12-10-task-notification-without-queue-operation`) と終わった teammate を持つセッションは、今のプロセスの間は外れ続ける。次に手で再起動すると外れなくなる
-- facts を送れないセッション (module が無い、古い版の口を消した後の古い版の module) は自動で再起動されない (A8)
+- fold が終わりを読まない background の task (issue `2026-12-10-task-notification-without-queue-operation`) を持つセッションは、今のプロセスの間は外れ続ける。次に手で再起動すると外れなくなる
+- 止まっている teammate を持つセッションも再起動する。teammate は再起動の後に SendMessage で再開できる (A14)
+- facts を送れないセッション (module が無い、古い版の口しか持たない古い版の module) は自動で再起動されない。古い版の module のセッションは手で再起動する (A8)
 - 起動コマンドが別の claude を使うセッションと、plugin を更新していない config dir のセッションは、1 度再起動された後、入っている版が変わるまで再起動されない (A6)
 - 再起動の間 (停止から resume の名乗りまで) は、そのセッションの登録が外れ、Status 画面が一度消える (DR-0028 restart と同じ)
+- 起動コマンドは依頼者 `daemon` の起動を受ける。cwd の信頼判定を依頼者で分ける起動コマンドは、`daemon` の扱いを決める (A25)
+- 失敗した自動の再起動は、入っている版が変わるまで繰り返さない。失敗は Status 画面と daemon.log の `session_restart:` の行に残る (A23)
+- 最後の自動の再起動の記録は daemon のメモリにあり、daemon の再起動で消える。そのため A6 の繰り返しの防止も、daemon の再起動の後に 1 回余分に再起動しうる
 
 ## 関連
 
-- [issue 2026-12-11-auto-restart-stale-idle-sessions](../issue/2026-12-11-auto-restart-stale-idle-sessions.md): 本 DR の決定の元
+- [issue 2026-12-11-auto-restart-stale-idle-sessions](../issue/archive/2026-12-11-auto-restart-stale-idle-sessions.md): 本 DR の決定の元
 - [DR-0028](./DR-0028-session-kill.md): restart の手順と結果の表示
 - [DR-0018](./DR-0018-session-launcher.md): 起動コマンドと組み込みの起動コマンド (hyoui)
 - [DR-0043](./DR-0043-sidebar-folds-and-globals.md) §5.3・§6: Claude Code の版と `claude_update`

@@ -30,6 +30,7 @@ import {
   namedRunsAs,
   RESTART_PROMPT,
   type LaunchInput,
+  type SessionAutoRestart,
   type SpelledRunsAs,
 } from "@ccmsg/protocol";
 import { useApp } from "../context.ts";
@@ -42,6 +43,7 @@ import {
   type SessionCreatorForm,
 } from "../session-creator.ts";
 import { pasteHtmlAsMarkdown } from "../paste-html-as-markdown.ts";
+import { autoRestartText } from "../session-status-view.ts";
 import {
   chooseEffort,
   chooseModel,
@@ -203,6 +205,18 @@ function RestartResultCard({ result }: { result: SessionRestartResult }) {
       <p>{result.text}</p>
       {result.output?.stdout ? <pre>{result.output.stdout}</pre> : null}
       {result.output?.stderr ? <pre>{result.output.stderr}</pre> : null}
+    </div>
+  );
+}
+
+/** The last restart the daemon did of the session on its own (DR-0079 §11),
+ * beside a restart's result. */
+function AutoRestartCard({ record }: { record: SessionAutoRestart }) {
+  const { ok, title, detail } = autoRestartText(record);
+  return (
+    <div class="status-op-result status-auto-restart-result" data-tone={ok ? "ok" : "error"}>
+      <p class="status-op-result-title">{title}</p>
+      <p>{detail}</p>
     </div>
   );
 }
@@ -870,6 +884,7 @@ export function SessionActions({
   restartShown,
   ended,
   blocked,
+  autoRestart,
 }: {
   sid: string;
   cwd: string | null;
@@ -885,6 +900,9 @@ export function SessionActions({
   /** Something of the tab's (a launch, a fork, a restart, the kill) is
    * running: the sends wait. */
   blocked: boolean;
+  /** The last restart the daemon did of the session on its own (DR-0079
+   * §11); undefined when it did none. */
+  autoRestart: SessionAutoRestart | undefined;
 }) {
   const [opened, setOpened] = useState<"launch" | "restart" | "resume" | "fork" | null>(null);
   const close = () => setOpened(null);
@@ -952,6 +970,7 @@ export function SessionActions({
         className="status-launch-result"
       />
       {restart.result ? <RestartResultCard result={restart.result} /> : null}
+      {autoRestart ? <AutoRestartCard record={autoRestart} /> : null}
       <LaunchResultCard
         state={restart.ofEnded.state}
         title="再起動"

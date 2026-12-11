@@ -491,6 +491,31 @@ export const SessionWatchNoticeSchema = v.object({
 });
 export type SessionWatchNotice = Output<typeof SessionWatchNoticeSchema>;
 
+/** Which of the session's versions was older than the one installed when the
+ * daemon restarted it on its own (DR-0079 §1, §7): its ccmsg module's, its
+ * Claude Code's, or both. */
+export const AutoRestartReasonSchema = v.picklist(["module", "claude", "both"]);
+export type AutoRestartReason = Output<typeof AutoRestartReasonSchema>;
+
+/** A version the session ran at (`from`) and the one installed (`to`). */
+const VersionStepSchema = v.object({ from: v.string(), to: v.string() });
+
+/** The last restart the daemon did of the session on its own (DR-0079 §11):
+ * when (ISO), why, the versions of each axis that was older, and, when the
+ * restart did not resume the session, what it came to. Kept in the daemon's
+ * memory. */
+export const SessionAutoRestartSchema = v.object({
+  at: v.string(),
+  reason: AutoRestartReasonSchema,
+  module: v.optional(VersionStepSchema),
+  claude: v.optional(VersionStepSchema),
+  /** Why the restart did not resume the session (the error of
+   * `session_restart`, or the launch command's exit code); absent when it
+   * resumed. */
+  failure: v.optional(v.string()),
+});
+export type SessionAutoRestart = Output<typeof SessionAutoRestartSchema>;
+
 export const SessionStatusSnapshotSchema = v.object({
   todos: v.array(SessionTodoSchema),
   workflows: v.array(SessionWorkflowStatusSchema),
@@ -545,5 +570,8 @@ export const SessionStatusSnapshotSchema = v.object({
    * the one noticed last first (DR-0077 §12). Left out when there are
    * none. */
   watch_notices: v.optional(v.array(SessionWatchNoticeSchema)),
+  /** The last restart the daemon did of the session on its own (DR-0079
+   * §11). Left out when it did none since it started. */
+  auto_restart: v.optional(SessionAutoRestartSchema),
 });
 export type SessionStatusSnapshot = Output<typeof SessionStatusSnapshotSchema>;

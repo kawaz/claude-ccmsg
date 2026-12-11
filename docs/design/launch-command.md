@@ -63,7 +63,7 @@ daemon が起動コマンドの環境に上書きする変数。`clean_env` / `k
 
 | 変数 | 値 |
 |---|---|
-| `CCMSG_LAUNCH_REQUESTED_BY` | 依頼元: `user` (webui からのユーザ操作) または依頼元セッションの sid (エージェントによる tool `session` の起動・再起動、[DR-0078](../decisions/DR-0078-session-tool.md))。ユーザとエージェントで cwd の信頼判定を分ける用途に使う |
+| `CCMSG_LAUNCH_REQUESTED_BY` | 依頼元: `user` (webui からのユーザ操作)、依頼元セッションの sid (エージェントによる tool `session` の起動・再起動、[DR-0078](../decisions/DR-0078-session-tool.md))、または `daemon` (daemon による、版の古い、長く止まっているセッションの自動の再起動、[DR-0079](../decisions/DR-0079-auto-restart-stale-sessions.md))。ユーザとエージェントで cwd の信頼判定を分ける用途に使う |
 | `TMPDIR` | OS の利用者ごとの一時ディレクトリ (macOS では `getconf DARWIN_USER_TEMP_DIR` の値、末尾に `/`)。該当機能が無い OS では `TMPDIR` を渡さない。daemon 自身の `TMPDIR` (daemon を起動した環境の一時置き場) は引き継がない ([DR-0018](../decisions/DR-0018-session-launcher.md) §3.1)。セッション専用の一時ディレクトリを使わせたい場合は、起動コマンド内で `TMPDIR` を export してから claude を起動する |
 
 ## claude の引数への写し方

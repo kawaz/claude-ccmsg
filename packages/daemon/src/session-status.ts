@@ -45,6 +45,7 @@ import {
   type QueueOperationRow,
   type SendMessageToolResult,
   type SessionApiError,
+  type SessionAutoRestart,
   type SessionBackgroundStatus,
   type SessionContextUsage,
   type SessionFacts,
@@ -2062,6 +2063,9 @@ export interface SessionStatusSnapshotSources {
    * the daemon keeps them outside the transcript, read anew for each
    * snapshot. */
   watches?: (sid: string) => WatchStatus[];
+  /** The last restart the daemon did of `sid` on its own (DR-0079 §11),
+   * kept in its memory. */
+  autoRestart?: (sid: string) => SessionAutoRestart | undefined;
 }
 
 /** Each source is absent where nothing can tell (tests of the fold alone). */
@@ -2331,11 +2335,13 @@ async function fullSnapshot(
   const agy = (await store.agyConversations?.(sid)) ?? [];
   const readiness = store.inputReadiness?.(sid);
   const watches = store.watches?.(sid) ?? [];
+  const autoRestart = store.autoRestart?.(sid);
   return {
     ...data,
     ...(agy.length > 0 ? { agy_conversations: agy } : {}),
     ...(readiness !== undefined ? { input_readiness: readiness } : {}),
     ...(watches.length > 0 ? { watches } : {}),
+    ...(autoRestart !== undefined ? { auto_restart: autoRestart } : {}),
   };
 }
 

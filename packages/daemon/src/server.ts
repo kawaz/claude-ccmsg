@@ -68,6 +68,7 @@ import {
   ProjectAutoModeChangeSchema,
   type ProjectKey,
   AGY_EFFORTS,
+  sameLogin,
 } from "@ccmsg/protocol";
 import { Logger } from "./log.ts";
 import { wireLine } from "./wire-line.ts";
@@ -132,6 +133,15 @@ import {
 import { carriedRunsAs, sessionSpelledRunsAs } from "./session-runs-as.ts";
 import { isValidSid } from "./virtual-sessions.ts";
 import { restartSession, type RestartAsk, type SessionRestartOutcome } from "./session-restart.ts";
+import {
+  AUTO_RESTART_REQUESTER,
+  AutoRestartPatrol,
+  claudeVersionOfOutput,
+  readInstalledModuleVersion,
+  transcriptHoldsWork,
+  type PatrolSession,
+  type StartedAutoRestart,
+} from "./auto-restart.ts";
 import { dumpSession, writeSessionDumpFile } from "./session-dump.ts";
 import { fetchLlmUsage } from "./llm-usage.ts";
 import { fetchLlmStats, isValidDays } from "./llm-stats.ts";
@@ -727,6 +737,9 @@ export interface Daemon {
   /** The comments on the sessions' Timelines and the tabs that look at each
    * session (comments.ts, DR-0062). */
   comments: CommentStore;
+  /** The daemon's own restarts of the sessions left idle on an older version
+   * (auto-restart.ts, DR-0079), and the last of each session. */
+  autoRestart: AutoRestartPatrol;
   /** Ends the host once a graceful shutdown (the `shutdown` op, a signal) has
    * released everything: the daemon process exits. */
   exit: () => void;
@@ -881,6 +894,7 @@ export function createDaemon(host: DaemonHost): Daemon {
           permitScan(daemon.permits, sid, () => permitsMoved(daemon)),
         ),
       watches: (sid) => watchStatusesOfSession(daemon, sid),
+      autoRestart: (sid) => daemon.autoRestart.lastOf(sid),
     }),
     sessionErrors: createSessionErrorsStore(),
     sessionUserInputs: createSessionUserInputStore(),
@@ -1018,6 +1032,7 @@ export function createDaemon(host: DaemonHost): Daemon {
       },
       now: () => Date.now(),
     }),
+    autoRestart: createAutoRestartPatrol(() => daemon),
     exit: host.exit,
   };
   return daemon;
@@ -1238,6 +1253,136 @@ async function stopSession(
     maybeBroadcastPeers(daemon);
   }
   return killed;
+}
+
+// --- the daemon's own restarts (DR-0079) ---------------------------------------
+
+/** How long one read of `claude --version` may take (A5): a binary that does
+ * not answer leaves the Claude Code axis unread for the round. */
+const CLAUDE_VERSION_READ_MS = 10_000;
+
+/** The patrol of DR-0079 over this daemon's state, on the real clock. */
+function createAutoRestartPatrol(daemonOf: () => Daemon): AutoRestartPatrol {
+  return new AutoRestartPatrol({
+    now: Date.now,
+    after: (ms, fire) => {
+      const timer = setTimeout(() => void fire(), ms);
+      timer.unref();
+      return { cancel: () => clearTimeout(timer) };
+    },
+    canStart: () => {
+      const daemon = daemonOf();
+      const launcher = daemon.config.session_launcher;
+      return (
+        !daemon.shuttingDown &&
+        launcher !== undefined &&
+        daemon.launches.size < launcher.launch_max_concurrency
+      );
+    },
+    sessions: () => patrolSessions(daemonOf()),
+    installedModule: readInstalledModuleVersion,
+    installedClaude: () => installedClaudeVersion(daemonOf()),
+    holdsWork: (sid, startedAt, now) => sessionHoldsWork(daemonOf(), sid, startedAt, now),
+    restart: (sid) => startAutoRestart(daemonOf(), sid),
+    recorded: (sid) => {
+      const daemon = daemonOf();
+      refreshSessionStatus(daemon.sessionStatus, daemon.sessions, sid, daemon.log);
+    },
+    log: {
+      info: (msg) => daemonOf().log.info(msg),
+      error: (msg) => daemonOf().log.error(msg),
+    },
+  });
+}
+
+/** The processes of the agents rows as the patrol judges them (DR-0079 §7 –
+ * §9), the current login read again first (A18). */
+async function patrolSessions(daemon: Daemon): Promise<PatrolSession[]> {
+  await daemon.login.refresh();
+  const rows = daemon.agentsPoller.cache.agents;
+  const processes = new Map<string, number>();
+  for (const row of rows) processes.set(row.sessionId, (processes.get(row.sessionId) ?? 0) + 1);
+  const parked = new Set(daemon.watches.parkedSessions());
+  return rows.map((row) => {
+    const sid = row.sessionId;
+    const facts = daemon.sessionFacts.get(sid);
+    // The run the module of this process named, the latest when it named
+    // more than one (the module loaded again).
+    const run = daemon.sidecarRuns.liveOf(sid).findLast((r) => r.pid === row.pid);
+    return {
+      sid,
+      pid: row.pid,
+      kind: row.kind,
+      startedAt: row.startedAt,
+      ...(row.status !== undefined ? { status: row.status } : {}),
+      configDir: row.config_dir,
+      ...(row.version !== undefined ? { claudeVersion: row.version } : {}),
+      ...(run?.ccmsgVersion !== undefined ? { moduleVersion: run.ccmsgVersion } : {}),
+      ...(facts?.turn !== undefined ? { turn: facts.turn } : {}),
+      subagents: facts?.subagents?.length ?? 0,
+      processes: processes.get(sid) ?? 1,
+      watches: parked.has(sid) || watchesOfSession(daemon, sid).length > 0,
+      otherLogin: runsInOtherLogin(daemon, run?.asid),
+    };
+  });
+}
+
+/** Whether a run of login `asid` is in another login than the one a launch
+ * of the daemon's starts in (A18): the daemon's own and the current login
+ * must be the same, and the run's that one. Off macOS (no login of the
+ * daemon's) there is no other. A current login that cannot be told, none, or
+ * a run whose login was not read counts as another. */
+function runsInOtherLogin(daemon: Daemon, asid: number | undefined): boolean {
+  const own = daemon.login.own;
+  if (own === undefined) return false;
+  const current = daemon.login.current;
+  if (current === undefined || current === null || !sameLogin(own, current)) return true;
+  return asid !== current.asid;
+}
+
+/** The version of the claude the daemon's PATH names (A5), read anew. */
+async function installedClaudeVersion(daemon: Daemon): Promise<string | undefined> {
+  const deps = daemon.claudeUpdateDeps;
+  const claude = deps.which();
+  if (claude === null) return undefined;
+  const read = await deps.run([claude, "--version"], deps.now() + CLAUDE_VERSION_READ_MS);
+  if (read.kind !== "exited" || read.code !== 0) return undefined;
+  return claudeVersionOfOutput(read.stdout);
+}
+
+/** Whether session `sid`'s transcript holds work of its process started at
+ * `startedAt` (transcriptHoldsWork); a transcript that is not found or does
+ * not read holds the session out. */
+async function sessionHoldsWork(
+  daemon: Daemon,
+  sid: string,
+  startedAt: number,
+  now: number,
+): Promise<boolean> {
+  const resolved = await resolveTranscript(daemon.sessions, sid, {
+    virtualConfigDirs: () => homeConfigDirs(daemon),
+  });
+  if (!resolved.ok) return true;
+  try {
+    return await transcriptHoldsWork(resolved.file, startedAt, now);
+  } catch {
+    return true;
+  }
+}
+
+/** Restart `sid` for the patrol (A15): session_restart's way, asked by the
+ * daemon, with no prompt, model or effort. */
+function startAutoRestart(daemon: Daemon, sid: string): StartedAutoRestart {
+  const started = startRestart(daemon, AUTO_RESTART_REQUESTER, sid, {});
+  if (!started.ok) return { ok: false, msg: started.msg };
+  return {
+    ok: true,
+    running: started.running.then((outcome) => {
+      if (!outcome.ok) return { failure: `${outcome.code}: ${outcome.msg}` };
+      const code = outcome.response.exit_code;
+      return code === 0 ? {} : { failure: `the launch command exited ${String(code)}` };
+    }),
+  };
 }
 
 /** What a call of the tool `session` came to: its result, or why it failed. */
@@ -3626,6 +3771,7 @@ async function nameModuleRun(
       configDir: session.configDir,
       ...(req.hyoui_session_id !== undefined ? { hyouiSessionId: req.hyoui_session_id } : {}),
       ...(conn.peerAsid !== undefined ? { asid: conn.peerAsid } : {}),
+      ...(req.ccmsg_version !== undefined ? { ccmsgVersion: req.ccmsg_version } : {}),
     },
     { pid: harness, write: (line: string) => writeOnPipe(daemon, conn, line) },
   );
@@ -6465,6 +6611,7 @@ export async function shutdownDaemon(daemon: Daemon, reason?: string): Promise<v
   await daemon.comments.written();
   daemon.testLifeline?.release();
   stopAgentsPoller(daemon.agentsPoller);
+  daemon.autoRestart.stop();
   daemon.watchFiles.stop();
   daemon.settingsDiffNotifier.stop();
   daemon.agentActivity.stop();
@@ -6775,6 +6922,8 @@ export async function startDaemon(opts: StartOptions = {}): Promise<void> {
         endWatchesOfEndedProcesses(daemon, poll.agents);
       },
     );
+    // The patrol's sessions are the poll's rows (DR-0079 §6).
+    daemon.autoRestart.start();
   }
 
   // `CCMSG_NETWORK_WATCH=off` turns the wake off — the switch exists for test

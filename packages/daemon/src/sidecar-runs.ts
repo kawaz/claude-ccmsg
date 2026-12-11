@@ -24,6 +24,11 @@ export interface SidecarRunHello {
    * kernel tells it of the connection (DR-0074 §7): a child of the session's
    * Claude Code process, and of its login. Absent when it cannot be read. */
   asid?: number;
+  /** The ccmsg version of the plugin the run's module was loaded from, as its
+   * name said it (`module_hello`'s `ccmsg_version`); absent when it said
+   * none. The run's own: a CLI's hello for the same session (which may come
+   * from a newer plugin) does not move it (DR-0079 §7). */
+  ccmsgVersion?: string;
 }
 
 /** Where the daemon writes a run's requests: on its module's pipe, the

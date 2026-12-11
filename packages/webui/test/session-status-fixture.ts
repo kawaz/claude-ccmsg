@@ -100,5 +100,11 @@ export function fullSessionStatusSnapshot(): Required<SessionStatusSnapshot> {
         },
       },
     ],
+    auto_restart: {
+      at: "2026-07-17T00:00:02.000Z",
+      reason: "both",
+      module: { from: "0.516.0", to: "0.518.0" },
+      claude: { from: "2.1.334", to: "2.1.345" },
+    },
   };
 }

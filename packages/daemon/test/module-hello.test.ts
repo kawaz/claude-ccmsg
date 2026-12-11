@@ -169,6 +169,27 @@ describe("module_hello on a pipe", () => {
     }
   });
 
+  // 何を保証するか: run の記録は名乗りの ccmsg_version を持ち、同じ sid の CLI の
+  // hello (セッションの Bash から実行した、別の版の CLI) では変わらない (DR-0079 §7、A4)。
+  // peers の行の ccmsg_version (最後の hello の版) はその hello で変わる
+  test("the run keeps the version its name said; a CLI's hello for the session does not move it", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    try {
+      await pipe.ask(nameOf(SID, configDir));
+      const cli = await sessionConn(ctx, SID, { ccmsg_version: "9.9.10" });
+      cli.close();
+      expect(ctx.daemon.sidecarRuns.liveOf(SID).map((r) => r.ccmsgVersion)).toEqual(["9.9.9"]);
+      const user = await userConn(ctx);
+      const row = (await user.requestOk({ op: "peers" })).peers.find((p) => p.sid === SID);
+      expect(row?.ccmsg_version).toBe("9.9.10");
+      user.close();
+    } finally {
+      await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
   // 何を保証するか: run が名乗った hyoui の端末は、人の `peers` の行には
   // hyoui_session_id として載り、エージェントの `peers` tool が読む
   // peer_list の応答とその tool の文には載らない。run が去れば行からも消える。

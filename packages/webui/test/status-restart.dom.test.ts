@@ -810,6 +810,55 @@ describe("Status の再起動", () => {
   });
 });
 
+describe("Status の自動の再起動 (DR-0079 §11)", () => {
+  function autoRestartCard(root: HTMLElement): HTMLElement | null {
+    const found = root.querySelector(".status-session-actions .status-auto-restart-result");
+    return found === null ? null : instanceOf(found, HTMLElement, "the auto restart card");
+  }
+
+  // 何を保証するか: snapshot に最後の自動の再起動があれば、セッション操作の下 (再起動の
+  // 結果と同じ場所) に、再起動したことと時刻・理由 (古かった軸の版) を出す。無ければ出さない
+  test("the last restart the daemon did on its own shows under the operations, with when and why", async () => {
+    const mounted = await mount({});
+    expect(autoRestartCard(mounted.root)).toBeNull();
+    await mounted.show({
+      ...SNAPSHOT,
+      auto_restart: {
+        at: "2026-12-11T03:04:05.000Z",
+        reason: "both",
+        module: { from: "0.516.0", to: "0.518.0" },
+        claude: { from: "2.1.334", to: "2.1.345" },
+      },
+    });
+    const card = autoRestartCard(mounted.root);
+    expect(card?.dataset.tone).toBe("ok");
+    expect(card?.querySelector(".status-op-result-title")?.textContent).toBe(
+      "版が古く長く止まっていたので、自動で再起動しました",
+    );
+    expect(card?.textContent).toContain("ccmsg の module 0.516.0 → 0.518.0");
+    expect(card?.textContent).toContain("Claude Code 2.1.334 → 2.1.345");
+  });
+
+  // 何を保証するか: resume しなかった自動の再起動は error の色で、daemon の言う理由を出す
+  test("one that did not resume the session says so, with why", async () => {
+    const mounted = await mount({});
+    await mounted.show({
+      ...SNAPSHOT,
+      auto_restart: {
+        at: "2026-12-11T03:04:05.000Z",
+        reason: "claude",
+        claude: { from: "2.1.334", to: "2.1.345" },
+        failure: "the launch command exited 2",
+      },
+    });
+    const card = autoRestartCard(mounted.root);
+    expect(card?.dataset.tone).toBe("error");
+    expect(card?.textContent).toContain("resume していない");
+    expect(card?.textContent).toContain("the launch command exited 2");
+    expect(card?.textContent).not.toContain("ccmsg の module");
+  });
+});
+
 describe("Status の危険ゾーン", () => {
   test("ends the session after the confirm; not seen gone, the row turns to the -KILL one, which sends SIGKILL", async () => {
     const confirms: string[] = [];

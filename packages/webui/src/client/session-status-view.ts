@@ -7,6 +7,7 @@ import {
   type AgentInfo,
   type ErrorResponse,
   type RequestOverrideState,
+  type SessionAutoRestart,
   type SessionContextUsage,
   type SessionRestartResponse,
   type SessionStatusSnapshot,
@@ -14,6 +15,7 @@ import {
   launchModelFromTranscript,
 } from "@ccmsg/protocol";
 import { requestValueInForce, requestValueTexts } from "./request-override-view.ts";
+import { formatDateTime } from "./utils.ts";
 
 /** Display shortening for model names: drops the redundant `claude-` prefix
  * ("claude-fable-5" → "fable-5"). Values without the prefix pass through
@@ -139,6 +141,31 @@ export function restartResultText(reply: SessionRestartResponse | ErrorResponse)
     return { ok: false, text: "停止を確認できなかったので起動していない" };
   }
   return { ok: false, text: `再起動できなかった (${reply.error.code}): ${reply.error.msg}` };
+}
+
+/** The last restart the daemon did of the session on its own (DR-0079 §11),
+ * as the Status tab says it beside a restart's result: whether it resumed the
+ * session, and when and why (the versions of each axis that was older, and
+ * what the daemon said when it did not resume it). */
+export function autoRestartText(record: SessionAutoRestart): {
+  ok: boolean;
+  title: string;
+  detail: string;
+} {
+  const ok = record.failure === undefined;
+  const parts = [
+    formatDateTime(record.at),
+    ...(record.module ? [`ccmsg の module ${record.module.from} → ${record.module.to}`] : []),
+    ...(record.claude ? [`Claude Code ${record.claude.from} → ${record.claude.to}`] : []),
+    ...(record.failure !== undefined ? [record.failure] : []),
+  ].filter((part) => part !== "");
+  return {
+    ok,
+    title: ok
+      ? "版が古く長く止まっていたので、自動で再起動しました"
+      : "版が古く長く止まっていたので自動で再起動しようとしたが、resume していない",
+    detail: parts.join(" · "),
+  };
 }
 
 /** The ctx line's usage, in its parts: the fill (`10%`), the model and the
