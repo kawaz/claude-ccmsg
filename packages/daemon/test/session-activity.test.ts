@@ -359,7 +359,7 @@ describe("last_activity_at when the pushed row is not read", () => {
   });
 
   // The pushes a restart makes, and a prompt whose maker is not said (a
-  // module before protocol 2.47): whether they are the conversation's is the
+  // module before protocol 2.48): whether they are the conversation's is the
   // line's to say, and the line is not read.
   test("a restart's pushes and a prompt of unknown maker do not move it", async () => {
     const ctx = await inProcess();

@@ -118,7 +118,7 @@ export const TranscriptPushRowSchema = v.object({
   /** What made the row, as the engine says it (`composer`, `peer`,
    * `task-notification`, `model`, `engine`, …): for the daemon to tell a
    * person's input before its line is read (`pushedPersonInput`, DR-0053 §3).
-   * Absent from a module before protocol 2.47, and when the engine's word
+   * Absent from a module before protocol 2.48, and when the engine's word
    * does not read. */
   origin: v.optional(v.object({ kind: v.string() })),
   /** The row as the engine handed it (`{ type, role?, name?, content }`),
