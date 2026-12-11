@@ -2,6 +2,12 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.521.0 <a id="v0.521.0"></a>
+
+2026-12-11
+
+- tool `session` の `resume` / `restart` / `stop` が受けるフィールド `sid` を `session_id` に改名した (`send` の宛先や `peers` の結果に揃える)。`sid` は受けない。protocol の版を 2.45 にした
+
 ## v0.520.0 <a id="v0.520.0"></a>
 
 2026-12-11
