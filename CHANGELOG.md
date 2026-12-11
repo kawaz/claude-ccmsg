@@ -2,6 +2,12 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.528.0 <a id="v0.528.0"></a>
+
+2026-12-11
+
+- tool `watch` の `message.notify` を無くし、`message.match` と `message.buffer` に替えた (DR-0077 段 7、破壊的な変更)。`match` は区切った message を正規表現 (`ignores` / `masks` / `scopes` / `patterns`) と `changed` (直前に選ばれた message から変わった時だけ、default `true`) で選び、`extends` で前後の message を通知に足す。判定は watch の子プロセスで行う。`buffer` は通知の数で数える `debounce` (`wait` / `max_wait` / `max_count`。`max_wait` の default は上限無し)・`throttle`・`queue` を持つ。古い形の登録は読めないので、登録し直す。protocol は 2.46 で、古い版の module のセッションは再起動が要る
+
 ## v0.527.0 <a id="v0.527.0"></a>
 
 2026-12-11
