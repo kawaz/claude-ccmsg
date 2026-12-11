@@ -30,10 +30,13 @@ export type QueuedCommandAttachment = Output<typeof QueuedCommandAttachmentSchem
 
 /** A queued command Claude Code wrote to deliver a background task's
  * notification: `commandMode` is `task-notification` (a prompt a person
- * queued has `prompt`), and `prompt` is the notification's text. */
+ * queued has `prompt`), and `prompt` is the notification's text. A command
+ * whose `origin.kind` is `human` is a person's (as `queuedPersonPrompt` reads
+ * it), whatever its `commandMode`. */
 export const TaskNotificationQueuedCommandSchema = v.looseObject({
   type: v.literal("queued_command"),
   commandMode: v.literal("task-notification"),
+  origin: v.optional(v.looseObject({ kind: otherThan(["human"]) })),
   prompt: v.string(),
 });
 

@@ -152,13 +152,13 @@ export function isSessionStatusCandidate(line: string): boolean {
   return PREFILTER.some((part) => line.includes(part));
 }
 
-/** The end a task's notification names: its status, the time of the row the
- * notification was read from, and `notice`, the SHA-256 of the
- * notification's text, which tells one notification from another. */
-interface TaskEnd {
+/** The end the notifications of a task not launched yet name
+ * (SessionStatusState.earlyTaskEnds): its status and time, and the notices
+ * read for it (taskNotice). */
+interface HeldTaskEnd {
   status: string;
   ended_at: string;
-  notice: string;
+  notices: Set<string>;
 }
 
 /** A tool call whose result changes the status, waiting for that result. */
@@ -195,11 +195,12 @@ export interface SessionStatusState {
    * notification of a task that ended at once before the result of the call
    * that launched it; the end is applied when that result adds the task
    * (launchTask). Oldest first, at most MAX_EARLY_TASK_ENDS. */
-  earlyTaskEnds: Map<string, TaskEnd>;
-  /** By task id, the notice (TaskEnd) of the notification the task's end in
-   * `workflows` or `background` was read from: a row carrying the same
-   * notification again changes nothing (foldNotification). */
-  taskEndNotices: Map<string, string>;
+  earlyTaskEnds: Map<string, HeldTaskEnd>;
+  /** By task id, the notices (taskNotice) of the notifications read for the
+   * launch of the task `workflows` or `background` holds: a row carrying one
+   * of them again changes nothing (foldNotification). A new launch of the
+   * task id starts its own (launchTask). */
+  taskEndNotices: Map<string, Set<string>>;
   /** DR-0024 containment root, realpath-normalized. Undefined disables
    * touched-file collection fail-closed when the session root cannot be
    * resolved. */
@@ -858,7 +859,8 @@ function foldSendMessage(
  * of the conversation (same uuid and timestamp) further down the transcript,
  * after the notification of the task's end, so taking the rewritten result
  * would put an ended task back to running. A result launched at another time
- * is a new launch of that task id. */
+ * is a new launch of that task id, which reads its notifications afresh
+ * (taskEndNotices). */
 function launchTask<T extends { task_id: string; status: string; started_at: string }>(
   state: SessionStatusState,
   tasks: Map<string, T>,
@@ -867,12 +869,13 @@ function launchTask<T extends { task_id: string; status: string; started_at: str
   if (tasks.get(task.task_id)?.started_at === task.started_at) return false;
   const end = state.earlyTaskEnds.get(task.task_id);
   state.earlyTaskEnds.delete(task.task_id);
+  state.taskEndNotices.delete(task.task_id);
   if (end === undefined || task.status !== "running") {
     tasks.set(task.task_id, task);
     return true;
   }
   tasks.set(task.task_id, { ...task, status: end.status, ended_at: end.ended_at });
-  state.taskEndNotices.set(task.task_id, end.notice);
+  state.taskEndNotices.set(task.task_id, end.notices);
   return true;
 }
 
@@ -1151,58 +1154,95 @@ function foldQueueOperation(state: SessionStatusState, row: QueueOperationRow): 
  * same text: a queue-operation (enqueue), a user row it marks with
  * `origin.kind` `task-notification`, and a queued command it marks with
  * `commandMode` `task-notification` (TaskNotificationUserRowSchema,
- * TaskNotificationQueuedCommandSchema). The first of those rows read ends the
- * task, and the others change nothing. A notification with another text is
- * another end of the task id (an agent resumed and ended again, a task
- * stopped after it was killed), and replaces the end.
+ * TaskNotificationQueuedCommandSchema). Each launch of a task keeps the
+ * notices (taskNotice) of the notifications read for it: the first row of a
+ * notification read changes the task, and a row of one already read changes
+ * nothing. A notification not read before for the launch is another end of
+ * it (an agent resumed and ended again, a task stopped after it was killed),
+ * and its status replaces the task's. The end time never moves earlier
+ * (laterTime): a row can be written further down than another and still
+ * carry an earlier timestamp.
  *
  * Design rationale: the notification carries no id of its own, and its text
  * is the only thing that tells a row repeating it from a later end with the
- * same status; the fold keeps its SHA-256 rather than the text, which can be
- * an agent's whole result. */
+ * same status. A launch gets a few notifications, so the notices kept grow
+ * with the launches. */
 function foldNotification(state: SessionStatusState, text: string, timestamp: string): boolean {
   if (!text.includes("<task-notification>")) return false;
   const prefix = notificationPrefix(text);
   const taskId = tagValue(prefix, "task-id");
   const status = tagValue(prefix, "status");
   if (!taskId || !status || status === "running") return false;
-  const end: TaskEnd = {
-    status,
-    ended_at: timestamp,
-    notice: crypto.createHash("sha256").update(text).digest("hex"),
-  };
+  const notice = taskNotice(text);
 
   const workflow = state.workflows.get(taskId);
-  if (workflow) return endTask(state, state.workflows, workflow, end);
+  if (workflow) return endTask(state, state.workflows, workflow, status, timestamp, notice);
   const background = state.background.get(taskId);
-  if (background) return endTask(state, state.background, background, end);
-  holdEarlyTaskEnd(state, taskId, end);
+  if (background) return endTask(state, state.background, background, status, timestamp, notice);
+  holdEarlyTaskEnd(state, taskId, status, timestamp, notice);
   return false;
 }
 
-/** `task` of `tasks` ended as `end` says, unless its end was read from the
- * same notification. */
+/** What tells one notification from another: the SHA-256 of its text, kept
+ * rather than the text, which can be an agent's whole result. */
+function taskNotice(text: string): string {
+  return crypto.createHash("sha256").update(text).digest("hex");
+}
+
+/** The later of an end time and the time of a row that ends the task again;
+ * `before` when the row's time is earlier, or `next` when there is none. */
+function laterTime(before: string | undefined, next: string): string {
+  if (before === undefined) return next;
+  return Date.parse(next) < Date.parse(before) ? before : next;
+}
+
+/** `task` of `tasks` ended with `status`, read from the notification
+ * `notice` at `timestamp`, unless that notification was read for its launch
+ * already. */
 function endTask<T extends { task_id: string; status: string; ended_at?: string }>(
   state: SessionStatusState,
   tasks: Map<string, T>,
   task: T,
-  end: TaskEnd,
+  status: string,
+  timestamp: string,
+  notice: string,
 ): boolean {
-  if (state.taskEndNotices.get(task.task_id) === end.notice) return false;
-  state.taskEndNotices.set(task.task_id, end.notice);
-  if (task.status === end.status && task.ended_at === end.ended_at) return false;
-  tasks.set(task.task_id, { ...task, status: end.status, ended_at: end.ended_at });
+  const notices = state.taskEndNotices.get(task.task_id) ?? new Set<string>();
+  if (notices.has(notice)) return false;
+  notices.add(notice);
+  state.taskEndNotices.set(task.task_id, notices);
+  const endedAt = laterTime(task.ended_at, timestamp);
+  if (task.status === status && task.ended_at === endedAt) return false;
+  tasks.set(task.task_id, { ...task, status, ended_at: endedAt });
   return true;
 }
 
 /** Hold the end of a task not launched yet as the newest of earlyTaskEnds,
- * dropping the oldest beyond MAX_EARLY_TASK_ENDS. An end held for the task id
- * from the same notification is kept, as it was read first. Held ends are
- * not part of the snapshot, so holding one changes nothing a client sees. */
-function holdEarlyTaskEnd(state: SessionStatusState, taskId: string, end: TaskEnd): void {
+ * dropping the oldest beyond MAX_EARLY_TASK_ENDS. A notification held for
+ * the task id already changes nothing; another replaces the held status as
+ * endTask does. Held ends are not part of the snapshot, so holding one
+ * changes nothing a client sees. */
+function holdEarlyTaskEnd(
+  state: SessionStatusState,
+  taskId: string,
+  status: string,
+  timestamp: string,
+  notice: string,
+): void {
   const held = state.earlyTaskEnds.get(taskId);
   state.earlyTaskEnds.delete(taskId);
-  state.earlyTaskEnds.set(taskId, held?.notice === end.notice ? held : end);
+  if (held === undefined) {
+    state.earlyTaskEnds.set(taskId, { status, ended_at: timestamp, notices: new Set([notice]) });
+  } else if (held.notices.has(notice)) {
+    state.earlyTaskEnds.set(taskId, held);
+  } else {
+    held.notices.add(notice);
+    state.earlyTaskEnds.set(taskId, {
+      status,
+      ended_at: laterTime(held.ended_at, timestamp),
+      notices: held.notices,
+    });
+  }
   while (state.earlyTaskEnds.size > MAX_EARLY_TASK_ENDS) {
     const oldest = state.earlyTaskEnds.keys().next().value;
     if (typeof oldest !== "string") break;

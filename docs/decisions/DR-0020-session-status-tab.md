@@ -155,16 +155,18 @@ fold は background の task (`Monitor`・`Bash` の `run_in_background`・非�
 - **読む行**: Claude Code が 1 つの通知を書く次の 3 種類の行。1 つの通知は、どの行にも同じ文字列で書かれる
   - `queue-operation` の行で `operation` が `enqueue` のもの (`content`)
   - `user` の行で `origin.kind` が `task-notification` のもの (`message.content`)
-  - `attachment` の行で `attachment.type` が `queued_command`、`commandMode` が `task-notification` のもの (`prompt`)
+  - `attachment` の行で `attachment.type` が `queued_command`、`commandMode` が `task-notification` のもの (`prompt`)。`origin.kind` が `human` のものは除く
 - **印の読み方**: `origin.kind` と `commandMode` の値は protocol のスキーマ (`TaskNotificationUserRowSchema`・`TaskNotificationQueuedCommandSchema`) で読む
-- **読まない行**: 印の無い `user` の行 (Claude Code の古い版の形)、`origin.kind` が `human` の `user` の行、`commandMode` が `prompt` の `queued_command` の行。文字列が通知の形でも、利用者が入力した文字列と区別できないため読まない
+- **読まない行**: 印の無い `user` の行 (Claude Code の古い版の形)、`origin.kind` が `human` の `user` の行と `queued_command` の行 (`commandMode` に依らない。分類器 `queuedPersonPrompt` が人の入力とする行で、同じ順で判定する)、`commandMode` が `prompt` の `queued_command` の行。文字列が通知の形でも、利用者が入力した文字列と区別できないため読まない
 - **印の根拠** (2026-12-11、3 つの設定ディレクトリの transcript 4,073 件、subagent の transcript を除く):
   - `origin.kind` が `task-notification` の `user` の行は 19,634 件で、うち 19,608 件が通知の文字列で始まり、残り 26 件は `<task-notification>` を含まない (fold は読み飛ばす)。利用者の入力 (`origin.kind` が `human`) で `<task-notification>` を含む行は 1 件で、文字列の途中に含む
   - `commandMode` が `task-notification` の `queued_command` の行は 9,962 件で、うち 9,961 件が通知の文字列で始まる。`commandMode` が `prompt` の行で `<task-notification>` を含むものは 2 件 (印の無い利用者の入力の途中に含む 1 件と、Claude Code 2.1.163 の `origin.kind` が `task-notification` の 1 件)
-- **同じ通知の行と別の終了**: fold は task id ごとに、終了を読んだ通知の文字列の SHA-256 を覚える
-  - 同じ通知の行 (文字列が同じ) は、最初に読んだ行の status と時刻で終了にし、後の行では `ended_at` を含めて何も変えない
-  - 文字列の違う通知は同じ task id の別の終了 (再開した agent がまた終わった、kill の後に stop した等) で、後に読んだ方が status と時刻を置き換える
-  - 根拠 (2026-12-11、同じ transcript): 印の付いた行のうち、同じ task id と status の `queue-operation` の行があるもの 10,882 件は、すべてその行と同じ文字列だった。`queue-operation` の行だけでも、同じ task id と status で文字列の違う通知が 359 組ある
-- **起動の結果より前の通知**: `workflows` と `background` のどちらにも無い task id の通知は、新しい順に `MAX_EARLY_TASK_ENDS` (64) 件まで保持し、起動の結果で task を加える時 (`running` になる場合) に適用する。同じ通知の行が続く時は、保持した最初の行の時刻を残す
+- **同じ通知の行と別の終了**: fold は task の起動ごとに、その起動で読んだ通知の文字列の SHA-256 の集合を持つ (1 つの起動に届く終了の通知は数個なので、保持は起動の数に比例する)
+  - その起動で既に読んだ通知の行 (文字列が同じ) は、後の行でも、別の通知を挟んだ後でも、`ended_at` を含めて何も変えない。最初に読んだ行が status と時刻を決める
+  - その起動でまだ読んでいない通知は同じ task id の別の終了 (再開した agent がまた終わった、kill の後に stop した等) で、後に読んだ方の status にする
+  - `ended_at` は後戻りさせない。別の通知で置き換える時も、その行の時刻が前の `ended_at` より早ければ前の時刻を保つ (`queued_command` の行は transcript で後に書かれても、timestamp が前の行より早いことがある)
+  - 同じ task id の新しい起動 (起動の時刻の違う起動の結果) は、通知の集合を空から始める。前の起動と同じ文字列の通知も、新しい起動の終了として読む
+  - 根拠 (2026-12-11、同じ transcript): 印の付いた行のうち、同じ task id と status の `queue-operation` の行があるもの 10,882 件は、すべてその行と同じ文字列だった。`queue-operation` の行だけでも、同じ task id と status で文字列の違う通知が 359 組ある。`origin.kind` が `human` で `commandMode` が `task-notification` の `queued_command` の行は 0 件
+- **起動の結果より前の通知**: `workflows` と `background` のどちらにも無い task id の通知は、新しい順に `MAX_EARLY_TASK_ENDS` (64) 件まで保持し、起動の結果で task を加える時 (`running` になる場合) に適用する。保持の間も、読んだ通知の集合と `ended_at` を後戻りさせない規則は起動の後と同じに働き、適用した時の集合がその起動の集合になる
 - **書き直された起動の行**: Claude Code は会話の以前の行 (同じ uuid と timestamp) を transcript の下流に書き直す。起動の結果が、既にある entry と同じ起動の時刻 (`started_at`) を持つ時は entry を変えない。起動の時刻が違う結果は、同じ task id の新しい起動とする
 - **既知の限界**: 通知が印の無い `user` の行にだけある task は `running` のまま残る (2026-12-11 の実データで 2 件、いずれも 2026-01 の transcript)

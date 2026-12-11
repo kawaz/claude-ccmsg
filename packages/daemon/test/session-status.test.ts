@@ -1514,6 +1514,95 @@ describe("session status fold (DR-0020 Phase 1)", () => {
       ]);
       expect(ends(result)).toEqual([{ task_id: "a-agent", status: "failed", ended_at: LATEST }]);
     });
+
+    test("その起動で読んだ通知の行が、別の通知の後に再び現れても、終了を変えない", async () => {
+      // 通知 A → 別の通知 B → A を書いた別の行、の順。A は既に読んだ通知なので、B の終了が残る。
+      // 起動の結果の行より前に同じ順で来た場合も、保持した終了は同じ規則で決まる。
+      const THIRD = "2026-07-14T16:28:30.000Z";
+      const [launch, launched] = bashStart("b-early", "bash-early");
+      const result = await apply([
+        ...bashStart(),
+        delivered("b-bash", "completed", FIRST),
+        queued("b-bash", "stopped", SECOND),
+        attached("b-bash", "completed", THIRD),
+        defined(launch, "launch row"),
+        delivered("b-early", "completed", FIRST),
+        queued("b-early", "stopped", SECOND),
+        attached("b-early", "completed", THIRD),
+        defined(launched, "result row"),
+      ]);
+      expect(ends(result)).toEqual([
+        { task_id: "b-bash", status: "stopped", ended_at: SECOND },
+        { task_id: "b-early", status: "stopped", ended_at: SECOND },
+      ]);
+    });
+
+    test("後に読んだ別の通知の時刻が前の終了の時刻より早くても、終了の時刻は後戻りしない", async () => {
+      // queued_command の行は、transcript で後に書かれても timestamp が前の行より早いことがある。
+      // status は後に読んだ通知のもの、時刻は前の終了の時刻を保つ。
+      const [launch, launched] = bashStart("b-early", "bash-early");
+      const result = await apply([
+        ...bashStart(),
+        queued("b-bash", "killed", SECOND),
+        attached("b-bash", "stopped", FIRST),
+        defined(launch, "launch row"),
+        queued("b-early", "killed", SECOND),
+        attached("b-early", "stopped", FIRST),
+        defined(launched, "result row"),
+      ]);
+      expect(ends(result)).toEqual([
+        { task_id: "b-bash", status: "stopped", ended_at: SECOND },
+        { task_id: "b-early", status: "stopped", ended_at: SECOND },
+      ]);
+    });
+
+    test("同じ task id の新しい起動は、前の起動と同じ文字列の通知でも終了する", async () => {
+      // 通知の重複は起動ごとに判定する。
+      const LATER = "2026-07-14T16:30:00.000Z";
+      const LATEST = "2026-07-14T16:31:00.000Z";
+      const result = await apply([
+        ...bashStart(),
+        queued("b-bash", "completed", FIRST),
+        toolUse(
+          "bash-again",
+          "Bash",
+          { command: "make", description: "build again", run_in_background: true },
+          LATER,
+        ),
+        toolResult("bash-again", { backgroundTaskId: "b-bash", stdout: "", stderr: "" }, LATER),
+        delivered("b-bash", "completed", LATEST),
+      ]);
+      expect(ends(result)).toEqual([{ task_id: "b-bash", status: "completed", ended_at: LATEST }]);
+    });
+
+    test("origin.kind が human の queued_command の行は、commandMode が task-notification でも終了にしない", async () => {
+      // 分類器 (queuedPersonPrompt) は origin.kind が human の queued_command を人の入力とする。
+      // fold も同じ順で判定し、task の終了として読まない。
+      const [launch, launched] = bashStart("b-early", "bash-early");
+      const human = (taskId: string): string =>
+        line(
+          attachmentRow(
+            {
+              type: "queued_command",
+              prompt: notificationText(taskId, "completed"),
+              commandMode: "task-notification",
+              origin: { kind: "human" },
+            },
+            { timestamp: FIRST },
+          ),
+        );
+      const result = await apply([
+        ...bashStart(),
+        human("b-bash"),
+        defined(launch, "launch row"),
+        human("b-early"),
+        defined(launched, "result row"),
+      ]);
+      expect(result.background.map(({ task_id, status }) => ({ task_id, status }))).toEqual([
+        { task_id: "b-bash", status: "running" },
+        { task_id: "b-early", status: "running" },
+      ]);
+    });
   });
 
   test("TaskStop の成功 result は対応する background を stopped にする", async () => {

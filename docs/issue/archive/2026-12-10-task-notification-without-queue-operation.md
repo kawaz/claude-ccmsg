@@ -43,9 +43,9 @@ daemon の `packages/daemon/src/session-status.ts` の fold は、background の
 
 決めたことは [DR-0020](../../decisions/DR-0020-session-status-tab.md) Addendum 2026-12-11 に書いた。`packages/daemon/src/session-status.ts` の fold を次のように変えた。
 
-- 終了の通知を、`queue-operation` (`enqueue`) の行に加えて、`user` の行で `origin.kind` が `task-notification` のものと、`attachment` の `queued_command` の行で `commandMode` が `task-notification` のものから読む。印は protocol のスキーマ (`TaskNotificationUserRowSchema`・`TaskNotificationQueuedCommandSchema`) で読む
+- 終了の通知を、`queue-operation` (`enqueue`) の行に加えて、`user` の行で `origin.kind` が `task-notification` のものと、`attachment` の `queued_command` の行で `commandMode` が `task-notification` のもの (`origin.kind` が `human` のものを除く) から読む。印は protocol のスキーマ (`TaskNotificationUserRowSchema`・`TaskNotificationQueuedCommandSchema`) で読む
 - 印の無い `user` の行 (`origin` の無い古い版の形) は、利用者が入力した文字列と区別できないため読まない
-- 1 つの通知は各行に同じ文字列で書かれるため、task id ごとに終了を読んだ通知の文字列の SHA-256 を覚え、同じ通知の行は最初に読んだ行で終了にし、後の行では `ended_at` を含めて何も変えない。文字列の違う通知は同じ task id の別の終了として、後に読んだ方が置き換える
+- 1 つの通知は各行に同じ文字列で書かれるため、task の起動ごとに、その起動で読んだ通知の文字列の SHA-256 の集合を持つ。既に読んだ通知の行は、別の通知を挟んだ後でも `ended_at` を含めて何も変えない。まだ読んでいない通知は同じ task id の別の終了として、後に読んだ方の status にする。`ended_at` は後戻りさせない。同じ task id の新しい起動は集合を空から始める
 - 起動の結果の行より前の通知の保持 (`earlyTaskEnds`) と、書き直された起動の行で終了した task を `running` に戻さない扱いは、3 種類の行に同じように効く
 
 ## 修正後の確認
@@ -59,5 +59,6 @@ daemon の `packages/daemon/src/session-status.ts` の fold は、background の
 | `Agent` (非同期) | 26 | 26 | 0 |
 
 - 修正後も残る 2 件は、通知が `origin` の無い `user` の行にだけあるもの (2026-01 の transcript、Claude Code 2.1.17 と 2.1.25)
-- 修正の前に終了していた task で、修正の後に status が変わったものと `running` に戻ったものは 0 件。`ended_at` が変わったものは 4 件 (`Agent` 1、`Bash` 1、`Monitor` 2) で、いずれも印の付いた行が同じ通知の `queue-operation` の行より前にあり、その行の時刻になった
+- 修正の前に終了していた task で、修正の後に status が変わったものと `running` に戻ったものは 0 件。`ended_at` が変わったものは 3 件 (`Bash` 1、`Monitor` 2) で、いずれも同じ通知が `queue-operation` (`enqueue`) の行に 2 回書かれており、修正の前は後の行の時刻、修正の後は最初に読んだ行の時刻 (前の時刻) になった
+- `origin.kind` が `human` で `commandMode` が `task-notification` の `queued_command` の行は 0 件
 - 修正の後に `ended_at` が `started_at` より前の task は 0 件
