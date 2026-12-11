@@ -2,6 +2,14 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.514.0 <a id="v0.514.0"></a>
+
+2026-12-11
+
+- tool `watch` の登録の持ち主を、登録の直下の `owner` で指定するようにした。値は `"session_proc"` (このセッションの Claude Code のプロセス、既定) / `"session_id"` (同じ session id、resume をまたぐ) / `"cwd"` (まだ使えない)。`lifetime` は `since` / `until` / `handoff_delay` になった。`lifetime.scope` と旧い値 (`"process"` / `"session"`) は受け付けない
+- `owner: "session_id"` の登録は daemon が保存し、daemon の再起動と resume をまたいで続く。同じセッションが 2 つのプロセスで動いている時は、後から起動した側は持ち主ではないので `watch` を使えず、持ち主のプロセスが終わると残った側に移る
+- module の読み込み直しで登録の再開の依頼を書けなかった時に、次の機会に渡し直すようにした。読み込み直す前の module からの `watch` の呼び出しは断る。protocol の版を 2.41 にした
+
 ## v0.513.0 <a id="v0.513.0"></a>
 
 2026-12-11
