@@ -336,6 +336,7 @@ describe("requests and their replies", () => {
     pipe.exit(0);
     expect(await asked).toEqual({
       kind: "unanswered",
+      cause: "pipe_ended",
       reason: "the pipe ended before the reply",
     });
   });
@@ -363,7 +364,11 @@ describe("requests and their replies", () => {
     const asked = askOverPipe($, state, { op: "ping" }, { timeoutMs: 3_000 });
     await settle();
     fireTimer(timers, 3_000);
-    expect(await asked).toEqual({ kind: "unanswered", reason: "no reply within 3 s" });
+    expect(await asked).toEqual({
+      kind: "unanswered",
+      cause: "timeout",
+      reason: "no reply within 3 s",
+    });
     pipe.write(reply(pipe.requests[1], { ok: true }));
     await settle();
     expect(logs.some((l) => l.startsWith("ccmsg pipe: a reply no request waits for:"))).toBe(true);
@@ -442,7 +447,11 @@ describe("asking the daemon as the run (pipeOp)", () => {
     const asked = pipeOp($, state, { op: "ping" });
     await settle();
     pipe.exit(0);
-    expect(await asked).toEqual({ kind: "unanswered", reason: "the pipe ended before the reply" });
+    expect(await asked).toEqual({
+      kind: "unanswered",
+      cause: "pipe_ended",
+      reason: "the pipe ended before the reply",
+    });
     fireTimer(timers, PIPE_REOPEN_MIN_MS);
     await settle();
     expect(pipeAt(pipes, 1).requests.map((r) => r.op)).toEqual(["module_hello"]);
@@ -459,6 +468,7 @@ describe("asking the daemon as the run (pipeOp)", () => {
     fireTimer(timers, PIPE_REPLY_WAIT_MS.ping);
     expect(await asked).toEqual({
       kind: "unanswered",
+      cause: "timeout",
       reason: `no reply within ${String(PIPE_REPLY_WAIT_MS.ping / 1000)} s`,
     });
     const next = pipeOp($, state, { op: "ping" });
@@ -599,6 +609,7 @@ describe("a request longer than one send", () => {
     });
     expect(asked).toEqual({
       kind: "unanswered",
+      cause: "send_failed",
       reason: "part of the request was not sent: Error: $.process.spawn: denied by a plugin",
     });
   });

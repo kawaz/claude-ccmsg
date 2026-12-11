@@ -144,17 +144,30 @@ export const PIPE_SEND_MAX_UNITS = 1 << 20;
  * - `answered`: the daemon's reply, as text, for the caller to read with its
  *   op's reply schema (a refusal reads as ErrorResponse)
  * - `not_sent`: nothing went out (no pipe, or the send was refused)
- * - `unanswered`: the request went out and no reply came back (the pipe
- *   ended first, or the wait the caller gave ran out) */
+ * - `unanswered`: the request went out and no reply came back, for the
+ *   `cause` (UnansweredCause) */
 export type PipeAskOutcome =
   | { readonly kind: "answered"; readonly text: string }
   | { readonly kind: "not_sent"; readonly reason: string }
-  | { readonly kind: "unanswered"; readonly reason: string };
+  | Unanswered;
 
-/** The reason of an `unanswered` whose pipe ended before the reply (the
- * request went out whole, and the pipe's process is gone): what tells it
- * from no reply within the wait, or a request not sent whole. */
-export const PIPE_ENDED_REASON = "the pipe ended before the reply";
+/** Why a request that went out has no reply:
+ *
+ * - `pipe_ended`: the request went out whole, and the pipe ended before the
+ *   reply (its process is gone: the daemon closed the connection, or the
+ *   session's shutdown ended it)
+ * - `timeout`: the pipe is still open, and no reply came within the wait
+ * - `send_failed`: part of the request went out, and the daemon read a
+ *   broken line it answers nothing under */
+export type UnansweredCause = "pipe_ended" | "timeout" | "send_failed";
+
+/** A request that went out with no reply: why (`cause`), and the reason in
+ * words for a log or the tool's answer. */
+export interface Unanswered {
+  readonly kind: "unanswered";
+  readonly cause: UnansweredCause;
+  readonly reason: string;
+}
 
 /** What came of asking the daemon as the run named on the pipe (pipeOp), as
  * DR-0046 §6 told the outcomes apart:
@@ -168,13 +181,14 @@ export const PIPE_ENDED_REASON = "the pipe ended before the reply";
  *   the module to reach (it may have just started, or the pipe is being
  *   opened or named again)
  * - `outdated`: the daemon is from before the pipe's name; nothing went out
- * - `unanswered`: the request went out, and the pipe ended before the reply
- *   or none came within the op's PIPE_REPLY_WAIT_MS */
+ * - `unanswered`: the request went out, and the pipe ended before the reply,
+ *   none came within the op's PIPE_REPLY_WAIT_MS, or it went out in part
+ *   (`cause`, UnansweredCause) */
 export type PipeOpOutcome =
   | { readonly kind: "answered"; readonly text: string }
   | { readonly kind: "no_daemon"; readonly reason: string; readonly daemonSocket: boolean }
   | { readonly kind: "outdated" }
-  | { readonly kind: "unanswered"; readonly reason: string };
+  | Unanswered;
 
 /** One pipe the module holds. */
 interface OpenPipe {
@@ -464,7 +478,7 @@ async function readPipe(
   }
   open.ended = true;
   for (const settle of open.waiting.values()) {
-    settle({ kind: "unanswered", reason: PIPE_ENDED_REASON });
+    settle({ kind: "unanswered", cause: "pipe_ended", reason: "the pipe ended before the reply" });
   }
   open.waiting.clear();
   const pipe = state.modulePipe;
@@ -716,7 +730,11 @@ async function askOn(
     // under this id.
     return refused.length === sends.length
       ? { kind: "not_sent", reason: why }
-      : { kind: "unanswered", reason: `part of the request was not sent: ${why}` };
+      : {
+          kind: "unanswered",
+          cause: "send_failed",
+          reason: `part of the request was not sent: ${why}`,
+        };
   }
   const { timeoutMs } = options;
   if (timeoutMs === undefined) return answered;
@@ -724,7 +742,11 @@ async function askOn(
     const settle = open.waiting.get(id);
     if (settle === undefined) return;
     open.waiting.delete(id);
-    settle({ kind: "unanswered", reason: `no reply within ${String(timeoutMs / 1000)} s` });
+    settle({
+      kind: "unanswered",
+      cause: "timeout",
+      reason: `no reply within ${String(timeoutMs / 1000)} s`,
+    });
   });
   return answered.finally(() => timer.cancel());
 }

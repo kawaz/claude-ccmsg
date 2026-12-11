@@ -114,7 +114,7 @@ flowchart LR
 
 - `stop` で自分を止めると、プロセスと中継プロセスが終わり、daemon の答えはどこにも届かない。8 秒を超えた場合は通知を送らず、daemon.log に `session_tool: stop of the asking session <sid> ended (...): not told` を記録する
 - `restart` で自分を止めると、daemon は止まったのを確かめた後に同じ id を起動する。開き直したセッションは最初のプロンプト (`prompt`、既定 `process resumed`) で読む。止められずに `restart_timeout` になった場合はプロセスが残っているので、tool の結果としてその文が返る
-- 自分を止める手順では、daemon の返事より先に中継プロセスの接続が切れ、プロセスが終わる前に tool の結果が会話に入る (実機 2026-12-11、`restart` で観測。daemon は止める手順の間に接続を閉じないので、切れるのはセッションの側の終了処理による)。自分を対象にした `restart` / `stop` で、送った依頼の返事の前に接続が切れた (`unanswered` の `the pipe ended before the reply`) 時、module は「返事が無かった、`peers` で確かめる」ではなく、止めている途中なのでここで turn を終える (`peers` での確かめや呼び直しはしない) 旨だけを返す (`sessionStoppingSelfText`)。結果を返さずに待ち続ける形にしないのは、止める処理が失敗してプロセスが残った時にセッションが待ち続けないため。返事が待ちの上限 (`PIPE_REPLY_WAIT_MS`) までに来ない時と、依頼を送り切れなかった時は、他のセッションが対象の時と同じく確かめられなかった旨と `peers` の案内を返す
+- 自分を止める手順では、daemon の返事より先に中継プロセスの接続が切れ、プロセスが終わる前に tool の結果が会話に入る (実機 2026-12-11、`restart` で観測。daemon は止める手順の間に接続を閉じないので、切れるのはセッションの側の終了処理による)。自分を対象にした `restart` / `stop` で、送った依頼の返事の前に接続が切れた (`unanswered` の `cause` が `pipe_ended`) 時、module は「返事が無かった、`peers` で確かめる」ではなく、止めている途中なのでここで turn を終える (`peers` での確かめや呼び直しはしない) 旨だけを返す (`sessionStoppingSelfText`)。結果を返さずに待ち続ける形にしないのは、止める処理が失敗してプロセスが残った時にセッションが待ち続けないため。返事が待ちの上限 (`PIPE_REPLY_WAIT_MS`) までに来ない時と、依頼を送り切れなかった時は、他のセッションが対象の時と同じく確かめられなかった旨と `peers` の案内を返す
 - 呼び出しの tool_use は、上の文を結果として transcript に残る。resume の後にその tool_use を Claude Code がどう扱うかは確かめていない (「実機の確認の手順」の 4)
 
 ### 10. permission (統括の判断)

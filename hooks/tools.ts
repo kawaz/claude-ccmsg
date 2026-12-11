@@ -47,7 +47,6 @@ import { type AgyToolState, agyTool, registerAgyTool } from "./agy.ts";
 import type { Engine, On } from "./engine.ts";
 import { type ForkState, isBtwFork } from "./fork-ask.ts";
 import {
-  PIPE_ENDED_REASON,
   type PipeOpOutcome,
   type PipeRequest,
   type PipeState,
@@ -307,7 +306,7 @@ async function sessionTool<E>($: Engine, state: PipeState, e: E): Promise<string
       if (
         (call.op === "restart" || call.op === "stop") &&
         call.session_id === self &&
-        asked.reason === PIPE_ENDED_REASON
+        asked.cause === "pipe_ended"
       ) {
         return sessionStoppingSelfText(call.op);
       }

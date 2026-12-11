@@ -3889,7 +3889,6 @@ var PIPE_REPLY_WAIT_MS = {
   ping: 3000
 };
 var PIPE_SEND_MAX_UNITS = 1 << 20;
-var PIPE_ENDED_REASON = "the pipe ended before the reply";
 function newPipeState() {
   return {
     modulePipe: {
@@ -4063,7 +4062,7 @@ async function readPipe($, state, open, openedAt) {
   }
   open.ended = true;
   for (const settle of open.waiting.values()) {
-    settle({ kind: "unanswered", reason: PIPE_ENDED_REASON });
+    settle({ kind: "unanswered", cause: "pipe_ended", reason: "the pipe ended before the reply" });
   }
   open.waiting.clear();
   const pipe = state.modulePipe;
@@ -4221,7 +4220,11 @@ async function askOn($, open, request, options = {}) {
   if (refused.length > 0) {
     open.waiting.delete(id);
     const why = errorText(refused[0]);
-    return refused.length === sends.length ? { kind: "not_sent", reason: why } : { kind: "unanswered", reason: `part of the request was not sent: ${why}` };
+    return refused.length === sends.length ? { kind: "not_sent", reason: why } : {
+      kind: "unanswered",
+      cause: "send_failed",
+      reason: `part of the request was not sent: ${why}`
+    };
   }
   const { timeoutMs } = options;
   if (timeoutMs === undefined)
@@ -4231,7 +4234,11 @@ async function askOn($, open, request, options = {}) {
     if (settle === undefined)
       return;
     open.waiting.delete(id);
-    settle({ kind: "unanswered", reason: `no reply within ${String(timeoutMs / 1000)} s` });
+    settle({
+      kind: "unanswered",
+      cause: "timeout",
+      reason: `no reply within ${String(timeoutMs / 1000)} s`
+    });
   });
   return answered.finally(() => timer.cancel());
 }
@@ -5878,7 +5885,7 @@ async function sessionTool($, state, e) {
       return `ccmsg の daemon がこの plugin より古いので、何もしていない。${UPDATE_DAEMON3}`;
     case "unanswered":
       $.ui.log(`ccmsg: session unanswered: ${asked.reason}`, { to: "debug" });
-      if ((call.op === "restart" || call.op === "stop") && call.session_id === self && asked.reason === PIPE_ENDED_REASON) {
+      if ((call.op === "restart" || call.op === "stop") && call.session_id === self && asked.cause === "pipe_ended") {
         return sessionStoppingSelfText(call.op);
       }
       return `ccmsg の daemon から返事が無かった: ${asked.reason}。${sessionUnconfirmed(call)}`;
