@@ -339,7 +339,7 @@ describe("session_tool: resume", () => {
     const { c } = await liveSession(ctx);
     const reply = await c.requestOk({
       op: "session_tool",
-      call: { op: "resume", sid: TARGET, prompt: "process resumed" },
+      call: { op: "resume", session_id: TARGET, prompt: "process resumed" },
     });
     if (reply.outcome !== "done" || reply.result.op !== "resume") {
       throw new Error(`not a resume's result: ${JSON.stringify(reply)}`);
@@ -367,7 +367,7 @@ describe("session_tool: resume", () => {
     const { c } = await liveSession(ctx);
     const reply = await c.requestError({
       op: "session_tool",
-      call: { op: "resume", sid: TARGET, prompt: "p" },
+      call: { op: "resume", session_id: TARGET, prompt: "p" },
     });
     expect(reply.error.code).toBe("invalid_args");
     expect(reply.error.msg).toContain("restart");
@@ -380,7 +380,7 @@ describe("session_tool: resume", () => {
     const { c } = await liveSession(ctx);
     const reply = await c.requestError({
       op: "session_tool",
-      call: { op: "resume", sid: TARGET, prompt: "p" },
+      call: { op: "resume", session_id: TARGET, prompt: "p" },
     });
     expect(reply.error.code).toBe("session_not_found");
   });
@@ -407,7 +407,7 @@ describe("session_tool: restart and stop", () => {
     const { c } = await liveSession(ctx);
     const reply = await c.requestOk({
       op: "session_tool",
-      call: { op: "restart", sid: TARGET, prompt: "process resumed" },
+      call: { op: "restart", session_id: TARGET, prompt: "process resumed" },
     });
     if (reply.outcome !== "done" || reply.result.op !== "restart") {
       throw new Error(`not a restart's result: ${JSON.stringify(reply)}`);
@@ -434,7 +434,9 @@ describe("session_tool: restart and stop", () => {
     targetConfigDir(config, cwd, target.pid);
     const ctx = await daemon({}, { CCMSG_CLAUDE_CONFIG_DIRS: config });
     const { c } = await liveSession(ctx);
-    expect(await c.requestOk({ op: "session_tool", call: { op: "stop", sid: TARGET } })).toEqual({
+    expect(
+      await c.requestOk({ op: "session_tool", call: { op: "stop", session_id: TARGET } }),
+    ).toEqual({
       ok: true,
       outcome: "done",
       result: { op: "stop", terminated: true },
@@ -446,13 +448,14 @@ describe("session_tool: restart and stop", () => {
     const ctx = await daemon({});
     const { c } = await liveSession(ctx);
     expect(
-      (await c.requestError({ op: "session_tool", call: { op: "stop", sid: TARGET } })).error.code,
+      (await c.requestError({ op: "session_tool", call: { op: "stop", session_id: TARGET } })).error
+        .code,
     ).toBe("not_found");
     expect(
       (
         await c.requestError({
           op: "session_tool",
-          call: { op: "restart", sid: TARGET, prompt: "p" },
+          call: { op: "restart", session_id: TARGET, prompt: "p" },
         })
       ).error.code,
     ).toBe("launcher_not_configured");
@@ -465,7 +468,9 @@ describe("session_tool: restart and stop", () => {
     const ctx = await daemon({});
     ctx.daemon.toolWaitMs = 1;
     const { h, c } = await stoppableSession(ctx, asker.pid);
-    expect(await c.requestOk({ op: "session_tool", call: { op: "stop", sid: SID } })).toEqual({
+    expect(
+      await c.requestOk({ op: "session_tool", call: { op: "stop", session_id: SID } }),
+    ).toEqual({
       ok: true,
       outcome: "running",
     });

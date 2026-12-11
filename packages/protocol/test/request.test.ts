@@ -343,8 +343,8 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
     bad: [
       { op: "session_tool" },
       { op: "session_tool", call: { op: "launch", launch: { cwd: "/w" } } },
-      { op: "session_tool", call: { op: "resume", sid: SID } },
-      { op: "session_tool", call: { op: "stop", sid: "x" } },
+      { op: "session_tool", call: { op: "resume", session_id: SID } },
+      { op: "session_tool", call: { op: "stop", session_id: "x" } },
       { op: "session_tool", call: { op: "continue", cwd: "/w", prompt: "p" }, agent_id: "" },
     ],
   },

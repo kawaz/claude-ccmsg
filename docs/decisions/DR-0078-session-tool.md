@@ -38,14 +38,14 @@
 type SessionArgs =
   | { op: "launch"; cwd: string; model: string; effort?: string; name?: string; prompt: string }
   | { op: "continue"; cwd: string; prompt?: string }   // prompt の既定 "process resumed"
-  | { op: "resume"; sid: string; prompt?: string }      // 既定 "process resumed"
-  | { op: "restart"; sid: string; prompt?: string }     // 既定 "process resumed"
-  | { op: "stop"; sid: string };
+  | { op: "resume"; session_id: string; prompt?: string }      // 既定 "process resumed"
+  | { op: "restart"; session_id: string; prompt?: string }     // 既定 "process resumed"
+  | { op: "stop"; session_id: string };
 ```
 
 - `launch`: 新しいセッションを起動する (tool `launch` の新規の起動)。今の tool `launch` の引数のうち、このスキーマに無いもの (`fork_session`、`continue` / `resume` と組む `model` / `effort` / `name`) は持たない
 - `continue`: その cwd で最後に動いたセッションを続きから開く (`claude --continue` 相当)。対象が「その cwd の最後のセッション」で決まることを tool の説明に明記する
-- `resume`: 止まっているセッションを sid で開く (`claude --resume <sid>` 相当)
+- `resume`: 止まっているセッションを sid で開く (`claude --resume <session_id>` 相当)
 - `restart`: 動いているセッションを止めて同じ sid で開き直す。止め方は daemon の `session_restart` (DR-0028) と同じ。model / effort は変えない (kawaz: effort を上げて逃げる・model を変えてキャッシュを捨てる、をさせないため)
 - `stop`: セッションを止める。止め方は daemon の `session_kill` と同じで、SIGKILL への切り替えは持たない
 
@@ -66,7 +66,7 @@ type SessionArgs =
 - **D. continue の対象**: `continue` の対象は起動コマンドが選ぶため、daemon は動いているかを確かめない。tool の説明に「その cwd で動いているセッション (自分を含む) があれば使わず、`resume` / `restart` で id を指定する」と書く
 - **E. launch の effort**: スキーマのとおり省略可とし、`LaunchInputSchema` の「新規の起動では effort が必須」の検査を外す。effort の既定は起動コマンドが model ごとに決める (DR-0018 §2.1)。webui のフォームは今のまま effort を選ばせ、その検査はフォームの側に置く (`session-creator.ts` の `checkSessionCreatorForm`)
 - **F. resume の名前**: daemon が transcript の最後の `custom-title` 行の名前を起動の `name` として渡す。`claude --resume` は名前を戻さず、webui の Session Search の「resume」も同じく今の名前を `name` に入れている (`session-creator.ts` の `ResumePrefill`)。名前が無ければ `name` を付けない
-- **op の載せ方**: 新しい op `session_tool` (session role のみ) を足して `launch_tool` を削る。user role の `session_kill` / `session_restart` は user role のみのまま。DR-0028 の「session role のエージェントは互いに止めてはならない」は、tool の経路に限り permission の判定を条件に外す。`restart` の依頼者は呼び出し元の sid にする。subagent からの呼び出しも受ける。protocol の版は 2.44
+- **op の載せ方**: 新しい op `session_tool` (session role のみ) を足して `launch_tool` を削る。user role の `session_kill` / `session_restart` は user role のみのまま。DR-0028 の「session role のエージェントは互いに止めてはならない」は、tool の経路に限り permission の判定を条件に外す。`restart` の依頼者は呼び出し元の sid にする。subagent からの呼び出しも受ける。protocol の版は 2.44 (その後 tool の入力のフィールド sid を session_id に改名して 2.45)
 
 ## 今の仕組みへの載せ方
 
@@ -88,7 +88,7 @@ flowchart LR
 
 ### 6. tool の入力と hooks module (`hooks/tools.ts`、`packages/protocol/src/session-tool.ts`)
 
-- **モデルに見せる形**: `SessionFieldsSchema` (op の picklist と、全 op のフィールド `cwd` / `model` / `effort` / `name` / `prompt` / `sid` の 1 つの object、`required: ["op"]`)。`model` は `launch` と同じくフィールド内の `anyOf` で簡易名 5 つと任意の文字列 (DR-0018 §3.7)。フィールドの説明は `sid` の「対象のセッションの id」のみ
+- **モデルに見せる形**: `SessionFieldsSchema` (op の picklist と、全 op のフィールド `cwd` / `model` / `effort` / `name` / `prompt` / `session_id` の 1 つの object、`required: ["op"]`)。`model` は `launch` と同じくフィールド内の `anyOf` で簡易名 5 つと任意の文字列 (DR-0018 §3.7)。フィールドの説明は `session_id` の「対象のセッションの id」のみ
 - **op ごとの検査**: `readSessionCall` が op ごとの strict な object で読み直し、op が受け取らないこの tool のフィールド (`resume` の `name`、`restart` の `model` 等) を名前を挙げて断る。`launch` は `LaunchInputSchema` で読む (`cwd`・`model`・`prompt` が必須)。`continue` / `resume` / `restart` の `prompt` が無ければ `SESSION_RESUMED_PROMPT` (`"process resumed"`) を入れる
 - **engine の欄**: 入力は tool のフィールドだけを取り出す非 strict の object で読む (DR-0018 §3.7 の `launch` と同じ理由)。このため tool のフィールドでない名前 (今の `launch` の `fork_session` 等) は断られず捨てられる
 - **答え方**: `tool.run` で答える (permission の判定を通った後)。結果は `done` なら `result` から `op` を除いた JSON、`running` なら op に応じた「まだ終わっていない。結果は終わった時に ccmsg からこの会話に届く」。拒否の文は `sessionErrorText` で、「断ったので何もしていない」、`restart` の `launch_command_unavailable` は「止めたが開き直していない」、`internal` は「確かめられなかった」と `peers` の案内に分ける
@@ -96,7 +96,7 @@ flowchart LR
 
 ### 7. op `session_tool` (`packages/protocol/src/request-sessions.ts`、`packages/daemon/src/server.ts`)
 
-- request: `{ op: "session_tool", call: SessionCall, agent_id? }`。`SessionCall` は op で分かれる variant で、`launch` は `{ launch: LaunchInput }`、`continue` は `{ cwd, prompt }`、`resume` / `restart` は `{ sid, prompt }`、`stop` は `{ sid }` (prompt は module が既定を入れた後の値)
+- request: `{ op: "session_tool", call: SessionCall, agent_id? }`。`SessionCall` は op で分かれる variant で、`launch` は `{ launch: LaunchInput }`、`continue` は `{ cwd, prompt }`、`resume` / `restart` は `{ session_id, prompt }`、`stop` は `{ session_id }` (prompt は module が既定を入れた後の値)
 - response: `{ ok: true, outcome: "done", result }` または `{ ok: true, outcome: "running" }`。`result` は op で分かれる (`launch` / `continue` / `resume` は `session_launch` の応答の欄、`restart` は `session_restart` の応答の欄、`stop` は `{ terminated }`)
 - session role 以外は `bad_request`。拒否は各 op の元の op と同じエラーコード
 - `launch_tool` は削る。`ACTIVITY_OPS` (DR-0053 §3) と module の待ち (`PIPE_REPLY_WAIT_MS`、DR-0071 Q12) の `launch_tool` を `session_tool` に置き換える
@@ -124,8 +124,9 @@ flowchart LR
 ### 11. protocol と bundle
 
 - protocol の版を 2.44 に上げる (op の追加と削除、DR-0002 §4 の minor)
+- tool の入力のフィールド `sid` を `session_id` に改名する (kawaz 2026-12-11。tool `send` の宛先・`peers` の結果・`watch` の `status` に揃える)。旧名は受けず、`sid` はその op に無いフィールドとして断る。protocol の版を 2.45 に上げる
 - `packages/protocol/src/session-tool.ts` は hooks module が bundle するため、valibot と依存の無い protocol のファイル (`launch.ts`・`parse.ts`) のみを import する。`packages/protocol/package.json` の `exports` と `tsconfig.json` の `paths` に `./session-tool` を足す
-- `LaunchToolResponseSchema` と daemon の `launchOutcomeNotice` は削り、遅れた結果の文は `sessionOutcomeNotice` (「ccmsg の session の `<op>` (`cwd: …` / `sid: …`) が終わった: …」) にする
+- `LaunchToolResponseSchema` と daemon の `launchOutcomeNotice` は削り、遅れた結果の文は `sessionOutcomeNotice` (「ccmsg の session の `<op>` (`cwd: …` / `session_id: …`) が終わった: …」) にする
 
 ## 統括の確認が要る判断
 

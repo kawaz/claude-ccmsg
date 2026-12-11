@@ -75,44 +75,53 @@ describe("readSessionCall", () => {
       value: { op: "continue", cwd: "/w", prompt: "go" },
     });
     for (const op of ["resume", "restart"] as const) {
-      expect(read({ op, sid: SID })).toEqual({
+      expect(read({ op, session_id: SID })).toEqual({
         ok: true,
-        value: { op, sid: SID, prompt: "process resumed" },
+        value: { op, session_id: SID, prompt: "process resumed" },
       });
-      expect(read({ op, sid: SID, prompt: "go" })).toEqual({
+      expect(read({ op, session_id: SID, prompt: "go" })).toEqual({
         ok: true,
-        value: { op, sid: SID, prompt: "go" },
+        value: { op, session_id: SID, prompt: "go" },
       });
     }
   });
 
   test("a stop takes the session alone", () => {
-    expect(read({ op: "stop", sid: SID })).toEqual({ ok: true, value: { op: "stop", sid: SID } });
+    expect(read({ op: "stop", session_id: SID })).toEqual({
+      ok: true,
+      value: { op: "stop", session_id: SID },
+    });
   });
 
   // 裁定のスキーマに無い field (今の launch の fork_session、resume の name・model・
   // effort、restart の model・effort、stop の prompt) は黙って捨てずに断る。
   test("a field the op takes none of is refused by name", () => {
     for (const [input, field] of [
-      [{ op: "launch", cwd: "/w", model: "opus", prompt: "p", sid: SID }, "sid"],
+      [{ op: "launch", cwd: "/w", model: "opus", prompt: "p", session_id: SID }, "session_id"],
       [{ op: "continue", cwd: "/w", model: "opus" }, "model"],
-      [{ op: "resume", sid: SID, name: "n" }, "name"],
-      [{ op: "resume", sid: SID, cwd: "/w" }, "cwd"],
-      [{ op: "restart", sid: SID, effort: "max" }, "effort"],
-      [{ op: "restart", sid: SID, model: "opus" }, "model"],
-      [{ op: "stop", sid: SID, prompt: "p" }, "prompt"],
+      [{ op: "resume", session_id: SID, name: "n" }, "name"],
+      [{ op: "resume", session_id: SID, cwd: "/w" }, "cwd"],
+      [{ op: "restart", session_id: SID, effort: "max" }, "effort"],
+      [{ op: "restart", session_id: SID, model: "opus" }, "model"],
+      [{ op: "stop", session_id: SID, prompt: "p" }, "prompt"],
     ] as const) {
       expect(refusal(input)).toContain(field);
     }
   });
 
+  test("the former field name sid is not taken: the call lacks its session_id", () => {
+    for (const op of ["resume", "restart", "stop"]) {
+      expect(refusal({ op, sid: SID })).toContain("session_id");
+    }
+  });
+
   test("an op without its target, or with a session id not a lowercase uuid, is refused", () => {
     expect(refusal({ op: "continue" })).toContain("cwd");
-    expect(refusal({ op: "stop" })).toContain("sid");
-    expect(refusal({ op: "restart", sid: "ABCDEF01-2222-4333-8444-555555555555" })).toContain(
-      "sid",
-    );
-    expect(refusal({ op: "kill", sid: SID })).toContain("op");
+    expect(refusal({ op: "stop" })).toContain("session_id");
+    expect(
+      refusal({ op: "restart", session_id: "ABCDEF01-2222-4333-8444-555555555555" }),
+    ).toContain("session_id");
+    expect(refusal({ op: "kill", session_id: SID })).toContain("op");
   });
 
   // tool の入力には engine が同じ階層に自分の field (tool・tool_use_id・agentId) を足す。
@@ -120,12 +129,12 @@ describe("readSessionCall", () => {
     expect(
       read({
         op: "stop",
-        sid: SID,
+        session_id: SID,
         tool: "mcp__ccmsg-v1__session",
         tool_use_id: "t",
         agentId: "a",
       }),
-    ).toEqual({ ok: true, value: { op: "stop", sid: SID } });
+    ).toEqual({ ok: true, value: { op: "stop", session_id: SID } });
   });
 });
 
@@ -160,7 +169,7 @@ describe("the texts of what came of a call", () => {
   test("a late outcome names the op and its target", () => {
     expect(
       sessionOutcomeNotice(
-        { op: "restart", sid: SID, prompt: "p" },
+        { op: "restart", session_id: SID, prompt: "p" },
         {
           ok: true,
           result: {
@@ -174,7 +183,7 @@ describe("the texts of what came of a call", () => {
         },
       ),
     ).toBe(
-      `ccmsg の session の restart (sid: ${SID}) が終わった: ${JSON.stringify({ restarted: true, session_id: SID, exit_code: 0, stdout: "", stderr: "" })}`,
+      `ccmsg の session の restart (session_id: ${SID}) が終わった: ${JSON.stringify({ restarted: true, session_id: SID, exit_code: 0, stdout: "", stderr: "" })}`,
     );
     expect(
       sessionOutcomeNotice(

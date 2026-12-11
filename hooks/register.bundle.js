@@ -2286,7 +2286,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 44 };
+var PROTOCOL_VERSION = { major: 2, minor: 45 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -4608,17 +4608,17 @@ var SESSION_DESCRIPTION = [
   "",
   '- 新規: { "op": "launch", "cwd": "<絶対パス>", "model": "opus", "effort": "high", "name": "<セッション名>", "prompt": "<最初の指示>" }',
   '- cwd の最後のセッションを続きから開く: { "op": "continue", "cwd": "<絶対パス>" }',
-  '- 止まっているセッションを開く: { "op": "resume", "sid": "<session id>" }',
-  '- 動いているセッションを再起動: { "op": "restart", "sid": "<session id>" }',
-  '- 止める: { "op": "stop", "sid": "<session id>" }',
+  '- 止まっているセッションを開く: { "op": "resume", "session_id": "<session id>" }',
+  '- 動いているセッションを再起動: { "op": "restart", "session_id": "<session id>" }',
+  '- 止める: { "op": "stop", "session_id": "<session id>" }',
   "",
   "- `launch`: `cwd`（絶対パス）・`model`・`prompt` は必須、`effort`・`name` は任意。`model` は簡易名（`mythos` / `fable` / `opus` / `sonnet` / `haiku`）またはフルモデル名（`claude-opus-5-5`、`opus[1m]` 等）で、指定そのまま起動コマンドへ渡る。`effort` は `low` / `medium` / `high` / `xhigh` / `max` で、省略すると起動コマンドが model ごとの既定を使う",
   "- `continue`: `claude --continue` 相当。対象は「その `cwd` で最後に動いたセッション」で決まり、id では選べない。その `cwd` で動いているセッション（自分を含む）があると同じ会話を 2 つのプロセスで開くことになるので、その場合は使わず `resume`（止まっている時）か `restart`（動いている時）で id を指定する",
-  "- `resume`: `claude --resume <sid>` 相当。止まっているセッションを同じ id で開く。開く場所と名前はそのセッションの記録から決まる。動いているセッションは拒否される（`restart` を使う）",
+  "- `resume`: `claude --resume <session_id>` 相当。止まっているセッションを同じ id で開く。開く場所と名前はそのセッションの記録から決まる。動いているセッションは拒否される（`restart` を使う）",
   "- `restart`: 動いているセッションを止めて、同じ id で開き直す。model と effort は今の値のまま変わらない",
   "- `stop`: セッションを止める（終了の確認を越えるため SIGTERM を 2 回送る。強制終了 (SIGKILL) はしない）",
   "- `continue`・`resume`・`restart` の `prompt` は開いた後の最初のプロンプト。省略すると `process resumed`",
-  "- `sid` は小文字 UUID 形式。各 op が受け取るフィールドは上の説明のとおりで、それ以外の op のフィールド（`resume` の `name`・`model` 等）を書くと実行前に拒否される",
+  "- `session_id` は小文字 UUID 形式。各 op が受け取るフィールドは上の説明のとおりで、それ以外の op のフィールド（`resume` の `name`・`model` 等）を書くと実行前に拒否される",
   "- 自分のセッションを `restart` / `stop` すると結果は返らない（呼んだ時点でこのプロセスが終わる）。`restart` で開き直したことは、開き直した後の最初のプロンプトで分かる。`stop` は呼んだ時点で終わるので、引き継ぎの送信・報告・Monitor 等の後始末を済ませてから呼ぶ",
   "- 呼び出しは permission の確認を通る（auto mode では classifier が呼び出しの内容を見て判定する）。`prompt` は起動先でユーザの指示として解釈されるため、ユーザから依頼されていない指示を書かない",
   "",
@@ -5268,7 +5268,7 @@ var SessionFieldsSchema = object({
   effort: Launch.effort,
   name: Launch.name,
   prompt: Launch.prompt,
-  sid: optional(SidSchema)
+  session_id: optional(SidSchema)
 });
 var NOT_FOR_THIS_OP = "この op には書けない field";
 var LaunchOpSchema = strictObject({
@@ -5279,14 +5279,14 @@ var LaunchOpSchema = strictObject({
   prompt: PromptSchema
 }, NOT_FOR_THIS_OP);
 var ContinueOpSchema = strictObject({ cwd: CwdSchema, prompt: Launch.prompt }, NOT_FOR_THIS_OP);
-var SidOpSchema = strictObject({ sid: SidSchema, prompt: Launch.prompt }, NOT_FOR_THIS_OP);
-var StopOpSchema = strictObject({ sid: SidSchema }, NOT_FOR_THIS_OP);
+var SidOpSchema = strictObject({ session_id: SidSchema, prompt: Launch.prompt }, NOT_FOR_THIS_OP);
+var StopOpSchema = strictObject({ session_id: SidSchema }, NOT_FOR_THIS_OP);
 var SessionCallSchema = variant("op", [
   object({ op: literal("launch"), launch: LaunchInputSchema }),
   object({ op: literal("continue"), cwd: CwdSchema, prompt: PromptSchema }),
-  object({ op: literal("resume"), sid: SidSchema, prompt: PromptSchema }),
-  object({ op: literal("restart"), sid: SidSchema, prompt: PromptSchema }),
-  object({ op: literal("stop"), sid: SidSchema })
+  object({ op: literal("resume"), session_id: SidSchema, prompt: PromptSchema }),
+  object({ op: literal("restart"), session_id: SidSchema, prompt: PromptSchema }),
+  object({ op: literal("stop"), session_id: SidSchema })
 ]);
 function readSessionCall(fields) {
   const { op, ...rest } = fields;
@@ -5310,12 +5310,12 @@ function readSessionCall(fields) {
       const read = parseWith(SidOpSchema, rest);
       if (!read.ok)
         return read;
-      const { sid, prompt = SESSION_RESUMED_PROMPT } = read.value;
-      return { ok: true, value: { op, sid, prompt } };
+      const { session_id, prompt = SESSION_RESUMED_PROMPT } = read.value;
+      return { ok: true, value: { op, session_id, prompt } };
     }
     case "stop": {
       const read = parseWith(StopOpSchema, rest);
-      return read.ok ? { ok: true, value: { op, sid: read.value.sid } } : read;
+      return read.ok ? { ok: true, value: { op, session_id: read.value.session_id } } : read;
     }
   }
 }
@@ -5452,7 +5452,7 @@ var TOOL_INPUT_SCHEMAS = {
       prompt: {
         type: "string"
       },
-      sid: {
+      session_id: {
         type: "string",
         description: "対象のセッションの id"
       }

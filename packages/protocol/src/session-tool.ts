@@ -40,7 +40,7 @@ export const SessionFieldsSchema = v.object({
   effort: Launch.effort,
   name: Launch.name,
   prompt: Launch.prompt,
-  sid: v.optional(SidSchema),
+  session_id: v.optional(SidSchema),
 });
 export type SessionFields = Output<typeof SessionFieldsSchema>;
 
@@ -58,8 +58,11 @@ const LaunchOpSchema = v.strictObject(
   NOT_FOR_THIS_OP,
 );
 const ContinueOpSchema = v.strictObject({ cwd: CwdSchema, prompt: Launch.prompt }, NOT_FOR_THIS_OP);
-const SidOpSchema = v.strictObject({ sid: SidSchema, prompt: Launch.prompt }, NOT_FOR_THIS_OP);
-const StopOpSchema = v.strictObject({ sid: SidSchema }, NOT_FOR_THIS_OP);
+const SidOpSchema = v.strictObject(
+  { session_id: SidSchema, prompt: Launch.prompt },
+  NOT_FOR_THIS_OP,
+);
+const StopOpSchema = v.strictObject({ session_id: SidSchema }, NOT_FOR_THIS_OP);
 
 /** A call of the tool as the module asks the daemon it: `launch` the launch
  * it stands for (LaunchInputSchema), the others their target and the first
@@ -67,9 +70,9 @@ const StopOpSchema = v.strictObject({ sid: SidSchema }, NOT_FOR_THIS_OP);
 export const SessionCallSchema = v.variant("op", [
   v.object({ op: v.literal("launch"), launch: LaunchInputSchema }),
   v.object({ op: v.literal("continue"), cwd: CwdSchema, prompt: PromptSchema }),
-  v.object({ op: v.literal("resume"), sid: SidSchema, prompt: PromptSchema }),
-  v.object({ op: v.literal("restart"), sid: SidSchema, prompt: PromptSchema }),
-  v.object({ op: v.literal("stop"), sid: SidSchema }),
+  v.object({ op: v.literal("resume"), session_id: SidSchema, prompt: PromptSchema }),
+  v.object({ op: v.literal("restart"), session_id: SidSchema, prompt: PromptSchema }),
+  v.object({ op: v.literal("stop"), session_id: SidSchema }),
 ]);
 export type SessionCall = Output<typeof SessionCallSchema>;
 
@@ -94,12 +97,12 @@ export function readSessionCall(fields: SessionFields): Parsed<SessionCall> {
     case "restart": {
       const read = parseWith(SidOpSchema, rest);
       if (!read.ok) return read;
-      const { sid, prompt = SESSION_RESUMED_PROMPT } = read.value;
-      return { ok: true, value: { op, sid, prompt } };
+      const { session_id, prompt = SESSION_RESUMED_PROMPT } = read.value;
+      return { ok: true, value: { op, session_id, prompt } };
     }
     case "stop": {
       const read = parseWith(StopOpSchema, rest);
-      return read.ok ? { ok: true, value: { op, sid: read.value.sid } } : read;
+      return read.ok ? { ok: true, value: { op, session_id: read.value.session_id } } : read;
     }
   }
 }
@@ -166,7 +169,7 @@ export function sessionCallTarget(call: SessionCall): string {
     case "resume":
     case "restart":
     case "stop":
-      return `sid: ${call.sid}`;
+      return `session_id: ${call.session_id}`;
   }
 }
 

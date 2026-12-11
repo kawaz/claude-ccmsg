@@ -171,7 +171,7 @@ describe("toolInputSchemas", () => {
       "effort",
       "name",
       "prompt",
-      "sid",
+      "session_id",
     ]);
     expect(schema.required).toEqual(["op"]);
   });

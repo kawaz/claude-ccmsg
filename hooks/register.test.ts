@@ -4213,7 +4213,7 @@ describe("the ccmsg tools", () => {
           effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
           name: { type: "string" },
           prompt: { type: "string" },
-          sid: { type: "string", description: "対象のセッションの id" },
+          session_id: { type: "string", description: "対象のセッションの id" },
         },
         required: ["op"],
       });
@@ -4270,15 +4270,18 @@ describe("the ccmsg tools", () => {
       const fake = await daemonFake(replying({ ok: true, outcome: "running" }));
       const answers = [
         await runTool(fake, SESSION, { op: "continue", cwd: "/w" }),
-        await runTool(fake, SESSION, { op: "resume", sid: TARGET }),
-        await runTool(fake, SESSION, { op: "restart", sid: TARGET, prompt: "go" }),
-        await runTool(fake, SESSION, { op: "stop", sid: TARGET }),
+        await runTool(fake, SESSION, { op: "resume", session_id: TARGET }),
+        await runTool(fake, SESSION, { op: "restart", session_id: TARGET, prompt: "go" }),
+        await runTool(fake, SESSION, { op: "stop", session_id: TARGET }),
       ];
       expect(fake.asked.map((a) => a.body)).toEqual([
         { op: "session_tool", call: { op: "continue", cwd: "/w", prompt: "process resumed" } },
-        { op: "session_tool", call: { op: "resume", sid: TARGET, prompt: "process resumed" } },
-        { op: "session_tool", call: { op: "restart", sid: TARGET, prompt: "go" } },
-        { op: "session_tool", call: { op: "stop", sid: TARGET } },
+        {
+          op: "session_tool",
+          call: { op: "resume", session_id: TARGET, prompt: "process resumed" },
+        },
+        { op: "session_tool", call: { op: "restart", session_id: TARGET, prompt: "go" } },
+        { op: "session_tool", call: { op: "stop", session_id: TARGET } },
       ]);
       expect(answers).toEqual([
         "起動コマンドがまだ終わっていない。結果は終わった時に ccmsg からこの会話に届く",
@@ -4299,13 +4302,13 @@ describe("the ccmsg tools", () => {
       const restart = await daemonFake(
         replying({ ok: true, outcome: "done", result: { op: "restart", ...restarted } }),
       );
-      expect(await runTool(restart, SESSION, { op: "restart", sid: TARGET })).toBe(
+      expect(await runTool(restart, SESSION, { op: "restart", session_id: TARGET })).toBe(
         JSON.stringify(restarted),
       );
       const stop = await daemonFake(
         replying({ ok: true, outcome: "done", result: { op: "stop", terminated: false } }),
       );
-      expect(await runTool(stop, SESSION, { op: "stop", sid: TARGET })).toBe(
+      expect(await runTool(stop, SESSION, { op: "stop", session_id: TARGET })).toBe(
         '{"terminated":false}',
       );
     });
@@ -4316,19 +4319,20 @@ describe("the ccmsg tools", () => {
       const fake = await daemonFake(replying(launched));
       for (const input of [
         {},
-        { op: "kill", sid: TARGET },
+        { op: "kill", session_id: TARGET },
         { op: "launch", cwd: "/w", model: "opus" },
         { op: "launch", cwd: "/w", prompt: "p" },
         { op: "launch", cwd: "/w", model: "", prompt: "p" },
-        { op: "launch", cwd: "/w", model: "opus", prompt: "p", sid: TARGET },
+        { op: "launch", cwd: "/w", model: "opus", prompt: "p", session_id: TARGET },
         { op: "continue", cwd: "w" },
         { op: "continue", cwd: "/w", model: "opus" },
-        { op: "resume", sid: TARGET, name: "n" },
-        { op: "resume", sid: TARGET, cwd: "/w" },
-        { op: "restart", sid: TARGET, model: "opus", effort: "max" },
-        { op: "restart", sid: "not-a-uuid" },
+        { op: "resume", session_id: TARGET, name: "n" },
+        { op: "resume", session_id: TARGET, cwd: "/w" },
+        { op: "restart", session_id: TARGET, model: "opus", effort: "max" },
+        { op: "restart", session_id: "not-a-uuid" },
         { op: "stop" },
-        { op: "stop", sid: TARGET, prompt: "p" },
+        { op: "stop", session_id: TARGET, prompt: "p" },
+        { op: "resume", sid: TARGET },
       ]) {
         const result = await runTool(fake, SESSION, { tool: SESSION, ...input });
         expect({
@@ -4337,7 +4341,7 @@ describe("the ccmsg tools", () => {
         }).toEqual({ input, answer: true });
       }
       expect(fake.asked).toEqual([]);
-      expect(await runTool(fake, SESSION, { op: "resume", sid: TARGET, name: "n" })).toBe(
+      expect(await runTool(fake, SESSION, { op: "resume", session_id: TARGET, name: "n" })).toBe(
         "session の入力が形に合わないので何もしていない: name: この op には書けない field",
       );
     });
@@ -4354,13 +4358,13 @@ describe("the ccmsg tools", () => {
       expect(
         await runTool(await refusing("not_found", "no process"), SESSION, {
           op: "stop",
-          sid: TARGET,
+          session_id: TARGET,
         }),
       ).toBe("ccmsg の daemon が stop を断ったので、止めていない (not_found): no process");
       expect(
         await runTool(await refusing("launch_command_unavailable", "gone"), SESSION, {
           op: "restart",
-          sid: TARGET,
+          session_id: TARGET,
         }),
       ).toBe(
         "restart はセッションを止めたが、起動コマンドを実行できず開き直していない (launch_command_unavailable): gone",
@@ -4386,7 +4390,7 @@ describe("the ccmsg tools", () => {
       const broken = await daemonFake(async () => {
         throw new Error("the pipe ends");
       });
-      expect(await runTool(broken, SESSION, { op: "stop", sid: TARGET })).toBe(
+      expect(await runTool(broken, SESSION, { op: "stop", session_id: TARGET })).toBe(
         "ccmsg の daemon から返事が無かった: the pipe ended before the reply。止まったか確かめられなかった。`peers` で確かめる",
       );
       // The daemon answers a call by TOOL_REPLY_WAIT_MS: the module waits

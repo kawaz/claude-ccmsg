@@ -1285,7 +1285,7 @@ async function startSessionCall(
     case "continue":
       return launched("continue", continueLaunch(call));
     case "resume": {
-      const sid = call.sid;
+      const sid = call.session_id;
       const resume = await sessionResumeLaunch(sid, call.prompt, {
         process: () =>
           findVerifiedProcess(sid, {
@@ -1305,7 +1305,7 @@ async function startSessionCall(
       return launched("resume", resume.launch);
     }
     case "restart": {
-      const started = startRestart(daemon, requester, call.sid, { prompt: call.prompt });
+      const started = startRestart(daemon, requester, call.session_id, { prompt: call.prompt });
       if (!started.ok) return started;
       return {
         ok: true,
@@ -1317,7 +1317,7 @@ async function startSessionCall(
       };
     }
     case "stop": {
-      const sid = call.sid;
+      const sid = call.session_id;
       return {
         ok: true,
         running: stopSession(daemon, sid, false).then(
@@ -1334,7 +1334,7 @@ async function startSessionCall(
 /** Whether `call` stops the asking session `sid` itself: its process goes,
  * and with it the conversation that asked (DR-0078 統括の判断 C). */
 function stopsTheAsker(call: SessionCall, sid: string): boolean {
-  return (call.op === "restart" || call.op === "stop") && call.sid === sid;
+  return (call.op === "restart" || call.op === "stop") && call.session_id === sid;
 }
 
 /** What session `sid` runs as now, as spelled (session-runs-as.ts): the

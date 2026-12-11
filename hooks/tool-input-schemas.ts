@@ -145,7 +145,7 @@ export function toolInputSchemas(): {
     send: toolInputSchemaOf(SendToolInputSchema, { agent_id: "subagent / teammate の id" }),
     say: toolInputSchemaOf(SayToolInputSchema, { text: "日本語" }),
     peers: toolInputSchemaOf(PeersToolInputSchema),
-    session: toolInputSchemaOf(SessionFieldsSchema, { sid: "対象のセッションの id" }),
+    session: toolInputSchemaOf(SessionFieldsSchema, { session_id: "対象のセッションの id" }),
     permit: toolInputSchemaOf(PermitToolInputSchema, { voice: "日本語" }),
     comment_reply: toolInputSchemaOf(CommentReplyToolInputSchema),
     agy: toolInputSchemaOf(AgyFieldsSchema, {
