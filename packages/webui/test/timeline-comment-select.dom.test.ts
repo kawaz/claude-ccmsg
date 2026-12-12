@@ -3,8 +3,10 @@
 // 保証内容:
 //   - コメント可能なバブルの表示テキスト (応答の md・送信済みコメント本文) を選択すると 💬 ボタンだけが
 //     選択の両方の端に 1 つずつ (2 つ) 出 (btw のボタンは出さない)、どちらのクリックでも同じ引用付き
-//     フォームが開く。💬 は今の選択で決まり、選択の両方の端が同じバブルの中にある間は (選んでいる途中も)
-//     出す。💬 から開いたフォームが開いている間はその選択に出さず、閉じたら残っている選択にすぐ出す。
+//     フォームが開く。💬 は今の選択で決まり、選択の両方の端が同じバブルの中にある間は
+//     出す。ただしマウスのボタンや指を押している間 (pointerdown から pointerup / pointercancel まで) は
+//     出さず、離すと出す (💬 そのものの上で押した時は隠さず、クリックでフォームが開く)。キーボードの
+//     選択は選んでいる途中も出す。💬 から開いたフォームが開いている間はその選択に出さず、閉じたら残っている選択にすぐ出す。
 //     保存時は応答内なら selection アンカー、コメント内なら comment アンカーの comment_add を送る
 //   - 送信済みコメント本文は markdown 描画 (DR-0010 §6) であり、選択文字列・前後コンテキストは
 //     描画後テキストから取得し (記法記号を含めない)、範囲コメントも描画後テキスト上で再探索してハイライトする
@@ -345,10 +347,43 @@ describe("choosing text in a bubble (DR-0062 §3)", () => {
     expect(choiceButtons(root)).toHaveLength(2);
   });
 
-  // 何を保証するか (DR-0062 §3): 💬 を出すかは今の選択で決まる。押したまま選んでいる途中 (drag) も、
-  // Shift を押したまま (キーで選んでいる途中) も、選択が吹き出しの中にあれば出し、選択が変われば
-  // それに付いて出たまま。選択が無くなれば消える。
-  test("the 💬 are out while the choice is in a bubble, while it is being made too, and go with it", async () => {
+  // 何を保証するか (DR-0062 §3): マウスのボタンや指を押している間 (pointerdown から pointerup /
+  // pointercancel まで) は、選択が吹き出しの中にあっても 💬 を出さない (ドラッグで選んでいる途中の
+  // 邪魔になるため)。離すと、その時の選択に 2 つ出す。押す前から出ていた 💬 も、押すと消える。
+  for (const release of ["pointerup", "pointercancel"] as const) {
+    test(`none while a pointer is pressed on the page, out once it is released (${release})`, async () => {
+      const { root } = await open(rows());
+      const text = instanceOf(
+        bubbleOf(root, ANSWER_UUID).querySelector("[data-comment-text]"),
+        HTMLElement,
+        "the response's text",
+      );
+      await act(() => {
+        text.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      });
+      await choose(text, "状態ファイル");
+      expect(choiceButtons(root)).toHaveLength(0);
+      await choose(text, "状態ファイルを書き直す");
+      expect(choiceButtons(root)).toHaveLength(0);
+      await act(() => {
+        text.dispatchEvent(new PointerEvent(release, { bubbles: true, cancelable: true }));
+      });
+      expect(choiceButtons(root)).toHaveLength(2);
+
+      await act(() => {
+        text.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      });
+      expect(choiceButtons(root)).toHaveLength(0);
+      await act(() => {
+        text.dispatchEvent(new PointerEvent(release, { bubbles: true, cancelable: true }));
+      });
+      expect(choiceButtons(root)).toHaveLength(2);
+    });
+  }
+
+  // 何を保証するか (DR-0062 §3): キーボードの選択 (Shift + 矢印等) はポインタを押していないので、
+  // 選んでいる途中も選択の変化で出し、選択が変われば付いて出たまま。選択が無くなれば消える。
+  test("a choice made by keys: the 💬 are out while it is being made, and go with it", async () => {
     const { root } = await open(rows());
     const text = instanceOf(
       bubbleOf(root, ANSWER_UUID).querySelector("[data-comment-text]"),
@@ -356,23 +391,13 @@ describe("choosing text in a bubble (DR-0062 §3)", () => {
       "the response's text",
     );
     await act(() => {
-      text.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
-    });
-    await choose(text, "状態ファイル");
-    expect(choiceButtons(root)).toHaveLength(2);
-    await choose(text, "状態ファイルを書き直す");
-    expect(choiceButtons(root)).toHaveLength(2);
-    await act(() => {
-      text.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true }));
-    });
-    expect(choiceButtons(root)).toHaveLength(2);
-
-    await act(() => {
       text.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Shift", shiftKey: true, bubbles: true }),
       );
     });
-    await choose(text, "起動手順");
+    await choose(text, "状態ファイル");
+    expect(choiceButtons(root)).toHaveLength(2);
+    await choose(text, "状態ファイルを書き直す");
     expect(choiceButtons(root)).toHaveLength(2);
 
     await act(() => {
@@ -380,6 +405,37 @@ describe("choosing text in a bubble (DR-0062 §3)", () => {
       document.dispatchEvent(new Event("selectionchange"));
     });
     expect(choiceButtons(root)).toHaveLength(0);
+  });
+
+  // 何を保証するか (DR-0062 §3): 💬 そのものの上で押した時は隠さない (隠すとクリックにならない)。
+  // 押している間に選択が解かれても (モバイルのタップ) 消えず、離してクリックすると選んだ時の引用で
+  // フォームが開く。
+  test("pressed on a 💬 itself: it stays, and the click opens the form on the choice", async () => {
+    const { root } = await open(rows());
+    const text = instanceOf(
+      bubbleOf(root, ANSWER_UUID).querySelector("[data-comment-text]"),
+      HTMLElement,
+      "the response's text",
+    );
+    await choose(text, "状態ファイル");
+    const button = choiceButtons(root)[1];
+    if (button === undefined) throw new Error("no 💬");
+    await act(() => {
+      button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    });
+    expect(choiceButtons(root)).toHaveLength(2);
+    await act(() => {
+      document.getSelection()?.removeAllRanges();
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(choiceButtons(root)).toHaveLength(2);
+    await act(() => {
+      button.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true }));
+    });
+    expect(choiceButtons(root)).toHaveLength(2);
+    await act(() => button.click());
+    const float = instanceOf(root.querySelector(".tl-comment-float"), HTMLElement, "the form");
+    expect(float.querySelector(".tl-comment-chosen")?.textContent).toBe("状態ファイル");
   });
 
   // 何を保証するか (DR-0062 §3): 選択の両方の端がどちらも同じ吹き出しの中にある時だけ出す。

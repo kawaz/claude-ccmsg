@@ -260,10 +260,12 @@ for (const engine of BROWSERS) {
       E2E_TIMEOUT_MS,
     );
 
-    // DR-0062 §3: the 💬 are out while the choice is in the bubble, while a
-    // drag is still making it too, and go when the choice does.
+    // DR-0062 §3: while the mouse's button is held (a drag still making the
+    // choice) the 💬 are not out, even with the choice in the bubble: they
+    // would be in the way of the drag. Once it is released they are out, 2,
+    // and go when the choice does.
     test(
-      "a drag in the response: the 💬 are out before the pointer is released",
+      "a drag in the response: no 💬 while the button is held, 2 once it is released",
       async () => {
         await page.evaluate(() => document.getSelection()?.removeAllRanges());
         const box = await page.evaluate(() => {
@@ -274,12 +276,25 @@ for (const engine of BROWSERS) {
         expect(box).not.toBeNull();
         if (box === null) return;
         const y = box.y + box.h / 2;
+        // Counts the changes the page hears of to a selection that chooses
+        // something (none before the drag: the selection was removed).
+        await page.evaluate(() => {
+          document.body.dataset.selectionChanges = "0";
+          document.addEventListener("selectionchange", () => {
+            if (document.getSelection()?.isCollapsed !== false) return;
+            const seen = Number(document.body.dataset.selectionChanges ?? "0");
+            document.body.dataset.selectionChanges = String(seen + 1);
+          });
+        });
         await page.mouse.move(box.x + 2, y);
         await page.mouse.down();
         await page.mouse.move(box.x + 60, y, { steps: 6 });
-        await page.locator(".tl-comment-choice").first().waitFor();
-        expect(await page.locator(".tl-comment-choice").count()).toBe(2);
+        // The drag has chosen text and the page has heard of it (a render
+        // after it is done before the next evaluate), yet no 💬 while held.
+        await page.waitForFunction(() => Number(document.body.dataset.selectionChanges ?? "0") > 0);
+        expect(await page.locator(".tl-comment-choice").count()).toBe(0);
         await page.mouse.up();
+        await page.locator(".tl-comment-choice").first().waitFor();
         expect(await page.locator(".tl-comment-choice").count()).toBe(2);
         await page.evaluate(() => document.getSelection()?.removeAllRanges());
         await page.locator(".tl-comment-choice").first().waitFor({ state: "detached" });

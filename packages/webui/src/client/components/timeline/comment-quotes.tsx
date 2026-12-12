@@ -501,21 +501,27 @@ export function SelectionToolbar() {
  * and `press` opens its form, the same from either.
  *
  * They are out while the page's selection chooses something that can be
- * commented on, whatever made it (a drag still going on, keys, a long press
- * and a phone's handles, a choice set by the page): each change of the
- * selection is read at once, and they move with it; the selection already
- * made when they mount (a choice kept across a change of tab) is read then
- * too. They are put again at
+ * commented on, whatever made it (a drag, keys, a long press and a phone's
+ * handles, a choice set by the page): each change of the selection is read at
+ * once, and they move with it; the selection already made when they mount (a
+ * choice kept across a change of tab) is read then too. They are put again at
  * once as what they are in scrolls and the screen changes size.
+ *
+ * While a pointer (a mouse's button, a finger) is pressed on the page, from
+ * its pointerdown to its pointerup or pointercancel, they are not out: they
+ * would be in the way of a drag still making the choice. Once it is released
+ * they are out by the choice then made. Keys press no pointer, so a choice
+ * made by keys brings them out while it is being made.
  *
  * Design rationale: placed by script from the choice's boxes, not by CSS
  * anchor positioning, which anchors to elements and not to a Range.
  *
- * Pressing one keeps the choice: its pointerdown takes no default (the press
- * moves no focus nor selection where it can), and while it is pressed a
- * change of the selection (a phone's tap clears it first) does not take them
- * away. The choice is the one read when it was made, so the press uses it
- * whatever the selection is by then.
+ * Pressing one keeps them and the choice: a press on them does not hide
+ * them (it would be no click then), its pointerdown takes no default (the
+ * press moves no focus nor selection where it can), and while it is pressed
+ * a change of the selection (a phone's tap clears it first) does not take
+ * them away. The choice is the one read when it was made, so the press uses
+ * it whatever the selection is by then.
  *
  * While the form a press opened is open (`formKey` is the key `press`
  * returned), they are not out for the choice it was opened on: not even when
@@ -542,12 +548,22 @@ export function ChoiceButtons<T extends { range: Range }>({
     opened !== null &&
     opened.key === formKey &&
     sameRange(opened.range, chosen.range);
+  // What a pointer (a mouse's button, a finger) is pressed on, from its
+  // pointerdown to its pointerup or pointercancel (null: none pressed).
+  const [held, setHeld] = useState<"page" | "button" | null>(null);
+  const shown = chosen !== null && !writing && held !== "page";
   const startRef = useRef<HTMLButtonElement | null>(null);
   const endRef = useRef<HTMLButtonElement | null>(null);
-  const pressing = useRef(false);
   const selectionChanged = useEffectEvent(() => {
-    if (pressing.current) return;
+    if (held === "button") return;
     setChosen(read());
+  });
+  const pressed = useEffectEvent((event: PointerEvent) => {
+    const on = event.target;
+    const onButton =
+      on instanceof Node &&
+      (startRef.current?.contains(on) === true || endRef.current?.contains(on) === true);
+    setHeld(onButton ? "button" : "page");
   });
   const putNow = useEffectEvent(() => {
     if (chosen === null) return;
@@ -558,12 +574,11 @@ export function ChoiceButtons<T extends { range: Range }>({
 
   useEffect(() => {
     const doc = document;
-    const released = () => {
-      pressing.current = false;
-    };
+    const released = () => setHeld(null);
     const viewport = doc.defaultView?.visualViewport;
     doc.addEventListener("selectionchange", selectionChanged);
     doc.addEventListener("scroll", putNow, true);
+    doc.addEventListener("pointerdown", pressed, true);
     doc.addEventListener("pointerup", released, true);
     doc.addEventListener("pointercancel", released, true);
     doc.defaultView?.addEventListener("resize", putNow);
@@ -575,6 +590,7 @@ export function ChoiceButtons<T extends { range: Range }>({
     return () => {
       doc.removeEventListener("selectionchange", selectionChanged);
       doc.removeEventListener("scroll", putNow, true);
+      doc.removeEventListener("pointerdown", pressed, true);
       doc.removeEventListener("pointerup", released, true);
       doc.removeEventListener("pointercancel", released, true);
       doc.defaultView?.removeEventListener("resize", putNow);
@@ -582,9 +598,9 @@ export function ChoiceButtons<T extends { range: Range }>({
       viewport?.removeEventListener("scroll", putNow);
     };
   }, []);
-  useLayoutEffect(() => putNow(), [chosen, writing]);
+  useLayoutEffect(() => putNow(), [chosen, shown]);
 
-  if (chosen === null || writing) return null;
+  if (chosen === null || !shown) return null;
   const label = "選んだ箇所にコメントする";
   const button = (ref: Ref<HTMLButtonElement>) => (
     <button
@@ -594,12 +610,9 @@ export function ChoiceButtons<T extends { range: Range }>({
       aria-label={label}
       title={label}
       aria-haspopup="dialog"
-      onPointerDown={(event) => {
-        event.preventDefault();
-        pressing.current = true;
-      }}
+      onPointerDown={(event) => event.preventDefault()}
       onClick={() => {
-        pressing.current = false;
+        setHeld(null);
         setOpened({ key: press(chosen), range: chosen.range });
       }}
     />

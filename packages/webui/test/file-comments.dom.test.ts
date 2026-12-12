@@ -4,7 +4,9 @@
 //   - Files のソース表示でテキスト選択すると 💬 ボタンが選択の両方の端に 1 つずつ (2 つ) 出、どちらの
 //     クリックでも同じパス・行番号・引用付きフォームが開く。
 //     保存時の comment_add は cwd 相対パス・source・引用・前後コンテキスト・行/列・行テキストの file アンカー
-//   - 💬 は今の選択で決まり、選択の両方の端が本文の中にある間は (選んでいる途中も) 出す。💬 から開いた
+//   - 💬 は今の選択で決まり、選択の両方の端が本文の中にある間は出す。ただしマウスのボタンや指を押している間
+//     (pointerdown から pointerup / pointercancel まで) は出さず、離すと出す (💬 そのものの上で押した時は
+//     隠さず、クリックでフォームが開く)。キーボードの選択は選んでいる途中も出す。💬 から開いた
 //     フォームが開いている間はその選択に出さず、閉じたら残っている選択にすぐ出す
 //   - 行番号のみの選択ではボタンを出さない (対象は本文テキストのみ)
 //   - md プレビュー選択時は preview アンカーとなり、行範囲は対応する md ブロックの開始〜終了行 (列なし)
@@ -341,6 +343,84 @@ describe("a comment on a quote in a file's source", () => {
     expect(choiceButton()).toBeNull();
   });
 
+  // 何を保証するか (DR-0062 §3): マウスのボタンや指を押している間 (pointerdown から pointerup /
+  // pointercancel まで) は、選択が本文の中にあっても 💬 を出さない (ドラッグで選んでいる途中の
+  // 邪魔になるため)。離すと、その時の選択に 2 つ出す。押す前から出ていた 💬 も、押すと消える。
+  for (const release of ["pointerup", "pointercancel"] as const) {
+    test(`none while a pointer is pressed on the page, out once it is released (${release})`, async () => {
+      const { root } = await open();
+      const body = element(root.querySelector(".viewer-body"), "the source");
+      await act(() => {
+        body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      });
+      await choose(body, "順を決める");
+      expect(choiceButtons()).toHaveLength(0);
+      await choose(body, "起動の順を決める");
+      expect(choiceButtons()).toHaveLength(0);
+      await act(() => {
+        body.dispatchEvent(new PointerEvent(release, { bubbles: true, cancelable: true }));
+      });
+      expect(choiceButtons()).toHaveLength(2);
+
+      await act(() => {
+        body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      });
+      expect(choiceButtons()).toHaveLength(0);
+      await act(() => {
+        body.dispatchEvent(new PointerEvent(release, { bubbles: true, cancelable: true }));
+      });
+      expect(choiceButtons()).toHaveLength(2);
+    });
+  }
+
+  // 何を保証するか (DR-0062 §3): キーボードの選択 (Shift + 矢印等) はポインタを押していないので、
+  // 選んでいる途中も選択の変化で出し、選択が変われば付いて出たまま。選択が無くなれば消える。
+  test("a choice made by keys: the 💬 are out while it is being made, and go with it", async () => {
+    const { root } = await open();
+    const body = element(root.querySelector(".viewer-body"), "the source");
+    await act(() => {
+      body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Shift", shiftKey: true, bubbles: true }),
+      );
+    });
+    await choose(body, "順を決める");
+    expect(choiceButtons()).toHaveLength(2);
+    await choose(body, "起動の順を決める");
+    expect(choiceButtons()).toHaveLength(2);
+    await act(() => {
+      document.getSelection()?.removeAllRanges();
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(choiceButtons()).toHaveLength(0);
+  });
+
+  // 何を保証するか (DR-0062 §3): 💬 そのものの上で押した時は隠さない (隠すとクリックにならない)。
+  // 押している間に選択が解かれても (モバイルのタップ) 消えず、離してクリックすると選んだ時の引用で
+  // フォームが開く。
+  test("pressed on a 💬 itself: it stays, and the click opens the form on the choice", async () => {
+    const { root } = await open();
+    const body = element(root.querySelector(".viewer-body"), "the source");
+    await choose(body, "順を決める");
+    const button = choiceButtons()[1];
+    if (button === undefined) throw new Error("no 💬");
+    await act(() => {
+      button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    });
+    expect(choiceButtons()).toHaveLength(2);
+    await act(() => {
+      document.getSelection()?.removeAllRanges();
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(choiceButtons()).toHaveLength(2);
+    await act(() => {
+      button.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true }));
+    });
+    expect(choiceButtons()).toHaveLength(2);
+    await act(() => button.click());
+    const head = element(document.querySelector(".tl-comment-float-header"), "the form's head");
+    expect(head.querySelector(".tl-comment-chosen")?.textContent).toBe("順を決める");
+  });
+
   test("a comment is found again by its text after lines moved, with a 💬 in a layer of its own", async () => {
     // Kept when 「起動の順を決める。」 was line 3.
     const moved = comment("c1111", {
@@ -476,9 +556,9 @@ describe("a comment on a quote in a file's markdown preview", () => {
   });
 
   // 何を保証するか (DR-0062 §3): 💬 を出すかは今の選択で決まる。選択の両方の端がプレビューの中に
-  // あれば、押したまま選んでいる途中 (drag) でも出す。プレビューとその外 (表示の切り替えのタブ) に
+  // あれば出す (押している間は出さず、離すと出す)。プレビューとその外 (表示の切り替えのタブ) に
   // またがる選択、プレビューの外だけの選択には出さない。
-  test("the 💬 are out while the choice is in the preview, while it is being made too; none from it out of it", async () => {
+  test("the 💬 are out once the choice is made in the preview; none from it out of it", async () => {
     const { root } = await open();
     const previewTab = [...root.querySelectorAll(".viewer-mode-btn")].find(
       (tab) => tab.textContent === "プレビュー",
@@ -490,7 +570,7 @@ describe("a comment on a quote in a file's markdown preview", () => {
       preview.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
     });
     await choose(preview, "片付け");
-    expect(choiceButtons()).toHaveLength(2);
+    expect(choiceButtons()).toHaveLength(0);
     await act(() => {
       preview.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true }));
     });
