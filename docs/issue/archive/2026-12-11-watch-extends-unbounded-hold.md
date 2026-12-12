@@ -1,8 +1,10 @@
 ---
 title: watch の extends.before / after を大きくすると、子プロセスと module が保持する message の数に上限が無い
-status: open
+status: discarded
 category: design
 created: 2026-12-11
+close_reason: discarded
+close_ref: kawaz 2026-12-12 不要
 ---
 
 # watch の extends.before / after を大きくすると、子プロセスと module が保持する message の数に上限が無い

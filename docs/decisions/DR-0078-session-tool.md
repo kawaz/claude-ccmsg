@@ -48,6 +48,7 @@ type SessionArgs =
 - `resume`: 止まっているセッションを sid で開く (`claude --resume <session_id>` 相当)
 - `restart`: 動いているセッションを止めて同じ sid で開き直す。止め方は daemon の `session_restart` (DR-0028) と同じ。model / effort は変えない (kawaz: effort を上げて逃げる・model を変えてキャッシュを捨てる、をさせないため)
 - `stop`: セッションを止める。止め方は daemon の `session_kill` と同じで、SIGKILL への切り替えは持たない
+- `resume` / `restart` / `stop` の `session_id` は省略できない。自分を対象にする時も自分の id を書く (kawaz 2026-12-12)
 
 ### 2. tool `launch` は無くす
 

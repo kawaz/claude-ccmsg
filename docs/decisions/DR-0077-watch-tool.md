@@ -749,7 +749,7 @@ issue の議論で退けたもの。
 - 破滅的なバックトラックを起こす正規表現の評価は、Bun 1.4.4 では約 400 ms で打ち切られ、例外を投げずに「一致しない」を返す (実測、[issue 2026-12-11-watch-regex-hangs-shared-child](../issue/2026-12-11-watch-regex-hangs-shared-child.md))。打ち切られた `patterns` / `ignores` は黙って正しく働かず、利用者には分からない。watch の子プロセスは module の 1 回の読み込みに 1 つで全部の登録を扱う (W17) ため、評価の間は同じセッションの他の登録の区切り・判定・通知と `cmd` の停止が待たされる。module と他の tool は止まらない。対策は入れていない
 - `match` の判定は message の先頭 5 MiB で行う (W23)。5 MiB より後ろだけが変わった message は、変化として選ばれない
 - module が通知を閉じてから、子が `sent` を受けるまでの間に子が書いたそのまとまりの after は捨てられ、以後の before にも入らない。同じ間に選ばれた `joins` の message は before を持たない新しい通知になる (W24)
-- `extends.before` / `extends.after` に上限は無く、大きくすると子と module が保持する message の数も増える
+- `extends.before` / `extends.after` に上限は無く、大きくすると子と module が保持する message の数も増える。上限は設けない (kawaz 2026-12-12)
 - 登録を結び付けるプロセスは、DR-0071 §4 の確認 (プロセスの開始が `sessions/<pid>.json` の `startedAt` より後なら、同じ pid の終わったプロセスの記録とみなして使わない) を通った pid と `startedAt` の組である。同じ pid が別の Claude Code のプロセスに使われた時は別の持ち主になる。Claude Code でないプロセスに使われた時は、そのプロセスが生きている間、終わったプロセスの登録と出力のファイルが終了と判定されずに残る (登録を実行する module は居ないため、`status` に出るだけで何も実行されない)
 - `owner: "session_proc"` の登録の中身は daemon のメモリにのみある (保存するのは実行している run だけ)。daemon が居ない間に module が読み込み直されると (plugin の hot reload)、登録は module からも daemon からも消え、再開されない
 - daemon は op の旧名 `agy_wake` を受けず、`conversation_wake` への改名と再起動を伝えて断る (protocol の `RETIRED_OPS`、v0.517.0)。旧名を送る段 3 より前の版 (v0.511.0 以前の plugin) の module のセッションでは、agy の応答を足した後に止まった本体が起きない (応答は会話に残り、次の入力の後に読まれる) ため、再起動が必要
