@@ -41,6 +41,4 @@
 v0.528.0 で DR-0077 と実装に入っている。違えば直す。
 
 - [x] b: after を足している間に別の message が選ばれたら、同じ通知に足して残りの after を数え直す (grep -A と同じく 1 つのまとまりにする)
-- [ ] c: `extends.after` が 1 以上で `debounce.wait` が 0 の登録は、登録の時点で断る (待ちが無いと after を足す前に送ってしまうため)
-- [ ] d: `extends.before` は同じ実行の中だけで数え、前の通知に入れた message は含めない
-- [ ] e: `scopes` があってどれも一致しない message は選ばず、比べる相手も変えない
+- [x] d: `extends.before` は同じ実行の中だけで数え、前の通知に入れた message は含めない
