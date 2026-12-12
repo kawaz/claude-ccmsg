@@ -115,23 +115,9 @@ GFM の autolink literal (`micromark-extension-gfm-autolink-literal` + `mdast-ut
 - 相対パス (`docs/x.md`) は `and/or`・`I/O`・日付と区別できないため地の文では探さず、inline code と太字でのみ検出する
 - リンクラベル内やファイルリンク化された太字内では `<a>` 入れ子を防ぐためリンク化しない
 
-### 9. Timeline の項目の中で始まった選択は、その項目の外へ広げない [kawaz 経由]
+### 9. Timeline の中の選択はブラウザの既定のままにする [kawaz 経由]
 
-コードのコピー時に選択範囲が隣項目やバブル外へ広がる問題 (特にタッチ端末のハンドル操作) を防ぐため、項目内で開始した選択はその項目に閉じ込める。
-
-- **項目の優先順**: コード塊 (`pre`) > inline code (`.md-inline-code`) > 吹き出し本文 (`.tl-bubble-body`) > thinking 本文 > 吹き出し外の発言 (`.tl-text`)。コード外 (本文) から始めた選択はコードを含めて本文内に閉じ込める。項目外 (fold 見出し等) からの選択は閉じ込めない
-- **`user-select: contain` が使えない確認結果** [提案、2026-10-21 確認]:
-
-| 確認先 | 結果 |
-|---|---|
-| MDN `user-select` | 「`contain` を実装しているブラウザは無い」と明記 |
-| MDN browser-compat-data (`css.properties.user-select`) | `all` / `auto` / `none` / `text` のみで `contain` 不在 |
-| Chrome 155 / Chrome Beta 157 / WebKit 26.6 (playwright 実測) | `CSS.supports("user-select", "contain")` は `false`、`pre` 内からの drag 選択が外段落まで伸びる |
-
-- **代替実装 (`useSelectionContainment.ts`)**: 選択が広がり始めた時点で `:root[data-select-contained]` と `[data-select-host]` により対象項目以外を `user-select: none` にする
-  - 閉じ込め先は `selectstart` で確定し、属性を付与するのは押下中の最初の `pointermove` または非折りたたみ選択になった時点 (ダブルクリック・長押し・Shift+矢印) に限る。単なるクリック (fold 見出し等) で付けないのは、`:root` の `user-select` 切替が文書全体の再スタイル計算を誘発し 2 Timeline 表示時に 1 回 100ms 超かかるためである
-  - 選択端の計算自体はブラウザに委ね、JS は属性の付け外しのみ行う (`selectionchange` で端を書き戻すとタッチハンドルと競合するため)。項目外の押下時および非押下での選択解除時に閉じ込めを外す
-- **実機確認と保留**: Chrome / WebKit でマウス drag (7 方向) の閉じ込め、および Chrome Pixel エミュレーションでの長押し起動を確認済み。タッチハンドルの drag はエミュレーション不可のため実機未確認 [保留]。`user-select: contain` 実装後に置き換える
+選択の端を置ける範囲を項目 (コードの塊・吹き出しの本文など) の中に限る処理は入れない。その振る舞いに当たる CSS の `user-select: contain` を実装したブラウザは無く、代わりに `:root` の `user-select` を JS で切り替える方式は、切り替えが 1 回ずれるだけで文書全体が選択できなくなり、選択の解除もできなくなる。コードをコピーする道はコピーボタン (§10) が持つ。
 
 ### 10. コードにコピーボタンを添える [kawaz 経由]
 
