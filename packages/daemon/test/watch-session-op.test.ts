@@ -28,6 +28,8 @@
 //     には、セッションの待機の登録を渡さない。2.46 以上の run が名乗ると、そちらへ渡す
 //   - 同じプロセスの module が 2.46 より前の版に読み込み直されても、前の run の登録をその run に
 //     渡さず (watch.start を書かない)、2.46 以上の run が名乗ると watch.start で渡す
+//   - extends.after が 1 以上で debounce.wait が 0 の登録は、2.49 より前の run には (他のプロセスでも
+//     同じプロセスの読み込み直しでも) 渡さず、2.49 以上の run が名乗ると渡す
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -334,6 +336,86 @@ describe("modules of an earlier protocol", () => {
       await first.close();
       await old.close();
       await fresh.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+describe("a registration with after and no debounce wait, and modules before 2.49", () => {
+  const AFTER: WatchSpec = {
+    ...SPEC,
+    message: { boundary: "line", match: { patterns: ["E"], extends: { after: 2 } } },
+  };
+
+  test("the session's parked one is not given to a run of 2.48; one of 2.49 takes it", async () => {
+    const ctx = await startInProcessDaemon();
+    const files = sessionFiles(ctx.base);
+    const firstStart = files.write(process.pid);
+    const first = openPipe(ctx.daemon.paths.stateDir);
+    const old = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    const fresh = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await first.ask(files.name("a1"));
+      const id = String((await first.ask({ op: "watch_run", spec: AFTER, cwd: "/w" })).id);
+      await first.close();
+      firstEnded(ctx, firstStart);
+      files.write(old.pid);
+      expect((await old.ask(files.name("o1", { major: 2, minor: 48 }))).ok).toBe(true);
+      endWatchesOfEndedProcesses(ctx.daemon, []);
+      expect(ctx.daemon.watches.get(id)).toBeUndefined();
+      const saved = savedOf(ctx);
+      expect(saved).toMatchObject({ watches: [{ record: { id } }] });
+      expect(JSON.stringify(saved)).not.toContain('"runner"');
+      const freshStart = files.write(fresh.pid);
+      expect((await fresh.ask(files.name("f1", { major: 2, minor: 49 }))).ok).toBe(true);
+      const start = await answerNext(fresh, "watch.start", "started");
+      expect(start).toMatchObject({ record: { id, dir: dirOf(ctx, fresh.pid, freshStart) } });
+    } finally {
+      await first.close();
+      await old.close();
+      await fresh.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("a load of the module again at 2.48 is not given the process's one; a later load of 2.49 is, and 2.48 takes one without after", async () => {
+    const ctx = await startInProcessDaemon();
+    const files = sessionFiles(ctx.base);
+    files.write(process.pid);
+    const a1 = openPipe(ctx.daemon.paths.stateDir);
+    const a2 = openPipe(ctx.daemon.paths.stateDir);
+    const a3 = openPipe(ctx.daemon.paths.stateDir);
+    try {
+      await a1.ask(files.name("a1"));
+      const spec: WatchSpec = { ...AFTER, owner: "session_proc" };
+      const id = String((await a1.ask({ op: "watch_run", spec, cwd: "/w" })).id);
+      const plain: WatchSpec = { description: "p", cmd: "date", restart: { every: "5m" } };
+      const plainId = String((await a1.ask({ op: "watch_run", spec: plain, cwd: "/w" })).id);
+      expect((await a2.ask(files.name("a2", { major: 2, minor: 48 }))).ok).toBe(true);
+      expect(await answerNext(a2, "watch.start", "started")).toMatchObject({
+        record: { id: plainId },
+      });
+      endWatchesOfEndedProcesses(ctx.daemon, []);
+      expect(ctx.daemon.watches.get(id)).toBeUndefined();
+      expect(ctx.daemon.watches.get(plainId)?.runner.runId).toBe("a2");
+      expect((await a3.ask(files.name("a3", { major: 2, minor: 49 }))).ok).toBe(true);
+      const starts = [
+        await answerNext(a3, "watch.start", "started"),
+        await answerNext(a3, "watch.start", "started"),
+      ];
+      const started = starts.map((start) =>
+        typeof start.record === "object" && start.record !== null && "id" in start.record
+          ? start.record.id
+          : undefined,
+      );
+      expect(started).toHaveLength(2);
+      expect(started).toContain(id);
+      expect(started).toContain(plainId);
+      expect(ctx.daemon.watches.get(id)?.runner.runId).toBe("a3");
+    } finally {
+      await a1.close();
+      await a2.close();
+      await a3.close();
       await stopInProcessDaemon(ctx);
     }
   });

@@ -23,7 +23,7 @@
 //   - 同じ cwd の新しいセッションが 2 つある時は、それぞれの期限で移り、期限を過ぎたものが複数なら
 //     最も新しいセッションへ移す
 //   - 別の cwd のセッション、登録より前に起動したセッション、同じセッションの後から起動した
-//     プロセス (§9) には、移さず何も足さない
+//     プロセス (§9)、その登録を受けない module のセッション (takes が false) には、移さず何も足さない
 //   - 待ちの期限は、module の読み込み直しと daemon の作り直しで延びず、予告と一覧も繰り返さない
 //   - until を過ぎた登録は移さず、待機のものは消す
 //   - 移した先に開始を頼めなかった登録は、そのプロセスのための待機になり他へ移らない。そのプロセス
@@ -83,7 +83,7 @@ function dirOf(runner: WatchRunner): string {
 }
 
 function live(runner: WatchRunner, cwd: string = CWD): WatchLiveRun {
-  return { runner, cwd };
+  return { runner, cwd, takes: () => true };
 }
 
 const ACTIVE = (): WatchActivity => "recent";
@@ -185,6 +185,16 @@ describe("a new session of the cwd", () => {
     // It does not move back to the older session.
     clock.at = 100_000;
     expect(r.handOffByCwd(runs, ACTIVE)).toEqual({ moves: [], notes: [] });
+  });
+
+  test("a session whose module does not take it is given nothing and told nothing; the newest that takes it is", () => {
+    const { r, clock, record } = registered();
+    clock.at = 20_000;
+    const refuses: WatchLiveRun = { ...live(N2), takes: () => false };
+    const { moves, notes } = r.handOffByCwd([live(P), live(N), refuses], ACTIVE);
+    expect(moves.map((m) => m.entry.runner)).toEqual([N]);
+    expect(notes.some((n) => n.to === N2)).toBe(false);
+    expect(r.get(record.id)?.runner).toEqual(N);
   });
 
   test("the session that runs it is not told ahead when it did not work lately", () => {

@@ -23,6 +23,8 @@
 //   - daemon を起こし直しても、属する cwd と見つけたセッションが戻り、一覧と予告を繰り返さない
 //   - 名乗りの protocol が 2.46 より前の module (message.match / message.buffer を読めない) の run
 //     には、移さず何も足さない。2.46 以上の run が名乗ると、そちらへ移る
+//   - extends.after が 1 以上で debounce.wait が 0 の登録は、2.49 より前の run には移さず何も足さない。
+//     2.49 以上の run が名乗ると、そちらへ移る
 //   - 登録ごとの daemon の仕事 (移動の停止と開始、開始し直し) は順に行う。移動元の watch.stop の
 //     返事を待つ間に、(a) その登録が abort されたら移動先で開始しない、(b) 次の移動が決まったら
 //     前の移動先では開始せず次の移動先で開始する、(c) 移動先が終わって移動元へ戻ったら、移動元へは
@@ -425,6 +427,45 @@ describe('owner "cwd"', () => {
       expect(ctx.daemon.watches.ofCwd(s.place)).toMatchObject([{ record: { id } }]);
       const thirdStart = s.write(third.pid, S3);
       await third.ask(s.name(S3, "c1"));
+      const [start] = await third.nextOf("watch.start");
+      expect(start).toMatchObject({
+        record: { id, session_id: S3, dir: dirOf(ctx, third.pid, thirdStart) },
+      });
+      await third.nextOf("watch.note");
+      endWatchesOfEndedProcesses(ctx.daemon, []);
+      expect(old.requests).toEqual([]);
+    } finally {
+      await first.close();
+      await old.close();
+      await third.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("one with after and no debounce wait is given nothing to a run of 2.48, and moves to one of 2.49", async () => {
+    const ctx = await startInProcessDaemon();
+    const s = sessions(ctx.base);
+    const firstStart = s.writeThis(S1);
+    const first = openPipe(ctx.daemon.paths.stateDir);
+    const old = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    const third = openPipe(ctx.daemon.paths.stateDir, { viaShell: true });
+    try {
+      await first.ask(s.name(S1, "a1"));
+      const spec: WatchSpec = {
+        ...specOf("0ms"),
+        message: { boundary: "line", match: { patterns: ["E"], extends: { after: 1 } } },
+      };
+      const run = await first.ask({ op: "watch_run", spec, cwd: s.cwd });
+      expect(run).toMatchObject({ ok: true });
+      const id = String(run.id);
+      s.write(old.pid, S2);
+      expect((await old.ask(s.name(S2, "b1", { major: 2, minor: 48 }))).ok).toBe(true);
+      await first.close();
+      endWatchesOfEndedProcesses(ctx.daemon, [{ pid: process.pid, startedAt: firstStart + 1 }]);
+      expect(ctx.daemon.watches.get(id)).toBeUndefined();
+      expect(ctx.daemon.watches.ofCwd(s.place)).toMatchObject([{ record: { id } }]);
+      const thirdStart = s.write(third.pid, S3);
+      await third.ask(s.name(S3, "c1", { major: 2, minor: 49 }));
       const [start] = await third.nextOf("watch.start");
       expect(start).toMatchObject({
         record: { id, session_id: S3, dir: dirOf(ctx, third.pid, thirdStart) },

@@ -58,6 +58,7 @@ import {
   type WatchRecord,
   type WatchStatus,
   WatchStatusSchema,
+  watchPlanOf,
   watchSpecProblem,
   watchStatusOf,
   otherMajorCcmsgVersion,
@@ -3937,7 +3938,7 @@ async function nameModuleRun(
   // of the agents poll tells.
   daemon.agentsRound?.live.add(run.sid);
   void refreshProcessEnded(daemon.sessionStatus, daemon.sessions, daemon.log);
-  void startMovedWatches(daemon, runner, takesWatches(req.protocol));
+  void startMovedWatches(daemon, runner, req.protocol);
   handOverCwdWatches(daemon);
   // Asked at every name (DR-0071 Q5): a daemon started again has none of the
   // facts the module sent before.
@@ -4172,18 +4173,18 @@ async function stopWatch(
 
 /** The module run `runner` was named, or is a run a parked registration
  * may go to: the registrations its process ran under an earlier load of the
- * module, and the parked ones it takes (movedTo, none when its module does
- * not take them, takesWatches), are its now, and it is asked to start each
+ * module, and the parked ones it takes (movedTo, those its module of
+ * `protocol` takes, takesWatch), are its now, and it is asked to start each
  * (watch.start, §18). One it could not be asked of is parked again, for the
  * next name or the next round of the agents poll. */
 async function startMovedWatches(
   daemon: Daemon,
   runner: WatchRunner,
-  takesParked: boolean,
+  protocol: ProtocolVersion | undefined,
 ): Promise<void> {
   await Promise.all(
     daemon.watches
-      .movedTo(runner, { takesParked })
+      .movedTo(runner, { takes: (record) => takesWatch(protocol, record) })
       .map((entry) =>
         queueWatchOp(daemon, entry.record.id, () => startWatchIn(daemon, runner, entry.record.id)),
       ),
@@ -4266,6 +4267,26 @@ function activityOf(daemon: Daemon, sid: string): WatchActivity {
  * watch.stop's `"moved"` and watch.note (§18). */
 const WATCH_MODULE_PROTOCOL = { major: 2, minor: 46 } as const;
 
+/** The first protocol whose module takes a registration with
+ * `extends.after` and no debounce wait: it adds the after of the read the
+ * selected message was cut in (`match.after_in_read`, `after_end`, §15).
+ * One of an earlier protocol would send the notice without them. */
+const WATCH_AFTER_IN_READ_PROTOCOL = { major: 2, minor: 49 } as const;
+
+/** Whether a module that named `protocol` may take `record`, a registration
+ * it did not make itself (W25): it takes watches (takesWatches), and, when
+ * `record` has after with no debounce wait, it is of
+ * WATCH_AFTER_IN_READ_PROTOCOL or later. */
+function takesWatch(protocol: ProtocolVersion | undefined, record: WatchRecord): boolean {
+  if (!takesWatches(protocol) || protocol === undefined) return false;
+  const { match } = watchPlanOf(record.spec, record.registered_at);
+  if (match.after === 0 || !match.after_in_read) return true;
+  return (
+    protocol.major === WATCH_AFTER_IN_READ_PROTOCOL.major &&
+    protocol.minor >= WATCH_AFTER_IN_READ_PROTOCOL.minor
+  );
+}
+
 /** Whether a module that named `protocol` may take a registration it did
  * not make itself. One of an earlier version refuses a record whose spec
  * has `match` or `buffer` (its schema does not know them), and the
@@ -4291,10 +4312,11 @@ function handOverCwdWatches(daemon: Daemon): void {
   for (const conn of daemon.connections) {
     const runner = conn.moduleRun;
     if (runner === undefined || !daemon.watches.isCurrent(runner)) continue;
-    if (!takesWatches(conn.sessionProtocol)) continue;
+    const protocol = conn.sessionProtocol;
+    if (!takesWatches(protocol)) continue;
     if (liveRunOf(daemon, runner) === undefined) continue;
     const cwd = moduleCwdOf(conn);
-    if (cwd !== "") runs.push({ runner, cwd });
+    if (cwd !== "") runs.push({ runner, cwd, takes: (record) => takesWatch(protocol, record) });
   }
   const round = daemon.watches.handOffByCwd(runs, (sid) => activityOf(daemon, sid));
   for (const move of round.moves) void moveWatch(daemon, move);
@@ -4382,16 +4404,16 @@ export function endWatchesOfEndedProcesses(daemon: Daemon, rows: readonly Listed
  * that may. */
 function handOverParkedWatches(daemon: Daemon): void {
   for (const sid of daemon.watches.parkedSessions()) {
-    const runners: WatchRunner[] = [];
+    const runners: { runner: WatchRunner; protocol: ProtocolVersion | undefined }[] = [];
     for (const conn of daemon.connections) {
       const runner = conn.moduleRun;
       if (runner?.sid !== sid || !daemon.watches.isCurrent(runner)) continue;
       if (!takesWatches(conn.sessionProtocol)) continue;
       if (liveRunOf(daemon, runner) === undefined) continue;
-      runners.push(runner);
+      runners.push({ runner, protocol: conn.sessionProtocol });
     }
-    runners.sort((a, b) => a.owner.startedAt - b.owner.startedAt);
-    for (const runner of runners) void startMovedWatches(daemon, runner, true);
+    runners.sort((a, b) => a.runner.owner.startedAt - b.runner.owner.startedAt);
+    for (const { runner, protocol } of runners) void startMovedWatches(daemon, runner, protocol);
   }
 }
 

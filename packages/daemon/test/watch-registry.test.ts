@@ -8,9 +8,9 @@
 //     他のプロセスが実行している id は受けない。終わりの報告で消す
 //   - 同じプロセスの別の run (module の読み込み直し) が名乗ると、登録はその run に移り、
 //     開始を伝える対象になる。同じ run の名乗り直しでは移らない
-//   - 読み込み直した run の module が登録を受けない版 (takesParked が false) なら、登録は
+//   - 読み込み直した run の module が登録を受けない版 (takes が false) なら、登録は
 //     そのプロセスのための待機になり、受ける版の run が名乗ると渡る。待機のままそのプロセスが
-//     終わると、通常の終了の判定に乗る
+//     終わると、通常の終了の判定に乗る。takes は登録ごとに判定し、受ける登録だけが渡る
 //   - プロセスの終了は、一覧に開始時刻ごと載っていないことと、pid が生きていないか別の
 //     開始時刻で載っていることで判定する。生きていて一覧に無いだけでは終了としない
 //   - 出力のファイルのディレクトリは、終了の時刻を記録に書いてから 1 時間後に消える。
@@ -100,7 +100,7 @@ describe("WatchRegistry", () => {
     const r = registry();
     r.register(SPEC, "/w", "/s", A);
     const A3: WatchRunner = { ...A, runId: "r3" };
-    expect(r.movedTo(A2, { takesParked: false })).toEqual([]);
+    expect(r.movedTo(A2, { takes: () => false })).toEqual([]);
     expect(r.get("w1")).toBeUndefined();
     // Held for the process: it still holds its session.
     expect(r.otherHolder(B)).toBeUndefined();
@@ -110,9 +110,30 @@ describe("WatchRegistry", () => {
     // Waiting when the process ends: a session_proc one ends with it.
     const other = registry();
     other.register(SPEC, "/w", "/s", A);
-    other.movedTo(A2, { takesParked: false });
+    other.movedTo(A2, { takes: () => false });
     expect(other.processEnded(A.owner).map((e) => e.record.id)).toEqual(["w1"]);
     expect(other.movedTo(A3)).toEqual([]);
+  });
+
+  test("takes is asked of each registration: the ones the run takes go to it, the others wait for the process", () => {
+    const r = registry();
+    const kept = r.register(SPEC, "/w", "/s", A);
+    const held = r.register({ ...SPEC, description: "held" }, "/w", "/s", A);
+    const A3: WatchRunner = { ...A, runId: "r3" };
+    const notHeld = (record: WatchRecord): boolean => record.id !== held.id;
+    expect(r.movedTo(A2, { takes: notHeld }).map((e) => e.record.id)).toEqual([kept.id]);
+    expect(r.get(held.id)).toBeUndefined();
+    // A later run that does not take it either leaves it waiting.
+    expect(r.movedTo(A3, { takes: notHeld }).map((e) => e.record.id)).toEqual([kept.id]);
+    expect(r.get(held.id)).toBeUndefined();
+    const A4: WatchRunner = { ...A, runId: "r4" };
+    expect(
+      r
+        .movedTo(A4)
+        .map((e) => e.record.id)
+        .sort(),
+    ).toEqual([kept.id, held.id].sort());
+    expect(r.get(held.id)?.runner).toEqual(A4);
   });
 
   test("a report of the load replaced, on its way as the new load named itself, is not taken", () => {

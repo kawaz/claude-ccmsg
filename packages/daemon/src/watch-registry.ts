@@ -145,10 +145,13 @@ interface Parked {
 }
 
 /** A run that may take an `owner: "cwd"` registration: the current run of
- * its process on a live pipe, and the location it named (realpath'd). */
+ * its process on a live pipe, the location it named (realpath'd), and which
+ * registrations its module takes (the server's takesWatch: one of an
+ * earlier protocol does not take every one). */
 export interface WatchLiveRun {
   readonly runner: WatchRunner;
   readonly cwd: string;
+  readonly takes: (record: WatchRecord) => boolean;
 }
 
 /** A text for the daemon to add to the conversation of the session of `to`
@@ -621,15 +624,15 @@ export class WatchRegistry {
    * now. A parked one of its session whose `until` passed is dropped
    * instead. Those its own run runs already are left: the module goes on
    * with them and reports them again. A restored hold of its process under
-   * another run goes: that load's registrations went with it. A run whose
-   * module does not take a registration it did not make (`takesParked`
-   * false: one of an earlier protocol, the server's takesWatches) is given
-   * none: those its process ran under another run are parked held for its
-   * process instead, for a run of it that takes them (or its end, as any
-   * held for it), and the parked ones stay. */
+   * another run goes: that load's registrations went with it. A
+   * registration the run's module does not take (`takes` false: its
+   * protocol is earlier than the registration needs, the server's
+   * takesWatch) is not given to it: one its process ran under another run
+   * is parked held for its process instead, for a run of it that takes it
+   * (or its end, as any held for it), and a parked one stays. */
   movedTo(
     runner: WatchRunner,
-    { takesParked }: { readonly takesParked: boolean } = { takesParked: true },
+    { takes }: { readonly takes: (record: WatchRecord) => boolean } = { takes: () => true },
   ): WatchEntry[] {
     const key = ownerKey(runner.owner);
     this.#currentRun.set(key, runner.runId);
@@ -638,7 +641,7 @@ export class WatchRegistry {
     for (const entry of this.#entries.values()) {
       if (!sameOwner(entry.runner.owner, runner.owner)) continue;
       if (entry.runner.runId === runner.runId) continue;
-      if (!takesParked) {
+      if (!takes(entry.record)) {
         this.#entries.delete(entry.record.id);
         this.#parked.set(entry.record.id, {
           record: entry.record,
@@ -652,7 +655,8 @@ export class WatchRegistry {
     }
     const free = this.otherHolder(runner) === undefined;
     const now = this.#deps.now();
-    for (const { record, held_for, handoff } of takesParked ? this.#parked.values() : []) {
+    for (const { record, held_for, handoff } of this.#parked.values()) {
+      if (!takes(record)) continue;
       if (held_for !== undefined) {
         if (!sameOwner(held_for, runner.owner)) continue;
         this.#parked.delete(record.id);
@@ -845,7 +849,7 @@ export class WatchRegistry {
     const moves: WatchMove[] = [];
     for (const { record, handoff, runner, held } of this.#cwdRegistrations()) {
       if (held) continue;
-      const ofCwd = open.filter((run) => run.cwd === handoff.cwd);
+      const ofCwd = open.filter((run) => run.cwd === handoff.cwd && run.takes(record));
       if (runner === undefined) {
         if (untilPassed(record, now)) {
           this.#parked.delete(record.id);
@@ -882,7 +886,9 @@ export class WatchRegistry {
       let changed = false;
       for (const run of open) {
         const { owner } = run.runner;
-        if (run.cwd !== handoff.cwd) continue;
+        // A session whose module does not take it is not found: nothing
+        // moves to it, and it is told nothing of it.
+        if (run.cwd !== handoff.cwd || !run.takes(record)) continue;
         // A session found: one started since it was registered, or one that
         // takes it (an older session, when the one that ran it ended).
         const runsIt = runner !== undefined && sameOwner(runner.owner, owner);
