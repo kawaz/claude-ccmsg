@@ -9,7 +9,9 @@
 // input, cuts the standard output into messages, tells the module those its
 // `match` selects (watch-match.ts, W3), and says how the run ended. When to
 // start, how the notices are sent, and what a failure means are the
-// module's.
+// module's. When the module has no debounce wait (`match.after_in_read`),
+// the messages after a selected one are those cut in the same read as it,
+// and the child says when it adds no more of them (`after_end`).
 //
 // It leaves nothing running (§15 "残さない"). A run is its shell's process
 // group: when the shell ends, when `run_timeout_ms` runs out, and on a
@@ -157,6 +159,11 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
         const { at, bytes, body } = selection.piece;
         if (selection.kind === "after") {
           send({ ev: "after", id, at, bytes, body, group: selection.group });
+          // The module has no wait to close the notice by: it closes it
+          // once the child adds no more after to it (DR-0077 §15).
+          if (selection.last && request.match.after_in_read) {
+            send({ ev: "after_end", id, at, group: selection.group });
+          }
           return;
         }
         const { hash, before, group, joins } = selection;
@@ -171,6 +178,10 @@ export async function runWatchChild(options: WatchChildOptions): Promise<void> {
           group,
           ...(joins !== undefined ? { joins } : {}),
         });
+      },
+      cutsEmitted: () => {
+        const group = selector.endRead();
+        if (group !== undefined) send({ ev: "after_end", id, at: now(), group });
       },
     });
     const stdoutRead = readText(proc.stdout, new AnsiStripper(), (text) => {

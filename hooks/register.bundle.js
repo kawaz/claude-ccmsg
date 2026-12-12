@@ -1559,7 +1559,8 @@ var WatchChildMatchSchema = strictObject({
   patterns: array(string()),
   changed: boolean(),
   before: ZeroOrMoreSchema,
-  after: ZeroOrMoreSchema
+  after: ZeroOrMoreSchema,
+  after_in_read: boolean()
 });
 var WatchStartRequestSchema = strictObject({
   op: literal("start"),
@@ -1630,6 +1631,12 @@ var WatchAfterEventSchema = strictObject({
   body: WatchBodySchema,
   group: GroupSchema
 });
+var WatchAfterEndEventSchema = strictObject({
+  ev: literal("after_end"),
+  id: WatchIdSchema,
+  at: EpochMsSchema,
+  group: GroupSchema
+});
 var WatchExitEventSchema = strictObject({
   ev: literal("exit"),
   id: WatchIdSchema,
@@ -1654,6 +1661,7 @@ var WatchChildEventSchema = variant("ev", [
   WatchStartedEventSchema,
   WatchMessageEventSchema,
   WatchAfterEventSchema,
+  WatchAfterEndEventSchema,
   WatchExitEventSchema,
   WatchStartFailedEventSchema,
   WatchRefusedEventSchema
@@ -1781,10 +1789,6 @@ function watchSpecProblem(spec, now) {
       }
     }
   }
-  const wait = spec.message?.buffer?.debounce?.wait;
-  if ((match?.extends?.after ?? 0) > 0 && durationMs(wait ?? "0ms") === 0) {
-    return 'message.match.extends.after を 1 以上にする時は message.buffer.debounce.wait を "0ms" より長くする (待ちが無いと after を足す前に通知を送る)';
-  }
   if (typeof restart === "object" && durationMs(restart.every) < WATCH_EVERY_MIN_MS) {
     return `restart.every は "1s" 以上にする (指定: "${restart.every}")`;
   }
@@ -1808,7 +1812,7 @@ function watchSpecProblem(spec, now) {
   }
   return;
 }
-function matchPlanOf(match) {
+function matchPlanOf(match, waitMs) {
   const scopes = match?.scopes ?? [];
   const patterns = match?.patterns ?? (scopes.length === 0 ? ["."] : []);
   return {
@@ -1818,7 +1822,8 @@ function matchPlanOf(match) {
     patterns,
     changed: match?.changed ?? true,
     before: match?.extends?.before ?? 0,
-    after: match?.extends?.after ?? 0
+    after: match?.extends?.after ?? 0,
+    after_in_read: waitMs === 0
   };
 }
 function watchPlanOf(spec, registeredAt) {
@@ -1827,6 +1832,7 @@ function watchPlanOf(spec, registeredAt) {
   const since = lifetime?.since === undefined ? undefined : Date.parse(lifetime.since);
   const until = lifetime?.until === undefined ? undefined : Date.parse(lifetime.until);
   const debounce = message?.buffer?.debounce;
+  const waitMs = durationMs(debounce?.wait ?? "0ms");
   return {
     restart: typeof restart === "object" ? { kind: "every", everyMs: durationMs(restart.every) } : { kind: restart },
     ...spec.run_timeout !== undefined ? { runTimeoutMs: durationMs(spec.run_timeout) } : {},
@@ -1834,8 +1840,8 @@ function watchPlanOf(spec, registeredAt) {
     firstAt: since ?? registeredAt,
     ...until !== undefined ? { untilAt: until } : {},
     boundary: typeof boundary === "object" ? { idle_ms: durationMs(boundary.idle) } : boundary,
-    match: matchPlanOf(message?.match),
-    waitMs: durationMs(debounce?.wait ?? "0ms"),
+    match: matchPlanOf(message?.match, waitMs),
+    waitMs,
     ...debounce?.max_wait !== undefined ? { maxWaitMs: durationMs(debounce.max_wait) } : {},
     ...debounce?.max_count !== undefined ? { maxCount: debounce.max_count } : {},
     throttleMs: durationMs(message?.buffer?.throttle ?? "0ms"),
@@ -2379,7 +2385,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 48 };
+var PROTOCOL_VERSION = { major: 2, minor: 49 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -3331,7 +3337,7 @@ var WATCH_DESCRIPTION = [
   '- 同じセッションを 2 つのプロセスで開いた時は、登録を実行している側が持ち主で、後から開いた側は持ち主でないので使えない（呼び出しはエラー）。持ち主のプロセスが終わると、`"session_id"` の登録は残った側に移る',
   '- `message.boundary` は出力をどこで区切って 1 つの message にするか: `"run"`（default。1 回の実行の出力全体を終了時に 1 つの message にする。0 以外で終わった回の message は通知せず、比較にも使わない）、`"line"`（1 行ごと）、`{ "idle": "2s" }`（出力がその時間途切れたところ。途切れない出力は 60 秒で区切る）。`"line"` と `idle` は実行中に随時届く',
   '- `message.match` はどの message を通知するか。正規表現は JS の RegExp の文字列で `new RegExp(s, "v")` に渡す（大文字小文字を区別しない時は `"(?i:...)"`、JSON なので `\\\\` は 2 重に書く）。次の順に当てる: (1) `ignores`: 当たった message を丸ごと捨てる、(2) `masks`: 判定用の写しの一致を空文字に潰す（時刻・経過時間など。通知の本文は潰さない）、(3) `scopes`: 判定に使う部分として全部の一致を集める（どれも当たらない message は選ばない）、(4) `patterns`: 判定に使う部分（scopes が無ければ masks の後の写し）に当たる message を選ぶ（scopes も patterns も無い時は `["."]` で、空の message は選ばない）、(5) `changed`（default `true`）: 判定に使う部分を前後の空白を除いて直前に選ばれた message と比べ、変わった時だけ選ぶ（最初の message も選ぶ。ANSI のエスケープは除いて比べる）、(6) `extends.before` / `extends.after`（default 0）: 選ばれた message の前・後の message を同じ通知に足す（ignores で捨てた分は含まない。後ろを足している間に選ばれた message も同じ通知に入る）。判定は message の先頭 5 MiB で行う',
-  "- `extends.after` を 1 以上にする時は `buffer.debounce.wait` を付ける（無いと登録できない）。after は待ちの間だけ足し、待ちが明けたら（wait・max_wait・max_count）その時点までの分で送る",
+  "- `extends.after` で足す後ろの message: `buffer.debounce.wait` があれば待ちの間に来た分を足し、待ちが明けたら（wait・max_wait・max_count）その時点までの分で送る。`wait` が 0（default）なら、選ばれた message と同じ読み込み（コマンドが一度に書いた行など）で届いた分だけを足してすぐ送り、後から届く行は待たない（`idle` では 1 回の区切りが 1 つの message なので足されない）。後から届く行も足すなら `wait` を付ける",
   '- `message.buffer` は通知の送り方: `debounce.wait`（default `"0ms"`。通知に足すたびに待ちを延ばし、途切れたら送る）、`debounce.max_wait`（default 上限無し。最初の通知からの待ちの上限）、`debounce.max_count`（待ちの間に来た通知がその数になったら送る）、`throttle`（default `"0ms"`。送る間隔の下限）、`queue`（default 1。待ちの間に来た通知のうち新しい方から何個を 1 回にまとめて送るか。古いものは捨てる）。数えるのは通知の数で、通知に足した message の数ではない',
   "- 毎回変わる値（時刻・経過時間など）を含む出力は、そのままでは毎回届く。`match.masks` で潰すか、`match.scopes` で比べる部分を絞る。コマンドの側で落としてもよい（`jq`・`grep -v` 等）",
   '- `"line"` と `idle` を使うコマンドは message ごとに出力を flush させる（`stdbuf -oL`、`PYTHONUNBUFFERED=1`、`grep --line-buffered` 等）。パイプへの出力がバッファされると届かない',
@@ -3465,6 +3471,9 @@ class WatchJudge {
       case "after":
         this.#after(ev);
         return;
+      case "after_end":
+        this.#afterEnd(ev);
+        return;
       case "exit":
         this.#exited(ev.at, {
           code: ev.code,
@@ -3570,6 +3579,12 @@ class WatchJudge {
     });
     this.#arrival(ev.at);
   }
+  #afterEnd(ev) {
+    const open = this.#open;
+    if (open === undefined || open.group !== ev.group || this.#plan.waitMs > 0)
+      return;
+    this.#close(ev.at);
+  }
   #begin(messages, hash, group, now) {
     const notice = { messages: [...messages], hash };
     this.#waiting.push(notice);
@@ -3592,9 +3607,13 @@ class WatchJudge {
   #armClose(now) {
     const { waitMs, maxWaitMs } = this.#plan;
     const first = this.#firstPendingAt ?? now;
-    const at = maxWaitMs === undefined ? this.#lastArrivalAt + waitMs : Math.min(this.#lastArrivalAt + waitMs, first + maxWaitMs);
+    const byWait = waitMs === 0 && this.#open !== undefined ? undefined : this.#lastArrivalAt + waitMs;
+    const byMax = maxWaitMs === undefined ? undefined : first + maxWaitMs;
+    const at = byWait === undefined ? byMax : byMax === undefined ? byWait : Math.min(byWait, byMax);
     this.#closeTimer?.cancel();
     this.#closeTimer = undefined;
+    if (at === undefined)
+      return;
     if (at <= now) {
       this.#close(now);
       return;
@@ -3698,6 +3717,7 @@ class WatchJudge {
     if (run === undefined)
       return;
     this.#running = undefined;
+    const open = this.#open;
     this.#open = undefined;
     run.code = how.code;
     run.signal = how.signal;
@@ -3730,6 +3750,8 @@ class WatchJudge {
       this.#record = { ...this.#record, hash: pending.hash };
       this.#begin([{ piece: pending.piece, run }], pending.hash, pending.group, at);
     }
+    if (open !== undefined && this.#plan.waitMs === 0)
+      this.#close(at);
     this.#afterRun(at, run, failed, how.stderrHead, how.error);
   }
   async#afterRun(at, run, failed, stderrHead, error) {

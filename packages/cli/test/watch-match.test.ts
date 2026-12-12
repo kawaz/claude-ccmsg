@@ -19,6 +19,11 @@
 //   - 選ばれた message は通知のまとまりごとの番号 (group) を新しく持ち、after はその番号を持つ。
 //     after を数えている間に選ばれた message は、その前の番号に joins する。sent は番号が今
 //     数えているまとまりの時だけ止める (遅れて届いた前のまとまりの sent は、後のまとまりを止めない)
+//   - after_in_read (module に debounce の待ちが無い) の時、after は選ばれた message と同じ読み込みで
+//     区切られた message だけで、読み込みの終わり (endRead) で数えるのをやめ、その group を返す。
+//     after を数え終えた after は last を持つ。同じ読み込みの中で選ばれた message は今どおり joins
+//     して数え直す。読み込みの終わりの後の message は after に足さず、次の選ばれた message の before
+//     になる。after_in_read でない時、読み込みの終わりは何も変えない
 //   - new RegExp(s, "v") にできない正規表現は、項目と何番目かを文にして断る。(?i:...) は使える
 import { describe, expect, test } from "bun:test";
 import * as crypto from "node:crypto";
@@ -35,6 +40,7 @@ const NONE: WatchChildMatch = {
   changed: true,
   before: 0,
   after: 0,
+  after_in_read: false,
 };
 
 function selectorOf(over: Partial<WatchChildMatch>, hash?: string): MessageSelector {
@@ -286,6 +292,77 @@ describe("extends", () => {
   test("a message after one is judged too: selected, it joins; not selected, it is added", () => {
     const selector = selectorOf({ after: 1 });
     expect(run(selector, ["a", "a", "b", "a"])).toEqual(["M:a", "A:a", "M:b", "M+:a"]);
+  });
+});
+
+describe("after in one read (after_in_read: the module has no debounce wait)", () => {
+  /** What `selector` makes of each text, as `run` does, but `A.:` for the
+   * last after of its count; `<end>` ends the read: `end:<group>` when it
+   * stopped adding after to the group, `end` when there was none. */
+  function inRead(selector: MessageSelector, texts: readonly string[]): string[] {
+    return texts.map((text) => {
+      if (text === "<end>") {
+        const group = selector.endRead();
+        return group === undefined ? "end" : `end:${String(group)}`;
+      }
+      const selection = selector.take(message(text));
+      if (selection?.kind === "after" && selection.last) {
+        return `A.:${bodyText(selection.piece)}`;
+      }
+      return short(selection);
+    });
+  }
+
+  test("the after cut in the read of the selected one, up to the count; the last says so", () => {
+    const selector = selectorOf({ patterns: ["ERROR"], after: 2, after_in_read: true });
+    expect(inRead(selector, ["ERROR", "a", "b", "c", "<end>", "d"])).toEqual([
+      "M:ERROR",
+      "A:a",
+      "A.:b",
+      "-",
+      "end",
+      "-",
+    ]);
+  });
+
+  test("the read ends before the count: the group is told, and the next read's messages are not after but before", () => {
+    const selector = selectorOf({ patterns: ["ERROR"], after: 3, before: 1, after_in_read: true });
+    expect(inRead(selector, ["ERROR 1", "a", "<end>", "b", "ERROR 2", "<end>"])).toEqual([
+      "M:ERROR 1",
+      "A:a",
+      "end:1",
+      "-",
+      "M:ERROR 2[b]",
+      "end:2",
+    ]);
+  });
+
+  test("one selected in the same read joins, and the count starts again", () => {
+    const selector = selectorOf({ patterns: ["ERROR"], after: 2, after_in_read: true });
+    expect(
+      groups(selector, ["ERROR 1", "a", "ERROR 2", "b", "c", "d"]).concat(
+        inRead(selector, ["<end>"]),
+      ),
+    ).toEqual(["M1", "A1", "M2+1", "A2", "A2", "-", "end"]);
+    const open = selectorOf({ patterns: ["ERROR"], after: 2, after_in_read: true });
+    expect(inRead(open, ["ERROR 1", "ERROR 2", "a", "<end>", "b"])).toEqual([
+      "M:ERROR 1",
+      "M+:ERROR 2",
+      "A:a",
+      "end:2",
+      "-",
+    ]);
+  });
+
+  test("without after_in_read, the end of a read changes nothing", () => {
+    const selector = selectorOf({ patterns: ["HIT"], after: 2 });
+    expect(inRead(selector, ["HIT", "<end>", "a", "<end>", "b"])).toEqual([
+      "M:HIT",
+      "end",
+      "A:a",
+      "end",
+      "A.:b",
+    ]);
   });
 });
 

@@ -22,8 +22,13 @@
 //   - extends: 選ばれた message は前の message (before) と共に新しい通知になり、その後の after は
 //     閉じるまでの間だけ同じ通知に足す。閉じた後に届いた after は捨てる。joins の message は、
 //     joins の group の通知がまだ閉じていなければそこに足し、閉じていれば新しい通知にする
+//   - debounce.wait が 0 で after が 1 以上の時、通知は子が after_end (その group の after を、選ば
+//     れた message と同じ読み込みの分まで書き終えた) を書くまで閉じない。after_end で閉じて送り、
+//     次の読み込みの after は足さない。同じ読み込みで joins した message は同じ通知に入る。実行の
+//     終わりと max_wait・max_count でも閉じる
 //   - 子 (MessageSelector) と module をつないだ時系列: 閉じた通知の sent が子に遅れて届いても、
-//     閉じた後に選ばれた message の after は止まらず、その通知に入る
+//     閉じた後に選ばれた message の after は止まらず、その通知に入る。debounce.wait が 0 の時、
+//     after は同じ読み込みの分だけが入り、次の読み込みの message は次の通知の before になる
 //   - `fail_after` 回続いた失敗を 1 回通知し、さらに同じ回数続いた時に 1 回だけ再通知する。
 //     失敗を通知した時だけ復旧を通知する。signal と run_timeout も失敗に数える
 //   - `until` で実行を止め、終わりの文 (`until`) を足して終える。`since` まで起動しない
@@ -203,6 +208,9 @@ function message(
 }
 function after(at: number, text: string, group = 1): WatchChildEvent {
   return { ev: "after", id: ID, at, bytes: text.length, body: { text }, group };
+}
+function afterEnd(at: number, group = 1): WatchChildEvent {
+  return { ev: "after_end", id: ID, at, group };
 }
 /** The bodies of a notice, in order (its envelope and the heads of its parts
  * left out). */
@@ -958,6 +966,177 @@ describe("the child and the module together", () => {
     await cut(T0 + 1_300, "b");
     await w.advance(T0 + 5_000);
     expect(w.notices.map((n) => bodies(n.text))).toEqual([["HIT 1"], ["HIT 2", "a", "b"]]);
+  });
+
+  test("no debounce wait: the after of the read the selected one came in go with it, those of the next read do not", async () => {
+    const w = world();
+    const record = recordOf(
+      spec({
+        restart: "never",
+        message: {
+          boundary: "line",
+          match: { patterns: ["ERROR"], extends: { before: 1, after: 2 } },
+          buffer: { queue: 5 },
+        },
+      }),
+    );
+    const compiled = compileMatch(watchPlanOf(record.spec, T0).match);
+    if (!compiled.ok) throw new Error(compiled.error);
+    const child = new MessageSelector(compiled.value, undefined);
+    const judge = new WatchJudge(record, w.host);
+    judge.begin(T0);
+    judge.onEvent(started(T0));
+    /** The child reads `texts` (lines) at once at `at`, and the module reads
+     * what it wrote for them, as watch-child.ts writes it. */
+    const read = async (at: number, texts: readonly string[]): Promise<void> => {
+      await w.advance(at);
+      for (const text of texts) {
+        const selection = child.take({ at, bytes: text.length, text, body: { text } });
+        if (selection === undefined) continue;
+        const body = { text };
+        if (selection.kind === "after") {
+          judge.onEvent({
+            ev: "after",
+            id: ID,
+            at,
+            bytes: text.length,
+            body,
+            group: selection.group,
+          });
+          if (selection.last) judge.onEvent(afterEnd(at, selection.group));
+          continue;
+        }
+        judge.onEvent({
+          ev: "message",
+          id: ID,
+          at,
+          bytes: text.length,
+          hash: selection.hash,
+          body,
+          ...(selection.before.length > 0
+            ? {
+                before: selection.before.map((p) => ({ at: p.at, bytes: p.bytes, body: p.body })),
+              }
+            : {}),
+          group: selection.group,
+          ...(selection.joins !== undefined ? { joins: selection.joins } : {}),
+        });
+      }
+      const ended = child.endRead();
+      if (ended !== undefined) judge.onEvent(afterEnd(at, ended));
+      await settle();
+    };
+    await read(T0, ["x", "ERROR 1", "a"]);
+    // The read ended before the 2 after: the notice went with what it had.
+    expect(w.notices.map((n) => bodies(n.text))).toEqual([["x", "ERROR 1", "a"]]);
+    expect(w.sentGroups).toEqual([1]);
+    await read(T0 + 100, ["b", "c", "ERROR 2", "d", "ERROR 3", "e", "f", "g"]);
+    // The sent of the first notice reaches the child late: it stops nothing.
+    child.sent(1);
+    await read(T0 + 200, ["h"]);
+    await w.advance(T0 + 5_000);
+    expect(w.notices.map((n) => bodies(n.text))).toEqual([
+      ["x", "ERROR 1", "a"],
+      ["c", "ERROR 2", "d", "ERROR 3", "e", "f"],
+    ]);
+  });
+});
+
+describe("no debounce wait, with after: the after of the same read", () => {
+  function lines(
+    restart: WatchSpec["restart"],
+    buffer?: NonNullable<WatchSpec["message"]>["buffer"],
+  ) {
+    const w = world();
+    const judge = new WatchJudge(
+      recordOf(
+        spec({
+          restart,
+          message: {
+            boundary: "line",
+            match: { patterns: ["ERROR"], extends: { after: 2 } },
+            ...(buffer !== undefined ? { buffer } : {}),
+          },
+        }),
+      ),
+      w.host,
+    );
+    judge.begin(T0);
+    judge.onEvent(started(T0));
+    const event = async (ev: WatchChildEvent): Promise<void> => {
+      judge.onEvent(ev);
+      await settle();
+    };
+    return { w, judge, event };
+  }
+
+  test("the notice waits for the child's after_end, then goes with the after it got", async () => {
+    const { w, event } = lines("never");
+    await event(message(T0, "ERROR", H1));
+    await event(after(T0, "a"));
+    await event(after(T0, "b"));
+    expect(w.notices).toEqual([]);
+    expect(w.sentGroups).toEqual([]);
+    await event(afterEnd(T0));
+    expect(w.notices.map((n) => bodies(n.text))).toEqual([["ERROR", "a", "b"]]);
+    expect(w.sentGroups).toEqual([1]);
+  });
+
+  test("a message that joins in the read goes into the same notice", async () => {
+    const { w, event } = lines("never");
+    await event(message(T0, "ERROR 1", H1));
+    await event(after(T0, "a"));
+    await event(message(T0, "ERROR 2", H2, { group: 2, joins: 1 }));
+    await event(after(T0, "b", 2));
+    await event(afterEnd(T0, 2));
+    expect(w.notices.map((n) => bodies(n.text))).toEqual([["ERROR 1", "a", "ERROR 2", "b"]]);
+    expect(w.sentGroups).toEqual([2]);
+  });
+
+  test("an after_end of a group not open, and an after of a later read, change nothing", async () => {
+    const { w, event } = lines({ every: "1m" });
+    await event(message(T0, "ERROR", H1));
+    await event(afterEnd(T0, 7));
+    expect(w.notices).toEqual([]);
+    await event(afterEnd(T0));
+    await event(after(T0 + 100, "late"));
+    await event(afterEnd(T0 + 100));
+    await w.advance(T0 + 5_000);
+    expect(w.notices.map((n) => bodies(n.text))).toEqual([["ERROR"]]);
+  });
+
+  test("a notice begun after the one before closed in the same read is a notice of its own", async () => {
+    const { w, event } = lines({ every: "1m" }, { queue: 1 });
+    await event(message(T0, "ERROR 1", H1));
+    await event(after(T0, "a"));
+    await event(after(T0, "b"));
+    await event(afterEnd(T0));
+    await event(message(T0, "ERROR 2", H2, { group: 2 }));
+    await event(afterEnd(T0, 2));
+    await w.advance(T0 + 5_000);
+    expect(w.notices.map((n) => bodies(n.text))).toEqual([["ERROR 1", "a", "b"], ["ERROR 2"]]);
+  });
+
+  test("the end of the run closes it", async () => {
+    const { w, event } = lines({ every: "1m" });
+    await event(message(T0, "ERROR", H1));
+    await event(after(T0, "a"));
+    expect(w.notices).toEqual([]);
+    await event(exit(T0 + 10, 0));
+    expect(w.notices.map((n) => bodies(n.text))).toEqual([["ERROR", "a"]]);
+  });
+
+  test("max_wait and max_count close it before the after_end", async () => {
+    const waited = lines({ every: "1m" }, { debounce: { max_wait: "1s" } });
+    await waited.event(message(T0, "ERROR", H1));
+    await waited.w.advance(T0 + 999);
+    expect(waited.w.notices).toEqual([]);
+    await waited.w.advance(T0 + 1_000);
+    expect(waited.w.notices.map((n) => bodies(n.text))).toEqual([["ERROR"]]);
+    expect(waited.w.sentGroups).toEqual([1]);
+    const counted = lines({ every: "1m" }, { debounce: { max_count: 1 } });
+    await counted.event(message(T0, "ERROR", H1));
+    expect(counted.w.notices.map((n) => bodies(n.text))).toEqual([["ERROR"]]);
   });
 });
 

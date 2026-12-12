@@ -151,6 +151,7 @@ const EVERY_MESSAGE: WatchChildMatch = {
   changed: false,
   before: 0,
   after: 0,
+  after_in_read: false,
 };
 
 function startOf(
@@ -409,6 +410,60 @@ describe("match (§4): the child tells only the messages it selects", () => {
     await child.done;
     expect(child.of("after", "w1").map(bodyText)).toEqual(["a\n"]);
     expect(child.of("after", "w1")[0]?.group).toBe(second.group);
+  });
+
+  test("after_in_read: the after cut in the read of the selected one, an after_end, none of the next read", async () => {
+    const dir = tmpDir("ccmsg-wc-");
+    const gate = path.join(dir, "gate");
+    expect(Bun.spawnSync(["mkfifo", gate]).exitCode).toBe(0);
+    const child = inProcess();
+    // Each printf is one write, read at once; the command waits on the gate
+    // between them, so each is a read of its own.
+    const cmd = [
+      `printf 'x\\nERROR 1\\na\\nERROR 2\\nb\\n'`,
+      `read x < '${gate}'`,
+      `printf 'c\\nERROR 3\\n'`,
+      `read x < '${gate}'`,
+      `printf 'd\\n'`,
+    ].join("; ");
+    child.send(
+      startOf(dir, "w1", cmd, {
+        boundary: "line",
+        match: { ...DEFAULT, patterns: ["ERROR"], before: 1, after: 2, after_in_read: true },
+      }),
+    );
+    await child.next("after_end", "w1");
+    await fs.promises.writeFile(gate, "go\n");
+    await child.next("after_end", "w1", 1);
+    await fs.promises.writeFile(gate, "go\n");
+    await child.next("exit", "w1");
+    child.end();
+    await child.done;
+    const told = child.events
+      .filter((e) => "id" in e && e.id === "w1")
+      .map((e) => {
+        switch (e.ev) {
+          case "message":
+            return `M${String(e.group)}${e.joins !== undefined ? `+${String(e.joins)}` : ""}:${bodyText(e).trim()}${e.before !== undefined ? `[${e.before.map((p) => ("text" in p.body ? p.body.text.trim() : "")).join(",")}]` : ""}`;
+          case "after":
+            return `A${String(e.group)}:${bodyText(e).trim()}`;
+          case "after_end":
+            return `E${String(e.group)}`;
+          default:
+            return e.ev;
+        }
+      });
+    expect(told).toEqual([
+      "started",
+      "M1:ERROR 1[x]",
+      "A1:a",
+      "M2+1:ERROR 2",
+      "A2:b",
+      "E2",
+      "M3:ERROR 3[c]",
+      "E3",
+      "exit",
+    ]);
   });
 
   test("a regular expression that does not compile: start_failed, naming it, and nothing run", async () => {

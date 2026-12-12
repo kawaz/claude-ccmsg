@@ -7,8 +7,9 @@
 // or stop it and remove the registration's state file (`forget`). The child
 // writes one event a line to its standard output: a run started, a message
 // of its output selected to be told (`message`, with the messages before it
-// that go with it), one added after it (`after`), how the run ended, or why
-// a line was refused. Every line names the registration (`id`), so one child
+// that go with it), one added after it (`after`), that it adds no more after
+// to a notice the module does not wait on (`after_end`), how the run ended,
+// or why a line was refused. Every line names the registration (`id`), so one child
 // can run the commands of any number of registrations, one run of each at a
 // time.
 //
@@ -95,7 +96,13 @@ const ZeroOrMoreSchema = v.pipe(v.number(), v.integer(), v.minValue(0));
  * (the collected matches, or the masked copy), when there are any; and,
  * with `changed`, when the text judged, trimmed, differs from that of the
  * message selected last. Up to `before` messages before a selected one,
- * and up to `after` after it, go with it (none dropped by `ignores`). */
+ * and up to `after` after it, go with it (none dropped by `ignores`).
+ * `after_in_read`: the module has no debounce wait to add the messages after
+ * a selected one in, so they are those cut in the same read as it (a read
+ * of the standard output, a cut an `idle` timer made, the end of the
+ * output): at its end the child adds no more after to its notice and says
+ * so (`after_end`). Without it, the after go on until the module closes the
+ * notice (`sent`) or the run ends. */
 export const WatchChildMatchSchema = v.strictObject({
   ignores: v.array(v.string()),
   masks: v.array(v.string()),
@@ -104,6 +111,7 @@ export const WatchChildMatchSchema = v.strictObject({
   changed: v.boolean(),
   before: ZeroOrMoreSchema,
   after: ZeroOrMoreSchema,
+  after_in_read: v.boolean(),
 });
 export type WatchChildMatch = Output<typeof WatchChildMatchSchema>;
 
@@ -240,6 +248,17 @@ export const WatchAfterEventSchema = v.strictObject({
   group: GroupSchema,
 });
 
+/** `after_end`: with `match.after_in_read`, the child adds no more after to
+ * the notice of `group` (the one whose after it was adding): it added all
+ * `after` of them, or the read they were cut in ended. The module, which
+ * has no wait to close the notice by, closes it then. */
+export const WatchAfterEndEventSchema = v.strictObject({
+  ev: v.literal("after_end"),
+  id: WatchIdSchema,
+  at: EpochMsSchema,
+  group: GroupSchema,
+});
+
 /** `exit`: the run of `id` ended at `at`: the shell's exit code, or the
  * signal it ended by; whether the child stopped it (`killed_by`: its
  * `run_timeout_ms` ran out, or a `stop` / `forget`); and the first lines of
@@ -279,6 +298,7 @@ export const WatchChildEventSchema = v.variant("ev", [
   WatchStartedEventSchema,
   WatchMessageEventSchema,
   WatchAfterEventSchema,
+  WatchAfterEndEventSchema,
   WatchExitEventSchema,
   WatchStartFailedEventSchema,
   WatchRefusedEventSchema,

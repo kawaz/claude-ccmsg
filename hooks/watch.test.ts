@@ -9,8 +9,9 @@
 //   - run は daemon の watch_run で id と置き場を受けてから、watch の子プロセスを開いて
 //     start (id・cmd・cwd・置き場・boundary・状態の JSON) を書く
 //   - start は match (default を埋めたもの) と、record の比較の値 (直前に選ばれた message の
-//     判定のハッシュ) を子に渡す。不正な正規表現と、extends.after が 1 以上で debounce.wait が
-//     0 の登録は daemon に頼まずに断る
+//     判定のハッシュ) を子に渡す。不正な正規表現の登録は daemon に頼まずに断る。extends.after が
+//     1 以上で debounce.wait が 0 の登録は断らず、match の after_in_read を true にして子に渡す。
+//     子の after_end で、after を足していた通知を送る
 //   - 子が選んだ message は、`[ccmsg watch]` の封筒を付けて本体の会話に足され、turn の外なら
 //     起床を daemon に頼む (conversation_wake)。状態は watch_report で daemon に送る。after を
 //     足している通知を送ったら、子に sent を書く
@@ -343,6 +344,7 @@ describe("match and buffer", () => {
       changed: true,
       before: 0,
       after: 0,
+      after_in_read: true,
     });
     expect(e.childLines[0]?.hash).toBeUndefined();
   });
@@ -372,16 +374,44 @@ describe("match and buffer", () => {
     expect(e.childLines[0]).toMatchObject({ op: "start", id: "w5", hash: "c".repeat(64) });
   });
 
-  test("an after without a debounce wait, and a regular expression that does not compile, are refused here", async () => {
+  test("a regular expression that does not compile is refused here", async () => {
     const e = engine();
     await named(e);
-    expect(
-      await watchTool(e.$, e.state, { ...RUN, message: { match: { extends: { after: 2 } } } }),
-    ).toContain("message.buffer.debounce.wait");
     expect(
       await watchTool(e.$, e.state, { ...RUN, message: { match: { ignores: ["(x"] } } }),
     ).toContain("message.match.ignores[0]");
     expect(e.asked).toEqual([]);
+  });
+
+  test("an after without a debounce wait is registered: the child adds the after of the read, and its after_end sends the notice", async () => {
+    const e = engine();
+    await named(e);
+    const message = { boundary: "line", match: { patterns: ["HIT"], extends: { after: 2 } } };
+    expect(await watchTool(e.$, e.state, { ...RUN, restart: "never", message })).toBe(
+      '{"id":"w1"}',
+    );
+    await settle();
+    expect(e.childLines[0]?.match).toMatchObject({ after: 2, after_in_read: true });
+    const write = (line: object): void => e.child().write(`${JSON.stringify(line)}\n`);
+    write({ ev: "started", id: "w1", at: 1, pid: 77, state_path: `${DIR}/w1.state.json` });
+    write({
+      ev: "message",
+      id: "w1",
+      at: 2,
+      bytes: 4,
+      hash: "d".repeat(64),
+      body: { text: "HIT\n" },
+      group: 1,
+    });
+    write({ ev: "after", id: "w1", at: 2, bytes: 2, body: { text: "a\n" }, group: 1 });
+    await settle();
+    expect(e.appended).toEqual([]);
+    write({ ev: "after_end", id: "w1", at: 2, group: 1 });
+    await settle();
+    expect(e.appended).toHaveLength(1);
+    expect(e.appended[0]).toContain("\nHIT\n");
+    expect(e.appended[0]).toEndWith("\na\n");
+    expect(e.childLines.slice(1)).toEqual([{ op: "sent", id: "w1", group: 1 }]);
   });
 
   test("a notice sent while the child adds after to it: the child is told it was sent, and what comes after is dropped", async () => {

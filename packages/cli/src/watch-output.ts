@@ -282,6 +282,10 @@ export interface CutterOptions {
   readonly place: SpillPlace;
   /** Called with each piece, in order. */
   readonly emit: (piece: FinishedPiece) => void;
+  /** Called once the pieces cut at one time were all emitted (none, one or
+   * more): after each push (a read of the output), each cut an `idle` timer
+   * made, and the end. */
+  readonly cutsEmitted?: () => void;
   readonly timers?: Timers;
 }
 
@@ -319,6 +323,7 @@ export class PieceCutter {
     if (boundary === "run") this.sink.write(text);
     else if (boundary === "line") this.pushLines(text);
     else this.pushIdle(text, boundary.idle_ms);
+    this.options.cutsEmitted?.();
   }
 
   /** The run's output ended: what is left is the last piece. */
@@ -328,6 +333,7 @@ export class PieceCutter {
     this.sink.write(this.tail);
     this.tail = "";
     if (this.options.boundary === "run" || !this.sink.isEmpty) this.cut();
+    this.options.cutsEmitted?.();
   }
 
   private cut(): void {
@@ -381,6 +387,7 @@ export class PieceCutter {
     this.idleTimer = this.timers.after(idleMs, () => {
       this.idleTimer = undefined;
       this.cutIdle();
+      this.options.cutsEmitted?.();
     });
   }
 
@@ -404,6 +411,7 @@ export class PieceCutter {
     this.capTimer ??= this.timers.after(WATCH_IDLE_CUT_MAX_MS, () => {
       this.capTimer = undefined;
       this.cutIdle();
+      this.options.cutsEmitted?.();
     });
   }
 }

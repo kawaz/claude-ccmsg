@@ -20,6 +20,9 @@
 // 7. `after`: up to that many messages after a selected one are added to its
 //    notice. One selected meanwhile joins the notice and counts them again.
 //    Once the module says it closed the notice (`sent`), none is added.
+//    With `after_in_read` (the module has no debounce wait), they are those
+//    cut in the same read as it: at the read's end none more is added, and
+//    the child says so (`after_end`), as it does once all were added.
 //
 // Each selected message has a group of its own (1 up, going on across the
 // runs of a registration in the child, so no two of its runs share one); the messages
@@ -45,6 +48,7 @@ export interface CompiledMatch {
   readonly changed: boolean;
   readonly before: number;
   readonly after: number;
+  readonly afterInRead: boolean;
 }
 
 /** `match` compiled, or why not: the field and place of the first regular
@@ -76,7 +80,13 @@ export function compileMatch(
   }
   return {
     ok: true,
-    value: { ...compiled, changed: match.changed, before: match.before, after: match.after },
+    value: {
+      ...compiled,
+      changed: match.changed,
+      before: match.before,
+      after: match.after,
+      afterInRead: match.after_in_read,
+    },
   };
 }
 
@@ -86,7 +96,8 @@ export type CutMessage = FinishedPiece & { readonly at: number };
 /** What a message comes to: selected, with its hash, the messages before it
  * that go with it, its group, and the group it joins (that of the one
  * selected before it, whose after were being counted); added after the
- * selected one of `group`; or nothing (undefined). */
+ * selected one of `group`, `last` when it is the last of their count; or
+ * nothing (undefined). */
 export type Selection =
   | {
       readonly kind: "message";
@@ -96,7 +107,12 @@ export type Selection =
       readonly group: number;
       readonly joins?: number;
     }
-  | { readonly kind: "after"; readonly piece: WatchPiece; readonly group: number };
+  | {
+      readonly kind: "after";
+      readonly piece: WatchPiece;
+      readonly group: number;
+      readonly last: boolean;
+    };
 
 /** The selection of one run's messages, in the order they are cut. */
 export class MessageSelector {
@@ -132,7 +148,7 @@ export class MessageSelector {
     if (hash === undefined) {
       if (this.#afterLeft > 0) {
         this.#afterLeft--;
-        return { kind: "after", piece, group: this.#group };
+        return { kind: "after", piece, group: this.#group, last: this.#afterLeft === 0 };
       }
       if (before > 0) {
         this.#held.push(piece);
@@ -160,6 +176,15 @@ export class MessageSelector {
    * the group being added to, nothing more is added. */
   sent(group: number): void {
     if (group === this.#group) this.#afterLeft = 0;
+  }
+
+  /** The messages cut in one read were all taken. With `after_in_read`,
+   * nothing more is added after the selected one: the group whose after
+   * were being added then, or undefined when none were. */
+  endRead(): number | undefined {
+    if (!this.#match.afterInRead || this.#afterLeft === 0) return undefined;
+    this.#afterLeft = 0;
+    return this.#group;
   }
 
   /** The hash of the text judged when the message is selected, or undefined

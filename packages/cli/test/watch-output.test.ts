@@ -300,6 +300,35 @@ describe("PieceCutter", () => {
     expect(texts()[1]).toBe("next");
   });
 
+  test("cutsEmitted: after the pieces of each push, of each cut a timer made, and of the end", () => {
+    /** The pieces (`P:<text>`) and the calls (`|`), in order. */
+    const logOf = (boundary: "line" | { idle_ms: number }) => {
+      const clock = manualTimers();
+      const log: string[] = [];
+      const cutter = new PieceCutter({
+        boundary,
+        place: { dir: "/unused", id: "w1" },
+        timers: clock.timers,
+        emit: (piece) => log.push(`P:${"text" in piece.body ? piece.body.text : ""}`),
+        cutsEmitted: () => log.push("|"),
+      });
+      return { cutter, clock, log };
+    };
+    const line = logOf("line");
+    line.cutter.push("a\nb\nc");
+    line.cutter.push("\n");
+    line.cutter.push("d");
+    line.cutter.end();
+    expect(line.log).toEqual(["P:a\n", "P:b\n", "|", "P:c\n", "|", "|", "P:d", "|"]);
+
+    const idle = logOf({ idle_ms: 100 });
+    idle.cutter.push("a\nb");
+    idle.clock.advance(100);
+    idle.cutter.push("\n");
+    idle.clock.advance(WATCH_IDLE_CUT_MAX_MS);
+    expect(idle.log).toEqual(["|", "P:a\n", "|", "|", "P:b\n", "|"]);
+  });
+
   test("idle: a chunk only of escapes (stripped to nothing) still holds the pause off", () => {
     const { cutter, clock, texts } = cutterOf({ idle_ms: 100 });
     cutter.push("a\n");

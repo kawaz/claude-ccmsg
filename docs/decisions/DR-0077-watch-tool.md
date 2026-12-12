@@ -164,7 +164,7 @@ interface StatusArgs {
   4. `patterns`: 判定に使う部分に一致する message を選ぶ。`scopes` も `patterns` も無い時は `["."]` (空でない message) とする。`scopes` と `patterns` の両方がある時は、scope の中で pattern に合うものを選ぶ
   5. `changed` (default `true`): 判定に使う部分が、直前に選ばれた message (直前の message ではない) から変わった時だけ選ぶ。判定は message の全文を保持せず、判定に使う部分を trim したもののハッシュを比べる。最初の message も選ぶ
   6. `extends.before`: 選ばれた message の前の message を通知に足す (`ignores` で捨てた分は含まない)
-  7. `extends.after`: 選ばれた message の後の message を指定の数まで溜めて通知に足す。先に `buffer.debounce.max_count` か `max_wait` が来たら、そこまでの分で通知を閉じる。`after` を 1 以上にする時は `buffer.debounce.wait` を付ける
+  7. `extends.after`: 選ばれた message の後の message を指定の数まで通知に足す。`buffer.debounce.wait` が 0 より大きい時は待ちの間に来た分を足し、先に `buffer.debounce.max_count` か `max_wait` が来たら、そこまでの分で通知を閉じる。`wait` が 0 の時は、選ばれた message と同じ読み込みで区切られた分を足して送り、次の読み込みを待たない (統括の判断 2026-12-11)
 - `buffer` が効くのは通知に対してで、溜める単位は通知の数である (通知に足した message は数えない)。`buffer` は `boundary` によらず適用する (短い `every` の定期実行でも出力の変化が続けて起きるため)
   - **debounce の待ち**: 通知に足すたびに `debounce.wait` だけ延び、途切れて `wait` の時間が経つと終わる。`debounce.max_wait` は最初の通知からの待ちの上限で、default は上限無しとする (延長を続けて途切れた時に 1 回知らせる場面のため)。`debounce.max_count` は待ちの間に来た通知の数の上限である。待ちが終わると (`wait`・`max_wait`・`max_count` のどれでも)、その間の通知を閉じ、以後 message を足さない
   - **throttle の時刻**: 閉じた通知は、前に送ってから `throttle` の時間が経ち、かつ前に送った通知を会話に足し終えるまで待って送る。debounce の待ちの終わりと throttle の時刻は別に決まり、throttle を待つ間も通知を閉じたままにする
@@ -229,7 +229,7 @@ interface StatusArgs {
 
 - `match` の正規表現の書き方 (JS の RegExp に `"v"` で渡すこと、`(?i:...)`)、判定の順、`changed` の比べる相手が直前に選ばれた message であること
 - 毎回変わる値 (時刻など) を含む出力は、そのままでは毎回通知する。`masks` で潰すか `scopes` で比べる部分を絞る。コマンドの側で落としてもよい
-- `extends.after` を 1 以上にする時は `buffer.debounce.wait` を付けること。`buffer` が数えるのは通知の数であること
+- `extends.after` は、`buffer.debounce.wait` が 0 なら選ばれた message と同じ読み込みの分だけを足すこと。後から届く分も足すには `wait` を付けること。`buffer` が数えるのは通知の数であること
 - `"line"` と `idle` を使うコマンドは message ごとに flush する (`stdbuf -oL`、`PYTHONUNBUFFERED=1` 等)
 - `fail_after` は `every` と掛けた時間だけ失敗に気づかない
 
@@ -284,8 +284,11 @@ issue の「match と buffer」の裁定 (kawaz 2026-12-11) に定めの無い�
 - **判定の写しの作り方 (§4)**: ANSI を除いた message の本文から作る。`ignores` は masks の前の本文に当て、どこかに一致したら捨てる。`masks` は全部の一致を空文字に置き換える。`scopes` は masks の後の写しから各正規表現の全部の一致を集め、正規表現の順・出現の順に `\n` でつなぐ。`patterns` は判定の文 (scopes があれば集めた部分、無ければ masks の後の写し) のどこかに一致したら選ぶ。scopes があってどれも一致しない message は選ばず、比較の値も変えない。比較は判定の文を trim したもののハッシュで行う
 - **空の message (§4)**: `patterns` の default の `["."]` により、空の message は選ばれない
 - **`extends.before` (§4)**: 同じ実行の中で、選ばれた message の前の、`ignores` で捨てていない message を最大 before 個足す。既に前の通知に入れた message は含めない。実行をまたがない (前の実行の出力は足さない)
-- **`extends.after` と `buffer.debounce` (§4)**: 選ばれた message (と before) で通知を 1 つ作り、それは module の debounce の待ちの中に入る。その後の `ignores` で捨てていない message を after 個まで同じ通知に足し、足すたびに debounce の待ちを延ばす。足している間に選ばれた message が来たら、同じ通知に足して残りの after を数え直す (grep -A と同じく 1 つのまとまりにする)。debounce の待ちが明けたら (`wait` が途切れた・`max_wait`・`max_count`)、その時点までの分で通知を閉じ、まだ足していない after は足さない (その後に選ばれた message は新しい通知になる)。実行の終わりで after は打ち切る。`max_count` は待ちの中の通知の数で数え、通知に足した message は数えない
-- **after と wait の組 (§4)**: `extends.after` が 1 以上で `buffer.debounce.wait` が 0 (または省略) の登録は、登録の時点で断る。エラーの文は、どの項目をどうすればよいかを示す。待ちが無いと after を足す前に送ってしまい、after が効かないためである (kawaz「after に 1 以上を入れる時は debounce を付ける」)
+- **`extends.after` と `buffer.debounce` (§4)**: `debounce.wait` が 0 より大きい時は次のとおりである。選ばれた message (と before) で通知を 1 つ作り、それは module の debounce の待ちの中に入る。その後の `ignores` で捨てていない message を after 個まで同じ通知に足し、足すたびに debounce の待ちを延ばす。足している間に選ばれた message が来たら、同じ通知に足して残りの after を数え直す (grep -A と同じく 1 つのまとまりにする)。debounce の待ちが明けたら (`wait` が途切れた・`max_wait`・`max_count`)、その時点までの分で通知を閉じ、まだ足していない after は足さない (その後に選ばれた message は新しい通知になる)。実行の終わりで after は打ち切る。`max_count` は待ちの中の通知の数で数え、通知に足した message は数えない
+- **`debounce.wait` が 0 の時の `extends.after` (§4、§15)**: 選ばれた message と同じ読み込みで区切られた後ろの message を、after の数まで同じ通知に足してから送り、次の読み込みは待たない。同じ読み込みの中で after を足している間に選ばれた message は、wait がある時と同じく同じまとまりにつないで残りの after を数え直す。after を数え終えた時か、その読み込みの終わりで通知を閉じて送る。先に `max_wait` か `max_count` が来たらそこまでの分で閉じ、実行の終わりでも閉じる。この組の登録は断らない。1 回の書き込みに複数の行が入ることは普通にあり (まとめて書かれたログ、インデント付きの JSON)、その後ろの行を足すのに待ちは要らないためである
+  - 「読み込み」は、子が `cmd` の標準出力から 1 回で読んだ分である。`{ idle }` は区切りが時間なので、区切った時点で手元にあった分と読む。1 回の区切りは 1 つの message しか作らないため、`{ idle }` で wait が 0 の時、after は足されない。出力の終わりの区切り (最後の改行の後に残った分) は、それだけで 1 回と数える
+  - `boundary` が `"run"` の時は 1 回の実行が 1 つの message なので、after は来ない
+  - 子は wait を知らないため、module は wait が 0 であることを `start` の `match.after_in_read` で子に渡す。子は after を数え終えた時と読み込みの終わりに、そのまとまりの after を止めて `after_end` を書き、module はそれで通知を閉じる (§15、W24)。子が自分で止めるのは、module の `sent` が子に遅れて届く間に、次の読み込みの message を after として数えて捨てられることなく、次の通知の before に回すためである
 - **正規表現の検査 (§4)**: `new RegExp(s, "v")` にできない正規表現は登録の時点で断り、どの項目の何番目かを文に出す。子プロセスの `start` でもコンパイルに失敗したら `start_failed` にする
 - **本文の大きさ (§5)**: 32 KiB と 5 MiB の規則は message ごとに当てる。1 回の通知は複数の message を持ちうる
 - **debounce の待ちの終わりと throttle (§4)**: debounce の待ちが終わった時 (`wait`・`max_wait`・`max_count` のどれでも) に通知を閉じて子に伝え (W24)、閉じた通知は throttle の時刻まで待って送る。throttle を待つ間に閉じた通知が複数溜まったら、`queue` の規則 (新しい方から `queue` 個を 1 回にまとめる) で送る。待ちの終わりと送る時刻を 1 つの時刻にすると、`max_count` で待ちが終わった通知が throttle を無視して送られ、`max_wait` で待ちが終わった通知が throttle の間も閉じずに後の message を受けるためである
@@ -375,7 +378,7 @@ module から子へ:
 
 | `op` | 項目 | 子がすること |
 |---|---|---|
-| `start` | `id`、`cmd`、`cwd`、`dir`、`boundary` (`"line"` / `"run"` / `{ idle_ms }`)、`run_timeout_ms` (省略可)、`match` (`ignores`・`masks`・`scopes`・`patterns`・`changed`・`before`・`after`。module が default を埋めて全部の項目を渡す)、`hash` (直前に選ばれた message の判定のハッシュ。無ければ省く)、`state` (オブジェクト) | `match` の正規表現をコンパイルし、`state` を状態のファイルに書き、`cmd` を 1 回実行する。同じ id の実行中は `refused` を返す |
+| `start` | `id`、`cmd`、`cwd`、`dir`、`boundary` (`"line"` / `"run"` / `{ idle_ms }`)、`run_timeout_ms` (省略可)、`match` (`ignores`・`masks`・`scopes`・`patterns`・`changed`・`before`・`after`・`after_in_read`。module が default を埋めて全部の項目を渡す。`after_in_read` は `buffer.debounce.wait` が 0 の時に true)、`hash` (直前に選ばれた message の判定のハッシュ。無ければ省く)、`state` (オブジェクト) | `match` の正規表現をコンパイルし、`state` を状態のファイルに書き、`cmd` を 1 回実行する。同じ id の実行中は `refused` を返す |
 | `stop` | `id` | その id の実行を止める (実行中でなければ何もしない) |
 | `sent` | `id`、`group` | module が、最後のまとまりが `group` の通知を閉じた。子がその `group` の after を数えていれば、以後足さない。別の `group` (子が読む前に先へ進んだ) と、実行中でない時は何もしない (W24) |
 | `forget` | `id`、`dir` | `stop` と同じく止め、状態のファイルを消す (登録が消えた時) |
@@ -387,12 +390,14 @@ module から子へ:
 | `started` | `id`、`at`、`pid` (shell の pid で process group の番号)、`state_path` | `cmd` を起動した時 |
 | `message` | `id`、`at`、`bytes`、`hash`、`body` (`{ text }` か `{ file, kept_bytes }`)、`before` (`{ at, bytes, body }` の配列、古い順。無ければ省く)、`group` (選んだ message ごとに 1 から振る番号。子の中で同じ登録の実行をまたいで続けて振り、2 つの実行で同じ番号を使わない)、`joins` (after を数えていたまとまりの `group`。無ければ省く) | message を選んだ時。`before` は一緒に足す前の message である。`joins` があれば、module はその `group` の通知がまだ閉じていない時にそこへ足し、通知はこの `group` のまとまりとして続く。閉じていれば新しい通知にする |
 | `after` | `id`、`at`、`bytes`、`body`、`group` | 選んだ message の後の message を足す時。module は、その `group` の通知がまだ閉じていなければ足し、閉じていれば捨てる |
+| `after_end` | `id`、`at`、`group` | `match.after_in_read` の時、`group` のまとまりに after をもう足さない時 (after を数え終えた時、または after を数えている間の読み込みの終わり)。module は、その `group` の通知がまだ閉じていなければ閉じて送る |
 | `exit` | `id`、`at`、`code`、`signal`、`killed_by` (`"run_timeout"` / `"stop"` / `null`)、`stderr_head` | 実行が終わり、最後の message を送った後 |
 | `start_failed` | `id`、`at`、`error` | `match` の正規表現をコンパイルできない、状態のファイルを書けない、または shell を起動できない時。`started` と `exit` は来ない |
 | `refused` | `id` (省略可)、`reason` | 読めない行、実行中の id への `start`、状態のファイルを消せなかった `forget` (実行は止める) |
 
 - 時間は module が `Duration` を ms に直して渡し、時刻 (`at`) は epoch ms である
-- 1 つの実行の `message` と `after` は `started` と `exit` の間に順に並ぶ。子は通知しない message を module に書かない
+- 1 つの実行の `message`・`after`・`after_end` は `started` と `exit` の間に順に並ぶ。子は通知しない message を module に書かない
+- `match.after_in_read` の「読み込み」は、子が標準出力を 1 回読んで区切った message の並びである。`{ idle_ms }` で時間 (途切れ・60 秒) が区切った 1 回と、出力の終わりの区切りも、それぞれ 1 回と数える
 - `bytes` は ANSI のエスケープを除いた UTF-8 のバイト数で、5 MiB で捨てた部分を含む全文から求める。`hash` は判定の文 (§4) を trim したものの SHA-256 (16 進) である。判定は message の先頭 5 MiB (ファイルに残す分と同じ、文字の境目で切る) で行う (W23)
 - 正規表現は、`masks` と `scopes` を `"gv"` (全部の一致)、`ignores` と `patterns` を `"v"` でコンパイルする
 - `body` は、32 KiB (32768 バイト) 以内なら本文 (`text`)、超えたらファイルのパスと残したバイト数 (`kept_bytes`) である。ファイルは `dir` の下の `<id>-<UTC の時刻>-<8 桁の 16 進>.txt` (0600) で、先頭の 5 MiB を文字の境目で切って残す。`kept_bytes` が `bytes` より小さければ切り詰めている
@@ -581,7 +586,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 | W21 | `cmd` の cwd は `$.session.root()` (セッションのプロジェクトのディレクトリ。`/cd` で移った先) とする | §2「そのセッションの環境で実行」。Claude Code のプロセスの cwd を module から読む口は無い | 確定 (統括 2026-12-11) |
 | W22 | `"on_error"` と `{ every }` を `watch.start` で始め直す時は、写しの前回の実行から次の起動の時刻を導く (`on_error` は前回の終わりの時刻に、続いた失敗の数に応じた待ち (§3) を足した時刻、`every` は今の時刻の分を起動済みなら次の時刻)。`"never"` は、その 1 回が終わる前に読み込み直された時にもう 1 回実行する | §17 の写しに次の起動の時刻を持たずに、W9 の項目から導ける | 確定 (統括 2026-12-11) |
 | W23 | `match` の判定は、message の先頭 5 MiB (ファイルに残す分と同じ、文字の境目で切る) で行う。`bytes` は全文から数える | 判定には判定の文を手元に持つ必要があり、上限が無いと子のメモリが message の大きさだけ増える。通知でエージェントが読めるのも先頭 5 MiB である | 確認待ち |
-| W24 | 子は選んだ message ごとに 1 から番号 (`group`) を振る。番号は子の中で同じ登録の実行をまたいで続けて振り、2 つの実行で同じ番号を使わない。after はその番号を、after を数えている間に選んだ message は数えていたまとまりの番号を `joins` に持つ。module は debounce の待ちが終わって通知を閉じたら、その通知の最後のまとまりの番号で子に `sent` を書き、子はその番号のまとまりの after を数えている時だけ止める。module は、`joins` の番号の通知がまだ閉じていなければそこへ足して通知をこの番号のまとまりとして続け、閉じていれば新しい通知にする。after は、その番号の通知が閉じていなければ足し、閉じていれば捨てる | 統括の判断の「既に前の通知に入れた message は before に含めない」と「待ちが明けたら after を足さない」を、待ちを知らない子が守るため。`sent` は子に遅れて届くので、番号が無いと、子が `sent` を読む前に選んで module が新しい通知にした message の after を、遅れた `sent` が止めてしまう。番号を実行ごとに 1 に戻すと、前の実行の遅れた `sent` が次の実行の同じ番号の after を止める (行の順序に頼らない)。`sent` を書くのは `extends.after` が 1 以上の登録だけである | 確認待ち |
+| W24 | 子は選んだ message ごとに 1 から番号 (`group`) を振る。番号は子の中で同じ登録の実行をまたいで続けて振り、2 つの実行で同じ番号を使わない。after はその番号を、after を数えている間に選んだ message は数えていたまとまりの番号を `joins` に持つ。module は debounce の待ちが終わって通知を閉じたら、その通知の最後のまとまりの番号で子に `sent` を書き、子はその番号のまとまりの after を数えている時だけ止める。module は、`joins` の番号の通知がまだ閉じていなければそこへ足して通知をこの番号のまとまりとして続け、閉じていれば新しい通知にする。after は、その番号の通知が閉じていなければ足し、閉じていれば捨てる | 統括の判断の「既に前の通知に入れた message は before に含めない」と「待ちが明けたら after を足さない」を、待ちを知らない子が守るため。`sent` は子に遅れて届くので、番号が無いと、子が `sent` を読む前に選んで module が新しい通知にした message の after を、遅れた `sent` が止めてしまう。番号を実行ごとに 1 に戻すと、前の実行の遅れた `sent` が次の実行の同じ番号の after を止める (行の順序に頼らない)。`sent` を書くのは `extends.after` が 1 以上の登録だけである。`buffer.debounce.wait` が 0 の登録では、module は `start` の `match.after_in_read` を true にし、子は after を数え終えた時と読み込みの終わりにそのまとまりの after を自ら止めて `after_end` を書く。module は `after_end` の番号の通知がまだ閉じていなければ閉じ、他の閉じ方と同じく `sent` を書く (子は止めた後なので何も変わらない)。待ちの無い module は通知を閉じる時刻を自分で決められず、子が止めずに `sent` を待つと、遅れて届く間の次の読み込みの message を after として数えて捨てさせ、次の通知の before と `joins` を崩すため | 確認待ち |
 | W25 | daemon は、名乗りの protocol が 2.46 より前の module の run に、それが自分で登録していない登録を渡さない。同じセッションの他のプロセスの待機、同じ cwd の移動に加え、同じプロセスで前の run が実行していた登録 (module の読み込み直し) も渡さず、そのプロセスのための待機にする。2.46 以上の run が名乗ると渡し、待機のままプロセスが終われば §18 の終了の判定に乗る | 2.46 より前の module は `message.match` / `message.buffer` を持つ写しをスキーマで断り、登録が実行されないままその run に結び付く。`"cwd"` の移動の版の判定と同じ形にする | 確認待ち |
 
 ## 実装の段階
@@ -676,21 +681,23 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 
 ### 段 7: match と buffer
 
-- **内容**: tool の入力の `message.match` と `message.buffer` (§1)、登録の時点の検査 (正規表現、after と wait の組)、子プロセスでの判定 (§4、§15 の `start` の `match` と `hash`、`message` の `before` と `joins`、`after`、`sent`)、module の `buffer`、tool の説明 (§11)、protocol の版の 2.46 への引き上げと、2.46 より前の module の run に他の登録を渡さないこと (W25)
+- **内容**: tool の入力の `message.match` と `message.buffer` (§1)、登録の時点の検査 (正規表現)、子プロセスでの判定 (§4、§15 の `start` の `match` と `hash`、`message` の `before` と `joins`、`after`、`after_end`、`sent`)、module の `buffer`、tool の説明 (§11)、protocol の版の 2.46 への引き上げと、2.46 より前の module の run に他の登録を渡さないこと (W25)
 - **完了条件**:
   - §4 の判定の順のとおりに、子プロセスが通知する message だけを module に渡す。`changed` の比べる相手は直前に選ばれた message で、最初の比べる相手は実行の開始で渡したハッシュである
   - `extends.before` は前の通知と重ならず、実行をまたがない。`extends.after` は通知を閉じるまでの間だけ同じ通知に足され、足している間に選ばれた message は同じ通知に入る。閉じた後の after は足されない。子に遅れて届いた `sent` は、閉じた後に選ばれた message の after を止めない
   - debounce の待ちの終わりで通知を閉じ、閉じた通知は throttle の時刻まで待って送る。throttle を待つ間に閉じた通知は `queue` の規則で 1 回にまとめる
   - `buffer.debounce` の `max_wait` を省いた時は待ちに上限が無い。`max_count` と `queue` は通知の数で数える
-  - 不正な正規表現と、after が 1 以上で wait の無い登録は、登録の時点で項目を示して断られる
+  - 不正な正規表現は、登録の時点で項目を示して断られる
+  - after が 1 以上で wait の無い登録は断られず、選ばれた message と同じ読み込みの after を足した通知が、次の読み込みを待たずに送られる。次の読み込みの message は after にならず、次の通知の before になる
   - 2.46 より前の module の run には、同じセッションの待機の登録も同じ cwd の登録も、同じプロセスの前の run の登録も渡らない
 - **検証**: 子プロセスの判定の試験 (各項目の単体と組、実物の `cmd` を通した試験)、module の試験 (差し替えた時計で `wait`・`max_wait`・`max_count`・`throttle`・`queue`、after と joins)、daemon の試験 (版の混在)、実機の確認
-- **実装の試験** (済み): `packages/cli/test/watch-match.test.ts` (判定の順、各項目の単体、scopes と patterns の組、`changed` の比べる相手、`before` が前の通知と重ならないこと、`after` の数え直しと `sent` の後に足さないこと、`group` と `joins`、遅れた前のまとまりの `sent` が後のまとまりを止めないこと、不正な正規表現)、`packages/cli/test/watch-child.test.ts` (実物の `cmd` での default の判定と開始のハッシュ、`before` と `after` の行、`sent`、`start_failed`、判定とハッシュが先頭 5 MiB であること)、`packages/cli/test/watch-output.test.ts` (判定の文が先頭 5 MiB であること)、`hooks/watch-judge.test.ts` (前の通知を送っている間に閉じた通知を待たせて `queue` の規則で送ること、待ちの間の読み込み直しで daemon の写しの比較の値から同じ内容を選び直すこと、報告する比較の値が届いた通知の最後に選ばれた message のものであること、通知を送っている途中の `until`・実行の終わり・`abort` の重なりで終わりが 1 つになること、子が選んだ message の通知とハッシュの保持、`wait`・`max_wait` の有無・`max_count`・`throttle`・`queue`、`max_count` と `max_wait` で閉じた通知が throttle を待つこと、throttle を待つ間に閉じた通知の `queue`、before と after と joins、閉じた後の after を捨てること、実行の終わり、子 (`MessageSelector`) とつないだ時系列で遅れた `sent` が後の after を止めないこと)、`hooks/watch.test.ts` (`start` の `match` と `hash`、登録の時点の拒否、`sent` を子に書くこと)、`packages/protocol/test/watch.test.ts` と `watch-child.test.ts` (スキーマ、`notify` 等を名前付きで断ること、検査の文、default、通知の文)、`packages/daemon/test/watch-session-op.test.ts` と `watch-cwd-op.test.ts` (protocol 2.45 を名乗った run に渡さないこと、同じプロセスで 2.45 に読み込み直した run に渡さず 2.46 の run に渡すこと)、`packages/daemon/test/watch-registry.test.ts` (同じプロセスの版の足りない run の登録をそのプロセスのための待機にすること)
+- **実装の試験** (済み): `packages/cli/test/watch-match.test.ts` (判定の順、各項目の単体、scopes と patterns の組、`changed` の比べる相手、`before` が前の通知と重ならないこと、`after` の数え直しと `sent` の後に足さないこと、`group` と `joins`、遅れた前のまとまりの `sent` が後のまとまりを止めないこと、不正な正規表現)、`packages/cli/test/watch-child.test.ts` (実物の `cmd` での default の判定と開始のハッシュ、`before` と `after` の行、`sent`、`start_failed`、判定とハッシュが先頭 5 MiB であること)、`packages/cli/test/watch-output.test.ts` (判定の文が先頭 5 MiB であること)、`packages/cli/test/watch-match.test.ts` と `watch-child.test.ts` と `watch-output.test.ts` (`after_in_read` で同じ読み込みの after だけを足し、数え終えた時と読み込みの終わりに `after_end` を書くこと、同じ読み込みの中の joins、次の読み込みの message が before になること、`after_in_read` でなければ読み込みの終わりで何も変わらないこと、区切りの後の呼び出しが読み込み・`idle` の時間の区切り・出力の終わりごとであること)、`hooks/watch-judge.test.ts` (wait が 0 の時に `after_end` まで通知を閉じないこと、joins、閉じていない番号の `after_end` と次の読み込みの after で何も変わらないこと、同じ読み込みで後から始まった通知が別の通知になること、実行の終わり・`max_wait`・`max_count` で閉じること、子とつないだ時系列で次の読み込みの message が after に入らず before になること、前の通知を送っている間に閉じた通知を待たせて `queue` の規則で送ること、待ちの間の読み込み直しで daemon の写しの比較の値から同じ内容を選び直すこと、報告する比較の値が届いた通知の最後に選ばれた message のものであること、通知を送っている途中の `until`・実行の終わり・`abort` の重なりで終わりが 1 つになること、子が選んだ message の通知とハッシュの保持、`wait`・`max_wait` の有無・`max_count`・`throttle`・`queue`、`max_count` と `max_wait` で閉じた通知が throttle を待つこと、throttle を待つ間に閉じた通知の `queue`、before と after と joins、閉じた後の after を捨てること、実行の終わり、子 (`MessageSelector`) とつないだ時系列で遅れた `sent` が後の after を止めないこと)、`hooks/watch.test.ts` (`start` の `match` と `hash`、登録の時点の拒否、`sent` を子に書くこと、wait の無い after の登録を受けて `after_in_read` を子に渡し `after_end` で送ること)、`packages/protocol/test/watch.test.ts` と `watch-child.test.ts` (スキーマ、`notify` 等を名前付きで断ること、検査の文、default、通知の文)、`packages/daemon/test/watch-session-op.test.ts` と `watch-cwd-op.test.ts` (protocol 2.45 を名乗った run に渡さないこと、同じプロセスで 2.45 に読み込み直した run に渡さず 2.46 の run に渡すこと)、`packages/daemon/test/watch-registry.test.ts` (同じプロセスの版の足りない run の登録をそのプロセスのための待機にすること)
 - **実機の確認の手順** (未実施。モデルの応答が要るため、kawaz の許可を取ってから行う。準備と観測は段 3 の手順 1 と同じ):
   1. masks: `{ "op": "run", "description": "m1", "cmd": "date +%H:%M:%S; echo ok", "restart": { "every": "10s" }, "message": { "match": { "masks": ["\\d\\d:\\d\\d:\\d\\d"] } } }` で、最初の 1 回だけ通知が届き、以後は届かないことを確かめる
   2. extends: `{ "cmd": "for i in 1 2 3 4 5; do echo l$i; sleep 1; done; echo ERROR; for i in 6 7 8; do echo l$i; sleep 1; done", "restart": "never", "message": { "boundary": "line", "match": { "patterns": ["ERROR"], "extends": { "before": 2, "after": 2 } }, "buffer": { "debounce": { "wait": "3s" } } } }` で、`l4`・`l5`・`ERROR`・`l6`・`l7` の 1 つの通知が届き、`extends` の印が付くことを確かめる
   3. 正規表現の拒否: `"patterns": ["("]` の登録が、項目と何番目かを示して断られることを確かめる
   4. 版の混在: protocol 2.45 の plugin で起動したセッションと同じ cwd で `owner: "cwd"` の登録を作り、2.45 のセッションへ移らないことを確かめる
+  5. wait の無い after: `{ "cmd": "printf 'l1\\nERROR\\nl2\\nl3\\nl4\\n'; sleep 2; echo ERROR 2; sleep 2; echo l5", "restart": "never", "message": { "boundary": "line", "match": { "patterns": ["ERROR"], "extends": { "after": 2 } } } }` で、`ERROR`・`l2`・`l3` の通知が待たずに届き、`ERROR 2` の通知に `l5` が入らないことを確かめる
 
 ### 実装の時に確かめること
 
@@ -749,6 +756,8 @@ issue の議論で退けたもの。
 - 破滅的なバックトラックを起こす正規表現の評価は、Bun 1.4.4 では約 400 ms で打ち切られ、例外を投げずに「一致しない」を返す (実測、[issue 2026-12-11-watch-regex-hangs-shared-child](../issue/2026-12-11-watch-regex-hangs-shared-child.md))。打ち切られた `patterns` / `ignores` は黙って正しく働かず、利用者には分からない。watch の子プロセスは module の 1 回の読み込みに 1 つで全部の登録を扱う (W17) ため、評価の間は同じセッションの他の登録の区切り・判定・通知と `cmd` の停止が待たされる。module と他の tool は止まらない。対策は入れていない
 - `match` の判定は message の先頭 5 MiB で行う (W23)。5 MiB より後ろだけが変わった message は、変化として選ばれない
 - module が通知を閉じてから、子が `sent` を受けるまでの間に子が書いたそのまとまりの after は捨てられ、以後の before にも入らない。同じ間に選ばれた `joins` の message は before を持たない新しい通知になる (W24)
+- `buffer.debounce.wait` が 0 の時、after は選ばれた message と同じ読み込みの分だけである。読み込みの切れ目は `cmd` の書き方とパイプの読み取りで決まり、一定しない。1 行ずつ書いて flush するコマンド (`tail -F` 等) では後ろの行が別の読み込みになりやすく、after はほとんど足されない。`{ idle }` では足されない
+- protocol 2.49 より前の module が、wait の無い after の登録を実行すると (`"session_id"` / `"cwd"` の登録が移った時)、after は足されない (前の版の module は選ばれた message の通知をすぐに閉じる)
 - `extends.before` / `extends.after` に上限は無く、大きくすると子と module が保持する message の数も増える。上限は設けない (kawaz 2026-12-12)
 - 登録を結び付けるプロセスは、DR-0071 §4 の確認 (プロセスの開始が `sessions/<pid>.json` の `startedAt` より後なら、同じ pid の終わったプロセスの記録とみなして使わない) を通った pid と `startedAt` の組である。同じ pid が別の Claude Code のプロセスに使われた時は別の持ち主になる。Claude Code でないプロセスに使われた時は、そのプロセスが生きている間、終わったプロセスの登録と出力のファイルが終了と判定されずに残る (登録を実行する module は居ないため、`status` に出るだけで何も実行されない)
 - `owner: "session_proc"` の登録の中身は daemon のメモリにのみある (保存するのは実行している run だけ)。daemon が居ない間に module が読み込み直されると (plugin の hot reload)、登録は module からも daemon からも消え、再開されない

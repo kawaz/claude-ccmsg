@@ -5,12 +5,14 @@
 //   - 期間は整数と単位 ms / s / m / h / d。時刻は ISO 8601 のオフセット付き
 //   - op ごとの strict な読み取り: run は restart 必須、op が取らない field は名前付きで拒否
 //   - 登録の時点でのエラー: every が 1 秒未満、until が登録の時刻以前または since 以前、
-//     owner が cwd でない handoff_delay、extends.after が 1 以上で buffer.debounce.wait が 0、
-//     new RegExp(s, "v") にできない正規表現 (項目と何番目かを文に出す)
+//     owner が cwd でない handoff_delay、new RegExp(s, "v") にできない正規表現 (項目と何番目かを
+//     文に出す)。extends.after が 1 以上で buffer.debounce.wait が 0 の登録は断らない
 //   - message の項目は boundary・match・buffer・fail_after だけで、それ以外 (notify 等) は名前付きで拒否
 //   - 省いた項目の default (owner "session_proc"、boundary "run"、match は scopes も patterns も
 //     無ければ patterns ["."]・changed true・extends 0、buffer は wait 0・max_wait と max_count 無し・
 //     throttle 0・queue 1、fail_after 3)、最初の起動は since か登録の時刻
+//   - 子に渡す match の after_in_read は、debounce.wait が 0 の時 true (after は選ばれた message と
+//     同じ読み込みの分だけ)、0 より大きい時 false
 //   - status の種類 (restart の値と every の間隔) と段階 (実行中・失敗中・起動待ち) は
 //     record から導く
 //   - 会話に足す文は `[ccmsg watch]` で始まり、id と description を JSON で持つ。owner が "cwd" の
@@ -148,25 +150,21 @@ describe("watchSpecProblem", () => {
       "handoff_delay",
     );
   });
-  test("extends.after of 1 or more without a debounce wait", () => {
+  test("extends.after of 1 or more without a debounce wait is not refused", () => {
     const after = { match: { extends: { after: 1 } } };
-    for (const buffer of [undefined, { debounce: {} }, { debounce: { wait: "0ms" } }]) {
-      const problem = watchSpecProblem(
-        { ...base, message: { ...after, ...(buffer !== undefined ? { buffer } : {}) } },
-        T0,
-      );
-      expect(problem).toContain("message.match.extends.after");
-      expect(problem).toContain("message.buffer.debounce.wait");
+    for (const buffer of [
+      undefined,
+      { debounce: {} },
+      { debounce: { wait: "0ms" } },
+      { debounce: { wait: "1ms" } },
+    ]) {
+      expect(
+        watchSpecProblem(
+          { ...base, message: { ...after, ...(buffer !== undefined ? { buffer } : {}) } },
+          T0,
+        ),
+      ).toBeUndefined();
     }
-    expect(
-      watchSpecProblem(
-        { ...base, message: { ...after, buffer: { debounce: { wait: "1ms" } } } },
-        T0,
-      ),
-    ).toBeUndefined();
-    expect(
-      watchSpecProblem({ ...base, message: { match: { extends: { after: 0, before: 3 } } } }, T0),
-    ).toBeUndefined();
   });
   test('a regular expression that new RegExp(s, "v") refuses, named by its field and place', () => {
     for (const field of ["ignores", "masks", "scopes", "patterns"] as const) {
@@ -202,6 +200,7 @@ describe("watchPlanOf", () => {
         changed: true,
         before: 0,
         after: 0,
+        after_in_read: true,
       },
       waitMs: 0,
       throttleMs: 0,
@@ -222,7 +221,26 @@ describe("watchPlanOf", () => {
       changed: false,
       before: 1,
       after: 0,
+      after_in_read: true,
     });
+  });
+  test("after_in_read: true without a debounce wait, false with one", () => {
+    const planOf = (buffer: NonNullable<WatchSpec["message"]>["buffer"]) =>
+      watchPlanOf(
+        {
+          description: "d",
+          cmd: "c",
+          restart: "never",
+          message: {
+            match: { extends: { after: 2 } },
+            ...(buffer !== undefined ? { buffer } : {}),
+          },
+        },
+        T0,
+      ).match.after_in_read;
+    expect(planOf(undefined)).toBe(true);
+    expect(planOf({ debounce: { wait: "0ms", max_wait: "5s" } })).toBe(true);
+    expect(planOf({ debounce: { wait: "1ms" } })).toBe(false);
   });
   test("the buffer in ms", () => {
     expect(

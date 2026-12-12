@@ -245,10 +245,6 @@ export function watchSpecProblem(spec: WatchSpec, now: number): string | undefin
       }
     }
   }
-  const wait = spec.message?.buffer?.debounce?.wait;
-  if ((match?.extends?.after ?? 0) > 0 && durationMs(wait ?? "0ms") === 0) {
-    return 'message.match.extends.after を 1 以上にする時は message.buffer.debounce.wait を "0ms" より長くする (待ちが無いと after を足す前に通知を送る)';
-  }
   if (typeof restart === "object" && durationMs(restart.every) < WATCH_EVERY_MIN_MS) {
     return `restart.every は "1s" 以上にする (指定: "${restart.every}")`;
   }
@@ -305,8 +301,13 @@ export interface WatchPlan {
 }
 
 /** `match` with its defaults: patterns `["."]` (a message not empty) when
- * there are neither scopes nor patterns. */
-function matchPlanOf(match: Output<typeof WatchMatchSchema> | undefined): WatchChildMatch {
+ * there are neither scopes nor patterns. With no debounce wait (`waitMs`
+ * 0), the after of a selected message are those of its read
+ * (`after_in_read`, DR-0077 §15). */
+function matchPlanOf(
+  match: Output<typeof WatchMatchSchema> | undefined,
+  waitMs: number,
+): WatchChildMatch {
   const scopes = match?.scopes ?? [];
   const patterns = match?.patterns ?? (scopes.length === 0 ? ["."] : []);
   return {
@@ -317,6 +318,7 @@ function matchPlanOf(match: Output<typeof WatchMatchSchema> | undefined): WatchC
     changed: match?.changed ?? true,
     before: match?.extends?.before ?? 0,
     after: match?.extends?.after ?? 0,
+    after_in_read: waitMs === 0,
   };
 }
 
@@ -327,6 +329,7 @@ export function watchPlanOf(spec: WatchSpec, registeredAt: number): WatchPlan {
   const since = lifetime?.since === undefined ? undefined : Date.parse(lifetime.since);
   const until = lifetime?.until === undefined ? undefined : Date.parse(lifetime.until);
   const debounce = message?.buffer?.debounce;
+  const waitMs = durationMs(debounce?.wait ?? "0ms");
   return {
     restart:
       typeof restart === "object"
@@ -337,8 +340,8 @@ export function watchPlanOf(spec: WatchSpec, registeredAt: number): WatchPlan {
     firstAt: since ?? registeredAt,
     ...(until !== undefined ? { untilAt: until } : {}),
     boundary: typeof boundary === "object" ? { idle_ms: durationMs(boundary.idle) } : boundary,
-    match: matchPlanOf(message?.match),
-    waitMs: durationMs(debounce?.wait ?? "0ms"),
+    match: matchPlanOf(message?.match, waitMs),
+    waitMs,
     ...(debounce?.max_wait !== undefined ? { maxWaitMs: durationMs(debounce.max_wait) } : {}),
     ...(debounce?.max_count !== undefined ? { maxCount: debounce.max_count } : {}),
     throttleMs: durationMs(message?.buffer?.throttle ?? "0ms"),

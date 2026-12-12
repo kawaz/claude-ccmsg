@@ -206,6 +206,9 @@ export class WatchJudge {
       case "after":
         this.#after(ev);
         return;
+      case "after_end":
+        this.#afterEnd(ev);
+        return;
       case "exit":
         this.#exited(ev.at, {
           code: ev.code,
@@ -330,6 +333,15 @@ export class WatchJudge {
     this.#arrival(ev.at);
   }
 
+  /** With no debounce wait, the child adds no more after to the notice of
+   * `group` (all were added, or the read they were cut in ended): it is
+   * closed, and goes (DR-0077 §15). */
+  #afterEnd(ev: Extract<WatchChildEvent, { ev: "after_end" }>): void {
+    const open = this.#open;
+    if (open === undefined || open.group !== ev.group || this.#plan.waitMs > 0) return;
+    this.#close(ev.at);
+  }
+
   /** A new notice of `messages` into the wait. The child adds to it while
    * its run is on, when there is an after. */
   #begin(messages: readonly WatchNoticeMessage[], hash: string, group: number, now: number): void {
@@ -356,16 +368,20 @@ export class WatchJudge {
   }
 
   /** The end of the debounce wait (§4 `buffer`): `debounce.wait` after the
-   * last addition, `max_wait` from the first at most, when set. */
+   * last addition, `max_wait` from the first at most, when set. With no
+   * wait, a notice the child adds after to waits for its `after_end` (the
+   * after of the read the selected one was cut in), or `max_wait`. */
   #armClose(now: number): void {
     const { waitMs, maxWaitMs } = this.#plan;
     const first = this.#firstPendingAt ?? now;
+    const byWait =
+      waitMs === 0 && this.#open !== undefined ? undefined : this.#lastArrivalAt + waitMs;
+    const byMax = maxWaitMs === undefined ? undefined : first + maxWaitMs;
     const at =
-      maxWaitMs === undefined
-        ? this.#lastArrivalAt + waitMs
-        : Math.min(this.#lastArrivalAt + waitMs, first + maxWaitMs);
+      byWait === undefined ? byMax : byMax === undefined ? byWait : Math.min(byWait, byMax);
     this.#closeTimer?.cancel();
     this.#closeTimer = undefined;
+    if (at === undefined) return;
     if (at <= now) {
       this.#close(now);
       return;
@@ -499,6 +515,7 @@ export class WatchJudge {
     this.#running = undefined;
     // Nothing is added after the run's end (extends.after does not cross
     // runs); its notice waits for its send.
+    const open = this.#open;
     this.#open = undefined;
     run.code = how.code;
     run.signal = how.signal;
@@ -533,6 +550,9 @@ export class WatchJudge {
       this.#record = { ...this.#record, hash: pending.hash };
       this.#begin([{ piece: pending.piece, run }], pending.hash, pending.group, at);
     }
+    // With no debounce wait, the notice the child was adding after to
+    // waited for them: none come after the run's end.
+    if (open !== undefined && this.#plan.waitMs === 0) this.#close(at);
     void this.#afterRun(at, run, failed, how.stderrHead, how.error);
   }
 

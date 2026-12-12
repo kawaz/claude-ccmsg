@@ -25,6 +25,7 @@ const start = {
     changed: true,
     before: 0,
     after: 0,
+    after_in_read: false,
   },
   state: { runs: 0 },
 } as const;
@@ -74,6 +75,10 @@ describe("WatchChildRequestLineSchema", () => {
       { ...start, match: { ...start.match, changed: undefined } },
     ],
     ["a match of a negative before", { ...start, match: { ...start.match, before: -1 } }],
+    [
+      "a match without after_in_read",
+      { ...start, match: { ...start.match, after_in_read: undefined } },
+    ],
     ["a sent without its id", { op: "sent", group: 1 }],
     ["a sent without its group", { op: "sent", id: "w1" }],
     ["a sent of group 0", { op: "sent", id: "w1", group: 0 }],
@@ -148,6 +153,7 @@ describe("WatchChildEventLineSchema", () => {
       },
     ],
     ["an after", { ev: "after", id: "w1", at: 1, bytes: 1, body: { text: "a" }, group: 2 }],
+    ["an after_end", { ev: "after_end", id: "w1", at: 1, group: 2 }],
     ["start_failed", { ev: "start_failed", id: "w1", at: 1, error: "ENOENT" }],
     ["refused without an id", { ev: "refused", reason: "not a request" }],
   ] as const) {
@@ -188,6 +194,16 @@ describe("WatchChildEventLineSchema", () => {
       parseWith(
         WatchChildEventLineSchema,
         line({ ev: "after", id: "w1", at: 1, bytes: 1, body: { text: "a" } }),
+      ).ok,
+    ).toBe(false);
+    // An after_end names its group, and carries no message.
+    expect(
+      parseWith(WatchChildEventLineSchema, line({ ev: "after_end", id: "w1", at: 1 })).ok,
+    ).toBe(false);
+    expect(
+      parseWith(
+        WatchChildEventLineSchema,
+        line({ ev: "after_end", id: "w1", at: 1, group: 1, body: { text: "a" } }),
       ).ok,
     ).toBe(false);
   });
