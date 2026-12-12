@@ -400,9 +400,7 @@ function CommentForm({
   // btw (DR-0062 §14) asks a fork now, not the session; 後で keeps the
   // comment unsent (it waits in the 💬 filter). A new btw is never kept
   // unsent. A comment being changed opens with 後で.
-  const [mode, setMode] = useState<SendMode>(() =>
-    "comment" in target ? "later" : target.btw === true ? "btw" : "now",
-  );
+  const [mode, setMode] = useState<SendMode>(() => ("comment" in target ? "later" : "now"));
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   // The text and files a comment was made with (or may have been, no answer

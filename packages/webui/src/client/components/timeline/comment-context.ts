@@ -77,8 +77,6 @@ export interface CommentTarget {
 export interface CommentFormTarget {
   key: string;
   anchor: FormAnchor;
-  /** Opened as a btw (the selection toolbar's btw, DR-0062 §3). */
-  btw?: boolean;
 }
 
 /** What a comment the form writes is on: anything but the moment of the
