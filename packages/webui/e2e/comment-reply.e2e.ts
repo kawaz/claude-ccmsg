@@ -311,7 +311,10 @@ for (const engine of BROWSERS) {
         );
         await panel.getByText(`↩ ${replyCid} への返信`, { exact: true }).waitFor();
         const text = panel.getByRole("textbox", { name: "コメントの本文" });
-        expect(await text.evaluate((el) => el === document.activeElement)).toBe(true);
+        await page.waitForFunction(
+          (el) => el === document.activeElement,
+          await text.elementHandle(),
+        );
         // The bubble says the input writes on it, while it does.
         expect(await reply.getAttribute("aria-expanded")).toBe("true");
         await page.keyboard.press("Escape");

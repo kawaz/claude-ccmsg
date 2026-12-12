@@ -146,7 +146,11 @@ for (const engine of BROWSERS) {
         expect(await edit.getAttribute("aria-expanded")).toBe("true");
         const text = form.getByRole("textbox", { name: "コメントの本文" });
         expect(await text.inputValue()).toBe(first);
-        expect(await text.evaluate((el) => el === document.activeElement)).toBe(true);
+        // The tab's text takes the focus as the input opens.
+        await page.waitForFunction(
+          (el) => el === document.activeElement,
+          await text.elementHandle(),
+        );
         const split = form.getByRole("group", { name: "送信の形" });
         expect(await split.locator('[aria-current="true"]').getAttribute("aria-label")).toBe(
           "後で 溜める",
