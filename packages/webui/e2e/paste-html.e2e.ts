@@ -152,12 +152,18 @@ async function copyData(page: Page, data: Record<string, string>): Promise<void>
   await page.keyboard.press("Meta+C");
 }
 
-/** The FAB's input box, opened and focused, emptied. */
+/** The FAB's input box, opened on its main tab and focused, emptied. The
+ * answer's text chosen for the copy is still chosen: once the selection has
+ * settled the FAB shows 💬 for it and opens on the comment tab (DR-0062 §3),
+ * so the main tab is chosen here whichever the FAB showed. */
 async function openBox(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "このセッションに入力を送る" }).click();
-  const box = page
-    .getByRole("dialog", { name: "セッションへの入力" })
-    .locator(".session-input-textarea");
+  await page
+    .getByRole("button", { name: /^(このセッションに入力を送る|選んだ箇所にコメントする)$/ })
+    .click();
+  const panel = page.getByRole("dialog", { name: "セッションへの入力" });
+  await panel.getByRole("tab", { name: "main" }).click();
+  await panel.getByRole("textbox", { name: "コメントの本文" }).waitFor({ state: "detached" });
+  const box = panel.locator(".session-input-textarea");
   await box.focus();
   return box;
 }

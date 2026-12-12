@@ -1,14 +1,15 @@
 // Comments on a quote in a file the Files tab shows (DR-0062 §2, §3, §12,
-// P20, P26, P31): the 💬 by a choice made in the file's source or its
-// markdown preview (FileChoiceButtons), the comments on it found again in what
-// the file holds now, highlighted, with a 💬 after each (FileQuoteMarks), and
-// the comment form while one on a file is open (FileCommentFormFloat).
+// P20, P26, P31): the comment a choice made in the file's source or its
+// markdown preview is written as (fileQuoteOf), and the comments on the file
+// found again in what it holds now, highlighted, with a 💬 after each
+// (FileQuoteMarks).
 //
 // What a view draws for a quote: the source's is the file's content, one
 // `.viewer-line` a line (its `.viewer-text`; the line numbers are not read);
 // the preview's is the joined text of the markdown drawn (as a Timeline
 // bubble's, comment-quotes.tsx), each block marked with its lines in the
-// source (MarkdownView's `sourceLines`).
+// source (MarkdownView's `sourceLines`). The view's element is `.quotable`
+// (quotable.ts), saying the path a comment names the file by and the view.
 //
 // The read view only: the 編集 mode (TextFileEditor) is another component,
 // whose text is the person's unsaved one, so no comment is made there.
@@ -16,7 +17,6 @@ import { useContext, useLayoutEffect, useMemo, useRef, useState } from "preact/h
 import { rememberedTimelinePosition } from "../navigation.ts";
 import { timelineHref } from "../locator.ts";
 import type { CommentAnchor, CommentRecord, FileAnchor } from "@ccmsg/protocol";
-import { choiceButtonPlaces, type Box } from "../comment-quote.ts";
 import { commentSelectionKey } from "../comment-view.ts";
 import {
   findPreviewQuote,
@@ -30,19 +30,22 @@ import { mdSourceLinesOf } from "../md-source-lines.ts";
 import { scrollBehaviorFor } from "../scroll-motion.ts";
 import { useStoreState } from "../useStore.ts";
 import { useApp } from "../context.ts";
-import { CommentFormFloatOf } from "./timeline/comments.tsx";
-import { formNearOf, SessionCommentsContext, writtenAnchorOf } from "./timeline/comment-context.ts";
+import type { QuotableOn } from "../quotable.ts";
+import {
+  SessionCommentsContext,
+  writtenAnchorOf,
+  type CommentOn,
+} from "./timeline/comment-context.ts";
 import {
   boxesOf,
-  BUTTON_SIZE,
-  ChoiceButtons,
   drawnTextOfAll,
   offsetAt,
+  quoteKeyOf,
   rangeIn,
   sameMarks,
   setQuoteRanges,
-  textRangeIn,
   type DrawnText,
+  type QuotableChoice,
   type QuoteMark,
 } from "./timeline/comment-quotes.tsx";
 
@@ -164,10 +167,10 @@ function quotesOnFile(
  * show (「コメントした場所へ」) is brought into view once found, a short
  * smooth move (the person asked for it).
  *
- * While the comment form is open on a quote in this view of the file (the
- * choice is gone once the form takes the focus), that quote is found again
- * and highlighted the same way, as the Timeline's QuoteMarks does: no 💬,
- * never reported lost, gone when the form closes or opens on another
+ * While the input's comment tab writes on a quote in this view of the file
+ * (the choice is gone once the input takes the focus), that quote is found
+ * again and highlighted the same way, as the Timeline's QuoteMarks does: no
+ * 💬, never reported lost, gone when the tab lets go of it or takes another
  * target. */
 export function FileQuoteMarks({
   sid,
@@ -185,10 +188,10 @@ export function FileQuoteMarks({
   const host = useContext(SessionCommentsContext);
   const records = useSessionRecords(sid);
   const quotes = useMemo(() => quotesOnFile(records, path, view), [records, path, view]);
-  const formAnchor = writtenAnchorOf(host?.form);
+  const writtenAnchor = writtenAnchorOf(host?.writing);
   const composing = useMemo(
-    () => (formAnchor === undefined ? null : quoteOnFile(formAnchor, path, view)),
-    [formAnchor, path, view],
+    () => (writtenAnchor === undefined ? null : quoteOnFile(writtenAnchor, path, view)),
+    [writtenAnchor, path, view],
   );
   const watched = quotes.length > 0 || composing !== null;
   const [marks, setMarks] = useState<QuoteMark[]>([]);
@@ -309,100 +312,25 @@ export function FileQuoteMarks({
   );
 }
 
-/** What of `region` is seen across: the inner box that holds its text,
- * within the viewer's scroller (before a scroll bar of its own). */
-function seenAcrossOf(region: Element): Pick<Box, "left" | "right"> {
-  const scroller = region.closest(".file-viewer");
-  const box = scroller?.getBoundingClientRect();
-  const own = region.getBoundingClientRect();
-  const scrollerRight =
-    scroller === null || box === undefined
-      ? own.right
-      : box.left + scroller.clientLeft + scroller.clientWidth;
-  return {
-    left: Math.max(own.left, box?.left ?? own.left),
-    right: Math.min(own.left + region.clientLeft + region.clientWidth, scrollerRight),
-  };
-}
-
-/** A choice made in a file's view, the quote a comment on it is on and the
- * text chosen in it (textRangeIn). */
-interface FileChosen {
-  range: Range;
-  text: Range;
-  quote: NonNullable<ReturnType<typeof sourceQuoteOf>>;
-}
-
-let fileChoiceSeq = 0;
-
-/** The 💬 by a choice made in the file `path` shown as `view` in `region`
- * (DR-0062 §3, P9): pressing either opens the comment form on the quote (a
- * quote in a file: its path, the view, the text and what is around it, its
- * lines and column). As in the Timeline, they are outside the choice at its
- * two ends (choiceButtonPlaces), inside the view across, over what
- * floats over the tab (the session's input, the comment form). */
-export function FileChoiceButtons({
-  region,
-  view,
-  content,
-  path,
-}: {
-  region: Element;
-  view: FileView;
-  content: string;
-  path: string;
-}) {
-  const host = useContext(SessionCommentsContext);
-  if (host === null) return null;
-  const { openForm } = host;
-  return (
-    <ChoiceButtons<FileChosen>
-      formKey={host.form?.target.key ?? null}
-      read={() => {
-        const selection = region.ownerDocument.getSelection();
-        if (selection === null || selection.isCollapsed || selection.rangeCount === 0) {
-          return null;
-        }
-        const range = selection.getRangeAt(0);
-        if (!region.contains(range.commonAncestorContainer)) return null;
-        const { drawn, quoteOf } = viewOf(region, view, content);
-        const start = offsetAt(drawn, range.startContainer, range.startOffset);
-        const end = offsetAt(drawn, range.endContainer, range.endOffset);
-        const quote = quoteOf(start, end);
-        if (quote === null) return null;
-        return {
-          range: range.cloneRange(),
-          text: textRangeIn(drawn, start, end) ?? range.cloneRange(),
-          quote,
-        };
-      }}
-      place={(chosen) =>
-        choiceButtonPlaces({
-          choice: boxesOf(chosen.text),
-          seen: seenAcrossOf(region),
-          size: BUTTON_SIZE,
-        })
-      }
-      press={(chosen) => {
-        fileChoiceSeq += 1;
-        const key = `f:${path}#${String(fileChoiceSeq)}`;
-        openForm(
-          { key, anchor: { kind: "file", path, view, ...chosen.quote } },
-          null,
-          formNearOf(chosen.range.getBoundingClientRect(), "chosen"),
-        );
-        return key;
-      }}
-    />
+/** The comment the choice `choice`, made in the view of a file whose
+ * `.quotable` element says `on`, is written as (DR-0062 §2, P9): on a quote
+ * in the file (its path, the view, the text and what is around it, its lines
+ * and column), read in the file's `content`. Null when the choice holds
+ * nothing the view draws. */
+export function fileQuoteOf(
+  choice: QuotableChoice,
+  on: Extract<QuotableOn, { kind: "file" }>,
+  content: string,
+): CommentOn | null {
+  const { quotable, range } = choice;
+  const { drawn, quoteOf } = viewOf(quotable, on.view, content);
+  const quote = quoteOf(
+    offsetAt(drawn, range.startContainer, range.startOffset),
+    offsetAt(drawn, range.endContainer, range.endOffset),
   );
-}
-
-/** The comment form while one on a file is open (DR-0062 §3): over the Files
- * tab, as the Timeline's is over the Timeline. */
-export function FileCommentFormFloat({ sid }: { sid: string }) {
-  const host = useContext(SessionCommentsContext);
-  const records = useSessionRecords(sid);
-  const form = host?.form ?? null;
-  if (host === null || form === null || writtenAnchorOf(form)?.kind !== "file") return null;
-  return <CommentFormFloatOf sid={sid} form={form} records={records} onClose={host.closeForm} />;
+  if (quote === null) return null;
+  return {
+    key: quoteKeyOf(`f:${on.path}`),
+    anchor: { kind: "file", path: on.path, view: on.view, ...quote },
+  };
 }

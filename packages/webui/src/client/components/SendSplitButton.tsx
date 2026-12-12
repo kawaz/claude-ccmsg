@@ -1,5 +1,5 @@
-// The one split button under a text being sent (DR-0062 §3, §15): the FAB's
-// input and the comment form both have it. One frame holds three sides, left
+// The one split button under a text being sent (DR-0062 §3, §15): the main
+// tab and the comment tab of the session's input both have it. One frame holds three sides, left
 // to right btw, 後で and 送る, and one of them is chosen (送る unless the
 // holder starts it otherwise). Pressing a side that is not chosen chooses it
 // and runs nothing; pressing the chosen side runs it, as ⌘Enter in the

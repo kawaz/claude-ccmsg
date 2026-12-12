@@ -1,34 +1,62 @@
 // Comments on a quote inside a Timeline bubble (DR-0062 §2, §3, §12, P31):
-// the 💬 that comes out by a choice made in a bubble (SelectionToolbar),
-// and, on a bubble, the quotes its comments are on found again in what it
-// draws now, highlighted, with a 💬 after each (QuoteMarks).
+// what the page's selection chooses in an element a quote can be chosen in
+// (quotableChoiceIn), the comment a choice in a bubble is written as
+// (timelineQuoteOf), and, on a bubble, the quotes its comments are on found
+// again in what it draws now, highlighted, with a 💬 after each (QuoteMarks).
 //
 // A bubble that can be commented on is a region: the element its 返信 row
-// (CommentReplyRow) is in, registered with what a comment on it is on
-// (TimelineComments.regions). What a region draws for a quote is the text of
-// its elements marked `data-comment-text` (the markdown of a response, a
-// ccmsg message's msg tab, an agent's card, a task-notification's fields, a
-// comment's text). The source tab, a ccmsg message's raw tab, the jsonl and
-// a bubble's head are not marked: a choice there makes no 💬.
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+// (CommentReplyRow) is in. What a region draws for a quote is the text of
+// its elements marked `.quotable` (quotable.ts: the markdown of a response
+// or of a person's prompt, a ccmsg message's msg tab, an agent's card, a
+// task-notification's fields, a comment's text), each of which says what a
+// comment on a quote in it is on. The source tab, a ccmsg message's raw tab,
+// the jsonl and a bubble's head are not marked: a choice there is no quote.
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { timelineHref } from "../../locator.ts";
-import type { Ref } from "preact";
+import { choiceIn, findQuote } from "../../comment-quote.ts";
 import {
-  choiceButtonPlaces,
-  choiceIn,
-  findQuote,
-  type Box,
-  type ButtonPlace,
-} from "../../comment-quote.ts";
-import { commentSelectionKey, quoteOnBubble, quotesOn, quoteTargetOf } from "../../comment-view.ts";
-import { useEffectEvent } from "../../useEffectEvent.ts";
+  commentSelectionKey,
+  commentTargetKey,
+  quoteOnBubble,
+  quotesOn,
+  quoteTargetOf,
+} from "../../comment-view.ts";
+import {
+  QUOTABLE_CLASS,
+  QUOTABLE_SELECTOR,
+  quotableAttributes,
+  type QuotableOn,
+} from "../../quotable.ts";
 import { TimelinePositionContext } from "./context.ts";
 import {
-  formNearOf,
+  CommentTargetContext,
   TimelineCommentsContext,
   writtenAnchorOf,
+  type CommentOn,
   type CommentTarget,
 } from "./comment-context.ts";
+
+/** What marks an element of a bubble as one a quote is chosen in: the class
+ * to add to its own (with the space before it) and its attributes. None of
+ * either while `on` is false, the item around cannot be commented on, or it
+ * is not in a session's own Timeline. */
+export function useQuotableMark(on: boolean): {
+  mark: string;
+  attributes: Record<string, string>;
+} {
+  const comments = useContext(TimelineCommentsContext);
+  const target = useContext(CommentTargetContext);
+  if (!on || comments === null || target === null) return { mark: "", attributes: {} };
+  const { anchor } = target;
+  return {
+    mark: ` ${QUOTABLE_CLASS}`,
+    attributes: quotableAttributes(
+      anchor.kind === "comment"
+        ? { kind: "comment", cid: anchor.cid }
+        : { kind: "message", uuid: anchor.uuid, msg_start_with: anchor.msg_start_with },
+    ),
+  };
+}
 
 /** A region's drawn text: its marked elements' text nodes joined, a line
  * break between blocks, and where each node starts in it. */
@@ -73,8 +101,6 @@ const BLOCK_TAGS = new Set([
  * source a formula is drawn from). */
 const SKIPPED_TAGS = new Set(["BUTTON", "SCRIPT", "STYLE", "TEMPLATE", "ANNOTATION"]);
 
-const COMMENT_TEXT = "[data-comment-text]";
-
 /** The block `node` is in, under `container`. */
 function blockOf(node: Node, container: Element): Element {
   for (let at = node.parentElement; at !== null && at !== container; at = at.parentElement) {
@@ -84,7 +110,8 @@ function blockOf(node: Node, container: Element): Element {
 }
 
 /** Whether `node` is in what is not read: a skipped tag, or what is marked
- * `data-comment-skip` (a file preview's table of contents). */
+ * `data-comment-skip` (a file preview's table of contents, a file's line
+ * numbers). */
 function skipped(node: Node, container: Element): boolean {
   for (let at = node.parentElement; at !== null && at !== container; at = at.parentElement) {
     if (SKIPPED_TAGS.has(at.tagName.toUpperCase()) || at.hasAttribute("data-comment-skip")) {
@@ -129,8 +156,8 @@ function drawnTextIn(containers: Iterable<Element>): DrawnText {
 export function drawnTextOf(region: Element): DrawnText {
   // A marked element inside another is read with it.
   return drawnTextIn(
-    Array.from(region.querySelectorAll(COMMENT_TEXT)).filter((container) => {
-      const outer = container.parentElement?.closest(COMMENT_TEXT);
+    Array.from(region.querySelectorAll(QUOTABLE_SELECTOR)).filter((container) => {
+      const outer = container.parentElement?.closest(QUOTABLE_SELECTOR);
       return outer === undefined || outer === null || !region.contains(outer);
     }),
   );
@@ -168,15 +195,6 @@ export function rangeIn(drawn: DrawnText, start: number, end: number): Range | n
 
 export function boxesOf(range: Range): DOMRect[] {
   return Array.from(range.getClientRects()).filter((box) => box.width > 0 || box.height > 0);
-}
-
-/** The DOM range of the text chosen between `start` and `end` in `drawn`,
- * its spaces at either end left out (choiceIn): a range that starts and ends
- * inside text, whose boxes (boxesOf) start with the line it starts on and end
- * with the line it ends on. Null when nothing but spaces is chosen. */
-export function textRangeIn(drawn: DrawnText, start: number, end: number): Range | null {
-  const choice = choiceIn(drawn.text, start, end);
-  return choice === null ? null : rangeIn(drawn, choice.start, choice.end);
 }
 
 // --- the highlight of the quotes (P31) ---
@@ -250,10 +268,11 @@ export function sameMarks(a: readonly QuoteMark[], b: readonly QuoteMark[]): boo
  * reported lost (the 💬 filter says so). Pressing a 💬 goes to the 💬 filter
  * with that comment selected.
  *
- * While the comment form is open on a quote in the bubble (DR-0062 §3: the
- * choice is gone once the form takes the focus), that quote is found again
- * and highlighted the same way, with no 💬 (it is no comment yet) and never
- * reported lost. It goes when the form closes or opens on another target. */
+ * While the input's comment tab writes on a quote in the bubble (DR-0062 §3:
+ * the choice is gone once the input takes the focus), that quote is found
+ * again and highlighted the same way, with no 💬 (it is no comment yet) and
+ * never reported lost. It goes when the tab lets go of it or takes another
+ * target. */
 export function QuoteMarks({ region, target }: { region: Element; target: CommentTarget }) {
   const comments = useContext(TimelineCommentsContext);
   const position = useContext(TimelinePositionContext)?.position ?? "head";
@@ -263,8 +282,8 @@ export function QuoteMarks({ region, target }: { region: Element; target: Commen
   // render of the item.
   const { anchor } = target;
   const onCid = anchor.kind === "comment" ? anchor.cid : undefined;
-  const onUuid = anchor.kind === "comment" ? undefined : anchor.uuid;
-  const onStart = anchor.kind === "comment" ? undefined : anchor.msg_start_with;
+  const onUuid = anchor.kind === "message" ? anchor.uuid : undefined;
+  const onStart = anchor.kind === "message" ? anchor.msg_start_with : undefined;
   const threads = comments?.threads;
   const quotes = useMemo(
     () =>
@@ -273,13 +292,13 @@ export function QuoteMarks({ region, target }: { region: Element; target: Commen
         : quotesOn(records, quoteTargetOf(onCid, onUuid, onStart), threads),
     [records, threads, onCid, onUuid, onStart],
   );
-  const formAnchor = writtenAnchorOf(comments?.form);
+  const writtenAnchor = writtenAnchorOf(comments?.writing);
   const composing = useMemo(
     () =>
-      formAnchor === undefined
+      writtenAnchor === undefined
         ? null
-        : quoteOnBubble(formAnchor, quoteTargetOf(onCid, onUuid, onStart)),
-    [formAnchor, onCid, onUuid, onStart],
+        : quoteOnBubble(writtenAnchor, quoteTargetOf(onCid, onUuid, onStart)),
+    [writtenAnchor, onCid, onUuid, onStart],
   );
   const watched = quotes.length > 0 || composing !== null;
   const [marks, setMarks] = useState<QuoteMark[]>([]);
@@ -368,265 +387,60 @@ export function QuoteMarks({ region, target }: { region: Element; target: Commen
   );
 }
 
-// --- the 💬 beside a choice (DR-0062 §3) ---
+// --- a choice of text a comment can be made on (DR-0062 §3) ---
 
-/** The button's side: a finger's press on a phone (as Apple's guidance has
- * it, 44 points). */
-export const BUTTON_SIZE = 44;
-
-/** A choice made in a region, and the comment form it would open: the
- * selection's range and the text chosen in it (textRangeIn). */
-interface Chosen {
-  form: CommentTarget;
-  region: Element;
+/** A choice of text inside one `.quotable` element: the element, and the
+ * selection's range, copied (the selection itself is left as it is). */
+export interface QuotableChoice {
+  quotable: Element;
   range: Range;
-  text: Range;
 }
 
-/** The region `node` is in: the nearest element of it registered. */
-function regionOf(node: Node, regions: WeakMap<Element, CommentTarget>): Element | null {
-  for (let at: Node | null = node; at !== null; at = at.parentNode) {
-    if (at instanceof Element && regions.has(at)) return at;
+/** The text nodes under `root`, itself when it is one. */
+function textNodesUnder(root: Node): Text[] {
+  if (root instanceof Text) return [root];
+  const nodes: Text[] = [];
+  const walker = root.ownerDocument?.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker?.nextNode() ?? null; node !== null; node = walker?.nextNode() ?? null) {
+    if (node instanceof Text) nodes.push(node);
   }
-  return null;
+  return nodes;
 }
 
-let choiceSeq = 0;
+/** Whether `range` holds a character `quotable` draws for a quote: not
+ * spaces alone, not what is not read (skipped). */
+function choosesDrawnText(quotable: Element, range: Range): boolean {
+  return textNodesUnder(range.commonAncestorContainer).some((node) => {
+    // Not a node the range ends before or starts after.
+    if (range.comparePoint(node, node.data.length) < 0 || range.comparePoint(node, 0) > 0) {
+      return false;
+    }
+    if (skipped(node, quotable)) return false;
+    const from = node === range.startContainer ? range.startOffset : 0;
+    const to = node === range.endContainer ? range.endOffset : node.data.length;
+    return /\S/.test(node.data.slice(from, to));
+  });
+}
 
-/** What the selection of `doc` chooses in a region, and the form of a comment
- * on it (DR-0062 §2): a quote in a message, or in a comment (a cid's). The
- * form's key is the choice's own, so each choice opens a new form. Null when
- * the selection is in no region or chooses nothing it draws. */
-function chosenIn(doc: Document, regions: WeakMap<Element, CommentTarget>): Chosen | null {
+/** What the selection of `doc` chooses that a comment can be made on
+ * (DR-0062 §3): text inside one `.quotable` element under `within` (the
+ * nearest around the range's common ancestor, so a selection that goes out
+ * of the element chooses nothing). Null when it chooses none. The selection
+ * is only read. */
+export function quotableChoiceIn(doc: Document, within: Element): QuotableChoice | null {
   const selection = doc.getSelection();
   if (selection === null || selection.isCollapsed || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
-  const region = regionOf(range.commonAncestorContainer, regions);
-  const target = region === null ? undefined : regions.get(region);
-  if (region === null || target === undefined) return null;
-  const drawn = drawnTextOf(region);
-  const choice = choiceIn(
-    drawn.text,
-    offsetAt(drawn, range.startContainer, range.startOffset),
-    offsetAt(drawn, range.endContainer, range.endOffset),
-  );
-  if (choice === null) return null;
-  const chosen = {
-    region,
-    range: range.cloneRange(),
-    text: rangeIn(drawn, choice.start, choice.end) ?? range.cloneRange(),
-  };
-  const quote = {
-    text: choice.text,
-    before: choice.before,
-    after: choice.after,
-    start: choice.start,
-    end: choice.end,
-  };
-  const { anchor } = target;
-  choiceSeq += 1;
-  const key = `${target.key}#${String(choiceSeq)}`;
-  switch (anchor.kind) {
-    case "message":
-      return {
-        form: {
-          key,
-          anchor: {
-            kind: "selection",
-            uuid: anchor.uuid,
-            msg_start_with: anchor.msg_start_with,
-            ...quote,
-          },
-        },
-        ...chosen,
-      };
-    case "comment":
-      return {
-        form: { key, anchor: { kind: "comment", cid: anchor.cid, ...quote } },
-        ...chosen,
-      };
-    case "selection":
-      return null;
-  }
-}
-
-/** What of the Timeline is seen across: its scroller's left and right. */
-function seenAcrossOf(region: Element): Pick<Box, "left" | "right"> {
-  const box = region.closest(".timeline-view")?.getBoundingClientRect();
-  return { left: box?.left ?? 0, right: box?.right ?? 0 };
-}
-
-/** Puts `button` at (`left`, `top`) of the page: it is position: fixed, whose
- * box may be another element's (#app is, by contain: layout), so where it
- * lands is read back and the difference taken off. */
-export function putAt(button: HTMLElement, left: number, top: number): void {
-  button.style.left = `${String(left)}px`;
-  button.style.top = `${String(top)}px`;
-  const landed = button.getBoundingClientRect();
-  button.style.left = `${String(2 * left - landed.left)}px`;
-  button.style.top = `${String(2 * top - landed.top)}px`;
-}
-
-/** The 💬 by a choice made in a bubble that can be commented on (DR-0062
- * §3): pressing either opens the comment form on the quote. They are outside
- * the choice at its two ends (choiceButtonPlaces), inside the Timeline
- * across, over what floats over it. */
-export function SelectionToolbar() {
-  const comments = useContext(TimelineCommentsContext);
-  const regions = comments?.regions;
-  const openForm = comments?.openForm;
-  if (regions === undefined || openForm === undefined) return null;
-  return (
-    <ChoiceButtons
-      formKey={comments?.form?.target.key ?? null}
-      read={() => chosenIn(document, regions)}
-      place={(chosen) =>
-        choiceButtonPlaces({
-          choice: boxesOf(chosen.text),
-          seen: seenAcrossOf(chosen.region),
-          size: BUTTON_SIZE,
-        })
-      }
-      press={(chosen) => {
-        openForm(chosen.form, null, formNearOf(chosen.range.getBoundingClientRect(), "chosen"));
-        return chosen.form.key;
-      }}
-    />
-  );
-}
-
-/** The 💬 by a choice (DR-0062 §3), one at each of its ends: `read` says
- * what the page's selection chooses that can be commented on (null:
- * nothing), `place` where the buttons go for it (null: none),
- * and `press` opens its form, the same from either.
- *
- * They are out while the page's selection chooses something that can be
- * commented on, whatever made it (a drag, keys, a long press and a phone's
- * handles, a choice set by the page): each change of the selection is read at
- * once, and they move with it; the selection already made when they mount (a
- * choice kept across a change of tab) is read then too. They are put again at
- * once as what they are in scrolls and the screen changes size.
- *
- * While a pointer (a mouse's button, a finger) is pressed on the page, from
- * its pointerdown to its pointerup or pointercancel, they are not out: they
- * would be in the way of a drag still making the choice. Once it is released
- * they are out by the choice then made. Keys press no pointer, so a choice
- * made by keys brings them out while it is being made.
- *
- * Design rationale: placed by script from the choice's boxes, not by CSS
- * anchor positioning, which anchors to elements and not to a Range.
- *
- * Pressing one keeps them and the choice: a press on them does not hide
- * them (it would be no click then), its pointerdown takes no default (the
- * press moves no focus nor selection where it can), and while it is pressed
- * a change of the selection (a phone's tap clears it first) does not take
- * them away. The choice is the one read when it was made, so the press uses
- * it whatever the selection is by then.
- *
- * While the form a press opened is open (`formKey` is the key `press`
- * returned), they are not out for the choice it was opened on: not even when
- * that same choice is read again. Another choice brings them out by it; once
- * the form closes, they are out again by the choice still made. */
-export function ChoiceButtons<T extends { range: Range }>({
-  read,
-  place,
-  press,
-  formKey,
-}: {
-  read: () => T | null;
-  place: (chosen: T) => { start: ButtonPlace; end: ButtonPlace } | null;
-  /** Opens the form on `chosen`, and says its key. */
-  press: (chosen: T) => string;
-  /** The key of the comment form open (null: none). */
-  formKey: string | null;
-}) {
-  const [chosen, setChosen] = useState<T | null>(null);
-  // The form a press opened, and the choice it was opened on.
-  const [opened, setOpened] = useState<{ key: string; range: Range } | null>(null);
-  const writing =
-    chosen !== null &&
-    opened !== null &&
-    opened.key === formKey &&
-    sameRange(opened.range, chosen.range);
-  // What a pointer (a mouse's button, a finger) is pressed on, from its
-  // pointerdown to its pointerup or pointercancel (null: none pressed).
-  const [held, setHeld] = useState<"page" | "button" | null>(null);
-  const shown = chosen !== null && !writing && held !== "page";
-  const startRef = useRef<HTMLButtonElement | null>(null);
-  const endRef = useRef<HTMLButtonElement | null>(null);
-  const selectionChanged = useEffectEvent(() => {
-    if (held === "button") return;
-    setChosen(read());
-  });
-  const pressed = useEffectEvent((event: PointerEvent) => {
-    const on = event.target;
-    const onButton =
-      on instanceof Node &&
-      (startRef.current?.contains(on) === true || endRef.current?.contains(on) === true);
-    setHeld(onButton ? "button" : "page");
-  });
-  const putNow = useEffectEvent(() => {
-    if (chosen === null) return;
-    const at = place(chosen);
-    putOrHide(startRef.current, at?.start ?? null);
-    putOrHide(endRef.current, at?.end ?? null);
-  });
-
-  useEffect(() => {
-    const doc = document;
-    const released = () => setHeld(null);
-    const viewport = doc.defaultView?.visualViewport;
-    doc.addEventListener("selectionchange", selectionChanged);
-    doc.addEventListener("scroll", putNow, true);
-    doc.addEventListener("pointerdown", pressed, true);
-    doc.addEventListener("pointerup", released, true);
-    doc.addEventListener("pointercancel", released, true);
-    doc.defaultView?.addEventListener("resize", putNow);
-    viewport?.addEventListener("resize", putNow);
-    viewport?.addEventListener("scroll", putNow);
-    // The selection as it is when they come (a choice kept across a change of
-    // tab): read once with the subscription, as each change is after it.
-    selectionChanged();
-    return () => {
-      doc.removeEventListener("selectionchange", selectionChanged);
-      doc.removeEventListener("scroll", putNow, true);
-      doc.removeEventListener("pointerdown", pressed, true);
-      doc.removeEventListener("pointerup", released, true);
-      doc.removeEventListener("pointercancel", released, true);
-      doc.defaultView?.removeEventListener("resize", putNow);
-      viewport?.removeEventListener("resize", putNow);
-      viewport?.removeEventListener("scroll", putNow);
-    };
-  }, []);
-  useLayoutEffect(() => putNow(), [chosen, shown]);
-
-  if (chosen === null || !shown) return null;
-  const label = "選んだ箇所にコメントする";
-  const button = (ref: Ref<HTMLButtonElement>) => (
-    <button
-      type="button"
-      class="tl-comment-choice"
-      ref={ref}
-      aria-label={label}
-      title={label}
-      aria-haspopup="dialog"
-      onPointerDown={(event) => event.preventDefault()}
-      onClick={() => {
-        setHeld(null);
-        setOpened({ key: press(chosen), range: chosen.range });
-      }}
-    />
-  );
-  return (
-    <>
-      {button(startRef)}
-      {button(endRef)}
-    </>
-  );
+  const around = range.commonAncestorContainer;
+  const element = around instanceof Element ? around : around.parentElement;
+  const quotable = element?.closest(QUOTABLE_SELECTOR) ?? null;
+  if (quotable === null || !within.contains(quotable)) return null;
+  if (!choosesDrawnText(quotable, range)) return null;
+  return { quotable, range: range.cloneRange() };
 }
 
 /** Whether `a` and `b` choose the same: the same points at their two ends. */
-function sameRange(a: Range, b: Range): boolean {
+export function sameRange(a: Range, b: Range): boolean {
   return (
     a.startContainer === b.startContainer &&
     a.startOffset === b.startOffset &&
@@ -635,9 +449,51 @@ function sameRange(a: Range, b: Range): boolean {
   );
 }
 
-/** Puts `button` at `at`, or hides it (null: no place). */
-function putOrHide(button: HTMLElement | null, at: ButtonPlace | null): void {
-  if (button === null) return;
-  button.style.visibility = at === null ? "hidden" : "";
-  if (at !== null) putAt(button, at.left, at.top);
+/** The attribute a bubble's 返信 row says what a comment on its bubble is by
+ * (its target's key): the row's parent is the bubble's region. */
+export const REPLY_ROW_ON = "data-comment-on";
+
+/** The region `quotable` is in: the nearest element around it that holds a
+ * 返信 row (CommentReplyRow) as a child of its own. */
+function regionAround(quotable: Element): Element | null {
+  for (let at: Element | null = quotable; at !== null; at = at.parentElement) {
+    if (Array.from(at.children).some((child) => child.hasAttribute(REPLY_ROW_ON))) return at;
+  }
+  return null;
+}
+
+let quoteSeq = 0;
+
+/** A key of its own for a quote chosen in what `base` names (an item's
+ * target key, a file): each choice is written on its own. */
+export function quoteKeyOf(base: string): string {
+  quoteSeq += 1;
+  return `${base}#${String(quoteSeq)}`;
+}
+
+/** The comment the choice `choice`, made in a Timeline bubble's `.quotable`
+ * element that says `on`, is written as (DR-0062 §2): on a quote in a
+ * message, or in a comment (a cid's). The quote is the text chosen in what
+ * the bubble's region draws, the characters around it and where it is there.
+ * Null when the choice is in no region or chooses nothing it draws. */
+export function timelineQuoteOf(
+  choice: QuotableChoice,
+  on: Exclude<QuotableOn, { kind: "file" }>,
+): CommentOn | null {
+  const region = regionAround(choice.quotable);
+  if (region === null) return null;
+  const drawn = drawnTextOf(region);
+  const { range } = choice;
+  const chosen = choiceIn(
+    drawn.text,
+    offsetAt(drawn, range.startContainer, range.startOffset),
+    offsetAt(drawn, range.endContainer, range.endOffset),
+  );
+  if (chosen === null) return null;
+  const anchor: CommentOn["anchor"] =
+    on.kind === "message"
+      ? { kind: "selection", uuid: on.uuid, msg_start_with: on.msg_start_with, ...chosen }
+      : { kind: "comment", cid: on.cid, ...chosen };
+  const base = commentTargetKey(anchor);
+  return base === null ? null : { key: quoteKeyOf(base), anchor };
 }

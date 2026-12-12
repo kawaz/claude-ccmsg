@@ -1,17 +1,18 @@
 // The paste button (📋) of the boxes a body is written in, in a real browser
-// (DR-0065 §8): the FAB's input box and the comment form, at a PC's width
-// (1280) and a phone's (390), in Chromium and WebKit.
+// (DR-0065 §8): the main tab and the comment tab of the session's input (the
+// FAB's panel), at a PC's width (1280) and a phone's (390), in Chromium and
+// WebKit.
 //
 // - 📋 reads the clipboard (navigator.clipboard.read, the permission given to
 //   the page's context) and lays the ways over itself, inside the box (the
-//   ways' rect within the panel's / the form's), the textarea keeping the
-//   focus and its caret.
+//   ways' rect within the panel's), the textarea keeping the focus and its
+//   caret.
 // - A way chosen goes in at the caret by the browser's insertText: ⌘Z takes
 //   it back, ⌘⇧Z puts it again.
 // - HTML to make markdown of offers plain / markdown / attachment, a text
 //   plain / markdown / quote / block / attachment. attachment and an image
 //   become an attachment with its [FILE<N>] at the caret.
-// - Esc closes the ways alone (the comment form stays open).
+// - Esc closes the ways alone (the panel stays open).
 //
 // The clipboard is the browser's own (Playwright's), filled by the page's copy
 // event or navigator.clipboard.write, not the OS's. The system's paste prompt
@@ -226,10 +227,14 @@ for (const engine of BROWSERS) {
           await browser.close();
         });
 
-        /** The FAB's box, opened, with its textarea focused. */
+        /** The FAB's box, opened on its main tab, with its textarea focused.
+         * (The question chosen for a copy may still be chosen: the FAB opens
+         * on the comment tab for it, DR-0062 §3, so main is chosen here.) */
         async function fabBox(): Promise<{ box: Locator; textarea: Locator }> {
           const box = page.getByRole("dialog", { name: "セッションへの入力" });
           if ((await box.count()) === 0) await page.locator(".session-input-fab").click();
+          await box.getByRole("tab", { name: "main" }).click();
+          await box.getByRole("textbox", { name: "コメントの本文" }).waitFor({ state: "detached" });
           const textarea = box.locator(".session-input-textarea");
           await textarea.focus();
           return { box, textarea };
@@ -360,11 +365,15 @@ for (const engine of BROWSERS) {
         );
 
         test(
-          "HTML in the comment form: three ways within the form, markdown goes in mid-line, ⌘Z takes it back; Esc closes the ways alone",
+          "HTML in the comment tab: three ways within the panel, markdown goes in mid-line, ⌘Z takes it back; Esc closes the ways alone",
           async () => {
-            await page.locator(".tl-bubble-assistant .tl-comment-reply").click();
-            const form = page.getByRole("dialog", { name: "コメントを書く" });
-            const textarea = form.locator(".tl-comment-input");
+            await page
+              .locator(".tl-bubble-assistant")
+              .getByRole("button", { name: "返信" })
+              .click();
+            const form = page.getByRole("dialog", { name: "セッションへの入力" });
+            const textarea = form.getByRole("textbox", { name: "コメントの本文" });
+            await textarea.waitFor();
             await copyData(page, { "text/plain": "see the doc" });
             const undone = await undoneBrowserPaste(textarea, "ab");
             expect(undone).toBe("ab");
@@ -382,7 +391,7 @@ for (const engine of BROWSERS) {
             await waitForValue(textarea, "ab\nsee [the doc](https://example.com/doc)\n");
             expect(await undoStep(textarea)).toBe(undone);
             await textarea.fill("");
-            await form.getByRole("button", { name: "コメントのフォームを閉じる" }).click();
+            await form.getByRole("button", { name: "入力欄を閉じる" }).click();
             await form.waitFor({ state: "detached" });
           },
           E2E_TIMEOUT_MS,

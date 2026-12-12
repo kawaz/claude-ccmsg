@@ -24,11 +24,17 @@
 // 自身の値へ) で、選んだだけでは何も送らず、送信が適用を兼ねる。📌 / 🏛️ は
 // `request_override` の返事を待ってから `user_prompt` を送る。`accepted` に
 // なったら in effect (今効いている値) に戻し、届かなかった・未確認の時は文と同じく選択も残す。
-// 宛先はヘッダの select で main か走行中の subagent (DR-0039 §6、session_status
-// の `subagents`) から選ぶ。subagent 宛ての文は `user_message` で送り、subagent
-// の次の request に「ユーザから (ccmsg 経由)」として載る。Timeline が subagent の
-// TL を出している間はその subagent が既定の宛先で、TL の agent が変わると選択も
-// それに戻る。select の変更は下書きに触れない。
+// パネルの見出しは main | comment | agent のタブ (DR-0035 §1)。main はこの
+// ファイルの入力欄で、セッションの会話に送る。comment はコメントを書く欄
+// (SessionInputCommentBox、DR-0062 §3) で、コメントできる項目が Timeline で
+// 選ばれているか、引用できる要素 (`.quotable`) の中に選択範囲がある間だけ選べる。
+// agent は Timeline が subagent の TL を出している間だけあり、その subagent に
+// 送る欄 (SessionInputAgentBox、DR-0039 §6)。書きかけはタブごとに別で、
+// localStorage に置くのは main だけ (comment と agent はメモリ、tab-drafts.ts)。
+// 引用できる選択範囲がある間、閉じた FAB の字は 💬 になり、押すと comment の
+// タブで開いてその引用にコメントを書く。開いたパネルでは comment のタブに 💬 が
+// 付き、押すとその引用に切り替わる。選択範囲の監視は document の
+// `selectionchange` だけ (useQuotableSelection.ts)。
 // effort の右は btw・後で・送る の 3 分割のボタン (SendSplitButton、DR-0062 §15)
 // で、選ばれている区画を押すか ⌘Enter でそれを実行する。既定は送る。
 // btw の送信は `user_prompt` でなく、アンカーがタイミングの btw コメント
@@ -46,12 +52,17 @@
 // 送るはキューの下書きを古い順に先に送ってから文を送り、開いたパネルでは同じ数を
 // 送るの区画に重ねる。
 import { createContext } from "preact";
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "preact/hooks";
 import { useApp } from "../context.ts";
 import { useEffectEvent } from "../useEffectEvent.ts";
 import { sameJson, useStoreState } from "../useStore.ts";
-import { AvatarLabel } from "../avatar.tsx";
-import { lastPathSegment } from "../utils.ts";
 import {
   boxAttachmentsOf,
   hasPendingUpload,
@@ -61,7 +72,7 @@ import {
 } from "./composer-attachments.ts";
 import { shouldSendOnKeyDown } from "./composer-keydown.ts";
 import { AttachFileButton, ComposerAttachments } from "./ComposerAttachments.tsx";
-import { ComposePreview, ComposeViewTabs, useComposeView } from "./ComposePreview.tsx";
+import { ComposeViewTabs, useComposeView } from "./ComposePreview.tsx";
 import {
   ComposeTabCycleContext,
   ComposeTextareaContext,
@@ -76,6 +87,7 @@ import {
   sendExcerpt,
   sessionInputReadiness,
   sessionInputNotice,
+  sessionInputPanelId,
   sessionInputSendFailure,
   type UnsentOutcome,
 } from "./session-input.ts";
@@ -105,8 +117,6 @@ import { useFabPopup } from "../useFabPopup.ts";
 import { isPanelDragHandle, useDraggable, useFabPanelPositionLink } from "../useDraggable.ts";
 import { useCacheRing } from "../useCacheRing.ts";
 import { CacheRing } from "./CacheRing.tsx";
-import { PaneSplitter } from "./PaneSplitter.tsx";
-import { resizeFromTop } from "./textarea-top-resize.ts";
 import { OverrideSelect } from "./RequestOverridePicker.tsx";
 import {
   choicePatch,
@@ -116,13 +126,6 @@ import {
   requestOverrideNotice,
 } from "../request-override-view.ts";
 import { shortModel } from "../session-status-view.ts";
-import {
-  AGENT_INPUT_NOTE,
-  type AgentInputOutcome,
-  classifyAgentInputReply,
-} from "./agent-input.ts";
-import { agentNameById } from "./agent-tree-view.ts";
-import { peerRepoSlug, peerWorkspaceLabel } from "../peer-location.ts";
 import { landedPromptsOf } from "../listed-bookmarks.ts";
 import * as v from "valibot";
 import {
@@ -141,6 +144,21 @@ import {
 } from "../comment-view.ts";
 import { countBadgeText } from "./CountBadge.tsx";
 import { SendSplitButton, type SendMode } from "./SendSplitButton.tsx";
+import { quotableOnOf } from "../quotable.ts";
+import { useQuotableSelection } from "../useQuotableSelection.ts";
+import { fileQuoteOf } from "./FileComments.tsx";
+import { SessionInputAgentBox } from "./SessionInputAgentBox.tsx";
+import { SessionInputCommentBox } from "./SessionInputCommentBox.tsx";
+import { InputTextareaFrame, type InputPanel } from "./SessionInputFrame.tsx";
+import { StackedLabels } from "./StackedLabels.tsx";
+import { Tabs, type TabItem } from "./Tabs.tsx";
+import { SessionCommentsContext, type CommentWriting } from "./timeline/comment-context.ts";
+import {
+  quotableChoiceIn,
+  sameRange,
+  timelineQuoteOf,
+  type QuotableChoice,
+} from "./timeline/comment-quotes.tsx";
 
 /** A plain send of the FAB takes along everything stocked first (DR-0062
  * §11, §15): the unsent comments and the FAB's queued drafts, in the order
@@ -170,8 +188,33 @@ async function sendStockedAhead(
   return null;
 }
 
-/** The select's value for the session's main thread. */
-const MAIN_TARGET = "";
+/** The tabs of the panel (DR-0035 §1): what the text written goes to. */
+type InputTab = "main" | "comment" | "agent";
+
+/** The comment the choice `choice` (text chosen inside one `.quotable`
+ * element) is written as (DR-0062 §3): what it is on is read off the
+ * element, and the quote out of what is drawn there. `fileContent` is the
+ * content of the file the Files tab shows (null: none). Null when the choice
+ * makes no quote. */
+function commentOnChoice(
+  choice: QuotableChoice,
+  fileContent: string | null,
+): CommentWriting | null {
+  // A choice last seen whose text has gone from the page since chooses
+  // nothing.
+  const { quotable, range } = choice;
+  if (
+    !quotable.isConnected ||
+    !range.startContainer.isConnected ||
+    !range.endContainer.isConnected
+  ) {
+    return null;
+  }
+  const on = quotableOnOf(quotable);
+  if (on === null) return null;
+  if (on.kind !== "file") return timelineQuoteOf(choice, on);
+  return fileContent === null ? null : fileQuoteOf(choice, on, fileContent);
+}
 
 /** Asks the composer of the session on screen to open, putting `fill` into
  * the textarea when it is empty (DR-0040 §7: pressing まとめて許可 copies the
@@ -209,18 +252,28 @@ export function SessionInputComposer({
   openRequest = NO_OPEN_REQUEST,
   timelineAgentId = null,
   hidden = false,
+  active = true,
 }: {
   sid: string;
   /** The latest ask from outside to open (OpenComposerContext). */
   openRequest?: ComposerOpenRequest;
   /** The subagent whose Timeline is on screen, null for the main thread's:
-   * the input's default destination. */
+   * the agent tab is there for it, and chosen. */
   timelineAgentId?: string | null;
   /** Keep the FAB and the panel off screen without unmounting: the draft,
    * attachments, open state and dragged positions stay as they were. */
   hidden?: boolean;
+  /** The session's screen is the one shown (not one kept behind another):
+   * the page's selection is watched only then. */
+  active?: boolean;
 }) {
   const { ws, store } = useApp();
+  // What the session's screen holds of its comments (DR-0062 §3): what the
+  // comment tab writes on is its, read by the Timeline and the Files too.
+  // None outside a session's screen: no comment is written there.
+  const host = useContext(SessionCommentsContext);
+  const writing = host?.writing ?? null;
+  const setWriting = host?.setWriting;
   // 下書きは初期化の時に同期で読む。SessionView は sid ごとの instance なので
   // sid は変わらない。
   const [initialDraft] = useState(() => loadDraft(sid));
@@ -236,12 +289,12 @@ export function SessionInputComposer({
   // 📌 / 🏛️ の送信で、request_override がセッションに効いたと確かめられなかった
   // 時の注記。
   const [overrideNotice, setOverrideNotice] = useState<string | null>(null);
-  // The destination the person chose, with the Timeline's agent it was chosen
-  // over: once the Timeline shows another agent, the choice gives way to it.
-  const [picked, setPicked] = useState<{ over: string | null; target: string } | null>(null);
-  // A send to a subagent (`user_message`) in flight, and what came of the last.
-  const [agentSending, setAgentSending] = useState(false);
-  const [agentOutcome, setAgentOutcome] = useState<AgentInputOutcome | null>(null);
+  // The tab the person chose between main and agent, with the Timeline's
+  // agent it was chosen over: once the Timeline shows another agent (or the
+  // main thread), the choice gives way to the default.
+  const [picked, setPicked] = useState<{ over: string | null; tab: "main" | "agent" } | null>(null);
+  // A send of the comment tab's or the agent tab's box in flight.
+  const [boxBusy, setBoxBusy] = useState(false);
   // The side chosen on the split button (DR-0062 §15, P13): 送る sends now,
   // btw asks a fork, 後で puts the send in the FAB's queue. Kept nowhere: a
   // reload or the panel's close leaves 送る chosen.
@@ -290,8 +343,11 @@ export function SessionInputComposer({
   );
   // 送信中は外側クリックでも閉じない: 返事が来た時にパネルが閉じていると、
   // 届かなかった理由を人が見ないまま終わる。
-  const busy = sending || agentSending || btwSending || queueSending || flushing;
-  const { open, openPanel, closePanel, panelRef } = useFabPopup(busy || hidden);
+  const busy = sending || btwSending || queueSending || flushing || boxBusy;
+  // A closed panel writes on nothing: the comment tab lets go of its target
+  // (what was written on it stays kept for it, tab-drafts.ts).
+  const letGoOfComment = useCallback(() => setWriting?.(null), [setWriting]);
+  const { open, openPanel, closePanel, panelRef } = useFabPopup(busy || hidden, letGoOfComment);
   // An open asked for from outside: opened while rendering with the new seq
   // (react.dev "Adjusting some state when a prop changes"), not in an Effect
   // after it, so the open-time focus below runs in the same commit as for the
@@ -303,6 +359,17 @@ export function SessionInputComposer({
   }));
   if (openRequest.seq !== handledOpenRequest.seq) {
     setHandledOpenRequest(openRequest);
+    // What is asked for is the main tab's (a text to fill in, a queued draft
+    // to change).
+    setPicked({ over: timelineAgentId, tab: "main" });
+    openPanel();
+  }
+  // A 返信 or an 編集 asked for a comment (the screen holds what on, and the
+  // comment tab is the one chosen by it): the panel opens.
+  const asked = host?.asked ?? null;
+  const [handledAsk, setHandledAsk] = useState(asked?.seq ?? 0);
+  if (asked !== null && asked.seq !== handledAsk) {
+    setHandledAsk(asked.seq);
     openPanel();
   }
   // The fill is an edit (saved as the draft), so it runs in an Effect rather
@@ -368,9 +435,6 @@ export function SessionInputComposer({
   // render 中の調整) — 開き直した欄は書く側から始まる。
   const view = useComposeView();
   const resetView = view.reset;
-  // 左上のつまみを掴んだ点と textarea の上端の差。ドラッグの間、上端がつまみと
-  // 一緒に動くように。
-  const gripOffsetRef = useRef(0);
   // 添付 (📎・貼り付け・ドロップ・チップの ×)。送信中は送る添付を変えさせない。
   const attachLocked = useCallback(() => isSending(sid), [sid]);
   const attachInput = useAttachmentInput({
@@ -380,12 +444,7 @@ export function SessionInputComposer({
     locked: attachLocked,
     text,
   });
-  // パネルヘッダの宛先ラベル: repo → ws → cwd 末尾 → sid8。
   const targetPeer = useStoreState(store, (s) => s.peers.find((p) => p.sid === sid), sameJson);
-  // ccmsg 未起動セッション (peers に居ない) でも agents の行に居れば
-  // プロセスは生きている。ラベルは agents 行の cwd 末尾に fallback。
-  const agent = useStoreState(store, (s) => s.agents.find((a) => a.sessionId === sid), sameJson);
-  const targetAgent = targetPeer ? undefined : agent;
   const sessionStatus = useStoreState(store, (s) => s.sessionStatuses.get(sid));
   // What the overrides put on the session's requests (DR-0041 §5): the
   // effort select's in-effect option shows it.
@@ -394,35 +453,93 @@ export function SessionInputComposer({
     turn: true,
     shorten: shortModel,
   });
-  // The destinations: the main thread, and the subagents the module says are
-  // running, when it says anything of them. An agent the Timeline (or the
-  // person) chose that is not running any more stays as an option of its own:
-  // the text was written for it, and a send says it did not arrive.
-  const subagents = sessionStatus?.subagents;
-  const target =
-    subagents === undefined
-      ? MAIN_TARGET
-      : picked !== null && picked.over === timelineAgentId
-        ? picked.target
-        : (timelineAgentId ?? MAIN_TARGET);
-  const agentTree = sessionStatus?.agent_tree;
-  const targetOptions =
-    subagents === undefined
-      ? []
-      : [
-          ...subagents.map((a) => ({ value: a.id, label: agentNameById(agentTree, a.id) })),
-          ...(target !== MAIN_TARGET && !subagents.some((a) => a.id === target)
-            ? [{ value: target, label: agentNameById(agentTree, target) }]
-            : []),
-        ];
-  const toSubagent = target !== MAIN_TARGET;
-  // A btw is asked of the main thread's context: a subagent's input has none.
-  const asBtw = mode === "btw" && !toSubagent;
+  // The agent tab is there while the Timeline shows a subagent's and the
+  // module says anything of the session's subagents (DR-0039 §6), and is the
+  // tab chosen then unless the person chose main over that agent. The
+  // comment tab is the one chosen while it writes on something.
+  const agentTabOn = timelineAgentId !== null && sessionStatus?.subagents !== undefined;
+  const baseTab: "main" | "agent" = !agentTabOn
+    ? "main"
+    : picked !== null && picked.over === timelineAgentId
+      ? picked.tab
+      : "agent";
+  const tab: InputTab = writing !== null ? "comment" : baseTab;
+  // A btw is asked of the main thread's context, from the main tab.
+  const asBtw = mode === "btw";
   const effortChoice = chosenOption(effortGroups, effortKey).choice;
-  const targetLabel =
-    (targetPeer ? peerRepoSlug(targetPeer) || peerWorkspaceLabel(targetPeer) : "") ||
-    lastPathSegment(targetPeer?.cwd ?? targetAgent?.cwd ?? "") ||
-    sid.slice(0, 8);
+
+  // What the page's selection chooses in the session's screen that a comment
+  // can be made on (DR-0062 §3): the closed FAB shows 💬 for it, the comment
+  // tab is offered it.
+  const screenAnchorRef = useRef<HTMLElement | null>(null);
+  const sessionScreen = useCallback(
+    (): Element => screenAnchorRef.current?.closest(".session-view") ?? document.body,
+    [],
+  );
+  const settledChoice = useQuotableSelection(active && !hidden && host !== null, sessionScreen);
+  // The choice the comment being written was taken from. While the selection
+  // still chooses the same, it is not offered again: taking it again would
+  // start another comment on the same quote.
+  const [takenFrom, setTakenFrom] = useState<{ key: string; range: Range } | null>(null);
+  const beingWritten = (choice: QuotableChoice): boolean =>
+    writing !== null &&
+    takenFrom !== null &&
+    takenFrom.key === writing.key &&
+    sameRange(takenFrom.range, choice.range);
+  const chosenQuote = settledChoice !== null && !beingWritten(settledChoice) ? settledChoice : null;
+  /** Takes the quote chosen for the comment tab, as a press does: the page's
+   * selection as it is then, else the choice last seen (a tap on a phone
+   * lets go of the selection before its click comes). Whether there was one
+   * to take. */
+  const takeQuote = (): boolean => {
+    const now = quotableChoiceIn(document, sessionScreen());
+    const choice = now !== null && !beingWritten(now) ? now : chosenQuote;
+    if (choice === null) return false;
+    const file = store.getState().sessionTrees.get(sid)?.file;
+    const target = commentOnChoice(
+      choice,
+      file?.status === "loaded" && file.response !== undefined && !file.response.binary
+        ? file.response.content
+        : null,
+    );
+    if (target === null) return false;
+    setTakenFrom({ key: target.key, range: choice.range });
+    setWriting?.(target);
+    return true;
+  };
+  // The panel's height as a tab is pressed: the box that comes keeps it (its
+  // textarea takes up the difference), so the tab pressed stays where it is.
+  const heldPanelHeightRef = useRef<number | null>(null);
+  /** A press of a tab. main and agent let go of the comment's target (what
+   * was written on it stays kept for it). comment takes the quote chosen,
+   * else, coming from another tab, the Timeline item selected. */
+  const selectTab = (next: InputTab) => {
+    if (busy) return;
+    const holdHeight = () => {
+      heldPanelHeightRef.current = panelRef.current?.getBoundingClientRect().height ?? null;
+    };
+    if (next !== "comment") {
+      if (next === tab) return;
+      holdHeight();
+      setWriting?.(null);
+      setPicked({ over: timelineAgentId, tab: next });
+      return;
+    }
+    // The quote chosen is taken (as the press finds the selection, whether or
+    // not it has settled into the tab's 💬 yet); else, coming from another
+    // tab, the item selected.
+    holdHeight();
+    if (takeQuote()) return;
+    const item = writing === null ? (host?.selectedItem ?? null) : null;
+    if (item !== null) setWriting?.(item);
+    else heldPanelHeightRef.current = null;
+  };
+  /** A press of the FAB: the panel opens, on the comment tab with the quote
+   * chosen while the FAB shows 💬. */
+  const openFromFab = () => {
+    if (chosenQuote !== null) takeQuote();
+    openPanel();
+  };
 
   // Stale-draft sweep. Waits for the peers list to hydrate (empty on the very
   // first render before ws.ts's onOpen finishes the handshake) and sweeps again
@@ -515,6 +632,8 @@ export function SessionInputComposer({
   // open 時に textarea へ自動フォーカス + 前回離脱時のカーソル位置を復元。
   // 位置の保存は textarea の onBlur (close 前に必ず発火)。draft 復元 effect の
   // 後に走らせたいので text も deps に含め、setSelectionRange は値長で clamp する。
+  // 覚えているカーソル位置は main の欄のもの。comment / agent のタブで開いた
+  // 欄は文の末尾に置く。
   const lastCursorRef = useRef<{ start: number; end: number } | null>(null);
   const focusedForOpenRef = useRef(false);
   useEffect(() => {
@@ -527,38 +646,42 @@ export function SessionInputComposer({
     if (!el) return;
     focusedForOpenRef.current = true;
     el.focus();
-    const pos = lastCursorRef.current;
+    const pos = tab === "main" ? lastCursorRef.current : null;
     const start = pos ? Math.min(pos.start, el.value.length) : el.value.length;
     const end = pos ? Math.min(pos.end, el.value.length) : el.value.length;
     el.setSelectionRange(start, end);
-  }, [open, text]);
+  }, [open, text, tab]);
 
-  // subagent 宛て (DR-0039 §6): 文は `user_message` で送り、文を消すのは
-  // `appended` の時だけ。単発の effort は `user_message` に無いので付けない。
-  const handleAgentSubmit = useCallback(
-    async (agentId: string) => {
-      const body = text.trim();
-      if (body === "" || hasPendingUpload(attachments)) return;
-      setAgentSending(true);
-      setAgentOutcome(null);
-      let outcome: AgentInputOutcome;
-      try {
-        outcome = classifyAgentInputReply(
-          await ws.userMessage(sid, agentId, substitutePlaceholders(body, attachments)),
-        );
-      } catch {
-        outcome = { kind: "failed", text: "daemon に繋がっていないため送れなかった。" };
+  // The box shown changed while the panel is open (a tab pressed, the
+  // comment's target changed): the box that came takes the focus, as the box
+  // of a panel just opened does, and after a tab's press its textarea takes
+  // up what the panel's height changed by, so the panel is as tall as it was
+  // and the tab pressed stays under the pointer.
+  const boxKey =
+    tab === "comment"
+      ? `comment:${writing?.key ?? ""}`
+      : tab === "agent"
+        ? `agent:${timelineAgentId ?? ""}`
+        : "main";
+  const shownBoxRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const before = shownBoxRef.current;
+    shownBoxRef.current = open ? boxKey : null;
+    const held = heldPanelHeightRef.current;
+    heldPanelHeightRef.current = null;
+    if (!open || before === null || before === boxKey) return;
+    const el = textareaRef.current;
+    const panel = panelRef.current;
+    if (el === null || panel === null) return;
+    if (held !== null) {
+      const taller = held - panel.getBoundingClientRect().height;
+      if (taller !== 0) {
+        // The CSS min-height still has its say (as resizeFromTop's).
+        el.style.height = `${String(Math.max(0, el.getBoundingClientRect().height + taller))}px`;
       }
-      setAgentSending(false);
-      if (outcome.kind === "appended") {
-        edit({ text: "", attachments: [] });
-        closePanel();
-        return;
-      }
-      setAgentOutcome(outcome);
-    },
-    [ws, sid, text, attachments, edit, closePanel],
-  );
+    }
+    el.focus({ preventScroll: true });
+  }, [open, boxKey, panelRef]);
 
   // btw (DR-0062 §14): the text is a btw comment at the moment of the
   // conversation, with the attachments, asked now (a btw is not put in the
@@ -644,16 +767,12 @@ export function SessionInputComposer({
   const handleSubmit = useCallback(async () => {
     // 送ったら書く側に戻す (送れなかった時も、文を直すのは source で)。
     resetView();
-    if (editingRef.current !== null || (later && !toSubagent)) {
+    if (editingRef.current !== null || later) {
       await handleQueueSubmit();
       return;
     }
     if (asBtw) {
       await handleBtwSubmit();
-      return;
-    }
-    if (toSubagent) {
-      await handleAgentSubmit(target);
       return;
     }
     // 同期で見る: ⌘+Enter の連打は再 render の前に 2 回目を呼びうる。記録は
@@ -712,9 +831,6 @@ export function SessionInputComposer({
     setFlushing,
     effortChoice,
     closePanel,
-    toSubagent,
-    target,
-    handleAgentSubmit,
     asBtw,
     handleBtwSubmit,
     later,
@@ -732,6 +848,9 @@ export function SessionInputComposer({
     const hasDraft = text.trim().length > 0;
     const hasUnconfirmed = unconfirmedSends(sends).length > 0;
     const queuedText = countBadgeText(queuedCount);
+    // 引用できる選択範囲がある間は字が 💬 になり、押すと comment のタブで開く
+    // (DR-0062 §3)。字は同じ場所に重ねて置き、切り替えても FAB の大きさは同じ。
+    const offersComment = chosenQuote !== null;
     return (
       <button
         type="button"
@@ -741,24 +860,35 @@ export function SessionInputComposer({
           (cacheRing ? ` ${cacheRing.class}` : "")
         }
         title={
-          hasUnconfirmed
-            ? "届いたか確認できていない送信があります"
-            : hasDraft
-              ? "書きかけの下書きがあります"
-              : queuedCount > 0
-                ? `キューに FAB の下書きが ${String(queuedCount)} 件あります (💬 のフィルタから送る)`
-                : "このセッションに入力を送る"
+          offersComment
+            ? "選んだ箇所にコメントする"
+            : hasUnconfirmed
+              ? "届いたか確認できていない送信があります"
+              : hasDraft
+                ? "書きかけの下書きがあります"
+                : queuedCount > 0
+                  ? `キューに FAB の下書きが ${String(queuedCount)} 件あります (💬 のフィルタから送る)`
+                  : "このセッションに入力を送る"
         }
-        aria-label="このセッションに入力を送る"
-        onClick={openPanel}
+        aria-label={offersComment ? "選んだ箇所にコメントする" : "このセッションに入力を送る"}
+        data-offers={offersComment ? "comment" : undefined}
+        onClick={openFromFab}
         hidden={hidden}
-        ref={onFabRef}
+        ref={(el) => {
+          if (el !== null) screenAnchorRef.current = el;
+          onFabRef(el);
+        }}
         onPointerDown={fabDrag.onPointerDown}
         // 下書き中の跳ねアニメーションは FAB 本体の transform、リングは中に
         // 重ねた svg の線なので、併発しても互いを打ち消さない。
         style={fabDrag.style}
       >
-        +{cacheRing ? <CacheRing shape="circle" span={cacheRing} /> : null}
+        <StackedLabels
+          class="session-input-fab-mark"
+          labels={["+", "💬"]}
+          shown={offersComment ? 1 : 0}
+        />
+        {cacheRing ? <CacheRing shape="circle" span={cacheRing} /> : null}
         {/* キューの下書きの数 (DR-0062 §15)。数の決まりは countBadgeText
          * (0 は出さない、100 以上は 99)。読み上げは title が持つ。 */}
         {queuedText !== null ? (
@@ -779,7 +909,7 @@ export function SessionInputComposer({
   // A btw goes to no input of the session (DR-0060 §1), and a draft put in
   // the queue goes to none now (DR-0062 §15), so what keeps a prompt from
   // arriving is not said for them.
-  const queueing = editing !== null || (later && !toSubagent);
+  const queueing = editing !== null || later;
   const readinessNotice =
     asBtw || queueing || (failure?.kind === "not_delivered" && failure.reason === readiness?.kind)
       ? null
@@ -796,19 +926,63 @@ export function SessionInputComposer({
     !toQueue &&
     unconfirmed.some((r) => sameContent(r, { text, attachments }));
   const runNote = uploading ? "アップロード中..." : draftMaybeSent ? "もう一度送信" : undefined;
-  // 通常の送る (btw でも後ででもなく、下書きを直してもいない main 宛て) は
+  // 通常の送る (btw でも後ででもなく、下書きを直してもいない) は
   // 溜めたコメントとキューの FAB の下書きも先に送るので、その件数を送るの
   // 区画に重ねる (DR-0062 §15。区画の title と同じ数)。
-  const plainSend = !toSubagent && editing === null && mode === "now";
+  const plainSend = editing === null && mode === "now";
   const sendCount = plainSend ? countBadgeText(aheadCount) : null;
 
   // A tap on the box's buttons keeps the textarea's focus (compose-focus.ts).
   const keepTextareaFocus = keepComposeFocusIn(textareaRef);
+  const inputPanel: InputPanel = { textareaRef, panelRef, drag: panelDrag };
+  // The tabs (DR-0035 §1). comment can be pressed while there is something
+  // to write a comment on: a quote chosen (the tab carries 💬 then), the
+  // Timeline item selected, or what it writes on already.
+  const offersComment = chosenQuote !== null;
+  const commentable =
+    host !== null && (writing !== null || offersComment || host.selectedItem !== null);
+  const tabItems: TabItem<InputTab>[] = [
+    { id: "main", label: "main", title: "セッションの会話に送る" },
+    {
+      id: "comment",
+      // The 💬 keeps its room while it is not shown, so the tabs do not move.
+      label: (
+        <>
+          <span
+            class="session-input-tab-mark"
+            data-on={offersComment ? "" : undefined}
+            aria-hidden="true"
+          >
+            💬
+          </span>
+          comment
+        </>
+      ),
+      disabled: !commentable,
+      title: offersComment
+        ? "選んだ箇所にコメントする"
+        : writing !== null
+          ? "コメントを書いている"
+          : commentable
+            ? "選んだメッセージにコメントする"
+            : "コメントできるメッセージを選ぶか、引用する文字を選ぶと、コメントを書ける",
+    },
+    ...(agentTabOn
+      ? [
+          {
+            id: "agent",
+            label: "agent",
+            title: "表示中の subagent に送る",
+          } satisfies TabItem<InputTab>,
+        ]
+      : []),
+  ];
   return (
     <ComposeTabCycleContext.Provider value>
       <ComposeTextareaContext.Provider value={textareaRef}>
         <div
           class="session-input-panel"
+          id={sessionInputPanelId(sid)}
           role="dialog"
           aria-label="セッションへの入力"
           aria-busy={busy}
@@ -818,6 +992,7 @@ export function SessionInputComposer({
             // 届ける (ref forwarding で最小限の relay)。callback ref なので
             // mount/unmount 両方で発火。onPanelRef 側で size 計測も行う。
             panelRef.current = el;
+            if (el !== null) screenAnchorRef.current = el;
             onPanelRef(el);
           }}
           onPointerDown={panelDrag.onPointerDown}
@@ -827,9 +1002,9 @@ export function SessionInputComposer({
           onKeyDown={(e) => {
             // Tab goes between the textarea and the split button alone (compose-focus.ts).
             tabWithinCompose(e, e.currentTarget, textareaRef.current);
-            // Esc closes the panel as it does the comment form: while a word is
-            // being converted, Esc is the IME's; a select's Esc closes its
-            // choices (OverrideSelect); a send under way keeps it open, as ✕.
+            // Esc closes the panel: while a word is being converted, Esc is the
+            // IME's; a select's Esc closes its choices (OverrideSelect); a send
+            // under way keeps it open, as ✕.
             if (e.key !== "Escape" || e.isComposing || busy) return;
             if (e.target instanceof HTMLSelectElement) return;
             e.preventDefault();
@@ -837,35 +1012,15 @@ export function SessionInputComposer({
           }}
         >
           <header class="session-input-panel-header">
-            {/* 宛先はセッション ID でなくアイコン + リポ名で示す: sid の 8 桁 hex は
-            人間には識別子として機能しない。identicon (Sidebar と同じ seed=sid)
-            + repo 名ならどのセッション宛か一目で分かる。見出しの文字は置かず、
-            読み上げ用の名前 (入力先) だけを持たせる。 */}
-            <span class="session-input-target" role="group" aria-label="入力先">
-              <AvatarLabel seed={sid} size={16}>
-                <code>{targetLabel}</code>
-              </AvatarLabel>
-              {targetOptions.length > 0 ? (
-                <select
-                  class="session-input-agent"
-                  aria-label="入力先のエージェント"
-                  value={target}
-                  disabled={busy}
-                  tabIndex={-1}
-                  onChange={(e) => {
-                    setPicked({ over: timelineAgentId, target: e.currentTarget.value });
-                    setAgentOutcome(null);
-                  }}
-                >
-                  <option value={MAIN_TARGET}>main</option>
-                  {targetOptions.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-            </span>
+            <Tabs
+              class="tl-thinking-tabs joined-buttons session-input-tabs"
+              tabClass="tl-thinking-tab session-input-tab"
+              label="入力の種類"
+              tabIndex={-1}
+              selected={tab}
+              onSelect={selectTab}
+              items={tabItems}
+            />
             {/* 明示的な閉じるボタン。外側クリックでの close は Terminal タブの
             hyoui iframe 上では成立しにくい (cross-origin iframe 内のクリックは
             親に伝播しない) ため、確実な close 動線を常設する。送信中は閉じない
@@ -882,216 +1037,202 @@ export function SessionInputComposer({
               ✕
             </button>
           </header>
-          {editing !== null ? (
-            <div class="session-input-editing" role="status">
-              <span>キューの FAB の下書きを直しています</span>
-              <button
-                type="button"
-                class="session-input-editing-cancel"
-                onClick={finishEditing}
-                disabled={busy}
-                tabIndex={-1}
-              >
-                閉じる
-              </button>
-            </div>
-          ) : null}
-          {/* 入力欄の枠に cache リングを重ねる (展開中は FAB が消えるので装飾の
-           * 置き場が textarea になる)。textarea は子を持てないので重ねる 1 枚の
-           * 置き場として入れ物が要る — 余白も背景も持たない。入れ物は常設:
-           * リングの有無で包み方を変えると textarea が remount され、入力中の
-           * caret とフォーカスが飛ぶ。 */}
-          <div
-            class={
-              cacheRing
-                ? `session-input-textarea-ring ${cacheRing.class}`
-                : "session-input-textarea-ring"
-            }
-            data-compose-view={view.source ? undefined : "md"}
-            ref={view.frameRef}
-          >
-            <textarea
-              ref={textareaRef}
-              class="session-input-textarea"
-              placeholder="⌘+Enter で送信"
-              value={text}
-              onInput={(e) => {
-                const value = e.currentTarget.value;
-                edit({ text: value, attachments: contentRef.current.attachments });
-                // 文を全部消したら、届かなかった理由の注記も対象を失う。未確認の
-                // 送信の注記は送った文に付いているので消さない。
-                if (value.trim() === "") clearLastFailure(sid);
-              }}
-              // close 前に必ず発火する blur でカーソル位置を保存
-              onBlur={(e) => {
-                const el = e.currentTarget;
-                lastCursorRef.current = { start: el.selectionStart, end: el.selectionEnd };
-              }}
-              onKeyDown={(e) => {
-                // ⌘/Ctrl+Enter 送信: 通常 Composer と同じ shouldSendOnKeyDown 判定
-                // (素の Enter / IME 確定は改行のまま)。
-                if (!shouldSendOnKeyDown(e)) return;
-                e.preventDefault();
-                void handleSubmit();
-              }}
-              onPaste={attachInput.onPaste}
-              onDragOver={attachInput.onDragOver}
-              onDrop={attachInput.onDrop}
-              // 返事を待つ間は文を固定する: 送った文と入力欄の文がずれると、
-              // accepted で消す対象と届かなかった時に残す対象が曖昧になる。
-              readOnly={busy}
-              rows={4}
+          {tab === "comment" && writing !== null ? (
+            <SessionInputCommentBox
+              key={writing.key}
+              sid={sid}
+              writing={writing}
+              panel={inputPanel}
+              cacheRing={cacheRing}
+              busy={busy}
+              onBusy={setBoxBusy}
+              onDone={closePanel}
             />
-            {view.source ? null : <ComposePreview text={text} attachments={attachments} />}
-            {cacheRing ? <CacheRing shape="rect" span={cacheRing} /> : null}
-            {/* 左上のつまみ: 上端を掴んで高さを変える (右下はブラウザ組み込みの
-             * resize)。上端の位置に、下端はそのまま。 */}
-            <PaneSplitter
-              class="session-input-resize-top"
-              ariaOrientation="horizontal"
-              onDragStart={(e) => {
-                const el = textareaRef.current;
-                if (el) gripOffsetRef.current = e.clientY - el.getBoundingClientRect().top;
-              }}
-              onDrag={(e) => {
-                const el = textareaRef.current;
-                const panel = panelRef.current;
-                if (!el || !panel) return;
-                const grown = resizeFromTop(el, panel, e.clientY - gripOffsetRef.current);
-                // 動かしたパネルは上端で置かれているので、伸びた分だけ上へ動かして
-                // 下端を保つ。動かしていないパネルは下端で置かれていて、そのまま。
-                const at = panelDrag.position;
-                if (at && grown !== 0) panelDrag.setPosition({ x: at.x, y: at.y - grown });
-              }}
+          ) : tab === "agent" && timelineAgentId !== null ? (
+            <SessionInputAgentBox
+              key={timelineAgentId}
+              sid={sid}
+              agentId={timelineAgentId}
+              panel={inputPanel}
+              busy={busy}
+              onBusy={setBoxBusy}
+              onDone={closePanel}
             />
-          </div>
-          <ComposerAttachments
-            attachments={attachments}
-            onRemove={attachInput.removeAttachment}
-            disabled={busy}
-          />
-          {toSubagent ? <p class="session-input-agent-note">{AGENT_INPUT_NOTE}</p> : null}
-          {sending ? (
-            <p class="session-input-status" role="status">
-              セッションに渡しています。受け取ったかの確認を待っています...
-            </p>
-          ) : null}
-          {readinessNotice ? (
-            <div class="session-input-notice session-input-notice-warn" role="status">
-              <p class="session-input-notice-detail">{readinessNotice}</p>
-            </div>
-          ) : null}
-          {failureNotice ? (
-            <div
-              class={`session-input-notice session-input-notice-${failureNotice.tone}`}
-              role="alert"
-            >
-              <p class="session-input-notice-title">{failureNotice.title}</p>
-              <p class="session-input-notice-detail">{failureNotice.detail}</p>
-            </div>
-          ) : null}
-          {unconfirmedNotice
-            ? unconfirmed.map((record) => (
-                <div
-                  key={record.id}
-                  class={`session-input-notice session-input-notice-${unconfirmedNotice.tone}`}
-                  role="alert"
-                >
-                  <p class="session-input-notice-title">
-                    {unconfirmedNotice.title}
-                    <span class="session-input-notice-time">
-                      {" "}
-                      ({formatSentAt(record.sentAt)} の送信)
-                    </span>
-                  </p>
-                  <p class="session-input-notice-excerpt">「{sendExcerpt(record.text)}」</p>
-                  <p class="session-input-notice-detail">{unconfirmedNotice.detail}</p>
+          ) : (
+            <>
+              {editing !== null ? (
+                <div class="session-input-editing" role="status">
+                  <span>キューの FAB の下書きを直しています</span>
                   <button
                     type="button"
-                    class="session-input-discard"
-                    onClick={() => discardSend(sid, record.id)}
-                    disabled={sending}
+                    class="session-input-editing-cancel"
+                    onClick={finishEditing}
+                    disabled={busy}
                     tabIndex={-1}
-                    title="この注記を消します。入力欄が送った文のままなら入力欄も空にします"
                   >
-                    届いていたので消す
+                    閉じる
                   </button>
                 </div>
-              ))
-            : null}
-          {agentOutcome !== null && agentOutcome.kind !== "appended" ? (
-            <div
-              class={`session-input-notice session-input-notice-${agentOutcome.kind === "unconfirmed" ? "warn" : "danger"}`}
-              role="alert"
-            >
-              <p class="session-input-notice-detail">{agentOutcome.text}</p>
-            </div>
-          ) : null}
-          {queueFailure !== null ? (
-            <div class="session-input-notice session-input-notice-danger" role="alert">
-              <p class="session-input-notice-detail">{queueFailure}</p>
-            </div>
-          ) : null}
-          {btwFailure !== null && asBtw ? (
-            <div class="session-input-notice session-input-notice-danger" role="alert">
-              <p class="session-input-notice-detail">{btwFailure}</p>
-            </div>
-          ) : null}
-          {overrideNotice ? (
-            <div
-              class="session-input-notice session-input-notice-warn session-input-override-notice"
-              role="status"
-            >
-              <p class="session-input-notice-detail">{overrideNotice}</p>
-            </div>
-          ) : null}
-          <div class="session-input-actions">
-            <AttachFileButton onFiles={attachInput.attachFiles} disabled={busy} />
-            <PasteButton view={view} onFiles={attachInput.attachFiles} disabled={busy} />
-            <ComposeViewTabs view={view} />
-            {/* The effort goes with the send that applies it (DR-0041 §6.3); a
-             * send to a subagent carries none (`user_message` has no effort). */}
-            {/* A queued draft changed here keeps no effort nor btw (DR-0062 U8):
-             * neither is offered. */}
-            {/* btw (DR-0060 §6): the fork runs at the session's effort, so none is offered. */}
-            {toSubagent || editing !== null ? null : (
-              <OverrideSelect
-                groups={effortGroups}
-                chosen={chosenOption(effortGroups, effortKey).key}
-                onChoose={setEffortKey}
-                disabled={busy || toQueue || asBtw}
-                label="送信の effort"
+              ) : null}
+              <InputTextareaFrame
+                panel={inputPanel}
+                cacheRing={cacheRing}
+                view={view}
+                text={text}
+                attachments={attachments}
+              >
+                <textarea
+                  ref={textareaRef}
+                  class="session-input-textarea"
+                  placeholder="⌘+Enter で送信"
+                  value={text}
+                  onInput={(e) => {
+                    const value = e.currentTarget.value;
+                    edit({ text: value, attachments: contentRef.current.attachments });
+                    // 文を全部消したら、届かなかった理由の注記も対象を失う。未確認の
+                    // 送信の注記は送った文に付いているので消さない。
+                    if (value.trim() === "") clearLastFailure(sid);
+                  }}
+                  // close 前に必ず発火する blur でカーソル位置を保存
+                  onBlur={(e) => {
+                    const el = e.currentTarget;
+                    lastCursorRef.current = { start: el.selectionStart, end: el.selectionEnd };
+                  }}
+                  onKeyDown={(e) => {
+                    // ⌘/Ctrl+Enter 送信: 通常 Composer と同じ shouldSendOnKeyDown 判定
+                    // (素の Enter / IME 確定は改行のまま)。
+                    if (!shouldSendOnKeyDown(e)) return;
+                    e.preventDefault();
+                    void handleSubmit();
+                  }}
+                  onPaste={attachInput.onPaste}
+                  onDragOver={attachInput.onDragOver}
+                  onDrop={attachInput.onDrop}
+                  // 返事を待つ間は文を固定する: 送った文と入力欄の文がずれると、
+                  // accepted で消す対象と届かなかった時に残す対象が曖昧になる。
+                  readOnly={busy}
+                  rows={4}
+                />
+              </InputTextareaFrame>
+              <ComposerAttachments
+                attachments={attachments}
+                onRemove={attachInput.removeAttachment}
+                disabled={busy}
               />
-            )}
-            <SendSplitButton
-              chosen={mode}
-              offered={!toSubagent && editing === null}
-              runnable={text.trim() !== "" && !uploading}
-              busy={busy}
-              onChoose={(next) => {
-                setMode(next);
-                setBtwFailure(null);
-                setQueueFailure(null);
-              }}
-              onRun={() => {
-                void handleSubmit();
-              }}
-              sendText={editing !== null ? "直す" : undefined}
-              runNote={runNote}
-              runTitle={
-                plainSend && aheadCount > 0
-                  ? `溜めたコメントと FAB の下書き ${String(aheadCount)} 件を書いた順に送ってから、この文を送る`
-                  : undefined
-              }
-              sendBadge={
-                sendCount !== null ? (
-                  <span class="session-input-send-count" aria-hidden="true">
-                    {sendCount}
-                  </span>
-                ) : null
-              }
-            />
-          </div>
+              {sending ? (
+                <p class="session-input-status" role="status">
+                  セッションに渡しています。受け取ったかの確認を待っています...
+                </p>
+              ) : null}
+              {readinessNotice ? (
+                <div class="session-input-notice session-input-notice-warn" role="status">
+                  <p class="session-input-notice-detail">{readinessNotice}</p>
+                </div>
+              ) : null}
+              {failureNotice ? (
+                <div
+                  class={`session-input-notice session-input-notice-${failureNotice.tone}`}
+                  role="alert"
+                >
+                  <p class="session-input-notice-title">{failureNotice.title}</p>
+                  <p class="session-input-notice-detail">{failureNotice.detail}</p>
+                </div>
+              ) : null}
+              {unconfirmedNotice
+                ? unconfirmed.map((record) => (
+                    <div
+                      key={record.id}
+                      class={`session-input-notice session-input-notice-${unconfirmedNotice.tone}`}
+                      role="alert"
+                    >
+                      <p class="session-input-notice-title">
+                        {unconfirmedNotice.title}
+                        <span class="session-input-notice-time">
+                          {" "}
+                          ({formatSentAt(record.sentAt)} の送信)
+                        </span>
+                      </p>
+                      <p class="session-input-notice-excerpt">「{sendExcerpt(record.text)}」</p>
+                      <p class="session-input-notice-detail">{unconfirmedNotice.detail}</p>
+                      <button
+                        type="button"
+                        class="session-input-discard"
+                        onClick={() => discardSend(sid, record.id)}
+                        disabled={sending}
+                        tabIndex={-1}
+                        title="この注記を消します。入力欄が送った文のままなら入力欄も空にします"
+                      >
+                        届いていたので消す
+                      </button>
+                    </div>
+                  ))
+                : null}
+              {queueFailure !== null ? (
+                <div class="session-input-notice session-input-notice-danger" role="alert">
+                  <p class="session-input-notice-detail">{queueFailure}</p>
+                </div>
+              ) : null}
+              {btwFailure !== null && asBtw ? (
+                <div class="session-input-notice session-input-notice-danger" role="alert">
+                  <p class="session-input-notice-detail">{btwFailure}</p>
+                </div>
+              ) : null}
+              {overrideNotice ? (
+                <div
+                  class="session-input-notice session-input-notice-warn session-input-override-notice"
+                  role="status"
+                >
+                  <p class="session-input-notice-detail">{overrideNotice}</p>
+                </div>
+              ) : null}
+              <div class="session-input-actions">
+                <AttachFileButton onFiles={attachInput.attachFiles} disabled={busy} />
+                <PasteButton view={view} onFiles={attachInput.attachFiles} disabled={busy} />
+                <ComposeViewTabs view={view} />
+                {/* The effort goes with the send that applies it (DR-0041 §6.3). */}
+                {/* A queued draft changed here keeps no effort nor btw (DR-0062 U8):
+                 * neither is offered. */}
+                {/* btw (DR-0060 §6): the fork runs at the session's effort, so none is offered. */}
+                {editing !== null ? null : (
+                  <OverrideSelect
+                    groups={effortGroups}
+                    chosen={chosenOption(effortGroups, effortKey).key}
+                    onChoose={setEffortKey}
+                    disabled={busy || toQueue || asBtw}
+                    label="送信の effort"
+                  />
+                )}
+                <SendSplitButton
+                  chosen={mode}
+                  offered={editing === null}
+                  runnable={text.trim() !== "" && !uploading}
+                  busy={busy}
+                  onChoose={(next) => {
+                    setMode(next);
+                    setBtwFailure(null);
+                    setQueueFailure(null);
+                  }}
+                  onRun={() => {
+                    void handleSubmit();
+                  }}
+                  sendText={editing !== null ? "直す" : undefined}
+                  runNote={runNote}
+                  runTitle={
+                    plainSend && aheadCount > 0
+                      ? `溜めたコメントと FAB の下書き ${String(aheadCount)} 件を書いた順に送ってから、この文を送る`
+                      : undefined
+                  }
+                  sendBadge={
+                    sendCount !== null ? (
+                      <span class="session-input-send-count" aria-hidden="true">
+                        {sendCount}
+                      </span>
+                    ) : null
+                  }
+                />
+              </div>
+            </>
+          )}
         </div>
       </ComposeTextareaContext.Provider>
     </ComposeTabCycleContext.Provider>

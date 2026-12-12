@@ -108,7 +108,8 @@ import {
 import { Tabs } from "./Tabs.tsx";
 import { SVG_RUN_TITLE, SVG_RUN_UNRENDERABLE } from "./SvgFigure.tsx";
 import { peerRepoSlug } from "../peer-location.ts";
-import { FileChoiceButtons, FileQuoteMarks } from "./FileComments.tsx";
+import { FileQuoteMarks, type FileView } from "./FileComments.tsx";
+import { QUOTABLE_CLASS, quotableAttributes } from "../quotable.ts";
 import { SessionCommentsContext } from "./timeline/comment-context.ts";
 import { fileAnchorPathOf } from "../file-comment.ts";
 
@@ -1175,10 +1176,14 @@ export function FileViewer({
 
   // Comments on a quote in this file (DR-0062 §3, §12): the path a comment
   // names it by, and the view's element a choice is made in (the source's
-  // <pre>, the preview's box), read off the DOM after each render.
+  // <pre>, the preview's box), read off the DOM after each render. The
+  // element is marked as one a quote is chosen in (quotable.ts).
   const commentHost = useContext(SessionCommentsContext);
   const commentPath =
     path === null ? null : fileAnchorPathOf(path, commentHost?.root, commentHost?.cwd);
+  const quotableMark = commentPath === null ? "" : ` ${QUOTABLE_CLASS}`;
+  const quotableOf = (view: FileView): Record<string, string> =>
+    commentPath === null ? {} : quotableAttributes({ kind: "file", path: commentPath, view });
   const [sourceRegion, setSourceRegion] = useState<Element | null>(null);
   const [previewRegion, setPreviewRegion] = useState<Element | null>(null);
   // The elements come and go with what the viewer shows: the file, its
@@ -1680,7 +1685,11 @@ export function FileViewer({
         // The trailing chunk may parse as an unclosed fence or half a
         // paragraph; that's a visible cue matching the banner, not a
         // silent truncation.
-        <div class="viewer-preview" ref={(el) => registerSearchLineRef(0, el)}>
+        <div
+          class={`viewer-preview${quotableMark}`}
+          {...quotableOf("preview")}
+          ref={(el) => registerSearchLineRef(0, el)}
+        >
           {/* Task-list write failures are *not* reported here. A banner at the
            * top of the preview is off-screen for anyone who scrolled down to
            * the item they clicked; the message is rendered at the item itself
@@ -1705,7 +1714,11 @@ export function FileViewer({
       ) : lines.length === 0 ? (
         <p class="viewer-empty-file">(空のファイル)</p>
       ) : (
-        <pre class="viewer-body json-copy-host" {...jsonCopy.hostProps}>
+        <pre
+          class={`viewer-body json-copy-host${quotableMark}`}
+          {...quotableOf("source")}
+          {...jsonCopy.hostProps}
+        >
           {lines.map((line, i) => {
             const spans = highlightedLines?.[i];
             const lineNumber = i + 1;
@@ -1722,7 +1735,11 @@ export function FileViewer({
                   if (lineNumber === selectedLineRange?.start) selectedLineRef.current = el;
                 }}
               >
-                <span class="viewer-lineno">{lineNumber}</span>
+                {/* The line numbers are not what a comment's quote is chosen
+                 * from (DR-0062 §3): a choice of them alone is no quote. */}
+                <span class="viewer-lineno" data-comment-skip="">
+                  {lineNumber}
+                </span>
                 <span class="viewer-text">
                   {spans
                     ? spans.map((span, j) =>
@@ -1751,22 +1768,6 @@ export function FileViewer({
           ) : null}
         </pre>
       )}
-      {!showPreview && sourceRegion !== null && commentPath !== null ? (
-        <FileChoiceButtons
-          region={sourceRegion}
-          view="source"
-          content={res.content}
-          path={commentPath}
-        />
-      ) : null}
-      {showPreview && previewRegion !== null && commentPath !== null ? (
-        <FileChoiceButtons
-          region={previewRegion}
-          view="preview"
-          content={res.content}
-          path={commentPath}
-        />
-      ) : null}
     </div>
   );
 }

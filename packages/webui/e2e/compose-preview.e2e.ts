@@ -1,15 +1,15 @@
 // The boxes a body is written in, in a real browser (DR-0010 §15, DR-0035 §1,
-// DR-0062 §3): the input box (the FAB's panel) and the comment form, at a PC's
-// width (1280) and a phone's (390).
+// DR-0062 §3): the main tab and the comment tab of the session's input (the
+// FAB's panel), at a PC's width (1280) and a phone's (390).
 //
 // - md | source: md lays the text, drawn as markdown, over the textarea in a
 //   box of the textarea's own place and size (the textarea hidden, not gone),
 //   which scrolls when the text is longer; source shows the same textarea
 //   again, focused, with its selection.
-// - The default height of the text: the input box's 7rem and the comment's 3
-//   lines, with 3 lines more at 1280 and 1 at 390 (a line is the box's own
-//   `1lh`).
-// - At 390 both take the whole width of the screen.
+// - The default height of the text, the same in either tab: 7rem, with 3
+//   lines more at 1280 and 1 at 390 (a line is the box's own `1lh`).
+// - At 390 the panel takes the whole width of the screen, whichever tab it
+//   is on.
 //
 // The session is the test's own: a hello on the daemon's socket with a
 // transcript the test wrote. Nothing is sent.
@@ -197,31 +197,32 @@ for (const engine of BROWSERS) {
         );
 
         test(
-          "the comment form: its height, its width, and md | source",
+          "the comment tab: its height, its width, and md | source",
           async () => {
-            await page.locator(".tl-bubble-assistant .tl-comment-reply").click();
-            const form = page.getByRole("dialog", { name: "コメントを書く" });
-            const textarea = form.locator(".tl-comment-input");
-            await textarea.waitFor();
+            await page
+              .locator(".tl-bubble-assistant")
+              .getByRole("button", { name: "返信" })
+              .click();
+            const box = page.getByRole("dialog", { name: "セッションへの入力" });
+            await box.getByRole("textbox", { name: "コメントの本文" }).waitFor();
+            // By its element, not its role: under md it is hidden, not gone.
+            const textarea = box.locator("textarea");
+            // As tall as the main tab's text, in the same panel.
+            const rem = await page.evaluate(() =>
+              Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+            );
             const lh = await lineOf(textarea);
-            const edges = await textarea.evaluate((el) => {
-              const cs = getComputedStyle(el);
-              return (
-                Number.parseFloat(cs.paddingTop) +
-                Number.parseFloat(cs.paddingBottom) +
-                Number.parseFloat(cs.borderTopWidth) +
-                Number.parseFloat(cs.borderBottomWidth)
-              );
-            });
-            expect(await heightOf(textarea)).toBeCloseTo((phone ? 4 : 6) * lh + edges, 1);
+            expect(await heightOf(textarea)).toBeCloseTo(7 * rem + (phone ? 1 : 3) * lh, 1);
+            const panel = await box.boundingBox();
             if (phone) {
-              const placed = await form.boundingBox();
-              expect(placed?.x).toBe(0);
-              expect(placed?.width).toBe(width);
+              expect(panel?.x).toBe(0);
+              expect(panel?.width).toBe(width);
+            } else {
+              expect(panel?.width).toBe(40 * rem);
             }
-            await checkToggle(form, textarea);
-            await form.getByRole("button", { name: "コメントのフォームを閉じる" }).click();
-            await form.waitFor({ state: "detached" });
+            await checkToggle(box, textarea);
+            await box.getByRole("button", { name: "入力欄を閉じる" }).click();
+            await box.waitFor({ state: "detached" });
           },
           E2E_TIMEOUT_MS,
         );

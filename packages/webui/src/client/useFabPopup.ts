@@ -68,6 +68,13 @@ export function useFabPopup(blocked: boolean, onClose?: () => void): FabPopup {
   // フォーム外の **click** で閉じる。mousedown / touchstart はスクロール開始でも
   // 発火して誤閉するため不可。open 中のみ listener を張り、閉時は不要な listener を避ける。
   //
+  // 外側の click でも閉じないもの:
+  //  - 文字を選び終えた click (ドラッグで選んだ後の click。選択範囲が残っていて、
+  //    押した先がリンクやボタンでない): 開いたパネルの comment のタブに、その引用を
+  //    差し出すため (DR-0062 §3)。選択は読むだけ。
+  //  - このパネルを開く操作 (`aria-controls` がパネルの id を指す要素、吹き出しの
+  //    「返信」等) の click: 頼まれた中身に切り替えて開いたままにする。
+  //
   // capture-phase pointerdown で「押した瞬間」に panel 内かを記録し、click 時に優先する。
   // 添付ピルの × 等を押すと click が document に届く前に React が該当 `<li>` を DOM から
   // 除去してしまい、`panel.contains(e.target)` だけでは外側クリックと誤判定するため。
@@ -101,7 +108,15 @@ export function useFabPopup(blocked: boolean, onClose?: () => void): FabPopup {
       if (clickInModal === e) return;
       const panel = panelRef.current;
       if (!panel || !(e.target instanceof Node)) return;
-      if (!panel.contains(e.target)) closePanel();
+      if (panel.contains(e.target)) return;
+      const on = e.target instanceof Element ? e.target : e.target.parentElement;
+      if (on?.closest("a, button, input, textarea, select, summary") === null) {
+        const chosen = document.getSelection();
+        if (chosen !== null && !chosen.isCollapsed) return;
+      }
+      const opener = on?.closest("[aria-controls]") ?? null;
+      if (panel.id !== "" && opener?.getAttribute("aria-controls") === panel.id) return;
+      closePanel();
     };
     // listener 装着は次 macrotask に defer する。
     // FAB クリックで open=true になった直後、Preact が commit 途中で useEffect を同期実行する

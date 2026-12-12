@@ -1,4 +1,5 @@
 import type { ComponentChildren } from "preact";
+import { useQuotableMark } from "./comment-quotes.tsx";
 import type { TranslationTab } from "./translation.ts";
 
 /** 翻訳タブの訳文を描く要素を包む。訳タブの間だけ `tl-translated` が付き、
@@ -16,10 +17,11 @@ export function TranslatedScope({
   commentText?: boolean;
   children: ComponentChildren;
 }) {
+  const quotable = useQuotableMark(commentText);
   return (
     <span
-      class={tab === "original" ? "tl-scope" : "tl-scope tl-translated"}
-      data-comment-text={commentText ? "" : undefined}
+      class={(tab === "original" ? "tl-scope" : "tl-scope tl-translated") + quotable.mark}
+      {...quotable.attributes}
     >
       {children}
     </span>

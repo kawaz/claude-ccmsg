@@ -197,7 +197,7 @@ export function ItemRawToggle({
     if (uuid !== undefined && onSelectPosition !== undefined) onSelectPosition(uuid);
   };
   return (
-    <CommentTargetScope target={commentTarget}>
+    <CommentTargetScope target={commentTarget} selected={selectedPosition}>
       <div
         ref={itemRef}
         class={`tl-item${controlsAbove ? " tl-item-controls-above" : ""}${raw ? " tl-item-raw-on" : ""}${selectedPosition ? " tl-position-selected" : ""}`}

@@ -296,9 +296,9 @@ describe("Timeline renders each kind of row", () => {
 
   // ユーザの発話の md が描く markdown の塊 (DR-0010 §6): 見出し・リスト・表・
   // コードブロック (中身は書かれたとおり)。添付の `[FILE<N>:name](<添付のパス>)`
-  // は添付の配信経路の画像 / リンクになる。範囲選択のコメントの対象にはしない
-  // (DR-0062 §2)。
-  test("a user's bubble draws headings, lists, tables, code and attachments, and is not a comment's text", async () => {
+  // は添付の配信経路の画像 / リンクになる。描いた markdown は、応答と同じく範囲選択の
+  // コメントの対象 (DR-0062 §2)。
+  test("a user's bubble draws headings, lists, tables, code and attachments, and a comment's quote is chosen in it", async () => {
     const text = [
       "## 見出し",
       "",
@@ -337,7 +337,9 @@ describe("Timeline renders each kind of row", () => {
     const file = body.querySelector("a.md-attachment-link");
     expect(file?.getAttribute("href")).toBe("/attachment/11111111-2222-4333-8444-666666666666.txt");
     expect(file?.textContent).toBe("FILE2:log.txt");
-    expect(body.querySelector("[data-comment-text]")).toBeNull();
+    // The drawn markdown is what a comment's quote is chosen in, on this
+    // row (DR-0062 §2).
+    expect(body.querySelector(".quotable")?.getAttribute("data-quote-uuid")).toBe(uuidOf("u", 1));
   });
 
   // jsonl 表示は項目の中身だけを替える: fold の summary (▼ mode) は残り、

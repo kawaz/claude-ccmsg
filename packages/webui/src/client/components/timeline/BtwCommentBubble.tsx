@@ -15,6 +15,7 @@ import { useSecondTick } from "../../useSecondTick.ts";
 import { formatDuration } from "../../utils.ts";
 import { BodyViewTabs } from "./bubbles.tsx";
 import { BubbleFooter } from "./BubbleFooter.tsx";
+import { useQuotableMark } from "./comment-quotes.tsx";
 import {
   BtwBadge,
   CommentBubble,
@@ -32,6 +33,17 @@ export function btwUsageText(usage: ForkUsage | undefined): string | null {
   return (
     `cache read ${n(usage.cache_read_input_tokens)} / write ${n(usage.cache_creation_input_tokens)}` +
     ` / in ${n(usage.input_tokens)} / out ${n(usage.output_tokens)}`
+  );
+}
+
+/** The answer's text drawn as markdown: what a quote is chosen in once the
+ * answer takes a reply (its bubble provides the target then). */
+function BtwAnswerText({ text }: { text: string }) {
+  const quotable = useQuotableMark(true);
+  return (
+    <div class={`tl-btw-answer-text${quotable.mark}`} {...quotable.attributes}>
+      <MarkdownView source={text} />
+    </div>
   );
 }
 
@@ -153,9 +165,7 @@ export function BtwCommentBubble({ btw, now }: { btw: PlacedBtw; now: number }) 
               {answerText === "" ? null : source ? (
                 <CopyablePreText class="tl-bubble-source" text={answerText} />
               ) : (
-                <div data-comment-text="">
-                  <MarkdownView source={answerText} />
-                </div>
+                <BtwAnswerText text={answerText} />
               )}
               {waiting ? (
                 <div class="tl-btw-running" role="status">

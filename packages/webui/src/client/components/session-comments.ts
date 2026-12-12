@@ -1,30 +1,39 @@
-// What a session's screen holds of its comments for its Timeline and its
-// Files alike (DR-0062 §3, §12, §13): see SessionComments.
+// What a session's screen holds of its comments for its Timeline, its Files
+// and its input alike (DR-0062 §3, §12, §13): see SessionComments.
 import { useCallback, useMemo, useRef, useState } from "preact/hooks";
 import type {
   Asked,
-  CommentFormEdit,
-  CommentFormTarget,
-  FormNear,
-  OpenCommentForm,
+  CommentTarget,
+  CommentWriting,
   SessionComments,
 } from "./timeline/comment-context.ts";
 
 /** The state of a session's comments its screen holds (SessionView provides
  * it; a Timeline mounted alone holds its own), for the session whose root
- * and cwd are `root` and `cwd`. */
+ * and cwd are `root` and `cwd`. `hasInput` is whether the screen has the
+ * session's input (SessionInputComposer), where a comment is written: none
+ * for a session that has ended, or a Timeline shown alone. */
 export function useSessionCommentsState(
   root: string | undefined,
   cwd: string | undefined,
+  hasInput: boolean,
 ): SessionComments {
-  const [form, setForm] = useState<OpenCommentForm | null>(null);
-  const openForm = useCallback(
-    (target: CommentFormTarget | CommentFormEdit, opener: HTMLElement | null, near: FormNear) =>
-      setForm({ target, opener, near }),
-    [],
-  );
-  const closeForm = useCallback(() => setForm(null), []);
   const asked = useRef(0);
+  const [taken, setWriting] = useState<CommentWriting | null>(null);
+  const [askedWriting, setAskedWriting] = useState<Asked<CommentWriting> | null>(null);
+  const ask = useCallback((target: CommentWriting) => {
+    asked.current += 1;
+    setWriting(target);
+    setAskedWriting({ value: target, seq: asked.current });
+  }, []);
+  // The items selected that can be commented on, in the order they said so:
+  // one row may draw several items (a prompt of several ccmsg messages), and
+  // the first is the one a comment goes on.
+  const [offered, setOffered] = useState<readonly CommentTarget[]>([]);
+  const offerSelectedItem = useCallback((target: CommentTarget) => {
+    setOffered((before) => [...before, target]);
+    return () => setOffered((before) => before.filter((other) => other !== target));
+  }, []);
   const [selected, setSelected] = useState<Asked<string> | null>(null);
   const select = useCallback((key: string | null) => {
     asked.current += 1;
@@ -50,11 +59,19 @@ export function useSessionCommentsState(
     },
     [lostByViewer],
   );
+  // Without the input nothing is written, whatever was taken while it was
+  // there.
+  const writing = hasInput ? taken : null;
+  const writeOn = hasInput ? ask : null;
+  const selectedItem = offered[0] ?? null;
   return useMemo(
     () => ({
-      form,
-      openForm,
-      closeForm,
+      writing,
+      setWriting,
+      asked: askedWriting,
+      writeOn,
+      selectedItem,
+      offerSelectedItem,
       selected,
       select,
       reveal,
@@ -65,9 +82,11 @@ export function useSessionCommentsState(
       cwd,
     }),
     [
-      form,
-      openForm,
-      closeForm,
+      writing,
+      askedWriting,
+      writeOn,
+      selectedItem,
+      offerSelectedItem,
       selected,
       select,
       reveal,

@@ -1,17 +1,19 @@
-// A comment's attachments in the Timeline (DR-0062 §3, §7, §12, §13), mounted.
-// The FAB's box and the comment form share the attaching parts (the upload,
-// the chips, the `[FILE<N>]` put at the caret): what the FAB's box does with
-// them is session-input-composer.dom.test.ts's.
+// A comment's attachments in the Timeline (DR-0062 §3, §7, §12, §13), mounted
+// with the session's input. The input's main tab and its comment tab share
+// the attaching parts (the upload, the chips, the `[FILE<N>]` put at the
+// caret): what the main tab does with them is
+// session-input-composer.dom.test.ts's.
 // 保証内容:
-//   - コメントフォームへの貼り付け・📎 選択でファイルをアップロードし、チップ (`FILE<N>: 名前`) を
+//   - comment のタブの欄への貼り付け・📎 選択でファイルをアップロードし、チップ (`FILE<N>: 名前`) を
 //     表示して本文のキャレット位置へ `[FILE<N>]` を挿入する
 //   - 保存時の comment_add にはアップロード完了済み添付 (番号・名前・パス) を含める (アップロード中は保存不可)
+//   - 書きかけの添付 (アップロード済み) は本文と一緒に対象ごとに保持され、開き直すと残っている
 //   - 未送信コメントバブルは送信済みと同じく添付展開後の本文を表示し (チップ非表示)、編集時にチップの
 //     × と 📎 を持つ (× で本文中の `[FILE<N>]` ごと削除し、comment_update に残存添付を送る)
 //   - 送信済みコメントバブルは添付展開後の本文 (`[FILE<N>:<名前>](<パス>)`) をユーザ発話と同じ形式で
 //     描画し、state dir 配下の画像はインライン表示する (transcript 未反映記録・FAB 下書き送信行も同様)
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { resetCommentFormDrafts } from "../src/client/components/timeline/comment-form-drafts.ts";
+import { resetTabDrafts } from "../src/client/components/tab-drafts.ts";
 import { h } from "preact";
 import { act } from "preact/test-utils";
 import {
@@ -20,10 +22,7 @@ import {
   type PromptDraftAttachment,
   type UserComment,
 } from "@ccmsg/protocol";
-import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
-import { useApp } from "../src/client/context.ts";
 import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
-import { useStoreState } from "../src/client/useStore.ts";
 import { line as jsonl, userContentRow } from "../../protocol/test/transcript-rows.ts";
 import {
   instanceOf,
@@ -34,6 +33,13 @@ import {
   stubProperty,
 } from "./helpers.ts";
 import { withDom } from "./dom.ts";
+import {
+  commentText,
+  inputClose,
+  inputPanel,
+  inputPanelOf,
+  TimelineWithInput,
+} from "./timeline-comment-input.ts";
 import {
   exchange,
   FakeTranscriptWs,
@@ -52,7 +58,7 @@ const restores: Array<() => void> = [];
 afterEach(async () => {
   await mounted.unmount();
   for (const restore of restores.splice(0)) restore();
-  resetCommentFormDrafts();
+  resetTabDrafts();
 });
 
 /** Where an uploaded file of the test lands (POST /attachment's answer). */
@@ -92,22 +98,6 @@ class PendingXhr {
   upload = {};
   open(): void {}
   send(): void {}
-}
-
-function TimelineOf() {
-  const { store } = useApp();
-  const tree = useStoreState(store, (s) => s.sessionTrees.get(SID));
-  if (tree === undefined) return null;
-  return h(Timeline, {
-    key: SID,
-    sid: SID,
-    timeline: tree.timeline,
-    search: tree.timelineSearch,
-    sessionStatus: undefined,
-    agent: null,
-    active: true,
-    visible: true,
-  });
 }
 
 function comment(patch: Partial<UserComment> & Pick<UserComment, "cid">): UserComment {
@@ -172,7 +162,7 @@ async function open(
       return Promise.resolve({ ok: true as const, comment: comment({ cid, body }) });
     },
   };
-  const root = await mounted.mount(store, handle, h(TimelineOf, {}));
+  const root = await mounted.mount(store, handle, h(TimelineWithInput, { hasInput: true }));
   await ws.lastRead().answer(page([...lines]));
   return { root, adds, updates };
 }
@@ -221,7 +211,8 @@ function chipLabels(scope: Element): string[] {
   );
 }
 
-/** Opens the form of a comment on answer 1 (its 返信). */
+/** Opens the input's comment tab on answer 1 (its 返信): the panel and the
+ * comment's text. */
 async function openFormOnAnswer(root: HTMLElement) {
   const reply = instanceOf(
     itemOf(root, uuidOf("a", 1)).querySelector(".tl-comment-reply"),
@@ -229,12 +220,10 @@ async function openFormOnAnswer(root: HTMLElement) {
     "返信",
   );
   await act(() => reply.click());
-  const float = instanceOf(root.querySelector(".tl-comment-float"), HTMLElement, "the form");
-  const input = instanceOf(float.querySelector(".tl-comment-input"), HTMLTextAreaElement, "input");
-  return { float, input };
+  return { float: inputPanel(root), input: commentText(root) };
 }
 
-/** Presses the chosen side of the form's split button (it runs, unless it cannot). */
+/** Presses the chosen side of the panel's split button (it runs, unless it cannot). */
 async function submit(float: HTMLElement): Promise<void> {
   const run = instanceOf(
     float.querySelector('.send-split > [aria-current="true"]'),
@@ -247,13 +236,13 @@ async function submit(float: HTMLElement): Promise<void> {
   });
 }
 
-describe("attaching to a comment in its form", () => {
+describe("attaching to a comment in the input's comment tab", () => {
   beforeEach(() => {
     restores.push(stubGlobal("XMLHttpRequest", DoneXhr));
   });
 
-  // FAB の入力と同じ添付の操作: 貼り付けたファイルは upload され、チップが出て、本文の
-  // caret の位置に [FILE<N>] が入る (DR-0015 §2.4)。フォームは 📎 のボタンも持つ。保存の
+  // main のタブと同じ添付の操作: 貼り付けたファイルは upload され、チップが出て、本文の
+  // caret の位置に [FILE<N>] が入る (DR-0015 §2.4)。comment のタブも 📎 のボタンを持つ。保存の
   // comment_add には upload の済んだ添付が、本文が名指す番号のまま載る (番号をセッションの
   // 続きに振り直すのは daemon)。
   test("a file pasted is uploaded, shows as a chip and a [FILE<N>] at the caret, and goes with the save", async () => {
@@ -307,7 +296,7 @@ describe("attaching to a comment in its form", () => {
   });
 
   // upload の途中は保存できない: 添付の無いコメントや、[FILE<N>] がファイルを指さない
-  // コメントを作らないため (FAB の送信と同じ)。
+  // コメントを作らないため (main のタブの送信と同じ)。
   test("the save waits for an upload in flight", async () => {
     restores.push(stubGlobal("XMLHttpRequest", PendingXhr));
     const { root, adds } = await open([...exchange(1)]);
@@ -329,6 +318,24 @@ describe("attaching to a comment in its form", () => {
     await submit(float);
     expect(adds).toEqual([]);
   });
+
+  // 書きかけは本文と添付 (upload の済んだもの) を対象ごとに保持する (DR-0062 §3): パネルを
+  // 閉じて同じ吹き出しの「返信」で開き直すと、チップと本文の [FILE<N>] が残っている。
+  test("what is written is kept with its uploaded files: opened on the same bubble again, the chip and its [FILE<N>] are there", async () => {
+    const { root, adds } = await open([...exchange(1)]);
+    const { input } = await openFormOnAnswer(root);
+    await typeInto(input, "見て ");
+    await paste(input, [new File([new Uint8Array([1])], "a.png", { type: "image/png" })]);
+    await act(() => inputClose(root).click());
+    expect(inputPanelOf(root)).toBeNull();
+    const again = await openFormOnAnswer(root);
+    expect(again.input.value).toBe("見て [FILE1]");
+    expect(chipLabels(again.float)).toEqual(["FILE1: a.png"]);
+    await submit(again.float);
+    expect(adds.map((add) => [add.body, add.attachments])).toEqual([
+      ["見て [FILE1]", [{ n: 1, name: "a.png", path: UPLOADED }]],
+    ]);
+  });
 });
 
 /** The bubble of the one unsent comment (the 💬 filter's). */
@@ -340,7 +347,8 @@ function unsentBubble(root: HTMLElement): HTMLElement {
   );
 }
 
-/** Opens the comment form of the one unsent comment by its 編集: the form. */
+/** Opens the input's comment tab on the one unsent comment by its 編集: the
+ * panel. */
 async function editUnsent(root: HTMLElement): Promise<HTMLElement> {
   const edit = instanceOf(
     unsentBubble(root).querySelector(".tl-comment-actions button"),
@@ -349,7 +357,7 @@ async function editUnsent(root: HTMLElement): Promise<HTMLElement> {
   );
   expect(edit.textContent).toBe("編集");
   await act(() => edit.click());
-  return instanceOf(root.querySelector(".tl-comment-float"), HTMLElement, "the form");
+  return inputPanel(root);
 }
 
 describe("an unsent comment's attachments", () => {
@@ -378,17 +386,17 @@ describe("an unsent comment's attachments", () => {
     expect(card.querySelector(".composer-attachment-remove")).toBeNull();
   });
 
-  // 「編集」で開くコメントのフォームでは添付を足し引きできる: 開くと添付はチップで出て、
+  // 「編集」で開く comment のタブでは添付を足し引きできる: 開くと添付はチップで出て、
   // チップの × は本文の [FILE<N>] ごと外し、📎・貼り付けで足した添付は入力欄の中の次の
   // 番号を取る (今ある添付と本文の [FILE<N>] の最大の次。セッションの続きの番号に振り直す
   // のは daemon)。後での comment_update には今ある添付が載り、既にある添付は daemon が
   // 置いたパスのまま (daemon はパスで見分けて番号を保つ)。
-  test("編集's form takes a chip off with its [FILE<N>], adds one, and 後で carries what is left", async () => {
+  test("編集's tab takes a chip off with its [FILE<N>], adds one, and 後で carries what is left", async () => {
     const { root, updates } = await open([...exchange(1)], [withFile], "comment");
     const card = await editUnsent(root);
     expect(chipLabels(card)).toEqual(["FILE3: a.png"]);
     expect(card.querySelector(".composer-attach-btn")).not.toBeNull();
-    const input = instanceOf(card.querySelector(".tl-comment-input"), HTMLTextAreaElement, "input");
+    const input = commentText(root);
     expect(input.value).toBe("[FILE3] を見て");
     const remove = instanceOf(
       card.querySelector(".composer-attachment-remove"),
@@ -416,7 +424,7 @@ describe("an unsent comment's attachments", () => {
   test("a change of the text alone carries the attachments held", async () => {
     const { root, updates } = await open([...exchange(1)], [withFile], "comment");
     const card = await editUnsent(root);
-    const input = instanceOf(card.querySelector(".tl-comment-input"), HTMLTextAreaElement, "input");
+    const input = commentText(root);
     await typeInto(input, "[FILE3] をよく見て");
     await submit(card);
     expect(updates).toEqual([
@@ -432,8 +440,8 @@ describe("an unsent comment's attachments", () => {
 describe("an HTML paste in a comment's text", () => {
   // コメントの本文もメッセージの本文: ファイルの無い HTML の貼り付けは markdown に
   // 直して入れる (DR-0065、入れ方と直し方は paste-html-as-markdown.dom.test.ts)。
-  // 新しいコメントのフォームと「編集」で開くフォームは添付と同じ貼り付けの handler を持つ。
-  test("in the form, new and opened by 編集, it goes in as markdown; a plain one is the browser's", async () => {
+  // 新しいコメントの欄と「編集」で開く欄は添付と同じ貼り付けの handler を持つ。
+  test("in the comment tab, new and opened by 編集, it goes in as markdown; a plain one is the browser's", async () => {
     const { root } = await open(
       [...exchange(1)],
       [comment({ cid: "c0001", body: "x" })],
@@ -445,8 +453,8 @@ describe("an HTML paste in a comment's text", () => {
       value: LINK_MARKDOWN,
       plainTaken: false,
     });
-    const card = await editUnsent(root);
-    const fix = instanceOf(card.querySelector(".tl-comment-input"), HTMLTextAreaElement, "input");
+    await editUnsent(root);
+    const fix = commentText(root);
     expect(await pasteHtmlThenPlain(fix)).toEqual({
       htmlTaken: true,
       value: `x${LINK_MARKDOWN}`,

@@ -125,9 +125,6 @@ export interface UseDraggableResult {
   onPointerDown: (e: PointerEvent) => void;
   /** 現在位置。null = 未移動 (元の CSS 位置を使う)。 */
   position: Position | null;
-  /** 人がドラッグで動かしたか (mount してから)。外から置いた位置 (setPosition)
-   * では立たない。 */
-  dragged: boolean;
   /** 外部から位置を差し込む (FAB ↔ パネル間の位置連動同期用)。
    * null を渡すと未移動状態 (CSS 初期配置) に戻す。clamp は呼び出し側の責務だが、
    * drag 中は onMove 側の clamp が優先される。 */
@@ -141,7 +138,6 @@ export interface UseDraggableResult {
 export function useDraggable(options: UseDraggableOptions = {}): UseDraggableResult {
   const { handleFilter } = options;
   const [position, setPosition] = useState<Position | null>(null);
-  const [dragged, setDragged] = useState(false);
   const elRef = useRef<HTMLElement | null>(null);
   // handleFilter は inline 関数で渡されうる。ref 経由で最新参照して
   // onPointerDown の identity は安定させる (useFabPopup の onCloseRef と同型)。
@@ -167,7 +163,7 @@ export function useDraggable(options: UseDraggableOptions = {}): UseDraggableRes
     const el = elRef.current;
     if (!moved || el === null) return;
     // 寄せ直すのは今の位置 (state) から: 同じ箱の変化で外から置き直す側
-    // (usePlacedNear) が先に新しい位置を頼んでいても、描かれる前の古い位置で
+    // (setPosition) が先に新しい位置を頼んでいても、描かれる前の古い位置で
     // 上書きしない。
     const keepInside = () => {
       const now = elRef.current;
@@ -236,7 +232,6 @@ export function useDraggable(options: UseDraggableOptions = {}): UseDraggableRes
       if (!dragging) {
         if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
         dragging = true;
-        setDragged(true);
       }
       // clamp は今の置き場の箱の中に収める。キーボード表示中は箱 (#app) が
       // 見える範囲に縮むので、要素はキーボードの上に留まる。ドラッグ中に
@@ -295,7 +290,7 @@ export function useDraggable(options: UseDraggableOptions = {}): UseDraggableRes
       }
     : undefined;
 
-  return { setElement, onPointerDown, position, dragged, setPosition, style };
+  return { setElement, onPointerDown, position, setPosition, style };
 }
 
 /** anchor 要素と target の右下角を揃えるように target の左上位置を計算する (viewport 内 clamp 付き)。
@@ -322,185 +317,6 @@ export function alignBottomRight(input: AlignInput): Position {
     vy: viewport.vy ?? 0,
   });
 }
-
-/** 開いた元 (`anchor`) の近くに浮かせる要素 (`target`) の左上位置を計算する (DR-0062 §3)。
- * 縦は `cover` で決まる: true なら anchor に重ねて上端揃え (下に入り切らなければ下端揃え)、
- * false なら anchor の外に接して下側 (入り切らなければ上側) に置く。どちらにも入り切らなければ
- * 余白が広い側を選んで範囲内へ clamp する。横は `align` 側の端を揃えて範囲内へ clamp する。 */
-export interface NearInput extends AlignInput {
-  cover: boolean;
-  align: "left" | "right";
-}
-export function placeNear(input: NearInput): Position {
-  const { anchor, target, viewport, cover, align } = input;
-  const top = viewport.vy ?? 0;
-  const bottom = top + viewport.vh;
-  const anchorBottom = anchor.y + anchor.h;
-  // 下に置く時の要素の上端 (below) と、上に置く時の要素の下端 (upTo)。
-  const below = cover ? anchor.y : anchorBottom;
-  const upTo = cover ? anchorBottom : anchor.y;
-  const above = upTo - target.h;
-  const y =
-    below + target.h <= bottom
-      ? below
-      : above >= top
-        ? above
-        : bottom - below >= upTo - top
-          ? below
-          : above;
-  return clampPosition({
-    x: align === "right" ? anchor.x + anchor.w - target.w : anchor.x,
-    y,
-    w: target.w,
-    h: target.h,
-    vw: viewport.vw,
-    vh: viewport.vh,
-    vx: viewport.vx ?? 0,
-    vy: top,
-  });
-}
-
-/** 置き場の箱の中の 1 つの枠 (箱の左上からの距離)。 */
-export interface Edges {
-  top: number;
-  bottom: number;
-  left: number;
-  right: number;
-}
-
-/** 開いた元の近くに出す要素 (幅 `width`) を置ける範囲 (placeNear の
- * `viewport`)。置き場の箱 (`box` の大きさ) から、CSS の既定 (右下) の右と下の
- * 余白 (`margin`、上は別に `margin.top`。左は右と同じだけ) を除き、`within`
- * (例: セッションの画面の枠) があればその中に絞る。要素が範囲より広い時は、
- * 範囲の右端に要素の右端を揃えた所から始まる範囲にする (横はその位置に
- * 決まる)。 */
-export function nearViewport(input: {
-  box: { w: number; h: number };
-  margin: { right: number; bottom: number; top: number };
-  within: Edges | null;
-  width: number;
-}): { vx: number; vy: number; vw: number; vh: number } {
-  const { box, margin, within, width } = input;
-  const left = Math.max(margin.right, within?.left ?? 0);
-  const right = Math.min(box.w - margin.right, within?.right ?? box.w);
-  const top = Math.max(margin.top, within?.top ?? 0);
-  const bottom = Math.min(box.h - margin.bottom, within?.bottom ?? box.h);
-  const vx = Math.max(0, Math.min(left, right - width));
-  return { vx, vy: top, vw: right - vx, vh: Math.max(0, bottom - top) };
-}
-
-/** 浮かせる要素を開いた元 (`near`) の近くに配置する (DR-0062 §3)。
- * 初回描画前に配置し、以後はスクロールに追従しない。置き場の箱 (#app。ソフトキーボードで縮む)
- * や要素サイズが変われば再配置するが、ユーザがドラッグした後は動かした位置を保つ。
- *
- * 配置可能範囲は置き場の箱から CSS 既定余白 (FAB 余白と safe area) を除いた領域
- * (`within` 指定時はさらにその内側に絞る、`nearViewport`)。狭幅で要素が範囲より広い場合は
- * 横を右端揃えにし縦だけ合わせる。
- *
- * Design rationale: CSS の anchor positioning では配置しない。anchor positioning は
- * 開いた元に追従してスクロールする配置方式であり、表示後は画面の同じ位置に留まる・
- * ドラッグで移動できるという仕様と合わない。範囲選択から開く場合の開いた元は
- * 要素ではなく Range であり、anchor にできない。 */
-export function usePlacedNear(args: {
-  drag: UseDraggableResult;
-  near: Edges;
-  /** 開いた元に重ねるか、外に接するか (placeNear の `cover`)。 */
-  cover: boolean;
-  /** 開いた元と揃える要素の端 (placeNear の `align`)。 */
-  align: "left" | "right";
-  /** 置ける範囲を絞る枠の要素 (無ければ箱の全体)。 */
-  within?: (el: HTMLElement) => Element | null;
-}): (el: HTMLElement | null) => void {
-  const { drag, near } = args;
-  const elRef = useRef<HTMLElement | null>(null);
-  // 最初に置いた時に測る: 開いた元の箱の中の位置と、CSS の既定の余白。
-  // 開いた元は箱の中の同じ位置に居続ける前提で置き直す (キーボードが出て
-  // 箱が縮んでも、箱の中の項目の位置は変わらない)。
-  const measured = useRef<{
-    anchor: { x: number; y: number; w: number; h: number };
-    right: number;
-    bottom: number;
-    top: number;
-  } | null>(null);
-  const setElement = drag.setElement;
-  const onRef = useCallback(
-    (el: HTMLElement | null) => {
-      elRef.current = el;
-      setElement(el);
-    },
-    [setElement],
-  );
-  const place = useEffectEvent(() => {
-    const el = elRef.current;
-    if (el === null || drag.dragged || el.getClientRects().length === 0) return;
-    const placed = placementOf(el);
-    const rect = el.getBoundingClientRect();
-    if (measured.current === null) {
-      const box = boxOf(el);
-      // client 座標から箱の座標へ: 要素の client rect と箱の中の位置の差。
-      const originX = rect.left - placed.x;
-      const originY = rect.top - placed.y;
-      const bottom = placed.boxHeight - placed.y - rect.height;
-      measured.current = {
-        anchor: {
-          x: near.left - originX,
-          y: near.top - originY,
-          w: near.right - near.left,
-          h: near.bottom - near.top,
-        },
-        right: placed.boxWidth - placed.x - rect.width,
-        bottom,
-        top: Math.max(bottom, box === null ? 0 : px(getComputedStyle(box).paddingTop)),
-      };
-    }
-    const { anchor, right, bottom, top } = measured.current;
-    // 枠は毎回測る (キーボードや窓の大きさで変わる)。client 座標から箱の座標へ。
-    const frame = args.within?.(el)?.getBoundingClientRect();
-    const originX = rect.left - placed.x;
-    const originY = rect.top - placed.y;
-    const next = placeNear({
-      anchor,
-      target: { w: rect.width, h: rect.height },
-      viewport: nearViewport({
-        box: { w: placed.boxWidth, h: placed.boxHeight },
-        margin: { right, bottom, top },
-        within:
-          frame === undefined
-            ? null
-            : {
-                left: frame.left - originX + NEAR_INSET,
-                right: frame.right - originX - NEAR_INSET,
-                top: frame.top - originY + NEAR_INSET,
-                bottom: frame.bottom - originY - NEAR_INSET,
-              },
-        width: rect.width,
-      }),
-      cover: args.cover,
-      align: args.align,
-    });
-    const now = drag.position;
-    if (now !== null && Math.abs(now.x - next.x) < 0.5 && Math.abs(now.y - next.y) < 0.5) return;
-    drag.setPosition(next);
-  });
-  useLayoutEffect(() => {
-    const el = elRef.current;
-    place();
-    if (el === null) return;
-    const observer = new ResizeObserver(() => place());
-    observer.observe(el);
-    const box = boxOf(el);
-    if (box !== null) observer.observe(box);
-    else window.addEventListener("resize", place);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", place);
-    };
-  }, []);
-  return onRef;
-}
-
-/** 置ける範囲を枠 (`within`) の内側にとる時の、枠との間。 */
-const NEAR_INSET = 4;
 
 /** FAB とパネルの位置連動: FAB を動かした後にパネルを開くと FAB の近傍に、
  * パネルを動かして閉じるとその近傍に FAB が戻る (両者の右下角を `alignBottomRight` で揃える)。

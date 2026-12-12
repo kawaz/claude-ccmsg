@@ -1,7 +1,6 @@
 // A quote a comment is made on inside a Timeline bubble (DR-0062 §2): the
 // text chosen out of what the bubble draws, the characters around it, and
-// finding it again in what is drawn now; and where the 💬 of a choice goes
-// (§3).
+// finding it again in what is drawn now.
 //
 // The text a bubble draws is the joined text of its drawn text, a line break
 // between blocks (comment-quotes.tsx reads it out of the DOM). Offsets into
@@ -114,69 +113,4 @@ export function findQuote(drawn: string, quote: QuoteKept): { start: number; end
   const last = hay.at[place + text.length - 1];
   if (last === undefined) return null;
   return { start: startOf(place), end: last + 1 };
-}
-
-/** A box on the page, as getBoundingClientRect gives it. */
-export interface Box {
-  top: number;
-  bottom: number;
-  left: number;
-  right: number;
-}
-
-/** The gap between a choice and the 💬 put by it, and between the 💬 and
- * the sides of what is seen. */
-const GAP = 4;
-
-/** Where a 💬 goes on the page. */
-export interface ButtonPlace {
-  left: number;
-  top: number;
-}
-
-/** How far across from an end's point a 💬's near side keeps (DR-0062 §3):
- * the touch's selection handle at the point (its knob, about 14px across on
- * an iPad's Safari) is left room for a finger to take it, a target of 44px
- * (the HIG's least) with the point at its middle. */
-const HANDLE_CLEAR = 22;
-
-/** Where the two 💬 of a choice go (DR-0062 §3), one at each end, outside
- * it, always both: at its start, above its first line, to the left of the
- * start's point; at its end, under its last line, to the right of the end's
- * point; each HANDLE_CLEAR off the point, clear of the selection's handle at
- * it. Across, each is kept inside what is seen (`seen`, its left and right)
- * when near or past its sides; when that would bring it over the handle, it
- * goes to the point's other side. Up and down, each stays by its line, off
- * what is seen when its line is (a scroll brings it in). Null when the choice
- * has no box. `choice` is the choice's boxes in the order of its text, as a
- * Range's getClientRects gives them for a choice that starts and ends inside
- * text (its first box where it starts, its last where it ends). `size` is
- * the button's side. */
-export function choiceButtonPlaces(input: {
-  choice: readonly Box[];
-  seen: Pick<Box, "left" | "right">;
-  size: number;
-}): { start: ButtonPlace; end: ButtonPlace } | null {
-  const { choice, seen, size } = input;
-  const first = choice[0];
-  const last = choice.at(-1);
-  if (first === undefined || last === undefined) return null;
-  const inside = (left: number): number =>
-    Math.max(seen.left + GAP, Math.min(left, seen.right - GAP - size));
-  const leftOf = (point: number): number => inside(point - HANDLE_CLEAR - size);
-  const rightOf = (point: number): number => inside(point + HANDLE_CLEAR);
-  const clear = (left: number, point: number): boolean =>
-    left + size <= point - HANDLE_CLEAR || left >= point + HANDLE_CLEAR;
-  const startLeft = leftOf(first.left);
-  const endLeft = rightOf(last.right);
-  return {
-    start: {
-      left: clear(startLeft, first.left) ? startLeft : rightOf(first.left),
-      top: first.top - GAP - size,
-    },
-    end: {
-      left: clear(endLeft, last.right) ? endLeft : leftOf(last.right),
-      top: last.bottom + GAP,
-    },
-  };
 }

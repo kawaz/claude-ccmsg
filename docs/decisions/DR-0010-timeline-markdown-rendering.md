@@ -80,7 +80,7 @@ kawaz 2026-11-25: 「これなんでユーザ側だけ md プレビューチー�
 - **単独改行の扱い**: `.tl-text` の `white-space: pre-wrap` により、mdast の `text` に残った `\n` をそのまま改行表示する。改行を `break` (`<br>`) に変換しない (`<br>` だと描画テキストから改行が消え、TL 検索で前後行の文字が連結してしまうため、§11)。入力欄プレビュー (§15) も同じ指定を共有する
 - **足元の `md | source` 切替** (kawaz 2026-11-20 / 2026-11-25): 既定は `md`、`source` はリンクも付けない生文字列 (`tl-bubble-source`)。翻訳タブで訳文選択中は応答同様に両方とも訳文を出す ([DR-0049](./DR-0049-webui-plamo-translation-tab.md) §8)。下書き・コメントバブルも同じ `BodyViewTabs` を持ち、選択状態はバブルごとに保持しない (未送信コメントの「直す」編集中は編集欄自身が `md | source` を持つため足元には出さない)
 - **添付**: `[FILE<N>:name](<添付パス>)` は Markdown リンクとして読み、添付配信 URL へ置換して画像はインライン表示・その他はリンク表示とする ([DR-0015](./DR-0015-composer-attachments.md) §2.6)
-- **範囲選択コメント**: ユーザ発言と FAB 下書きは対象外のまま (`data-comment-text` を付けない、[DR-0062](./DR-0062-comments.md) §2)。送信済みの人のコメントは対象とし、`md` 描画に `data-comment-text` を付けて描画済みテキストから引用を取る (`source` 表示中は対象外)
+- **範囲選択コメント**: ユーザ発言と送信済みの人のコメントは対象とし、`md` 描画を引用できる要素 (`.quotable`、[DR-0062](./DR-0062-comments.md) §3) にして描画済みテキストから引用を取る (`source` 表示中は対象外)。FAB 下書きは対象外 (`.quotable` を付けない)
 - **吹き出し外のユーザ文字列**: システム由来行 (`task-notification` 等) の raw 表示に出る user テキストセグメントは、`LinkedPlainText` (`renderPlainTextWithLinks`) で生文字のまま裸 URL (§7)・実在パス (§8)・`[label](target)` (http/https URL・添付・実在確認済みの絶対 / `~/` パスのみ) だけをリンク化する
 
 **記法として解釈される文字の扱い** (kawaz 2026-11-25 承知の上で応答と揃え、保護は足さない):
@@ -194,7 +194,7 @@ Markdown 内の TeX 数式を Temml で MathML 化して描画する (kawaz 2026
 
 kawaz 2026-11-25: 「コメント/プロンプト入力のフォームに md プレビューモードつけてほしい」。送信前にバブルと同じ描画を確認できるようにする。
 
-- **対象 textarea**: 右下入力欄 (`SessionInputComposer`)、コメントフォーム (`CommentForm`)、未送信コメント編集 (`CommentEdit`)、Status の起動・再起動・fork の prompt (`StatusSessionForms`)、サイドバー新規セッションの `PROMPT` (`SessionCreator`)
+- **対象 textarea**: 右下入力欄 (`SessionInputComposer` の main・comment・agent の各タブの欄)、Status の起動・再起動・fork の prompt (`StatusSessionForms`)、サイドバー新規セッションの `PROMPT` (`SessionCreator`)
 - **合体ボタン (`BodyViewTabs` / `.joined-buttons`)**: `source` (既定、入力) と `md` (プレビュー) を隙間なく 1 枠に繋いだ合体ボタンとし、3 分割送信ボタン ([DR-0062](./DR-0062-comments.md) §3) と CSS 規則を共有する。外枠・縦仕切り・選択塗りは `--accent` で揃え、文字間隔は `--joined-divide` (`1.5ch`、両区画で折半)、両端は `--joined-radius`、最小幅は `--joined-min` (`5ch`、中央寄せ) とする。吹き出し足元で翻訳タブと並ぶ際は 2 つの合体ボタンを間隔を空けて並べる ([DR-0049](./DR-0049-webui-plamo-translation-tab.md) §8)
 - **配置順** (kawaz 2026-11-25「ファイル添付のクリップが一番左、次が貼り付け、次が (md|source) です」): 操作行の左から 📎 (添付) → 📋 (貼り付け、[DR-0065](./DR-0065-paste-html-as-markdown.md) §8) → `md | source` (📎 の無い欄は 📋 → `md | source`)
 - **プレビュー描画と状態保持**: `md` 選択時は textarea と同位置・同サイズの箱に `MarkdownView` (§6 と同じ `white-space: pre-wrap`、添付 `[FILE<N>]` は完了分を `[FILE<N>:<名前>](<パス>)` 置換して描画) を表示する。textarea は `visibility: hidden` で残し、中身・カーソル・選択・スクロール・undo 履歴を保持する (`source` 復帰時にフォーカス返却)。送信・後で・btw・閉じる・📎 は `md` 中も操作可能で、送信後や閉じて開き直した際は `source` へ戻す (状態は永続化しない)。プレビュー箱はパネルのドラッグ移動対象から除外する

@@ -3,8 +3,8 @@
 // (headings, lists, tables and code drawn, a single line break inside a
 // paragraph shown as a new line), and the md | source tabs at the bubble's
 // foot show the text as typed under source. In a comment drawn as markdown a
-// choice of its text brings the 💬 out and a quote on it is found again and
-// highlighted; under source no choice does. Under the 💬 filter a closed
+// choice of its text turns the FAB's + into 💬 (DR-0062 §3) and a quote on it
+// is found again and highlighted; under source a choice is no quote. Under the 💬 filter a closed
 // thread's comment holds its text to its height and an open one shows it
 // whole. At a phone's width (390) the comment's footer and its bottom row
 // stay within the bubble. With `WRITTEN_MD_SHOTS` set to a directory, a
@@ -293,7 +293,7 @@ for (const engine of BROWSERS) {
         }
 
         test(
-          "a comment sent: md draws its markdown, source its text as typed; a choice in md brings the 💬, in source not; its quote is highlighted",
+          "a comment sent: md draws its markdown, source its text as typed; a choice in md turns the FAB to 💬, in source not; its quote is highlighted",
           async () => {
             await page.goto(`${webui.url}s/${SID}/timeline/head`);
             const bubble = page.locator(".tl-bubble-comment").filter({ hasText: "見出し" });
@@ -321,23 +321,33 @@ for (const engine of BROWSERS) {
             await shot("comment-md", bubble);
             expect(await overflowOf(bubble)).toBeLessThanOrEqual(1);
 
-            await choose(body.locator("[data-comment-text]"), "二つ目");
-            await page.getByRole("button", { name: "選んだ箇所にコメントする" }).first().waitFor();
+            const commentFab = page.getByRole("button", {
+              name: "選んだ箇所にコメントする",
+              exact: true,
+            });
+            const plusFab = page.getByRole("button", {
+              name: "このセッションに入力を送る",
+              exact: true,
+            });
+            await choose(body.locator(".quotable"), "二つ目");
+            await commentFab.waitFor();
             await page.evaluate(() => document.getSelection()?.removeAllRanges());
+            await plusFab.waitFor();
 
             await bubble.getByRole("tab", { name: "source" }).click();
             const source = body.locator(".tl-bubble-source");
             expect(await source.textContent()).toBe(BODY);
             expect(await source.locator("a").count()).toBe(0);
-            expect(await body.locator("[data-comment-text]").count()).toBe(0);
-            await choose(source, "二つ目");
-            // The selection is read on selectionchange; give it the turn.
-            await page.evaluate(
-              () => new Promise((resolve) => requestAnimationFrame(() => resolve(null))),
+            expect(await body.locator(".quotable").count()).toBe(0);
+            // A choice under source is no quote: the 💬 a quote in the
+            // response brought out goes as the choice becomes the source's.
+            await choose(
+              page.locator(".tl-bubble-assistant .quotable").filter({ hasText: "状態ファイル" }),
+              "状態ファイル",
             );
-            expect(
-              await page.getByRole("button", { name: "選んだ箇所にコメントする" }).count(),
-            ).toBe(0);
+            await commentFab.waitFor();
+            await choose(source, "二つ目");
+            await plusFab.waitFor();
             await page.evaluate(() => document.getSelection()?.removeAllRanges());
             await bubble.hover();
             await shot("comment-source", bubble);

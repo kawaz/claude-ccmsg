@@ -2,15 +2,18 @@
 // 保証内容:
 //   - 送信したコメントのブロックのみで構成されたユーザ発言の行は、ブロックごとのコメント
 //     バブルになり、通常の発言バブルにならない
-//   - 応答バブルと SendMessage の項目は「返信」を持ち、クリックするとフォームが TL の項目
-//     列の外に浮いて開き (どの項目へのコメントかを先頭に表示し、本文にフォーカス、Esc で
-//     閉じて「返信」にフォーカスを戻す)、
+//   - 応答バブル・ユーザ発言バブル・SendMessage の項目は「返信」を持ち、クリックすると
+//     セッションの入力パネルが comment のタブで開く (TL の項目列には何も足さない。どの項目への
+//     コメントかをタブの頭に表示し、本文にフォーカスする。Esc と ✕ はパネルを閉じる)。
 //     送信するとその行の uuid と冒頭テキスト (msg_start_with) のアンカーによる comment_add になる。
-//     say と tool の呼び出しは「返信」を持たない
-//   - フォームの下段は FAB と同じ btw・後で・送る の 3 分割ボタン: 選択されるのは 1 つで、
+//     say と tool の呼び出しは「返信」を持たない。入力パネルの無い画面では「返信」「編集」は押せない
+//   - comment のタブの下段は main のタブと同じ btw・後で・送る の 3 分割ボタン: 選択されるのは 1 つで、
 //     既定は送る (保存して溜めたものと一緒に送信する)。btw は即時に質問し、後では送信せずに保存する。
 //     非選択の区画をクリックすると選択が移るのみで何も実行せず、選択中の区画をクリックするとそれを
 //     実行する。区画のラベルは変わらない。選択は記憶せず (localStorage に書き込まない)、開き直すと送るに戻る
+//   - メッセージ全体へのコメントを書いている間、その吹き出しの「返信」の行に印 (data-comment-writing)
+//     が付き、編集中の未送信コメントの吹き出しにも付く
+//   - Timeline で選ばれている項目がコメントできるものなら、開いたパネルの comment のタブを押せる
 //   - コメント付きの項目は 💬 と件数を持つ
 //   - 送信済みだが transcript にまだ反映されていないコメントは、送信時点の行の後に記録から
 //     描画される
@@ -23,8 +26,10 @@
 //   - 「全部送信 (N)」は溜めた未送信コメントと FAB 下書きの全件を、書いた時刻順に
 //     queue_send で送信する。チェックボックスで非表示のもの・解決済みスレッドのものも送信する。
 //     未送信が無ければ無効
-//   - フォームの「送る」は comment_add で保存してから、溜めたものの末尾にそのコメントを置いた
+//   - comment のタブの「送る」は comment_add で保存してから、溜めたものの末尾にそのコメントを置いた
 //     queue_send で送信する。「後で」は保存のみ、btw は send_now で 1 件のみ質問する
+//   - 書きかけは対象ごとにページ内メモリで保持し (localStorage に書かない)、書きかけが残っていて
+//     今そこに書いていない吹き出しの「返信」は、閉じた FAB の下書きと同じ表示になる
 //   - 未送信コメントの 送る・編集・削除 は、閲覧時のリビジョンでそのコメント 1 件に適用される
 //   - 解決済みスレッドのバブルは解決済みマークを持ち、resolved で行の列にマークが付く
 //   - 記録された comment_reply の呼び出しの行はエージェント返信バブルになり、
@@ -42,9 +47,9 @@
 //     markdown 描画 (単一改行も改行のまま) で、本文入力欄のプレビューと同じ DOM。
 //     フッタの md | source で、source は入力された文字そのもの (リンク化せず、範囲選択
 //     コメントの対象にしない)。選択した表示はバブルごと。
-//     「編集」フォームを開いている間も、バブルのフッタの md | source はそのまま残る (フォームは自身の md | source を持つ)
+//     「編集」で comment のタブを開いている間も、バブルのフッタの md | source はそのまま残る (タブの欄は自身の md | source を持つ)
 import { afterEach, describe, expect, test } from "bun:test";
-import { resetCommentFormDrafts } from "../src/client/components/timeline/comment-form-drafts.ts";
+import { resetTabDrafts } from "../src/client/components/tab-drafts.ts";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import {
@@ -58,10 +63,8 @@ import {
   type UserComment,
 } from "@ccmsg/protocol";
 import { ComposePreview } from "../src/client/components/ComposePreview.tsx";
-import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
-import { useApp } from "../src/client/context.ts";
 import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
-import { useStoreState, type Store } from "../src/client/useStore.ts";
+import type { Store } from "../src/client/useStore.ts";
 import {
   assistantContentRow,
   line as jsonl,
@@ -71,6 +74,16 @@ import {
 } from "../../protocol/test/transcript-rows.ts";
 import { instanceOf, MemStorage, stubGlobal, stubProperty } from "./helpers.ts";
 import { withDom } from "./dom.ts";
+import {
+  chosenInputTab,
+  commentFailure,
+  commentText,
+  inputClose,
+  inputPanel,
+  inputPanelOf,
+  inputTab,
+  TimelineWithInput,
+} from "./timeline-comment-input.ts";
 import {
   exchange,
   FakeTranscriptWs,
@@ -89,24 +102,8 @@ const restores: Array<() => void> = [];
 afterEach(async () => {
   await mounted.unmount();
   for (const restore of restores.splice(0)) restore();
-  resetCommentFormDrafts();
+  resetTabDrafts();
 });
-
-function TimelineOf() {
-  const { store } = useApp();
-  const tree = useStoreState(store, (s) => s.sessionTrees.get(SID));
-  if (tree === undefined) return null;
-  return h(Timeline, {
-    key: SID,
-    sid: SID,
-    timeline: tree.timeline,
-    search: tree.timelineSearch,
-    sessionStatus: undefined,
-    agent: null,
-    active: true,
-    visible: true,
-  });
-}
 
 function comment(patch: Partial<UserComment> & Pick<UserComment, "cid">): UserComment {
   return {
@@ -152,10 +149,14 @@ async function open(
     sendReply?: (items: readonly QueueSendItem[]) => SendReply;
     threads?: ThreadState[];
     drafts?: PromptDraftRecord[];
+    /** The Timeline's position (the item selected), none when absent. */
+    position?: string;
+    /** The screen has no input (a session that has ended) when false. */
+    hasInput?: boolean;
   } = {},
 ): Promise<Opened> {
   restores.push(stubGlobal("localStorage", new MemStorage()));
-  const store = timelineStore();
+  const store = timelineStore(options.position === undefined ? {} : { position: options.position });
   if (filter !== null) {
     store.dispatch({
       type: "locator/changed",
@@ -221,7 +222,11 @@ async function open(
       return Promise.resolve({ ok: true as const });
     },
   };
-  const root = await mounted.mount(store, handle, h(TimelineOf, {}));
+  const root = await mounted.mount(
+    store,
+    handle,
+    h(TimelineWithInput, { hasInput: options.hasInput ?? true }),
+  );
   await ws.lastRead().answer(page([...lines]));
   return { root, store, adds, sends, updates, deletes };
 }
@@ -389,13 +394,14 @@ describe("a person's comment's text, as markdown", () => {
     ).toContain("1 行目\n2 行目");
     expect(body.querySelector('a[href="https://example.com/x"]')).not.toBeNull();
     // The drawn markdown is what a quote is chosen from (DR-0062 §2).
-    expect(body.querySelector("[data-comment-text]")?.textContent).toContain("項目 太字");
+    expect(body.querySelector(".quotable")?.textContent).toContain("項目 太字");
+    expect(body.querySelector(".quotable")?.getAttribute("data-quote-cid")).toBe("c0001");
     await act(() => tab(bubble, "source").click());
     expect(tab(bubble, "source").getAttribute("aria-selected")).toBe("true");
     expect(body.querySelector(".md")).toBeNull();
     expect(body.querySelector(".tl-bubble-source")?.textContent).toBe(TEXT);
     expect(body.querySelector(".tl-bubble-source a")).toBeNull();
-    expect(body.querySelector("[data-comment-text]")).toBeNull();
+    expect(body.querySelector(".quotable")).toBeNull();
     // Its head and 返信 stay as they were.
     expect(bubble.querySelector(".tl-comment-on")).not.toBeNull();
     expect(bubble.querySelector(".tl-comment-reply")).not.toBeNull();
@@ -419,7 +425,7 @@ describe("a person's comment's text, as markdown", () => {
     expect(textIn(second).querySelector("strong")?.textContent).toBe("二つ目");
   });
 
-  test("an unsent one is drawn the same, and stays so while its 編集's form is open", async () => {
+  test("an unsent one is drawn the same, and stays so while the comment tab changes it", async () => {
     const { root } = await open(
       [...exchange(1)],
       [comment({ cid: "c0001", body: TEXT, updated_at: "v1" })],
@@ -432,12 +438,20 @@ describe("a person's comment's text, as markdown", () => {
     );
     expect(textIn(bubble).querySelector("h2")?.textContent).toBe("見出し\n");
     expect(tab(bubble, "md").getAttribute("aria-selected")).toBe("true");
+    // An unsent comment takes no reply: no quote is chosen in its text.
+    expect(textIn(bubble).querySelector(".quotable")).toBeNull();
     await act(() => editButton(bubble).click());
-    // The form floats over the Timeline: the bubble keeps its text and tabs.
-    expect(bubble.querySelector(".tl-comment-input")).toBeNull();
+    // It is written in the session's input: the bubble keeps its text and
+    // tabs, and is marked as the one being changed.
+    expect(bubble.querySelector("textarea")).toBeNull();
+    expect(bubble.hasAttribute("data-comment-writing")).toBe(true);
     expect(textIn(bubble).querySelector("h2")?.textContent).toBe("見出し\n");
     expect(bubble.querySelectorAll(".tl-bubble-footer [role=tab]")).toHaveLength(2);
-    expect(openForm(root).querySelectorAll(".tl-comment-form-row [role=tab]")).toHaveLength(2);
+    expect(
+      [...openForm(root).querySelectorAll(".session-input-actions [role=tab]")].map(
+        (tab) => tab.textContent,
+      ),
+    ).toEqual(["md", "source"]);
   });
 
   // 本文を書く欄のプレビューは、送った後のコメントの吹き出しと同じ描画 (DR-0010 §15)。
@@ -463,11 +477,13 @@ describe("a person's comment's text, as markdown", () => {
 });
 
 describe("commenting on a bubble", () => {
-  test("返信 opens the form, and saving it adds a comment on that row", async () => {
+  test("返信 opens the input on its comment tab, and saving it adds a comment on that row", async () => {
     const { root, adds, sends } = await open([...exchange(1)]);
     const answer = itemOf(root, uuidOf("a", 1));
     const reply = instanceOf(answer.querySelector(".tl-comment-reply"), HTMLButtonElement, "返信");
+    expect(inputPanelOf(root)).toBeNull();
     await act(() => reply.click());
+    expect(chosenInputTab(root)).toBe("comment");
     await writeAndSubmit(root, "ここは?");
     // Kept first, then sent with everything stocked (none here) by queue_send.
     expect(adds).toEqual([
@@ -482,22 +498,52 @@ describe("commenting on a bubble", () => {
     expect(sends).toEqual([
       [{ kind: "comment", cid: "c9999", seen_updated_at: "2030-01-01T00:00:00.000Z" }],
     ]);
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
-    expect(document.activeElement).toBe(reply);
+    // Kept and sent: the panel closes, and writes on nothing.
+    expect(inputPanelOf(root)).toBeNull();
+    expect(reply.getAttribute("aria-expanded")).toBe("false");
   });
 
-  // 保証内容 (DR-0062 §3、§15、kawaz 2026-11-24): フォームの 3 分割ボタンは FAB と共通の
-  // 部品・共通の仕様。左から btw・後で・送るで、既定は送る。非選択の区画をクリックすると選択が
+  // 保証内容 (DR-0062 §2): ユーザの発言の吹き出しも「返信」を持ち、その行の uuid と冒頭の
+  // 文字をアンカーにしたコメントになる (応答の吹き出しと同じ扱い)。
+  test("a person's prompt carries 返信 too, and a comment on it is on that row", async () => {
+    const { root, adds } = await open([...exchange(1)]);
+    await replyOn(itemOf(root, uuidOf("u", 1)), "これは?");
+    expect(adds.map((add) => add.anchor)).toEqual([
+      { kind: "message", uuid: uuidOf("u", 1), msg_start_with: "question 1" },
+    ]);
+  });
+
+  // 保証内容 (DR-0062 §3): 入力パネルの無い画面 (終了したセッション) では、コメントを書く
+  // 場所が無い。「返信」と「編集」は出すが押せず、理由を title で言う。
+  test("without the session's input, 返信 and 編集 are there and cannot be pressed", async () => {
+    const { root } = await open(
+      [...exchange(1)],
+      [comment({ cid: "c0001", body: "未送信" })],
+      "comment",
+      { hasInput: false },
+    );
+    const reply = instanceOf(
+      itemOf(root, uuidOf("a", 1)).querySelector(".tl-comment-reply"),
+      HTMLButtonElement,
+      "返信",
+    );
+    const edit = editButton(unsentBubble(root));
+    for (const button of [reply, edit]) {
+      expect(button.disabled).toBe(true);
+      expect(button.title).toBe("このセッションには入力欄が無いので、コメントを書けない");
+    }
+    await act(() => reply.click());
+    expect(inputPanelOf(root)).toBeNull();
+  });
+
+  // 保証内容 (DR-0062 §3、§15、kawaz 2026-11-24): comment のタブの 3 分割ボタンは main の
+  // タブと共通の部品・共通の仕様。左から btw・後で・送るで、既定は送る。非選択の区画をクリックすると選択が
   // そこへ移り、何も保存しない。区画のラベルは選択で変わらない。
-  test("the form's split button: btw, 後で and 送る, 送る chosen, and a side not chosen only takes the choice", async () => {
+  test("the comment tab's split button: btw, 後で and 送る, 送る chosen, and a side not chosen only takes the choice", async () => {
     const { root, adds } = await open([...exchange(1)]);
     await openReply(root);
     const float = openForm(root);
-    const input = instanceOf(
-      float.querySelector(".tl-comment-input"),
-      HTMLTextAreaElement,
-      "input",
-    );
+    const input = formInput(float);
     await act(() => {
       input.value = "書いた";
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -505,6 +551,8 @@ describe("commenting on a bubble", () => {
     const btw = sideOf(float, "btw");
     expect(btw.closest("[role=group]")?.getAttribute("aria-label")).toBe("送信の形");
     expect(float.querySelector("input[type=checkbox]")).toBeNull();
+    // A comment carries no effort: none is offered on its tab.
+    expect(float.querySelector("select")).toBeNull();
     const state = () => [
       chosenOf(float),
       [...float.querySelectorAll(".send-split > button")].map((b) => b.textContent),
@@ -530,11 +578,7 @@ describe("commenting on a bubble", () => {
       await openReply(root);
       const float = openForm(root);
       await act(() => sideOf(float, side).click());
-      const input = instanceOf(
-        float.querySelector(".tl-comment-input"),
-        HTMLTextAreaElement,
-        "input",
-      );
+      const input = formInput(float);
       await act(() => {
         input.value = text;
         input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -560,11 +604,7 @@ describe("commenting on a bubble", () => {
     const { root, adds } = await open([...exchange(1)]);
     await openReply(root);
     const float = openForm(root);
-    const input = instanceOf(
-      float.querySelector(".tl-comment-input"),
-      HTMLTextAreaElement,
-      "input",
-    );
+    const input = formInput(float);
     expect(document.activeElement).toBe(input);
     expect(sideOf(float, "送る").getAttribute("aria-disabled")).toBe("true");
     await act(() => sideOf(float, "送る").click());
@@ -616,24 +656,23 @@ describe("commenting on a bubble", () => {
     await openReply(root);
     await act(() => sideOf(openForm(root), "後で").click());
     expect(chosenOf(openForm(root))).toBe("後で");
-    const close = instanceOf(
-      openForm(root).querySelector(".composer-panel-close"),
-      HTMLButtonElement,
-      "✕",
-    );
+    const close = inputClose(root);
     await act(() => close.click());
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(inputPanelOf(root)).toBeNull();
     await openReply(root);
     const float = openForm(root);
     expect(chosenOf(float)).toBe("送る");
+    // Nor is what is written on the comment tab (DR-0062 §3): in memory only.
+    await write(formInput(float), "書きかけ");
     expect(keys()).toEqual(before);
   });
 
-  // 保証内容 (DR-0062 §3、kawaz 2026-11-23): フォームは TL の項目列に
-  // 挿入されず、TL の外に浮く。列に要素が増えると、開いた位置から下の項目が
-  // 押し下げられて閲覧位置がずれ、狭い画面ではフォームが閲覧箇所から離れる。
-  // 列の外に出るため、どの項目へのコメントかをフォームの先頭に表示する。
-  test("the form floats outside the Timeline's items, and says what it is on", async () => {
+  // 保証内容 (DR-0062 §3): コメントはセッションの入力パネルの comment のタブで書き、TL の
+  // 項目列には何も足さない (列に要素が増えると、開いた位置から下の項目が押し下げられて
+  // 閲覧位置がずれる)。列の外で書くので、どの項目へのコメントかをタブの頭に表示し、
+  // メッセージ全体へのコメントを書いている間はその吹き出しの「返信」の行に印を付ける。
+  // main のタブへ移ると書いている相手を手放し、印も外れる。
+  test("it is written in the session's input, not among the Timeline's items: the tab says what it is on, and the bubble is marked", async () => {
     const { root } = await open([...exchange(1)]);
     const lines = instanceOf(root.querySelector(".tl-lines"), HTMLElement, "the Timeline's items");
     const before = lines.querySelectorAll("*").length;
@@ -642,6 +681,8 @@ describe("commenting on a bubble", () => {
       HTMLButtonElement,
       "返信",
     );
+    const row = instanceOf(reply.closest(".tl-comment-reply-row"), HTMLElement, "返信's row");
+    expect(row.hasAttribute("data-comment-writing")).toBe(false);
     await act(() => reply.click());
     const float = openForm(root);
     expect(lines.contains(float)).toBe(false);
@@ -650,12 +691,20 @@ describe("commenting on a bubble", () => {
     expect(float.getAttribute("role")).toBe("dialog");
     expect(float.querySelector(".tl-comment-on .tl-comment-quote")?.textContent).toBe("answer 1");
     expect(reply.getAttribute("aria-expanded")).toBe("true");
+    expect(reply.getAttribute("aria-controls")).toBe(float.id);
+    expect(row.hasAttribute("data-comment-writing")).toBe(true);
+    // The other bubble is not the one written on.
+    expect(root.querySelectorAll("[data-comment-writing]")).toHaveLength(1);
+    await act(() => inputTab(root, "main")?.click());
+    expect(chosenInputTab(root)).toBe("main");
+    expect(row.hasAttribute("data-comment-writing")).toBe(false);
+    expect(reply.getAttribute("aria-expanded")).toBe("false");
   });
 
-  // 何を保証するか (DR-0062 §3): 開くと本文の欄にフォーカスが移り (書き始めるのに
-  // もう一度押さない)、Esc で閉じるとフォーカスは押した「返信」に戻る (キーボードで
-  // 続けて TL を辿れる)。IME の変換中の Esc は変換の取り消しで、フォームを閉じない。
-  test("it focuses its text, Esc closes it, and the focus goes back to 返信", async () => {
+  // 何を保証するか (DR-0062 §3): 開くと本文の欄にフォーカスが移る (書き始めるのに
+  // もう一度押さない)。Esc はパネルを閉じ、書いている相手を手放す。IME の変換中の Esc は
+  // 変換の取り消しで、パネルを閉じない。
+  test("it focuses its text; Esc closes the panel, and not while a word is being converted", async () => {
     const { root, adds } = await open([...exchange(1)]);
     const reply = instanceOf(
       itemOf(root, uuidOf("a", 1)).querySelector(".tl-comment-reply"),
@@ -663,39 +712,66 @@ describe("commenting on a bubble", () => {
       "返信",
     );
     await act(() => reply.click());
-    const input = instanceOf(
-      openForm(root).querySelector(".tl-comment-input"),
-      HTMLTextAreaElement,
-      "input",
-    );
+    const input = commentText(root);
     expect(document.activeElement).toBe(input);
     await act(() => {
       input.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }),
       );
     });
-    expect(root.querySelector(".tl-comment-float")).not.toBeNull();
+    expect(inputPanelOf(root)).not.toBeNull();
     await act(() => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
-    expect(document.activeElement).toBe(reply);
+    expect(inputPanelOf(root)).toBeNull();
     expect(reply.getAttribute("aria-expanded")).toBe("false");
     expect(adds).toEqual([]);
   });
 
-  // 保証内容 (kawaz 2026-11-30): フォーム内で Tab / Shift+Tab が止まるのは本文欄と
-  // 3 分割ボタンの選択中の区画のみで、その 2 つの間を循環する。✕・📎・📋・md | source は
-  // Tab で止まらない (tabIndex -1)。
+  // 保証内容 (DR-0062 §3): Timeline で選ばれている項目 (URL の位置) がコメントできるものなら、
+  // 開いたパネルの comment のタブを押せ、押すとその項目全体へのコメントを書く。コメントできない
+  // 項目 (say) が選ばれている時と何も選ばれていない時は押せない。
+  test("the item selected in the Timeline, when it can be commented on, makes the comment tab pressable", async () => {
+    const sayRow = jsonl(
+      assistantContentRow(
+        [{ type: "tool_use", id: "toolu_s1", name: CCMSG_TOOLS.say, input: { text: "終わった" } }],
+        { uuid: uuidOf("a", 7) },
+      ),
+    );
+    const fab = (root: HTMLElement): HTMLButtonElement =>
+      instanceOf(root.querySelector(".session-input-fab"), HTMLButtonElement, "the FAB");
+    const none = await open([...exchange(1)]);
+    await act(() => fab(none.root).click());
+    expect(chosenInputTab(none.root)).toBe("main");
+    expect(inputTab(none.root, "comment")?.getAttribute("aria-disabled")).toBe("true");
+    await mounted.unmount();
+
+    const say = await open([...exchange(1), sayRow], [], null, { position: uuidOf("a", 7) });
+    await act(() => fab(say.root).click());
+    expect(inputTab(say.root, "comment")?.getAttribute("aria-disabled")).toBe("true");
+    await mounted.unmount();
+
+    const { root, adds } = await open([...exchange(1)], [], null, { position: uuidOf("a", 1) });
+    await act(() => fab(root).click());
+    // The FAB opens on main: the item selected only offers the comment tab.
+    expect(chosenInputTab(root)).toBe("main");
+    const tab = instanceOf(inputTab(root, "comment"), HTMLButtonElement, "the comment tab");
+    await act(() => tab.click());
+    expect(openForm(root).querySelector(".tl-comment-quote")?.textContent).toBe("answer 1");
+    await writeAndSubmit(root, "選んだ項目へ");
+    expect(adds.map((add) => add.anchor)).toEqual([
+      { kind: "message", uuid: uuidOf("a", 1), msg_start_with: "answer 1" },
+    ]);
+  });
+
+  // 保証内容 (kawaz 2026-11-30): パネルの中で Tab / Shift+Tab が止まるのは本文欄と
+  // 3 分割ボタンの選択中の区画のみで、その 2 つの間を循環する。見出しのタブ・✕・📎・📋・
+  // md | source は Tab で止まらない (tabIndex -1)。
   test("Tab stops at its text and the chosen side alone, going round between them", async () => {
     const { root } = await open([...exchange(1)]);
     await openReply(root);
     const float = openForm(root);
-    const input = instanceOf(
-      float.querySelector(".tl-comment-input"),
-      HTMLTextAreaElement,
-      "input",
-    );
+    const input = formInput(float);
     await act(() => {
       input.value = "ここは?";
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -703,7 +779,7 @@ describe("commenting on a bubble", () => {
     const stops = [...float.querySelectorAll("button, select, textarea, input, a[href]")]
       .filter((el) => el instanceof HTMLElement && el.tabIndex >= 0)
       .map((el) => el.className);
-    expect(stops).toEqual(["tl-comment-input", "send-split-side send-split-now"]);
+    expect(stops).toEqual(["session-input-textarea", "send-split-side send-split-now"]);
     const tab = async (shiftKey: boolean): Promise<boolean> => {
       const target = document.activeElement;
       if (!(target instanceof HTMLElement)) throw new Error("nothing has the focus");
@@ -730,7 +806,7 @@ describe("commenting on a bubble", () => {
     expect(document.activeElement).toBe(input);
   });
 
-  test("a reply's form says the cid it answers and the start of that comment", async () => {
+  test("on a comment, the tab's head says the cid it answers and the start of that comment", async () => {
     const prompt = commentsPromptText([{ comment: "c0001", body: "一つ目のコメント" }]);
     const { root } = await open(
       [...exchange(1), jsonl(userContentRow(prompt, { uuid: uuidOf("u", 2) }))],
@@ -912,7 +988,7 @@ describe("the 💬 filter", () => {
     expect(at.hidden).toBe(true);
   });
 
-  // 全部送信は FAB とフォームの「送る」と同じ「全部送る」(kawaz 2026-11-24): 溜めたコメントと
+  // 全部送信は入力パネルの main と comment のタブの「送る」と同じ「全部送る」(kawaz 2026-11-24): 溜めたコメントと
   // FAB 下書きの全件を、書いた時刻順に 1 つの queue_send で渡す。チェックボックスで非表示の
   // ものも含め、件数はその全件数。同時刻ならコメントが先。
   test("全部送信 sends everything stocked in the order written, whatever the boxes hide", async () => {
@@ -1027,9 +1103,9 @@ describe("the 💬 filter", () => {
   });
 
   // 保証内容 (kawaz 2026-12-02): 未送信コメントの操作は「編集」1 つで、クリックすると
-  // フローティングのコメントフォームがそのコメントの本文で開き、後でが選択されている。後では同一
+  // 入力パネルの comment のタブがそのコメントの本文で開き、後でが選択されている。後では同一
   // cid の記録を閲覧時のリビジョンで更新して閉じ、何も送信しない。
-  test("an unsent comment's 編集 opens the form with its text, and 後で changes it at the version shown", async () => {
+  test("an unsent comment's 編集 opens the comment tab with its text, and 後で changes it at the version shown", async () => {
     const { root, sends, updates, adds } = await open(
       [...exchange(1)],
       [comment({ cid: "c0001", body: "元の文", updated_at: "v1" })],
@@ -1042,6 +1118,7 @@ describe("the 💬 filter", () => {
     await act(() => edit.click());
     expect(edit.getAttribute("aria-expanded")).toBe("true");
     const float = openForm(root);
+    expect(edit.getAttribute("aria-controls")).toBe(float.id);
     const input = formInput(float);
     expect(input.value).toBe("元の文");
     expect(document.activeElement).toBe(input);
@@ -1051,13 +1128,14 @@ describe("the 💬 filter", () => {
     expect(updates).toEqual([{ cid: "c0001", seen: "v1", body: "直した文", btw: undefined }]);
     expect(adds).toEqual([]);
     expect(sends).toEqual([]);
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
-    expect(document.activeElement).toBe(editButton(unsentBubble(root)));
+    expect(inputPanelOf(root)).toBeNull();
+    expect(editButton(unsentBubble(root)).getAttribute("aria-expanded")).toBe("false");
+    expect(unsentBubble(root).hasAttribute("data-comment-writing")).toBe(false);
   });
 
-  // 送るは新規コメントのフォームの送ると同じ: 更新して保存し、溜めたもの全件の末尾に
-  // そのコメントを置いて送信する (kawaz 2026-12-02「フォームと同じで良い」)。
-  test("送る in 編集's form changes the comment, then sends it last after everything stocked", async () => {
+  // 送るは新規コメントの送ると同じ: 更新して保存し、溜めたもの全件の末尾に
+  // そのコメントを置いて送信する (kawaz 2026-12-02)。
+  test("送る on a comment being changed changes it, then sends it last after everything stocked", async () => {
     const { root, sends, updates } = await open(
       [...exchange(1)],
       [
@@ -1087,10 +1165,10 @@ describe("the 💬 filter", () => {
         { kind: "comment", cid: "c0001", seen_updated_at: "v1+1" },
       ],
     ]);
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(inputPanelOf(root)).toBeNull();
   });
 
-  test("btw in 編集's form makes the comment a btw and asks it alone, now", async () => {
+  test("btw on a comment being changed makes it a btw and asks it alone, now", async () => {
     const { root, sends, updates } = await open(
       [...exchange(1)],
       [
@@ -1112,7 +1190,7 @@ describe("the 💬 filter", () => {
 
   // 削除は編集で開いた場合のみ 3 分割ボタンのすぐ左に表示される。Tab で止まらず、クリックしてもフォーカス
   // を奪わない。confirm で OK の場合のみ削除する (kawaz 2026-12-02)。
-  test("削除 stands left of the split button in 編集's form alone, takes no focus, and takes the comment back once confirmed", async () => {
+  test("削除 stands left of the split button for a comment being changed alone, takes no focus, and takes the comment back once confirmed", async () => {
     const { root, deletes } = await open(
       [...exchange(1)],
       [comment({ cid: "c0001", body: "元の文", updated_at: "v1" })],
@@ -1130,12 +1208,12 @@ describe("the 💬 filter", () => {
         writable: true,
       }),
     );
-    // A new comment's form has none.
+    // A new comment has none.
     await openReply(root);
     expect(openForm(root).querySelector(".tl-comment-delete")).toBeNull();
     await act(() => editButton(unsentBubble(root)).click());
     const float = openForm(root);
-    const row = instanceOf(float.querySelector(".tl-comment-form-row"), HTMLElement, "the row");
+    const row = instanceOf(float.querySelector(".session-input-actions"), HTMLElement, "the row");
     expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
       "📎",
       "📋",
@@ -1152,7 +1230,7 @@ describe("the 💬 filter", () => {
     const stops = [...float.querySelectorAll("button, select, textarea, input, a[href]")]
       .filter((el) => el instanceof HTMLElement && el.tabIndex >= 0)
       .map((el) => el.className);
-    expect(stops).toEqual(["tl-comment-input", "send-split-side send-split-later"]);
+    expect(stops).toEqual(["session-input-textarea", "send-split-side send-split-later"]);
     // A press takes no focus, whether the text has it or not.
     const input = formInput(float);
     for (const focused of [input, sideOf(float, "後で")]) {
@@ -1161,19 +1239,19 @@ describe("the 💬 filter", () => {
       remove.dispatchEvent(down);
       expect(down.defaultPrevented).toBe(true);
     }
-    // Not confirmed: nothing is taken back and the form stays.
+    // Not confirmed: nothing is taken back and the panel stays.
     await pressed(remove);
     expect(asked).toEqual(["このコメントを削除しますか？"]);
     expect(deletes).toEqual([]);
-    expect(root.querySelector(".tl-comment-float")).not.toBeNull();
+    expect(inputPanelOf(root)).not.toBeNull();
     await pressed(remove);
     expect(deletes).toEqual([{ cid: "c0001", seen: "v1" }]);
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(inputPanelOf(root)).toBeNull();
   });
 
   // 本文が空の時の ⌘Enter (kawaz 2026-12-02): 編集で開いたものは confirm で OK なら削除、
-  // 新規は確認せずに閉じる。空の時に区画をクリックしても従来どおり何もしない。
-  test("⌘Enter with no text takes 編集's comment back once confirmed, and closes a new one's form unasked", async () => {
+  // 新規は確認せずにパネルを閉じる。空の時に区画をクリックしても何もしない。
+  test("⌘Enter with no text takes a comment being changed back once confirmed, and closes the panel on a new one unasked", async () => {
     const { root, deletes, updates, adds } = await open(
       [...exchange(1)],
       [comment({ cid: "c0001", body: "元の文", updated_at: "v1" })],
@@ -1202,7 +1280,12 @@ describe("the 💬 filter", () => {
     await write(formInput(openForm(root)), "  ");
     await commandEnter(formInput(openForm(root)));
     expect(confirms).toBe(0);
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(inputPanelOf(root)).toBeNull();
+    expect(
+      itemOf(root, uuidOf("a", 1))
+        .querySelector(".tl-comment-reply")
+        ?.getAttribute("aria-expanded"),
+    ).toBe("false");
     expect(adds).toEqual([]);
     await act(() => editButton(unsentBubble(root)).click());
     const float = openForm(root);
@@ -1214,10 +1297,10 @@ describe("the 💬 filter", () => {
     await commandEnter(formInput(float));
     expect(confirms).toBe(1);
     expect(deletes).toEqual([{ cid: "c0001", seen: "v1" }]);
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(inputPanelOf(root)).toBeNull();
   });
 
-  test("✕ leaves the comment as it was, and 編集 again starts from the comment", async () => {
+  test("✕ leaves the comment being changed as it was, and 編集 again starts from the comment", async () => {
     const { root, updates } = await open(
       [...exchange(1)],
       [comment({ cid: "c0001", body: "元の文", updated_at: "v1" })],
@@ -1225,14 +1308,10 @@ describe("the 💬 filter", () => {
     );
     await act(() => editButton(unsentBubble(root)).click());
     await write(formInput(openForm(root)), "直しかけの文");
-    const close = instanceOf(
-      openForm(root).querySelector(".composer-panel-close"),
-      HTMLButtonElement,
-      "✕",
-    );
+    const close = inputClose(root);
     await act(() => close.click());
     expect(updates).toEqual([]);
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(inputPanelOf(root)).toBeNull();
     expect(commentTextOf(unsentBubble(root))).toBe("元の文");
     await act(() => editButton(unsentBubble(root)).click());
     expect(formInput(openForm(root)).value).toBe("元の文");
@@ -1387,22 +1466,23 @@ describe("a reply to a comment sent (DR-0062 §3)", () => {
   });
 });
 
-/** Opens the form of `item` by its 返信, writes `text` and submits it. */
+/** Opens the input's comment tab on `item` by its 返信, writes `text` and
+ * presses the chosen side. */
 async function replyOn(item: HTMLElement, text: string): Promise<void> {
   const reply = instanceOf(item.querySelector(".tl-comment-reply"), HTMLButtonElement, "返信");
   await act(() => reply.click());
-  const root = item.closest(".timeline-view")?.parentElement;
-  if (!(root instanceof HTMLElement)) throw new Error("no Timeline around the item");
+  const root = item.closest(".session-view");
+  if (!(root instanceof HTMLElement)) throw new Error("no session's screen around the item");
   await writeAndSubmit(root, text);
 }
 
-/** The comment form open in the Timeline under `root` (over it, not among
- * its items). */
+/** The session's input panel open under `root`, its comment tab chosen. */
 function openForm(root: HTMLElement): HTMLElement {
-  return instanceOf(root.querySelector(".tl-comment-float"), HTMLElement, "the comment form");
+  expect(chosenInputTab(root)).toBe("comment");
+  return inputPanel(root);
 }
 
-/** Opens the form of the answer of exchange 1 by its 返信. */
+/** Opens the input's comment tab on the answer of exchange 1 by its 返信. */
 async function openReply(root: HTMLElement): Promise<void> {
   const reply = instanceOf(
     itemOf(root, uuidOf("a", 1)).querySelector(".tl-comment-reply"),
@@ -1414,20 +1494,21 @@ async function openReply(root: HTMLElement): Promise<void> {
 
 const SIDE_CLASS = { btw: "send-split-btw", 後で: "send-split-later", 送る: "send-split-now" };
 
-/** The side `label` of the form's split button. */
+/** The side `label` of the panel's split button. */
 function sideOf(float: HTMLElement, label: "btw" | "後で" | "送る"): HTMLButtonElement {
   return instanceOf(float.querySelector(`.${SIDE_CLASS[label]}`), HTMLButtonElement, label);
 }
 
-/** The text of the side chosen on the form's split button. */
+/** The text of the side chosen on the panel's split button. */
 function chosenOf(float: HTMLElement): string | null | undefined {
   return float.querySelector('.send-split > [aria-current="true"]')?.textContent;
 }
 
-/** Writes `text` in the open comment form and presses the chosen side (it runs). */
+/** Writes `text` as the comment in the open panel and presses the chosen
+ * side (it runs). */
 async function writeAndSubmit(root: HTMLElement, text: string): Promise<void> {
   const float = openForm(root);
-  const input = instanceOf(float.querySelector(".tl-comment-input"), HTMLTextAreaElement, "input");
+  const input = commentText(root);
   await act(() => {
     input.value = text;
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1527,8 +1608,8 @@ describe("which items carry 返信 (DR-0062 §3, §4, P2)", () => {
   });
 });
 
-describe("what the form says when the comment is not sent (DR-0062 §11)", () => {
-  test("kept and not put in: the form stays, says why in words, and makes no second comment", async () => {
+describe("what the comment tab says when the comment is not sent (DR-0062 §11)", () => {
+  test("kept and not put in: the panel stays, says why in words, and makes no second comment", async () => {
     const { root, adds } = await open([...exchange(1)], [], null, {
       sendReply: (items) => ({
         ok: true,
@@ -1551,7 +1632,7 @@ describe("what the form says when the comment is not sent (DR-0062 §11)", () =>
     });
     const answer = itemOf(root, uuidOf("a", 1));
     await replyOn(answer, "ここは?");
-    const failure = openForm(root).querySelector(".tl-comment-failure")?.textContent ?? "";
+    const failure = commentFailure(root);
     expect(failure).toContain("届けられなかった");
     expect(failure).toContain("plugin を更新して");
     expect(failure).not.toContain("no_module");
@@ -1573,7 +1654,7 @@ describe("what the form says when the comment is not sent (DR-0062 §11)", () =>
     });
     const answer = itemOf(root, uuidOf("a", 1));
     await replyOn(answer, "ここは?");
-    const failure = openForm(root).querySelector(".tl-comment-failure")?.textContent ?? "";
+    const failure = commentFailure(root);
     expect(failure).toContain("返事が来なかった");
     expect(failure).toContain("一覧で確かめる");
     expect(failure).not.toContain("no reply");
@@ -1585,17 +1666,14 @@ describe("what the form says when the comment is not sent (DR-0062 §11)", () =>
   });
 });
 
-// 保証内容 (DR-0062 §3、kawaz 2026-11-24): フォームを閉じる手段は右上の ✕ と Esc のみで、
-// 「やめる」ボタンは無い。閉じても書きかけ (本文と添付) は対象ごとにページ内メモリで保持し、
-// 同じ対象のフォームを開き直すと続きから書ける。別の対象に切り替えて戻っても残る。空で閉じると
-// 何も残らず、保存に成功すると削除され、保存に失敗すると残る。localStorage には書き込まない。
-describe("what the form held is kept for its target", () => {
+// 保証内容 (DR-0062 §3、kawaz 2026-11-24): パネルを閉じる手段は右上の ✕ と Esc (と外側の
+// クリック) で、「やめる」ボタンは無い。閉じても comment のタブの書きかけ (本文と添付) は
+// 対象ごとにページ内メモリで保持し、同じ対象で開き直すと続きから書ける。別の対象に切り替えて
+// 戻っても、main のタブへ移って戻っても残る。空で閉じると何も残らず、保存に成功すると削除され、
+// 保存に失敗すると残る。localStorage には書き込まない。
+describe("what the comment tab held is kept for its target", () => {
   function inputOf(root: HTMLElement): HTMLTextAreaElement {
-    return instanceOf(
-      openForm(root).querySelector(".tl-comment-input"),
-      HTMLTextAreaElement,
-      "the form's text",
-    );
+    return commentText(root);
   }
   async function write(root: HTMLElement, text: string): Promise<void> {
     const input = inputOf(root);
@@ -1605,20 +1683,15 @@ describe("what the form held is kept for its target", () => {
     });
   }
   async function closeBy(root: HTMLElement, way: "✕" | "Esc"): Promise<void> {
-    const float = openForm(root);
     if (way === "✕") {
-      const close = instanceOf(
-        float.querySelector(".composer-panel-close"),
-        HTMLButtonElement,
-        "✕",
-      );
+      const close = inputClose(root);
       await act(() => close.click());
     } else {
       await act(() => {
         inputOf(root).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       });
     }
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(inputPanelOf(root)).toBeNull();
   }
   async function openOn(root: HTMLElement, n: number): Promise<void> {
     const reply = instanceOf(
@@ -1629,14 +1702,14 @@ describe("what the form held is kept for its target", () => {
     await act(() => reply.click());
   }
 
-  test("there is no やめる: the form's buttons are 📎, the split button and ✕", async () => {
+  test("there is no やめる: the panel is closed by its ✕", async () => {
     const { root } = await open([...exchange(1)]);
     await openReply(root);
     const labels = [...openForm(root).querySelectorAll("button")].map(
       (b) => b.getAttribute("aria-label") ?? b.textContent ?? "",
     );
     expect(labels.some((label) => label.includes("やめる") || label === "閉じる")).toBe(false);
-    expect(labels).toContain("コメントのフォームを閉じる");
+    expect(labels).toContain("入力欄を閉じる");
   });
 
   test("closed by ✕ or Esc and opened again, it goes on from what was written", async () => {
@@ -1654,17 +1727,41 @@ describe("what the form held is kept for its target", () => {
     expect(localStorage.length).toBe(0);
   });
 
-  test("another target's form leaves this one's text, and each comes back on its own", async () => {
+  // 開いたままのパネルで別の吹き出しの「返信」を押すと、パネルは開いたままその相手に
+  // 切り替わる (「返信」はパネルを開く操作で、パネルの外のクリックとして閉じない)。
+  test("another bubble's 返信 switches the open panel to it, leaving this one's text, and each comes back on its own", async () => {
     const { root } = await open([...exchange(1), ...exchange(2)]);
     await openOn(root, 1);
     await write(root, "一つ目へ");
+    // The panel's own listeners for a press outside it are on by now.
+    await act(() => settled());
     await openOn(root, 2);
+    expect(openForm(root).querySelector(".tl-comment-quote")?.textContent).toBe("answer 2");
     expect(inputOf(root).value).toBe("");
+    expect(document.activeElement).toBe(inputOf(root));
     await write(root, "二つ目へ");
     await openOn(root, 1);
     expect(inputOf(root).value).toBe("一つ目へ");
     await openOn(root, 2);
     expect(inputOf(root).value).toBe("二つ目へ");
+  });
+
+  test("gone to the main tab and back by 返信, it goes on from what was written; main's text is its own", async () => {
+    const { root } = await open([...exchange(1)]);
+    await openOn(root, 1);
+    await write(root, "コメントの書きかけ");
+    await act(() => inputTab(root, "main")?.click());
+    const main = instanceOf(
+      inputPanel(root).querySelector("textarea"),
+      HTMLTextAreaElement,
+      "main's text",
+    );
+    expect(main.getAttribute("aria-label")).not.toBe("コメントの本文");
+    expect(main.value).toBe("");
+    // Nothing to comment on is chosen: the comment tab cannot be pressed.
+    expect(inputTab(root, "comment")?.getAttribute("aria-disabled")).toBe("true");
+    await openOn(root, 1);
+    expect(inputOf(root).value).toBe("コメントの書きかけ");
   });
 
   test("closed empty, nothing is kept", async () => {
@@ -1695,16 +1792,17 @@ describe("what the form held is kept for its target", () => {
     refuse = false;
     await act(() => sideOf(openForm(root), "後で").click());
     await writeAndSubmit(root, "溜める");
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(inputPanelOf(root)).toBeNull();
     await openReply(root);
     expect(inputOf(root).value).toBe("");
   });
 });
 
-// 保証内容 (DR-0062 §3、kawaz 2026-12-02): 書きかけを残して閉じたフォームを開く「返信」は、
-// 閉じた FAB の下書きと同じ表示 (tl-comment-reply-draft クラスと FAB の title) を付ける。開いている
-// 間・空にして閉じた後・保存に成功した後は表示せず、書きかけの無い別の対象の「返信」にも表示しない。
-describe("返信 shows a form closed with something written in it", () => {
+// 保証内容 (DR-0062 §3、kawaz 2026-12-02): 書きかけが残っていて、comment のタブが今そこに
+// 書いていない吹き出しの「返信」は、閉じた FAB の下書きと同じ表示 (tl-comment-reply-draft
+// クラスと FAB の title) を付ける。そこに書いている間・空にして閉じた後・保存に成功した後は
+// 表示せず、書きかけの無い別の対象の「返信」にも表示しない。
+describe("返信 shows what is written on its bubble and left", () => {
   function replyOf(root: HTMLElement, n: number): HTMLButtonElement {
     return instanceOf(
       itemOf(root, uuidOf("a", n)).querySelector(".tl-comment-reply"),
@@ -1716,27 +1814,19 @@ describe("返信 shows a form closed with something written in it", () => {
     return button.classList.contains("tl-comment-reply-draft");
   }
   async function write(root: HTMLElement, text: string): Promise<void> {
-    const input = instanceOf(
-      openForm(root).querySelector(".tl-comment-input"),
-      HTMLTextAreaElement,
-      "the form's text",
-    );
+    const input = commentText(root);
     await act(() => {
       input.value = text;
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
   }
   async function close(root: HTMLElement): Promise<void> {
-    const button = instanceOf(
-      openForm(root).querySelector(".composer-panel-close"),
-      HTMLButtonElement,
-      "✕",
-    );
+    const button = inputClose(root);
     await act(() => button.click());
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(inputPanelOf(root)).toBeNull();
   }
 
-  test("closed with text in it, its 返信 (only) shows so; open, it does not", async () => {
+  test("left with text on it, its 返信 (only) shows so; written on, it does not", async () => {
     const { root } = await open([...exchange(1), ...exchange(2)]);
     expect(drafted(replyOf(root, 1))).toBe(false);
     expect(replyOf(root, 1).title).toBe("このバブルにコメントする");
@@ -1748,7 +1838,7 @@ describe("返信 shows a form closed with something written in it", () => {
     expect(replyOf(root, 1).title).toBe("書きかけの下書きがあります");
     expect(replyOf(root, 1).getAttribute("aria-label")).toBe("返信");
     expect(drafted(replyOf(root, 2))).toBe(false);
-    // Another target's form opened: this one's 返信 still shows its draft.
+    // The tab writes on another target: this one's 返信 still shows its draft.
     await act(() => replyOf(root, 2).click());
     expect(drafted(replyOf(root, 1))).toBe(true);
     expect(drafted(replyOf(root, 2))).toBe(false);
@@ -1767,7 +1857,7 @@ describe("返信 shows a form closed with something written in it", () => {
     expect(replyOf(root, 1).title).toBe("このバブルにコメントする");
   });
 
-  test("sent from the form opened again, it shows nothing", async () => {
+  test("sent from the tab opened on it again, it shows nothing", async () => {
     const { root, adds } = await open([...exchange(1)]);
     await act(() => replyOf(root, 1).click());
     await write(root, "書きかけ");
@@ -1776,17 +1866,17 @@ describe("返信 shows a form closed with something written in it", () => {
     await act(() => replyOf(root, 1).click());
     await writeAndSubmit(root, "送る");
     expect(adds).toHaveLength(1);
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(inputPanelOf(root)).toBeNull();
     expect(drafted(replyOf(root, 1))).toBe(false);
   });
 });
 
-// 保証内容 (DR-0062 §3、§11、kawaz 2026-11-24): フォームの「送る」は、溜めた未送信
+// 保証内容 (DR-0062 §3、§11、kawaz 2026-11-24): comment のタブの「送る」は、溜めた未送信
 // コメントと FAB 下書き (btw のコメント・到達未確認の下書きは除く) を書いた時刻順に
 // 送信し、新規コメントを末尾に置く (1 つの queue_send)。「後で」は保存のみで何も送信せず、
 // btw はそのコメント 1 件のみを send_now で質問する。先行するものを届けられなければ、新規
-// コメントも送信せずに未送信に戻り、フォームは理由を表示して残る。
-describe("the form's 送る takes along everything stocked", () => {
+// コメントも送信せずに未送信に戻り、パネルは理由を表示して残る。
+describe("the comment tab's 送る takes along everything stocked", () => {
   const stockedComments = (): CommentRecord[] => [
     comment({ cid: "c0001", body: "溜めた", updated_at: "v1" }),
     comment({ cid: "c0002", body: "btw の残り", btw: true, updated_at: "v2" }),
@@ -1834,7 +1924,7 @@ describe("the form's 送る takes along everything stocked", () => {
         { kind: "comment", cid: "c9999", seen_updated_at: "2030-01-01T00:00:00.000Z" },
       ],
     ]);
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(inputPanelOf(root)).toBeNull();
   });
 
   test("後で only keeps the comment, and btw asks it alone", async () => {
@@ -1855,9 +1945,9 @@ describe("the form's 送る takes along everything stocked", () => {
   });
 
   // 2 つの op の 1 つ目 (保存) が通って 2 つ目 (送る) の返事が来なかった時: コメントは保存
-  // されて未送信のまま溜まっている。フォームは書いた文を残して保存したことと理由を言い、
+  // されて未送信のまま溜まっている。パネルは書いた文を残して保存したことと理由を言い、
   // 同じ文ではもう一度保存しない (同じコメントを 2 つ作らない)。
-  test("kept and the send lost: the form keeps the text, says it was kept, and makes no second", async () => {
+  test("kept and the send lost: the panel keeps the text, says it was kept, and makes no second", async () => {
     const { root, adds, sends } = await open([...exchange(1)], [], null, {
       sendReply: () => {
         throw new Error("connection closed");
@@ -1866,18 +1956,14 @@ describe("the form's 送る takes along everything stocked", () => {
     await replyOn(itemOf(root, uuidOf("a", 1)), "いま書いた");
     expect(sends).toHaveLength(1);
     const float = openForm(root);
-    expect(float.querySelector(".tl-comment-failure")?.textContent ?? "").toContain("保存した");
-    const input = instanceOf(
-      float.querySelector(".tl-comment-input"),
-      HTMLTextAreaElement,
-      "input",
-    );
+    expect(commentFailure(root)).toContain("保存した");
+    const input = formInput(float);
     expect(input.value).toBe("いま書いた");
     await writeAndSubmit(root, "いま書いた");
     expect(adds).toHaveLength(1);
   });
 
-  test("one before it not put in: the new comment is not sent either, and the form says why", async () => {
+  test("one before it not put in: the new comment is not sent either, and the panel says why", async () => {
     const { root, sends } = await open([...exchange(1)], stockedComments(), null, {
       drafts: stockedDrafts(),
       sendReply: (items) => ({
@@ -1901,7 +1987,7 @@ describe("the form's 送る takes along everything stocked", () => {
     });
     await replyOn(itemOf(root, uuidOf("a", 1)), "いま書いた");
     expect(sends).toHaveLength(1);
-    const failure = openForm(root).querySelector(".tl-comment-failure")?.textContent ?? "";
+    const failure = commentFailure(root);
     expect(failure).toContain("保存した");
     expect(failure).toContain("届けられなかった");
   });
@@ -2887,9 +2973,13 @@ function editButton(bubble: HTMLElement): HTMLButtonElement {
   return instanceOf(buttons[0], HTMLButtonElement, "編集");
 }
 
-/** The text of the comment form `float`. */
+/** The text of the comment written in the panel `float`. */
 function formInput(float: HTMLElement): HTMLTextAreaElement {
-  return instanceOf(float.querySelector(".tl-comment-input"), HTMLTextAreaElement, "the text");
+  return instanceOf(
+    float.querySelector('textarea[aria-label="コメントの本文"]'),
+    HTMLTextAreaElement,
+    "the text",
+  );
 }
 
 /** Types `text` as the whole of `input`. */

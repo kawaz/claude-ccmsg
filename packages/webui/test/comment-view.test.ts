@@ -35,7 +35,7 @@ import {
   threadOpenOf,
   threadPressKey,
   commentErrorText,
-  commentOnOfResponse,
+  commentOnOfMessage,
   commentOnOfFoldLine,
   deliveredOutside,
   pendingComments,
@@ -474,18 +474,47 @@ describe("what a comment on a fold's row is on (DR-0062 §2, §4)", () => {
   });
 });
 
-// 何を保証するか: メインの会話の応答へのコメントの msg_start_with は、応答の文の冒頭
-// (空白を詰めた 30 文字)。
-describe("what a comment on the main conversation's response is on (DR-0062 §4)", () => {
-  test("the start of the response's text", () => {
+// 何を保証するか: メインの会話のメッセージ (応答・人のプロンプト) へのコメントの msg_start_with は、
+// その文の冒頭 (空白を詰めた 30 文字)。
+describe("what a comment on a message of the main conversation is on (DR-0062 §2, §4)", () => {
+  test("a response: the start of its text", () => {
     const line: TurnLine = {
       kind: "turn",
       ts: null,
       role: "assistant",
       segments: [{ kind: "text", role: "assistant", text: `終わった。\n\n${"続き".repeat(20)}` }],
     };
-    expect(commentOnOfResponse(line)).toEqual({
+    expect(commentOnOfMessage(line)).toEqual({
       msg_start_with: `終わった。 ${"続き".repeat(12)}…`,
+    });
+  });
+
+  // 人が打ったプロンプトの吹き出しも、応答と同じくコメントできる (DR-0062 §2)。
+  test("a person's prompt: the start of its text, as a response's", () => {
+    const line: TurnLine = {
+      kind: "turn",
+      ts: null,
+      role: "user",
+      segments: [{ kind: "text", role: "user", text: `次の作業。\n\n${"詳細".repeat(20)}` }],
+    };
+    expect(commentOnOfMessage(line)).toEqual({
+      msg_start_with: `次の作業。 ${"詳細".repeat(12)}…`,
+    });
+  });
+
+  test("its text segments joined, the others left out; with no text, an empty start", () => {
+    const line: TurnLine = {
+      kind: "turn",
+      ts: null,
+      role: "user",
+      segments: [
+        { kind: "text", role: "user", text: "一つ目" },
+        { kind: "text", role: "user", text: "二つ目" },
+      ],
+    };
+    expect(commentOnOfMessage(line)).toEqual({ msg_start_with: "一つ目 二つ目" });
+    expect(commentOnOfMessage({ kind: "turn", ts: null, role: "user", segments: [] })).toEqual({
+      msg_start_with: "",
     });
   });
 });

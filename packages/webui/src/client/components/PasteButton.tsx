@@ -68,7 +68,7 @@ export function PasteButton({
         close();
       }
     };
-    // 欄の Esc (コメントのフォームやダイアログを閉じる) より先に受け、並びだけを閉じる。
+    // 欄の Esc (入力パネルやダイアログを閉じる) より先に受け、並びだけを閉じる。
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing) return;
       event.preventDefault();

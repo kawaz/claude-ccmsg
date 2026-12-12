@@ -90,6 +90,7 @@ export function UserPromptBubble({
             />
           ))
         )}
+        <CommentReplyRow />
       </div>
       {/* 右寄せの吹き出しに合わせて時刻を右端に揃える。 */}
       <BubbleFooter

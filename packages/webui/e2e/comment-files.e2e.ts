@@ -1,14 +1,13 @@
 // A comment on a quote in a file in a real browser (DR-0062 §2, §3, §12, §13,
-// P9, P20): choosing text in the Files tab's source brings a 💬 out at each
-// end of the choice, outside it (above its first line at the start's column,
-// under its last line at the end's column); pressing one (the end's here)
-// opens the comment form (over the Files tab) with the file, its line and
-// the text chosen in its head; saving keeps a comment whose anchor is the
-// quote in the file (its path relative to the cwd, the view, the text and
-// what is around it, the line and column, the line as it read). The source
-// then shows the quote highlighted with a 💬 after it; the 💬 goes to the 💬
-// filter with the comment there, and its 「コメントした場所へ」 comes back to
-// the file with the quote brought into view.
+// P9, P20, P26): choosing text in the Files tab's source, or in its markdown
+// preview, turns the closed FAB's + into 💬; pressing it opens the session's
+// input on its comment tab with the file, its line and the text chosen in
+// its head; 後で keeps a comment whose anchor is the quote in the file (its
+// path relative to the cwd, the view, the text and what is around it, the
+// line and column, the line as it read). The view then shows the quote
+// highlighted with a 💬 after it; the 💬 goes to the 💬 filter with the comment
+// there, and its 「コメントした場所へ」 comes back to the file with the quote
+// brought into view. The line numbers alone and the 編集 mode make no quote.
 //
 // The session is the test's own: a hello on the daemon's socket, with a
 // transcript the test writes in a config dir under the daemon's HOME and a
@@ -16,7 +15,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { Browser, Page } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
 import { CommentsFileLineSchema, parseWith, type CommentRecord } from "@ccmsg/protocol";
 import {
   assistantContentRow,
@@ -107,27 +106,34 @@ function keptComments(): CommentRecord[] {
   return [...byCid.values()];
 }
 
-/** Chooses `words` in the source's text, as a person's drag does. */
-async function choose(page: Page, words: string): Promise<void> {
-  await page.evaluate((target) => {
-    for (const text of document.querySelectorAll(".viewer-body .viewer-text")) {
-      const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-        const at = node.nodeValue?.indexOf(target) ?? -1;
-        if (at < 0) continue;
-        node.parentElement?.scrollIntoView({ block: "center" });
-        const range = document.createRange();
-        range.setStart(node, at);
-        range.setEnd(node, at + target.length);
-        const selection = document.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-        return;
+/** Chooses `words` in the text of the view `view` (a selector: the source's
+ * lines, the preview), as a person's drag does. */
+async function choose(page: Page, view: string, words: string): Promise<void> {
+  await page.evaluate(
+    ({ view, words }) => {
+      for (const text of document.querySelectorAll(view)) {
+        const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+          const at = node.nodeValue?.indexOf(words) ?? -1;
+          if (at < 0) continue;
+          node.parentElement?.scrollIntoView({ block: "center", behavior: "instant" });
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + words.length);
+          const selection = document.getSelection();
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+          return;
+        }
       }
-    }
-    throw new Error(`no ${target} in the file`);
-  }, words);
+      throw new Error(`no ${words} in the file`);
+    },
+    { view, words },
+  );
 }
+
+const SOURCE = ".viewer-body .viewer-text";
+const PREVIEW = ".viewer-preview";
 
 /** The texts the comments' highlight paints. */
 async function highlighted(page: Page): Promise<string[]> {
@@ -138,9 +144,27 @@ async function highlighted(page: Page): Promise<string[]> {
   );
 }
 
+const plusFab = (page: Page): Locator =>
+  page.getByRole("button", { name: "このセッションに入力を送る", exact: true });
+const commentFab = (page: Page): Locator =>
+  page.getByRole("button", { name: "選んだ箇所にコメントする", exact: true });
+const inputPanel = (page: Page): Locator =>
+  page.getByRole("dialog", { name: "セッションへの入力" });
+
+/** Keeps what the comment tab holds with 後で (the split button starts on
+ * 送る; pressing 後で chooses it, pressing it chosen keeps the comment). */
+async function keepLater(page: Page, body: string): Promise<void> {
+  const panel = inputPanel(page);
+  await panel.getByRole("textbox", { name: "コメントの本文" }).fill(body);
+  await panel.getByRole("button", { name: "後で に切り替える" }).click();
+  await panel.getByRole("button", { name: "後で 溜める" }).click();
+  await panel.waitFor({ state: "detached" });
+}
+
 for (const engine of BROWSERS) {
   const words = CHOSEN[engine.name()] ?? "";
   const lineNo = CONTENT.split("\n").findIndex((text) => text.includes(words)) + 1;
+  const lineText = CONTENT.split("\n")[lineNo - 1] ?? "";
   describe.skipIf(skipsEngine(engine))(`a comment on a quote in a file in ${engine.name()}`, () => {
     let browser: Browser;
     let page: Page;
@@ -159,70 +183,38 @@ for (const engine of BROWSERS) {
     });
 
     test(
-      "choose → 💬 → save: kept with its lines, highlighted; 💬 → the filter → back to the place",
+      "the source: choose → the FAB's 💬 → the comment tab → 後で: kept with its lines, highlighted; 💬 → the filter → back to the place",
       async () => {
-        await choose(page, words);
-        const buttons = page.getByRole("button", { name: "選んだ箇所にコメントする" });
-        await buttons.first().waitFor();
-        // One at each end of the choice, outside it: above its first line,
-        // left of the start's point; under its last line, right of the end's
-        // point; each 22px off the point, clear of the selection's handle
-        // there (or on the point's other side when kept inside what is seen)
-        // (DR-0062 §3, kawaz 2026-12-11).
-        expect(await buttons.count()).toBe(2);
-        const place = await page.evaluate(() => {
-          const boxes = document.getSelection()?.getRangeAt(0).getClientRects();
-          const first = boxes?.[0];
-          const last = boxes?.[boxes.length - 1];
-          const [start, end] = [...document.querySelectorAll(".tl-comment-choice")].map((button) =>
-            button.getBoundingClientRect(),
-          );
-          if (!first || !last || !start || !end) return null;
-          return {
-            startLeft: first.left,
-            startTop: first.top,
-            endRight: last.right,
-            endBottom: last.bottom,
-            start: { left: start.left, right: start.right, top: start.top, height: start.height },
-            end: { left: end.left, right: end.right, top: end.top },
-          };
-        });
-        expect(place).not.toBeNull();
-        if (place === null) return;
-        const clearOf = (box: { left: number; right: number }, point: number, own: number) =>
-          Math.abs((own < 0 ? box.right + 22 : box.left - 22) - point) < 2 ||
-          Math.abs((own < 0 ? box.left - 22 : box.right + 22) - point) < 2;
-        expect(clearOf(place.start, place.startLeft, -1)).toBe(true);
-        expect(Math.abs(place.start.top + place.start.height + 4 - place.startTop)).toBeLessThan(2);
-        expect(clearOf(place.end, place.endRight, 1)).toBe(true);
-        expect(Math.abs(place.end.top - (place.endBottom + 4))).toBeLessThan(2);
-        // Either opens the same form: the one at its end is pressed here (the
-        // one at its start in the Timeline's e2e).
-        const button = buttons.nth(1);
-
-        await button.click();
-        const form = page.getByRole("dialog", { name: "コメントを書く" });
-        await form.waitFor();
-        expect(await form.locator(".tl-comment-chosen").textContent()).toBe(words);
-        expect(await form.locator(".tl-comment-kind").textContent()).toBe(
-          `${FILE}:${String(lineNo)}`,
+        const before = await plusFab(page).boundingBox();
+        await choose(page, SOURCE, words);
+        // The FAB itself turns into 💬, where it was.
+        await commentFab(page).waitFor();
+        expect(await commentFab(page).boundingBox()).toEqual(before);
+        await commentFab(page).click();
+        const panel = inputPanel(page);
+        await panel.waitFor();
+        expect(
+          await panel.getByRole("tab", { name: "comment" }).getAttribute("aria-selected"),
+        ).toBe("true");
+        // Its head: the file with the quote's line, and the text chosen.
+        await panel.getByText(`${FILE}:${String(lineNo)}`, { exact: true }).waitFor();
+        await panel.getByText(words, { exact: true }).waitFor();
+        // While it is written on, the quote is highlighted in the source.
+        await page.waitForFunction(
+          (target) =>
+            [...(CSS.highlights.get("ccmsg-comment") ?? [])].some(
+              (range) => range instanceof Range && range.toString() === target,
+            ),
+          words,
         );
-        // While the form the 💬 opened is open, no 💬 by the choice (DR-0062 §3).
-        expect(await page.locator(".tl-comment-choice").count()).toBe(0);
         // The engines share the daemon, and the one before leaves its comment
         // kept: each asks its own.
         const asked = `${engine.name()}: ここは?`;
-        await form.getByRole("textbox", { name: "コメントの本文" }).fill(asked);
-        // 後で: kept unsent. The split button starts on 送る; pressing 後で
-        // chooses it, pressing it chosen keeps the comment.
-        await form.getByRole("button", { name: "後で に切り替える" }).click();
-        await form.getByRole("button", { name: "後で 溜める" }).click();
-        await form.waitFor({ state: "detached" });
+        await keepLater(page, asked);
 
         const kept = keptComments().find(
           (record) => record.anchor.kind === "file" && record.anchor.text === words,
         );
-        const lineText = CONTENT.split("\n")[lineNo - 1] ?? "";
         expect(kept?.anchor).toMatchObject({
           kind: "file",
           path: FILE,
@@ -245,22 +237,16 @@ for (const engine of BROWSERS) {
         ]);
 
         // The quote highlighted, and a 💬 after it in the source.
-        await page.waitForFunction(
-          () =>
-            (CSS.highlights.get("ccmsg-comment")?.size ?? 0) >= 1 &&
-            document.querySelectorAll(".viewer-body .tl-comment-quote-mark").length >= 1,
-        );
+        const mark = page
+          .locator(".viewer-body")
+          .getByRole("link", { name: new RegExp(`^コメント ${kept?.cid ?? "-"} `) });
+        await mark.waitFor();
         expect(await highlighted(page)).toContain(words);
-        expect(await page.locator(".viewer-body .viewer-text").allTextContents()).not.toContain(
-          "💬",
-        );
+        expect(await page.locator(SOURCE).allTextContents()).not.toContain("💬");
 
         // Its 💬 → the 💬 filter, with the comment there and chosen.
         await page.evaluate(() => document.getSelection()?.removeAllRanges());
-        await page
-          .locator(".viewer-body")
-          .getByRole("link", { name: new RegExp(`^コメント ${kept?.cid ?? "-"} `) })
-          .click();
+        await mark.click();
         await page.waitForURL(/\/timeline\/.*filter=comment/);
         const bubble = page.locator(".tl-bubble-comment", { hasText: asked });
         await bubble.waitFor();
@@ -280,13 +266,13 @@ for (const engine of BROWSERS) {
       E2E_TIMEOUT_MS,
     );
 
-    // DR-0062 §3: while the mouse's button is held (a drag still making the
-    // choice) the 💬 are not out, even with the choice in the file's text:
-    // they would be in the way of the drag. Once it is released they are out, 2.
+    // The selection is the browser's own: a drag in the source chooses text,
+    // and the FAB follows it, 💬 while text is chosen and + once it is not.
     test(
-      "a drag in the source: no 💬 while the button is held, 2 once it is released",
+      "a drag in the source chooses text: the FAB turns 💬, and + once the choice is let go",
       async () => {
         await page.evaluate(() => document.getSelection()?.removeAllRanges());
+        await plusFab(page).waitFor();
         const box = await page.evaluate((target) => {
           const text = [...document.querySelectorAll(".viewer-body .viewer-text")].find((el) =>
             el.textContent?.includes(target),
@@ -297,28 +283,103 @@ for (const engine of BROWSERS) {
         expect(box).not.toBeNull();
         if (box === null) return;
         const y = box.y + box.h / 2;
-        // Counts the changes the page hears of to a selection that chooses
-        // something (none before the drag: the selection was removed).
-        await page.evaluate(() => {
-          document.body.dataset.selectionChanges = "0";
-          document.addEventListener("selectionchange", () => {
-            if (document.getSelection()?.isCollapsed !== false) return;
-            const seen = Number(document.body.dataset.selectionChanges ?? "0");
-            document.body.dataset.selectionChanges = String(seen + 1);
-          });
-        });
         await page.mouse.move(box.x + 2, y);
         await page.mouse.down();
         await page.mouse.move(box.x + 60, y, { steps: 6 });
-        // The drag has chosen text and the page has heard of it (a render
-        // after it is done before the next evaluate), yet no 💬 while held.
-        await page.waitForFunction(() => Number(document.body.dataset.selectionChanges ?? "0") > 0);
-        expect(await page.locator(".tl-comment-choice").count()).toBe(0);
         await page.mouse.up();
-        await page.locator(".tl-comment-choice").first().waitFor();
-        expect(await page.locator(".tl-comment-choice").count()).toBe(2);
+        expect(await page.evaluate(() => document.getSelection()?.toString() ?? "")).not.toBe("");
+        await commentFab(page).waitFor();
         await page.evaluate(() => document.getSelection()?.removeAllRanges());
-        await page.locator(".tl-comment-choice").first().waitFor({ state: "detached" });
+        await plusFab(page).waitFor();
+      },
+      E2E_TIMEOUT_MS,
+    );
+
+    // DR-0062 §3: the line numbers are not what the file holds. A selection of
+    // them alone is no quote: the 💬 a quote brought out goes when the
+    // selection becomes the numbers alone.
+    test(
+      "the line numbers alone make no quote: the FAB goes back to +",
+      async () => {
+        await choose(page, SOURCE, words);
+        await commentFab(page).waitFor();
+        await page.evaluate(() => {
+          const numbers = document.querySelector(".viewer-body .viewer-lineno");
+          if (numbers === null) throw new Error("no line number");
+          const range = document.createRange();
+          range.selectNodeContents(numbers);
+          const selection = document.getSelection();
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+        });
+        expect(await page.evaluate(() => document.getSelection()?.isCollapsed)).toBe(false);
+        await plusFab(page).waitFor();
+        await page.evaluate(() => document.getSelection()?.removeAllRanges());
+      },
+      E2E_TIMEOUT_MS,
+    );
+
+    // DR-0062 §3: the 編集 mode's text is the person's unsaved one, and nothing
+    // of it is quoted: the 💬 a quote in the read view brought out goes as the
+    // 編集 opens, and the 編集 holds nothing a quote is chosen in.
+    test(
+      "the 編集 mode has nothing to quote: the FAB goes back to +",
+      async () => {
+        await choose(page, SOURCE, words);
+        await commentFab(page).waitFor();
+        await page.getByRole("button", { name: "ファイルを編集" }).click();
+        await plusFab(page).waitFor();
+        // (The Timeline visited above stays mounted behind the Files tab: the
+        // Files tab's own panel is the one looked in.)
+        expect(await page.locator('[data-session-tab="files"] .quotable').count()).toBe(0);
+      },
+      E2E_TIMEOUT_MS,
+    );
+
+    test(
+      "the preview: choose → the FAB's 💬 → the comment tab → 後で: kept as the preview's, with the line of its block, highlighted",
+      async () => {
+        // A page with no view remembered: markdown opens in the preview.
+        const preview = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+        try {
+          await preview.goto(`${webui.url}s/${SID}/files?path=${encodeURIComponent(FILE)}`);
+          await preview.locator(PREVIEW).getByText(words, { exact: false }).first().waitFor();
+          await choose(preview, PREVIEW, words);
+          await commentFab(preview).waitFor();
+          await commentFab(preview).click();
+          const panel = inputPanel(preview);
+          await panel.waitFor();
+          // Its head: the file with the line of the quote's block in the
+          // source (DR-0062 P26), and the text chosen.
+          await panel.getByText(`${FILE}:${String(lineNo)}`, { exact: true }).waitFor();
+          await panel.getByText(words, { exact: true }).waitFor();
+          const asked = `${engine.name()}: プレビューのここは?`;
+          await keepLater(preview, asked);
+          const kept = keptComments().find(
+            (record) =>
+              record.anchor.kind === "file" &&
+              record.anchor.view === "preview" &&
+              record.anchor.text === words,
+          );
+          expect(kept?.anchor).toMatchObject({
+            kind: "file",
+            path: FILE,
+            view: "preview",
+            text: words,
+            line: lineNo,
+            line_text: lineText,
+          });
+          // A preview draws no columns of the source.
+          expect(kept?.anchor !== undefined && "col" in kept.anchor).toBe(false);
+          // The quote highlighted, and a 💬 after it in the preview.
+          await preview
+            .locator(PREVIEW)
+            .getByRole("link", { name: new RegExp(`^コメント ${kept?.cid ?? "-"} `) })
+            .waitFor();
+          expect(await highlighted(preview)).toContain(words);
+        } finally {
+          await preview.close();
+        }
       },
       E2E_TIMEOUT_MS,
     );

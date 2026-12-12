@@ -166,7 +166,7 @@ flowchart TD
 
 - **文言と見た目**: `↓先頭に移動↓` (kawaz 原文、§10 と対称)。`.permit-read` + `.tl-bottom-pill` で配色をユーザ発言吹き出しに揃え、浮き影を付与。文字サイズは §10 とも TL 本文と同じ `--font-size-2xl` (kawaz 2026-11-25「妙に小さい、普通サイズのフォントで良い」)
 - **動作**: ツールバー ⤓ と同一の `scrollToBottom` (`scrollHold.toBottom("user")`) を短い smooth (DR-0056) で実行する
-- **表示条件**: scroller 末尾の高さ 0 番兵 (`.tl-tail`) が表示領域外 (下端 2px 余裕、`useTailInView`) かつ最下部状態行箱 (`.tl-bottom-controls`) も表示領域外 (kawaz 2026-11-24、§10 と同時出現しない) の間だけ表示する。セッション入力パネルやコメントフォーム展開中は FAB と同様に隠し、範囲選択の 💬 ボタン回避領域 (`floatingBoxes`) に登録する。⤓ が存在する全画面 (フィルタ・agent TL 含む) で機能する
+- **表示条件**: scroller 末尾の高さ 0 番兵 (`.tl-tail`) が表示領域外 (下端 2px 余裕、`useTailInView`) かつ最下部状態行箱 (`.tl-bottom-controls`) も表示領域外 (kawaz 2026-11-24、§10 と同時出現しない) の間だけ表示する。セッション入力パネル展開中は FAB と同様に隠す。⤓ が存在する全画面 (フィルタ・agent TL 含む) で機能する
 - **配置**: scroller 末尾の `position: sticky; bottom: 0` 高さ 0 スロット (`.tl-bottom-pill-slot`) から `position: absolute` で中央・下端 `--space-9` 上に浮かせる。`#app` 縮小 (ソフトキーボード等) に自動追従し、右下の FAB と重ならない
 
 ### 12. 今のプロセスの起動の印

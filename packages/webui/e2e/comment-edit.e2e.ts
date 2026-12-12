@@ -1,11 +1,12 @@
 // An unsent comment's 編集 in a real browser (DR-0062 §3, §13, kawaz
 // 2026-12-02): in the 💬 filter, the bubble of a comment kept with 後で has
-// 編集 alone. It opens the comment form floating over the Timeline (the
-// bubble stays where it is on the screen) with the comment's text and 後で
-// chosen. 後で there changes the same comment (one bubble, the new text), 送る
-// changes it and puts it in the session, and 削除, left of the split button,
-// takes it back once confirmed. 削除 takes no Tab stop; ⌘Enter with no text
-// takes the comment back the same way.
+// 編集 alone. It opens the session's input on its comment tab (the bubble
+// stays where it is on the screen) with the comment's text and 後で chosen.
+// 後で there changes the same comment (one bubble, the new text), 送る changes
+// it and puts it in the session, and 削除, left of the split button, takes it
+// back once confirmed. 削除 takes no Tab stop; ⌘Enter with no text takes the
+// comment back the same way. A new comment's tab has no 削除, and ⌘Enter with
+// no text closes the input unasked.
 //
 // The session is the test's own: a hello on the daemon's socket with a
 // transcript the test wrote, and a run of its hooks module the test stands in
@@ -84,6 +85,10 @@ afterAll(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+/** The session's input, open (DR-0035 §1). */
+const inputPanel = (page: Page): Locator =>
+  page.getByRole("dialog", { name: "セッションへの入力" });
+
 for (const engine of BROWSERS) {
   describe.skipIf(skipsEngine(engine))(`an unsent comment's 編集, in ${engine.name()}`, () => {
     let browser: Browser;
@@ -102,8 +107,8 @@ for (const engine of BROWSERS) {
     async function keepLater(text: string): Promise<Locator> {
       await page.goto(`${webui.url}s/${SID}/timeline/head`);
       const answer = page.locator(".tl-bubble-assistant").filter({ hasText: "答え 1" });
-      await answer.locator(".tl-comment-reply").click();
-      const form = page.getByRole("dialog", { name: "コメントを書く" });
+      await answer.getByRole("button", { name: "返信" }).click();
+      const form = inputPanel(page);
       await form.getByRole("textbox", { name: "コメントの本文" }).fill(text);
       await form.getByRole("button", { name: "後で に切り替える" }).click();
       await form.getByRole("button", { name: "後で 溜める" }).click();
@@ -117,7 +122,7 @@ for (const engine of BROWSERS) {
     }
 
     test(
-      "編集 opens the floating form on it; 後で changes the same comment, 送る puts it in the session",
+      "編集 opens the input's comment tab on it; 後で changes the same comment, 送る puts it in the session",
       async () => {
         const first = `${engine.name()} の直す前の文`;
         const unsent = await keepLater(first);
@@ -125,12 +130,20 @@ for (const engine of BROWSERS) {
         expect(await buttons.allInnerTexts()).toEqual(["編集"]);
         const edit = unsent.getByRole("button", { name: "編集" });
         const before = await unsent.boundingBox();
+        const pressedAt = await edit.boundingBox();
+        expect(await edit.getAttribute("aria-expanded")).toBe("false");
         await edit.click();
-        const form = page.getByRole("dialog", { name: "コメントを書く" });
+        const form = inputPanel(page);
         await form.waitFor();
-        // The form floats over the Timeline: not in the bubble, which stays put.
-        expect(await unsent.locator(".tl-comment-input").count()).toBe(0);
+        // The comment is changed in the input's comment tab: not in the bubble,
+        // which stays put with the button pressed, and says it is being changed.
+        expect(await form.getByRole("tab", { name: "comment" }).getAttribute("aria-selected")).toBe(
+          "true",
+        );
+        expect(await unsent.getByRole("textbox").count()).toBe(0);
         expect(await unsent.boundingBox()).toEqual(before);
+        expect(await edit.boundingBox()).toEqual(pressedAt);
+        expect(await edit.getAttribute("aria-expanded")).toBe("true");
         const text = form.getByRole("textbox", { name: "コメントの本文" });
         expect(await text.inputValue()).toBe(first);
         expect(await text.evaluate((el) => el === document.activeElement)).toBe(true);
@@ -169,7 +182,7 @@ for (const engine of BROWSERS) {
         const body = `${engine.name()} の消す文`;
         const unsent = await keepLater(body);
         await unsent.getByRole("button", { name: "編集" }).click();
-        const form = page.getByRole("dialog", { name: "コメントを書く" });
+        const form = inputPanel(page);
         await form.waitFor();
         const remove = form.getByRole("button", { name: "削除", exact: true });
         expect(await remove.getAttribute("tabindex")).toBe("-1");
@@ -216,13 +229,19 @@ for (const engine of BROWSERS) {
     );
 
     test(
-      "a new comment's form has no 削除, and ⌘Enter with no text closes it unasked",
+      "a new comment's tab has no 削除, and ⌘Enter with no text closes the input unasked",
       async () => {
         await page.goto(`${webui.url}s/${SID}/timeline/head`);
         const answer = page.locator(".tl-bubble-assistant").filter({ hasText: "答え 1" });
-        await answer.locator(".tl-comment-reply").click();
-        const form = page.getByRole("dialog", { name: "コメントを書く" });
-        await form.waitFor();
+        await answer.getByRole("button", { name: "返信" }).click();
+        const form = inputPanel(page);
+        const text = form.getByRole("textbox", { name: "コメントの本文" });
+        await text.waitFor();
+        // The tab's text takes the focus as the input opens: the key is its.
+        await page.waitForFunction(
+          (el) => el === document.activeElement,
+          await text.elementHandle(),
+        );
         expect(await form.getByRole("button", { name: "削除", exact: true }).count()).toBe(0);
         let asked = false;
         page.once("dialog", (dialog) => {

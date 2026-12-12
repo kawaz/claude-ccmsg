@@ -278,22 +278,38 @@ export function SessionView({
   // outlives the Status panel, which goes while the session's old process is
   // gone and the resumed one has not come back.
   const restart = useSessionRestart(sid, (target, ask) => ws.sessionRestart(target, ask));
+  // The session's input (SessionInputComposer) is there while the session is
+  // alive: among the peers (connected to ccmsg) or among the agents' rows
+  // (its process runs, ccmsg not started).
+  const hasInput = !!peer || !!agentForSid;
+  // What the session's input writes a comment on and what its 💬 filter
+  // selects, for its Timeline, its Files and its input alike (DR-0062 §3,
+  // §12).
+  const commentHost = useSessionCommentsState(peer?.repo_root ?? peer?.cwd, peer?.cwd, hasInput);
+  const letGoOfComment = commentHost.setWriting;
   // The composer's open is its own state; what in the Timeline asks for it
   // (まとめて許可 on a permit bubble, DR-0040 §7) reaches it through this request,
-  // with the text to put into an empty textarea. The callback keeps one
-  // identity so the context does not change per render.
+  // with the text to put into an empty textarea. What is asked for is the
+  // main tab's, so the comment tab lets go of what it writes on. The callback
+  // keeps one identity so the context does not change per render.
   const [composerOpenRequest, setComposerOpenRequest] = useState<ComposerOpenRequest>({
     seq: 0,
   });
   const openComposer = useCallback(
-    (fill: string) => setComposerOpenRequest((prev) => ({ seq: prev.seq + 1, fill })),
-    [],
+    (fill: string) => {
+      letGoOfComment(null);
+      setComposerOpenRequest((prev) => ({ seq: prev.seq + 1, fill }));
+    },
+    [letGoOfComment],
   );
   // The preview area's 直す (DR-0062 §15): the composer opens with the queued
   // draft to change.
   const editDraft = useCallback(
-    (draft: PromptDraftRecord) => setComposerOpenRequest((prev) => ({ seq: prev.seq + 1, draft })),
-    [],
+    (draft: PromptDraftRecord) => {
+      letGoOfComment(null);
+      setComposerOpenRequest((prev) => ({ seq: prev.seq + 1, draft }));
+    },
+    [letGoOfComment],
   );
   // A session nothing here says the transcript of — no peer, no agents row, no
   // bookmark nor search hit (one that ended: its peer and agents row go with
@@ -401,9 +417,6 @@ export function SessionView({
   }, [peerCount]);
 
   const sessionStatus = slice.sessionStatus;
-  // The one comment form of the session and what its 💬 filter selects, for
-  // its Timeline and its Files alike (DR-0062 §3, §12).
-  const commentHost = useSessionCommentsState(peer?.repo_root ?? peer?.cwd, peer?.cwd);
 
   return (
     <AppContext.Provider value={app}>
@@ -519,12 +532,13 @@ export function SessionView({
            * 動いている)。入力はセッションの hooks module が受けるので、subscribe
            * の有無は関係しない。どちらにも居ない sid (bookmarked / 仮想閲覧の死んだ
            * セッション) は宛先が存在しないのでガードのまま。 */}
-          {peer || agentForSid ? (
+          {hasInput ? (
             <SessionInputComposer
               sid={sid}
               openRequest={composerOpenRequest}
               timelineAgentId={agent?.agentId ?? null}
               hidden={tab === "terminal"}
+              active={active}
             />
           ) : null}
         </main>

@@ -7,7 +7,7 @@
 // The controls do not take the focus at all, rather than taking it and giving
 // it back (which puts the keyboard away and brings it out again): a press
 // that starts on one while the textarea has the focus takes no default, so no
-// focus moves (as the selection toolbar's buttons do, comment-quotes.tsx).
+// focus moves.
 // A press from the keyboard (Tab to it, Enter / Space) or from assistive
 // technology starts no pointer, and goes as before; a press while the
 // textarea did not have the focus moves it as before, and not to the
@@ -19,11 +19,10 @@
 // gets the focus and the caret it had back, if it had them when the choice
 // opened.
 //
-// Tab and Shift+Tab in the FAB's box and the comment form stop at the
-// textarea and the split button's chosen side alone, and go round between the
-// two: the box's other controls (📎, the clipboard, md |
-// source, effort, ✕, ...) take no Tab stop, and are pressed with a pointer as
-// before.
+// Tab and Shift+Tab in the FAB's box stop at the textarea and the split
+// button's chosen side alone, and go round between the two: the box's other
+// controls (the tabs, 📎, the clipboard, md | source, effort, ✕, ...) take no
+// Tab stop, and are pressed with a pointer as before.
 import { createContext } from "preact";
 import { useContext, useRef } from "preact/hooks";
 
@@ -37,7 +36,7 @@ function focused(element: HTMLElement | null): boolean {
 }
 
 /** The capturing `onPointerDownCapture` / `onMouseDownCapture` of an input
- * box (the FAB's panel, the comment form): a press on any button of the box
+ * box (the FAB's panel): a press on any button of the box
  * while its textarea has the focus takes no default, so the focus stays and
  * a phone's keyboard stays out (a tap that takes the focus puts the keyboard
  * away and moves the screen, causing the second tap of a double tap to miss).

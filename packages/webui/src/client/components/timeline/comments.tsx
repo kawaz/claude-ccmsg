@@ -1,27 +1,25 @@
 // The comments of a session's Timeline (DR-0062 §3, §12, §13): the 返信
-// button of a bubble and the form it opens (floating over the Timeline, not
-// among its items), the 💬 of an item with comments, the bubble of a comment
-// (sent, or not and marked so), the ✔️ / ✅ of a thread, the ✔️既読 / ✅既読 of
-// a response (DR-0068 §6), and the 💬 filter's head (what it shows, and
-// 全部送信).
+// button of a bubble (it opens the session's input on its comment tab), the
+// 💬 of an item with comments, the bubble of a comment (sent, or not and
+// marked so), the ✔️ / ✅ of a thread, the ✔️既読 / ✅既読 of a response
+// (DR-0068 §6), and the 💬 filter's head (what it shows, and 全部送信).
 //
 // What a comment is on (its anchor) is the item's: the item provides it
 // (CommentTargetContext) and the bubble's 返信 reads it, so the bubbles take
-// no prop for it. What the Timeline holds of the session's comments, and the
-// one form open, are the Timeline's (TimelineCommentsContext).
+// no prop for it. What the Timeline holds of the session's comments, and
+// what the input's comment tab writes on, are the Timeline's
+// (TimelineCommentsContext).
 import type { ComponentChildren } from "preact";
-import { useCallback, useContext, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useContext, useLayoutEffect, useState } from "preact/hooks";
 import { useSyncExternalStore } from "preact/compat";
 import {
   attachmentLinkedText,
   commentBlockOf,
   commentFileOf,
   type AgentReply,
-  type CommentAddAnchor,
   type CommentBlock,
   type CommentRecord,
   type QueueSendItem,
-  type ReplyOf,
   type UserComment,
 } from "@ccmsg/protocol";
 import { useApp } from "../../context.ts";
@@ -38,10 +36,7 @@ import {
   type CommentShow,
   type CommentShowKey,
   recordQuoteOf,
-  replyLost,
-  sendResultText,
   sendResultsText,
-  stockedItems,
   type ItemCommentOn,
   threadLastCid,
   threadOpenOf,
@@ -50,54 +45,29 @@ import {
   threadRootOf,
   threadResolved,
 } from "../../comment-view.ts";
-import { isPanelDragHandle, useDraggable, usePlacedNear } from "../../useDraggable.ts";
 import { useResettableState } from "../../useKeyedState.ts";
-import { shouldSendOnKeyDown } from "../composer-keydown.ts";
 import { StackedLabels } from "../StackedLabels.tsx";
-import { boxAttachmentsOf, hasPendingUpload, keptAttachmentsOf } from "../composer-attachments.ts";
-import { AttachFileButton, ComposerAttachments } from "../ComposerAttachments.tsx";
-import {
-  ComposeTabCycleContext,
-  ComposeTextareaContext,
-  keepComposeFocusIn,
-  tabWithinCompose,
-} from "../compose-focus.ts";
-import { ComposePreview, ComposeViewTabs, useComposeView } from "../ComposePreview.tsx";
-import { PasteButton } from "../PasteButton.tsx";
-import { SendSplitButton, type SendMode } from "../SendSplitButton.tsx";
-import {
-  useAttachmentBox,
-  useAttachmentInput,
-  type AttachmentBoxContent,
-} from "../useAttachmentInput.ts";
-import {
-  clearFormDraft,
-  hasFormDraft,
-  loadFormDraft,
-  saveFormDraft,
-  subscribeFormDrafts,
-} from "./comment-form-drafts.ts";
+import { sessionInputPanelId } from "../session-input.ts";
+import { hasTabDraft, subscribeTabDrafts } from "../tab-drafts.ts";
 import { BodyViewTabs } from "./bubbles.tsx";
 import { BubbleFooter } from "./BubbleFooter.tsx";
 import { UserWrittenText } from "./segments.tsx";
 import {
   CommentTargetContext,
+  ItemSelectedContext,
   SessionCommentsContext,
   TimelineCommentsContext,
   commentEditKey,
-  formNearOf,
-  writtenAnchorOf,
   type CommentTarget,
-  type OpenCommentForm,
+  type WrittenAnchor,
 } from "./comment-context.ts";
-import { QuoteMarks } from "./comment-quotes.tsx";
+import { QuoteMarks, REPLY_ROW_ON } from "./comment-quotes.tsx";
 import { TimelineFilterContext, TimelinePositionContext } from "./context.ts";
 
 export {
   CommentTargetContext,
   TimelineCommentsContext,
   type CommentTarget,
-  type OpenCommentForm,
   type TimelineComments,
 } from "./comment-context.ts";
 
@@ -106,13 +76,25 @@ export function itemCommentTarget(uuid: string, on: ItemCommentOn): CommentTarge
   return { key: `u:${uuid}`, anchor: { kind: "message", uuid, msg_start_with: on.msg_start_with } };
 }
 
-/** The 返信 of an item (DR-0062 §3): opens the form of a comment on the
- * whole item. Only the items a person answers in a thread carry it: the main
- * conversation's response, an agent's comment_reply, a ccmsg message, what
- * is told to a subagent or teammate and what it answers, and a comment of the
- * person's sent to the conversation (a reply to it adds to it). It is a row of
- * its own at the bottom of the bubble's body, the button at its right end,
- * always shown. Nothing where the item cannot be commented on.
+/** Why a comment cannot be written where the session has no input. */
+const NO_INPUT_TITLE = "このセッションには入力欄が無いので、コメントを書けない";
+
+/** The 返信 of an item (DR-0062 §3): opens the session's input on its
+ * comment tab, writing a comment on the whole item. Only the items a person
+ * answers in a thread carry it: the main conversation's response, a person's
+ * prompt, an agent's comment_reply, a ccmsg message, what is told to a
+ * subagent or teammate and what it answers, and a comment of the person's
+ * sent to the conversation (a reply to it adds to it). It is a row of its
+ * own at the bottom of the bubble's body, the button at its right end,
+ * always shown. Nothing where the item cannot be commented on. Where the
+ * session has no input, the button is there and cannot be pressed.
+ *
+ * The row's parent is the bubble's region (comment-quotes.tsx), and the row
+ * says what a comment on the bubble is by (its target's key). While the
+ * item around is the one selected in the Timeline, the row says the item can
+ * be commented on (the input's comment tab is offered it). While the input
+ * writes a comment on the whole bubble, the row is marked so and app.css
+ * marks the bubble.
  *
  * An agent's reply or a btw answer whose thread goes on further down, apart
  * from it, carries 「↓続きへ↓」 in the middle of the same row (§12).
@@ -128,9 +110,9 @@ export function itemCommentTarget(uuid: string, on: ItemCommentOn): CommentTarge
  * text would join what is selected and copied, and the body's text. The
  * name read out is its aria-label.
  *
- * While the form it opens is closed with something written in it kept
- * (comment-form-drafts.ts), 返信 shows so as the closed FAB with a draft
- * does: its colour and its bounce, and the FAB's title. */
+ * While something written on the item is kept and the input is not writing
+ * on it (tab-drafts.ts), 返信 shows so as the closed FAB with a draft does:
+ * its colour and its bounce, and the FAB's title. */
 export function CommentReplyRow({
   resolve,
   read,
@@ -140,36 +122,52 @@ export function CommentReplyRow({
 }) {
   const comments = useContext(TimelineCommentsContext);
   const target = useContext(CommentTargetContext);
+  const itemSelected = useContext(ItemSelectedContext);
   // The bubble's region (comment-quotes.tsx): the element this row is in.
   const [region, setRegion] = useState<Element | null>(null);
   const rowRef = useCallback((row: HTMLDivElement | null) => {
     setRegion(row?.parentElement ?? null);
   }, []);
-  const regions = comments?.regions;
   const sid = comments?.sid;
   const targetKey = target?.key;
   const drafted = useSyncExternalStore(
-    subscribeFormDrafts,
-    () => sid !== undefined && targetKey !== undefined && hasFormDraft(sid, targetKey),
+    subscribeTabDrafts,
+    () => sid !== undefined && targetKey !== undefined && hasTabDraft(sid, targetKey),
   );
+  // What the bubble is, as plain values: the target is a new object each
+  // render of the item.
+  const onCid = target?.anchor.kind === "comment" ? target.anchor.cid : undefined;
+  const onUuid = target?.anchor.kind === "message" ? target.anchor.uuid : undefined;
+  const onStart = target?.anchor.kind === "message" ? target.anchor.msg_start_with : undefined;
+  const offer = comments?.offerSelectedItem;
   useLayoutEffect(() => {
-    if (region === null || regions === undefined || target === null) return;
-    regions.set(region, target);
-    return () => {
-      if (regions.get(region) === target) regions.delete(region);
-    };
-  }, [region, regions, target]);
+    if (!itemSelected || offer === undefined || targetKey === undefined) return;
+    if (onCid !== undefined) {
+      return offer({ key: targetKey, anchor: { kind: "comment", cid: onCid } });
+    }
+    if (onUuid === undefined || onStart === undefined) return;
+    return offer({
+      key: targetKey,
+      anchor: { kind: "message", uuid: onUuid, msg_start_with: onStart },
+    });
+  }, [itemSelected, offer, targetKey, onCid, onUuid, onStart]);
   if (comments === null) return null;
   if (target === null) return resolve !== undefined ? <ThreadResolveRow cid={resolve} /> : null;
   // An agent's reply or a btw answer whose thread goes on apart from it: the
   // way to the person's next comment (§12「↓続きへ↓」).
   const next =
     target.anchor.kind === "comment" ? comments.continuationOf(target.anchor.cid) : undefined;
-  const expanded = comments.form?.target.key === target.key;
-  const waiting = drafted && !expanded;
+  const { writeOn } = comments;
+  const writingHere = comments.writing?.key === target.key;
+  const waiting = drafted && !writingHere;
   return (
     <>
-      <div class="tl-comment-reply-row" ref={rowRef}>
+      <div
+        class="tl-comment-reply-row"
+        ref={rowRef}
+        {...{ [REPLY_ROW_ON]: target.key }}
+        data-comment-writing={writingHere ? "" : undefined}
+      >
         {next !== undefined ? (
           <button
             type="button"
@@ -185,16 +183,18 @@ export function CommentReplyRow({
             type="button"
             class={waiting ? "tl-comment-reply tl-comment-reply-draft" : "tl-comment-reply"}
             aria-label="返信"
-            title={waiting ? "書きかけの下書きがあります" : "このバブルにコメントする"}
-            aria-haspopup="dialog"
-            aria-expanded={expanded}
-            onClick={(event) =>
-              comments.openForm(
-                target,
-                event.currentTarget,
-                formNearOf(event.currentTarget.getBoundingClientRect(), "reply"),
-              )
+            title={
+              writeOn === null
+                ? NO_INPUT_TITLE
+                : waiting
+                  ? "書きかけの下書きがあります"
+                  : "このバブルにコメントする"
             }
+            aria-haspopup="dialog"
+            aria-controls={sessionInputPanelId(comments.sid)}
+            aria-expanded={writingHere}
+            disabled={writeOn === null}
+            onClick={() => writeOn?.(target)}
           />
         </span>
       </div>
@@ -255,53 +255,16 @@ function useCommentSelected(
   return anchor !== undefined && commentSelected(comments?.selected ?? null, anchor, cid);
 }
 
-/** The comment form while one on a Timeline item, or on an unsent comment
- * being changed (its 編集 is in the 💬 filter), is open (DR-0062 §3): over
- * the Timeline, not among its items. A new one on a file is the Files tab's
- * (FileCommentFormFloat). */
-export function CommentFormFloat() {
-  const comments = useContext(TimelineCommentsContext);
-  const form = comments?.form ?? null;
-  if (comments === null || form === null || writtenAnchorOf(form)?.kind === "file") return null;
-  return (
-    <CommentFormFloatOf
-      sid={comments.sid}
-      form={form}
-      records={comments.records}
-      onClose={comments.closeForm}
-    />
-  );
-}
-
-/** The comment form `form`, floating over the tab it is opened in. A form on
- * another target is a new form, with what was written on that target before
- * (comment-form-drafts.ts). */
-export function CommentFormFloatOf({
-  sid,
-  form,
-  records,
-  onClose,
-}: {
-  sid: string;
-  form: OpenCommentForm;
-  records: ReadonlyMap<string, CommentRecord>;
-  onClose: () => void;
-}) {
-  return (
-    <CommentForm key={form.target.key} sid={sid} form={form} records={records} onClose={onClose} />
-  );
-}
-
-/** What the comment being written is on, as the form's head: the start of
- * the message, the cid it replies to and the start of that comment, or the
- * file and its lines. The form is not next to it, so the head says it. A
- * comment at the moment of the conversation (the FAB's btw, changed by its
- * 編集) says nothing more. */
-function CommentFormOn({
+/** What the comment being written is on, as the head of the input's comment
+ * tab: the start of the message, the cid it replies to and the start of that
+ * comment, or the file and its lines. The input is not next to it, so the
+ * head says it. A comment at the moment of the conversation (the main tab's
+ * btw, changed by its 編集) says nothing more. */
+export function CommentWritingOn({
   anchor,
   records,
 }: {
-  anchor: CommentAddAnchor;
+  anchor: WrittenAnchor | { kind: "timing" };
   records: ReadonlyMap<string, CommentRecord>;
 }) {
   const quote =
@@ -321,382 +284,6 @@ function CommentFormOn({
       {anchor.kind === "file" ? <span class="tl-comment-kind">{commentFileOf(anchor)}</span> : null}
       {quote !== undefined && quote !== "" ? <q class="tl-comment-quote">{quote}</q> : null}
       {chosen !== undefined ? <q class="tl-comment-chosen">{chosen}</q> : null}
-    </div>
-  );
-}
-
-/** The form of a new comment (DR-0062 §3): what it is on, the text, its
- * attachments (📎, a paste or a drop, the FAB's box's parts), the FAB's pill
- * of btw and 後で (kept nowhere: both off, the comment sent now, unless
- * opened from a choice's btw) and 送る / btw / 後で, in a panel floating over
- * the Timeline as the session's input is (SessionInputComposer): near what it
- * was opened from (usePlacedNear: its top at the 返信's top or at the text
- * chosen's bottom, going up when it does not fit), staying there as the Timeline scrolls
- * under it, moved by dragging its margin. Opening it focuses the text without scrolling anything. ⌘+Enter
- * (Ctrl+Enter) does the same as the button; ✕ and Esc close it, and closing
- * gives the focus back to the button that opened it. Closed, what it holds is
- * kept for its target while the page is open (comment-form-drafts.ts): opened
- * on the same target again, it goes on from there; closed empty, nothing is
- * kept; a comment kept from it forgets it. It closes once the comment is
- * kept (and, unless 後で, put in the session or asked of a fork). Otherwise it stays with
- * the text and says why: a refusal (nothing kept), a comment kept and not
- * sent (it waits in the 💬 filter), or no answer (it may be kept). The last
- * two hold the text they were asked with, so the same comment is not made
- * twice from the form. A click outside does not close it (the person reads
- * and scrolls the Timeline while writing). ⌘+Enter with no text closes it.
- *
- * Opened by an unsent comment's 編集 (DR-0062 §3, §13), the same form changes
- * that comment: its text and attachments in the box, 後で chosen, and the kept one changed (`comment_update`, its cid kept): 後で keeps
- * it unsent (a btw stays a btw), 送る sends it last after everything stocked
- * as a new one's 送る does, btw asks it of a fork now. 削除, left of the split
- * button, takes it back once `window.confirm` says so, as ⌘+Enter with no
- * text does; it takes no focus (no Tab stop, a press leaves the focus where
- * it is). What it holds is not kept when it closes: opened again, it starts
- * from the comment. */
-function CommentForm({
-  sid,
-  form,
-  records,
-  onClose,
-}: {
-  sid: string;
-  form: OpenCommentForm;
-  records: ReadonlyMap<string, CommentRecord>;
-  onClose: () => void;
-}) {
-  const { ws, store } = useApp();
-  const { target } = form;
-  // The unsent comment being changed (its 編集), as it was when opened;
-  // undefined for a new comment.
-  const changed = "comment" in target ? target.comment : undefined;
-  const anchor = "comment" in target ? target.comment.anchor : target.anchor;
-  // What was written on this target before and closed goes on (DR-0062 §3);
-  // a comment being changed starts from what it holds.
-  const box = useAttachmentBox(() =>
-    changed !== undefined
-      ? { text: changed.body, attachments: boxAttachmentsOf(changed.attachments ?? []) }
-      : (loadFormDraft(sid, target.key) ?? { text: "", attachments: [] }),
-  );
-  const body = box.text;
-  // Each edit is kept as the target's draft while the form is open: an
-  // upload that ends after the form closed is not (the draft is what the
-  // form showed). A comment being changed keeps none.
-  const live = useRef(true);
-  useLayoutEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
-  const boxEdit = box.edit;
-  const keepsDraft = changed === undefined;
-  const edit = useCallback(
-    (next: AttachmentBoxContent) => {
-      boxEdit(next);
-      if (live.current && keepsDraft) saveFormDraft(sid, target.key, next);
-    },
-    [boxEdit, keepsDraft, sid, target.key],
-  );
-  // btw (DR-0062 §14) asks a fork now, not the session; 後で keeps the
-  // comment unsent (it waits in the 💬 filter). A new btw is never kept
-  // unsent. A comment being changed opens with 後で.
-  const [mode, setMode] = useState<SendMode>(() => ("comment" in target ? "later" : "now"));
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  // The text and files a comment was made with (or may have been, no answer
-  // coming): not asked for again as they stand.
-  const [madeWith, setMadeWith] = useState<string | null>(null);
-  const kept = keptAttachmentsOf(box.attachments);
-  const contentKey = JSON.stringify([body, kept]);
-  const held = madeWith !== null && contentKey === madeWith;
-  const uploading = hasPendingUpload(box.attachments);
-  const empty = body.trim() === "";
-  // The version of the comment being changed the person has in front of
-  // them: the record as it stands (a send of it that did not go puts it back
-  // at a new version).
-  const shown = changed === undefined ? undefined : records.get(changed.cid);
-  const seenUpdatedAt = shown?.author === "user" ? shown.updated_at : (changed?.updated_at ?? "");
-  const drag = useDraggable({ handleFilter: isPanelDragHandle });
-  // By what it was opened from, before it is first drawn (DR-0062 §3): over
-  // the 返信 (tops lined up, right ends lined up), or just under the text
-  // chosen (its top at the choice's bottom, left ends lined up).
-  const fromReply = form.near.from === "reply";
-  const placeRef = usePlacedNear({
-    drag,
-    near: form.near,
-    cover: fromReply,
-    align: fromReply ? "right" : "left",
-    // Within the session's screen: the tab's content, not over the sidebar.
-    within: (el) => el.closest(".session-tab-panel"),
-  });
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  // 本文の md | source (ComposePreview.tsx)。閉じると unmount されるので、
-  // 開き直したフォームは source から。
-  const view = useComposeView();
-  const attachLocked = useCallback(() => busy, [busy]);
-  const attach = useAttachmentInput({
-    textareaRef: inputRef,
-    content: box.content,
-    edit,
-    locked: attachLocked,
-    text: body,
-  });
-  useLayoutEffect(() => {
-    inputRef.current?.focus({ preventScroll: true });
-  }, []);
-  const close = () => {
-    const opener = form.opener;
-    onClose();
-    if (opener?.isConnected) opener.focus({ preventScroll: true });
-  };
-  /** Send everything stocked with `comment` last (DR-0062 §11): the unsent
-   * comments and the FAB's queued drafts in the order written, then it. What
-   * came of `comment` in words, null when the session took it in. */
-  async function sendWithStocked(comment: UserComment): Promise<string | null> {
-    const state = store.getState();
-    const items: QueueSendItem[] = [
-      ...stockedItems(
-        state.comments.get(sid)?.values() ?? [],
-        state.promptDrafts.get(sid)?.values() ?? [],
-      ).filter((item) => item.kind !== "comment" || item.cid !== comment.cid),
-      { kind: "comment", cid: comment.cid, seen_updated_at: comment.updated_at },
-    ];
-    let reply: ReplyOf<"queue_send">;
-    try {
-      reply = await ws.queueSend(sid, items);
-    } catch {
-      return NOT_CONNECTED_TEXT;
-    }
-    if (!reply.ok) return commentErrorText("send", reply.error);
-    const own = reply.results.find(
-      (result) => result.kind === "comment" && result.id === comment.cid,
-    );
-    return own === undefined ? null : sendResultText(own);
-  }
-  /** Ask the btw `comment` of a fork now (DR-0062 §14): what came of it in
-   * words, null when it was asked. */
-  async function askBtw(comment: UserComment): Promise<string | null> {
-    let reply: ReplyOf<"queue_send">;
-    try {
-      reply = await ws.queueSend(sid, [
-        { kind: "comment", cid: comment.cid, seen_updated_at: comment.updated_at },
-      ]);
-    } catch {
-      return NOT_CONNECTED_TEXT;
-    }
-    if (!reply.ok) return commentErrorText("send", reply.error);
-    const [result] = reply.results;
-    return result === undefined ? null : sendResultText(result);
-  }
-  /** Keep what the form holds: a new comment (`comment_add`, asked of a fork
-   * now when btw), or the change of the one opened (`comment_update`; 後で
-   * leaves whether it is a btw as it is, btw asks it now). Then, for 送る,
-   * send it after everything stocked. It closes once nothing is left to say;
-   * otherwise it says why and stays. */
-  async function submit() {
-    if (busy || held || uploading || empty) return;
-    // 送ったら書く側に戻す (送れずにフォームが残る時も、直すのは source で)。
-    view.reset();
-    setBusy(true);
-    setFailure(null);
-    try {
-      let comment: UserComment;
-      // What came of asking a btw, null when asked (or not a btw).
-      let asked: string | null = null;
-      if (!("comment" in target)) {
-        const reply = await ws.commentAdd(sid, {
-          anchor: target.anchor,
-          body,
-          btw: mode === "btw",
-          attachments: kept,
-          sendNow: mode === "btw",
-        });
-        if (!reply.ok) {
-          if (replyLost(reply.error)) setMadeWith(contentKey);
-          setFailure(commentErrorText("add", reply.error));
-          return;
-        }
-        // Kept: what was written is a comment now, not this target's draft.
-        clearFormDraft(sid, target.key);
-        comment = reply.comment;
-        asked = reply.outcome === undefined ? null : sendResultText(reply.outcome);
-      } else {
-        const reply = await ws.commentUpdate(
-          sid,
-          target.comment.cid,
-          seenUpdatedAt,
-          body,
-          kept,
-          mode === "later" ? undefined : mode === "btw",
-        );
-        if (!reply.ok) {
-          if (replyLost(reply.error)) setMadeWith(contentKey);
-          setFailure(commentErrorText("update", reply.error));
-          return;
-        }
-        comment = reply.comment;
-        if (mode === "btw") asked = await askBtw(comment);
-      }
-      // A plain 送る sends the comment after everything stocked (DR-0062 §3,
-      // §11); a btw is asked alone, now (§14).
-      const notSent = mode === "now" ? await sendWithStocked(comment) : asked;
-      if (notSent === null) {
-        close();
-        return;
-      }
-      setMadeWith(contentKey);
-      setFailure(`保存した。送信は: ${notSent}`);
-    } catch {
-      setFailure(NOT_CONNECTED_TEXT);
-    } finally {
-      setBusy(false);
-    }
-  }
-  /** 削除 of the comment being changed: taken back once the person says so. */
-  async function remove() {
-    if (busy || changed === undefined) return;
-    if (!window.confirm("このコメントを削除しますか？")) return;
-    setBusy(true);
-    setFailure(null);
-    try {
-      const reply = await ws.commentDelete(sid, changed.cid, seenUpdatedAt);
-      if (reply.ok) {
-        close();
-        return;
-      }
-      setFailure(commentErrorText("delete", reply.error));
-    } catch {
-      setFailure(NOT_CONNECTED_TEXT);
-    } finally {
-      setBusy(false);
-    }
-  }
-  /** ⌘+Enter (Ctrl+Enter) in the text: with no text, a comment being changed
-   * is taken back as 削除 does, and a new one, with nothing to take back,
-   * closes; otherwise the chosen side runs. */
-  function run() {
-    if (busy) return;
-    if (!empty) void submit();
-    else if (changed !== undefined) void remove();
-    else close();
-  }
-  const split = (
-    <SendSplitButton
-      chosen={mode}
-      offered
-      runnable={!held && !uploading && !empty}
-      busy={busy}
-      onChoose={setMode}
-      onRun={() => void submit()}
-      runNote={uploading ? "アップロード中..." : undefined}
-      runTitle={held ? "この本文のコメントは保存済み (または保存されたか分からない)" : undefined}
-    />
-  );
-  // A tap on the form's buttons keeps the text's focus (compose-focus.ts).
-  const keepTextareaFocus = keepComposeFocusIn(inputRef);
-  return (
-    <div
-      class="tl-comment-float"
-      role="dialog"
-      aria-label="コメントを書く"
-      aria-busy={busy}
-      ref={placeRef}
-      onPointerDown={drag.onPointerDown}
-      onPointerDownCapture={keepTextareaFocus}
-      onMouseDownCapture={keepTextareaFocus}
-      style={drag.style}
-      onKeyDown={(event) => {
-        // Tab goes between the text and the split button alone (compose-focus.ts).
-        tabWithinCompose(event, event.currentTarget, inputRef.current);
-        // While a word is being converted, Esc is the IME's (it undoes the
-        // conversion), not the form's.
-        if (event.key !== "Escape" || event.isComposing || busy) return;
-        event.preventDefault();
-        close();
-      }}
-    >
-      <header class="tl-comment-float-header">
-        <CommentFormOn anchor={anchor} records={records} />
-        <button
-          type="button"
-          class="composer-panel-close"
-          onClick={close}
-          disabled={busy}
-          tabIndex={-1}
-          title="閉じる"
-          aria-label="コメントのフォームを閉じる"
-        >
-          ✕
-        </button>
-      </header>
-      <form class="tl-comment-form" aria-label="コメント">
-        <ComposeTabCycleContext.Provider value>
-          <ComposeTextareaContext.Provider value={inputRef}>
-            <div
-              class="compose-frame"
-              data-compose-view={view.source ? undefined : "md"}
-              ref={view.frameRef}
-            >
-              <textarea
-                ref={inputRef}
-                class="tl-comment-input"
-                aria-label="コメントの本文"
-                placeholder="コメント… (⌘+Enter で保存)"
-                value={body}
-                rows={3}
-                onInput={(event) =>
-                  edit({
-                    text: event.currentTarget.value,
-                    attachments: box.content.current.attachments,
-                  })
-                }
-                onKeyDown={(event) => {
-                  if (shouldSendOnKeyDown(event)) {
-                    event.preventDefault();
-                    run();
-                  }
-                }}
-                onPaste={attach.onPaste}
-                onDragOver={attach.onDragOver}
-                onDrop={attach.onDrop}
-              />
-              {view.source ? null : <ComposePreview text={body} attachments={box.attachments} />}
-            </div>
-            <ComposerAttachments
-              attachments={box.attachments}
-              onRemove={attach.removeAttachment}
-              disabled={busy}
-            />
-            <div class="tl-comment-form-row">
-              <AttachFileButton onFiles={attach.attachFiles} disabled={busy} />
-              <PasteButton view={view} onFiles={attach.attachFiles} disabled={busy} />
-              <ComposeViewTabs view={view} />
-              {changed === undefined ? (
-                split
-              ) : (
-                // 削除 goes with the split button, just left of it, onto the
-                // next line with it when the row is too narrow.
-                <span class="tl-comment-run">
-                  <button
-                    type="button"
-                    class="tl-comment-delete"
-                    tabIndex={-1}
-                    disabled={busy}
-                    // No focus from a press, wherever the focus is (the form's
-                    // capture above keeps the text's only while it has it).
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => void remove()}
-                  >
-                    削除
-                  </button>
-                  {split}
-                </span>
-              )}
-            </div>
-            {failure !== null ? <p class="tl-comment-failure">{failure}</p> : null}
-          </ComposeTextareaContext.Provider>
-        </ComposeTabCycleContext.Provider>
-      </form>
     </div>
   );
 }
@@ -936,8 +523,8 @@ function ReadMarkToggle({ sid, uuid }: { sid: string; uuid: string }) {
 }
 
 /** The buttons of a person's comment drawn from its record (DR-0062 §11,
- * §13): one not sent is opened in the comment form to change, send or take
- * back (編集); one not known to have arrived is made unsent again or taken as sent (下書きに戻す / 送った扱いにする). Buttons only: the
+ * §13): one not sent is opened in the input's comment tab to change, send or
+ * take back (編集); one not known to have arrived is made unsent again or taken as sent (下書きに戻す / 送った扱いにする). Buttons only: the
  * bubble says nothing of its state. A refusal says why and keeps the
  * comment. */
 function CommentActions({ comment }: { comment: UserComment }) {
@@ -979,14 +566,11 @@ function CommentActions({ comment }: { comment: UserComment }) {
               type="button"
               class="tl-comment-edit"
               aria-haspopup="dialog"
-              aria-expanded={comments.form?.target.key === editKey}
-              onClick={(event) =>
-                comments.openForm(
-                  { key: editKey, comment },
-                  event.currentTarget,
-                  formNearOf(event.currentTarget.getBoundingClientRect(), "reply"),
-                )
-              }
+              aria-controls={sessionInputPanelId(comments.sid)}
+              aria-expanded={comments.writing?.key === editKey}
+              disabled={comments.writeOn === null}
+              title={comments.writeOn === null ? NO_INPUT_TITLE : undefined}
+              onClick={() => comments.writeOn?.({ key: editKey, comment })}
             >
               編集
             </button>
@@ -1019,7 +603,7 @@ function CommentActions({ comment }: { comment: UserComment }) {
  * Drawn from the transcript's block once its row is there, and
  * from its record before, as it is when not sent (the 💬 filter's): the same
  * bubble, marked unsent (its green a shade off, and named so), with 編集
- * (the comment form, CommentForm). A block whose cid the daemon has no record of is drawn alone:
+ * (the input's comment tab), and marked while the tab changes it. A block whose cid the daemon has no record of is drawn alone:
  * there is no comment to reply to or thread to resolve (the item gives it no
  * target). */
 export function CommentBubble({
@@ -1053,6 +637,10 @@ export function CommentBubble({
   const selected = useCommentSelected(comment?.anchor, cid);
   // Drawn from the record while not sent; the transcript's block is sent.
   const unsent = block === undefined && comment?.status === "draft";
+  // A quote is chosen in the text of a comment that takes a reply: its 返信
+  // row makes the bubble a region (comment-quotes.tsx).
+  const repliable = comment !== undefined && repliableComment(comment);
+  const changing = comments?.writing?.key === commentEditKey(cid);
   return (
     <div
       class="tl-bubble tl-bubble-right tl-bubble-comment"
@@ -1060,6 +648,7 @@ export function CommentBubble({
       data-unsent={unsent ? "" : undefined}
       data-resolved={resolved ? "" : undefined}
       data-comment-selected={selected ? "" : undefined}
+      data-comment-writing={changing ? "" : undefined}
       {...(unsent ? { role: "group", "aria-label": "未送信のコメント" } : {})}
     >
       <div class="tl-bubble-body">
@@ -1068,10 +657,10 @@ export function CommentBubble({
           <blockquote class="tl-comment-selection">{selection}</blockquote>
         ) : null}
         <div class="tl-comment-body">
-          <UserWrittenText text={body} source={source} commentText />
+          <UserWrittenText text={body} source={source} commentText={repliable} />
         </div>
         {block === undefined && comment !== undefined ? <CommentActions comment={comment} /> : null}
-        {comment === undefined ? null : repliableComment(comment) ? (
+        {comment === undefined ? null : repliable ? (
           <CommentReplyRow resolve={cid} />
         ) : comment.status === "draft" ? null : (
           // Not sent (a draft): nothing to resolve yet.
@@ -1242,15 +831,24 @@ export function CommentsFilterHead({
  * (CommentTargetContext), none while `target` is undefined. The provider is
  * there either way, so the item's elements stay the same ones when its
  * target comes or goes (the comments' records arriving after its row): a
- * position landed on and held (usePositionPin) is not let go. */
+ * position landed on and held (usePositionPin) is not let go. The item
+ * itself says whether it is the one selected in the Timeline (`selected`);
+ * a scope inside an item leaves that as the item said. */
 export function CommentTargetScope({
   target,
+  selected,
   children,
 }: {
   target: CommentTarget | undefined;
+  selected?: boolean;
   children: ComponentChildren;
 }) {
-  return (
+  const scope = (
     <CommentTargetContext.Provider value={target ?? null}>{children}</CommentTargetContext.Provider>
+  );
+  return selected === undefined ? (
+    scope
+  ) : (
+    <ItemSelectedContext.Provider value={selected}>{scope}</ItemSelectedContext.Provider>
   );
 }

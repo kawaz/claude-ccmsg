@@ -65,9 +65,9 @@ export function commentOnOfCcmsg(message: CcmsgMessage): ItemCommentOn {
   return itemOn(message.msg);
 }
 
-/** What a comment on the main conversation's response is on (DR-0062 §2):
- * the start of its text. */
-export function commentOnOfResponse(line: TurnLine): ItemCommentOn {
+/** What a comment on a message of the main conversation (a response, a
+ * person's prompt) is on (DR-0062 §2): the start of its text. */
+export function commentOnOfMessage(line: TurnLine): ItemCommentOn {
   return itemOn(lineText(line));
 }
 
@@ -548,8 +548,8 @@ export function commentItemShown(show: CommentShow, item: CommentItemKind): bool
 /** Everything a send takes along (DR-0062 §11): the
  * comments not sent (`draft`) and the FAB's drafts queued, in the order
  * written, each at the version seen. A btw comment is not one of them: it
- * goes to a fork, not to the session. The FAB's 送る, the comment form's 送る
- * and the 💬 filter's 全部送信 all send these. */
+ * goes to a fork, not to the session. The main tab's 送る, the comment tab's
+ * 送る and the 💬 filter's 全部送信 all send these. */
 export function stockedItems(
   records: Iterable<CommentRecord>,
   drafts: Iterable<PromptDraftRecord>,

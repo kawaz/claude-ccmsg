@@ -18,6 +18,7 @@ import { FoldGuide, FoldSummary } from "./folds.tsx";
 import { BashRunCard } from "./tools.tsx";
 import { AgentCard } from "./agents.tsx";
 import { CommentReplyRow } from "./comments.tsx";
+import { useQuotableMark } from "./comment-quotes.tsx";
 import { type TranslationAvailability } from "./translation.ts";
 import { SegmentView } from "./segments.tsx";
 
@@ -61,10 +62,12 @@ function SystemMessageRichView({
   ts: string | null;
   translationAvailability: TranslationAvailability;
 }) {
+  // A subagent's answer's fields are what a quote is chosen in (DR-0062 §2).
+  const quotable = useQuotableMark(rich.display === "fields");
   switch (rich.display) {
     case "fields":
       return (
-        <div class="tl-sysmsg-fields" data-comment-text="">
+        <div class={`tl-sysmsg-fields${quotable.mark}`} {...quotable.attributes}>
           {rich.heading === null && rich.fields.length === 0 ? (
             <span class="tl-empty-turn">(フィールドなし)</span>
           ) : (

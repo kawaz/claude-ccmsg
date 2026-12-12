@@ -5,7 +5,7 @@
 // 並べ、× ボタンで onRemove を呼ぶ。upload 進行中は取り消しできる (取り消せば
 // 本文からも placeholder が消える — 実処理は useAttachmentInput)。onRemove が
 // 無ければ並べるだけ (直していない未送信のコメントのカード)。
-// 添付のボタン (📎) も置く: FAB の入力とコメントのフォームが同じものを使う。
+// 添付のボタン (📎) も置く: 入力パネルのどのタブの欄も同じものを使う。
 import { useRef } from "preact/hooks";
 import {
   useComposeControlTabIndex,

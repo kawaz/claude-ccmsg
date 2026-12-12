@@ -304,13 +304,11 @@
   /* PC / iPad では 24rem は狭すぎるため広めの既定幅にする。
    * スマホ幅は 720px breakpoint (下の @media) で画面幅いっぱいに広げる。 */
   --composer-panel-width: min(40rem, calc(100vw - 4rem));
-  /* 右下の入力欄とコメントのフォームの右端の余白。FAB と同じ。 */
+  /* 右下の入力欄の右端の余白。FAB と同じ。 */
   --composer-panel-right: var(--composer-fab-offset);
   /* 入力欄の既定の高さ。右下の入力欄 (.session-input-textarea) は 7rem に
-   * PC で 3 行、スマホで 1 行を足し、コメント欄 (.tl-comment-input) は 3 行に
-   * 同じだけ足す (1 行 = lh)。 */
+   * PC で 3 行、スマホで 1 行を足す (1 行 = lh)。 */
   --session-input-min-height: calc(7rem + 3lh);
-  --comment-input-rows: 6;
   /* スプリッターの太さ。見える線は 1px で、残りは掴むための透明な padding
    * (#sidebar-splitter)。サイドバーの幅がこの値を足し込んで決まるので、
    * 太さは 1 か所に持つ。 */
@@ -333,11 +331,10 @@
 
 @media (max-width: 720px) {
   :root {
-    /* スマホ幅では入力欄とコメントフォームをコンテナ (#app) の幅いっぱいに広げる。 */
+    /* スマホ幅では入力欄をコンテナ (#app) の幅いっぱいに広げる。 */
     --composer-panel-width: 100%;
     --composer-panel-right: 0px;
     --session-input-min-height: calc(7rem + 1lh);
-    --comment-input-rows: 4;
   }
 
   /* 入力欄の下段 (📎・📋・md | source・effort・3 分割ボタン) が 390px 幅で
@@ -5754,13 +5751,8 @@ button.session-tab {
   display: none;
 }
 
-/* 右下の FAB と重なる幅の入力欄・コメントのフォームが開いている間は、FAB と同じく
- * 出さない。 */
-.session-view:has(
-    .session-tab-panel:not([hidden]) .tl-comment-float,
-    .session-input-panel:not([hidden])
-  )
-  .tl-bottom-pill {
+/* 右下の FAB と重なる幅の入力欄が開いている間は、FAB と同じく出さない。 */
+.session-view:has(.session-input-panel:not([hidden])) .tl-bottom-pill {
   display: none;
 }
 
@@ -8228,8 +8220,6 @@ a.tl-attachment-file-path {
  * iOS の WebKit では止まらない (WebKit bug 176454)。 */
 .session-input-panel,
 .session-input-panel *,
-.tl-comment-float,
-.tl-comment-float *,
 .modal-dialog,
 .modal-dialog * {
   overscroll-behavior: contain;
@@ -8273,7 +8263,7 @@ a.tl-attachment-file-path {
   line-height: 1;
   padding: var(--space-6);
   border-radius: 0.25rem;
-  /* 宛先ラベル (セッション入力欄のヘッダ) が長い時に潰されないよう縮小を禁じる。 */
+  /* 見出しのタブが幅を取っても潰されないよう縮小を禁じる。 */
   flex: none;
 }
 
@@ -8288,9 +8278,8 @@ a.tl-attachment-file-path {
  * 拡張するのはボタンの透明な疑似要素であり、そこの押下はボタンの押下として扱われる。
  * 不足分を両側に半分ずつ広げ、隣接する押下可能な要素・パネル外の手前で止める:
  *  - × の上はパネルの上 padding、下は次の子要素 (textarea の枠か編集中の帯) との
- *    gap まで。右はパネルの右 padding いっぱいまで広げる。左は止めない (宛先の
- *    名前が長い場合は名前の端に掛かる) が、宛先エージェントの select は × の
- *    範囲より手前に配置し、select の範囲は削らない
+ *    gap まで。右はパネルの右 padding いっぱいまで広げる。左は不足分だけ広げる
+ *    (見出しのタブは左端に寄っていて、× の範囲に掛からない)
  *  - 📎 と 📋 は操作行の gap の中央で分割し、📋 の右は md | source との gap の
  *    中央まで。📎 の左はパネルの左 padding まで広げて不足分を補う。上下は
  *    操作行内に収まる */
@@ -8312,11 +8301,6 @@ a.tl-attachment-file-path {
     right: calc(-1 * var(--space-9));
   }
 
-  .session-input-panel .session-input-agent {
-    position: relative;
-    z-index: 1;
-  }
-
   .session-input-panel .session-input-actions .composer-attach-btn::after {
     inset-block: min(0px, calc(50% - 1.125rem));
     inset-inline: max(calc(var(--space-8) / -2), min(0px, calc(50% - 1.125rem)));
@@ -8330,46 +8314,123 @@ a.tl-attachment-file-path {
   }
 }
 
-.session-input-panel-header code {
+/* 見出しのタブ (main | comment | agent、DR-0035 §1)。md | source と同じ連結の
+ * タブで、本文の上に置く時の下余白は持たない。見出しはパネルのドラッグ面だが、
+ * タブは押すもの。 */
+.session-input-tabs {
+  margin-bottom: 0;
+  cursor: default;
+}
+
+.session-input-tab {
+  position: relative;
+}
+
+/* 押せないタブ (.md-figure-tabs の押せないタブと同じ見せ方)。 */
+.session-input-tab.disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+/* comment のタブの 💬 (DR-0062 §3): 引用できる選択範囲がある間、タブの右上の角に
+ * 重ねて出す。場所を取らないので、出ても消えてもタブの並びは動かない。 */
+.session-input-tab-mark {
+  position: absolute;
+  top: -0.55rem;
+  right: -0.35rem;
+  font-size: 0.8rem;
+  line-height: 1;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 0.12s ease,
+    visibility 0.12s;
+}
+
+.session-input-tab-mark[data-on] {
+  visibility: visible;
+  opacity: 1;
+}
+
+/* comment のタブの頭 (DR-0062 §3): 何へのコメントかを 1 行で示す。指す先の冒頭の
+ * 文字は 1 行に収める (長い語でパネルを押し広げない)。タブを押して出る行なので、
+ * 短く浮かび上がらせる。 */
+.session-input-comment-on {
+  animation: session-input-box-in 0.12s ease-out;
+}
+
+@keyframes session-input-box-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.session-input-comment-on > .tl-comment-on {
+  margin-bottom: 0;
+}
+
+.session-input-comment-on .tl-comment-quote {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 選んだ文字 (引用へのコメント) はその下の段に、3 行までで切って出す (長い選択で
+ * 頭が伸びて本文の欄を押し下げない)。 */
+.session-input-comment-on .tl-comment-chosen {
+  flex-basis: 100%;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  padding-left: var(--space-4);
+  border-left: 3px solid var(--accent);
+  white-space: pre-wrap;
   color: var(--fg);
-  background: var(--bg-alt);
-  padding: 0 var(--space-4);
-  border-radius: 0.2rem;
 }
 
-/* 宛先 (AvatarLabel とエージェント選択 select の横並び)。長い repo 名は ellipsis で切る。 */
-.session-input-target {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-5);
-  min-width: 0;
+.tl-comment-chosen::before,
+.tl-comment-chosen::after {
+  content: none;
 }
 
-/* 宛先のエージェント (main か走行中の subagent、DR-0039 §6)。ヘッダはパネルの
- * ドラッグ面なので、select 自体は操作できるよう上の panel select 規則に乗る。
- * 長い subagent の説明はヘッダを押し広げず、select の幅の中で切る。 */
-.session-input-agent {
-  min-width: 0;
-  max-width: 14em;
-  font: inherit;
-  font-size: var(--font-size-sm);
-  cursor: pointer;
+/* 閉じた FAB の字 (+ と 💬、DR-0062 §3): 同じ場所に重ね、引用できる選択範囲が
+ * できた・無くなった時に短く入れ替える。 */
+.session-input-fab-mark > * {
+  transition:
+    opacity 0.12s ease,
+    visibility 0.12s;
 }
 
-/* subagent 宛ての時だけ入力欄の下に出す、足されるのは文脈で権限ではない旨。 */
+.session-input-fab-mark > :nth-child(2) {
+  font-size: 1.4rem;
+}
+
+.session-input-fab-mark[data-shown="0"] > :nth-child(2),
+.session-input-fab-mark[data-shown="1"] > :nth-child(1) {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-input-tab-mark,
+  .session-input-fab-mark > * {
+    transition: none;
+  }
+
+  .session-input-comment-on {
+    animation: none;
+  }
+}
+
+/* agent のタブの入力欄の下に出す、足されるのは文脈で権限ではない旨。 */
 .session-input-agent-note {
   margin: var(--space-4) 0 0;
   font-size: var(--font-size-sm);
   color: var(--fg-muted);
-}
-
-.session-input-target code {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* 名前側の箱 (背景 + padding) は AvatarLabel の gap の外側に足されない
-   * よう左 padding を絞る — 視覚上の間隔は .avatar-label の gap が正。 */
-  padding-left: var(--space-2);
 }
 
 .session-input-textarea {
@@ -9753,8 +9814,7 @@ a.tl-attachment-file-path {
   overflow-wrap: anywhere;
 }
 
-/* やめる and 保存 under a textarea, at its right end: the comment form's row
- * (.tl-comment-form-row, DR-0062), there on every device. */
+/* やめる and 保存 under a textarea, at its right end, there on every device. */
 .status-automode-edit-row {
   display: flex;
   flex-wrap: wrap;
@@ -12046,8 +12106,7 @@ circle.cache-ring-shape {
 }
 
 /* 切り替えのタブは操作の行の中に置くので、本文の上に置く時の下余白を持たない。 */
-:is(.session-input-actions, .tl-comment-form-row, .tl-comment-actions, .session-creator-compose-row)
-  > .tl-thinking-tabs {
+:is(.session-input-actions, .tl-comment-actions, .session-creator-compose-row) > .tl-thinking-tabs {
   margin-bottom: 0;
 }
 
@@ -12063,12 +12122,9 @@ circle.cache-ring-shape {
  * 伸ばし、操作の行 (フォームの中身の幅) からはみ出す時はブラウザが行の中へ
  * 寄せる (anchor-center の既定の寄せ)。行より広い時は折り返す。📋 は欄ごとに
  * あり同じ anchor の名前を持つので、名前の届く範囲を 📋 と並びの包みに閉じる。 */
-:is(
-  .session-input-actions,
-  .tl-comment-form-row,
-  .tl-comment-actions,
-  .session-creator-compose-row
-):has(> .compose-paste) {
+:is(.session-input-actions, .tl-comment-actions, .session-creator-compose-row):has(
+  > .compose-paste
+) {
   position: relative;
 }
 
@@ -12863,12 +12919,12 @@ select.sidebar-globals-userscript-state.is-disabled {
 .tl-item[data-folded]
   > .tl-bubble
   > .tl-bubble-body
-  > :is(.tl-search-unit, [data-comment-text], .tl-comment-body, .permit-content),
+  > :is(.tl-search-unit, .tl-ccmsg-msg, .tl-btw-answer-text, .tl-comment-body, .permit-content),
 .tl-item[data-folded]
   > .tl-btw
   > .tl-bubble:first-child
   > .tl-bubble-body
-  > :is(.tl-search-unit, [data-comment-text], .tl-comment-body, .permit-content),
+  > :is(.tl-search-unit, .tl-ccmsg-msg, .tl-btw-answer-text, .tl-comment-body, .permit-content),
 .tl-item[data-folded] > .say > .say-body {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -12879,13 +12935,13 @@ select.sidebar-globals-userscript-state.is-disabled {
 .tl-item[data-folded]
   > .tl-bubble
   > .tl-bubble-body
-  > :is(.tl-search-unit, [data-comment-text], .tl-comment-body, .permit-content)
+  > :is(.tl-search-unit, .tl-ccmsg-msg, .tl-btw-answer-text, .tl-comment-body, .permit-content)
   ~ *,
 .tl-item[data-folded]
   > .tl-btw
   > .tl-bubble:first-child
   > .tl-bubble-body
-  > :is(.tl-search-unit, [data-comment-text], .tl-comment-body, .permit-content)
+  > :is(.tl-search-unit, .tl-ccmsg-msg, .tl-btw-answer-text, .tl-comment-body, .permit-content)
   ~ *,
 .tl-item[data-folded]
   > .tl-bubble
@@ -13007,12 +13063,12 @@ select.sidebar-globals-userscript-state.is-disabled {
     .tl-item[data-folded][data-fold-motion="close"]
       > .tl-bubble
       > .tl-bubble-body
-      > :is(.tl-search-unit, [data-comment-text], .tl-comment-body, .permit-content),
+      > :is(.tl-search-unit, .tl-ccmsg-msg, .tl-btw-answer-text, .tl-comment-body, .permit-content),
     .tl-item[data-folded][data-fold-motion="close"]
       > .tl-btw
       > .tl-bubble:first-child
       > .tl-bubble-body
-      > :is(.tl-search-unit, [data-comment-text], .tl-comment-body, .permit-content),
+      > :is(.tl-search-unit, .tl-ccmsg-msg, .tl-btw-answer-text, .tl-comment-body, .permit-content),
     .tl-item[data-folded][data-fold-motion="close"] > .say > .say-body {
       display: block;
     }
@@ -13066,8 +13122,8 @@ select.sidebar-globals-userscript-state.is-disabled {
   content: "返信";
 }
 
-/* 書きかけを残して閉じたフォームの「返信」(DR-0062 §3): 閉じた FAB の下書きと
- * 同じ合図 (--warn の地と同じ跳ね、.composer-fab-draft)。跳ねの高さは FAB と
+/* 書きかけが残っていて、comment のタブが今そこに書いていない吹き出しの「返信」
+ * (DR-0062 §3): 閉じた FAB の下書きと同じ合図 (--warn の地と同じ跳ね、.composer-fab-draft)。跳ねの高さは FAB と
  * 同じく自身の高さ (約 1rem) の半分強。reduced-motion では色だけ。 */
 .tl-comment-reply.tl-comment-reply-draft {
   background: var(--warn);
@@ -13267,110 +13323,28 @@ button.tl-comment-label {
   content: "✅既読";
 }
 
-/* コメントフォーム (DR-0062 §3): TL 項目へ混ぜず .session-input-panel と同寸・同体裁で
- * TL 上に浮かせる。初回描画前に usePlacedNear が起動元の近くへ left / top を設定し、
- * ここの right / bottom は配置前の既定値かつ端余白の基準になる。キーボード表示中は
- * #app が可視領域へ縮むためキーボード上に留まり (visible-area.ts)、余白ドラッグで
- * 移動できる (useDraggable / isPanelDragHandle)。 */
-.tl-comment-float {
-  position: fixed;
-  right: max(var(--composer-panel-right), env(safe-area-inset-right));
-  bottom: max(var(--composer-fab-offset), env(safe-area-inset-bottom));
-  width: var(--composer-panel-width);
-  max-height: calc(100% - 2 * var(--composer-fab-offset));
-  overflow-y: auto;
-  box-sizing: border-box;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 0.6rem;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
-  padding: var(--space-9);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-  z-index: var(--z-composer);
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
+/* comment のタブで書いている相手 (DR-0062 §3): メッセージ全体へのコメントなら
+ * その吹き出しの縁を --accent で囲み、ゆっくり明滅させる (引用へのコメントなら
+ * 引用の範囲を下の範囲ハイライトで塗る)。選んだ位置 (.tl-position-selected) や
+ * 💬 のフィルタで選んだコメントの縁取りより前に出す。reduced-motion では明滅
+ * させない。 */
+.tl-lines :has(> .tl-comment-reply-row[data-comment-writing]),
+.tl-lines .tl-bubble[data-comment-writing] > .tl-bubble-body {
+  box-shadow: 0 0 0 3px var(--accent);
+  animation: comment-writing-pulse 0.8s ease-in-out infinite alternate;
 }
 
-/* 見ているタブの TL でフォームが開いている間、FAB とセッションの入力は画面から
- * 外す (フォームと重なりうるため)。unmount しないので書きかけ・開閉・位置は保たれ、
- * フォームを閉じると戻る。 */
-.session-view:has(.session-tab-panel:not([hidden]) .tl-comment-float)
-  :is(.session-input-fab, .session-input-panel) {
-  display: none;
+@keyframes comment-writing-pulse {
+  to {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
 }
 
-.tl-comment-float-header {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
-  cursor: grab;
-}
-
-.tl-comment-float-header > .tl-comment-on {
-  flex: 1;
-  min-width: 0;
-  margin-bottom: 0;
-}
-
-/* 指す先の冒頭の文字・引用は 1 行に収める (長い語でフォームを押し広げない)。 */
-.tl-comment-float-header .tl-comment-quote {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 選んだ文字 (範囲選択のコメント、DR-0062 §3) はその下の段に、3 行までで切って
- * 出す (長い選択でフォームの頭が伸びて本文の欄を押し下げない)。 */
-.tl-comment-float-header .tl-comment-chosen {
-  flex-basis: 100%;
-  min-width: 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  overflow: hidden;
-  padding-left: var(--space-4);
-  border-left: 3px solid var(--accent);
-  white-space: pre-wrap;
-  color: var(--fg);
-}
-
-.tl-comment-chosen::before,
-.tl-comment-chosen::after {
-  content: none;
-}
-
-/* 範囲選択の 💬 (SelectionToolbar・FileChoiceButtons、DR-0062 §3)。選択の両方の端の外
- * (始まりの行の上と終わりの行の下) に 1 つずつ置く (位置は JS 計算、44px 角)。
- * 文字は返信と同様に CSS content で描画し、z-index は浮いている物 (FAB・入力パネル・コメントの
- * フォーム等、--z-composer) より上で、重なっても押せる。一時的な操作メニュー (--z-menu) より下。 */
-.tl-comment-choice {
-  position: fixed;
-  z-index: calc(var(--z-composer) + 1);
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  font-size: var(--font-size-lg);
-  line-height: 1;
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
-  background: var(--bg);
-  color: var(--fg);
-  box-shadow: 0 2px 8px var(--elevation-shadow);
-  cursor: pointer;
-  user-select: none;
-  -webkit-user-select: none;
-  touch-action: manipulation;
-}
-
-.tl-comment-choice::before {
-  content: "💬";
+@media (prefers-reduced-motion: reduce) {
+  .tl-lines :has(> .tl-comment-reply-row[data-comment-writing]),
+  .tl-lines .tl-bubble[data-comment-writing] > .tl-bubble-body {
+    animation: none;
+  }
 }
 
 /* 範囲ハイライト (P31): 検索ハイライト (原色) と重なっても判別できるよう、
@@ -13454,46 +13428,6 @@ button.tl-comment-label {
 .md-details > .md-source-lines:last-child > :last-child,
 .md-details > .md-source-lines:last-child > .code-copy-frame:last-child > pre {
   margin-bottom: var(--space-3);
-}
-
-.tl-comment-float textarea,
-.tl-comment-float input,
-.tl-comment-float button,
-.tl-comment-float a {
-  touch-action: auto;
-  user-select: text;
-  -webkit-user-select: text;
-}
-
-.tl-comment-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.tl-comment-input {
-  font: inherit;
-  width: 100%;
-  box-sizing: border-box;
-  resize: vertical;
-  /* 既定の高さは --comment-input-rows 行 (:root) と上下の余白と枠 (1px ずつ)。
-   * 行の数で決まるよう、内側の余白はブラウザの既定 (エンジンで違う) に任せず
-   * 決めておく。 */
-  padding: var(--space-3);
-  min-block-size: calc(var(--comment-input-rows) * 1lh + 2 * var(--space-3) + 2px);
-}
-
-.tl-comment-form-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-4);
-}
-
-/* 📎・📋・md | source は左、3 分割のボタンは右 (FAB の下の行と同じ並び)。 */
-.tl-comment-form-row > .compose-paste + * {
-  margin-inline-end: auto;
 }
 
 /* 編集中の未送信コメント削除ボタン (DR-0062 §3)。3 分割送信ボタンのすぐ左に

@@ -4,16 +4,20 @@
 // Claude Code writes is drawn as the reply's bubble: on the agent's side, its
 // head (that it is a comment_reply, the cid it answers and that comment's
 // start) above its body drawn as markdown, and 返信 and ✔️ in its footer. 返信
-// on it opens the comment form floating over the Timeline (not among its
-// items: the items and where the Timeline is scrolled stay, DR-0062 §3) and
-// keeps a comment that answers the reply (its cid), which the 💬 filter lists
-// as a reply to the agent's reply, unsent, at the bottom of the list (DR-0062
-// §13). The filter lists the person's comments only: the agent's reply comes
-// out when its thread is opened from the comment it answers. The boxes of the
-// filter's head hide what is sent (sent) and the comments (comment), and
-// 全部送信 counts what it sends, hidden or not. A file attached in the form
-// goes up to the daemon (POST /attachment) and is kept under its state dir
-// with the comment.
+// on a bubble opens the session's input on its comment tab (DR-0062 §3: the
+// Timeline's items, where it is scrolled and the 返信 pressed stay where they
+// are), writing a comment on that bubble; pressed while the input is open, it
+// keeps the input open and changes what the comment tab writes on, and what
+// was written on the one before stays kept for it (its 返信 shows so). A
+// person's prompt carries 返信 too. A comment written on the agent's reply
+// answers it (its cid), which the 💬 filter lists as a reply to the agent's
+// reply, unsent, at the bottom of the list (DR-0062 §13). The filter lists
+// the person's comments only: the agent's reply comes out when its thread is
+// opened from the comment it answers. The boxes of the filter's head hide
+// what is sent (sent) and the comments (comment), and 全部送信 counts what it
+// sends, hidden or not. A file attached in the comment tab goes up to the
+// daemon (POST /attachment) and is kept under its state dir with the
+// comment.
 //
 // The session is the test's own: a hello on the daemon's socket, with a
 // transcript the test writes (rows of the shape Claude Code writes) in a
@@ -28,6 +32,7 @@ import {
   CCMSG_TOOLS,
   commentBlockText,
   commentReplyRecordedText,
+  msgStartWithOf,
   type UserComment,
 } from "@ccmsg/protocol";
 import {
@@ -162,6 +167,29 @@ afterAll(async () => {
   fs.rmSync(path.dirname(attachmentDir()), { recursive: true, force: true });
 });
 
+/** The session's input, open (DR-0035 §1). */
+const inputPanel = (page: Page): Locator =>
+  page.getByRole("dialog", { name: "セッションへの入力" });
+
+/** The 返信 of the bubble `bubble`. */
+const replyOf = (bubble: Locator): Locator => bubble.getByRole("button", { name: "返信" });
+
+/** Brings `target` to the middle of the Timeline at once (clear of the input
+ * open at the bottom right), and answers where it is on the screen then. */
+async function toMiddle(target: Locator): Promise<{ x: number; y: number } | null> {
+  await target.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  const box = await target.boundingBox();
+  return box === null ? null : { x: box.x, y: box.y };
+}
+
+/** The bubble of the earlier response `前の答え <i>`. */
+const earlierAnswer = (page: Page, i: number): Locator =>
+  page.locator(".tl-bubble-assistant").filter({ hasText: `前の答え ${String(i)}` });
+
+/** The bubble of the earlier prompt `前の質問 <i>` (a person's own). */
+const earlierPrompt = (page: Page, i: number): Locator =>
+  page.locator(".tl-bubble-right").filter({ hasText: `前の質問 ${String(i)}` });
+
 for (const engine of BROWSERS) {
   describe.skipIf(skipsEngine(engine))(`the agent's reply in ${engine.name()}`, () => {
     let browser: Browser;
@@ -206,17 +234,17 @@ for (const engine of BROWSERS) {
     );
 
     test(
-      "返信 shows without a hover at the bottom right of a response's, a reply's and a delivered comment's body",
+      "返信 shows without a hover at the bottom right of a response's, a person's prompt's, a reply's and a delivered comment's body",
       async () => {
         // DR-0062 §3: a row of its own at the bottom of the body, the button
-        // at its right end. A comment the person sent to the conversation
-        // (delivered here) carries it too.
+        // at its right end. A person's prompt and a comment the person sent to
+        // the conversation (delivered here) carry it too.
         await page.mouse.move(0, 0);
-        for (const selector of [
+        const plain = [
           ".tl-bubble-assistant:not(.tl-bubble-comment-reply)",
-          ".tl-bubble-comment-reply",
-          ".tl-bubble-comment",
-        ]) {
+          ".tl-bubble-right:not(.tl-bubble-comment)",
+        ];
+        for (const selector of [...plain, ".tl-bubble-comment-reply", ".tl-bubble-comment"]) {
           const body = page.locator(selector).first().locator(".tl-bubble-body");
           const reply = body.locator(".tl-comment-reply");
           expect(await reply.isVisible()).toBe(true);
@@ -230,7 +258,7 @@ for (const engine of BROWSERS) {
           expect(box.y + box.height - (at.y + at.height)).toBeLessThan(24);
           // A thread's bubble has its ✔️解決済み inside the body too, just left
           // of 返信 on its row, as tall as 返信 (DR-0062 P14).
-          if (selector === ".tl-bubble-assistant:not(.tl-bubble-comment-reply)") continue;
+          if (plain.includes(selector)) continue;
           const resolve = body.getByRole("button", { name: "解決済みにする" });
           expect(await resolve.isVisible()).toBe(true);
           const mark = await resolve.boundingBox();
@@ -247,10 +275,10 @@ for (const engine of BROWSERS) {
     );
 
     test(
-      "返信 floats the form over the Timeline: the items and the scroll stay, Esc gives the focus back",
+      "返信 opens the session's input on its comment tab: the items, the scroll and the 返信 pressed stay",
       async () => {
         const bubble = page.locator(".tl-bubble-comment-reply");
-        const reply = bubble.locator(".tl-comment-reply");
+        const reply = replyOf(bubble);
         await reply.scrollIntoViewIfNeeded();
         const view = page.locator(".timeline-view");
         const before = await view.evaluate((el) => ({
@@ -260,46 +288,130 @@ for (const engine of BROWSERS) {
         }));
         // The Timeline scrolls here, so a move of it would show.
         expect(before.room).toBeGreaterThan(0);
+        const pressedAt = await reply.boundingBox();
+        expect(await reply.getAttribute("aria-expanded")).toBe("false");
         await reply.click();
-        const float = page.getByRole("dialog", { name: "コメントを書く" });
-        await float.waitFor();
+        const panel = inputPanel(page);
+        await panel.waitFor();
         const after = await view.evaluate((el) => ({
           top: el.scrollTop,
           items: el.querySelectorAll(".tl-lines *").length,
         }));
+        // Nothing is put among the Timeline's items, and neither it nor the
+        // button pressed moves.
         expect(after).toEqual({ top: before.top, items: before.items });
-        expect(await view.locator(".tl-comment-float").count()).toBe(0);
-        // On the 返信 it was opened from (DR-0062 §3): its top on the
-        // button's top, covering it (or, with no room below, its bottom on
-        // the button's bottom), its right edge on the button's, within the
-        // session's view.
-        const opener = await reply.boundingBox();
-        const placed = await float.boundingBox();
-        const session = await page.locator(".session-tab-panel:not([hidden])").boundingBox();
-        expect(opener).not.toBeNull();
-        expect(placed).not.toBeNull();
-        expect(session).not.toBeNull();
-        if (opener === null || placed === null || session === null) return;
-        const topsMeet = Math.abs(placed.y - opener.y) < 1;
-        const bottomsMeet = Math.abs(placed.y + placed.height - (opener.y + opener.height)) < 1;
-        expect(topsMeet || bottomsMeet).toBe(true);
-        expect(placed.x + placed.width).toBeCloseTo(opener.x + opener.width, 0);
-        expect(placed.x).toBeGreaterThanOrEqual(session.x);
-        expect(placed.x + placed.width).toBeLessThanOrEqual(session.x + session.width);
-        // Placed against #app as the session's input is: kept within what is
-        // seen of the page while a software keyboard is up (visible-area.ts).
+        expect(await reply.boundingBox()).toEqual(pressedAt);
+        // The comment tab is the one chosen, on the reply (its cid), and its
+        // text has the focus.
         expect(
-          await float.evaluate((el) => (el instanceof HTMLElement ? el.offsetParent?.id : null)),
-        ).toBe("app");
-        expect(await float.locator(".tl-comment-reply-to").textContent()).toBe(
-          `↩ ${replyCid} への返信`,
+          await panel.getByRole("tab", { name: "comment" }).getAttribute("aria-selected"),
+        ).toBe("true");
+        expect(await panel.getByRole("tab", { name: "main" }).getAttribute("aria-selected")).toBe(
+          "false",
         );
-        const text = float.getByRole("textbox", { name: "コメントの本文" });
+        await panel.getByText(`↩ ${replyCid} への返信`, { exact: true }).waitFor();
+        const text = panel.getByRole("textbox", { name: "コメントの本文" });
         expect(await text.evaluate((el) => el === document.activeElement)).toBe(true);
+        // The bubble says the input writes on it, while it does.
+        expect(await reply.getAttribute("aria-expanded")).toBe("true");
         await page.keyboard.press("Escape");
-        await float.waitFor({ state: "detached" });
+        await panel.waitFor({ state: "detached" });
         expect(await view.evaluate((el) => el.scrollTop)).toBe(before.top);
-        expect(await reply.evaluate((el) => el === document.activeElement)).toBe(true);
+        expect(await reply.boundingBox()).toEqual(pressedAt);
+        expect(await reply.getAttribute("aria-expanded")).toBe("false");
+      },
+      E2E_TIMEOUT_MS,
+    );
+
+    test(
+      "返信 with the input open keeps it open on the comment tab; another 返信 changes what it writes on, and the first keeps what was written on it",
+      async () => {
+        await page.goto(`${webui.url}s/${SID}/timeline/head`);
+        await page.locator(".tl-bubble-comment-reply").waitFor();
+        await page.getByRole("button", { name: "このセッションに入力を送る", exact: true }).click();
+        const panel = inputPanel(page);
+        await panel.waitFor();
+        const tab = (name: string) => panel.getByRole("tab", { name });
+        expect(await tab("main").getAttribute("aria-selected")).toBe("true");
+        // The same panel throughout: it is not closed and opened again.
+        await panel.evaluate((el) => el.setAttribute("data-e2e-same", ""));
+        const same = () => panel.evaluate((el) => el.hasAttribute("data-e2e-same"));
+
+        // A response's 返信, the input open on main.
+        const first = replyOf(earlierAnswer(page, 2));
+        const firstAt = await toMiddle(first);
+        await first.click();
+        const text = panel.getByRole("textbox", { name: "コメントの本文" });
+        await text.waitFor();
+        expect(await same()).toBe(true);
+        expect(await tab("comment").getAttribute("aria-selected")).toBe("true");
+        expect(await first.getAttribute("aria-expanded")).toBe("true");
+        // The button pressed stays where it was.
+        const firstAfter = await first.boundingBox();
+        expect(firstAfter === null ? null : { x: firstAfter.x, y: firstAfter.y }).toEqual(firstAt);
+        const firstStart = msgStartWithOf(`前の答え 2\n\n${"長い答えの段落。".repeat(40)}`);
+        await panel.getByText(firstStart, { exact: true }).waitFor();
+        const written = `${engine.name()} の書きかけ`;
+        await text.fill(written);
+
+        // A person's prompt's 返信, the comment tab writing on the response:
+        // the tab writes on the prompt now, with nothing written yet.
+        const second = replyOf(earlierPrompt(page, 3));
+        await toMiddle(second);
+        await second.click();
+        await panel.getByText("前の質問 3", { exact: true }).waitFor();
+        expect(await same()).toBe(true);
+        expect(await text.inputValue()).toBe("");
+        expect(await second.getAttribute("aria-expanded")).toBe("true");
+        expect(await first.getAttribute("aria-expanded")).toBe("false");
+        // What was written on the response is kept for it, and its 返信 says so.
+        expect(await first.getAttribute("title")).toBe("書きかけの下書きがあります");
+        expect(await second.getAttribute("title")).toBe("このバブルにコメントする");
+
+        // Back on the response: its text goes on from where it was left.
+        await toMiddle(first);
+        await first.click();
+        await panel.getByText(firstStart, { exact: true }).waitFor();
+        expect(await text.inputValue()).toBe(written);
+        expect(await first.getAttribute("title")).toBe("このバブルにコメントする");
+        // Left empty, nothing is kept for it.
+        await text.fill("");
+        await panel.getByRole("button", { name: "入力欄を閉じる" }).click();
+        await panel.waitFor({ state: "detached" });
+        expect(await first.getAttribute("title")).toBe("このバブルにコメントする");
+        expect(await first.getAttribute("aria-expanded")).toBe("false");
+      },
+      E2E_TIMEOUT_MS,
+    );
+
+    test(
+      "返信 on a person's prompt keeps a comment on that message, listed under 💬",
+      async () => {
+        await page.goto(`${webui.url}s/${SID}/timeline/head`);
+        await page.locator(".tl-bubble-comment-reply").waitFor();
+        const reply = replyOf(earlierPrompt(page, 4));
+        await toMiddle(reply);
+        await reply.click();
+        const panel = inputPanel(page);
+        const body = `${engine.name()} からのプロンプトへのコメント`;
+        await panel.getByRole("textbox", { name: "コメントの本文" }).fill(body);
+        await panel.getByRole("button", { name: "後で に切り替える" }).click();
+        await panel.getByRole("button", { name: "後で 溜める" }).click();
+        await panel.waitFor({ state: "detached" });
+        // The prompt's item carries its 💬 with the count.
+        await page
+          .locator(".tl-item")
+          .filter({ has: earlierPrompt(page, 4) })
+          .getByRole("link", { name: /^コメント \d+ 件 — 押すとコメントだけを表示$/ })
+          .waitFor();
+        await page.goto(`${webui.url}s/${SID}/timeline/head?filter=comment`);
+        const unsent = page.getByRole("group", { name: "未送信のコメント" }).filter({
+          hasText: body,
+        });
+        await unsent.waitFor();
+        // What it is on is the block's `on` it is sent with: the prompt's start.
+        await unsent.getByText("前の質問 4", { exact: true }).waitFor();
+        await takeBack(page, unsent);
       },
       E2E_TIMEOUT_MS,
     );
@@ -307,11 +419,11 @@ for (const engine of BROWSERS) {
     test(
       "返信 on the reply keeps a comment that answers it, listed under 💬",
       async () => {
+        await page.goto(`${webui.url}s/${SID}/timeline/head`);
         const bubble = page.locator(".tl-bubble-comment-reply");
-        await bubble.hover();
-        await bubble.locator(".tl-comment-reply").click();
+        await replyOf(bubble).click();
         const body = `${engine.name()} からの返信の返信`;
-        const form = page.getByRole("form", { name: "コメント" });
+        const form = inputPanel(page);
         await form.getByRole("textbox", { name: "コメントの本文" }).fill(body);
         // 後で: kept unsent. The split button starts on 送る; pressing 後で
         // chooses it, pressing it chosen keeps the comment.
@@ -391,17 +503,16 @@ for (const engine of BROWSERS) {
     );
 
     test(
-      "a file attached in the form goes up to the daemon, and the comment keeps it under the state dir",
+      "a file attached in the comment tab goes up to the daemon, and the comment keeps it under the state dir",
       async () => {
-        // DR-0062 §3, §15: the form attaches as the FAB's box does (📎 here),
+        // DR-0062 §3, §15: the comment tab attaches as the main tab does (📎 here),
         // and the daemon moves the file the upload left under its state dir
         // as it keeps the comment, its body's [FILE<n>] the session's number.
         // The unsent comment's bubble shows the body as it goes: that file.
         await page.goto(`${webui.url}s/${SID}/timeline/head`);
         const bubble = page.locator(".tl-bubble-comment-reply");
-        await bubble.hover();
-        await bubble.locator(".tl-comment-reply").click();
-        const form = page.getByRole("form", { name: "コメント" });
+        await replyOf(bubble).click();
+        const form = inputPanel(page);
         const text = form.getByRole("textbox", { name: "コメントの本文" });
         const body = `${engine.name()} の添付つき`;
         await text.fill(body);
@@ -452,15 +563,12 @@ for (const engine of BROWSERS) {
   });
 }
 
-/** Takes the unsent comment `unsent` back: its 編集, then the form's 削除,
- * confirmed (DR-0062 §3). */
+/** Takes the unsent comment `unsent` back: its 編集, then the comment tab's
+ * 削除, confirmed (DR-0062 §3). */
 async function takeBack(page: Page, unsent: Locator): Promise<void> {
   await unsent.getByRole("button", { name: "編集" }).click();
   page.once("dialog", (dialog) => void dialog.accept());
-  await page
-    .getByRole("dialog", { name: "コメントを書く" })
-    .getByRole("button", { name: "削除", exact: true })
-    .click();
+  await inputPanel(page).getByRole("button", { name: "削除", exact: true }).click();
   await unsent.waitFor({ state: "detached" });
 }
 

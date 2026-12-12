@@ -7,20 +7,27 @@
 // older than a window that does not start at the transcript's start waits
 // for its place to be read, but the 💬 filter lists it; of the filters only
 // the 💬 one shows btws; the 💬 filter's btw box takes them in and out, and a
-// reply to the answer follows it in its thread. The comment form's btw and
-// the choice's btw make a btw comment. A btw has no frame of its own: its
+// reply to the answer follows it in its thread. The btw side of the input's
+// comment tab makes a btw comment. A btw has no frame of its own: its
 // question keeps a comment's dashed bubble, its answer has a reply's frame and
 // ground, and a choice in the answer's text makes a comment on its quote.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { h } from "preact";
 import { act } from "preact/test-utils";
 import type { BtwAnswer, CommentRecord, ThreadState, UserComment } from "@ccmsg/protocol";
-import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
-import { useApp } from "../src/client/context.ts";
+import { resetTabDrafts } from "../src/client/components/tab-drafts.ts";
 import { EMPTY_SIDEBAR_URL } from "../src/client/sidebar-url.ts";
-import { useStoreState, type Store } from "../src/client/useStore.ts";
+import type { Store } from "../src/client/useStore.ts";
 import { instanceOf, MemStorage, stubGlobal } from "./helpers.ts";
 import { withDom } from "./dom.ts";
+import {
+  chooseText,
+  commentText,
+  holdTimers,
+  inputFab,
+  inputPanel,
+  TimelineWithInput,
+} from "./timeline-comment-input.ts";
 import {
   exchange,
   FakeTranscriptWs,
@@ -37,24 +44,10 @@ const mounted = new Mounted();
 const restores: Array<() => void> = [];
 afterEach(async () => {
   await mounted.unmount();
-  for (const restore of restores.splice(0)) restore();
+  for (const restore of restores.splice(0).reverse()) restore();
+  resetTabDrafts();
+  document.getSelection()?.removeAllRanges();
 });
-
-function TimelineOf() {
-  const { store } = useApp();
-  const tree = useStoreState(store, (s) => s.sessionTrees.get(SID));
-  if (tree === undefined) return null;
-  return h(Timeline, {
-    key: SID,
-    sid: SID,
-    timeline: tree.timeline,
-    search: tree.timelineSearch,
-    sessionStatus: undefined,
-    agent: null,
-    active: true,
-    visible: true,
-  });
-}
 
 const SENT = { at: "2030-01-01T00:00:01.000Z", after_uuid: uuidOf("a", 1) };
 
@@ -149,7 +142,7 @@ async function open(
       return Promise.resolve({ ok: true as const, comment: question({ cid: "c9999" }) });
     },
   };
-  const root = await mounted.mount(store, handle, h(TimelineOf, {}));
+  const root = await mounted.mount(store, handle, h(TimelineWithInput, { hasInput: true }));
   await ws.lastRead().answer(page([...exchange(1), ...exchange(2)], start));
   return { root, calls, store };
 }
@@ -280,12 +273,13 @@ describe("a btw comment in the Timeline", () => {
     expect(tab("md").getAttribute("aria-selected")).toBe("true");
     expect(body.querySelector("strong")?.textContent).toBe("太字");
     expect(body.querySelector(".tl-bubble-source")).toBeNull();
-    expect(body.querySelector("[data-comment-text]")).not.toBeNull();
+    // The drawn markdown is what a quote is chosen in, on the answer's cid.
+    expect(body.querySelector(".quotable")?.getAttribute("data-quote-cid")).toBe("c0002");
     await act(() => tab("source").click());
     expect(tab("source").getAttribute("aria-selected")).toBe("true");
     expect(body.querySelector("strong")).toBeNull();
     expect(body.querySelector(".tl-bubble-source")?.textContent).toContain(text);
-    expect(body.querySelector("[data-comment-text]")).toBeNull();
+    expect(body.querySelector(".quotable")).toBeNull();
     await act(() => tab("md").click());
     expect(body.querySelector("strong")?.textContent).toBe("太字");
     // The question, a person's comment, has its own tabs, at its own foot.
@@ -301,7 +295,7 @@ describe("a btw comment in the Timeline", () => {
   });
 
   // 答えへの返信はその答えの cid へのコメントになる。
-  test("返信 of the answer opens the form of a comment on the answer", async () => {
+  test("返信 of the answer opens the input's comment tab on the answer", async () => {
     const { root, calls } = await open([question(), answer()]);
     const reply = instanceOf(
       btwOf(root).querySelector(".tl-btw-answer .tl-comment-reply"),
@@ -309,8 +303,8 @@ describe("a btw comment in the Timeline", () => {
       "返信",
     );
     await act(() => reply.click());
-    const float = instanceOf(root.querySelector(".tl-comment-float"), HTMLElement, "the form");
-    const input = instanceOf(float.querySelector("textarea"), HTMLTextAreaElement, "its text");
+    const float = inputPanel(root);
+    const input = commentText(root);
     await act(() => {
       input.value = "続き";
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -326,14 +320,18 @@ describe("a btw comment in the Timeline", () => {
     ]);
   });
 
-  // フォームの btw を選んで、もう一度 (同じ所を) 押すと btw のコメントになる。
-  test("the form's btw pressed twice makes a btw comment", async () => {
+  // comment のタブの btw を選んで、もう一度 (同じ所を) 押すと btw のコメントになる。
+  test("the comment tab's btw pressed twice makes a btw comment", async () => {
     const { root, calls } = await open([question(), answer()]);
     await act(() =>
-      instanceOf(root.querySelector(".tl-comment-reply"), HTMLButtonElement, "返信").click(),
+      instanceOf(
+        root.querySelector(`[data-timeline-uuid="${uuidOf("a", 1)}"] .tl-comment-reply`),
+        HTMLButtonElement,
+        "返信",
+      ).click(),
     );
-    const float = instanceOf(root.querySelector(".tl-comment-float"), HTMLElement, "the form");
-    const input = instanceOf(float.querySelector("textarea"), HTMLTextAreaElement, "its text");
+    const float = inputPanel(root);
+    const input = commentText(root);
     await act(() => {
       input.value = "btw で";
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -429,38 +427,23 @@ describe("the btw's look (app.css)", () => {
 });
 
 describe("a choice in a btw's answer (DR-0062 §2, §3)", () => {
-  // 何を保証するか: btw の答えの描画された文字は範囲選択のコメントの対象で、選ぶと 💬 が
-  // 出て、保存するとその答えの cid と選んだ文字へのコメントになる。
-  test("choosing text in the answer: 💬, and a comment on the answer's cid with the text", async () => {
+  // 何を保証するか: btw の答えの描画された文字は範囲選択のコメントの対象で、選ぶと FAB が
+  // 💬 になり、押して保存するとその答えの cid と選んだ文字へのコメントになる。
+  test("choosing text in the answer: the FAB's 💬, and a comment on the answer's cid with the text", async () => {
     const { root, calls } = await open([question(), answer({ body: "答えの文の中ほど" })]);
+    const timers = holdTimers();
+    restores.push(timers.restore);
     const text = instanceOf(
-      btwOf(root).querySelector(".tl-btw-answer [data-comment-text]"),
+      btwOf(root).querySelector(".tl-btw-answer .quotable"),
       HTMLElement,
       "the answer's text",
     );
-    const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
-    const node = walker.nextNode();
-    const at = node?.nodeValue?.indexOf("中ほど") ?? -1;
-    expect(at).toBeGreaterThanOrEqual(0);
-    const range = document.createRange();
-    if (node !== null) {
-      range.setStart(node, at);
-      range.setEnd(node, at + 3);
-    }
-    await act(() => {
-      const selection = document.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(range);
-      document.dispatchEvent(new Event("selectionchange"));
-    });
-    const choice = instanceOf(
-      document.querySelector(".tl-comment-choice"),
-      HTMLButtonElement,
-      "the choice's 💬",
-    );
-    await act(() => choice.click());
-    const float = instanceOf(root.querySelector(".tl-comment-float"), HTMLElement, "the form");
-    const input = instanceOf(float.querySelector("textarea"), HTMLTextAreaElement, "its text");
+    await chooseText(text, "中ほど");
+    await timers.run();
+    expect(inputFab(root).getAttribute("aria-label")).toBe("選んだ箇所にコメントする");
+    await act(() => inputFab(root).click());
+    const float = inputPanel(root);
+    const input = commentText(root);
     await act(() => {
       input.value = "ここ";
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -474,7 +457,23 @@ describe("a choice in a btw's answer (DR-0062 §2, §3)", () => {
     );
     expect(calls.adds).toHaveLength(1);
     expect(calls.adds[0]?.anchor).toMatchObject({ kind: "comment", cid: "c0002", text: "中ほど" });
-    document.getSelection()?.removeAllRanges();
+  });
+
+  // 何を保証するか (DR-0062 §2): 終わっていない答え (返信を取らない) の文字は、引用の対象に
+  // ならない。
+  test("an answer not done takes no reply, and no quote is chosen in its text", async () => {
+    const { root } = await open([
+      question(),
+      answer({ status: "running", body: "途中の文", ended_at: undefined }),
+    ]);
+    const body = instanceOf(
+      btwOf(root).querySelector(".tl-btw-answer > .tl-bubble-body"),
+      HTMLElement,
+      "the answer's body",
+    );
+    expect(body.textContent).toContain("途中の文");
+    expect(body.querySelector(".quotable")).toBeNull();
+    expect(body.querySelector(".tl-comment-reply")).toBeNull();
   });
 });
 
@@ -605,8 +604,8 @@ describe("a btw comment under the 💬 filter", () => {
   });
 
   // 未送信の btw も btw の印で出て、他の未送信のコメントと同じく「編集」だけを持つ。押すと
-  // コメントのフォームがその本文で開く (アンカーが会話のタイミングの btw でも)。
-  test("an unsent btw is drawn as a btw, unsent, with 編集, which opens the form on it", async () => {
+  // 入力パネルの comment のタブがその本文で開く (アンカーが会話のタイミングの btw でも)。
+  test("an unsent btw is drawn as a btw, unsent, with 編集, which opens the comment tab on it", async () => {
     const { root } = await open(
       [question({ status: "draft", sent: undefined, cid: "c0007" })],
       "comment",
@@ -617,13 +616,10 @@ describe("a btw comment under the 💬 filter", () => {
     expect(buttons.map((b) => b.textContent)).toEqual(["編集"]);
     expect(btw.querySelector(".tl-btw-answer")).toBeNull();
     await act(() => instanceOf(buttons[0], HTMLButtonElement, "編集").click());
-    const float = instanceOf(root.querySelector(".tl-comment-float"), HTMLElement, "the form");
-    expect(
-      instanceOf(float.querySelector(".tl-comment-input"), HTMLTextAreaElement, "the text").value,
-    ).toBe("xx て何?");
-    expect(float.querySelector(".tl-comment-float-header .tl-comment-on")?.textContent).toBe(
-      "💬 コメント",
-    );
+    const float = inputPanel(root);
+    expect(commentText(root).value).toBe("xx て何?");
+    // A comment at the moment of the conversation: its head names nothing more.
+    expect(float.querySelector(".tl-comment-on")?.textContent).toBe("💬 コメント");
     expect(float.querySelector('.send-split > [aria-current="true"]')?.textContent).toBe("後で");
   });
 });

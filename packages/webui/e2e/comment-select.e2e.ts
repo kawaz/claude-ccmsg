@@ -1,13 +1,21 @@
-// A comment on a quote of a response in a real browser (DR-0062 §2, §3, §12,
-// P31): choosing text in a response's markdown brings a 💬 out (no btw)
-// at each end of the choice, outside it (above its first line at the start's
-// column, under its last line at the end's column); pressing one (the
-// start's here) opens the comment form with the text chosen in its
-// head; saving keeps a comment whose anchor is the quote (the row's uuid,
-// the response's start, the text chosen and the characters around it); and
-// the response then shows the quote highlighted, with a 💬 at the top right
-// corner of its last line in a layer over the body (no text added to what the
-// response draws).
+// A comment on a quote in a real browser (DR-0062 §2, §3, §12, P31).
+// Choosing text inside an element a quote can be chosen in (`.quotable`: a
+// response's or a person's prompt's markdown) turns the closed FAB's + into
+// 💬 once the selection settles; pressing it opens the session's input on its
+// comment tab, writing on the quote (its head shows the text chosen, and the
+// quote is highlighted in the bubble while it is written on); 後で keeps a
+// comment whose anchor is the quote (the row's uuid, the message's start, the
+// text chosen and the characters around it); and the bubble then shows the
+// quote highlighted, with a 💬 at the top right corner of its last line in a
+// layer over the body (no text added to what the bubble draws).
+//
+// With the panel open, a quote chosen puts 💬 on the comment tab, which can be
+// pressed then: it takes the quote, and the tab pressed stays where it is on
+// the screen. A Timeline item selected makes the comment tab pressable too:
+// it writes a comment on the whole message, and the bubble is marked.
+//
+// The selection is the browser's own throughout: a drag chooses text, a press
+// elsewhere lets go of it.
 //
 // The session is the test's own: a hello on the daemon's socket, with a
 // transcript the test writes (rows of the shape Claude Code writes) in a
@@ -91,124 +99,115 @@ function keptComments(): CommentRecord[] {
   return [...byCid.values()];
 }
 
-/** Chooses `words` in the response's drawn text, as a person's drag does. */
-async function choose(page: Page, words: string): Promise<void> {
-  await page.evaluate((target) => {
-    const scope = document.querySelector(".tl-bubble-assistant [data-comment-text]");
-    if (scope === null) throw new Error("no response's text");
-    const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-      const at = node.nodeValue?.indexOf(target) ?? -1;
-      if (at < 0) continue;
-      const range = document.createRange();
-      range.setStart(node, at);
-      range.setEnd(node, at + target.length);
-      const selection = document.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(range);
-      return;
-    }
-    throw new Error(`no ${target} in the response`);
-  }, words);
+/** Chooses `words` in the drawn text of the bubble `bubble` (a selector),
+ * as a person's drag does. */
+async function choose(page: Page, bubble: string, words: string): Promise<void> {
+  await page.evaluate(
+    ({ bubble, words }) => {
+      const scope = document.querySelector(`${bubble} .quotable`);
+      if (scope === null) throw new Error("no text a quote is chosen in");
+      const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        const at = node.nodeValue?.indexOf(words) ?? -1;
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + words.length);
+        const selection = document.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        return;
+      }
+      throw new Error(`no ${words} in the bubble`);
+    },
+    { bubble, words },
+  );
 }
+
+/** Chooses text at the start of the bubble `bubble`'s drawn text with the
+ * mouse (a press, a drag across, a release), and answers what was chosen. */
+async function drag(page: Page, bubble: string, across: number): Promise<string> {
+  const box = await page.evaluate((bubble) => {
+    const rect = document.querySelector(`${bubble} .quotable p`)?.getBoundingClientRect();
+    return rect === undefined ? null : { x: rect.left, y: rect.top, h: rect.height };
+  }, bubble);
+  if (box === null) throw new Error("no text a quote is chosen in");
+  const y = box.y + box.h / 2;
+  await page.mouse.move(box.x + 1, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + across, y, { steps: 6 });
+  await page.mouse.up();
+  return page.evaluate(() => document.getSelection()?.toString() ?? "");
+}
+
+const RESPONSE = ".tl-bubble-assistant";
+const PROMPT = ".tl-bubble-right";
 
 for (const engine of BROWSERS) {
   const words = CHOSEN[engine.name()] ?? "";
   describe.skipIf(skipsEngine(engine))(`a comment on a quote in ${engine.name()}`, () => {
     let browser: Browser;
     let page: Page;
+    const fab = (name: string) => page.getByRole("button", { name, exact: true });
+    const plusFab = () => fab("このセッションに入力を送る");
+    const commentFab = () => fab("選んだ箇所にコメントする");
+    const panel = () => page.getByRole("dialog", { name: "セッションへの入力" });
+    const tab = (name: string) => panel().getByRole("tab", { name });
+    const closePanel = async () => {
+      await panel().getByRole("button", { name: "入力欄を閉じる" }).click();
+      await panel().waitFor({ state: "detached" });
+    };
+    /** The session's Timeline as it is first come to: no item selected,
+     * nothing chosen, the input closed. */
+    const open = async () => {
+      await page.goto(`${webui.url}s/${SID}/timeline/head`);
+      await page.getByRole("button", { name: "返信" }).first().waitFor();
+      await plusFab().waitFor();
+    };
     beforeAll(async () => {
       browser = await engine.launch();
       page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
-      await page.goto(`${webui.url}s/${SID}/timeline/head`);
-      await page.locator(".tl-bubble-assistant .tl-comment-reply").waitFor();
     }, E2E_TIMEOUT_MS);
     afterAll(async () => {
       await browser.close();
     });
 
     test(
-      "choose → 💬 → the form → save: the quote is kept, highlighted, with a 💬 after it",
+      "choose → the FAB's 💬 → the comment tab → 後で: the quote is kept, highlighted, with a 💬 after it",
       async () => {
-        await choose(page, words);
-        const buttons = page.getByRole("button", { name: "選んだ箇所にコメントする" });
-        await buttons.first().waitFor();
-        // One at each end of the choice, outside it: above its first line,
-        // left of the start's point; under its last line, right of the end's
-        // point; each 22px off the point, clear of the selection's handle
-        // there (or on the point's other side when kept inside what is seen)
-        // (DR-0062 §3, kawaz 2026-12-11).
-        expect(await buttons.count()).toBe(2);
-        const place = await page.evaluate(() => {
-          const boxes = document.getSelection()?.getRangeAt(0).getClientRects();
-          const first = boxes?.[0];
-          const last = boxes?.[boxes.length - 1];
-          const [start, end] = [...document.querySelectorAll(".tl-comment-choice")].map((button) =>
-            button.getBoundingClientRect(),
-          );
-          if (!first || !last || !start || !end) return null;
-          return {
-            startLeft: first.left,
-            startTop: first.top,
-            endRight: last.right,
-            endBottom: last.bottom,
-            start: { left: start.left, right: start.right, top: start.top, height: start.height },
-            end: { left: end.left, right: end.right, top: end.top },
-          };
-        });
-        expect(place).not.toBeNull();
-        if (place === null) return;
-        const clearOf = (box: { left: number; right: number }, point: number, own: number) =>
-          Math.abs((own < 0 ? box.right + 22 : box.left - 22) - point) < 2 ||
-          Math.abs((own < 0 ? box.left - 22 : box.right + 22) - point) < 2;
-        expect(clearOf(place.start, place.startLeft, -1)).toBe(true);
-        expect(Math.abs(place.start.top + place.start.height + 4 - place.startTop)).toBeLessThan(2);
-        expect(clearOf(place.end, place.endRight, 1)).toBe(true);
-        expect(Math.abs(place.end.top - (place.endBottom + 4))).toBeLessThan(2);
-        // Either opens the same form: the one at its start is pressed here (the
-        // one at its end in the Files' e2e).
-        const button = buttons.nth(0);
-        // Only the 💬: no btw by the choice.
-        expect(await page.locator(".tl-comment-choice").count()).toBe(2);
+        await open();
+        const before = await plusFab().boundingBox();
+        await choose(page, RESPONSE, words);
+        // The FAB itself turns into 💬, where it was: no other button comes
+        // out by the choice.
+        await commentFab().waitFor();
+        expect(await commentFab().boundingBox()).toEqual(before);
+        expect(await plusFab().count()).toBe(0);
 
-        const choice = await page.evaluate(() => {
-          const box = document.getSelection()?.getRangeAt(0).getBoundingClientRect();
-          return box === undefined ? null : { top: box.top, bottom: box.bottom, left: box.left };
-        });
-        await button.click();
-        const form = page.getByRole("dialog", { name: "コメントを書く" });
-        await form.waitFor();
-        expect(await form.locator(".tl-comment-chosen").textContent()).toBe(words);
-        // While the form the 💬 opened is open, no 💬 by the choice (DR-0062 §3).
-        expect(await page.locator(".tl-comment-choice").count()).toBe(0);
-        // Right under the choice (DR-0062 §3): its top on the choice's bottom
-        // with no gap (or, with no room below, its bottom on the choice's
-        // top), its left edge on the choice's unless that would take it past
-        // the session's view, which pushes it left to the view's right margin.
-        const placed = await form.boundingBox();
-        const view = await page.locator(".session-tab-panel:not([hidden])").boundingBox();
-        expect(choice).not.toBeNull();
-        expect(placed).not.toBeNull();
-        expect(view).not.toBeNull();
-        if (choice === null || placed === null || view === null) return;
-        expect(
-          Math.abs(placed.y - choice.bottom) < 1 ||
-            Math.abs(placed.y + placed.height - choice.top) < 1,
-        ).toBe(true);
-        const right = placed.x + placed.width;
-        expect(right).toBeLessThanOrEqual(view.x + view.width);
-        if (Math.abs(placed.x - choice.left) >= 1) {
-          expect(placed.x).toBeLessThan(choice.left);
-          // Pushed: as far right as the view's margin lets it go.
-          expect(choice.left + placed.width).toBeGreaterThan(right);
-          expect(view.x + view.width - right).toBeLessThan(32);
-        }
-        await form.getByRole("textbox", { name: "コメントの本文" }).fill("ここは?");
+        await commentFab().click();
+        await panel().waitFor();
+        // The comment tab is the one chosen, and its head says the quote.
+        expect(await tab("comment").getAttribute("aria-selected")).toBe("true");
+        expect(await tab("main").getAttribute("aria-selected")).toBe("false");
+        await panel().getByText(words, { exact: true }).waitFor();
+        // The choice it was taken from is not offered again while it is written
+        // on, whether or not the browser keeps the selection.
+        expect(await tab("comment").getAttribute("title")).toBe("コメントを書いている");
+        // While it is written on, the quote is highlighted in the bubble.
+        await page.waitForFunction(
+          (target) =>
+            [...(CSS.highlights.get("ccmsg-comment") ?? [])].some(
+              (range) => range instanceof Range && range.toString() === target,
+            ),
+          words,
+        );
+        const body = panel().getByRole("textbox", { name: "コメントの本文" });
+        await body.fill("ここは?");
         // 後で: kept unsent. The split button starts on 送る; pressing 後で
         // chooses it, pressing it chosen keeps the comment.
-        await form.getByRole("button", { name: "後で に切り替える" }).click();
-        await form.getByRole("button", { name: "後で 溜める" }).click();
-        await form.waitFor({ state: "detached" });
+        await panel().getByRole("button", { name: "後で に切り替える" }).click();
+        await panel().getByRole("button", { name: "後で 溜める" }).click();
+        await panel().waitFor({ state: "detached" });
 
         const kept = keptComments().find(
           (record) => record.anchor.kind === "selection" && record.anchor.text === words,
@@ -219,15 +218,11 @@ for (const engine of BROWSERS) {
           msg_start_with: msgStartWithOf(ANSWER),
           text: words,
         });
+        expect(kept?.author === "user" ? kept.body : undefined).toBe("ここは?");
 
         // The quote highlighted (the CSS Custom Highlight), and a 💬 after it.
-        await page.waitForFunction(
-          (count) =>
-            (CSS.highlights.get("ccmsg-comment")?.size ?? 0) >= count &&
-            document.querySelectorAll(".tl-bubble-assistant .tl-comment-quote-mark").length >=
-              count,
-          engine.name() === "chromium" ? 1 : 2,
-        );
+        const marks = page.getByRole("link", { name: /^コメント c\w+ — 押すとこのコメントを/ });
+        await marks.first().waitFor();
         const highlighted = await page.evaluate(() =>
           [...(CSS.highlights.get("ccmsg-comment") ?? [])].map((range) =>
             range instanceof Range ? range.toString() : "",
@@ -235,9 +230,9 @@ for (const engine of BROWSERS) {
         );
         expect(highlighted).toContain(words);
         // The response draws the same text: the 💬 adds none.
-        expect(
-          await page.locator(".tl-bubble-assistant [data-comment-text]").first().textContent(),
-        ).not.toContain("💬");
+        expect(await page.locator(`${RESPONSE} .quotable`).first().textContent()).not.toContain(
+          "💬",
+        );
         // At the top right corner of the quote's last line (in the gap between
         // the lines, hiding no character after it).
         const after = await page.evaluate((target) => {
@@ -246,12 +241,12 @@ for (const engine of BROWSERS) {
           );
           const rects = range instanceof Range ? [...range.getClientRects()] : [];
           const last = rects.at(-1);
-          const marks = [...document.querySelectorAll(".tl-comment-quote-mark")].map((el) =>
+          const boxes = [...document.querySelectorAll(".tl-comment-quote-mark")].map((el) =>
             el.getBoundingClientRect(),
           );
           return last === undefined
             ? null
-            : marks.some(
+            : boxes.some(
                 (m) => Math.abs(m.left + 6 - last.right) < 4 && Math.abs(m.bottom - last.top) < 4,
               );
         }, words);
@@ -260,44 +255,103 @@ for (const engine of BROWSERS) {
       E2E_TIMEOUT_MS,
     );
 
-    // DR-0062 §3: while the mouse's button is held (a drag still making the
-    // choice) the 💬 are not out, even with the choice in the bubble: they
-    // would be in the way of the drag. Once it is released they are out, 2,
-    // and go when the choice does.
+    // The selection is the browser's own (DR-0010 §9): a drag in a response
+    // chooses text and a press elsewhere lets go of it, with the comment
+    // watching it. The FAB follows: 💬 while text is chosen, + once it is not.
     test(
-      "a drag in the response: no 💬 while the button is held, 2 once it is released",
+      "a drag chooses text and a press elsewhere lets go of it; the FAB turns 💬 and back to +",
       async () => {
-        await page.evaluate(() => document.getSelection()?.removeAllRanges());
-        const box = await page.evaluate(() => {
-          const scope = document.querySelector(".tl-bubble-assistant [data-comment-text] p");
-          const rect = scope?.getBoundingClientRect();
-          return rect === undefined ? null : { x: rect.left, y: rect.top, h: rect.height };
+        await open();
+        expect(await drag(page, RESPONSE, 60)).not.toBe("");
+        await commentFab().waitFor();
+        // A press on the Timeline's own ground, off any text.
+        const ground = await page.evaluate(() => {
+          const rect = document.querySelector(".timeline-view")?.getBoundingClientRect();
+          return rect === undefined ? null : { x: rect.left + 4, y: rect.top + rect.height / 2 };
         });
-        expect(box).not.toBeNull();
-        if (box === null) return;
-        const y = box.y + box.h / 2;
-        // Counts the changes the page hears of to a selection that chooses
-        // something (none before the drag: the selection was removed).
-        await page.evaluate(() => {
-          document.body.dataset.selectionChanges = "0";
-          document.addEventListener("selectionchange", () => {
-            if (document.getSelection()?.isCollapsed !== false) return;
-            const seen = Number(document.body.dataset.selectionChanges ?? "0");
-            document.body.dataset.selectionChanges = String(seen + 1);
-          });
-        });
-        await page.mouse.move(box.x + 2, y);
-        await page.mouse.down();
-        await page.mouse.move(box.x + 60, y, { steps: 6 });
-        // The drag has chosen text and the page has heard of it (a render
-        // after it is done before the next evaluate), yet no 💬 while held.
-        await page.waitForFunction(() => Number(document.body.dataset.selectionChanges ?? "0") > 0);
-        expect(await page.locator(".tl-comment-choice").count()).toBe(0);
-        await page.mouse.up();
-        await page.locator(".tl-comment-choice").first().waitFor();
-        expect(await page.locator(".tl-comment-choice").count()).toBe(2);
-        await page.evaluate(() => document.getSelection()?.removeAllRanges());
-        await page.locator(".tl-comment-choice").first().waitFor({ state: "detached" });
+        expect(ground).not.toBeNull();
+        if (ground === null) return;
+        await page.mouse.click(ground.x, ground.y);
+        await page.waitForFunction(() => document.getSelection()?.isCollapsed !== false);
+        await plusFab().waitFor();
+      },
+      E2E_TIMEOUT_MS,
+    );
+
+    test(
+      "with the panel open, a quote chosen puts 💬 on the comment tab; pressing it takes the quote and the tab stays in place",
+      async () => {
+        await open();
+        await plusFab().click();
+        await panel().waitFor();
+        // Nothing to comment on: the comment tab cannot be pressed.
+        expect(await tab("comment").getAttribute("aria-disabled")).toBe("true");
+        const main = panel().getByRole("textbox");
+        await main.fill("main の書きかけ");
+
+        // Chosen with the mouse, the panel open: the press that ends the drag
+        // is outside the panel, and does not close it.
+        const chosen = await drag(page, PROMPT, 30);
+        expect(chosen).not.toBe("");
+        // Offered: the tab says so and can be pressed (a disabled tab is no
+        // button).
+        const offered = panel().getByRole("tab", { name: "comment", disabled: false });
+        await panel().getByTitle("選んだ箇所にコメントする").waitFor();
+        const at = await offered.boundingBox();
+        await offered.click();
+        await panel().getByRole("textbox", { name: "コメントの本文" }).waitFor();
+        expect(await tab("comment").getAttribute("aria-selected")).toBe("true");
+        // The tab pressed is where it was: the panel is as tall as before.
+        expect(await tab("comment").boundingBox()).toEqual(at);
+        // On a quote in the person's own prompt (DR-0062 §2).
+        await panel().getByText(chosen, { exact: true }).waitFor();
+        // Each tab holds its own text: the comment's starts empty, and main's
+        // is there when the tab is chosen again.
+        expect(await panel().getByRole("textbox").inputValue()).toBe("");
+        await panel().getByRole("textbox").fill("comment の書きかけ");
+        await tab("main").click();
+        await panel()
+          .getByRole("textbox", { name: "コメントの本文" })
+          .waitFor({ state: "detached" });
+        expect(await panel().getByRole("textbox").inputValue()).toBe("main の書きかけ");
+        expect(await tab("main").boundingBox()).not.toBeNull();
+        await panel().getByRole("textbox").fill("");
+        await closePanel();
+      },
+      E2E_TIMEOUT_MS,
+    );
+
+    test(
+      "a Timeline item selected makes the comment tab pressable: it writes on the whole message, and the bubble is marked",
+      async () => {
+        await open();
+        // Select the response's item (a press on its bubble, off its controls).
+        await page.getByText(ANSWER_START, { exact: false }).first().click();
+        await page.waitForFunction((uuid) => location.pathname.endsWith(uuid), id(2));
+        // No quote is chosen: the FAB stays +, and opens on main.
+        await plusFab().click();
+        await panel().waitFor();
+        expect(await tab("main").getAttribute("aria-selected")).toBe("true");
+        const offered = panel().getByRole("tab", { name: "comment", disabled: false });
+        await offered.click();
+        await panel().getByRole("textbox", { name: "コメントの本文" }).waitFor();
+        // The message's start in the head, and the bubble's 返信 says the input
+        // writes on it.
+        await panel().getByText(msgStartWithOf(ANSWER), { exact: true }).waitFor();
+        const reply = page.locator(RESPONSE).getByRole("button", { name: "返信" });
+        expect(await reply.getAttribute("aria-expanded")).toBe("true");
+        await panel().getByRole("textbox").fill("全体に");
+        await panel().getByRole("button", { name: "後で に切り替える" }).click();
+        await panel().getByRole("button", { name: "後で 溜める" }).click();
+        await panel().waitFor({ state: "detached" });
+        const kept = keptComments().find(
+          (record) =>
+            record.anchor.kind === "message" &&
+            record.author === "user" &&
+            record.body === "全体に",
+        );
+        expect(kept?.anchor).toMatchObject({ kind: "message", uuid: id(2) });
+        expect(await reply.getAttribute("aria-expanded")).toBe("false");
       },
       E2E_TIMEOUT_MS,
     );

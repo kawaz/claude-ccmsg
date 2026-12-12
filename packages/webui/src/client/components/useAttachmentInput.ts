@@ -1,9 +1,8 @@
 // 入力欄に添付を付ける操作 (DR-0015 §2.4, §2.5): 📎 で選んだファイル・貼り付け・
 // ドロップを upload し、caret の位置に `[FILE<N>]` を入れ、チップ (添付の一覧) の
 // × で本文の `[FILE<N>]` ごと外す。ファイルの無い貼り付けは、HTML を markdown に
-// 直して入れる貼り付け (DR-0065) に回す。FAB の入力 (SessionInputComposer) と
-// コメントのフォーム・未送信のコメントの「直す」(timeline/comments.tsx) が同じものを
-// 使う (DR-0062 §3)。
+// 直して入れる貼り付け (DR-0065) に回す。入力パネル (SessionInputComposer) の
+// main・comment・agent のどのタブの欄も同じものを使う (DR-0062 §3)。
 //
 // 入力欄の中身 (本文と添付) は呼び出し側が持つ: `content` は render を待たない
 // 最新の中身 (同じ tick に続く編集、複数ファイルの同時添付が前の編集の上に積める
@@ -27,9 +26,9 @@ export interface AttachmentBoxContent {
 }
 
 /** An input box's text and attachments kept in the component alone (the
- * comment form, the 直す of an unsent comment): what is rendered, the latest
- * ahead of a render (`content`), and the edit that changes both. The FAB's
- * box, whose edits are also saved as its draft, keeps its own. */
+ * comment tab and the agent tab of the session's input): what is rendered, the latest
+ * ahead of a render (`content`), and the edit that changes both. The main
+ * tab's box, whose edits are also saved as its draft, keeps its own. */
 export function useAttachmentBox(initial: () => AttachmentBoxContent): {
   text: string;
   attachments: ComposerAttachment[];

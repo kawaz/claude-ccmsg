@@ -17,8 +17,7 @@ Web ページからコピーしたリンク付きテキストを入力欄へ貼�
 
 メッセージ本文を書く textarea への貼り付けを対象とする:
 
-- FAB の入力欄 (`SessionInputComposer`)
-- コメントフォームおよび未送信コメントの編集欄 (`timeline/comments.tsx`)
+- FAB の入力欄 (`SessionInputComposer` の main・comment・agent の各タブの欄)
 - Status タブの新規セッション起動時の初回 prompt、再起動・fork フォームの prompt (`StatusSessionForms`)
 - `SessionCreator` の PROMPT
 
@@ -169,7 +168,7 @@ kawaz の指示の要点: 挿入形式を選べる貼り付けボタンを添付
 #### 閉じ方
 
 - 選択肢バーの外側クリック・Esc・入力欄への文字入力で何も挿入せず閉じる。📋 の再クリックでも閉じる。選択肢をクリックすると挿入して閉じる
-- Esc は選択肢バーのみを閉じる。`document` の capture フェーズで `keydown` を拾い既定動作と伝播を止めるため、コメントフォームの Esc やダイアログの close request (Chromium / WebKit 実測) へ波及しない
+- Esc は選択肢バーのみを閉じる。`document` の capture フェーズで `keydown` を拾い既定動作と伝播を止めるため、入力パネルの Esc やダイアログの close request (Chromium / WebKit 実測) へ波及しない
 - これらのリスナは選択肢バー描画直後の layout effect で登録する。通常 effect だと展開直後の Esc がダイアログへ漏れてダイアログごと閉じる (実測)
 
 #### 挿入テキストの生成
@@ -199,7 +198,7 @@ kawaz の指示の要点: 挿入形式を選べる貼り付けボタンを添付
 
 - **純関数** (`paste-ways.test.ts`): 形式ごとの前後改行 (行途中 / 行頭 / 欄先頭 / 直前空行)、空行、末尾改行と CRLF、バッククォート含有テキスト、言語推定、`size` の 1,000 境界と UTF-8 バイト数
 - **コンポーネント** (`paste-button.dom.test.ts`): 読み取り不可・空時の無動作、HTML / plain / 装飾のみ HTML / 画像の分岐、選択による挿入と閉鎖 (選択置換、`attachment` は `pasted.txt`)、📋 と選択肢押下時にフォーカスが動かないこと、外側クリック・Esc (外部へ漏れない)・文字入力・📋 再押下で閉じること、`md` プレビュー中の無効化、添付非対応欄
-- **E2E** (`paste-button.e2e.ts`、Chromium / WebKit、幅 1280 / 390、FAB 入力欄・コメントフォーム): 📋 → 選択肢バー → 挿入、選択肢バーがフォーム内に収まること、⌘Z の最初の 1 段 (最初の `historyUndo` input) がブラウザ標準貼り付けと同じく貼った分だけ消して手入力を残すこと (Playwright の WebKit は 1 回の ⌘Z で複数段戻す揺れがあるため最終値でなく最初の 1 段で比較)、⌘⇧Z、選択置換、`attachment` と画像添付、Esc で選択肢バーのみ閉じること。クリップボードは許可を与えたブラウザ context 内のものを使い、OS クリップボードは変更しない
+- **E2E** (`paste-button.e2e.ts`、Chromium / WebKit、幅 1280 / 390、FAB 入力欄の main タブと comment タブ): 📋 → 選択肢バー → 挿入、選択肢バーがフォーム内に収まること、⌘Z の最初の 1 段 (最初の `historyUndo` input) がブラウザ標準貼り付けと同じく貼った分だけ消して手入力を残すこと (Playwright の WebKit は 1 回の ⌘Z で複数段戻す揺れがあるため最終値でなく最初の 1 段で比較)、⌘⇧Z、選択置換、`attachment` と画像添付、Esc で選択肢バーのみ閉じること。クリップボードは許可を与えたブラウザ context 内のものを使い、OS クリップボードは変更しない
 - 実測 (minify、v0.405.0 ベース): entry は 867,565 → 872,716 bytes (gzip 277,931 → 279,777 bytes)
 
 ## Alternatives Considered
@@ -237,5 +236,5 @@ kawaz の指示の要点: 挿入形式を選べる貼り付けボタンを添付
 
 - [DR-0010](./DR-0010-timeline-markdown-rendering.md) — markdown 描画 (`<br>` の扱い、画像の `🖼 alt` リンク描画)
 - [DR-0015](./DR-0015-composer-attachments.md) — 添付の貼り付け
-- [DR-0062](./DR-0062-comments.md) — コメントフォーム
+- [DR-0062](./DR-0062-comments.md) — 入力パネルの comment タブ
 - [findings 2026-11-25](../findings/2026-11-25-paste-html-clipboard.md) — 事前実測

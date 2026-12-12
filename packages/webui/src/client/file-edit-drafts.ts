@@ -1,8 +1,8 @@
 // Files の未保存の編集 (DR-0051 §9)、セッションとファイルのパスごと。編集を
 // 始めた時に作り、保存とキャンセルの時だけ消す。別のファイルへ移って編集の画面が
 // 無くなっても残り、そのファイルに戻ると同じ中身で編集の状態のまま開く。
-// 覚えるのはページを開いている間だけ (再読み込みで消える)。コメントのフォームの
-// 書きかけ (comment-form-drafts.ts) と同じ決まり。
+// 覚えるのはページを開いている間だけ (再読み込みで消える)。入力パネルの
+// comment のタブの書きかけ (tab-drafts.ts) と同じ決まり。
 import type { LineEnding } from "./editor-text.ts";
 import type { HighlightLang } from "./highlight.ts";
 

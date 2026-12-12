@@ -1,6 +1,6 @@
 // The image lightbox opened from an attachment's chip in the boxes a body is
-// written in (the FAB's input box and the comment form), in a real browser,
-// Chromium and WebKit:
+// written in (the main tab and the comment tab of the session's input), in a
+// real browser, Chromium and WebKit:
 //
 // - Esc closes the lightbox alone: the box stays open with its text and its
 //   attachment, and the focus goes back into the box.
@@ -84,8 +84,9 @@ async function copyImage(page: Page): Promise<void> {
   });
 }
 
-/** Empty `box`: the comment form keeps what was written in it (the text and
- * the attachments) when it closes, and the next test opens it again. */
+/** Empty `box`: the comment tab keeps what was written on its target (the
+ * text and the attachments) when the input closes, and the next test opens
+ * it on the same target again. */
 async function emptyBox(box: Locator, textarea: Locator): Promise<void> {
   const remove = box.locator(".composer-attachment-remove");
   while ((await remove.count()) > 0) await remove.first().click();
@@ -215,22 +216,30 @@ for (const engine of BROWSERS) {
         E2E_TIMEOUT_MS,
       );
 
+      /** The session's input opened on its comment tab by the response's
+       * 返信, and the tab's text. */
+      async function openCommentTab(): Promise<{ box: Locator; textarea: Locator }> {
+        await page.locator(".tl-bubble-assistant").getByRole("button", { name: "返信" }).click();
+        const box = page.getByRole("dialog", { name: "セッションへの入力" });
+        const textarea = box.getByRole("textbox", { name: "コメントの本文" });
+        await textarea.waitFor();
+        return { box, textarea };
+      }
+
       test(
-        "the comment form: a tap on the image and × close the lightbox alone, the form staying open",
+        "the comment tab: a tap on the image and × close the lightbox alone, the input staying open",
         async () => {
-          await page.locator(".tl-bubble-assistant .tl-comment-reply").click();
-          const form = page.getByRole("dialog", { name: "コメントを書く" });
-          await tapAndXCloseTheLightboxAlone(form, form.locator(".tl-comment-input"));
+          const { box, textarea } = await openCommentTab();
+          await tapAndXCloseTheLightboxAlone(box, textarea);
         },
         E2E_TIMEOUT_MS,
       );
 
       test(
-        "the comment form: Esc closes the lightbox alone, the next Esc the form",
+        "the comment tab: Esc closes the lightbox alone, the next Esc the input",
         async () => {
-          await page.locator(".tl-bubble-assistant .tl-comment-reply").click();
-          const form = page.getByRole("dialog", { name: "コメントを書く" });
-          await escClosesTheLightboxAlone(form, form.locator(".tl-comment-input"));
+          const { box, textarea } = await openCommentTab();
+          await escClosesTheLightboxAlone(box, textarea);
         },
         E2E_TIMEOUT_MS,
       );

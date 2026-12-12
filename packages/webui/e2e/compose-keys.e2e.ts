@@ -1,4 +1,4 @@
-// The keys of the FAB's input box and the comment form in a real browser
+// The keys of the session's input (its main tab and its comment tab) in a real browser
 // (DR-0062 §15, DR-0035 §1, kawaz 2026-11-30), in Chromium and WebKit:
 //
 // - Tab and Shift+Tab stop at the textarea and the split button's chosen
@@ -179,11 +179,18 @@ for (const engine of BROWSERS) {
     );
 
     test(
-      "the comment form: Tab goes round its text and the chosen side, ← / → choose, Enter runs",
+      "the comment tab: Tab goes round its text and the chosen side, ← / → choose, Enter runs",
       async () => {
-        await page.locator(".tl-bubble-assistant .tl-comment-reply").click();
-        const form = page.getByRole("dialog", { name: "コメントを書く" });
-        const textarea = form.locator(".tl-comment-input");
+        await page.locator(".tl-bubble-assistant").getByRole("button", { name: "返信" }).click();
+        const form = page.getByRole("dialog", { name: "セッションへの入力" });
+        const textarea = form.getByRole("textbox", { name: "コメントの本文" });
+        await textarea.waitFor();
+        // The tab's text takes the focus as the input opens; the keys below
+        // come after it has.
+        await page.waitForFunction(
+          (el) => el === document.activeElement,
+          await textarea.elementHandle(),
+        );
         await emptyTabAndArrows(page, form, textarea);
         await textarea.fill(`コメント ${engine.name()}`);
         await tabAndArrows(page, form, textarea);

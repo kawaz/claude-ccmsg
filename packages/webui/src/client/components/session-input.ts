@@ -11,6 +11,13 @@ import type {
   UserPromptResponse,
 } from "@ccmsg/protocol";
 
+/** The id of the session's input panel (SessionInputComposer): a control that
+ * opens the panel names it by this (`aria-controls`), so a press of it while
+ * the panel is open is not a press outside it (useFabPopup). */
+export function sessionInputPanelId(sid: string): string {
+  return `session-input-panel-${sid}`;
+}
+
 /** 1 回の送信がどう終わったか。
  *
  * - `accepted`: セッションが人の入力として受け取った。文を消してよい唯一の結果

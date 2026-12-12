@@ -49,7 +49,7 @@ description: ccmsg の tool (send / say / peers / session / permit / comment_rep
 
 - `comment`: コメントの `cid`。返信時にこの `cid` を指定する
 - `on`: コメントの付与先（最初の `:` の前が種別、後ろが値）。省略時は会話のその時点へのコメント
-  - `msg_start_with:<冒頭>`: 応答・ccmsg・SendMessage の冒頭 30 文字（空白圧縮、超過時は `…`）。同一冒頭が複数あれば最新を指す
+  - `msg_start_with:<冒頭>`: 応答・ユーザのプロンプト・ccmsg・SendMessage の冒頭 30 文字（空白圧縮、超過時は `…`）。同一冒頭が複数あれば最新を指す
   - `comment:<cid>`: 過去の `comment_reply` またはユーザコメントへの返信
   - `file:<path>:<行>` / `file:<path>:<開始行>-<終了行>`: ファイル箇所（`cwd` 内なら相対パス、外なら絶対パス）
   - `btw:<cid>`: `btw` 回答への直接返信。`btw_req`（質問）と `btw_res`（回答全文）が併記される（2 往復目以降は `comment:<cid>` に切り替わる）

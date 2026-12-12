@@ -533,8 +533,7 @@ function ProjectEntries({
 /** One entry's textarea: ⌘Enter (Ctrl+Enter) or 保存 saves — an empty text
  * removes the entry, or adds nothing — and Esc or やめる leaves it as it was.
  * The buttons are there on every device (a screen with no keyboard has
- * neither key), in the order of the comment form's row (DR-0062's
- * CommentForm); 保存 uses the danger zone's styling (same as 終了). Losing the focus
+ * neither key); 保存 uses the danger zone's styling (same as 終了). Losing the focus
  * keeps it open, so what was written is not lost. While it saves it is
  * disabled; a refusal keeps it open with the reason under it. `note`: what
  * another page did to its entry. */

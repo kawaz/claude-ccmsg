@@ -1,5 +1,6 @@
 // The md | source of the boxes a body is written in (DR-0010 §15), mounted:
-// the input box (SessionInputComposer) and the comment form (CommentForm).
+// the session's input (SessionInputComposer), its main tab and its comment
+// tab.
 // source (the textarea) is shown first; md draws the text as a response's
 // markdown in a box laid over the textarea, which stays the same element, so
 // source gives back the text, its selection, its scroll and the focus. A send
@@ -16,7 +17,9 @@ import {
   resetSessionInputPageState,
   saveDraft,
 } from "../src/client/components/session-input-store.ts";
-import { resetCommentFormDrafts } from "../src/client/components/timeline/comment-form-drafts.ts";
+import { useSessionCommentsState } from "../src/client/components/session-comments.ts";
+import { resetTabDrafts } from "../src/client/components/tab-drafts.ts";
+import { SessionCommentsContext } from "../src/client/components/timeline/comment-context.ts";
 import { Timeline } from "../src/client/components/timeline/Timeline.tsx";
 import { useApp } from "../src/client/context.ts";
 import { initialState } from "../src/client/store.ts";
@@ -41,7 +44,7 @@ let restores: Array<() => void> = [];
 
 beforeEach(() => {
   resetSessionInputPageState();
-  resetCommentFormDrafts();
+  resetTabDrafts();
   restores = [stubGlobal("localStorage", new MemStorage())];
 });
 
@@ -224,10 +227,23 @@ function TimelineOf() {
   });
 }
 
-describe("the comment form's md | source", () => {
-  /** The Timeline of one exchange with the comment form open on its answer
-   * (its 返信). comment_add answers `added` (refused when false). */
-  async function openForm(added = true): Promise<{ root: HTMLElement; adds: string[] }> {
+/** The session's screen as far as a comment goes: what it holds of the
+ * session's comments, its Timeline and its input. */
+function Screen() {
+  const host = useSessionCommentsState(undefined, undefined, true);
+  return h(
+    SessionCommentsContext.Provider,
+    { value: host },
+    h(TimelineOf, {}),
+    h(SessionInputComposer, { sid: SID }),
+  );
+}
+
+describe("the comment tab's md | source", () => {
+  /** The Timeline of one exchange with the input open on its comment tab,
+   * writing on its answer (its 返信). comment_add answers `added` (refused
+   * when false). */
+  async function openTab(added = true): Promise<{ root: HTMLElement; adds: string[] }> {
     const store = timelineStore();
     store.dispatch({
       type: "comments/loaded",
@@ -270,67 +286,71 @@ describe("the comment form's md | source", () => {
           ),
         }),
     };
-    const root = await mounted.mount(store, handle, h(TimelineOf, {}));
+    const root = await mounted.mount(store, handle, h(Screen, {}));
     await ws.lastRead().answer(page([...exchange(1)]));
-    const reply = instanceOf(root.querySelector(".tl-comment-reply"), HTMLButtonElement, "返信");
+    const reply = instanceOf(
+      root.querySelector(".tl-bubble-assistant .tl-comment-reply"),
+      HTMLButtonElement,
+      "返信",
+    );
     await act(() => reply.click());
     return { root, adds };
   }
 
-  function formOf(root: HTMLElement): HTMLElement {
-    return instanceOf(root.querySelector(".tl-comment-float"), HTMLElement, "the form");
+  function panelOf(root: HTMLElement): HTMLElement {
+    return instanceOf(root.querySelector(".session-input-panel"), HTMLElement, "the panel");
   }
 
   function inputOf(root: HTMLElement): HTMLTextAreaElement {
     return instanceOf(
-      formOf(root).querySelector(".tl-comment-input"),
+      panelOf(root).querySelector('textarea[aria-label="コメントの本文"]'),
       HTMLTextAreaElement,
-      "the text",
+      "the comment's text",
     );
   }
 
-  test("the tabs stand after 📎 and 📋 at the left of the form's row", async () => {
-    const { root } = await openForm();
+  test("the tabs stand after 📎 and 📋 at the left of the tab's row", async () => {
+    const { root } = await openTab();
     const row = instanceOf(
-      formOf(root).querySelector(".tl-comment-form-row"),
+      panelOf(root).querySelector(".session-input-actions"),
       HTMLElement,
       "the row",
     );
     expect(row.children[0]?.classList.contains("composer-attach-buttons")).toBe(true);
     expect(row.children[1]?.classList.contains("compose-paste")).toBe(true);
     expect(row.children[2]?.getAttribute("role")).toBe("tablist");
-    expect(tab(formOf(root), "source").getAttribute("aria-selected")).toBe("true");
+    expect(tab(row, "source").getAttribute("aria-selected")).toBe("true");
   });
 
   test("md draws the text; source gives back the same textarea, its text and selection", async () => {
-    const { root } = await openForm();
+    const { root } = await openTab();
     const input = inputOf(root);
     await write(input, BODY);
     input.setSelectionRange(3, 5);
 
-    await press(tab(formOf(root), "md"));
+    await press(tab(panelOf(root), "md"));
     const preview = instanceOf(
-      formOf(root).querySelector(".compose-preview"),
+      panelOf(root).querySelector(".compose-preview"),
       HTMLElement,
       "the preview",
     );
     expect(preview.querySelector("strong")?.textContent).toBe("太字");
     expect(input.parentElement?.getAttribute("data-compose-view")).toBe("md");
 
-    await press(tab(formOf(root), "source"));
-    expect(formOf(root).querySelector(".compose-preview")).toBeNull();
+    await press(tab(panelOf(root), "source"));
+    expect(panelOf(root).querySelector(".compose-preview")).toBeNull();
     expect(inputOf(root)).toBe(input);
     expect(input.value).toBe(BODY);
     expect([input.selectionStart, input.selectionEnd]).toEqual([3, 5]);
     expect(document.activeElement).toBe(input);
   });
 
-  test("sent from md and refused, the form stays on source with the text", async () => {
-    const { root, adds } = await openForm(false);
+  test("sent from md and refused, the tab stays on source with the text", async () => {
+    const { root, adds } = await openTab(false);
     await write(inputOf(root), "**コメント**");
-    await press(tab(formOf(root), "md"));
+    await press(tab(panelOf(root), "md"));
     const run = instanceOf(
-      formOf(root).querySelector('.send-split > [aria-current="true"]'),
+      panelOf(root).querySelector('.send-split > [aria-current="true"]'),
       HTMLButtonElement,
       "送る",
     );
@@ -339,17 +359,17 @@ describe("the comment form's md | source", () => {
       await drained();
     });
     expect(adds).toEqual(["**コメント**"]);
-    expect(formOf(root).querySelector(".compose-preview")).toBeNull();
-    expect(tab(formOf(root), "source").getAttribute("aria-selected")).toBe("true");
+    expect(panelOf(root).querySelector(".compose-preview")).toBeNull();
+    expect(tab(panelOf(root), "source").getAttribute("aria-selected")).toBe("true");
     expect(inputOf(root).value).toBe("**コメント**");
   });
 
-  test("sent from md and kept, the form closes", async () => {
-    const { root, adds } = await openForm();
+  test("sent from md and kept, the panel closes", async () => {
+    const { root, adds } = await openTab();
     await write(inputOf(root), "**コメント**");
-    await press(tab(formOf(root), "md"));
+    await press(tab(panelOf(root), "md"));
     const run = instanceOf(
-      formOf(root).querySelector('.send-split > [aria-current="true"]'),
+      panelOf(root).querySelector('.send-split > [aria-current="true"]'),
       HTMLButtonElement,
       "送る",
     );
@@ -358,7 +378,7 @@ describe("the comment form's md | source", () => {
       await drained();
     });
     expect(adds).toEqual(["**コメント**"]);
-    expect(root.querySelector(".tl-comment-float")).toBeNull();
+    expect(root.querySelector(".session-input-panel")).toBeNull();
   });
 });
 

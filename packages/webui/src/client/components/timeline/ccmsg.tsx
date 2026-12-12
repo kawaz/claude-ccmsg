@@ -21,6 +21,7 @@ import { BubbleFooter } from "./BubbleFooter.tsx";
 import { peerWorkspaceLabel } from "../../peer-location.ts";
 import { commentOnOfCcmsg } from "../../comment-view.ts";
 import { CommentReplyRow, itemCommentTarget } from "./comments.tsx";
+import { useQuotableMark } from "./comment-quotes.tsx";
 
 /** fold group 内でセッション発の ccmsg messages を描画する。
  * CcmsgBubble を再利用するため、boundary 側 (Timeline 直下) と同じ props を
@@ -126,6 +127,8 @@ export function CcmsgBubble({
   peers: readonly PeerInfo[];
 }) {
   const [tab, setTab] = useState<"msg" | "raw">("msg");
+  // The msg tab's text is what a quote is chosen in (DR-0062 §2).
+  const quotable = useQuotableMark(true);
   // peer 側 bubble は thinking と同じ fold パターンに載せ、独立軸 "ccmsg"
   // (C トグル) で auto-open を制御する (defaultTimelineAutoOpen 参照)。
   const [foldOpen, setFoldOpen] = useCategoryOpen("ccmsg");
@@ -183,7 +186,7 @@ export function CcmsgBubble({
           // tl-ccmsg-msg: chat 様式の本文なので CSS の white-space: pre-wrap で
           // 単一改行を行分けとして見せる (markdown AST の段落内 "\n" は素の <p>
           // だと空白に潰れる)。文書様式の assistant markdown には波及させない。
-          <div class="tl-ccmsg-msg" data-comment-text="">
+          <div class={`tl-ccmsg-msg${quotable.mark}`} {...quotable.attributes}>
             <LinkedMarkdownView source={msgBody} ctx={undefined} restricted={isUser} />
           </div>
         ) : (

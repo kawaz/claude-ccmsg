@@ -161,8 +161,8 @@ interface BubbleBodyView {
  * 薄い wrapper (`SegmentView` の IIFE 内の JSX は component の境界にならない)。
  *
  * `view` が無い呼び出し (吹き出し外の assistant text) は原文の markdown 表示。
- * `commentText` は範囲選択でコメントを付けられる本文か (DR-0062 §2: 応答は
- * 付けられ、ユーザ発話は付けない)。source の間は付けない。 */
+ * `commentText` は範囲選択でコメントを付けられる本文か (DR-0062 §2: 応答と
+ * ユーザ発話は付けられる)。source の間は付けない。 */
 function BubbleMarkdownText({
   source,
   view,
@@ -320,7 +320,7 @@ export function SegmentView({
               <BubbleMarkdownText
                 source={segment.text}
                 view={userView}
-                commentText={false}
+                commentText
                 translationAvailability={translationAvailability}
                 onDisplayChange={searchCtx?.notifyDisplayChange}
               />

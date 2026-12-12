@@ -1,6 +1,6 @@
-// btw in a real browser (DR-0062 §12, §14): the btw pill of the session's
-// input box (a btw comment at the moment of the conversation) and the comment
-// form's btw put the comment's block to a fork of the session's main
+// btw in a real browser (DR-0062 §12, §14): the btw of the session's input,
+// on its main tab (a btw comment at the moment of the conversation) and on
+// its comment tab, puts the comment's block to a fork of the session's main
 // conversation (`fork.ask` to the session's hooks module, DR-0060 §2), not to
 // the session; the btw comes into the session's Timeline after the item it
 // was sent at, says it runs (「btw 応答中…」) until its answer comes, ends
@@ -270,17 +270,18 @@ for (const engine of BROWSERS) {
       E2E_TIMEOUT_MS,
     );
 
-    // コメントフォームからの btw (DR-0062 §12, §14): 応答への返信を btw で送ると本体には
+    // comment のタブからの btw (DR-0062 §12, §14): 応答への返信を btw で送ると本体には
     // 入れず fork が回答し、質問と回答が 1 項目として表示される。外枠は持たず、質問は
     // コメントの破線バブル、回答はエージェント返信バブルで、双方のヘッダに btw バッジが付く。
     // 回答には返信ボタンが付く。
     test(
-      "a comment asked as a btw from the form is answered by a fork, its question a comment's bubble and its answer a reply's, both badged btw",
+      "a comment asked as a btw from the comment tab is answered by a fork, its question a comment's bubble and its answer a reply's, both badged btw",
       async () => {
         const question = `${engine.name()} でコメントから聞く btw`;
         const answer = page.locator(".tl-bubble-assistant").filter({ hasText: "答え 1" });
-        await answer.locator(".tl-comment-reply").click();
-        const form = page.getByRole("dialog", { name: "コメントを書く" });
+        await answer.getByRole("button", { name: "返信" }).click();
+        const form = box();
+        await form.getByRole("textbox", { name: "コメントの本文" }).waitFor();
         await form.getByRole("button", { name: "btw に切り替える" }).click();
         const asking = form.getByRole("button", { name: "btw で聞く" });
         expect(await asking.getAttribute("aria-current")).toBe("true");
@@ -304,7 +305,9 @@ for (const engine of BROWSERS) {
           .filter({ hasText: question })
           .waitFor();
         expect(await btw.locator(".tl-btw-answer").textContent()).toContain("前提が残っている");
-        expect(await btw.locator(".tl-btw-answer .tl-comment-reply").count()).toBe(1);
+        expect(
+          await btw.locator(".tl-btw-answer").getByRole("button", { name: "返信" }).count(),
+        ).toBe(1);
         // No frame around the two: the question in a comment's dashed bubble,
         // the answer in the bubble of an agent's reply (its accent left edge),
         // each with the btw badge at its head.

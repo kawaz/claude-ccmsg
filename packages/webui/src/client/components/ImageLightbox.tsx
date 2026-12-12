@@ -6,7 +6,7 @@
 // モーダルはブラウザに持たせる (ModalDialog と同じ): `showModal()` で top layer
 // に置き、下の画面は inert、フォーカスは中に入る。Esc はフォーカスのある
 // lightbox の中で受けられて dialog の cancel になり、既定の動作で閉じるので、
-// 下にある入力の箱 (FAB のパネル / コメントのフォーム) の Esc には届かない。
+// 下にある入力の箱 (FAB のパネル) の Esc には届かない。
 // 閉じるとブラウザが開く前のフォーカス (箱の中) を戻す。どの経路で閉じても
 // close イベントを受けて外す。
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";

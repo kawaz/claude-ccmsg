@@ -92,7 +92,7 @@ import { anchoredSlots, placedBtws, type PlacedBtw } from "../../btw-slots.ts";
 import {
   commentBlocksOfLine,
   commentCounts,
-  commentOnOfResponse,
+  commentOnOfMessage,
   commentOnOfCcmsg,
   commentShowTokens,
   commentPlaceRow,
@@ -112,7 +112,6 @@ import {
 } from "../../comment-view.ts";
 import {
   CommentBubble,
-  CommentFormFloat,
   CommentReplyRecordBubble,
   CommentsFilterHead,
   CommentTargetScope,
@@ -124,7 +123,6 @@ import {
 } from "./comments.tsx";
 import { SessionCommentsContext } from "./comment-context.ts";
 import { useSessionCommentsState } from "../session-comments.ts";
-import { SelectionToolbar } from "./comment-quotes.tsx";
 import { BtwCommentBubble } from "./BtwCommentBubble.tsx";
 import { DraftBubble } from "./draft-queue.tsx";
 import {
@@ -580,18 +578,18 @@ export function Timeline({
       ),
     [currentFilter, groups, commentRecords, replyRows],
   );
-  // The one comment form open (DR-0062 §3), the item whose 💬 was pressed
-  // (its comments are the selected ones under the 💬 filter, §12), and
-  // what the 💬 filter's head shows (§13: not kept, as it was each time the
-  // filter is entered).
-  // The form and the selection are the session's screen's, shared with its
-  // Files (a comment on a file opens the same one form, and its 💬 selects
-  // here).
-  const ownSessionComments = useSessionCommentsState(undefined, undefined);
+  // What the input's comment tab writes on (DR-0062 §3), the item whose 💬
+  // was pressed (its comments are the selected ones under the 💬 filter,
+  // §12), and what the 💬 filter's head shows (§13: not kept, as it was each
+  // time the filter is entered).
+  // What is written on and the selection are the session's screen's, shared
+  // with its Files and its input (a comment on a file is written in the same
+  // input, and its 💬 selects here). A Timeline shown alone has no input.
+  const ownSessionComments = useSessionCommentsState(undefined, undefined, false);
   const commentHost = useContext(SessionCommentsContext) ?? ownSessionComments;
-  const commentForm = commentHost.form;
-  const openCommentForm = commentHost.openForm;
-  const closeCommentForm = commentHost.closeForm;
+  const commentWriting = commentHost.writing;
+  const writeCommentOn = commentHost.writeOn;
+  const offerSelectedItem = commentHost.offerSelectedItem;
   const selectedAsked = commentHost.selected;
   const selectedComments = selectedAsked?.value ?? null;
   const setSelectedComments = commentHost.select;
@@ -1620,7 +1618,7 @@ export function Timeline({
   );
   // What the items read of the session's comments (DR-0062 §12). The move to
   // a comment's place is read through a ref, as the click above, so the value
-  // changes only with the comments and the form.
+  // changes only with the comments and what the input writes on.
   const jumpToRowRef = useRef(jumpToRow);
   useLayoutEffect(() => {
     jumpToRowRef.current = jumpToRow;
@@ -1680,11 +1678,10 @@ export function Timeline({
     selectionToShowRef.current = null;
     scrollHold.toElement(selected, centerTop, "user");
   });
-  // The bubbles that can be commented on (their regions, comment-quotes.tsx),
-  // and the comments whose quote a bubble drawn now does not find again
-  // (DR-0062 §2), by region: the 💬 filter says so of them. Changed only when
-  // what is lost changes, as each region reports whenever it draws.
-  const [commentRegions] = useState(() => new WeakMap<Element, CommentTarget>());
+  // The comments whose quote a bubble drawn now does not find again
+  // (DR-0062 §2), by the bubble's region (comment-quotes.tsx): the 💬 filter
+  // says so of them. Changed only when what is lost changes, as each region
+  // reports whenever it draws.
   const [lostByRegion] = useState(() => new Map<Element, readonly string[]>());
   const [lostQuotes, setLostQuotes] = useState<ReadonlySet<string>>(() => new Set());
   const reportLostQuotes = useCallback(
@@ -1707,9 +1704,9 @@ export function Timeline({
             records: commentRecords,
             threads: commentThreads,
             counts: commentCountMap,
-            form: commentForm,
-            openForm: openCommentForm,
-            closeForm: closeCommentForm,
+            writing: commentWriting,
+            writeOn: writeCommentOn,
+            offerSelectedItem,
             jumpToRow: jumpToCommentPlace,
             rowOf: (cid: string) =>
               commentPlaceRow(commentRecords, cid, (reply) => replyRows.get(reply)?.uuid),
@@ -1718,7 +1715,6 @@ export function Timeline({
             selected: selectedComments,
             select: selectComments,
             press: pressComment,
-            regions: commentRegions,
             lost: lostQuotes,
             reportLost: reportLostQuotes,
           },
@@ -1728,9 +1724,9 @@ export function Timeline({
       commentRecords,
       commentThreads,
       commentCountMap,
-      commentForm,
-      openCommentForm,
-      closeCommentForm,
+      commentWriting,
+      writeCommentOn,
+      offerSelectedItem,
       jumpToCommentPlace,
       replyRows,
       commentContinuations,
@@ -1738,7 +1734,6 @@ export function Timeline({
       selectedComments,
       selectComments,
       pressComment,
-      commentRegions,
       lostQuotes,
       reportLostQuotes,
     ],
@@ -1877,6 +1872,9 @@ export function Timeline({
             key,
             controlsAbove: true,
             notifs: ["prompt"],
+            ...(uuid !== undefined
+              ? { commentTarget: itemCommentTarget(uuid, commentOnOfMessage(line)) }
+              : {}),
             node: (
               <MemoUserPromptBubble
                 line={line}
@@ -1896,7 +1894,7 @@ export function Timeline({
             controlsAbove: false,
             ...(uuid !== undefined
               ? {
-                  commentTarget: itemCommentTarget(uuid, commentOnOfResponse(line)),
+                  commentTarget: itemCommentTarget(uuid, commentOnOfMessage(line)),
                   // Read (DR-0068 §2, §5): its 既読 is its bubble's, by its
                   // row's uuid.
                   fold: { kind: "response", uuid, read: readMarks?.has(uuid) ?? false },
@@ -2607,8 +2605,6 @@ export function Timeline({
                                   ) : null}
                                 </div>
                               </div>
-                              <CommentFormFloat />
-                              <SelectionToolbar />
                             </TimelineCommentsContext.Provider>
                           </TimelinePositionContext.Provider>
                         </TimelineFilterContext.Provider>
