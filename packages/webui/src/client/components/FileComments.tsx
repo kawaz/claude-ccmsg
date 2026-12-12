@@ -44,6 +44,7 @@ import {
   rangeIn,
   sameMarks,
   setQuoteRanges,
+  setWritingRange,
   type DrawnText,
   type QuotableChoice,
   type QuoteMark,
@@ -157,7 +158,7 @@ function quotesOnFile(
 
 /** The comments on the file `path` shown as `view` in `region` (DR-0062 §12,
  * P20, P31): found again by their characters in what the file holds now,
- * highlighted (the one `ccmsg-comment` highlight the Timeline's quotes are
+ * highlighted (the `ccmsg-comment` highlight the Timeline's kept quotes are
  * painted with), and a 💬 at the top right corner of the last line of each,
  * in a layer of its own in the region that holds no text. Found again when
  * the region changes size or what it draws changes (the source's coloring
@@ -169,7 +170,8 @@ function quotesOnFile(
  *
  * While the input's comment tab writes on a quote in this view of the file
  * (the choice is gone once the input takes the focus), that quote is found
- * again and highlighted the same way, as the Timeline's QuoteMarks does: no
+ * again and painted under the highlight of what is written on, as the
+ * Timeline's QuoteMarks does: no
  * 💬, never reported lost, gone when the tab lets go of it or takes another
  * target. */
 export function FileQuoteMarks({
@@ -246,8 +248,8 @@ export function FileQuoteMarks({
       const composingAt = composing === null ? null : find(composing);
       const composingRange =
         composingAt === null ? null : rangeIn(drawn, composingAt.start, composingAt.end);
-      if (composingRange !== null) ranges.push(composingRange);
       setQuoteRanges(region, ranges);
+      setWritingRange(region, composingRange);
       setMarks((before) => (sameMarks(before, found) ? before : found));
       report?.(region, lost);
     };
@@ -285,6 +287,7 @@ export function FileQuoteMarks({
       resized?.disconnect();
       changed?.disconnect();
       setQuoteRanges(region, []);
+      setWritingRange(region, null);
       report?.(region, null);
     };
   }, [region, view, content, quotes, composing, watched, report, reveal, revealFile]);

@@ -21,7 +21,8 @@
 //   - 再探索に失敗したコメントは 💬 フィルタで「元の場所が見つからない」を表示する
 //   - 範囲コメントの範囲は CSS Highlight (`ccmsg-comment`) に登録される
 //   - comment のタブが引用へのコメントを書いている間は、入力欄へフォーカスが移ってブラウザ選択が
-//     消えても `ccmsg-comment` でハイライトを維持する (💬 は付けず、✕ 閉じや別対象切替で解除)
+//     消えても、付け済みの引用とは別の CSS Highlight (`ccmsg-comment-writing`) でその範囲を塗る
+//     (💬 は付けず、✕ 閉じや別対象切替で解除。付け済みの引用の `ccmsg-comment` には入れない)
 import { afterEach, describe, expect, test } from "bun:test";
 import { h } from "preact";
 import { act } from "preact/test-utils";
@@ -810,7 +811,7 @@ describe("the quotes painted (DR-0062 §12, §3, P31)", () => {
     expect(bubble.closest(".tl-item")?.querySelector(".tl-comment-quote-mark")).not.toBeNull();
   });
 
-  test("the quote the comment tab writes on stays painted after the choice is gone, until ✕", async () => {
+  test("the quote the comment tab writes on is painted under ccmsg-comment-writing after the choice is gone, until ✕", async () => {
     const highlights = stubHighlights();
     restores.push(highlights.restore);
     const { root, timers } = await open(rows());
@@ -821,14 +822,46 @@ describe("the quotes painted (DR-0062 §12, §3, P31)", () => {
     await chooseRange(null);
     await timers.run();
     await painted();
-    expect(highlights.painted("ccmsg-comment")).toEqual(["状態ファイル"]);
+    expect(highlights.painted("ccmsg-comment-writing")).toEqual(["状態ファイル"]);
+    // Its own highlight: not among the kept comments' quotes.
+    expect(highlights.painted("ccmsg-comment")).toEqual([]);
     // It is no comment yet: no 💬 after it. A quote is written on, not the
     // whole bubble: the bubble's 返信 row is not marked.
     expect(bubble.querySelector(".tl-comment-quote-mark")).toBeNull();
     expect(bubble.querySelector("[data-comment-writing]")).toBeNull();
     await act(() => inputClose(root).click());
     await painted();
-    expect(highlights.painted("ccmsg-comment")).toEqual([]);
+    expect(highlights.painted("ccmsg-comment-writing")).toEqual([]);
+  });
+
+  test("a kept comment's quote and the quote written on in the same bubble are painted apart", async () => {
+    const highlights = stubHighlights();
+    restores.push(highlights.restore);
+    const { root, timers } = await open(rows(), [
+      comment({
+        cid: "c0002",
+        anchor: {
+          kind: "selection",
+          uuid: ANSWER_UUID,
+          msg_start_with: ANSWER,
+          text: "状態ファイル",
+          before: "起動手順を終えました。次は",
+          after: "を書き直すことです。",
+          start: 13,
+          end: 19,
+        },
+      }),
+    ]);
+    await choose(timers, quotableOf(root, ANSWER_UUID), "起動手順");
+    await act(() => inputFab(root).click());
+    await painted();
+    expect(highlights.painted("ccmsg-comment")).toEqual(["状態ファイル"]);
+    expect(highlights.painted("ccmsg-comment-writing")).toEqual(["起動手順"]);
+    // The panel closed: the one written on goes, the kept one stays.
+    await act(() => inputClose(root).click());
+    await painted();
+    expect(highlights.painted("ccmsg-comment")).toEqual(["状態ファイル"]);
+    expect(highlights.painted("ccmsg-comment-writing")).toEqual([]);
   });
 
   test("the tab taking another target takes it off; writing on the whole bubble paints nothing", async () => {
@@ -839,7 +872,7 @@ describe("the quotes painted (DR-0062 §12, §3, P31)", () => {
     await choose(timers, quotableOf(root, ANSWER_UUID), "状態ファイル");
     await act(() => inputFab(root).click());
     await painted();
-    expect(highlights.painted("ccmsg-comment")).toEqual(["状態ファイル"]);
+    expect(highlights.painted("ccmsg-comment-writing")).toEqual(["状態ファイル"]);
     const reply = instanceOf(
       bubble.querySelector(".tl-comment-reply"),
       HTMLButtonElement,
@@ -848,7 +881,7 @@ describe("the quotes painted (DR-0062 §12, §3, P31)", () => {
     await act(() => reply.click());
     await painted();
     expect(quoteWritten(root)).toBeUndefined();
-    expect(highlights.painted("ccmsg-comment")).toEqual([]);
+    expect(highlights.painted("ccmsg-comment-writing")).toEqual([]);
     expect(bubble.querySelector("[data-comment-writing]")).not.toBeNull();
   });
 });

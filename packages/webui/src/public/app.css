@@ -13325,7 +13325,7 @@ button.tl-comment-label {
 
 /* comment のタブで書いている相手 (DR-0062 §3): メッセージ全体へのコメントなら
  * その吹き出しの縁を --accent で囲み、ゆっくり明滅させる (引用へのコメントなら
- * 引用の範囲を下の範囲ハイライトで塗る)。選んだ位置 (.tl-position-selected) や
+ * 引用の範囲を下の ccmsg-comment-writing で塗る)。選んだ位置 (.tl-position-selected) や
  * 💬 のフィルタで選んだコメントの縁取りより前に出す。reduced-motion では明滅
  * させない。 */
 .tl-lines :has(> .tl-comment-reply-row[data-comment-writing]),
@@ -13352,6 +13352,16 @@ button.tl-comment-label {
 ::highlight(ccmsg-comment) {
   background-color: color-mix(in srgb, var(--accent) 50%, transparent);
   text-decoration: underline 2px var(--accent);
+  text-underline-offset: 0.15em;
+}
+
+/* comment のタブで書いている途中の引用 (DR-0062 §3): 付け済みの引用 (上、--accent)
+ * と見分けられるよう、書きかけの合図 (閉じた FAB、「返信」) と同じ --warn の濃い地と
+ * 太い下線で塗る。::highlight() はアニメーションできないので、明滅でなく色で
+ * 目立たせる。付け済みの引用と重なる所ではこちらが前に出る (Highlight の priority)。 */
+::highlight(ccmsg-comment-writing) {
+  background-color: color-mix(in srgb, var(--warn) 65%, transparent);
+  text-decoration: underline 3px var(--warn);
   text-underline-offset: 0.15em;
 }
 

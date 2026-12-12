@@ -3,7 +3,8 @@
 // response's or a person's prompt's markdown) turns the closed FAB's + into
 // 💬 once the selection settles; pressing it opens the session's input on its
 // comment tab, writing on the quote (its head shows the text chosen, and the
-// quote is highlighted in the bubble while it is written on); 後で keeps a
+// quote is painted in the bubble under a highlight of its own,
+// `ccmsg-comment-writing`, while it is written on); 後で keeps a
 // comment whose anchor is the quote (the row's uuid, the message's start, the
 // text chosen and the characters around it); and the bubble then shows the
 // quote highlighted, with a 💬 at the top right corner of its last line in a
@@ -193,14 +194,25 @@ for (const engine of BROWSERS) {
         // The choice it was taken from is not offered again while it is written
         // on, whether or not the browser keeps the selection.
         expect(await tab("comment").getAttribute("title")).toBe("コメントを書いている");
-        // While it is written on, the quote is highlighted in the bubble.
+        // While it is written on, the quote is painted in the bubble under the
+        // highlight of what is written on.
         await page.waitForFunction(
           (target) =>
-            [...(CSS.highlights.get("ccmsg-comment") ?? [])].some(
+            [...(CSS.highlights.get("ccmsg-comment-writing") ?? [])].some(
               (range) => range instanceof Range && range.toString() === target,
             ),
           words,
         );
+        // Its own highlight, not the kept comments' quotes'.
+        expect(
+          await page.evaluate(
+            (target) =>
+              [...(CSS.highlights.get("ccmsg-comment") ?? [])].some(
+                (range) => range instanceof Range && range.toString() === target,
+              ),
+            words,
+          ),
+        ).toBe(false);
         const body = panel().getByRole("textbox", { name: "コメントの本文" });
         await body.fill("ここは?");
         // 後で: kept unsent. The split button starts on 送る; pressing 後で
@@ -220,7 +232,8 @@ for (const engine of BROWSERS) {
         });
         expect(kept?.author === "user" ? kept.body : undefined).toBe("ここは?");
 
-        // The quote highlighted (the CSS Custom Highlight), and a 💬 after it.
+        // Kept: the quote highlighted as a kept comment's (the CSS Custom
+        // Highlight `ccmsg-comment`), the one written on gone, and a 💬 after it.
         const marks = page.getByRole("link", { name: /^コメント c\w+ — 押すとこのコメントを/ });
         await marks.first().waitFor();
         const highlighted = await page.evaluate(() =>
@@ -229,6 +242,7 @@ for (const engine of BROWSERS) {
           ),
         );
         expect(highlighted).toContain(words);
+        expect(await page.evaluate(() => CSS.highlights.has("ccmsg-comment-writing"))).toBe(false);
         // The response draws the same text: the 💬 adds none.
         expect(await page.locator(`${RESPONSE} .quotable`).first().textContent()).not.toContain(
           "💬",

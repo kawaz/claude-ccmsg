@@ -13,8 +13,9 @@
 //   - 対象ファイルのコメントは現在内容からテキスト再探索した位置の末尾に 💬 マーカーを表示する (行ずれにも対応)。
 //     💬 は本文を変更しない層に置き、💬 フィルタへのリンクになる (記憶した TL 位置があればフィルタ付きで復元)
 //   - 再探索に失敗したコメントは 💬 フィルタで「元の場所が無くなった」を表示する (見つかったものは出さない)
-//   - comment のタブが引用に書いている間は、フォーカス移動で選択が消えても `ccmsg-comment` で
-//     ハイライトを維持し (💬 は付けない)、パネルを閉じると解除する
+//   - comment のタブが引用に書いている間は、フォーカス移動で選択が消えても、付け済みの引用とは
+//     別の CSS Highlight (`ccmsg-comment-writing`) でその範囲を塗り (💬 は付けない)、パネルを
+//     閉じると解除する
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { h, type ComponentChildren } from "preact";
 import { act } from "preact/test-utils";
@@ -620,12 +621,14 @@ describe("the quote the comment tab writes on (DR-0062 §3)", () => {
     // The input takes the focus, and the choice goes.
     await selected(() => document.getSelection()?.removeAllRanges());
     await painted();
-    expect(highlights.painted("ccmsg-comment")).toEqual(["順を決める"]);
+    expect(highlights.painted("ccmsg-comment-writing")).toEqual(["順を決める"]);
+    // Its own highlight: not among the kept comments' quotes.
+    expect(highlights.painted("ccmsg-comment")).toEqual([]);
     // It is no comment yet: no 💬 after it.
     expect(body.querySelector(".tl-comment-quote-mark")).toBeNull();
     await close();
     await painted();
-    expect(highlights.painted("ccmsg-comment")).toEqual([]);
+    expect(highlights.painted("ccmsg-comment-writing")).toEqual([]);
   });
 
   test("in the markdown preview: painted while it is written on, until the panel closes", async () => {
@@ -640,9 +643,10 @@ describe("the quote the comment tab writes on (DR-0062 §3)", () => {
     await choose(preview, "片付け");
     await openComment();
     await painted();
-    expect(highlights.painted("ccmsg-comment")).toEqual(["片付け"]);
+    expect(highlights.painted("ccmsg-comment-writing")).toEqual(["片付け"]);
+    expect(highlights.painted("ccmsg-comment")).toEqual([]);
     await close();
     await painted();
-    expect(highlights.painted("ccmsg-comment")).toEqual([]);
+    expect(highlights.painted("ccmsg-comment-writing")).toEqual([]);
   });
 });

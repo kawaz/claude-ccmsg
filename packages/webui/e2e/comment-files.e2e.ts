@@ -199,14 +199,25 @@ for (const engine of BROWSERS) {
         // Its head: the file with the quote's line, and the text chosen.
         await panel.getByText(`${FILE}:${String(lineNo)}`, { exact: true }).waitFor();
         await panel.getByText(words, { exact: true }).waitFor();
-        // While it is written on, the quote is highlighted in the source.
+        // While it is written on, the quote is painted in the source under the
+        // highlight of what is written on.
         await page.waitForFunction(
           (target) =>
-            [...(CSS.highlights.get("ccmsg-comment") ?? [])].some(
+            [...(CSS.highlights.get("ccmsg-comment-writing") ?? [])].some(
               (range) => range instanceof Range && range.toString() === target,
             ),
           words,
         );
+        // Its own highlight, not the kept comments' quotes'.
+        expect(
+          await page.evaluate(
+            (target) =>
+              [...(CSS.highlights.get("ccmsg-comment") ?? [])].some(
+                (range) => range instanceof Range && range.toString() === target,
+              ),
+            words,
+          ),
+        ).toBe(false);
         // The engines share the daemon, and the one before leaves its comment
         // kept: each asks its own.
         const asked = `${engine.name()}: ここは?`;

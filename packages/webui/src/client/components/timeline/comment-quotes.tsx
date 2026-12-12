@@ -199,12 +199,19 @@ export function boxesOf(range: Range): DOMRect[] {
 
 // --- the highlight of the quotes (P31) ---
 
-const HIGHLIGHT = "ccmsg-comment";
+/** The highlight the quotes of the comments kept are painted under. */
+export const QUOTE_HIGHLIGHT = "ccmsg-comment";
+/** The highlight the quote being written on is painted under (DR-0062 §3):
+ * its own, drawn over the kept quotes' where the two meet. */
+export const WRITING_HIGHLIGHT = "ccmsg-comment-writing";
+
 const quoteRanges = new Map<Element, Range[]>();
+const writingRanges = new Map<Element, Range>();
 let syncScheduled = false;
 
-/** Paints every region's quotes under the one highlight name, once per turn
- * of the event loop (as rendered-text-search.ts does the search's). */
+/** Paints every region's kept quotes under one highlight name and the quote
+ * being written on under another, once per turn of the event loop (as
+ * rendered-text-search.ts does the search's). */
 function scheduleSync(doc: Document): void {
   if (syncScheduled) return;
   syncScheduled = true;
@@ -217,17 +224,32 @@ function scheduleSync(doc: Document): void {
     const HighlightCtor: (new (...ranges: AbstractRange[]) => Highlight) | undefined =
       win?.Highlight;
     if (registry === undefined || HighlightCtor === undefined) return;
-    const ranges = [...quoteRanges.values()].flat();
-    if (ranges.length > 0) registry.set(HIGHLIGHT, new HighlightCtor(...ranges));
-    else registry.delete(HIGHLIGHT);
+    const kept = [...quoteRanges.values()].flat();
+    if (kept.length > 0) registry.set(QUOTE_HIGHLIGHT, new HighlightCtor(...kept));
+    else registry.delete(QUOTE_HIGHLIGHT);
+    const writing = [...writingRanges.values()];
+    if (writing.length > 0) {
+      const highlight = new HighlightCtor(...writing);
+      highlight.priority = 1;
+      registry.set(WRITING_HIGHLIGHT, highlight);
+    } else registry.delete(WRITING_HIGHLIGHT);
   });
 }
 
-/** Paints `ranges` as `region`'s quotes (none: takes its quotes off). */
+/** Paints `ranges` as `region`'s kept quotes (none: takes its quotes off). */
 export function setQuoteRanges(region: Element, ranges: Range[]): void {
   if (ranges.length === 0 && !quoteRanges.has(region)) return;
   if (ranges.length === 0) quoteRanges.delete(region);
   else quoteRanges.set(region, ranges);
+  scheduleSync(region.ownerDocument);
+}
+
+/** Paints `range` as the quote in `region` being written on (null: takes it
+ * off). */
+export function setWritingRange(region: Element, range: Range | null): void {
+  if (range === null && !writingRanges.has(region)) return;
+  if (range === null) writingRanges.delete(region);
+  else writingRanges.set(region, range);
   scheduleSync(region.ownerDocument);
 }
 
@@ -270,8 +292,9 @@ export function sameMarks(a: readonly QuoteMark[], b: readonly QuoteMark[]): boo
  *
  * While the input's comment tab writes on a quote in the bubble (DR-0062 §3:
  * the choice is gone once the input takes the focus), that quote is found
- * again and highlighted the same way, with no 💬 (it is no comment yet) and
- * never reported lost. It goes when the tab lets go of it or takes another
+ * again the same way and painted under a highlight of its own
+ * (WRITING_HIGHLIGHT), with no 💬 (it is no comment yet) and never reported
+ * lost. It goes when the tab lets go of it or takes another
  * target. */
 export function QuoteMarks({ region, target }: { region: Element; target: CommentTarget }) {
   const comments = useContext(TimelineCommentsContext);
@@ -333,8 +356,8 @@ export function QuoteMarks({ region, target }: { region: Element; target: Commen
       const composingAt = composing === null ? null : findQuote(drawn.text, composing);
       const composingRange =
         composingAt === null ? null : rangeIn(drawn, composingAt.start, composingAt.end);
-      if (composingRange !== null) ranges.push(composingRange);
       setQuoteRanges(region, ranges);
+      setWritingRange(region, composingRange);
       setMarks((before) => (sameMarks(before, found) ? before : found));
       report?.(region, lost);
     };
@@ -366,6 +389,7 @@ export function QuoteMarks({ region, target }: { region: Element; target: Commen
       resized?.disconnect();
       changed?.disconnect();
       setQuoteRanges(region, []);
+      setWritingRange(region, null);
       report?.(region, null);
     };
   }, [region, quotes, composing, watched, report]);
