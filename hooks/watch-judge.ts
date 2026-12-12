@@ -27,7 +27,6 @@ import {
   type WatchPlan,
   watchPlanOf,
   type WatchRecord,
-  watchFailureClearedText,
 } from "@ccmsg/protocol/watch";
 
 /** What a judge does through: the module's engine, or a test's stand-in. */
@@ -584,10 +583,8 @@ export class WatchJudge {
     this.#pendingRun = undefined;
     // With `boundary: "run"`, a failed run's output is neither told nor
     // compared (§4); with "line" and idle its pieces went as they came.
-    // A recovery is told before the output of the run that recovered.
-    if (!failed && this.#record.fail_noticed > 0) {
-      void this.#tell(watchFailureClearedText(this.#record.id));
-    }
+    // A success adds nothing of the failures before it (§6): they count
+    // again from 0.
     if (!failed) this.#record = { ...this.#record, failures: 0, fail_noticed: 0 };
     if (pending !== undefined && !failed) {
       this.#record = { ...this.#record, hash: pending.hash };

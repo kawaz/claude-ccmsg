@@ -30,12 +30,12 @@
 //     閉じた後に選ばれた message の after は止まらず、その通知に入る。debounce.wait が 0 の時、
 //     after は同じ読み込みの分だけが入り、次の読み込みの message は次の通知の before になる
 //   - `fail_after` 回続いた失敗を 1 回通知し、さらに同じ回数続いた時に 1 回だけ再通知する。
-//     失敗を通知した時だけ復旧を通知する。signal と run_timeout も失敗に数える
+//     成功した回が来ても失敗の解消は知らせず、続いた失敗の数を 0 に戻す。signal と run_timeout も
+//     失敗に数える
 //   - `until` で実行を止め、終わりの文 (`until`) を足して終える。`since` まで起動しない
 //   - 状態のファイルに書く record は、起動の直前の状態 (前回の実行) である
 //   - 会話に足す文 (通知・終わりの文) は登録ごとに作った順に 1 つずつ足し、前の追加が終わる
-//     まで次を足さない。前回の通知の記録は過去に戻らない。復旧の通知は、先の追加が保留中でも
-//     復旧した回の出力より前に入る (W19)
+//     まで次を足さない。前回の通知の記録は過去に戻らない
 //   - 実行していない時に届いた終わり (回と回の間に子が終わった) は何も変えない
 import { describe, expect, test } from "bun:test";
 import type { WatchChildEvent } from "@ccmsg/protocol/watch-child";
@@ -1502,7 +1502,7 @@ describe("the shape of a notice: clusters, ts and ts_delta", () => {
 });
 
 describe("fail_after", () => {
-  test("tells the failure at the fail_after-th in a row, once more at twice that, then that it cleared", async () => {
+  test("tells the failure at the fail_after-th in a row and once more at twice that; a success adds nothing of it and counts again from 0", async () => {
     const w = world();
     const judge = new WatchJudge(
       recordOf(spec({ restart: { every: "1s" }, message: { fail_after: 2 } })),
@@ -1523,12 +1523,21 @@ describe("fail_after", () => {
     expect(headOf(w.notices[1]?.text)).toMatchObject({ type: "failure", failures: 4 });
     await w.advance(T0 + 6_000);
     await runOnce(w, judge, "ok", H1, 0);
-    expect(told()).toHaveLength(4);
-    expect(told()).toEqual(["failure", "failure", "failure_cleared", "cmd_output"]);
-    expect(bodies(w.notices[3]?.text ?? "")).toEqual(["ok"]);
+    expect(told()).toEqual(["failure", "failure", "cmd_output"]);
+    expect(bodies(w.notices[2]?.text ?? "")).toEqual(["ok"]);
+    expect(judge.record).toMatchObject({ failures: 0, fail_noticed: 0 });
+    // Failing again is told again at the fail_after-th.
+    for (let i = 7; i < 9; i++) {
+      await w.advance(T0 + i * 1_000);
+      judge.onEvent(started(w.clock.now));
+      judge.onEvent(exit(w.clock.now, 1));
+      await settle();
+    }
+    expect(told()).toEqual(["failure", "failure", "cmd_output", "failure"]);
+    expect(headOf(w.notices[3]?.text)).toMatchObject({ type: "failure", failures: 2 });
   });
 
-  test("a run run_timeout stopped is a failure; no clearing is told when no failure was", async () => {
+  test("a run run_timeout stopped is a failure; a success after a failure not told adds only its output", async () => {
     const w = world();
     const judge = new WatchJudge(
       recordOf(spec({ restart: { every: "1s" }, run_timeout: "1s", message: { fail_after: 1 } })),
@@ -1572,35 +1581,6 @@ describe("the order of the texts", () => {
     w.held.shift()?.();
     await settle();
     expect(judge.record.last_notice?.at).toBe(T0 + 5);
-  });
-
-  test("the failure cleared goes in before the output of the run that cleared it, while an earlier text is still going in (W19)", async () => {
-    const w = world({ hold: true });
-    const judge = new WatchJudge(
-      recordOf(spec({ restart: { every: "1s" }, message: { fail_after: 1 } })),
-      w.host,
-    );
-    judge.begin(T0);
-    judge.onEvent(started(T0));
-    judge.onEvent(exit(T0, 1));
-    await settle();
-    // The failure notice is held; the next run recovers meanwhile.
-    expect(w.notices).toHaveLength(1);
-    await w.advance(T0 + 1_000);
-    judge.onEvent(started(T0 + 1_000));
-    judge.onEvent(message(T0 + 1_000, "ok", H1));
-    judge.onEvent(exit(T0 + 1_000, 0));
-    await settle();
-    expect(w.notices).toHaveLength(1);
-    for (let i = 0; i < 3; i++) {
-      w.held.shift()?.();
-      await settle();
-    }
-    expect(w.notices.map((n) => headOf(n.text)?.type)).toEqual([
-      "failure",
-      "failure_cleared",
-      "cmd_output",
-    ]);
   });
 });
 

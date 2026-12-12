@@ -78,7 +78,6 @@ export const WATCH_NOTICE_KIND_LABEL: Readonly<Record<SessionWatchNotice["last"]
   {
     cmd_output: "出力",
     failure: "失敗",
-    failure_cleared: "復旧",
     end: "終わり",
   };
 

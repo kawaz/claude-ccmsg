@@ -12,8 +12,8 @@
 //   lines go to each registration's judge (watch-judge.ts), which gathers
 //   them into notices and sends them (`buffer`).
 // - Notices go into the main conversation the way agy's responses do
-//   (conversation-append.ts, §16): with a wake for the output, the failures
-//   and the recovery, without one for the text that a registration ended.
+//   (conversation-append.ts, §16): with a wake for the output and the failures,
+//   without one for the text that a registration ended.
 // - The daemon is told each record as it changes, and every record again
 //   (with the ends it was not told) whenever it takes the run's name (§17
 //   状態の送り直し). The daemon's watch.start starts a registration this

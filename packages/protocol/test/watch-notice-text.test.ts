@@ -19,7 +19,7 @@
 //     バイト数) を持たせる。message・match・extend の数も入る。256 KiB 以内 (32 KiB の message 8 つ) は
 //     会話にそのまま入る。閾値は message の行だけで決める。4 MiB を超える JSONL は行の境目で先頭
 //     4 MiB だけを書き、見出しの行に kept_bytes を書く。書けなかった時は file の代わりに file_error
-//   - 失敗・失敗の解消 (failure_cleared)・終わりと、daemon が足す移動の予告・取り消し・一覧も 1 行目が
+//   - 失敗・終わりと、daemon が足す移動の予告・取り消し・一覧も 1 行目が
 //     tool と type を持つ JSON で (daemon の文は id と note を持たない)、`[ccmsg watch]` の印は使わない。時刻は ISO 8601 (UTC)
 //   - 各行はスキーマ (watch-notice.ts) で読める
 import { describe, expect, test } from "bun:test";
@@ -44,7 +44,6 @@ import {
   watchOutputText,
   type WatchRecord,
   watchStatusOf,
-  watchFailureClearedText,
 } from "../src/watch.ts";
 import { WatchNoticeHeadSchema, WatchNoticeLineSchema } from "../src/watch-notice.ts";
 
@@ -319,7 +318,7 @@ describe("a notice whose messages are over 256 KiB", () => {
 });
 
 describe("the other texts", () => {
-  test("a failure, its clearing and an end are one JSON line each", () => {
+  test("a failure and an end are one JSON line each", () => {
     expect(watchFailureText("w1", 3, { startedAt: T, code: 2 }, "e1\ne2\n")).toBe(
       JSON.stringify({
         tool: "ccmsg_watch",
@@ -340,9 +339,6 @@ describe("the other texts", () => {
         error: "no shell",
         caution: WATCH_NOTICE_CAUTION,
       }),
-    );
-    expect(watchFailureClearedText("w1")).toBe(
-      '{"tool":"ccmsg_watch","type":"failure_cleared","id":"w1"}',
     );
     expect(watchEndText("w1", "until")).toBe(
       '{"tool":"ccmsg_watch","type":"end","id":"w1","reason":"until"}',
@@ -391,7 +387,6 @@ describe("the other texts", () => {
   test("each is one line the head's schema reads, and none starts with the old mark", () => {
     const texts = [
       watchFailureText("w1", 3, { startedAt: T, code: 2 }, "e\n{x}\n---"),
-      watchFailureClearedText("w1"),
       watchEndText("w1", "abort"),
       watchMoveAheadText("s2", [{ record: RECORD, moves_at: T }]),
       watchMoveOffText("s2", [RECORD]),

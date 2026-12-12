@@ -3,7 +3,7 @@
 // the fold reads as it reads every other item.
 //
 // 保証内容:
-//   - plugin の note (`plugin_note`) の文が watch の通知 (1 行目の JSON の type が出力・失敗・復旧・
+//   - plugin の note (`plugin_note`) の文が watch の通知 (1 行目の JSON の type が出力・失敗・
 //     終わり) なら、登録の id ごとの項目にし、数と最後の通知 (行の時刻・種類・文) を持つ。終わりの
 //     文が来たら ended にその理由を持つ
 //   - 同じ note の 2 行 (足した時の held と、送った時の sent。rowUuid が同じ) は 1 回と数える

@@ -16,12 +16,7 @@
 // would go into its bundle with it; it takes their types only.
 import * as v from "valibot";
 import { jsonText, type Output, parseWith } from "./parse.ts";
-import {
-  WATCH_FAILURE_CLEARED,
-  WATCH_NOTICE_TOOL,
-  WatchEndReasonSchema,
-  WatchStatusSchema,
-} from "./watch.ts";
+import { WATCH_NOTICE_TOOL, WatchEndReasonSchema, WatchStatusSchema } from "./watch.ts";
 import { WatchIdSchema } from "./watch-child.ts";
 
 const ToolEntries = { tool: v.literal(WATCH_NOTICE_TOOL) };
@@ -78,13 +73,6 @@ export const WatchFailureHeadSchema = v.object({
 });
 export type WatchFailureHead = Output<typeof WatchFailureHeadSchema>;
 
-/** The head of a notice that the failure told is over (§6). */
-export const WatchFailureClearedHeadSchema = v.object({
-  ...NamedEntries,
-  type: v.literal(WATCH_FAILURE_CLEARED),
-});
-export type WatchFailureClearedHead = Output<typeof WatchFailureClearedHeadSchema>;
-
 /** The text that a registration ended, and why (WT-Q14). */
 export const WatchEndHeadSchema = v.object({
   ...NamedEntries,
@@ -125,7 +113,6 @@ export type WatchCwdListHead = Output<typeof WatchCwdListHeadSchema>;
 export const WatchNoticeHeadSchema = v.variant("type", [
   WatchOutputHeadSchema,
   WatchFailureHeadSchema,
-  WatchFailureClearedHeadSchema,
   WatchEndHeadSchema,
   WatchMoveAheadHeadSchema,
   WatchMoveOffHeadSchema,
@@ -156,13 +143,8 @@ export const WatchNoticeLineSchema = v.union([
 export type WatchNoticeLine = Output<typeof WatchNoticeLineSchema>;
 
 /** What a notice of a registration is: of the command's output, of its
- * failure, that the failure is over, or that the registration ended. */
-export const WatchNoticeKindSchema = v.picklist([
-  "cmd_output",
-  "failure",
-  WATCH_FAILURE_CLEARED,
-  "end",
-]);
+ * failure, or that the registration ended. */
+export const WatchNoticeKindSchema = v.picklist(["cmd_output", "failure", "end"]);
 export type WatchNoticeKind = Output<typeof WatchNoticeKindSchema>;
 
 /** A notice as its head says it: of which registration, what it is, and,
@@ -185,7 +167,6 @@ export function readWatchNotice(text: string): WatchNoticeRead | null {
   switch (head.type) {
     case "cmd_output":
     case "failure":
-    case WATCH_FAILURE_CLEARED:
       return { id: head.id, kind: head.type };
     case "end":
       return { id: head.id, kind: "end", reason: head.reason };

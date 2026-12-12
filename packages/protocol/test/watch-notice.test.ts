@@ -2,7 +2,7 @@
 // Status tab reads it (DR-0077 §10, §12, §21, WT-Q11).
 //
 // 保証内容:
-//   - module が足す 4 つの文 (出力・失敗・失敗の解消・終わり) は、1 行目の JSON (tool が
+//   - module が足す 3 つの文 (出力・失敗・終わり) は、1 行目の JSON (tool が
 //     "ccmsg_watch") の type で種類が分かり、登録の id (終わりは reason) が読める。ファイルにした出力の
 //     通知も見出しの行で読める
 //   - daemon が足す owner "cwd" の文 (一覧・予告・取り消し)、`[ccmsg watch]` で始まる文、
@@ -21,7 +21,6 @@ import {
   watchMoveOffText,
   watchOutputNotice,
   watchOutputText,
-  watchFailureClearedText,
   WatchStatusSchema,
   watchStatusOf,
 } from "../src/watch.ts";
@@ -59,10 +58,6 @@ describe("readWatchNotice", () => {
     expect(readWatchNotice(watchFailureText("w1", 3, { ...run, code: 2 }, "e"))).toEqual({
       id: "w1",
       kind: "failure",
-    });
-    expect(readWatchNotice(watchFailureClearedText("w1"))).toEqual({
-      id: "w1",
-      kind: "failure_cleared",
     });
     expect(readWatchNotice(watchEndText("w1", "user_abort"))).toEqual({
       id: "w1",
@@ -104,9 +99,9 @@ describe("readWatchNotice", () => {
     ).toBeNull();
     expect(readWatchNotice('{"tool":"other","id":"w1","type":"end","reason":"abort"}')).toBeNull();
     expect(
-      readWatchNotice('{"tool":"ccmsg_watch","type":"failure_cleared","id":"a/b"}'),
+      readWatchNotice('{"tool":"ccmsg_watch","type":"end","id":"a/b","reason":"abort"}'),
     ).toBeNull();
-    expect(readWatchNotice('{"tool":"ccmsg_watch","type":"recovery","id":"w1"}')).toBeNull();
+    expect(readWatchNotice('{"tool":"ccmsg_watch","type":"other","id":"w1"}')).toBeNull();
     expect(readWatchNotice('{"tool":"ccmsg_watch","type":"end","id":"w1"')).toBeNull();
   });
 });
