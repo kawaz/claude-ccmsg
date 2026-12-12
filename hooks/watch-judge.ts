@@ -17,10 +17,13 @@ import {
   type WatchEndReason,
   watchEndText,
   watchFailureText,
+  watchFiledNoticeText,
   type WatchNoticeMessage,
   type WatchNoticePiece,
   type WatchNoticeRun,
-  watchOutputText,
+  watchNoticeFileOf,
+  watchNoticeText,
+  watchOutputNotice,
   type WatchPlan,
   watchPlanOf,
   type WatchRecord,
@@ -42,6 +45,10 @@ export interface JudgeHost {
   /** Add a notice to the conversation and wake it when it stopped (§5,
    * §16): whether the text went in. */
   notify(text: string): Promise<boolean>;
+  /** Write the lines of a notice's messages that are too many for the
+   * conversation to a new file of the registration's (§5, §19): its path,
+   * or why it could not be written. */
+  writeNotice(content: string): Promise<{ readonly path: string } | { readonly error: string }>;
   /** Add a text to the conversation without starting a turn (W16). */
   note(text: string): Promise<void>;
   /** Tell the daemon the record as it is now (§17). */
@@ -52,8 +59,8 @@ export interface JudgeHost {
   sessionId(): string;
 }
 
-/** A run of the command as its notices tell of it: when it started, and how
- * it ended once it did (a notice sent after its run ended says so). */
+/** The run on: when it started, and how it ended once it did. A message
+ * goes into a notice with the run as it is then (runAsNow). */
 interface RunInfo extends WatchNoticeRun {
   startedAt: number;
   code?: number | null;
@@ -66,6 +73,13 @@ interface RunInfo extends WatchNoticeRun {
 interface Waiting {
   readonly messages: WatchNoticeMessage[];
   hash: string;
+}
+
+/** `run` as it is when a message goes into a notice: a notice says how its
+ * run ended only when it had ended then (§5), not when the run ends while
+ * the notice waits. */
+function runAsNow(run: RunInfo): WatchNoticeRun {
+  return { ...run };
 }
 
 /** `on_error`'s wait before the next start after `failures` failures in a
@@ -302,9 +316,14 @@ export class WatchJudge {
       return;
     }
     this.#record = { ...this.#record, hash: ev.hash };
+    const ofRun = runAsNow(run);
     const messages: WatchNoticeMessage[] = [
-      ...(ev.before ?? []).map((before) => ({ piece: before, run, extends: "before" as const })),
-      { piece, run },
+      ...(ev.before ?? []).map((before) => ({
+        piece: before,
+        run: ofRun,
+        extends: "before" as const,
+      })),
+      { piece, run: ofRun },
     ];
     const open = this.#open;
     if (ev.joins !== undefined && open !== undefined && open.group === ev.joins) {
@@ -327,7 +346,7 @@ export class WatchJudge {
     if (run === undefined || open === undefined || open.group !== ev.group) return;
     open.notice.messages.push({
       piece: { at: ev.at, bytes: ev.bytes, body: ev.body },
-      run,
+      run: runAsNow(run),
       extends: "after",
     });
     this.#arrival(ev.at);
@@ -450,8 +469,22 @@ export class WatchJudge {
 
   async #deliver(notices: readonly Waiting[], now: number): Promise<void> {
     const { id, spec } = this.#record;
-    const messages = notices.flatMap((notice) => notice.messages);
-    const delivered = await this.#tell(watchOutputText(id, spec.description, messages));
+    // Each notice gathered is a cluster: a selected message, what was added
+    // before and after it, and those that joined it (W24).
+    const notice = watchOutputNotice(
+      id,
+      spec.description,
+      notices.map((waiting) => waiting.messages),
+    );
+    // Too many lines for the conversation go into a file, written in the
+    // notice's turn: the head alone goes in, naming it.
+    const file = watchNoticeFileOf(notice);
+    const delivered = await this.#tell(
+      file === undefined
+        ? watchNoticeText(notice)
+        : async () =>
+            watchFiledNoticeText(notice, file, await this.#host.writeNotice(file.content)),
+    );
     const lastNotice = notices.at(-1);
     if (delivered && lastNotice !== undefined) this.#deliveredHash = lastNotice.hash;
     // Added in order, so a later notice is never recorded before this one;
@@ -476,9 +509,14 @@ export class WatchJudge {
     await this.#send(now);
   }
 
-  /** Add a notice after the texts made before it: whether it went in. */
-  #tell(text: string): Promise<boolean> {
-    const told = this.#told.then(() => this.#host.notify(text));
+  /** Add a notice after the texts made before it: whether it went in. A
+   * notice made in its turn (its file written then) is made by `text`. */
+  #tell(text: string | (() => Promise<string>)): Promise<boolean> {
+    const told = this.#told.then(() =>
+      typeof text === "string"
+        ? this.#host.notify(text)
+        : text().then((made) => this.#host.notify(made)),
+    );
     this.#told = told.then(
       () => undefined,
       () => undefined,
@@ -543,12 +581,12 @@ export class WatchJudge {
     // A recovery is told before the output of the run that recovered.
     if (!failed && this.#record.fail_noticed > 0) {
       const { id, spec } = this.#record;
-      void this.#tell(watchRecoveryText(id, spec.description, run.startedAt));
+      void this.#tell(watchRecoveryText(id, spec.description));
     }
     if (!failed) this.#record = { ...this.#record, failures: 0, fail_noticed: 0 };
     if (pending !== undefined && !failed) {
       this.#record = { ...this.#record, hash: pending.hash };
-      this.#begin([{ piece: pending.piece, run }], pending.hash, pending.group, at);
+      this.#begin([{ piece: pending.piece, run: runAsNow(run) }], pending.hash, pending.group, at);
     }
     // With no debounce wait, the notice the child was adding after to
     // waited for them: none come after the run's end.

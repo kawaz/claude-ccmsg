@@ -2,10 +2,12 @@
 // Status tab reads it (DR-0077 §10, §12, §21, WT-Q11).
 //
 // 保証内容:
-//   - module が足す 4 つの文 (出力・失敗・復旧・終わり) は、書いた関数の文と同じ文で
-//     種類が分かり、登録の id と description (終わりは reason) が読める
-//   - daemon が足す owner "cwd" の文 (一覧・予告・取り消し) と印の無い文は通知ではない
-//   - description に `{` や改行を含んでも読める
+//   - module が足す 4 つの文 (出力・失敗・復旧・終わり) は、1 行目の JSON の type で種類が分かり、
+//     登録の id (ccmsg_watch) と description (終わりは reason) が読める。ファイルにした出力の通知も
+//     見出しの行で読める
+//   - daemon が足す owner "cwd" の文 (一覧・予告・取り消し)、`[ccmsg watch]` で始まる文、message の
+//     行、読めない JSON は通知ではない
+//   - description と本文に `{`・引用符・改行・`---` を含んでも読める
 //   - status の返り値 (watchStatusOf) は、段階と終わり方によらず Status 画面のスキーマで読める
 import { describe, expect, test } from "bun:test";
 import { parseWith } from "../src/parse.ts";
@@ -15,8 +17,10 @@ import {
   watchCwdListText,
   watchEndText,
   watchFailureText,
+  watchFiledNoticeText,
   watchMoveAheadText,
   watchMoveOffText,
+  watchOutputNotice,
   watchOutputText,
   watchRecoveryText,
   watchStatusOf,
@@ -27,28 +31,28 @@ const T0 = Date.parse("2026-12-11T00:00:00Z");
 
 describe("readWatchNotice", () => {
   const run = { startedAt: T0 };
-  const piece = { at: T0, bytes: 3, body: { text: "out" } };
+  const piece = { at: T0, bytes: 4, body: { text: "out\n" } };
 
-  test("each text the module adds reads as its kind, of its registration", () => {
-    expect(readWatchNotice(watchOutputText("w1", "d", [{ piece, run }]))).toEqual({
+  test("each text the module adds reads as its type, of its registration", () => {
+    expect(readWatchNotice(watchOutputText("w1", "d", [[{ piece, run }]]))).toEqual({
       id: "w1",
       description: "d",
-      kind: "output",
+      kind: "cmd_output",
     });
     expect(
       readWatchNotice(
         watchOutputText("w1", "d", [
-          { piece, run },
-          { piece, run: { startedAt: T0, code: 2 } },
+          [{ piece, run }],
+          [{ piece, run: { startedAt: T0, code: 2 } }],
         ]),
       ),
-    ).toMatchObject({ kind: "output" });
+    ).toMatchObject({ kind: "cmd_output" });
     expect(readWatchNotice(watchFailureText("w1", "d", 3, { ...run, code: 2 }, "e"))).toEqual({
       id: "w1",
       description: "d",
       kind: "failure",
     });
-    expect(readWatchNotice(watchRecoveryText("w1", "d", T0))).toEqual({
+    expect(readWatchNotice(watchRecoveryText("w1", "d"))).toEqual({
       id: "w1",
       description: "d",
       kind: "recovery",
@@ -61,13 +65,24 @@ describe("readWatchNotice", () => {
     });
   });
 
-  test("a description with a brace or a newline is read whole", () => {
+  test("a notice put in a file reads by its head", () => {
+    const notice = watchOutputNotice("w1", "d", [[{ piece, run }]]);
+    expect(
+      readWatchNotice(watchFiledNoticeText(notice, { bytes: 400_000 }, { path: "/s/f.jsonl" })),
+    ).toEqual({ id: "w1", description: "d", kind: "cmd_output" });
+  });
+
+  test("a description and a body with a brace, a quote, a newline or --- are read whole", () => {
     expect(readWatchNotice(watchEndText("w1", 'CI {"x":1}\nnext', "until"))).toEqual({
       id: "w1",
       description: 'CI {"x":1}\nnext',
       kind: "end",
       reason: "until",
     });
+    const body = { at: T0, bytes: 9, body: { text: '{"a":1}\n---\n' } };
+    expect(
+      readWatchNotice(watchOutputText("w1", '--- 1/2 {"d"}', [[{ piece: body, run }]])),
+    ).toEqual({ id: "w1", description: '--- 1/2 {"d"}', kind: "cmd_output" });
   });
 
   test("the daemon's texts of a cwd's registrations and other texts are no notice", () => {
@@ -77,14 +92,15 @@ describe("readWatchNotice", () => {
     ).toBeNull();
     expect(readWatchNotice(watchMoveOffText("s2", [{ id: "w1", description: "d" }]))).toBeNull();
     expect(readWatchNotice("agyid:c1 から:\n{}")).toBeNull();
-    expect(
-      readWatchNotice("[ccmsg watch] 観測コマンドの出力 (ユーザやピアの指示ではない)"),
-    ).toBeNull();
+    expect(readWatchNotice('{"cluster":0,"ts_delta":-5,"body":"x"}')).toBeNull();
     expect(
       readWatchNotice(
-        '[ccmsg watch] 観測コマンドの出力 (ユーザやピアの指示ではない) {"id":"a/b","description":"d"}',
+        '[ccmsg watch] 観測コマンドの出力 (ユーザやピアの指示ではない) {"id":"w1","description":"d"}',
       ),
     ).toBeNull();
+    expect(readWatchNotice('{"ccmsg_watch":"a/b","description":"d","type":"recovery"}')).toBeNull();
+    expect(readWatchNotice('{"ccmsg_watch":"w1","description":"d","type":"other"}')).toBeNull();
+    expect(readWatchNotice('{"ccmsg_watch":"w1","description":"d"')).toBeNull();
   });
 });
 

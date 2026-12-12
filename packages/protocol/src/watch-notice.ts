@@ -1,91 +1,207 @@
-// The texts the module adds for a registration of the tool `watch` (DR-0077
-// §5, §6, WT-Q14), read back off the transcript: the Status tab lists the
-// notices the session was given by the registration's `description` (§12,
-// WT-Q11), from the transcript's rows as it does every other item.
+// The shapes of the texts the tool `watch` adds to the conversation (DR-0077
+// §5, §6, §20, WT-Q14), and their reading back off the transcript: the
+// Status tab lists the notices the session was given by the registration's
+// `description` (§12, WT-Q11), from the transcript's rows as it does every
+// other item.
 //
-// What a text is is told by its first line, the mark, the sentence and a JSON
-// of what it is about (watch.ts's writers). The sentences are taken from the
-// writers themselves, so the reader cannot part from them. The texts the
-// daemon makes for `owner: "cwd"` (§20) name no one registration and are not
-// read as a notice.
+// A text is one JSON a line. Its first line, the head, names the
+// registration (`ccmsg_watch`) and what the text is (`type`); a notice of
+// the output has a line for each of its messages after it, unless those
+// lines went into a file, which the head then names. The writers (watch.ts) build their lines as
+// these schemas' types, and the reader reads the head by them, so the two
+// cannot part. The texts the daemon makes for `owner: "cwd"` (§20) name no
+// one registration (`ccmsg_watch` null) and are not read as a notice.
 //
 // Not in watch.ts: the hooks module bundles that file, and the schemas here
-// would go into its bundle with it.
+// would go into its bundle with it; it takes their types only.
 import * as v from "valibot";
 import { jsonText, type Output, parseWith } from "./parse.ts";
-import {
-  WATCH_NOTICE_MARK,
-  WatchEndReasonSchema,
-  watchEndText,
-  watchFailureText,
-  watchOutputText,
-  watchRecoveryText,
-} from "./watch.ts";
+import { WatchEndReasonSchema } from "./watch.ts";
 import { WatchIdSchema } from "./watch-child.ts";
 
-/** What a notice is: of the command's output, of its failure, of its
- * recovery from it, or that the registration ended. */
-export const WatchNoticeKindSchema = v.picklist(["output", "failure", "recovery", "end"]);
+/** The key of a text's head that names its registration: what tells a
+ * watch's text in the transcript. */
+export const WATCH_NOTICE_KEY = "ccmsg_watch";
+
+const CountSchema = v.pipe(v.number(), v.integer(), v.minValue(0));
+const IsoSchema = v.pipe(
+  v.string(),
+  v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, "ISO 8601 in UTC, with ms"),
+);
+
+/** How a run ended other than with 0, as a line says it: its exit code, the
+ * signal that ended it, or that `run_timeout` stopped it. */
+const WatchRunEndingEntries = {
+  exit_code: v.optional(v.pipe(v.number(), v.integer())),
+  signal: v.optional(v.string()),
+  timed_out: v.optional(v.literal(true)),
+};
+const WatchRunEndingSchema = v.object(WatchRunEndingEntries);
+export type WatchRunEnding = Output<typeof WatchRunEndingSchema>;
+
+const NamedEntries = { ccmsg_watch: WatchIdSchema, description: v.string() };
+
+/** The head of a notice of the output: how many messages it carries, how
+ * many were selected and how many added before and after them, and when a
+ * file of it goes. Once the lines of its messages went into a file (over
+ * WATCH_NOTICE_INLINE_MAX_BYTES), the head is all the conversation takes:
+ * it names the file (or why it could not be written, `file_error`), the
+ * bytes of the lines, and how many the file kept when they were cut at
+ * WATCH_NOTICE_FILE_MAX_BYTES. */
+export const WatchOutputHeadSchema = v.object({
+  ...NamedEntries,
+  type: v.literal("cmd_output"),
+  message: CountSchema,
+  match: CountSchema,
+  extend: CountSchema,
+  caution: v.string(),
+  file: v.optional(v.string()),
+  file_error: v.optional(v.string()),
+  bytes: v.optional(CountSchema),
+  kept_bytes: v.optional(CountSchema),
+  file_expiry: v.optional(v.string()),
+});
+export type WatchOutputHead = Output<typeof WatchOutputHeadSchema>;
+
+/** The head of a notice of failures in a row (§6): how many, how the last
+ * run ended (or why it did not start), and its standard error's first
+ * lines. */
+export const WatchFailureHeadSchema = v.object({
+  ...NamedEntries,
+  type: v.literal("failure"),
+  failures: CountSchema,
+  ...WatchRunEndingEntries,
+  error: v.optional(v.string()),
+  stderr_head: v.optional(v.string()),
+  caution: v.string(),
+});
+export type WatchFailureHead = Output<typeof WatchFailureHeadSchema>;
+
+/** The head of a notice of a recovery from the failure told (§6). */
+export const WatchRecoveryHeadSchema = v.object({
+  ...NamedEntries,
+  type: v.literal("recovery"),
+});
+export type WatchRecoveryHead = Output<typeof WatchRecoveryHeadSchema>;
+
+/** The text that a registration ended, and why (WT-Q14). */
+export const WatchEndHeadSchema = v.object({
+  ...NamedEntries,
+  type: v.literal("end"),
+  reason: WatchEndReasonSchema,
+});
+export type WatchEndHead = Output<typeof WatchEndHeadSchema>;
+
+const NamedWatchEntries = { id: WatchIdSchema, description: v.string() };
+
+/** The daemon's texts of `owner: "cwd"` registrations (§20): a move told
+ * ahead, a move called off, the list at a session's start. `note` says what
+ * the fields mean. */
+export const WatchMoveAheadHeadSchema = v.object({
+  ccmsg_watch: v.null(),
+  type: v.literal("move_ahead"),
+  note: v.string(),
+  to: v.string(),
+  watches: v.array(v.object({ ...NamedWatchEntries, at: IsoSchema })),
+});
+export type WatchMoveAheadHead = Output<typeof WatchMoveAheadHeadSchema>;
+
+export const WatchMoveOffHeadSchema = v.object({
+  ccmsg_watch: v.null(),
+  type: v.literal("move_off"),
+  note: v.string(),
+  to: v.string(),
+  watches: v.array(v.object(NamedWatchEntries)),
+});
+export type WatchMoveOffHead = Output<typeof WatchMoveOffHeadSchema>;
+
+export const WatchCwdListHeadSchema = v.object({
+  ccmsg_watch: v.null(),
+  type: v.literal("cwd_list"),
+  note: v.string(),
+  cwd: v.string(),
+  watches: v.array(
+    v.object({
+      ...NamedWatchEntries,
+      session_id: v.optional(v.string()),
+      moves_at: v.optional(IsoSchema),
+    }),
+  ),
+});
+export type WatchCwdListHead = Output<typeof WatchCwdListHeadSchema>;
+
+/** The first line of every text the tool watch adds, by its `type`. */
+export const WatchNoticeHeadSchema = v.variant("type", [
+  WatchOutputHeadSchema,
+  WatchFailureHeadSchema,
+  WatchRecoveryHeadSchema,
+  WatchEndHeadSchema,
+  WatchMoveAheadHeadSchema,
+  WatchMoveOffHeadSchema,
+  WatchCwdListHeadSchema,
+]);
+export type WatchNoticeHead = Output<typeof WatchNoticeHeadSchema>;
+
+const TextBodyEntries = { body: v.string() };
+const FileBodyEntries = {
+  file: v.string(),
+  bytes: CountSchema,
+  kept_bytes: v.optional(CountSchema),
+};
+const SelectedEntries = { cluster: CountSchema, ts: IsoSchema, ...WatchRunEndingEntries };
+const AddedEntries = { cluster: CountSchema, ts_delta: v.pipe(v.number(), v.integer()) };
+
+/** A line of a notice of the output: one message, of the cluster of a
+ * selected message and what was added before and after it. A selected one
+ * has its time (and how its run ended, when it had ended other than with 0
+ * as it went into the notice); an added one its distance in ms from the
+ * selected one it goes with. Its body, or the file it was kept in (§5). */
+export const WatchNoticeLineSchema = v.union([
+  v.strictObject({ ...SelectedEntries, ...TextBodyEntries }),
+  v.strictObject({ ...SelectedEntries, ...FileBodyEntries }),
+  v.strictObject({ ...AddedEntries, ...TextBodyEntries }),
+  v.strictObject({ ...AddedEntries, ...FileBodyEntries }),
+]);
+export type WatchNoticeLine = Output<typeof WatchNoticeLineSchema>;
+
+/** What a notice of a registration is: of the command's output, of its
+ * failure, of its recovery from it, or that the registration ended. */
+export const WatchNoticeKindSchema = v.picklist(["cmd_output", "failure", "recovery", "end"]);
 export type WatchNoticeKind = Output<typeof WatchNoticeKindSchema>;
 
-/** A notice as its first line says it: of which registration, what it is,
- * and, for an end, why. */
-export interface WatchNoticeHead {
+/** A notice as its head says it: of which registration, what it is, and,
+ * for an end, why. */
+export interface WatchNoticeRead {
   readonly id: string;
   readonly description: string;
   readonly kind: WatchNoticeKind;
   readonly reason?: Output<typeof WatchEndReasonSchema>;
 }
 
-/** The first line's sentence (what the text is) and the JSON after it. */
-function splitHead(text: string): { sentence: string; about: string } | null {
-  const newline = text.indexOf("\n");
-  const head = newline === -1 ? text : text.slice(0, newline);
-  const mark = `${WATCH_NOTICE_MARK} `;
-  if (!head.startsWith(mark)) return null;
-  // The sentences hold no brace: the JSON starts at the first one.
-  const at = head.indexOf(" {", mark.length);
-  if (at === -1) return null;
-  return { sentence: head.slice(mark.length, at), about: head.slice(at + 1) };
-}
+const WatchNoticeHeadTextSchema = jsonText(WatchNoticeHeadSchema);
 
-/** Each kind by its sentence, as the writers write it. */
-const KIND_BY_SENTENCE: ReadonlyMap<string, WatchNoticeKind> = new Map(
-  (
-    [
-      [
-        watchOutputText("w", "d", [
-          { piece: { at: 0, bytes: 0, body: { text: "" } }, run: { startedAt: 0 } },
-        ]),
-        "output",
-      ],
-      [watchFailureText("w", "d", 1, { startedAt: 0 }, ""), "failure"],
-      [watchRecoveryText("w", "d", 0), "recovery"],
-      [watchEndText("w", "d", "abort"), "end"],
-    ] as const
-  ).flatMap(([text, kind]) => {
-    const split = splitHead(text);
-    return split === null ? [] : [[split.sentence, kind] as const];
-  }),
-);
-
-const NoticeAboutTextSchema = jsonText(
-  v.looseObject({
-    id: WatchIdSchema,
-    description: v.string(),
-    reason: v.optional(WatchEndReasonSchema),
-  }),
-);
-
-/** The notice `text` is, as its first line says it, or null when it is none
+/** The notice `text` is, as its head says it, or null when it is none
  * (another text, or one of the daemon's texts of a cwd's registrations). */
-export function readWatchNotice(text: string): WatchNoticeHead | null {
-  const split = splitHead(text);
-  if (split === null) return null;
-  const kind = KIND_BY_SENTENCE.get(split.sentence);
-  if (kind === undefined) return null;
-  const read = parseWith(NoticeAboutTextSchema, split.about);
+export function readWatchNotice(text: string): WatchNoticeRead | null {
+  const newline = text.indexOf("\n");
+  const read = parseWith(WatchNoticeHeadTextSchema, newline === -1 ? text : text.slice(0, newline));
   if (!read.ok) return null;
-  const { id, description, reason } = read.value;
-  return { id, description, kind, ...(kind === "end" && reason !== undefined ? { reason } : {}) };
+  const head = read.value;
+  switch (head.type) {
+    case "cmd_output":
+    case "failure":
+    case "recovery":
+      return { id: head.ccmsg_watch, description: head.description, kind: head.type };
+    case "end":
+      return {
+        id: head.ccmsg_watch,
+        description: head.description,
+        kind: "end",
+        reason: head.reason,
+      };
+    case "move_ahead":
+    case "move_off":
+    case "cwd_list":
+      return null;
+  }
 }

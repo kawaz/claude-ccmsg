@@ -84,6 +84,7 @@ function engine(daemon: FakeDaemon = takesAll) {
         if (path === "/plugin/package.json") return '{ "version": "9.9.9" }';
         throw new Error(`HooksError: $.fs.read(${path}) failed: ENOENT`);
       },
+      write: unused,
     },
     clock: {
       now: async () => clock.now,

@@ -3,8 +3,8 @@
 // the fold reads as it reads every other item.
 //
 // 保証内容:
-//   - plugin の note (`plugin_note`) の文が watch の通知 (出力・失敗・復旧・終わり) なら、登録の
-//     id ごとの項目にし、description を名前に、数と最後の通知 (行の時刻・種類・文) を持つ。終わりの
+//   - plugin の note (`plugin_note`) の文が watch の通知 (1 行目の JSON の type が出力・失敗・復旧・
+//     終わり) なら、登録の id ごとの項目にし、description を名前に、数と最後の通知 (行の時刻・種類・文) を持つ。終わりの
 //     文が来たら ended にその理由を持つ
 //   - 同じ note の 2 行 (足した時の held と、送った時の sent。rowUuid が同じ) は 1 回と数える
 //   - 他の plugin の note (agy の応答)、daemon の owner "cwd" の文、subagent の行は項目にしない
@@ -36,7 +36,7 @@ const run = { startedAt: T0 };
 
 function output(id: string, description: string, body: string): string {
   return watchOutputText(id, description, [
-    { piece: { at: T0, bytes: body.length, body: { text: body } }, run },
+    [{ piece: { at: T0, bytes: body.length, body: { text: body } }, run }],
   ]);
 }
 
@@ -94,7 +94,7 @@ describe("watch notices in the Status fold", () => {
         count: 1,
         last: {
           at: "2026-12-11T00:00:03.000Z",
-          kind: "output",
+          kind: "cmd_output",
           text: output("w2", "deploy", "ok"),
         },
       },
@@ -147,8 +147,9 @@ describe("watch notices in the Status fold", () => {
     expect(items.some((item) => item.id === "w0")).toBe(false);
 
     // Cut where a character written as two would be split: before it.
-    const head = output("long", "d", "");
-    const body = `${"a".repeat(WATCH_NOTICE_TEXT_MAX - head.length - 1)}😀tail`;
+    // The body goes in its line's JSON before its last `"}`.
+    const before = output("long", "d", "").length - '"}'.length;
+    const body = `${"a".repeat(WATCH_NOTICE_TEXT_MAX - before - 1)}😀tail`;
     fold(state, noteRow(output("long", "d", body), { note: "long" }));
     const [long] = (await snapshot(state)).watch_notices ?? [];
     expect(long?.last.truncated).toBe(true);

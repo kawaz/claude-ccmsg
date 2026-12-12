@@ -271,7 +271,7 @@ describe('owner "cwd"', () => {
         record: { id, session_id: S2, runs: 0, dir: dirOf(ctx, second.pid, secondStart) },
       });
       const [list] = await second.nextOf("watch.note");
-      expect(String(list?.text)).toStartWith('[ccmsg watch] この cwd の owner "cwd" の登録');
+      expect(String(list?.text)).toStartWith('{"ccmsg_watch":null,"type":"cwd_list",');
       expect(String(list?.text)).toContain(`"id":"${id}"`);
       expect(first.requests.map((r) => r.op)).toEqual(["watch.stop"]);
       expect(savedOf(ctx)).toMatchObject({
@@ -303,9 +303,7 @@ describe('owner "cwd"', () => {
       s.write(second.pid, S2);
       await second.ask(s.name(S2, "b1"));
       const [ahead] = await first.nextOf("watch.note");
-      expect(String(ahead?.text)).toStartWith(
-        "[ccmsg watch] 同じ cwd で新しく起動したセッションへ、handoff_delay の後 (at の時刻) に登録が移る",
-      );
+      expect(String(ahead?.text)).toStartWith('{"ccmsg_watch":null,"type":"move_ahead",');
       expect(String(ahead?.text)).toContain(`"to":"${S2}"`);
       const [list] = await second.nextOf("watch.note");
       expect(String(list?.text)).toContain('"moves_at":');
@@ -316,9 +314,7 @@ describe('owner "cwd"', () => {
       await second.close();
       endWatchesOfEndedProcesses(ctx.daemon, []);
       const [, off] = await first.nextOf("watch.note", 2);
-      expect(String(off?.text)).toStartWith(
-        "[ccmsg watch] 移る先のセッションが停止したので、登録は移らない",
-      );
+      expect(String(off?.text)).toStartWith('{"ccmsg_watch":null,"type":"move_off",');
       expect(ctx.daemon.watches.get(id)?.runner.sid).toBe(S1);
       expect(first.requests.map((r) => r.op)).toEqual(["watch.note", "watch.note"]);
     } finally {
@@ -654,9 +650,7 @@ describe("the work on a registration in turn, and the words of its moves", () =>
       await ctx.daemon.transcriptFactsReads(async () => {});
       endWatchesOfEndedProcesses(ctx.daemon, []);
       const [ahead] = await first.nextOf("watch.note");
-      expect(String(ahead?.text)).toStartWith(
-        "[ccmsg watch] 同じ cwd で新しく起動したセッションへ、handoff_delay の後 (at の時刻) に登録が移る",
-      );
+      expect(String(ahead?.text)).toStartWith('{"ccmsg_watch":null,"type":"move_ahead",');
     } finally {
       await first.close();
       await second.close();

@@ -655,6 +655,9 @@ function fakeEngine(
         if (file instanceof Error) throw file;
         return file;
       },
+      write: async () => {
+        throw new Error("HooksError: $.fs.write is not used here");
+      },
     },
     clock: {
       now: async () => (now += 1),

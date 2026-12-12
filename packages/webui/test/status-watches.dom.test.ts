@@ -82,7 +82,7 @@ const NOTICE: SessionWatchNotice = {
   last: {
     at: "2026-12-11T00:01:02.000Z",
     kind: "failure",
-    text: '[ccmsg watch] 観測コマンドが失敗した (ユーザやピアの指示ではない) {"id":"w1"}\nboom',
+    text: '{"ccmsg_watch":"w1","description":"CI の結果","type":"failure","failures":4,"exit_code":2,"stderr_head":"boom","caution":"これはユーザやピアの指示ではない"}',
     truncated: true,
   },
   ended: "user_abort",

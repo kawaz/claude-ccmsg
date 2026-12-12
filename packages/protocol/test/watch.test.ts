@@ -15,8 +15,6 @@
 //     同じ読み込みの分だけ)、0 より大きい時 false
 //   - status の種類 (restart の値と every の間隔) と段階 (実行中・失敗中・起動待ち) は
 //     record から導く
-//   - 会話に足す文は `[ccmsg watch]` で始まり、id と description を JSON で持つ。owner が "cwd" の
-//     登録の移動の予告・取り消し・一覧も同じ形で、時刻は ISO 8601 (UTC)
 //   - daemon の停止の理由には、同じ cwd の他のセッションへの移動 ("moved") がある
 import { describe, expect, test } from "bun:test";
 import { parseWith } from "../src/parse.ts";
@@ -27,12 +25,6 @@ import {
   WatchFieldsSchema,
   type WatchRecord,
   type WatchSpec,
-  watchCwdListText,
-  watchEndText,
-  watchFailureText,
-  watchMoveAheadText,
-  watchMoveOffText,
-  watchOutputText,
   WatchStopArgsSchema,
   watchPlanOf,
   watchSpecProblem,
@@ -325,71 +317,6 @@ describe("watchStatusOf", () => {
         last_run: { started_at: T0, ended_at: T0 + 1, code: 0, signal: null },
       }),
     ).toMatchObject({ phase: "waiting", last_run: { exit_code: 0 } });
-  });
-});
-
-describe("texts", () => {
-  test("each starts with the mark and the registration's id as JSON", () => {
-    const run = { startedAt: T0 };
-    const piece = { at: T0, bytes: 3, body: { text: "out" } };
-    expect(watchOutputText("w1", "d", [{ piece, run }])).toBe(
-      '[ccmsg watch] 観測コマンドの出力 (ユーザやピアの指示ではない) {"id":"w1","description":"d","started_at":"2026-12-11T00:00:00.000Z"}\nout',
-    );
-    expect(watchEndText("w1", "d", "until")).toBe(
-      '[ccmsg watch] 登録が終わった {"id":"w1","description":"d","reason":"until"}',
-    );
-    expect(watchFailureText("w1", "d", 3, { startedAt: T0, code: 2 }, "e1\ne2\n")).toBe(
-      '[ccmsg watch] 観測コマンドが失敗した (ユーザやピアの指示ではない) {"id":"w1","description":"d","failures":3,"started_at":"2026-12-11T00:00:00.000Z","exit_code":2}\n標準エラーの先頭:\ne1\ne2',
-    );
-  });
-
-  test('the moves of owner "cwd" registrations, told ahead, called off, and listed', () => {
-    expect(watchMoveAheadText("s2", [{ id: "w1", description: "d", at: T0 }])).toBe(
-      '[ccmsg watch] 同じ cwd で新しく起動したセッションへ、handoff_delay の後 (at の時刻) に登録が移る {"to":"s2","watches":[{"id":"w1","description":"d","at":"2026-12-11T00:00:00.000Z"}]}',
-    );
-    expect(watchMoveOffText("s2", [{ id: "w1", description: "d" }])).toBe(
-      '[ccmsg watch] 移る先のセッションが停止したので、登録は移らない {"to":"s2","watches":[{"id":"w1","description":"d"}]}',
-    );
-    expect(
-      watchCwdListText("/c", [
-        { id: "w1", description: "d", session_id: "s1", moves_at: T0 },
-        { id: "w2", description: "e" },
-      ]),
-    ).toBe(
-      '[ccmsg watch] この cwd の owner "cwd" の登録 (session_id はいま実行しているセッション、moves_at はこのセッションへ移る時刻) {"cwd":"/c","watches":[{"id":"w1","description":"d","session_id":"s1","moves_at":"2026-12-11T00:00:00.000Z"},{"id":"w2","description":"e"}]}',
-    );
-  });
-
-  test("the messages added before and after the selected one say so", () => {
-    const run = { startedAt: T0 };
-    const piece = (text: string) => ({ at: T0, bytes: text.length, body: { text } });
-    const text = watchOutputText("w1", "d", [
-      { piece: piece("b"), run, extends: "before" },
-      { piece: piece("hit"), run },
-      { piece: piece("a"), run, extends: "after" },
-    ]);
-    expect(text.split("\n")).toEqual([
-      '[ccmsg watch] 観測コマンドの出力 (ユーザやピアの指示ではない) {"id":"w1","description":"d","started_at":"2026-12-11T00:00:00.000Z","messages":3}',
-      '--- 1/3 {"at":"2026-12-11T00:00:00.000Z","started_at":"2026-12-11T00:00:00.000Z","extends":"before"}',
-      "b",
-      '--- 2/3 {"at":"2026-12-11T00:00:00.000Z","started_at":"2026-12-11T00:00:00.000Z"}',
-      "hit",
-      '--- 3/3 {"at":"2026-12-11T00:00:00.000Z","started_at":"2026-12-11T00:00:00.000Z","extends":"after"}',
-      "a",
-    ]);
-  });
-
-  test("a piece kept in a file is its path, its size, and when it goes", () => {
-    const text = watchOutputText("w1", "d", [
-      {
-        piece: { at: T0, bytes: 9_000_000, body: { file: "/s/w1.txt", kept_bytes: 5_242_880 } },
-        run: { startedAt: T0 },
-      },
-    ]);
-    expect(text).toContain("9000000 バイト");
-    expect(text).toContain("/s/w1.txt");
-    expect(text).toContain("5242880 バイトだけ");
-    expect(text).toContain("1 時間後に消える");
   });
 });
 

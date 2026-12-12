@@ -76,7 +76,7 @@ export function watchStopResultText(reply: WatchUserAbortResponse | ErrorRespons
 /** Each kind of notice as an item says it. */
 export const WATCH_NOTICE_KIND_LABEL: Readonly<Record<SessionWatchNotice["last"]["kind"], string>> =
   {
-    output: "出力",
+    cmd_output: "出力",
     failure: "失敗",
     recovery: "復旧",
     end: "終わり",

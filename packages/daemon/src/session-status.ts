@@ -30,7 +30,7 @@ import {
   ToolUseFilePathSchema,
   ToolUseSchema,
   TranscriptRowLineSchema,
-  WATCH_NOTICE_MARK,
+  WATCH_NOTICE_KEY,
   WATCH_NOTICE_TEXT_MAX,
   WorkflowToolResultSchema,
   type AgentMeta,
@@ -144,8 +144,9 @@ const PREFILTER = [
   // this fold reads needs its own marker here.
   '"type":"edited_text_file"',
   '"type":"file"',
-  // The tool watch's notices, in a plugin's note (DR-0077 §12).
-  WATCH_NOTICE_MARK,
+  // The tool watch's notices, in a plugin's note (DR-0077 §12): the key of
+  // their first line's JSON, escaped or not in the row.
+  WATCH_NOTICE_KEY,
 ] as const;
 
 export function isSessionStatusCandidate(line: string): boolean {

@@ -117,7 +117,7 @@ function fakeEngine(): Fake {
       },
       tool: { register: unused },
       env: { get: async (name) => env[name] },
-      fs: { exists: async () => true, read: unused },
+      fs: { exists: async () => true, read: unused, write: unused },
       clock: { now: async () => Date.now(), after: () => ({ cancel: () => {} }) },
       ui: {
         log: (text) => {

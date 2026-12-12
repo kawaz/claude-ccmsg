@@ -146,10 +146,12 @@ export interface Engine {
   };
   env: { get(name: string): Promise<string | undefined> };
   /** Files as UTF-8 text, an absolute path read as it is. `read` rejects a
-   * path that is not a readable file (its message names the errno). */
+   * path that is not a readable file (its message names the errno). `write`
+   * makes or replaces a file with `text`, 4 MiB at most (no appending). */
   fs: {
     exists(path: string): Promise<boolean>;
     read(path: string): Promise<string>;
+    write(path: string, text: string): Promise<unknown>;
   };
   clock: {
     now(): Promise<number>;

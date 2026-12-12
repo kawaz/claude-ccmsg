@@ -27,7 +27,8 @@
     "./session-tool": "./src/session-tool.ts",
     "./sidecar": "./src/sidecar.ts",
     "./watch": "./src/watch.ts",
-    "./watch-child": "./src/watch-child.ts"
+    "./watch-child": "./src/watch-child.ts",
+    "./watch-notice": "./src/watch-notice.ts"
   },
   "dependencies": {
     "valibot": "^1.5.0"

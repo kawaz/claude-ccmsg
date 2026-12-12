@@ -39,7 +39,20 @@
 //   - 実行していない時に届いた終わり (回と回の間に子が終わった) は何も変えない
 import { describe, expect, test } from "bun:test";
 import type { WatchChildEvent } from "@ccmsg/protocol/watch-child";
-import { type WatchRecord, type WatchSpec, watchPlanOf } from "@ccmsg/protocol/watch";
+import { jsonText, parseWith } from "@ccmsg/protocol/parse";
+import {
+  WATCH_FILE_EXPIRY,
+  WATCH_NOTICE_INLINE_MAX_BYTES,
+  type WatchRecord,
+  type WatchSpec,
+  watchPlanOf,
+} from "@ccmsg/protocol/watch";
+import {
+  type WatchNoticeHead,
+  WatchNoticeHeadSchema,
+  type WatchNoticeLine,
+  WatchNoticeLineSchema,
+} from "@ccmsg/protocol/watch-notice";
 import { compileMatch, MessageSelector } from "../packages/cli/src/watch-match.ts";
 import { type JudgeHost, retryWaitMs, WatchJudge } from "./watch-judge.ts";
 
@@ -57,7 +70,7 @@ interface Timer {
 
 /** A host whose clock the test moves (`advance`), recording what the judge
  * did. */
-function world(options: { hold?: boolean } = {}) {
+function world(options: { hold?: boolean; writeError?: string } = {}) {
   /** With `hold`, each notice waits until the test releases it (in turn). */
   const held: (() => void)[] = [];
   const clock = { now: T0 };
@@ -66,6 +79,8 @@ function world(options: { hold?: boolean } = {}) {
   const stops: number[] = [];
   const notices: { at: number; text: string }[] = [];
   const notes: string[] = [];
+  /** What each notice's file was asked to hold. */
+  const written: string[] = [];
   const reports: WatchRecord[] = [];
   const ends: string[] = [];
   const sents: number[] = [];
@@ -100,6 +115,13 @@ function world(options: { hold?: boolean } = {}) {
       if (options.hold === true) await new Promise<void>((release) => held.push(release));
       order.push("notify-end");
       return true;
+    },
+    writeNotice: async (content) => {
+      written.push(content);
+      order.push("write");
+      return options.writeError !== undefined
+        ? { error: options.writeError }
+        : { path: "/s/watch/1-2/w1-notice.jsonl" };
     },
     note: async (text) => {
       notes.push(text);
@@ -148,6 +170,7 @@ function world(options: { hold?: boolean } = {}) {
     stops,
     notices,
     notes,
+    written,
     reports,
     ends,
     sents,
@@ -212,13 +235,25 @@ function after(at: number, text: string, group = 1): WatchChildEvent {
 function afterEnd(at: number, group = 1): WatchChildEvent {
   return { ev: "after_end", id: ID, at, group };
 }
-/** The bodies of a notice, in order (its envelope and the heads of its parts
- * left out). */
-function bodies(text: string): string[] {
+/** The head of a text: its first line, read by the schema. */
+function headOf(text: string | undefined): WatchNoticeHead | undefined {
+  const read = parseWith(jsonText(WatchNoticeHeadSchema), (text ?? "").split("\n")[0] ?? "");
+  return read.ok ? read.value : undefined;
+}
+/** The lines of a notice's messages, read by the schema (a line that does
+ * not read is left out, and fails the test that counts them). */
+function linesOf(text: string): WatchNoticeLine[] {
   return text
     .split("\n")
     .slice(1)
-    .filter((line) => !line.startsWith("--- "));
+    .flatMap((line) => {
+      const read = parseWith(jsonText(WatchNoticeLineSchema), line);
+      return read.ok ? [read.value] : [];
+    });
+}
+/** The bodies of a notice's messages, in order. */
+function bodies(text: string): string[] {
+  return linesOf(text).map((line) => ("body" in line ? line.body : line.file));
 }
 function exit(
   at: number,
@@ -368,10 +403,9 @@ describe("on_error", () => {
     const judge = new WatchJudge(recordOf(spec({ restart: "on_error" })), w.host);
     judge.begin(T0);
     await runOnce(w, judge, "done", H1, 0);
-    expect(w.notices.map((n) => n.text.split("\n")[1])).toEqual(["done"]);
+    expect(w.notices.map((n) => bodies(n.text)[0])).toEqual(["done"]);
     expect(w.notes).toHaveLength(1);
-    expect(w.notes[0]).toStartWith("[ccmsg watch] 登録が終わった ");
-    expect(w.notes[0]).toContain('"reason":"succeeded"');
+    expect(headOf(w.notes[0])).toMatchObject({ type: "end", reason: "succeeded" });
     expect(w.ends).toEqual(["succeeded"]);
     await w.advance(T0 + 600_000);
     expect(w.starts).toHaveLength(1);
@@ -402,9 +436,11 @@ describe("never", () => {
     await settle();
     // boundary "run": the failed run's output is not told.
     expect(w.notices).toHaveLength(1);
-    expect(w.notices[0]?.text).toStartWith("[ccmsg watch] 観測コマンドが失敗した");
-    expect(w.notices[0]?.text).toContain('"exit_code":2');
-    expect(w.notices[0]?.text).toContain("標準エラーの先頭:\nboom");
+    expect(headOf(w.notices[0]?.text)).toMatchObject({
+      type: "failure",
+      exit_code: 2,
+      stderr_head: "boom",
+    });
     expect(w.ends).toEqual(["failed"]);
   });
 
@@ -414,7 +450,7 @@ describe("never", () => {
     judge.begin(T0);
     judge.onEvent({ ev: "start_failed", id: ID, at: T0, error: "no shell" });
     await settle();
-    expect(w.notices[0]?.text).toContain('"error":"no shell"');
+    expect(headOf(w.notices[0]?.text)).toMatchObject({ type: "failure", error: "no shell" });
     expect(w.ends).toEqual(["failed"]);
   });
 });
@@ -429,7 +465,7 @@ describe("the messages the child selected", () => {
     // What the child sends is told: a repeat would not have been sent.
     await runOnce(w, judge, "1", H1, 0);
     await w.advance(T0 + 2_000);
-    expect(w.notices.map((n) => n.text.split("\n")[1])).toEqual(["1", "1"]);
+    expect(w.notices.map((n) => bodies(n.text)[0])).toEqual(["1", "1"]);
     expect(w.starts.map((s) => s.record.hash)).toEqual([undefined, H1, H1]);
     expect(judge.record.hash).toBe(H1);
   });
@@ -459,7 +495,7 @@ describe("the messages the child selected", () => {
     await w.advance(T0 + 1_000);
     await runOnce(w, judge, "b", H2, 1);
     await w.advance(T0 + 2_000);
-    expect(w.notices.map((n) => n.text.split("\n")[1])).toEqual(["a"]);
+    expect(w.notices.map((n) => bodies(n.text)[0])).toEqual(["a"]);
     // The failed run's message does not move what the next run is compared to.
     expect(w.starts[2]?.record.hash).toBe(H1);
   });
@@ -481,7 +517,7 @@ describe("the messages the child selected", () => {
     judge.onEvent(exit(T0 + 3, 1));
     await settle();
     expect(w.notices).toHaveLength(3);
-    expect(w.notices[2]?.text).toStartWith("[ccmsg watch] 観測コマンドが失敗した");
+    expect(headOf(w.notices[2]?.text)?.type).toBe("failure");
   });
 });
 
@@ -517,7 +553,7 @@ describe("buffer", () => {
     await w.advance(T0 + 4_500);
     expect(w.notices).toHaveLength(1);
     const text = w.notices[0]?.text ?? "";
-    expect(text).toContain('"messages":2');
+    expect(headOf(text)).toMatchObject({ message: 2, match: 2, extend: 0 });
     expect(bodies(text)).toEqual(["b", "c"]);
   });
 
@@ -563,7 +599,7 @@ describe("buffer", () => {
     expect(w.notices).toHaveLength(1);
     await w.advance(T0 + 10_000);
     expect(w.notices.map((n) => n.at - T0)).toEqual([0, 10_000]);
-    expect(w.notices[1]?.text).toContain('"messages":2');
+    expect(headOf(w.notices[1]?.text)).toMatchObject({ message: 2 });
   });
 
   test("with no wait, each notice goes at once", async () => {
@@ -1172,10 +1208,17 @@ describe("extends (the messages before and after a selected one)", () => {
     expect(w.notices).toEqual([]);
     await w.advance(T0 + 5_000);
     const text = w.notices[0]?.text ?? "";
-    expect(text).toContain('"messages":5');
+    expect(headOf(text)).toMatchObject({ message: 5, match: 1, extend: 4 });
     expect(bodies(text)).toEqual(["b1", "b2", "hit", "a1", "a2"]);
-    expect(text).toContain('"extends":"before"');
-    expect(text).toContain('"extends":"after"');
+    // The before were cut at the selected one's time; each after is measured
+    // from it.
+    expect(linesOf(text)).toEqual([
+      { cluster: 0, ts_delta: 0, body: "b1" },
+      { cluster: 0, ts_delta: 0, body: "b2" },
+      { cluster: 0, ts: "2026-12-11T00:00:00.000Z", body: "hit" },
+      { cluster: 0, ts_delta: 1_500, body: "a1" },
+      { cluster: 0, ts_delta: 3_000, body: "a2" },
+    ]);
   });
 
   test("a message that joins is added to the notice not yet sent, and counts as one notice", async () => {
@@ -1226,6 +1269,162 @@ describe("extends (the messages before and after a selected one)", () => {
   });
 });
 
+describe("the shape of a notice: clusters, ts and ts_delta", () => {
+  function judged(over: NonNullable<WatchSpec["message"]>, options = {}) {
+    const w = world(options);
+    const judge = new WatchJudge(
+      recordOf(spec({ restart: { every: "1h" }, message: { boundary: "line", ...over } })),
+      w.host,
+    );
+    judge.begin(T0);
+    judge.onEvent(started(T0));
+    const event = async (at: number, ev: WatchChildEvent): Promise<void> => {
+      await w.advance(at);
+      judge.onEvent(ev);
+      await settle();
+    };
+    return { w, judge, event };
+  }
+  function selected(
+    at: number,
+    body: Extract<WatchChildEvent, { ev: "message" }>["body"],
+    group: number,
+    before: readonly (readonly [number, string])[] = [],
+  ): WatchChildEvent {
+    return {
+      ev: "message",
+      id: ID,
+      at,
+      bytes: "text" in body ? body.text.length : 80_000,
+      hash: H1,
+      body,
+      ...(before.length > 0
+        ? {
+            before: before.map(([b, text]) => ({ at: b, bytes: text.length, body: { text } })),
+          }
+        : {}),
+      group,
+    };
+  }
+  const FILE = "/s/watch/1-2/w1-20261211T000000Z-0a1b2c3d.txt";
+
+  test("the notices gathered in the wait are its clusters, each measured from its selected message", async () => {
+    const { w, event } = judged({
+      match: { extends: { before: 2, after: 1 } },
+      buffer: { debounce: { wait: "2s" }, queue: 10 },
+    });
+    const S0 = T0 + 190;
+    const S1 = T0 + 250;
+    const S2 = T0 + 600;
+    await event(
+      S0,
+      selected(S0, { text: "matched\n" }, 1, [
+        [S0 - 8, "before\n"],
+        [S0 - 5, "before\n"],
+      ]),
+    );
+    await event(S0 + 30, after(S0 + 30, "after\n", 1));
+    await event(S1, selected(S1, { text: "matched\n" }, 2));
+    await event(S1 + 125, after(S1 + 125, "after\n", 2));
+    await event(
+      S2,
+      selected(S2, { file: FILE, kept_bytes: 80_000 }, 3, [
+        [S2 - 215, "before\n"],
+        [S2 - 210, "before\n"],
+      ]),
+    );
+    await event(S2 + 50, after(S2 + 50, "after\n", 3));
+    await w.advance(S2 + 50 + 2_000);
+    expect(w.notices).toHaveLength(1);
+    const text = w.notices[0]?.text ?? "";
+    expect(headOf(text)).toMatchObject({
+      type: "cmd_output",
+      message: 10,
+      match: 3,
+      extend: 7,
+      file_expiry: WATCH_FILE_EXPIRY,
+    });
+    expect(linesOf(text)).toEqual([
+      { cluster: 0, ts_delta: -8, body: "before\n" },
+      { cluster: 0, ts_delta: -5, body: "before\n" },
+      { cluster: 0, ts: "2026-12-11T00:00:00.190Z", body: "matched\n" },
+      { cluster: 0, ts_delta: 30, body: "after\n" },
+      { cluster: 1, ts: "2026-12-11T00:00:00.250Z", body: "matched\n" },
+      { cluster: 1, ts_delta: 125, body: "after\n" },
+      { cluster: 2, ts_delta: -215, body: "before\n" },
+      { cluster: 2, ts_delta: -210, body: "before\n" },
+      { cluster: 2, ts: "2026-12-11T00:00:00.600Z", file: FILE, bytes: 80_000 },
+      { cluster: 2, ts_delta: 50, body: "after\n" },
+    ]);
+  });
+
+  test("a selected message that joins goes on its cluster, and the after past it are measured from it", async () => {
+    const { w, event } = judged({
+      match: { extends: { after: 5 } },
+      buffer: { debounce: { wait: "2s" } },
+    });
+    await event(T0, message(T0, "hit 1", H1, { group: 1 }));
+    await event(T0 + 10, after(T0 + 10, "a", 1));
+    await event(T0 + 20, message(T0 + 20, "hit 2", H2, { group: 2, joins: 1 }));
+    await event(T0 + 25, after(T0 + 25, "b", 2));
+    await w.advance(T0 + 2_025);
+    expect(linesOf(w.notices[0]?.text ?? "")).toEqual([
+      { cluster: 0, ts: "2026-12-11T00:00:00.000Z", body: "hit 1" },
+      { cluster: 0, ts_delta: 10, body: "a" },
+      { cluster: 0, ts: "2026-12-11T00:00:00.020Z", body: "hit 2" },
+      { cluster: 0, ts_delta: 5, body: "b" },
+    ]);
+  });
+
+  test("a message selected while its run was on says nothing of how the run ended, sent after it or not", async () => {
+    const { w, event } = judged({ buffer: { debounce: { wait: "2s" } } });
+    await event(T0, message(T0, "x", H1));
+    await event(T0 + 100, exit(T0 + 100, 2));
+    await w.advance(T0 + 2_000);
+    expect(linesOf(w.notices[0]?.text ?? "")).toEqual([
+      { cluster: 0, ts: "2026-12-11T00:00:00.000Z", body: "x" },
+    ]);
+    expect(headOf(w.notices[0]?.text)).not.toHaveProperty("started_at");
+  });
+
+  test("messages whose lines are over 256 KiB go into a file, and the conversation has the head alone", async () => {
+    const { w, event } = judged({ buffer: { debounce: { wait: "2s" }, queue: 20 } });
+    const big = "y".repeat(30_000);
+    for (let i = 0; i < 9; i++) await event(T0 + i, message(T0 + i, big, H1, { group: i + 1 }));
+    await w.advance(T0 + 2_008);
+    expect(w.notices).toHaveLength(1);
+    const text = w.notices[0]?.text ?? "";
+    expect(text.split("\n")).toHaveLength(1);
+    const jsonl = w.written[0] ?? "";
+    expect(jsonl.length).toBeGreaterThan(WATCH_NOTICE_INLINE_MAX_BYTES);
+    expect(headOf(text)).toMatchObject({
+      type: "cmd_output",
+      message: 9,
+      match: 9,
+      extend: 0,
+      file: "/s/watch/1-2/w1-notice.jsonl",
+      bytes: jsonl.length,
+      file_expiry: WATCH_FILE_EXPIRY,
+    });
+    expect(bodies(`head\n${jsonl.trimEnd()}`)).toEqual(Array.from({ length: 9 }, () => big));
+    // The file is written before the notice goes in, in its turn.
+    expect(w.order.indexOf("write")).toBeLessThan(w.order.indexOf("notify-start"));
+  });
+
+  test("a file that could not be written: the head says why, and the notice still went", async () => {
+    const { w, event } = judged(
+      { buffer: { debounce: { wait: "2s" }, queue: 20 } },
+      { writeError: "ENOSPC" },
+    );
+    const big = "y".repeat(30_000);
+    for (let i = 0; i < 9; i++) await event(T0 + i, message(T0 + i, big, H1, { group: i + 1 }));
+    await w.advance(T0 + 2_008);
+    const head = headOf(w.notices[0]?.text);
+    expect(head).toMatchObject({ message: 9, file_error: "ENOSPC" });
+    expect(head).not.toHaveProperty("file");
+  });
+});
+
 describe("fail_after", () => {
   test("tells the failure at the fail_after-th in a row, once more at twice that, then the recovery", async () => {
     const w = world();
@@ -1234,8 +1433,7 @@ describe("fail_after", () => {
       w.host,
     );
     judge.begin(T0);
-    const told = (): string[] =>
-      w.notices.map((n) => (n.text.split(" ")[2] ?? "").replace(/\(.*$/, ""));
+    const told = (): string[] => w.notices.map((n) => headOf(n.text)?.type ?? "?");
     for (let i = 0; i < 6; i++) {
       await w.advance(T0 + i * 1_000);
       judge.onEvent(started(w.clock.now));
@@ -1245,13 +1443,13 @@ describe("fail_after", () => {
       await settle();
     }
     expect(w.notices).toHaveLength(2);
-    expect(w.notices[0]?.text).toContain('"failures":2');
-    expect(w.notices[1]?.text).toContain('"failures":4');
+    expect(headOf(w.notices[0]?.text)).toMatchObject({ type: "failure", failures: 2 });
+    expect(headOf(w.notices[1]?.text)).toMatchObject({ type: "failure", failures: 4 });
     await w.advance(T0 + 6_000);
     await runOnce(w, judge, "ok", H1, 0);
     expect(told()).toHaveLength(4);
-    expect(w.notices[2]?.text).toStartWith("[ccmsg watch] 観測コマンドが失敗から復旧した");
-    expect(w.notices[3]?.text.split("\n")[1]).toBe("ok");
+    expect(told()).toEqual(["failure", "failure", "recovery", "cmd_output"]);
+    expect(bodies(w.notices[3]?.text ?? "")).toEqual(["ok"]);
   });
 
   test("a run run_timeout stopped is a failure; no recovery is told when no failure was", async () => {
@@ -1264,14 +1462,14 @@ describe("fail_after", () => {
     judge.onEvent(started(T0));
     judge.onEvent(exit(T0 + 1_000, null, { signal: "SIGKILL", killed_by: "run_timeout" }));
     await settle();
-    expect(w.notices[0]?.text).toContain('"timed_out":true');
+    expect(headOf(w.notices[0]?.text)).toMatchObject({ type: "failure", timed_out: true });
     const w2 = world();
     const ok = new WatchJudge(recordOf(spec({ restart: { every: "1s" } })), w2.host);
     ok.begin(T0);
     await runOnce(w2, ok, "", H3, 1);
     await w2.advance(T0 + 1_000);
     await runOnce(w2, ok, "x", H1, 0);
-    expect(w2.notices.map((n) => n.text.split(" ")[2])).toEqual(["観測コマンドの出力"]);
+    expect(w2.notices.map((n) => headOf(n.text)?.type)).toEqual(["cmd_output"]);
   });
 });
 
@@ -1289,12 +1487,12 @@ describe("the order of the texts", () => {
     judge.onEvent(message(T0 + 5, "b\n", H2));
     await settle();
     // The second waits until the first went in.
-    expect(w.notices.map((n) => n.text.split("\n")[1])).toEqual(["a"]);
+    expect(w.notices.map((n) => bodies(n.text)[0])).toEqual(["a\n"]);
     w.held.shift()?.();
     await settle();
     // Once it went in, the next send is armed from the host's time.
     await w.advance(w.clock.now);
-    expect(w.notices.map((n) => n.text.split("\n")[1])).toEqual(["a", "b"]);
+    expect(w.notices.map((n) => bodies(n.text)[0])).toEqual(["a\n", "b\n"]);
     w.held.shift()?.();
     await settle();
     expect(judge.record.last_notice?.at).toBe(T0 + 5);
@@ -1322,10 +1520,10 @@ describe("the order of the texts", () => {
       w.held.shift()?.();
       await settle();
     }
-    expect(w.notices.map((n) => n.text.split(" ")[2])).toEqual([
-      "観測コマンドが失敗した",
-      "観測コマンドが失敗から復旧した",
-      "観測コマンドの出力",
+    expect(w.notices.map((n) => headOf(n.text)?.type)).toEqual([
+      "failure",
+      "recovery",
+      "cmd_output",
     ]);
   });
 });
@@ -1357,7 +1555,7 @@ describe("until and abort", () => {
     judge.onEvent(started(T0 + 10_000));
     await w.advance(T0 + 15_000);
     expect(w.stops).toEqual([T0 + 15_000]);
-    expect(w.notes[0]).toContain('"reason":"until"');
+    expect(headOf(w.notes[0])).toMatchObject({ type: "end", reason: "until" });
     expect(w.ends).toEqual(["until"]);
     judge.onEvent(exit(T0 + 15_001, null, { signal: "SIGTERM", killed_by: "stop" }));
     await w.advance(T0 + 60_000);

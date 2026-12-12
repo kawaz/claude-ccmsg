@@ -221,6 +221,20 @@ async function toChild($: Engine, state: WatchHost, request: WatchChildRequest):
 
 // --- the judges' host ------------------------------------------------------------------
 
+/** `<id>-<UTC yyyymmddThhmmssZ>-<8 hex>.jsonl`: a notice's file (§5), named
+ * as the watch child names a message's, so two of one second do not share a
+ * name. */
+export function noticeFileName(id: string, now: number): string {
+  const stamp = new Date(now)
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d{3}Z$/, "Z");
+  const hex = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+  return `${id}-${stamp}-${hex}.jsonl`;
+}
+
 /** A judge's host: the engine and the module's state. */
 function judgeHost($: Engine, state: WatchHost, recordOf: () => WatchRecord): JudgeHost {
   return {
@@ -253,6 +267,17 @@ function judgeHost($: Engine, state: WatchHost, recordOf: () => WatchRecord): Ju
       const sid = state.sid ?? (await $.session.id());
       const appended = await appendToConversation($, state, { sid }, text, { wake: true });
       return appended.outcome === "appended";
+    },
+    writeNotice: async (content) => {
+      const { id, dir } = recordOf();
+      try {
+        const path = `${dir}/${noticeFileName(id, await $.clock.now())}`;
+        await $.fs.write(path, content);
+        return { path };
+      } catch (e) {
+        $.ui.log(`ccmsg watch: a notice's file not written: ${errorText(e)}`, { to: "debug" });
+        return { error: errorText(e) };
+      }
     },
     note: async (text) => {
       const sid = state.sid ?? (await $.session.id());

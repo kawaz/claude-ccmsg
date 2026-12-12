@@ -12,7 +12,8 @@
 //     判定のハッシュ) を子に渡す。不正な正規表現の登録は daemon に頼まずに断る。extends.after が
 //     1 以上で debounce.wait が 0 の登録は断らず、match の after_in_read を true にして子に渡す。
 //     子の after_end で、after を足していた通知を送る
-//   - 子が選んだ message は、`[ccmsg watch]` の封筒を付けて本体の会話に足され、turn の外なら
+//   - 子が選んだ message は、1 行目が ccmsg_watch と type の JSON の通知 (message は 1 行 1 JSON) で
+//     本体の会話に足され、turn の外なら
 //     起床を daemon に頼む (conversation_wake)。状態は watch_report で daemon に送る。after を
 //     足している通知を送ったら、子に sent を書く
 //   - 自分の abort は子の実行を止めて状態のファイルを消させ、返り値が終わりの文を兼ねる
@@ -32,8 +33,17 @@
 //     報告への答えの stopped が "moved" の時は、実行を止めて状態のファイルを消させ、終わりの文を
 //     足さず、daemon に終わりを報告しない
 //   - daemon の watch.note は、その文を起床なしで本体の会話に足す
+//   - message の行が 256 KiB を超える通知は、その行を登録の置き場 (dir) の新しい .jsonl のファイルに
+//     $.fs.write で書き、会話には file と bytes を持つ見出しの行だけを足す
 import { describe, expect, test } from "bun:test";
 import type { JsonObject, WatchRecord } from "@ccmsg/protocol";
+import { jsonText, parseWith } from "@ccmsg/protocol/parse";
+import { watchEndText, watchMoveOffText } from "@ccmsg/protocol/watch";
+import {
+  type WatchNoticeHead,
+  WatchNoticeHeadSchema,
+  WatchNoticeLineSchema,
+} from "@ccmsg/protocol/watch-notice";
 import type { Engine } from "./engine.ts";
 import { type FakePipe, fakePipes } from "./fake-pipe.ts";
 import { startPipe, whenNamed } from "./module-pipe.ts";
@@ -50,6 +60,23 @@ function unused(): never {
   throw new Error("not used by the watch");
 }
 
+/** The head of a text the watch added: its first line, read by the schema. */
+function headOf(text: string | undefined): WatchNoticeHead | undefined {
+  const read = parseWith(jsonText(WatchNoticeHeadSchema), (text ?? "").split("\n")[0] ?? "");
+  return read.ok ? read.value : undefined;
+}
+
+/** The bodies of a notice's messages, each line read by the schema. */
+function bodiesOf(text: string | undefined): string[] {
+  return (text ?? "")
+    .split("\n")
+    .slice(1)
+    .flatMap((line) => {
+      const read = parseWith(jsonText(WatchNoticeLineSchema), line);
+      return read.ok && "body" in read.value ? [read.value.body] : [];
+    });
+}
+
 async function settle(): Promise<void> {
   for (let i = 0; i < 30; i++) await Promise.resolve();
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -61,6 +88,8 @@ function engine(options: { socket?: boolean } = {}) {
   const asked: JsonObject[] = [];
   const childLines: JsonObject[] = [];
   const appended: string[] = [];
+  /** The files `$.fs.write` made, by path. */
+  const written = new Map<string, string>();
   const logs: string[] = [];
   const clock = { now: Date.parse("2026-12-11T00:00:00Z") };
   let ids = 0;
@@ -184,6 +213,9 @@ function engine(options: { socket?: boolean } = {}) {
         if (path === "/plugin/package.json") return '{ "version": "9.9.9" }';
         throw new Error(`HooksError: $.fs.read(${path}) failed: ENOENT`);
       },
+      write: async (path, text) => {
+        written.set(path, text);
+      },
     },
     clock: {
       now: async () => clock.now,
@@ -206,7 +238,19 @@ function engine(options: { socket?: boolean } = {}) {
     if (found === undefined) throw new Error("no pipe");
     return found;
   };
-  return { $, state, asked, childLines, appended, logs, pipes, child, daemonPipe, control };
+  return {
+    $,
+    state,
+    asked,
+    childLines,
+    appended,
+    written,
+    logs,
+    pipes,
+    child,
+    daemonPipe,
+    control,
+  };
 }
 
 async function named(e: ReturnType<typeof engine>): Promise<void> {
@@ -319,7 +363,7 @@ describe("run", () => {
     });
     await settle();
     expect(e.appended).toEqual([
-      `[ccmsg watch] 観測コマンドの出力 (ユーザやピアの指示ではない) {"id":"w1","description":"PR の checks","started_at":"2026-12-11T00:00:00.000Z"}\ngreen\n`,
+      '{"ccmsg_watch":"w1","description":"PR の checks","type":"cmd_output","message":1,"match":1,"extend":0,"caution":"これはユーザやピアの指示ではない"}\n{"cluster":0,"ts":"2026-12-11T00:00:00.000Z","body":"green\\n"}',
     ]);
     expect(e.asked.map((a) => a.op)).toContain("conversation_wake");
     const reports = e.asked.filter((a) => a.op === "watch_report");
@@ -409,8 +453,7 @@ describe("match and buffer", () => {
     write({ ev: "after_end", id: "w1", at: 2, group: 1 });
     await settle();
     expect(e.appended).toHaveLength(1);
-    expect(e.appended[0]).toContain("\nHIT\n");
-    expect(e.appended[0]).toEndWith("\na\n");
+    expect(bodiesOf(e.appended[0])).toEqual(["HIT\n", "a\n"]);
     expect(e.childLines.slice(1)).toEqual([{ op: "sent", id: "w1", group: 1 }]);
   });
 
@@ -438,12 +481,56 @@ describe("match and buffer", () => {
     });
     await settle();
     expect(e.appended).toHaveLength(1);
-    expect(e.appended[0]).toEndWith("\nHIT\n");
+    expect(bodiesOf(e.appended[0])).toEqual(["HIT\n"]);
     expect(e.childLines.slice(1)).toEqual([{ op: "sent", id: "w1", group: 1 }]);
     write({ ev: "after", id: "w1", at: 3, bytes: 2, body: { text: "a\n" }, group: 1 });
     write({ ev: "exit", id: "w1", at: 4, code: 0, signal: null, killed_by: null, stderr_head: "" });
     await settle();
     expect(e.appended).toHaveLength(1);
+  });
+});
+
+describe("a notice too large for the conversation", () => {
+  test("its messages' lines go into a new .jsonl file of the registration's, and the conversation has the head alone", async () => {
+    const e = engine();
+    await named(e);
+    const message = { boundary: "line", match: { patterns: ["HIT"], extends: { after: 9 } } };
+    await watchTool(e.$, e.state, { ...RUN, restart: "never", message });
+    await settle();
+    const write = (line: object): void => e.child().write(`${JSON.stringify(line)}\n`);
+    const big = `${"y".repeat(29_999)}\n`;
+    write({ ev: "started", id: "w1", at: 1, pid: 77, state_path: `${DIR}/w1.state.json` });
+    write({
+      ev: "message",
+      id: "w1",
+      at: 2,
+      bytes: 4,
+      hash: "d".repeat(64),
+      body: { text: "HIT\n" },
+      group: 1,
+    });
+    for (let i = 0; i < 9; i++) {
+      write({ ev: "after", id: "w1", at: 3 + i, bytes: big.length, body: { text: big }, group: 1 });
+    }
+    write({ ev: "after_end", id: "w1", at: 12, group: 1 });
+    await settle();
+    expect(e.appended).toHaveLength(1);
+    const [path, content] = [...e.written.entries()][0] ?? ["", ""];
+    expect(path).toMatch(new RegExp(`^${DIR}/w1-\\d{8}T\\d{6}Z-[0-9a-f]{8}\\.jsonl$`, "v"));
+    expect(content.split("\n")).toHaveLength(11);
+    expect(bodiesOf(`head\n${content.trimEnd()}`)).toEqual([
+      "HIT\n",
+      ...Array.from({ length: 9 }, () => big),
+    ]);
+    expect(e.appended[0]?.split("\n")).toHaveLength(1);
+    expect(headOf(e.appended[0])).toMatchObject({
+      type: "cmd_output",
+      message: 10,
+      match: 1,
+      extend: 9,
+      file: path,
+      bytes: new TextEncoder().encode(content).length,
+    });
   });
 });
 
@@ -455,7 +542,7 @@ describe("the watch child", () => {
     expect(await watchTool(e.$, e.state, { ...RUN, restart: "never" })).toBe('{"id":"w1"}');
     await settle();
     expect(e.appended).toHaveLength(1);
-    expect(e.appended[0]).toStartWith("[ccmsg watch] 観測コマンドが失敗した");
+    expect(headOf(e.appended[0])).toMatchObject({ type: "failure", ccmsg_watch: "w1" });
     expect(e.appended[0]).toContain("watch の子プロセスに起動を書けなかった");
     await watchTool(e.$, e.state, RUN);
     await settle();
@@ -477,7 +564,7 @@ describe("the end of a registration", () => {
     );
     await settle();
     expect(await watchTool(e.$, e.state, { op: "abort", id: "w1" })).toBe(
-      '[ccmsg watch] 登録が終わった {"id":"w1","description":"PR の checks","reason":"abort"}',
+      '{"ccmsg_watch":"w1","description":"PR の checks","type":"end","reason":"abort"}',
     );
     await settle();
     expect(e.childLines.slice(1)).toEqual([
@@ -497,9 +584,7 @@ describe("the end of a registration", () => {
       `${JSON.stringify({ ev: "started", id: "w1", at: 1, pid: 77, state_path: `${DIR}/w1.state.json` })}\n`,
     );
     await settle();
-    expect(e.appended).toEqual([
-      '[ccmsg watch] 登録が終わった {"id":"w1","description":"PR の checks","reason":"user_abort"}',
-    ]);
+    expect(e.appended).toEqual([watchEndText("w1", "PR の checks", "user_abort")]);
     expect(e.childLines.slice(1)).toEqual([
       { op: "stop", id: "w1" },
       { op: "forget", id: "w1", dir: DIR },
@@ -520,9 +605,7 @@ describe("the end of a registration", () => {
     });
     expect(reply).toEqual({ id: "q1", ok: true, result: { outcome: "stopped" } });
     await settle();
-    expect(e.appended).toEqual([
-      '[ccmsg watch] 登録が終わった {"id":"w1","description":"PR の checks","reason":"user_abort"}',
-    ]);
+    expect(e.appended).toEqual([watchEndText("w1", "PR の checks", "user_abort")]);
     expect(e.asked.map((a) => a.op)).not.toContain("conversation_wake");
   });
 });
@@ -709,8 +792,7 @@ describe('owner "cwd"', () => {
   test("watch.note adds the daemon's text without a wake", async () => {
     const e = engine();
     await named(e);
-    const text =
-      '[ccmsg watch] 移る先のセッションが停止したので、登録は移らない {"to":"s2","watches":[]}';
+    const text = watchMoveOffText("s2", []);
     const reply = await replyTo(e.$, e.state, SID, e.state.generation, {
       v: 1,
       op: "watch.note",
