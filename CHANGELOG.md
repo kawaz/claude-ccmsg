@@ -2,6 +2,13 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.534.0 <a id="v0.534.0"></a>
+
+2026-12-12
+
+- tool `watch` で、`message.buffer.debounce.wait` が 0 でも `message.match.extends.after` を使えるようにした (登録を断らない)。待ちが 0 の時は、選ばれた message と同じ読み込みで届いた後ろの message を `after` の数まで同じ通知に足してから送り、次の読み込みは待たない。この組の登録は protocol 2.49 以上の module のセッションでだけ実行する (DR-0077 §4・W25)
+- コメントのフォームから、どこからも使われない btw の項目と分岐を消した
+
 ## v0.533.0 <a id="v0.533.0"></a>
 
 2026-12-11
