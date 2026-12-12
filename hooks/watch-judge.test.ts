@@ -70,9 +70,11 @@ interface Timer {
 
 /** A host whose clock the test moves (`advance`), recording what the judge
  * did. */
-function world(options: { hold?: boolean; writeError?: string } = {}) {
+function world(options: { hold?: boolean; writeError?: string; holdWrite?: boolean } = {}) {
   /** With `hold`, each notice waits until the test releases it (in turn). */
   const held: (() => void)[] = [];
+  /** With `holdWrite`, each notice's file waits until the test releases it. */
+  const heldWrites: (() => void)[] = [];
   const clock = { now: T0 };
   const timers: Timer[] = [];
   const starts: { at: number; record: WatchRecord }[] = [];
@@ -119,6 +121,10 @@ function world(options: { hold?: boolean; writeError?: string } = {}) {
     writeNotice: async (content) => {
       written.push(content);
       order.push("write");
+      if (options.holdWrite === true) {
+        await new Promise<void>((release) => heldWrites.push(release));
+        order.push("write-end");
+      }
       return options.writeError !== undefined
         ? { error: options.writeError }
         : { path: "/s/watch/1-2/w1-notice.jsonl" };
@@ -179,6 +185,7 @@ function world(options: { hold?: boolean; writeError?: string } = {}) {
     advance,
     sleepUntil,
     held,
+    heldWrites,
   };
 }
 
@@ -1422,6 +1429,78 @@ describe("the shape of a notice: clusters, ts and ts_delta", () => {
     const head = headOf(w.notices[0]?.text);
     expect(head).toMatchObject({ message: 9, file_error: "ENOSPC" });
     expect(head).not.toHaveProperty("file");
+  });
+
+  describe("while its file is being written", () => {
+    /** 9 messages of 30 KiB that go into one notice, its file held until
+     * the test releases it; a failure is told at the first. */
+    async function writing() {
+      const { w, judge, event } = judged(
+        { buffer: { debounce: { wait: "2s" }, queue: 20 }, fail_after: 1 },
+        { holdWrite: true },
+      );
+      const big = "y".repeat(30_000);
+      for (let i = 0; i < 9; i++) await event(T0 + i, message(T0 + i, big, H1, { group: i + 1 }));
+      return { w, judge, event };
+    }
+
+    test.each(["abort", "user_abort", "moved"] as const)(
+      "a stop (%s) meanwhile: the notice does not go in once the file is written, nor what waited behind it",
+      async (reason) => {
+        const { w, judge, event } = await writing();
+        await w.advance(T0 + 2_008);
+        expect(w.order).toContain("write");
+        // The failure told after it waits for it.
+        await event(T0 + 2_009, exit(T0 + 2_009, 1));
+        judge.abort(reason);
+        await settle();
+        w.heldWrites.shift()?.();
+        await settle();
+        expect(w.notices).toEqual([]);
+        expect(w.order.filter((step) => step !== "report" && step !== "report+notice")).toEqual([
+          "write",
+          `ended:${reason}`,
+          "write-end",
+        ]);
+      },
+    );
+
+    test("a natural end meanwhile waits for the file, adds the notice, then ends (W18)", async () => {
+      const w = world({ holdWrite: true });
+      const judge = new WatchJudge(
+        recordOf(
+          spec({
+            restart: "never",
+            message: { boundary: "line", buffer: { debounce: { wait: "2s" }, queue: 20 } },
+          }),
+        ),
+        w.host,
+      );
+      judge.begin(T0);
+      judge.onEvent(started(T0));
+      const big = "y".repeat(30_000);
+      for (let i = 0; i < 9; i++) judge.onEvent(message(T0 + i, big, H1, { group: i + 1 }));
+      judge.onEvent(exit(T0 + 10, 0));
+      await settle();
+      expect(w.order).toContain("write");
+      expect(w.ends).toEqual([]);
+      w.heldWrites.shift()?.();
+      // The file, the notice, its record and report, then the end.
+      await settle();
+      await settle();
+      expect(w.notices).toHaveLength(1);
+      expect(headOf(w.notices[0]?.text)).toMatchObject({
+        message: 9,
+        file: "/s/watch/1-2/w1-notice.jsonl",
+      });
+      expect(w.order.filter((step) => step !== "report" && step !== "report+notice")).toEqual([
+        "write",
+        "write-end",
+        "notify-start",
+        "notify-end",
+        "ended:done",
+      ]);
+    });
   });
 });
 

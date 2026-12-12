@@ -134,6 +134,9 @@ export class WatchJudge {
   /** The texts this registration adds go into the conversation one after
    * another, in the order they were made: each waits for the one before. */
   #told: Promise<void> = Promise.resolve();
+  /** It was stopped (`abort`, the Web UI, a move): no notice goes in after
+   * that, one waiting for its turn or for its file to be written (W18). */
+  #stopped = false;
 
   constructor(record: WatchRecord, host: JudgeHost) {
     this.#record = record;
@@ -253,6 +256,7 @@ export class WatchJudge {
    * run is stopped, and what was gathered for a notice is dropped. */
   abort(reason: WatchEndReason): void {
     if (this.#ended) return;
+    this.#stopped = true;
     if (this.#running !== undefined) this.#host.stop(this.#record.id);
     this.#finish(reason);
   }
@@ -510,13 +514,16 @@ export class WatchJudge {
   }
 
   /** Add a notice after the texts made before it: whether it went in. A
-   * notice made in its turn (its file written then) is made by `text`. */
+   * notice made in its turn (its file written then) is made by `text`. One
+   * whose turn comes, or whose file is written, after the registration was
+   * stopped does not go in. */
   #tell(text: string | (() => Promise<string>)): Promise<boolean> {
-    const told = this.#told.then(() =>
-      typeof text === "string"
+    const told = this.#told.then(() => {
+      if (this.#stopped) return false;
+      return typeof text === "string"
         ? this.#host.notify(text)
-        : text().then((made) => this.#host.notify(made)),
-    );
+        : text().then((made) => (this.#stopped ? false : this.#host.notify(made)));
+    });
     this.#told = told.then(
       () => undefined,
       () => undefined,

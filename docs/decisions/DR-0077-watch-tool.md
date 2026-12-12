@@ -449,7 +449,7 @@ module から子へ:
 
 ### 16. 通知を会話に足し、turn を始める (W5〜W7)
 
-- module は、§5 の形の通知の文 (見出しの行と message の行) を `$.session.append` で本体の会話に足す。daemon を通さないため、daemon が居ない間も通知は会話に入る。message の行が 256 KiB を超える通知は、その行を `$.fs.write` で登録の `dir` のファイルに書いてから、見出しの行だけを足す。ファイルは通知を足す順番の中で書く (前の文の追加が終わってから書き、書き終えてから足す)
+- module は、§5 の形の通知の文 (見出しの行と message の行) を `$.session.append` で本体の会話に足す。daemon を通さないため、daemon が居ない間も通知は会話に入る。message の行が 256 KiB を超える通知は、その行を `$.fs.write` で登録の `dir` のファイルに書いてから、見出しの行だけを足す。ファイルは通知を足す順番の中で書く (前の文の追加が終わってから書き、書き終えてから足す)。登録が止められた (tool の `abort`、Web UI の停止、§8 の移動) 後は、順番を待っている通知も、ファイルを書いている途中の通知も会話に足さない (書いたファイルは §19 の削除の規則で消える)。自然な終わり (W18) では、書き終えて足してから終わりを報告する
 - 足した時に本体が turn の外に居れば、起床メッセージ (本文 `.` のみ) で turn を始める。本体へは module が daemon に依頼し、daemon が peer の socket に書く (op `conversation_wake`、DR-0066 §7・K17。agy の応答の起床と共用するため、段 3 で op の名前を `agy_wake` から改めた)。daemon が居ない間は起こせず、通知は次に始まった turn の最初の request に載る
 - turn の間に足した通知は、その turn の次の request に載る。含まれたと確認できないまま turn が終わった時は起床メッセージで次の turn を始め、ユーザの中断で終わった turn では起こさない (DR-0066 §7 の判定と期限をそのまま使う、W6)
 - agy の応答と共用の仕組みで足す。共用の関数は `hooks/conversation-append.ts` の `appendToConversation($, state, to, text, { wake })` で、agy の応答 (`hooks/agy.ts` の `appendNotice`) もこれを呼ぶ。通知は `wake: true`、登録の終わりの文 (W16) は `wake: false` で足す
@@ -804,6 +804,7 @@ issue の議論で退けたもの。
 - セッションごとの常駐の子プロセスが、中継プロセスに加えて増える (1 つの子が任意の数の登録を扱える形にしたため、数は段 3 で決まる)
 - protocol の `PROTOCOL_VERSION` の minor を上げる (tool・op・`module_request` の依頼の追加、[DR-0002](./DR-0002-daemon-supervision.md) §4)。tool の一覧が変わるため、走っているセッションには再起動まで `watch` が出ない
 - Status タブの通知の項目は、transcript の行を daemon が読んだ時に増える。module が自分で足した文は自身の `session.append` を通らず push されない ([findings 2026-11-26-idle-notification-events](../findings/2026-11-26-idle-notification-events.md)) ため、次に push された行と共に読まれるまで項目に出ないと見込む (未検証。DR-0045 §5 の読み込みの経路による)
+- Status タブの通知の項目は今の形 (§5) の文だけを読む。既に transcript にある `[ccmsg watch]` で始まる形の通知と、稼働中の protocol 2.50 より前の module が書く通知は項目に出ない (古い版の module のセッションは再起動で直る、DR-0002 §4)
 - Status タブの通知の項目の文は先頭 4096 文字で、全文はセッションの会話にある。項目は最近の 32 個の登録の分だけである
 - 待機の `owner: "cwd"` の登録の `status` (と Status タブの行) の `session_id` は、最後に実行していたセッションを指す。どのセッションも実行していないことは、行からは読めない
 - **変更対象の範囲**: hooks (tool の登録と handler、登録ごとの起動と判定、通知、会話への追加と起床の共用化 (`conversation-append.ts`))、CLI (watch の子プロセスのサブコマンド)、protocol (tool の入力のスキーマ、op、依頼、状態の形)、daemon (登録簿と保存、実行しているプロセスとの対応、状態の写し、`"cwd"` の移動、出力のファイルの削除、`session_status` への配信)、webui (Status 画面の一覧と停止)

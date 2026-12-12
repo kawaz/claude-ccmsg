@@ -3461,6 +3461,7 @@ class WatchJudge {
   #ended = false;
   #ending = false;
   #told = Promise.resolve();
+  #stopped = false;
   constructor(record, host) {
     this.#record = record;
     this.#deliveredHash = record.hash;
@@ -3555,6 +3556,7 @@ class WatchJudge {
   abort(reason) {
     if (this.#ended)
       return;
+    this.#stopped = true;
     if (this.#running !== undefined)
       this.#host.stop(this.#record.id);
     this.#finish(reason);
@@ -3756,7 +3758,11 @@ class WatchJudge {
     await this.#send(now);
   }
   #tell(text) {
-    const told = this.#told.then(() => typeof text === "string" ? this.#host.notify(text) : text().then((made) => this.#host.notify(made)));
+    const told = this.#told.then(() => {
+      if (this.#stopped)
+        return false;
+      return typeof text === "string" ? this.#host.notify(text) : text().then((made) => this.#stopped ? false : this.#host.notify(made));
+    });
     this.#told = told.then(() => {
       return;
     }, () => {
