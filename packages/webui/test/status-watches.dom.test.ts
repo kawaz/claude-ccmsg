@@ -8,7 +8,7 @@
 //   - 新しい snapshot (状態の報告で配信し直されたもの) で行が置き換わり、無くなった登録の行は消える
 //   - 停止は確認の後に watch_user_abort をそのセッションの id と登録の id で送る。確認で断ると
 //     送らない。送っている間は停止のボタンを押せない。断られたら理由を一覧の下に出す
-//   - 通知は登録ごとに description を名前にした項目にし、最後の通知の種類・時刻・件数と終わりの
+//   - 通知は登録ごとの項目にし (名前は一覧に登録がある間はその description、無ければ id)、最後の通知の種類・時刻・件数と終わりの
 //     理由を示し、折りたたみの中に文を出す。切り詰めた文にはその旨を添える
 //   - 登録も通知も無ければ section ごと出さない
 //   - Status タブは session_status の snapshot の watches と watch_notices をこの section に渡し、
@@ -77,12 +77,11 @@ const SHARED: WatchStatus = watchOf({
 
 const NOTICE: SessionWatchNotice = {
   id: "w1",
-  description: "CI の結果",
   count: 4,
   last: {
     at: "2026-12-11T00:01:02.000Z",
     kind: "failure",
-    text: '{"ccmsg_watch":"w1","description":"CI の結果","type":"failure","failures":4,"exit_code":2,"stderr_head":"boom","caution":"これはユーザやピアの指示ではない"}',
+    text: '{"tool":"ccmsg_watch","id":"w1","type":"failure","failures":4,"exit_code":2,"stderr_head":"boom","caution":"これはユーザやピアの指示ではない"}',
     truncated: true,
   },
   ended: "user_abort",
@@ -240,11 +239,15 @@ describe("the Status tab's watch section", () => {
     );
   });
 
-  test("the notices are items named by their registration's description, the last one's text folded", async () => {
+  test("the notices are items named by their registration's description while it is listed, by its id otherwise", async () => {
+    const listed = await mount({ watches: [watchOf()], watch_notices: [NOTICE] });
+    expect(
+      listed.root.querySelector(".status-watch-notice .status-watch-notice-name")?.textContent,
+    ).toBe("CI の結果");
     const { root } = await mount({ watch_notices: [NOTICE] });
     expect(root.querySelector(".status-watch-list")).toBeNull();
     const item = instanceOf(root.querySelector(".status-watch-notice"), HTMLElement, "the item");
-    expect(item.querySelector(".status-watch-notice-name")?.textContent).toBe("CI の結果");
+    expect(item.querySelector(".status-watch-notice-name")?.textContent).toBe("w1");
     const line = item.querySelector(".status-watch-notice-line");
     expect(line?.classList.contains("status-watch-notice-failure")).toBe(true);
     expect(line?.textContent).toStartWith("失敗 ");

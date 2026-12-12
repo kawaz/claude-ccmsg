@@ -384,9 +384,8 @@ export async function stopWatch(
   const told = state.watch.ownAborts.has(args.id) || args.reason === "moved";
   judge.abort(args.reason);
   if (!told) {
-    const { id, spec } = judge.record;
     const sid = state.sid ?? (await $.session.id());
-    await appendToConversation($, state, { sid }, watchEndText(id, spec.description, args.reason), {
+    await appendToConversation($, state, { sid }, watchEndText(args.id, args.reason), {
       wake: false,
     });
   }
@@ -498,9 +497,6 @@ export async function watchTool<E>($: Engine, state: WatchHost, e: E): Promise<s
     }
     case "abort": {
       const { id } = value;
-      // Read before asking: the daemon's watch.stop, which comes before its
-      // answer, ends the judge.
-      const description = state.watch.judges.get(id)?.record.spec.description;
       state.watch.ownAborts.add(id);
       try {
         const asked = await pipeOp($, state, { op: "watch_abort", id });
@@ -511,9 +507,7 @@ export async function watchTool<E>($: Engine, state: WatchHost, e: E): Promise<s
         }
         // Stopped here too, should the daemon's watch.stop not have come.
         state.watch.judges.get(id)?.abort("abort");
-        return description !== undefined
-          ? watchEndText(id, description, "abort")
-          : JSON.stringify({ id, reason: "abort" });
+        return watchEndText(id, "abort");
       } finally {
         state.watch.ownAborts.delete(id);
       }

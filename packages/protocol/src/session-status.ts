@@ -474,12 +474,11 @@ export const WATCH_NOTICE_TEXT_MAX = 4096;
 export const MAX_WATCH_NOTICE_ITEMS = 32;
 
 /** The notices of one registration the transcript holds (DR-0077 §12,
- * WT-Q11): named by its `description`, how many, and the last, its text cut
+ * WT-Q11): by its registration's id, how many, and the last, its text cut
  * at WATCH_NOTICE_TEXT_MAX characters (`truncated`). `ended` is the reason of
  * the text that it ended, once one came. */
 export const SessionWatchNoticeSchema = v.object({
   id: v.string(),
-  description: v.string(),
   count: v.number(),
   last: v.object({
     at: v.string(),

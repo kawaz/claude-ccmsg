@@ -30,8 +30,8 @@ import {
   ToolUseFilePathSchema,
   ToolUseSchema,
   TranscriptRowLineSchema,
-  WATCH_NOTICE_KEY,
   WATCH_NOTICE_TEXT_MAX,
+  WATCH_NOTICE_TOOL,
   WorkflowToolResultSchema,
   type AgentMeta,
   type AgentTreeGroups,
@@ -144,9 +144,9 @@ const PREFILTER = [
   // this fold reads needs its own marker here.
   '"type":"edited_text_file"',
   '"type":"file"',
-  // The tool watch's notices, in a plugin's note (DR-0077 §12): the key of
-  // their first line's JSON, escaped or not in the row.
-  WATCH_NOTICE_KEY,
+  // The tool watch's notices, in a plugin's note (DR-0077 §12): the `tool`
+  // of their first line's JSON, escaped or not in the row.
+  WATCH_NOTICE_TOOL,
 ] as const;
 
 export function isSessionStatusCandidate(line: string): boolean {
@@ -743,8 +743,7 @@ function cutNoticeText(text: string): { text: string; truncated?: true } {
 }
 
 /** A plugin's note that is a notice of the tool watch (DR-0077 §12, WT-Q11):
- * its registration's item, named by its `description`, counts it and keeps
- * it as the last. The note's second row (held, then sent) is the same
+ * its registration's item, by its id, counts it and keeps it as the last. The note's second row (held, then sent) is the same
  * notice. The items past MAX_WATCH_NOTICE_ITEMS noticed earliest go. */
 function foldWatchNotice(state: SessionStatusState, row: AttachmentRow): boolean {
   if (row.isSidechain) return false;
@@ -760,7 +759,6 @@ function foldWatchNotice(state: SessionStatusState, row: AttachmentRow): boolean
     state.watchNotices.delete(notice.id);
     state.watchNotices.set(notice.id, {
       id: notice.id,
-      description: notice.description,
       count: (before?.count ?? 0) + 1,
       last: { at: row.timestamp, kind: notice.kind, ...cutNoticeText(text) },
       ...(notice.reason !== undefined ? { ended: notice.reason } : {}),

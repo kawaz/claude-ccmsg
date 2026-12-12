@@ -4,7 +4,7 @@
 //
 // 保証内容:
 //   - plugin の note (`plugin_note`) の文が watch の通知 (1 行目の JSON の type が出力・失敗・復旧・
-//     終わり) なら、登録の id ごとの項目にし、description を名前に、数と最後の通知 (行の時刻・種類・文) を持つ。終わりの
+//     終わり) なら、登録の id ごとの項目にし、数と最後の通知 (行の時刻・種類・文) を持つ。終わりの
 //     文が来たら ended にその理由を持つ
 //   - 同じ note の 2 行 (足した時の held と、送った時の sent。rowUuid が同じ) は 1 回と数える
 //   - 他の plugin の note (agy の応答)、daemon の owner "cwd" の文、subagent の行は項目にしない
@@ -34,8 +34,8 @@ import {
 const T0 = Date.parse("2026-12-11T00:00:00Z");
 const run = { startedAt: T0 };
 
-function output(id: string, description: string, body: string): string {
-  return watchOutputText(id, description, [
+function output(id: string, body: string): string {
+  return watchOutputText(id, [
     [{ piece: { at: T0, bytes: body.length, body: { text: body } }, run }],
   ]);
 }
@@ -65,55 +65,48 @@ function fold(state: SessionStatusState, row: string): boolean {
 }
 
 describe("watch notices in the Status fold", () => {
-  test("each registration's notices are one item, named by its description, the last kept", async () => {
+  test("each registration's notices are one item, by its id, the last kept", async () => {
     const state = createSessionStatusState();
-    expect(fold(state, noteRow(output("w1", "CI", "pending"), { note: "n1" }))).toBe(true);
+    expect(fold(state, noteRow(output("w1", "pending"), { note: "n1" }))).toBe(true);
     // The same note sent: the same notice, not another.
-    expect(fold(state, noteRow(output("w1", "CI", "pending"), { note: "n1", sent: true }))).toBe(
-      false,
-    );
+    expect(fold(state, noteRow(output("w1", "pending"), { note: "n1", sent: true }))).toBe(false);
     expect(
       fold(
         state,
-        noteRow(watchFailureText("w1", "CI", 3, { ...run, code: 2 }, "boom"), {
+        noteRow(watchFailureText("w1", 3, { ...run, code: 2 }, "boom"), {
           note: "n2",
           at: "2026-12-11T00:00:02.000Z",
         }),
       ),
     ).toBe(true);
     expect(
-      fold(
-        state,
-        noteRow(output("w2", "deploy", "ok"), { note: "n3", at: "2026-12-11T00:00:03.000Z" }),
-      ),
+      fold(state, noteRow(output("w2", "ok"), { note: "n3", at: "2026-12-11T00:00:03.000Z" })),
     ).toBe(true);
     expect((await snapshot(state)).watch_notices).toEqual([
       {
         id: "w2",
-        description: "deploy",
         count: 1,
         last: {
           at: "2026-12-11T00:00:03.000Z",
           kind: "cmd_output",
-          text: output("w2", "deploy", "ok"),
+          text: output("w2", "ok"),
         },
       },
       {
         id: "w1",
-        description: "CI",
         count: 2,
         last: {
           at: "2026-12-11T00:00:02.000Z",
           kind: "failure",
-          text: watchFailureText("w1", "CI", 3, { ...run, code: 2 }, "boom"),
+          text: watchFailureText("w1", 3, { ...run, code: 2 }, "boom"),
         },
       },
     ]);
 
     // Its end: the item says why, and comes first as the one noticed last.
-    expect(
-      fold(state, noteRow(watchEndText("w1", "CI", "user_abort"), { note: "n4", sent: true })),
-    ).toBe(true);
+    expect(fold(state, noteRow(watchEndText("w1", "user_abort"), { note: "n4", sent: true }))).toBe(
+      true,
+    );
     const [first] = (await snapshot(state)).watch_notices ?? [];
     expect(first).toMatchObject({ id: "w1", count: 3, ended: "user_abort", last: { kind: "end" } });
   });
@@ -128,10 +121,7 @@ describe("watch notices in the Status fold", () => {
       ),
     ).toBe(false);
     expect(
-      foldLine(
-        state,
-        noteRow(output("w1", "d", "x"), { note: "a3", extra: { isSidechain: true } }),
-      ),
+      foldLine(state, noteRow(output("w1", "x"), { note: "a3", extra: { isSidechain: true } })),
     ).toBe(false);
     expect((await snapshot(state)).watch_notices).toBeUndefined();
   });
@@ -139,7 +129,7 @@ describe("watch notices in the Status fold", () => {
   test("the items are the newest MAX_WATCH_NOTICE_ITEMS, and a long text is cut", async () => {
     const state = createSessionStatusState();
     for (let i = 0; i <= MAX_WATCH_NOTICE_ITEMS; i += 1) {
-      fold(state, noteRow(output(`w${String(i)}`, "d", "x"), { note: `n${String(i)}` }));
+      fold(state, noteRow(output(`w${String(i)}`, "x"), { note: `n${String(i)}` }));
     }
     const items = (await snapshot(state)).watch_notices ?? [];
     expect(items).toHaveLength(MAX_WATCH_NOTICE_ITEMS);
@@ -148,11 +138,11 @@ describe("watch notices in the Status fold", () => {
 
     // Cut where a character written as two would be split: before it.
     // The body goes in its line's JSON before its last `"}`.
-    const before = output("long", "d", "").length - '"}'.length;
+    const before = output("long", "").length - '"}'.length;
     const body = `${"a".repeat(WATCH_NOTICE_TEXT_MAX - before - 1)}😀tail`;
-    fold(state, noteRow(output("long", "d", body), { note: "long" }));
+    fold(state, noteRow(output("long", body), { note: "long" }));
     const [long] = (await snapshot(state)).watch_notices ?? [];
     expect(long?.last.truncated).toBe(true);
-    expect(long?.last.text).toBe(output("long", "d", body).slice(0, WATCH_NOTICE_TEXT_MAX - 1));
+    expect(long?.last.text).toBe(output("long", body).slice(0, WATCH_NOTICE_TEXT_MAX - 1));
   });
 });

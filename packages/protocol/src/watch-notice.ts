@@ -4,24 +4,22 @@
 // `description` (§12, WT-Q11), from the transcript's rows as it does every
 // other item.
 //
-// A text is one JSON a line. Its first line, the head, names the
-// registration (`ccmsg_watch`) and what the text is (`type`); a notice of
+// A text is one JSON a line. Its first line, the head, says it is the tool
+// watch's (`tool`), of which registration (`id`) and what it is (`type`); a notice of
 // the output has a line for each of its messages after it, unless those
 // lines went into a file, which the head then names. The writers (watch.ts) build their lines as
 // these schemas' types, and the reader reads the head by them, so the two
-// cannot part. The texts the daemon makes for `owner: "cwd"` (§20) name no
-// one registration (`ccmsg_watch` null) and are not read as a notice.
+// cannot part. The texts the daemon makes for `owner: "cwd"` (§20) are of
+// no one registration (no `id`) and are not read as a notice.
 //
 // Not in watch.ts: the hooks module bundles that file, and the schemas here
 // would go into its bundle with it; it takes their types only.
 import * as v from "valibot";
 import { jsonText, type Output, parseWith } from "./parse.ts";
-import { WatchEndReasonSchema } from "./watch.ts";
+import { WATCH_FAILURE_CLEARED, WATCH_NOTICE_TOOL, WatchEndReasonSchema } from "./watch.ts";
 import { WatchIdSchema } from "./watch-child.ts";
 
-/** The key of a text's head that names its registration: what tells a
- * watch's text in the transcript. */
-export const WATCH_NOTICE_KEY = "ccmsg_watch";
+const ToolEntries = { tool: v.literal(WATCH_NOTICE_TOOL) };
 
 const CountSchema = v.pipe(v.number(), v.integer(), v.minValue(0));
 const IsoSchema = v.pipe(
@@ -39,11 +37,10 @@ const WatchRunEndingEntries = {
 const WatchRunEndingSchema = v.object(WatchRunEndingEntries);
 export type WatchRunEnding = Output<typeof WatchRunEndingSchema>;
 
-const NamedEntries = { ccmsg_watch: WatchIdSchema, description: v.string() };
+const NamedEntries = { ...ToolEntries, id: WatchIdSchema };
 
 /** The head of a notice of the output: how many messages it carries, how
- * many were selected and how many added before and after them, and when a
- * file of it goes. Once the lines of its messages went into a file (over
+ * many were selected and how many added before and after them. Once the lines of its messages went into a file (over
  * WATCH_NOTICE_INLINE_MAX_BYTES), the head is all the conversation takes:
  * it names the file (or why it could not be written, `file_error`), the
  * bytes of the lines, and how many the file kept when they were cut at
@@ -59,7 +56,6 @@ export const WatchOutputHeadSchema = v.object({
   file_error: v.optional(v.string()),
   bytes: v.optional(CountSchema),
   kept_bytes: v.optional(CountSchema),
-  file_expiry: v.optional(v.string()),
 });
 export type WatchOutputHead = Output<typeof WatchOutputHeadSchema>;
 
@@ -77,12 +73,12 @@ export const WatchFailureHeadSchema = v.object({
 });
 export type WatchFailureHead = Output<typeof WatchFailureHeadSchema>;
 
-/** The head of a notice of a recovery from the failure told (§6). */
-export const WatchRecoveryHeadSchema = v.object({
+/** The head of a notice that the failure told is over (§6). */
+export const WatchFailureClearedHeadSchema = v.object({
   ...NamedEntries,
-  type: v.literal("recovery"),
+  type: v.literal(WATCH_FAILURE_CLEARED),
 });
-export type WatchRecoveryHead = Output<typeof WatchRecoveryHeadSchema>;
+export type WatchFailureClearedHead = Output<typeof WatchFailureClearedHeadSchema>;
 
 /** The text that a registration ended, and why (WT-Q14). */
 export const WatchEndHeadSchema = v.object({
@@ -95,30 +91,26 @@ export type WatchEndHead = Output<typeof WatchEndHeadSchema>;
 const NamedWatchEntries = { id: WatchIdSchema, description: v.string() };
 
 /** The daemon's texts of `owner: "cwd"` registrations (§20): a move told
- * ahead, a move called off, the list at a session's start. `note` says what
- * the fields mean. */
+ * ahead, a move called off, the list at a session's start. */
 export const WatchMoveAheadHeadSchema = v.object({
-  ccmsg_watch: v.null(),
+  ...ToolEntries,
   type: v.literal("move_ahead"),
-  note: v.string(),
   to: v.string(),
   watches: v.array(v.object({ ...NamedWatchEntries, at: IsoSchema })),
 });
 export type WatchMoveAheadHead = Output<typeof WatchMoveAheadHeadSchema>;
 
 export const WatchMoveOffHeadSchema = v.object({
-  ccmsg_watch: v.null(),
+  ...ToolEntries,
   type: v.literal("move_off"),
-  note: v.string(),
   to: v.string(),
   watches: v.array(v.object(NamedWatchEntries)),
 });
 export type WatchMoveOffHead = Output<typeof WatchMoveOffHeadSchema>;
 
 export const WatchCwdListHeadSchema = v.object({
-  ccmsg_watch: v.null(),
+  ...ToolEntries,
   type: v.literal("cwd_list"),
-  note: v.string(),
   cwd: v.string(),
   watches: v.array(
     v.object({
@@ -134,7 +126,7 @@ export type WatchCwdListHead = Output<typeof WatchCwdListHeadSchema>;
 export const WatchNoticeHeadSchema = v.variant("type", [
   WatchOutputHeadSchema,
   WatchFailureHeadSchema,
-  WatchRecoveryHeadSchema,
+  WatchFailureClearedHeadSchema,
   WatchEndHeadSchema,
   WatchMoveAheadHeadSchema,
   WatchMoveOffHeadSchema,
@@ -165,15 +157,19 @@ export const WatchNoticeLineSchema = v.union([
 export type WatchNoticeLine = Output<typeof WatchNoticeLineSchema>;
 
 /** What a notice of a registration is: of the command's output, of its
- * failure, of its recovery from it, or that the registration ended. */
-export const WatchNoticeKindSchema = v.picklist(["cmd_output", "failure", "recovery", "end"]);
+ * failure, that the failure is over, or that the registration ended. */
+export const WatchNoticeKindSchema = v.picklist([
+  "cmd_output",
+  "failure",
+  WATCH_FAILURE_CLEARED,
+  "end",
+]);
 export type WatchNoticeKind = Output<typeof WatchNoticeKindSchema>;
 
 /** A notice as its head says it: of which registration, what it is, and,
  * for an end, why. */
 export interface WatchNoticeRead {
   readonly id: string;
-  readonly description: string;
   readonly kind: WatchNoticeKind;
   readonly reason?: Output<typeof WatchEndReasonSchema>;
 }
@@ -190,15 +186,10 @@ export function readWatchNotice(text: string): WatchNoticeRead | null {
   switch (head.type) {
     case "cmd_output":
     case "failure":
-    case "recovery":
-      return { id: head.ccmsg_watch, description: head.description, kind: head.type };
+    case WATCH_FAILURE_CLEARED:
+      return { id: head.id, kind: head.type };
     case "end":
-      return {
-        id: head.ccmsg_watch,
-        description: head.description,
-        kind: "end",
-        reason: head.reason,
-      };
+      return { id: head.id, kind: "end", reason: head.reason };
     case "move_ahead":
     case "move_off":
     case "cwd_list":

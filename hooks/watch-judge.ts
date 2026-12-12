@@ -27,7 +27,7 @@ import {
   type WatchPlan,
   watchPlanOf,
   type WatchRecord,
-  watchRecoveryText,
+  watchFailureClearedText,
 } from "@ccmsg/protocol/watch";
 
 /** What a judge does through: the module's engine, or a test's stand-in. */
@@ -472,12 +472,11 @@ export class WatchJudge {
   }
 
   async #deliver(notices: readonly Waiting[], now: number): Promise<void> {
-    const { id, spec } = this.#record;
+    const { id } = this.#record;
     // Each notice gathered is a cluster: a selected message, what was added
     // before and after it, and those that joined it (W24).
     const notice = watchOutputNotice(
       id,
-      spec.description,
       notices.map((waiting) => waiting.messages),
     );
     // Too many lines for the conversation go into a file, written in the
@@ -587,8 +586,7 @@ export class WatchJudge {
     // compared (§4); with "line" and idle its pieces went as they came.
     // A recovery is told before the output of the run that recovered.
     if (!failed && this.#record.fail_noticed > 0) {
-      const { id, spec } = this.#record;
-      void this.#tell(watchRecoveryText(id, spec.description));
+      void this.#tell(watchFailureClearedText(this.#record.id));
     }
     if (!failed) this.#record = { ...this.#record, failures: 0, fail_noticed: 0 };
     if (pending !== undefined && !failed) {
@@ -609,13 +607,12 @@ export class WatchJudge {
     error: string | undefined,
   ): Promise<void> {
     const { restart, failAfter } = this.#plan;
-    const { id, spec } = this.#record;
+    const { id } = this.#record;
     if (failed) {
       const failures = this.#record.failures + 1;
       this.#record = { ...this.#record, failures };
       const failureText = watchFailureText(
         id,
-        spec.description,
         failures,
         { ...run, ...(error !== undefined ? { error } : {}) },
         stderrHead,
@@ -646,7 +643,7 @@ export class WatchJudge {
         return;
       case "on_error":
         await this.#endNaturally(at, "succeeded", async () => {
-          void this.#noteText(watchEndText(id, spec.description, "succeeded"));
+          void this.#noteText(watchEndText(id, "succeeded"));
         });
         return;
       case "every":
@@ -660,9 +657,9 @@ export class WatchJudge {
   #untilReached(now: number): void {
     if (this.#ended || this.#ending) return;
     if (this.#running !== undefined) this.#host.stop(this.#record.id);
-    const { id, spec } = this.#record;
+    const { id } = this.#record;
     void this.#endNaturally(now, "until", async () => {
-      void this.#noteText(watchEndText(id, spec.description, "until"));
+      void this.#noteText(watchEndText(id, "until"));
     });
   }
 

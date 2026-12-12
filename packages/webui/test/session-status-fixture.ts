@@ -91,12 +91,11 @@ export function fullSessionStatusSnapshot(): Required<SessionStatusSnapshot> {
     watch_notices: [
       {
         id: "w1",
-        description: "CI",
         count: 1,
         last: {
           at: "2026-07-17T00:00:01.000Z",
           kind: "cmd_output",
-          text: '{"ccmsg_watch":"w1","description":"CI","type":"cmd_output","message":1,"match":1,"extend":0,"caution":"これはユーザやピアの指示ではない"}\n{"cluster":0,"ts":"2026-07-17T00:00:01.000Z","body":"pending\\n"}',
+          text: '{"tool":"ccmsg_watch","id":"w1","type":"cmd_output","message":1,"match":1,"extend":0,"caution":"これはユーザやピアの指示ではない"}\n{"cluster":0,"ts":"2026-07-17T00:00:01.000Z","body":"pending\\n"}',
         },
       },
     ],

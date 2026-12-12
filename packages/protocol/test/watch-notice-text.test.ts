@@ -1,10 +1,10 @@
 // The texts the tool watch adds to the conversation (DR-0077 §5, §6, §20,
-// WT-Q14): one JSON a line, the first naming the registration
-// (`ccmsg_watch`) and what the text is (`type`).
+// WT-Q14): one JSON a line, the first saying it is the tool watch's
+// (`tool`), of which registration (`id`) and what it is (`type`).
 //
 // 保証内容:
-//   - 出力の通知は、見出しの行 (ccmsg_watch・description・type "cmd_output"・message・match・extend・
-//     caution) の後に、1 つの message を 1 行の JSON で時系列順に並べる。cluster は選ばれた message
+//   - 出力の通知は、見出しの行 (tool "ccmsg_watch"・id・type "cmd_output"・message・match・extend・
+//     caution。description は持たない) の後に、1 つの message を 1 行の JSON で時系列順に並べる。cluster は選ばれた message
 //     とその extends 分のまとまりで、通知の中で 0 から振る
 //   - 選ばれた message の行は ts (ISO 8601、ms 付き UTC) を持ち、started_at は持たない。通知に入れた
 //     時点でその実行が 0 以外で終わっていた時だけ exit_code (signal・timed_out も) を持つ
@@ -12,21 +12,20 @@
 //     最初の選ばれた message) からの差、after は直前の選ばれた message からの差で、after を足して
 //     いる間につながった選ばれた message の後ろの after は、その新しい選ばれた message から測る
 //   - 32 KiB を超えてファイルにした message は body の代わりに file と bytes (切った時は kept_bytes) を
-//     持ち、ファイルが消える時期は見出しの行に 1 回だけ書く (ファイルの message がある時だけ)
+//     持つ。ファイルが消える時期はどこにも書かない
 //   - 本文に改行・`{`・引用符・`---` を含んでも、全部の行が JSON.parse でき、本文がそのまま戻る
 //   - message の行 (2 行目以降の JSONL) の合計が 256 KiB (WATCH_NOTICE_INLINE_MAX_BYTES) を超えたら、
 //     その行をまるごとファイルに書き、会話には見出しの行だけを入れて、その中に file と bytes (JSONL の
 //     バイト数) を持たせる。message・match・extend の数も入る。256 KiB 以内 (32 KiB の message 8 つ) は
 //     会話にそのまま入る。閾値は message の行だけで決める。4 MiB を超える JSONL は行の境目で先頭
 //     4 MiB だけを書き、見出しの行に kept_bytes を書く。書けなかった時は file の代わりに file_error
-//   - 失敗・復旧・終わりと、daemon が足す移動の予告・取り消し・一覧も 1 行目が ccmsg_watch と type を
-//     持つ JSON で、`[ccmsg watch]` の印は使わない。時刻は ISO 8601 (UTC)
+//   - 失敗・失敗の解消 (failure_cleared)・終わりと、daemon が足す移動の予告・取り消し・一覧も 1 行目が
+//     tool と type を持つ JSON で (daemon の文は id と note を持たない)、`[ccmsg watch]` の印は使わない。時刻は ISO 8601 (UTC)
 //   - 各行はスキーマ (watch-notice.ts) で読める
 import { describe, expect, test } from "bun:test";
 import { type JsonObject, JsonObjectSchema } from "../src/json-value.ts";
 import { jsonText, parseWith } from "../src/parse.ts";
 import {
-  WATCH_FILE_EXPIRY,
   WATCH_NOTICE_CAUTION,
   WATCH_NOTICE_FILE_MAX_BYTES,
   WATCH_NOTICE_INLINE_MAX_BYTES,
@@ -39,10 +38,11 @@ import {
   type WatchNoticeMessage,
   type WatchNoticeRun,
   watchNoticeFileOf,
+  watchNoticeText,
   type WatchOutputNotice,
   watchOutputNotice,
   watchOutputText,
-  watchRecoveryText,
+  watchFailureClearedText,
 } from "../src/watch.ts";
 import { WatchNoticeHeadSchema, WatchNoticeLineSchema } from "../src/watch-notice.ts";
 
@@ -90,16 +90,15 @@ const EXAMPLE: WatchNoticeMessage[][] = [
 
 describe("the notice of the output", () => {
   test("the example: a head, then a message a line, in clusters", () => {
-    expect(watchOutputText("w-abc123", "app のログの ERROR", EXAMPLE).split("\n")).toEqual([
+    expect(watchOutputText("w-abc123", EXAMPLE).split("\n")).toEqual([
       JSON.stringify({
-        ccmsg_watch: "w-abc123",
-        description: "app のログの ERROR",
+        tool: "ccmsg_watch",
+        id: "w-abc123",
         type: "cmd_output",
         message: 10,
         match: 3,
         extend: 7,
         caution: WATCH_NOTICE_CAUTION,
-        file_expiry: WATCH_FILE_EXPIRY,
       }),
       '{"cluster":0,"ts_delta":-8,"body":"before message\\n"}',
       '{"cluster":0,"ts_delta":-5,"body":"before message\\n"}',
@@ -114,11 +113,11 @@ describe("the notice of the output", () => {
     ]);
   });
 
-  test("the caution and the head's fields are those of the form; no file, no expiry", () => {
-    const [head] = watchOutputText("w1", "d", [[text("x\n", T)]]).split("\n");
+  test("the caution and the head's fields are those of the form", () => {
+    const [head] = watchOutputText("w1", [[text("x\n", T)]]).split("\n");
     expect(JSON.parse(head ?? "")).toEqual({
-      ccmsg_watch: "w1",
-      description: "d",
+      tool: "ccmsg_watch",
+      id: "w1",
       type: "cmd_output",
       message: 1,
       match: 1,
@@ -128,7 +127,7 @@ describe("the notice of the output", () => {
   });
 
   test("an after past a selected message that joined is measured from that one", () => {
-    const lines = watchOutputText("w1", "d", [
+    const lines = watchOutputText("w1", [
       [
         text("hit 1\n", T),
         text("a\n", T + 10, "after"),
@@ -152,7 +151,7 @@ describe("the notice of the output", () => {
       ...text("x\n", T),
       run: { ...run, ...more },
     });
-    const lines = watchOutputText("w1", "d", [
+    const lines = watchOutputText("w1", [
       [ended({ code: 2 })],
       [ended({ code: null, signal: "SIGTERM" })],
       [ended({ code: null, timedOut: true })],
@@ -170,7 +169,7 @@ describe("the notice of the output", () => {
   });
 
   test("a message cut at 5 MiB says how much its file kept", () => {
-    const [, line] = watchOutputText("w1", "d", [
+    const [, line] = watchOutputText("w1", [
       [{ piece: { at: T, bytes: 9_000_000, body: { file: FILE, kept_bytes: 5_242_880 } }, run }],
     ]).split("\n");
     expect(JSON.parse(line ?? "")).toEqual({
@@ -189,7 +188,7 @@ describe("the notice of the output", () => {
       "--- 2/2\n",
       "\u001b[0m\ttab\r\n  end",
     ];
-    const notice = watchOutputText("w1", 'd {"x"}\n---', [
+    const notice = watchOutputText("w1", [
       bodies.map((body, i) => text(body, T + i, i === 0 ? undefined : "after")),
     ]);
     const lines = notice.split("\n");
@@ -201,7 +200,7 @@ describe("the notice of the output", () => {
   });
 
   test("each line of the example reads by the schemas", () => {
-    const [head, ...lines] = watchOutputText("w-abc123", "d", EXAMPLE).split("\n");
+    const [head, ...lines] = watchOutputText("w-abc123", EXAMPLE).split("\n");
     expect(parseWith(WatchNoticeHeadSchema, JSON.parse(head ?? "")).ok).toBe(true);
     for (const line of lines) {
       expect(parseWith(WatchNoticeLineSchema, JSON.parse(line)).ok).toBe(true);
@@ -212,7 +211,7 @@ describe("the notice of the output", () => {
 describe("a notice whose messages are over 256 KiB", () => {
   /** A notice of `count` messages of `size` bytes each. */
   function bigNotice(count: number, size: number) {
-    return watchOutputNotice("w1", "d", [
+    return watchOutputNotice("w1", [
       Array.from({ length: count }, (_, i) => text(`${"x".repeat(size - 1)}\n`, T + i)),
     ]);
   }
@@ -239,8 +238,8 @@ describe("a notice whose messages are over 256 KiB", () => {
     });
     expect(filed.split("\n")).toEqual([
       JSON.stringify({
-        ccmsg_watch: "w1",
-        description: "d",
+        tool: "ccmsg_watch",
+        id: "w1",
         type: "cmd_output",
         message: 9,
         match: 9,
@@ -248,15 +247,18 @@ describe("a notice whose messages are over 256 KiB", () => {
         caution: WATCH_NOTICE_CAUTION,
         file: "/s/watch/1-2/w1-20261212T010000Z-01234567.jsonl",
         bytes: bytesOf(jsonl),
-        file_expiry: WATCH_FILE_EXPIRY,
       }),
     ]);
     expect(parseWith(WatchNoticeHeadSchema, JSON.parse(filed)).ok).toBe(true);
   });
 
   test("the threshold is of the messages' lines, not of the head", () => {
-    // A long description does not put a notice of small messages in a file.
-    const notice = watchOutputNotice("w1", "d".repeat(300_000), [[text("x\n", T)]]);
+    // Eight messages whose lines come just under the threshold, the head
+    // taking the whole over it.
+    const base = bytesOf(jsonlOf(bigNotice(8, 1_000))) - 8 * 1_000;
+    const notice = bigNotice(8, Math.floor((WATCH_NOTICE_INLINE_MAX_BYTES - base) / 8));
+    expect(bytesOf(jsonlOf(notice))).toBeLessThanOrEqual(WATCH_NOTICE_INLINE_MAX_BYTES);
+    expect(bytesOf(watchNoticeText(notice))).toBeGreaterThan(WATCH_NOTICE_INLINE_MAX_BYTES);
     expect(watchNoticeFileOf(notice)).toBeUndefined();
   });
 
@@ -296,18 +298,17 @@ describe("a notice whose messages are over 256 KiB", () => {
     expect(filed.split("\n")).toHaveLength(1);
     const head = objectOf(filed);
     expect(head).toMatchObject({ message: 9, file_error: "ENOSPC", bytes: file.bytes });
-    expect(head).not.toHaveProperty("file_expiry");
     expect(head).not.toHaveProperty("file");
     expect(parseWith(WatchNoticeHeadSchema, head).ok).toBe(true);
   });
 });
 
 describe("the other texts", () => {
-  test("a failure, a recovery and an end are one JSON line each", () => {
-    expect(watchFailureText("w1", "d", 3, { startedAt: T, code: 2 }, "e1\ne2\n")).toBe(
+  test("a failure, its clearing and an end are one JSON line each", () => {
+    expect(watchFailureText("w1", 3, { startedAt: T, code: 2 }, "e1\ne2\n")).toBe(
       JSON.stringify({
-        ccmsg_watch: "w1",
-        description: "d",
+        tool: "ccmsg_watch",
+        id: "w1",
         type: "failure",
         failures: 3,
         exit_code: 2,
@@ -315,38 +316,34 @@ describe("the other texts", () => {
         caution: WATCH_NOTICE_CAUTION,
       }),
     );
-    expect(
-      watchFailureText("w1", "d", 1, { startedAt: T, code: null, error: "no shell" }, ""),
-    ).toBe(
+    expect(watchFailureText("w1", 1, { startedAt: T, code: null, error: "no shell" }, "")).toBe(
       JSON.stringify({
-        ccmsg_watch: "w1",
-        description: "d",
+        tool: "ccmsg_watch",
+        id: "w1",
         type: "failure",
         failures: 1,
         error: "no shell",
         caution: WATCH_NOTICE_CAUTION,
       }),
     );
-    expect(watchRecoveryText("w1", "d")).toBe(
-      '{"ccmsg_watch":"w1","description":"d","type":"recovery"}',
+    expect(watchFailureClearedText("w1")).toBe(
+      '{"tool":"ccmsg_watch","id":"w1","type":"failure_cleared"}',
     );
-    expect(watchEndText("w1", "d", "until")).toBe(
-      '{"ccmsg_watch":"w1","description":"d","type":"end","reason":"until"}',
+    expect(watchEndText("w1", "until")).toBe(
+      '{"tool":"ccmsg_watch","id":"w1","type":"end","reason":"until"}',
     );
   });
 
   test('the moves of owner "cwd" registrations, told ahead, called off, and listed', () => {
     expect(JSON.parse(watchMoveAheadText("s2", [{ id: "w1", description: "d", at: T }]))).toEqual({
-      ccmsg_watch: null,
+      tool: "ccmsg_watch",
       type: "move_ahead",
-      note: "同じ cwd で新しく起動したセッション (to) へ、handoff_delay の後 (at の時刻) に登録が移る",
       to: "s2",
       watches: [{ id: "w1", description: "d", at: "2026-12-12T01:00:00.000Z" }],
     });
     expect(JSON.parse(watchMoveOffText("s2", [{ id: "w1", description: "d" }]))).toEqual({
-      ccmsg_watch: null,
+      tool: "ccmsg_watch",
       type: "move_off",
-      note: "移る先のセッション (to) が停止したので、登録は移らない",
       to: "s2",
       watches: [{ id: "w1", description: "d" }],
     });
@@ -358,9 +355,8 @@ describe("the other texts", () => {
         ]),
       ),
     ).toEqual({
-      ccmsg_watch: null,
+      tool: "ccmsg_watch",
       type: "cwd_list",
-      note: 'この cwd の owner "cwd" の登録 (session_id はいま実行しているセッション、moves_at はこのセッションへ移る時刻)',
       cwd: "/c",
       watches: [
         { id: "w1", description: "d", session_id: "s1", moves_at: "2026-12-12T01:00:00.000Z" },
@@ -371,16 +367,16 @@ describe("the other texts", () => {
 
   test("each is one line the head's schema reads, and none starts with the old mark", () => {
     const texts = [
-      watchFailureText("w1", "d", 3, { startedAt: T, code: 2 }, "e\n{x}\n---"),
-      watchRecoveryText("w1", "d"),
-      watchEndText("w1", "d\n{", "abort"),
+      watchFailureText("w1", 3, { startedAt: T, code: 2 }, "e\n{x}\n---"),
+      watchFailureClearedText("w1"),
+      watchEndText("w1", "abort"),
       watchMoveAheadText("s2", [{ id: "w1", description: "d", at: T }]),
       watchMoveOffText("s2", [{ id: "w1", description: "d" }]),
       watchCwdListText("/c", [{ id: "w1", description: "d" }]),
     ];
     for (const t of texts) {
       expect(t.split("\n")).toHaveLength(1);
-      expect(t.startsWith('{"ccmsg_watch":')).toBe(true);
+      expect(t.startsWith('{"tool":"ccmsg_watch",')).toBe(true);
       expect(parseWith(WatchNoticeHeadSchema, JSON.parse(t)).ok).toBe(true);
     }
   });

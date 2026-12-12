@@ -24,14 +24,14 @@ description: ccmsg の tool (send / say / peers / session / permit / comment_rep
 
 受信形式ごとに返信先と返信要否が異なる。
 
-| 受信形式                                                                | 意味                                             | 対応                                                                                                  |
-| ----------------------------------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| `<cross-session-message from="ccmsg:<session_id>">`                     | 他セッションからのメッセージ                     | `SendMessage` ではなく `mcp__ccmsg-v1__send` で `session_id` に `<session_id>` を指定して返信         |
-| `from` が自分の session id の封筒                                       | 自身の作業（`ccmsg notify --self` 等）からの合図 | 返信しない                                                                                            |
-| `from="ccmsg:daemon"` の封筒                                            | ccmsg 自身のシステム通知（回線復帰など）         | 返信しない                                                                                            |
-| 親からの文の先頭が `ccmsg:<session_id> から:`（subagent / teammate 時） | 親ではなく別セッションからの転送メッセージ       | `SendMessage` ではなく `mcp__ccmsg-v1__send` で `<session_id>` に返信                                 |
-| 親からの文の先頭が `ccmsg:daemon から:`（subagent / teammate 時）       | ccmsg 自身のシステム通知                         | 返信しない                                                                                            |
-| 本文が `.` のみ（封筒なし、または親からの文）                           | ccmsg が会話に足した文を読ませる起床の合図       | 返信せず、追加された `agyid:` の応答や `{"ccmsg_watch":` で始まる通知を読む（各 tool の description） |
+| 受信形式                                                                | 意味                                             | 対応                                                                                                         |
+| ----------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `<cross-session-message from="ccmsg:<session_id>">`                     | 他セッションからのメッセージ                     | `SendMessage` ではなく `mcp__ccmsg-v1__send` で `session_id` に `<session_id>` を指定して返信                |
+| `from` が自分の session id の封筒                                       | 自身の作業（`ccmsg notify --self` 等）からの合図 | 返信しない                                                                                                   |
+| `from="ccmsg:daemon"` の封筒                                            | ccmsg 自身のシステム通知（回線復帰など）         | 返信しない                                                                                                   |
+| 親からの文の先頭が `ccmsg:<session_id> から:`（subagent / teammate 時） | 親ではなく別セッションからの転送メッセージ       | `SendMessage` ではなく `mcp__ccmsg-v1__send` で `<session_id>` に返信                                        |
+| 親からの文の先頭が `ccmsg:daemon から:`（subagent / teammate 時）       | ccmsg 自身のシステム通知                         | 返信しない                                                                                                   |
+| 本文が `.` のみ（封筒なし、または親からの文）                           | ccmsg が会話に足した文を読ませる起床の合図       | 返信せず、追加された `agyid:` の応答や `{"tool":"ccmsg_watch",` で始まる通知を読む（各 tool の description） |
 
 ## コメントへの返信 (`mcp__ccmsg-v1__comment_reply`)
 

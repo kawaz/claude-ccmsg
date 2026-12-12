@@ -2,8 +2,9 @@
 // registrations the session's Status lists (those it runs and the `owner:
 // "cwd"` ones of its cwd, from the daemon's session_status), each with what
 // the tool's `status` says of it and its stop; then the notices the session
-// was given, one item a registration named by its `description`, read off
-// the transcript as every other item of the Status (WT-Q11). Nothing is drawn
+// was given, one item a registration, read off the transcript as every other
+// item of the Status (WT-Q11), named by the registration's `description`
+// while it is listed and by its id otherwise. Nothing is drawn
 // while there is neither.
 import { useState } from "preact/hooks";
 import type { SessionWatchNotice, WatchStatus } from "@ccmsg/protocol";
@@ -63,16 +64,17 @@ function WatchRow({
   );
 }
 
-/** One registration's notices: its name and the line of the last, folding
- * out the last's text. */
-function NoticeItem({ notice }: { notice: SessionWatchNotice }) {
+/** One registration's notices: its name (the registration's `description`
+ * while it is listed, its id otherwise, as a notice names no description)
+ * and the line of the last, folding out the last's text. */
+function NoticeItem({ notice, name }: { notice: SessionWatchNotice; name: string }) {
   return (
     <Fold
       class="status-fold status-watch-notice"
       summaryClass="status-fold-summary"
       summary={
         <>
-          <span class="status-watch-notice-name">{notice.description}</span>
+          <span class="status-watch-notice-name">{name}</span>
           <span class={`status-watch-notice-line status-watch-notice-${notice.last.kind}`}>
             {watchNoticeSummary(notice)}
           </span>
@@ -135,7 +137,11 @@ export function StatusWatches({
         <div class="status-watch-notices" aria-label="watch の通知">
           <h4 class="status-watch-caption">通知</h4>
           {notices.map((notice) => (
-            <NoticeItem key={notice.id} notice={notice} />
+            <NoticeItem
+              key={notice.id}
+              notice={notice}
+              name={watches.find((watch) => watch.id === notice.id)?.description ?? notice.id}
+            />
           ))}
         </div>
       ) : null}

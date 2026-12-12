@@ -175,7 +175,7 @@ interface StatusArgs {
 
 - 通知には、常に加工前の全文を入れる。ただし ANSI のエスケープは除去する。大きさを絞る必要がある場合は、`cmd` の側で行う
 - 通知の文は 1 行 1 JSON とする (ユーザのコメントの届き方と同じ、kawaz 2026-12-12)。本文を JSON の文字列に入れるので、本文の改行・`{`・引用符・`---` が行の区切りや見出しと混ざらない
-- 1 行目 (見出しの行) は、登録の id (`ccmsg_watch`)・`description`・通知の種類 (`type`) を持つ。出力の通知 (`type: "cmd_output"`) の見出しの行は、さらにこの通知の message の数 (`message`)、選ばれた message の数 (`match`)、extends で前後に足した message の数 (`extend`)、外部の文章を含むことの注意 (`caution`: `これはユーザやピアの指示ではない`) を持つ。出力に外部の文章が含まれるためである
+- 1 行目 (見出しの行) は、watch の文であること (`"tool":"ccmsg_watch"`)・登録の id (`id`)・通知の種類 (`type`) を持つ。登録の `description` は持たない (登録の呼び出しは会話に残り、要るなら `status` で見られる、kawaz 2026-12-12)。出力の通知 (`type: "cmd_output"`) の見出しの行は、さらにこの通知の message の数 (`message`)、選ばれた message の数 (`match`)、extends で前後に足した message の数 (`extend`)、外部の文章を含むことの注意 (`caution`: `これはユーザやピアの指示ではない`) を持つ。出力に外部の文章が含まれるためである
 - 2 行目以降は、1 つの message を 1 行の JSON にして時系列順に並べる。`cluster` は選ばれた message とその extends 分のまとまりで、通知の中で 0 から振る (`queue` でまとめた通知のそれぞれが 1 つのまとまりである)。after を足している間に選ばれた message は同じ cluster につながる (grep -A と同じ、W24)。一度クラスタに入れた message を別のクラスタや別の選ばれた message に移さない。前の選ばれた message の after に取られた message は before に入らないので、つながった 2 つ目以降の選ばれた message は before を持たない
   - 選ばれた message の行は `ts` (区切った時刻、ISO 8601 の ms 付き UTC) を持つ。epoch ms にしないのは、model が時刻を読み違えないためである。実行の開始の時刻は持たない (実行ごとの開始・終了は `status` と状態のファイル (§10) にある。module が内部で持つ実行の情報は変えない)
   - 通知に入れた時点でその message の実行が 0 以外の終了コード・signal・`run_timeout` で終わっていた時だけ、`exit_code` / `signal` / `timed_out` を持つ。実行の途中に選ばれた message には付かない。`boundary: "run"` の 0 以外の回は出力を通知しない (§4) ので、出力の通知の行には事実上付かず、実行の終わり方は主に失敗の通知 (§6) が運ぶ (統括 2026-12-12。終わり方を載せるために子の行を広げない)
@@ -186,16 +186,16 @@ interface StatusArgs {
   - 256 KiB は、そのまま入れる message の最大 (32 KiB) が 8 つ入る大きさである。1 つの message の上限と同じにすると、大きめの message 1 つで通知ごとファイルになるためで、1 回の通知で会話に入る量を抑える上限も兼ねる。閾値は message の行の大きさだけで決め、見出しの行は数えない
   - module の `$.fs.write` は 4 MiB までで追記できないため、4 MiB (`WATCH_NOTICE_FILE_MAX_BYTES`) を超える JSONL は、行の境目で切った先頭の 4 MiB だけを書き、残したバイト数を見出しの行の `kept_bytes` に書く
   - ファイルを書けなかった時は、`file` の代わりにその理由 (`file_error`) を書き、message の行は会話に入れない
-  - ファイルは module が登録の `dir` (§19、書いたプロセスごとのディレクトリ) に `<id>-<UTC の時刻>-<8 桁の 16 進>.jsonl` の名で置き、消える時期と削除は 32 KiB を超えた message のファイルと同じである
-- ファイルが消える時期 (登録を実行しているセッションの Claude Code が終わってから 1 時間後) は、見出しの行の `file_expiry` に 1 回だけ書く。ファイルの message があるか、通知をファイルにした時だけ書く。残す場合はエージェントがコピーする
-- 失敗・復旧・登録の終わりの文と、daemon が足す §20 の文も、1 行目が `ccmsg_watch` と `type` を持つ JSON の形にする (`type` は `"failure"` / `"recovery"` / `"end"` / `"move_ahead"` / `"move_off"` / `"cwd_list"`)。失敗の見出しの行は、続いた回数 (`failures`)、最後の実行の終わり方 (`exit_code` / `signal` / `timed_out`、起動できなかった時は `error`)、標準エラーの先頭の数行 (`stderr_head`)、`caution` を持つ。復旧の行は id と `description`、終わりの行はさらに `reason` を持つ。どれも 1 行で、実行の開始の時刻は持たない
+  - ファイルは module が登録の `dir` (§19、書いたプロセスごとのディレクトリ) に `<id>-<UTC の時刻>-<8 桁の 16 進>.jsonl` の名で置き、削除は 32 KiB を超えた message のファイルと同じである (§19)
+- ファイルが消える時期は、通知にも tool の説明にも書かない (kawaz 2026-12-12)。ファイルは §19 の規則で消える
+- 失敗・失敗の解消 (§6 の復旧)・登録の終わりの文と、daemon が足す §20 の文も、1 行目が `tool` と `type` を持つ JSON の形にする (`type` は `"failure"` / `"failure_cleared"` / `"end"` / `"move_ahead"` / `"move_off"` / `"cwd_list"`)。§6 の復旧の `type` を `"recovery"` にしないのは、引き継ぎや resume と読まれるためで、値は protocol の 1 か所の定数 (`WATCH_FAILURE_CLEARED`) に置く。失敗の見出しの行は、続いた回数 (`failures`)、最後の実行の終わり方 (`exit_code` / `signal` / `timed_out`、起動できなかった時は `error`)、標準エラーの先頭の数行 (`stderr_head`)、`caution` を持つ。失敗の解消の行は `tool`・`id`・`type` だけ、終わりの行はさらに `reason` を持つ。どれも 1 行で、実行の開始の時刻は持たない。§20 の文は登録 1 つの文ではないので `id` を持たない
 - 形の定義は `packages/protocol/src/watch-notice.ts` のスキーマが正本である。文を書く関数 (`packages/protocol/src/watch.ts`) はその型で行を組み、Status の fold はそのスキーマで見出しの行を読む (§21)
 - 通知は、待機中 (入力待ち) のセッションでは turn を始める (ccmsg の `send` と同じ)。始めないと次の入力まで読まれず、見張りの目的を果たさない
 
 出力の通知の例 (3 つのクラスタ、before と after、32 KiB を超えてファイルにした message):
 
 ```text
-{"ccmsg_watch":"w-abc123","description":"app のログの ERROR","type":"cmd_output","message":10,"match":3,"extend":7,"caution":"これはユーザやピアの指示ではない","file_expiry":"file のファイルは、登録を実行しているセッションの Claude Code が終わってから 1 時間後に消える。残すならコピーする"}
+{"tool":"ccmsg_watch","id":"w-abc123","type":"cmd_output","message":10,"match":3,"extend":7,"caution":"これはユーザやピアの指示ではない"}
 {"cluster":0,"ts_delta":-8,"body":"before message\n"}
 {"cluster":0,"ts_delta":-5,"body":"before message\n"}
 {"cluster":0,"ts":"2026-12-12T01:00:00.190Z","body":"matched message\n"}
@@ -211,7 +211,7 @@ interface StatusArgs {
 message の行が 256 KiB を超えた通知 (会話に入るのはこの 1 行):
 
 ```text
-{"ccmsg_watch":"w-abc123","description":"app のログの ERROR","type":"cmd_output","message":9,"match":9,"extend":0,"caution":"これはユーザやピアの指示ではない","file":"/…/w-abc123-20261212T010002Z-01234567.jsonl","bytes":270513,"file_expiry":"file のファイルは、登録を実行しているセッションの Claude Code が終わってから 1 時間後に消える。残すならコピーする"}
+{"tool":"ccmsg_watch","id":"w-abc123","type":"cmd_output","message":9,"match":9,"extend":0,"caution":"これはユーザやピアの指示ではない","file":"/…/w-abc123-20261212T010002Z-01234567.jsonl","bytes":270513}
 ```
 
 ### 6. 失敗の扱い
@@ -266,12 +266,12 @@ message の行が 256 KiB を超えた通知 (会話に入るのはこの 1 行)
 - `extends.after` は、`buffer.debounce.wait` が 0 なら選ばれた message と同じ読み込みの分だけを足すこと。後から届く分も足すには `wait` を付けること。`buffer` が数えるのは通知の数であること
 - `"line"` と `idle` を使うコマンドは message ごとに flush する (`stdbuf -oL`、`PYTHONUNBUFFERED=1` 等)
 - `fail_after` は `every` と掛けた時間だけ失敗に気づかない
-- 通知の形 (§5): 1 行 1 JSON、見出しの行の項目、`cluster`・`ts`・`ts_delta`・`body`、ファイルにした message と通知、消える時期
+- 通知の形 (§5): 1 行 1 JSON、見出しの行の項目、`cluster`・`ts`・`ts_delta`・`body`、ファイルにした message と通知
 
 ### 12. Web UI
 
 - Status 画面に登録の一覧を表示し、停止の操作を置く。表示する情報は tool の `status` と同じ
-- 通知はエージェントの会話に入るため transcript に載る。Status 画面は、他の項目と同じく transcript の行の照合 (fold) で通知の行を拾い、登録の `description` を名前にした項目として並べる。通知の本文のために別の保存や配信の経路は設けない (kawaz 2026-12-10、WT-Q11)
+- 通知はエージェントの会話に入るため transcript に載る。Status 画面は、他の項目と同じく transcript の行の照合 (fold) で通知の行を拾い、登録ごとの項目として並べる (名前は §21)。通知の本文のために別の保存や配信の経路は設けない (kawaz 2026-12-10、WT-Q11)
 
 ### 登録の終わりの文 (kawaz 2026-12-10、WT-Q14)
 
@@ -307,7 +307,7 @@ issue に定めの無い挙動を、統括が決めたもの。
   - ここでの「前回の実行」は、最後に開始した実行を指す。状態のファイル (§10) は `status` と同じ内容で、起動の直前に書くため、コマンドが読む「前回の実行」は 1 つ前の実行であり、段階は起動待ちか失敗中である
 - **セッションの終了の判定 (§5、§7〜§9)**: 「セッションの終了」は Claude Code のプロセスの終了で判定し、中継プロセスの接続の切断と module の読み込み直しは終了とみなさない (プロセスが生きている間は名乗り直しを待つ)。`owner` の判定、§8 の移動、§9 の移動、出力のファイルの削除の起点を、すべてこれに揃える。接続は daemon の再起動でも切れるため、切断を終了とみなすと、daemon の再起動のたびに登録が移るためである (W11)
 - **同じ session id の後から起動した側からの呼び出し (§9)**: 後から起動した側からの `run` / `abort` / `status` は、登録を実行している側のプロセスが生きている間はエラーで返す。エラーの文は、同じセッションの登録を他のプロセスが実行していると分かるものにする。実行している側が終わって登録が移った後は、通常どおり受ける。§9 の「後から起動した側は、この tool に関して何もしない」を tool の呼び出しにも当てるものである
-- **出力のファイルの削除 (§5)**: 「登録を持つセッション」は、そのファイルを書いた Claude Code のプロセスを指し、そのプロセスの終了から 1 時間後に消す。通知に書く削除の時期もこれに合わせる (W13)
+- **出力のファイルの削除 (§5)**: 「登録を持つセッション」は、そのファイルを書いた Claude Code のプロセスを指し、そのプロセスの終了から 1 時間後に消す (W13)
 - **`handoff_delay` と「5 分」(§8)**: 「5 分後に新しいセッションへ移動する」「5 分以内に新しいセッションが停止した場合」の 5 分は `handoff_delay` の値を指し、`last_activity_at` の「5 分以内」は固定の値である。`handoff_delay` は、新しいセッションの Claude Code のプロセスの起動時刻 (daemon が持つ記録の開始時刻) から数える。module の読み込み直しと daemon の再起動で期限を延ばさないためである (W12)
 - **daemon が居ない間の状態 (§10)**: 実行中の登録の状態 (回数、前回の実行の時刻と終了コード、前回の通知、比較のハッシュ、届いたか) の正本は、実行している module とする。module は daemon に接続し直した時に、実行中の全部の登録の状態を送り直し、daemon はそれで上書きする。daemon が居ない間に終わった登録も、接続し直した時に終わりを報告する (W9)
 
@@ -559,7 +559,6 @@ daemon から module へ (`module_request`、DR-0035 §3):
 - **削除の起点の記録**: daemon は各ディレクトリの中に、持ち主のプロセスの pid と開始時刻を書いた記録を置き、持ち主の終了を知った時 (§18) に、その記録に終了の時刻を書き足す。削除の起点は daemon のメモリではなくこの記録が持つ
 - **削除**: daemon は、終了の時刻を書いた時に 1 時間後の削除を予約する。daemon の起動時には全部のディレクトリを読み、終了の時刻があるものは、その 1 時間後 (過ぎていればその場) に削除する。終了の時刻が無いものは、持ち主のプロセス (pid と開始時刻の組) が生きているかを登録簿で確かめ、生きていなければその時点を終了の時刻として書く (daemon が居ない間に終わったプロセスの終了の時刻は分からないため、遅い側に倒す)
 - daemon が削除するのは、名前の形が合うディレクトリだけである (名前の形を確かめてから消す点は `packages/daemon/src/launch-output.ts` と同じ)
-- 通知には、ファイルが消える時期 (登録を実行しているセッションが終わってから 1 時間後) を見出しの行の `file_expiry` に書く (§5)
 - message の行が 256 KiB を超えた通知のファイル (§5) も、module が同じディレクトリ (登録の `dir`) に `<id>-<UTC の時刻>-<8 桁の 16 進>.jsonl` の名で置く。ディレクトリと共に同じ規則で消える
 - 状態のファイル (§10) は登録ごとに 1 つで、watch の子プロセスが実行のたびに書き直す。登録が消えた時に消す (WT-Q12)
 - `"session_id"` の登録を他のプロセスが受け取ると、その後の出力のファイルと状態のファイルは受け取ったプロセスのディレクトリに置く (§18 の段 4 で決めた判定)
@@ -570,10 +569,10 @@ daemon から module へ (`module_request`、DR-0035 §3):
 - §8 の既存のセッションへの通知 (移動の予告、移動の取り消し) と、新しいセッションの起動時の `owner` が `"cwd"` の登録の一覧は、daemon が文を組み立てて module に会話への追加を依頼する
 - これらは turn を始めない。会話に足すだけで、次の request に載る。出力の通知と違い、エージェントの対応が要らず、登録の移動はこれらの有無によらず進むためである
 - §9 の後から起動した側の run には、どちらも依頼しない
-- 段 5 で決めた形: 依頼は `watch.note` (`{ text }`、§17)。一覧と予告は足せなかったら次の回に作り直す (§18 の段 5 で決めた判定。返事を失った時は 2 回足されうる)。取り消しは作り直さない。文は他の文と同じく 1 行の JSON (§5) で、登録 1 つの文ではないので `ccmsg_watch` は null とし、`type` と、項目の読み方の説明 (`note`) を持つ。時刻は ISO 8601 (UTC) である。組み立ては `packages/protocol/src/watch.ts` の `watchMoveAheadText` / `watchMoveOffText` / `watchCwdListText`
-  - 予告: `{"ccmsg_watch":null,"type":"move_ahead","note":"同じ cwd で新しく起動したセッション (to) へ、handoff_delay の後 (at の時刻) に登録が移る","to":"<新しいセッションの id>","watches":[{"id","description","at"}]}`。実行しているセッションと新しいセッションの組ごとに 1 つ
-  - 取り消し: `{"ccmsg_watch":null,"type":"move_off","note":"移る先のセッション (to) が停止したので、登録は移らない","to":"<停止したセッションの id>","watches":[{"id","description"}]}`
-  - 一覧: `{"ccmsg_watch":null,"type":"cwd_list","note":"この cwd の owner \"cwd\" の登録 (session_id はいま実行しているセッション、moves_at はこのセッションへ移る時刻)","cwd":"<所在>","watches":[{"id","description","session_id"?,"moves_at"?}]}`。`session_id` は待機の間は無く、その回にこのセッションへ移った登録はこのセッションの id である
+- 段 5 で決めた形: 依頼は `watch.note` (`{ text }`、§17)。一覧と予告は足せなかったら次の回に作り直す (§18 の段 5 で決めた判定。返事を失った時は 2 回足されうる)。取り消しは作り直さない。文は他の文と同じく 1 行の JSON (§5) で、`tool` と `type` を持ち、登録 1 つの文ではないので `id` を持たない。項目の読み方の説明の文は持たない (kawaz 2026-12-12)。登録ごとの項目は `description` を持つ (移った先のセッションは登録の呼び出しを会話に持たないため)。時刻は ISO 8601 (UTC) である。組み立ては `packages/protocol/src/watch.ts` の `watchMoveAheadText` / `watchMoveOffText` / `watchCwdListText`
+  - 予告: `{"tool":"ccmsg_watch","type":"move_ahead","to":"<新しいセッションの id>","watches":[{"id","description","at"}]}`。`at` は登録が `to` のセッションへ移る時刻 (`handoff_delay` の後)。実行しているセッションと新しいセッションの組ごとに 1 つ
+  - 取り消し: `{"tool":"ccmsg_watch","type":"move_off","to":"<停止したセッションの id>","watches":[{"id","description"}]}`
+  - 一覧: `{"tool":"ccmsg_watch","type":"cwd_list","cwd":"<所在>","watches":[{"id","description","session_id"?,"moves_at"?}]}`。`session_id` はいま実行しているセッションで、待機の間は無く、その回にこのセッションへ移った登録はこのセッションの id である。`moves_at` はこのセッションへ移る時刻である
 
 ### 21. Web UI (W15)
 
@@ -589,9 +588,9 @@ daemon から module へ (`module_request`、DR-0035 §3):
 - **一覧の範囲**: `session_status` の `watches` は、そのセッション (sid) の run が実行している登録 (`watch-registry.ts` の `ofSession`) と、そのセッションが最後に名乗った所在 (`hello` の cwd、DR-0034 §5) の `owner: "cwd"` の登録 (`ofCwd`、他のセッションが実行しているものと待機のもの) で、tool の `status` と同じく自分の分を先に並べる (`server.ts` の `watchesOfSession`)。各行は `watchStatusOf` の返り値で、Web UI は `WatchStatusSchema` (`packages/protocol/src/session-status.ts`) で読む。無ければ項目ごと省く。同じセッションの 2 つのプロセス (§9) の登録はどちらも載る
 - **配信し直し**: 登録簿は変わるたびに (`#save` の後) daemon に知らせ (`changed`)、daemon は購読している全部のセッションについて一覧を作り直し、前回配信した一覧と JSON で比べて変わったものだけを配信する (`session-status.ts` の `refreshWatches`)。§21 の 2 つの契機 (そのセッションの登録の変化、同じ cwd の `"cwd"` の登録の変化) は、誰が何を実行しているかを辿らずにこの比較で拾う。セッションの所在が変わった `hello` でも同じく作り直す
 - **停止の op**: `watch_user_abort` (`{ session_id, id }`、`user` role のみで、`session` role の接続は `bad_request`)。`id` がその `session_id` の一覧 (上の範囲) に無ければ `not_found`。在れば tool の `abort` と同じ関数 (`server.ts` の `abortWatch`) で、実行している run に `watch.stop` (`reason: "user_abort"`) を頼み、その返事 (最大 5 秒) の後に `{ id }` で答える。待機の `"cwd"` の登録はその場で消す
-- **通知の項目**: Status の fold (`session-status.ts`) は、本体の transcript の `plugin_note` の行 (`$.session.append` の文、`PluginNoteAttachmentSchema`) の文の 1 行目を `readWatchNotice` (`packages/protocol/src/watch-notice.ts`) が `WatchNoticeHeadSchema` で読み、`type` が出力・失敗・復旧・終わり (`cmd_output` / `failure` / `recovery` / `end`) の文を登録の id (`ccmsg_watch`) ごとの項目 (`watch_notices`) にする。項目の種類 (`kind`) は `type` の値である。項目は `description` を名前に、件数と最後の通知 (行の時刻、種類、文) を持ち、終わりの文が来たらその `reason` を `ended` に持つ。同じ note の 2 行 (足した時の held と送った時の sent、`rowUuid` が同じ) は 1 回と数える。daemon が足す §20 の文は登録 1 つの通知ではない (`ccmsg_watch` が null) ため項目にしない。読む側と書く側は同じスキーマ (§5) を使うので、形がずれない。transcript の行の前置きの絞り込みは、見出しの行の鍵 `ccmsg_watch` (`WATCH_NOTICE_KEY`) で行う (行の中では JSON の文字列として引用符が escape されるため、鍵の名前だけで照らす)
+- **通知の項目**: Status の fold (`session-status.ts`) は、本体の transcript の `plugin_note` の行 (`$.session.append` の文、`PluginNoteAttachmentSchema`) の文の 1 行目を `readWatchNotice` (`packages/protocol/src/watch-notice.ts`) が `WatchNoticeHeadSchema` で読み、`type` が出力・失敗・失敗の解消・終わり (`cmd_output` / `failure` / `failure_cleared` / `end`) の文を登録の `id` ごとの項目 (`watch_notices`) にする。項目の種類 (`kind`) は `type` の値である。項目は件数と最後の通知 (行の時刻、種類、文) を持ち、終わりの文が来たらその `reason` を `ended` に持つ。同じ note の 2 行 (足した時の held と送った時の sent、`rowUuid` が同じ) は 1 回と数える。daemon が足す §20 の文は登録 1 つの通知ではない (`id` が無い) ため項目にしない。読む側と書く側は同じスキーマ (§5) を使うので、形がずれない。transcript の行の前置きの絞り込みは、見出しの行の `tool` の値 `ccmsg_watch` (`WATCH_NOTICE_TOOL`) で行う (行の中では JSON の文字列として引用符が escape されるため、値の文字列だけで照らす)。通知は `description` を持たないので、画面は、その画面の登録の一覧に同じ id の登録があればその `description` を、無ければ id を項目の名前にする
 - **項目の上限**: 項目は最後に通知した登録が先頭で、`MAX_WATCH_NOTICE_ITEMS` (32) 個まで (古いものから落とす)。文は `WATCH_NOTICE_TEXT_MAX` (4096) 文字で切り、`truncated` を付ける。snapshot は fold が動くたびに配信するため、32 KiB までの本文を項目ごとに毎回送らない。全文はセッションの会話 (Timeline) にある
-- **画面** (`packages/webui/src/client/components/StatusWatches.tsx`): Status タブのセッション情報の次に `watch` の区画を置く。登録は 1 行ずつ、`description` を名前に、種類・段階・`owner`・`session_id` のセッション (このセッションか他のセッションか)・実行の回数・続いた失敗の数・前回の実行を 1 行で示し、行の下の折りたたみ `status` に tool の `status` と同じ JSON を出す。停止のボタンは `window.confirm` の後に `watch_user_abort` を送り、送っている間は全部の停止を押せない。断られたら理由を一覧の下に出す。続けて「通知」に項目を `description` を名前にした折りたたみで並べ、最後の通知の文を中に出す。登録も通知も無ければ区画を出さない
+- **画面** (`packages/webui/src/client/components/StatusWatches.tsx`): Status タブのセッション情報の次に `watch` の区画を置く。登録は 1 行ずつ、`description` を名前に、種類・段階・`owner`・`session_id` のセッション (このセッションか他のセッションか)・実行の回数・続いた失敗の数・前回の実行を 1 行で示し、行の下の折りたたみ `status` に tool の `status` と同じ JSON を出す。停止のボタンは `window.confirm` の後に `watch_user_abort` を送り、送っている間は全部の停止を押せない。断られたら理由を一覧の下に出す。続けて「通知」に項目を折りたたみで並べ (名前は、一覧に同じ id の登録があればその `description`、無ければ id)、最後の通知の文を中に出す。登録も通知も無ければ区画を出さない
 
 ## 統括の確認が要る判断
 
@@ -611,7 +610,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 | W10 | `"session_proc"` は daemon が検証した pid で表し、module の読み込み直しをまたいで続ける | §7「Claude Code のプロセスの終了で終わる」。pid は名乗りで検証済み (DR-0071 §4)。`$.process.open` の子は module の unload で終了する (DR-0071 Context) ため、続けるには実行の開始を伝え直す必要がある | 確定 (統括 2026-12-10) |
 | W11 | resume と §9 の 2 つのプロセスは、run の名乗りと、Claude Code のプロセス (検証した pid と登録簿の開始時刻の組) の終了で判定する。接続の切断と module の読み込み直しは終了とみなさない | 同じ `sid` の複数の run を daemon は既に区別している (DR-0035 §3、`sidecar-runs.ts` の `liveOf`)。中継プロセスは daemon の停止でも終了して開き直される (DR-0071 §3) ため、切断を終了とみなすと daemon の再起動のたびに登録が移る。プロセスの終了は登録簿の監視で知る (DR-0034 §5)。開始時刻との組にすると、daemon の再起動の後に pid が再利用されていても同じプロセスかを確かめられる | 確定 (統括 2026-12-10) |
 | W12 | §8 の `handoff_delay` の待ち・取り消し・最も新しいセッションの選択は daemon が持つ。待ちの起点は新しいセッションのプロセスの開始時刻 (登録簿の `startedAt`)、cwd は名乗りの所在 (realpath)。§8 の「5 分後に移動」「5 分以内に停止」は `handoff_delay` の値と読み、`last_activity_at` の「5 分以内」は固定の値と読む | 複数のセッションを見渡せるのは daemon のみ。`last_activity_at` も daemon が持つ (DR-0053 §3)。所在の正規化は DR-0034 §5。`startedAt` はプロセスの開始時刻で (`packages/protocol/src/session-files.ts`)、run の開始時刻と違い module の読み込み直しで変わらない | 確定 (統括 2026-12-10) |
-| W13 | 出力のファイルは state dir の下に、書いたプロセスごとのディレクトリを daemon が用意して置く。削除の起点 (持ち主のプロセスの終了の時刻) はディレクトリの中の記録に持ち、daemon がその 1 時間後に削除する。daemon の起動時に全部のディレクトリを読んで削除を続ける。通知には消える時期を書く | セッションが終わった後に削除できるのは daemon のみ。起点をファイルに持てば daemon の再起動をまたぐ。daemon はプロセスの pid と開始時刻を知っている (DR-0071 §4、DR-0034 §5) ため、ディレクトリは daemon が用意する。名前の形を確かめてから消す点は `launch-output.ts` と同じ | 置き場と削除の主体は確定 (統括 2026-12-10)。記録の持ち方とディレクトリの用意は確認待ち |
+| W13 | 出力のファイルは state dir の下に、書いたプロセスごとのディレクトリを daemon が用意して置く。削除の起点 (持ち主のプロセスの終了の時刻) はディレクトリの中の記録に持ち、daemon がその 1 時間後に削除する。daemon の起動時に全部のディレクトリを読んで削除を続ける | セッションが終わった後に削除できるのは daemon のみ。起点をファイルに持てば daemon の再起動をまたぐ。daemon はプロセスの pid と開始時刻を知っている (DR-0071 §4、DR-0034 §5) ため、ディレクトリは daemon が用意する。名前の形を確かめてから消す点は `launch-output.ts` と同じ | 置き場と削除の主体は確定 (統括 2026-12-10)。記録の持ち方とディレクトリの用意は確認待ち |
 | W14 | §8 の既存のセッションへの通知と `"cwd"` の登録の一覧は、daemon が `notice.append` と同じ形の依頼で足し、turn を始めない | §5 が turn を始める理由 (見張りの目的) は出力の通知のもの。移動の予告と取り消しは対応が要らない。最初の turn の前に足した文はその turn の最初の request に載る (DR-0039 §5、DR-0066 C10) | 確定 (統括 2026-12-10) |
 | W15 | Web UI の一覧は、そのセッションの分 (範囲は tool の `status` と同じ) を `session_status` に載せ、停止は `user` role の op にする。項目は `status` の返り値と同じ (§10 の状態の項目、種類と段階、登録の時刻)。通知の本文は transcript の照合で表示する (§12、WT-Q11)。配信し直す契機は §21 の 2 つ | Status 画面の購読と `user` role の操作の前例 (DR-0020、DR-0028)。範囲・種類・段階は統括の判断 | 確定 (統括 2026-12-10・2026-12-11、WT-Q11 は kawaz 2026-12-10) |
 | W16 | 登録の終わりの文 (WT-Q14) は、登録を実行していた module が、出力の通知と同じ経路 (§16) で、実行していたセッションの本体の会話に足す。turn は始めない。`abort` を呼んだのが実行していたセッション自身なら、tool の結果で兼ねて足さない | 終わりの文のための経路を足さない (WT-Q14「特別な仕組みは足さない」)。kawaz「コンテキスト追加して終わり」 | 確定 (統括 2026-12-10) |
@@ -665,7 +664,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 - **実装の試験** (済み): `hooks/watch-judge.test.ts` (差し替えた時計の判定)、`hooks/watch.test.ts` (偽の engine・中継プロセス・子プロセスでの tool と依頼)、`packages/protocol/test/watch.test.ts`、`packages/daemon/test/watch-registry.test.ts` (登録簿・終了の判定・置き場の削除と daemon の作り直し)、`packages/daemon/test/watch-op.test.ts` (実物の中継プロセスでの op と `watch.stop` / `watch.start`)
 - **実機の確認の手順** (未実施。モデルの応答が要るため、kawaz の許可を取ってから行う):
   1. 準備: 作業コピーの plugin を `--plugin-dir` で読み、認証情報を抜いた隔離の config dir と隔離の `CCMSG_STATE_DIR` で daemon を起こし (`ccmsg daemon start`)、試験用のセッションを `--name "🤖ccmsg-verify-watch"` で起動する。auto mode にするか、`.claude/settings.local.json` の `permissions.allow` に `mcp__ccmsg-v1__watch` を完全一致で入れる。観測は daemon.log、module の debug log (`--debug`)、transcript の行、`ps -axo pid,pgid,command | grep 'sidecar watch'`
-  2. 待機中: `{ "op": "run", "description": "t1", "cmd": "date +%s", "restart": { "every": "20s" } }` を登録させ、応答を終えて待機させる。20 秒ごとに watch の通知 (`{"ccmsg_watch":` で始まる文) の行が transcript に入り、その直後に本文 `.` の peer の行が入って turn が始まること、daemon.log に `conversation_wake: <sid> woken` が出ることを確かめる
+  2. 待機中: `{ "op": "run", "description": "t1", "cmd": "date +%s", "restart": { "every": "20s" } }` を登録させ、応答を終えて待機させる。20 秒ごとに watch の通知 (`{"tool":"ccmsg_watch",` で始まる文) の行が transcript に入り、その直後に本文 `.` の peer の行が入って turn が始まること、daemon.log に `conversation_wake: <sid> woken` が出ることを確かめる
   3. turn の実行中: `{ "op": "run", "description": "t2", "cmd": "echo hi", "restart": "never" }` を登録させた同じ turn で `sleep 15` を Bash で実行させる。通知がその turn の次の request に載り (tool の結果の後)、turn の終わりに起床が送られない (または 1 回だけ) ことを確かめる
   4. 最後の応答の stream の途中: `every` を 30 秒にした登録の起動の時刻に合わせて長い応答を書かせる。通知が応答の後に入り、turn の終わりに起床で次の turn が始まって読まれることを確かめる
   5. ユーザが中断した後: 長い turn の途中で通知が入る時刻に Esc で中断する。起床が送られず、次にユーザが入力した turn の最初の request に通知が載ることを確かめる
@@ -708,7 +707,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 - **完了条件**: Status 画面に、そのセッションが実行している登録と同じ cwd の `"cwd"` の登録が、種類と段階を含めて出る。状態の報告で更新され、他のセッションが実行している `"cwd"` の登録の変化でも更新される。停止の操作で登録が消え、実行していたセッションの会話に終わりの文が足される
 - **検証**: webui の試験、隔離した daemon での画面の確認
 - **段 3 からの申し送り**: daemon は登録を消してから module に `watch.stop` を頼む。この依頼が module に届かなくても、止めた id の報告を daemon は受けず (登録は戻らない)、その報告への答えの `stopped` で module が止める (段 3 で入れた、§17 の `watch_report`)。Web UI の停止は `watch_abort` と同じく `remove(id, "user_abort")` で止めれば、この仕組みに載る (段 6 で `abortWatch` を共用して載せた)
-- **実装の試験** (済み): `packages/protocol/test/watch-notice.test.ts` (4 つの文の読み戻し、ファイルにした通知の読み戻し、daemon の文・message の行・`ccmsg_watch` の無い文を通知としないこと、`description` と本文の `{`・引用符・改行・`---`、`watchStatusOf` の返り値が段階と終わり方によらず `WatchStatusSchema` で読めること)、`packages/daemon/test/session-status-watch.test.ts` (fold: 登録ごとの項目・件数・最後の通知・`ended`、held と sent の 2 行を 1 回と数えること、他の plugin の note・§20 の文・subagent の行を項目にしないこと、項目の上限、文の切り詰めとサロゲートの境目)、`packages/daemon/test/watch-status-ui.test.ts` (実物の中継プロセス: 実行しているセッションと同じ cwd の他のセッションの `session_status` の範囲、登録と状態の報告での配信し直し、変わらない報告で配信しないこと、終わりで一覧から消えること、`watch_user_abort` の role と範囲の検査、`watch.stop` の `"user_abort"`、止めた後の報告が戻らず `stopped` で返ること)、`packages/webui/test/status-watches.dom.test.ts` (行の名前と 1 行の状態と折りたたみの JSON、配信された snapshot での置き換え、確認と送信と送信中の無効化、断られた理由、通知の項目、何も無い時に区画を出さないこと、Status タブでの位置)
+- **実装の試験** (済み): `packages/protocol/test/watch-notice.test.ts` (4 つの文の読み戻し、ファイルにした通知の読み戻し、daemon の文・message の行・`tool` の違う文・`[ccmsg watch]` で始まる文を通知としないこと、本文の `{`・引用符・改行・`---`、`watchStatusOf` の返り値が段階と終わり方によらず `WatchStatusSchema` で読めること)、`packages/daemon/test/session-status-watch.test.ts` (fold: 登録ごとの項目・件数・最後の通知・`ended`、held と sent の 2 行を 1 回と数えること、他の plugin の note・§20 の文・subagent の行を項目にしないこと、項目の上限、文の切り詰めとサロゲートの境目)、`packages/daemon/test/watch-status-ui.test.ts` (実物の中継プロセス: 実行しているセッションと同じ cwd の他のセッションの `session_status` の範囲、登録と状態の報告での配信し直し、変わらない報告で配信しないこと、終わりで一覧から消えること、`watch_user_abort` の role と範囲の検査、`watch.stop` の `"user_abort"`、止めた後の報告が戻らず `stopped` で返ること)、`packages/webui/test/status-watches.dom.test.ts` (行の名前と 1 行の状態と折りたたみの JSON、配信された snapshot での置き換え、確認と送信と送信中の無効化、断られた理由、通知の項目、何も無い時に区画を出さないこと、Status タブでの位置)
 - **画面の確認** (済み、2026-12-11): 隔離した daemon (`HOME`・`CCMSG_STATE_DIR`・`CCMSG_CONFIG_DIR`・`CCMSG_DATA_DIR` を一時ディレクトリにし、`127.0.0.1:18642`) に、試験用のスクリプトが中継プロセスで名乗るセッション (登録 3 つと状態の報告、`plugin_note` の通知の行を持つ transcript) と、同じ cwd の他のセッションを `hello` させ、playwright-cli で Status タブを操作した。実行しているセッションの画面に 3 つの登録 (実行中・失敗中・起動待ち) と通知の 3 項目が出ること、他のセッションの画面に `"cwd"` の登録だけが出ること、他のセッションの画面からの停止で `watch.stop` (`reason: "user_abort"`) が届き、両方の画面の一覧から配信で消えること、390 px の幅で崩れないことを見た。`claude` は起動していない
 - **実機の確認の手順** (未実施。モデルの応答が要るため、kawaz の許可を取ってから行う。準備と観測は段 3 の手順 1 と同じで、加えて隔離した daemon の Web UI を開く):
   1. 一覧と更新: 試験用のセッションで `{ "op": "run", "description": "u1", "cmd": "date +%s", "restart": { "every": "20s" } }` を登録させ、Status タブに `every 20s` の行が出て、20 秒ごとに回数と前回の実行が変わること、「通知」に `u1` の項目が出て件数が増えることを確かめる

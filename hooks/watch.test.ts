@@ -12,7 +12,7 @@
 //     判定のハッシュ) を子に渡す。不正な正規表現の登録は daemon に頼まずに断る。extends.after が
 //     1 以上で debounce.wait が 0 の登録は断らず、match の after_in_read を true にして子に渡す。
 //     子の after_end で、after を足していた通知を送る
-//   - 子が選んだ message は、1 行目が ccmsg_watch と type の JSON の通知 (message は 1 行 1 JSON) で
+//   - 子が選んだ message は、1 行目が tool "ccmsg_watch"・id・type の JSON の通知 (message は 1 行 1 JSON) で
 //     本体の会話に足され、turn の外なら
 //     起床を daemon に頼む (conversation_wake)。状態は watch_report で daemon に送る。after を
 //     足している通知を送ったら、子に sent を書く
@@ -363,7 +363,7 @@ describe("run", () => {
     });
     await settle();
     expect(e.appended).toEqual([
-      '{"ccmsg_watch":"w1","description":"PR の checks","type":"cmd_output","message":1,"match":1,"extend":0,"caution":"これはユーザやピアの指示ではない"}\n{"cluster":0,"ts":"2026-12-11T00:00:00.000Z","body":"green\\n"}',
+      '{"tool":"ccmsg_watch","id":"w1","type":"cmd_output","message":1,"match":1,"extend":0,"caution":"これはユーザやピアの指示ではない"}\n{"cluster":0,"ts":"2026-12-11T00:00:00.000Z","body":"green\\n"}',
     ]);
     expect(e.asked.map((a) => a.op)).toContain("conversation_wake");
     const reports = e.asked.filter((a) => a.op === "watch_report");
@@ -542,7 +542,7 @@ describe("the watch child", () => {
     expect(await watchTool(e.$, e.state, { ...RUN, restart: "never" })).toBe('{"id":"w1"}');
     await settle();
     expect(e.appended).toHaveLength(1);
-    expect(headOf(e.appended[0])).toMatchObject({ type: "failure", ccmsg_watch: "w1" });
+    expect(headOf(e.appended[0])).toMatchObject({ type: "failure", id: "w1" });
     expect(e.appended[0]).toContain("watch の子プロセスに起動を書けなかった");
     await watchTool(e.$, e.state, RUN);
     await settle();
@@ -564,7 +564,7 @@ describe("the end of a registration", () => {
     );
     await settle();
     expect(await watchTool(e.$, e.state, { op: "abort", id: "w1" })).toBe(
-      '{"ccmsg_watch":"w1","description":"PR の checks","type":"end","reason":"abort"}',
+      '{"tool":"ccmsg_watch","id":"w1","type":"end","reason":"abort"}',
     );
     await settle();
     expect(e.childLines.slice(1)).toEqual([
@@ -584,7 +584,7 @@ describe("the end of a registration", () => {
       `${JSON.stringify({ ev: "started", id: "w1", at: 1, pid: 77, state_path: `${DIR}/w1.state.json` })}\n`,
     );
     await settle();
-    expect(e.appended).toEqual([watchEndText("w1", "PR の checks", "user_abort")]);
+    expect(e.appended).toEqual([watchEndText("w1", "user_abort")]);
     expect(e.childLines.slice(1)).toEqual([
       { op: "stop", id: "w1" },
       { op: "forget", id: "w1", dir: DIR },
@@ -605,7 +605,7 @@ describe("the end of a registration", () => {
     });
     expect(reply).toEqual({ id: "q1", ok: true, result: { outcome: "stopped" } });
     await settle();
-    expect(e.appended).toEqual([watchEndText("w1", "PR の checks", "user_abort")]);
+    expect(e.appended).toEqual([watchEndText("w1", "user_abort")]);
     expect(e.asked.map((a) => a.op)).not.toContain("conversation_wake");
   });
 });

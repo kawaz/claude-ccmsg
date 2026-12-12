@@ -41,7 +41,6 @@ import { describe, expect, test } from "bun:test";
 import type { WatchChildEvent } from "@ccmsg/protocol/watch-child";
 import { jsonText, parseWith } from "@ccmsg/protocol/parse";
 import {
-  WATCH_FILE_EXPIRY,
   WATCH_NOTICE_INLINE_MAX_BYTES,
   type WatchRecord,
   type WatchSpec,
@@ -1349,7 +1348,6 @@ describe("the shape of a notice: clusters, ts and ts_delta", () => {
       message: 10,
       match: 3,
       extend: 7,
-      file_expiry: WATCH_FILE_EXPIRY,
     });
     expect(linesOf(text)).toEqual([
       { cluster: 0, ts_delta: -8, body: "before\n" },
@@ -1411,7 +1409,6 @@ describe("the shape of a notice: clusters, ts and ts_delta", () => {
       extend: 0,
       file: "/s/watch/1-2/w1-notice.jsonl",
       bytes: jsonl.length,
-      file_expiry: WATCH_FILE_EXPIRY,
     });
     expect(bodies(`head\n${jsonl.trimEnd()}`)).toEqual(Array.from({ length: 9 }, () => big));
     // The file is written before the notice goes in, in its turn.
@@ -1505,7 +1502,7 @@ describe("the shape of a notice: clusters, ts and ts_delta", () => {
 });
 
 describe("fail_after", () => {
-  test("tells the failure at the fail_after-th in a row, once more at twice that, then the recovery", async () => {
+  test("tells the failure at the fail_after-th in a row, once more at twice that, then that it cleared", async () => {
     const w = world();
     const judge = new WatchJudge(
       recordOf(spec({ restart: { every: "1s" }, message: { fail_after: 2 } })),
@@ -1527,11 +1524,11 @@ describe("fail_after", () => {
     await w.advance(T0 + 6_000);
     await runOnce(w, judge, "ok", H1, 0);
     expect(told()).toHaveLength(4);
-    expect(told()).toEqual(["failure", "failure", "recovery", "cmd_output"]);
+    expect(told()).toEqual(["failure", "failure", "failure_cleared", "cmd_output"]);
     expect(bodies(w.notices[3]?.text ?? "")).toEqual(["ok"]);
   });
 
-  test("a run run_timeout stopped is a failure; no recovery is told when no failure was", async () => {
+  test("a run run_timeout stopped is a failure; no clearing is told when no failure was", async () => {
     const w = world();
     const judge = new WatchJudge(
       recordOf(spec({ restart: { every: "1s" }, run_timeout: "1s", message: { fail_after: 1 } })),
@@ -1577,7 +1574,7 @@ describe("the order of the texts", () => {
     expect(judge.record.last_notice?.at).toBe(T0 + 5);
   });
 
-  test("a recovery goes in before the output of the run that recovered, while an earlier text is still going in (W19)", async () => {
+  test("the failure cleared goes in before the output of the run that cleared it, while an earlier text is still going in (W19)", async () => {
     const w = world({ hold: true });
     const judge = new WatchJudge(
       recordOf(spec({ restart: { every: "1s" }, message: { fail_after: 1 } })),
@@ -1601,7 +1598,7 @@ describe("the order of the texts", () => {
     }
     expect(w.notices.map((n) => headOf(n.text)?.type)).toEqual([
       "failure",
-      "recovery",
+      "failure_cleared",
       "cmd_output",
     ]);
   });
