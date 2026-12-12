@@ -11,7 +11,6 @@
 //   - status の返り値 (watchStatusOf) は、段階と終わり方によらず Status 画面のスキーマで読める
 import { describe, expect, test } from "bun:test";
 import { parseWith } from "../src/parse.ts";
-import { WatchStatusSchema } from "../src/session-status.ts";
 import {
   type WatchRecord,
   watchCwdListText,
@@ -23,11 +22,25 @@ import {
   watchOutputNotice,
   watchOutputText,
   watchFailureClearedText,
+  WatchStatusSchema,
   watchStatusOf,
 } from "../src/watch.ts";
 import { readWatchNotice } from "../src/watch-notice.ts";
 
 const T0 = Date.parse("2026-12-11T00:00:00Z");
+
+/** A registration of the cwd, as the daemon's texts carry it. */
+const RECORD: WatchRecord = {
+  id: "w1",
+  spec: { description: "d", cmd: "c", restart: { every: "5m" }, owner: "cwd" },
+  registered_at: T0,
+  cwd: "/w",
+  dir: "/s",
+  session_id: "s1",
+  runs: 0,
+  failures: 0,
+  fail_noticed: 0,
+};
 
 describe("readWatchNotice", () => {
   const run = { startedAt: T0 };
@@ -74,11 +87,11 @@ describe("readWatchNotice", () => {
   });
 
   test("the daemon's texts of a cwd's registrations and other texts are no notice", () => {
-    expect(readWatchNotice(watchCwdListText("/w", [{ id: "w1", description: "d" }]))).toBeNull();
+    expect(readWatchNotice(watchCwdListText("/w", [{ record: RECORD }]))).toBeNull();
     expect(
-      readWatchNotice(watchMoveAheadText("s2", [{ id: "w1", description: "d", at: T0 }])),
+      readWatchNotice(watchMoveAheadText("s2", [{ record: RECORD, moves_at: T0 }])),
     ).toBeNull();
-    expect(readWatchNotice(watchMoveOffText("s2", [{ id: "w1", description: "d" }]))).toBeNull();
+    expect(readWatchNotice(watchMoveOffText("s2", [RECORD]))).toBeNull();
     expect(readWatchNotice("agyid:c1 から:\n{}")).toBeNull();
     expect(readWatchNotice('{"cluster":0,"ts_delta":-5,"body":"x"}')).toBeNull();
     expect(
@@ -91,10 +104,10 @@ describe("readWatchNotice", () => {
     ).toBeNull();
     expect(readWatchNotice('{"tool":"other","id":"w1","type":"end","reason":"abort"}')).toBeNull();
     expect(
-      readWatchNotice('{"tool":"ccmsg_watch","id":"a/b","type":"failure_cleared"}'),
+      readWatchNotice('{"tool":"ccmsg_watch","type":"failure_cleared","id":"a/b"}'),
     ).toBeNull();
-    expect(readWatchNotice('{"tool":"ccmsg_watch","id":"w1","type":"recovery"}')).toBeNull();
-    expect(readWatchNotice('{"tool":"ccmsg_watch","id":"w1","type":"end"')).toBeNull();
+    expect(readWatchNotice('{"tool":"ccmsg_watch","type":"recovery","id":"w1"}')).toBeNull();
+    expect(readWatchNotice('{"tool":"ccmsg_watch","type":"end","id":"w1"')).toBeNull();
   });
 });
 

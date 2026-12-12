@@ -465,6 +465,39 @@ function phaseOf(record: WatchRecord): WatchPhase {
   return isFailedRun(run) ? "failing" : "waiting";
 }
 
+/** A registration of the tool `watch` as its `status` answers it
+ * (watchStatusOf, DR-0077 §10), read back by the Web UI and the daemon's texts of a cwd's registrations (§20): the record without what only the module
+ * reads, its times in ISO 8601, and its kind (`restart`'s value, with
+ * `every`'s interval) and phase. */
+export const WatchStatusSchema = v.object({
+  id: v.string(),
+  description: v.string(),
+  kind: v.picklist(["never", "on_error", "every"]),
+  every: v.optional(v.string()),
+  phase: v.picklist(["running", "failing", "waiting"]),
+  registration: WatchSpecSchema,
+  registered_at: v.string(),
+  cwd: v.string(),
+  /** The session that runs it, or ran it last while it waits for one. */
+  session_id: v.string(),
+  runs: v.number(),
+  failures: v.number(),
+  last_run: v.optional(
+    v.object({
+      started_at: v.string(),
+      ended_at: v.optional(v.string()),
+      exit_code: v.optional(v.nullable(v.number())),
+      signal: v.optional(v.string()),
+      timed_out: v.optional(v.literal(true)),
+      error: v.optional(v.string()),
+    }),
+  ),
+  last_notice: v.optional(
+    v.object({ at: v.string(), session_id: v.string(), delivered: v.boolean() }),
+  ),
+});
+export type WatchStatus = Output<typeof WatchStatusSchema>;
+
 const StatusTextSchema = jsonText(JsonObjectSchema);
 
 function isoOf(ms: number): string {
@@ -735,8 +768,8 @@ export function watchOutputNotice(
   return {
     head: {
       tool: WATCH_NOTICE_TOOL,
-      id,
       type: "cmd_output",
+      id,
       message: match + extend,
       match,
       extend,
@@ -814,8 +847,8 @@ export function watchFailureText(
   const stderr = stderrHead.trimEnd();
   const head: WatchFailureHead = {
     tool: WATCH_NOTICE_TOOL,
-    id,
     type: "failure",
+    id,
     failures,
     ...endingOf(run),
     ...(run.error !== undefined ? { error: run.error } : {}),
@@ -830,8 +863,8 @@ export function watchFailureText(
 export function watchFailureClearedText(id: string): string {
   const head: WatchFailureClearedHead = {
     tool: WATCH_NOTICE_TOOL,
-    id,
     type: WATCH_FAILURE_CLEARED,
+    id,
   };
   return JSON.stringify(head);
 }
@@ -839,66 +872,68 @@ export function watchFailureClearedText(id: string): string {
 /** The text that the registration ended, and why (WT-Q14): one shape for
  * every end, told apart by `reason`. */
 export function watchEndText(id: string, reason: WatchEndReason): string {
-  const head: WatchEndHead = { tool: WATCH_NOTICE_TOOL, id, type: "end", reason };
+  const head: WatchEndHead = { tool: WATCH_NOTICE_TOOL, type: "end", id, reason };
   return JSON.stringify(head);
 }
 
-/** A registration as the daemon's texts of `owner: "cwd"` name it (§20). */
-export interface WatchNamed {
-  readonly id: string;
-  readonly description: string;
-}
-
-/** An `owner: "cwd"` registration as the list at a session's start names it
- * (§8): the session that runs it now (none while it waits for one), and
- * when it moves to the session the list is for, when it does later. */
-export interface WatchCwdListed extends WatchNamed {
-  readonly session_id?: string;
+/** An `owner: "cwd"` registration as the daemon's texts carry it (§8,
+ * §20): what `status` answers of it (watchStatusOf), and, when it moves to
+ * the session told later, when (epoch ms). */
+export interface WatchCwdItem {
+  readonly record: WatchRecord;
   readonly moves_at?: number;
 }
 
-/** A registration that moves at `at` (epoch ms) to another session (§8). */
-export interface WatchMovingAt extends WatchNamed {
-  readonly at: number;
+function cwdItemOf({ record, moves_at }: WatchCwdItem): JsonObject {
+  return {
+    ...watchStatusOf(record),
+    ...(moves_at !== undefined ? { moves_at: isoOf(moves_at) } : {}),
+  };
 }
 
+/** A head of the daemon's texts as it is written: its registrations are
+ * watchStatusOf's JSON, which watch-notice.ts reads back by
+ * WatchStatusSchema (one shape of `status`, written and read as the tool's
+ * answer is). */
+type WrittenCwdHead<H extends { readonly watches: readonly unknown[] }> = Omit<H, "watches"> & {
+  readonly watches: readonly JsonObject[];
+};
+
 /** Told the session that runs `watches` (§8, §20): they move to the session
- * `to`, which started in the same cwd, each at its `at`. */
-export function watchMoveAheadText(to: string, watches: readonly WatchMovingAt[]): string {
-  const head: WatchMoveAheadHead = {
+ * `to`, which started in the same cwd, each at its `moves_at`. */
+export function watchMoveAheadText(
+  to: string,
+  watches: readonly (WatchCwdItem & { readonly moves_at: number })[],
+): string {
+  const head: WrittenCwdHead<WatchMoveAheadHead> = {
     tool: WATCH_NOTICE_TOOL,
     type: "move_ahead",
     to,
-    watches: watches.map(({ id, description, at }) => ({ id, description, at: isoOf(at) })),
+    watches: watches.map(cwdItemOf),
   };
   return JSON.stringify(head);
 }
 
-/** Told the session that runs `watches` (§8, §20): the session `to` they
+/** Told the session that runs `records` (§8, §20): the session `to` they
  * were to move to stopped first, so they stay. */
-export function watchMoveOffText(to: string, watches: readonly WatchNamed[]): string {
-  const head: WatchMoveOffHead = {
+export function watchMoveOffText(to: string, records: readonly WatchRecord[]): string {
+  const head: WrittenCwdHead<WatchMoveOffHead> = {
     tool: WATCH_NOTICE_TOOL,
     type: "move_off",
     to,
-    watches: watches.map(({ id, description }) => ({ id, description })),
+    watches: records.map((record) => watchStatusOf(record)),
   };
   return JSON.stringify(head);
 }
 
 /** Told a session at its start (§8, §20): the `owner: "cwd"` registrations
- * of its cwd, those that move to it later among them. */
-export function watchCwdListText(cwd: string, watches: readonly WatchCwdListed[]): string {
-  const head: WatchCwdListHead = {
+ * of its cwd, those that move to it later among them (`moves_at`). */
+export function watchCwdListText(cwd: string, watches: readonly WatchCwdItem[]): string {
+  const head: WrittenCwdHead<WatchCwdListHead> = {
     tool: WATCH_NOTICE_TOOL,
     type: "cwd_list",
     cwd,
-    watches: watches.map(({ id, description, session_id, moves_at }) => ({
-      id,
-      description,
-      ...(session_id !== undefined ? { session_id } : {}),
-      ...(moves_at !== undefined ? { moves_at: isoOf(moves_at) } : {}),
-    })),
+    watches: watches.map(cwdItemOf),
   };
   return JSON.stringify(head);
 }

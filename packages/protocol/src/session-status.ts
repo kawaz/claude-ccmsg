@@ -6,7 +6,7 @@ import * as v from "valibot";
 import { AgyConversationSummarySchema } from "./agy-view.ts";
 import type { Output } from "./parse.ts";
 import { SessionTurnStateSchema } from "./sidecar.ts";
-import { WatchEndReasonSchema, WatchSpecSchema } from "./watch.ts";
+import { WatchEndReasonSchema, WatchStatusSchema } from "./watch.ts";
 import { WatchNoticeKindSchema } from "./watch-notice.ts";
 
 /** DR-0020 Phase 1: folded current status of a session's transcript. */
@@ -431,39 +431,6 @@ export const SessionSubagentSchema = v.object({
   since: v.optional(v.string()),
 });
 export type SessionSubagent = Output<typeof SessionSubagentSchema>;
-
-/** A registration of the tool `watch` as its `status` answers it
- * (watchStatusOf, DR-0077 §10): the record without what only the module
- * reads, its times in ISO 8601, and its kind (`restart`'s value, with
- * `every`'s interval) and phase. */
-export const WatchStatusSchema = v.object({
-  id: v.string(),
-  description: v.string(),
-  kind: v.picklist(["never", "on_error", "every"]),
-  every: v.optional(v.string()),
-  phase: v.picklist(["running", "failing", "waiting"]),
-  registration: WatchSpecSchema,
-  registered_at: v.string(),
-  cwd: v.string(),
-  /** The session that runs it, or ran it last while it waits for one. */
-  session_id: v.string(),
-  runs: v.number(),
-  failures: v.number(),
-  last_run: v.optional(
-    v.object({
-      started_at: v.string(),
-      ended_at: v.optional(v.string()),
-      exit_code: v.optional(v.nullable(v.number())),
-      signal: v.optional(v.string()),
-      timed_out: v.optional(v.literal(true)),
-      error: v.optional(v.string()),
-    }),
-  ),
-  last_notice: v.optional(
-    v.object({ at: v.string(), session_id: v.string(), delivered: v.boolean() }),
-  ),
-});
-export type WatchStatus = Output<typeof WatchStatusSchema>;
 
 /** How many characters of a notice's text the Status tab is sent: the whole
  * text is the conversation's, and the snapshot carrying it goes out at each

@@ -16,7 +16,12 @@
 // would go into its bundle with it; it takes their types only.
 import * as v from "valibot";
 import { jsonText, type Output, parseWith } from "./parse.ts";
-import { WATCH_FAILURE_CLEARED, WATCH_NOTICE_TOOL, WatchEndReasonSchema } from "./watch.ts";
+import {
+  WATCH_FAILURE_CLEARED,
+  WATCH_NOTICE_TOOL,
+  WatchEndReasonSchema,
+  WatchStatusSchema,
+} from "./watch.ts";
 import { WatchIdSchema } from "./watch-child.ts";
 
 const ToolEntries = { tool: v.literal(WATCH_NOTICE_TOOL) };
@@ -88,15 +93,15 @@ export const WatchEndHeadSchema = v.object({
 });
 export type WatchEndHead = Output<typeof WatchEndHeadSchema>;
 
-const NamedWatchEntries = { id: WatchIdSchema, description: v.string() };
-
 /** The daemon's texts of `owner: "cwd"` registrations (§20): a move told
- * ahead, a move called off, the list at a session's start. */
+ * ahead, a move called off, the list at a session's start. Each registration
+ * is what `status` answers of it (WatchStatusSchema), with when it moves to
+ * the session told (`moves_at`), when it does. */
 export const WatchMoveAheadHeadSchema = v.object({
   ...ToolEntries,
   type: v.literal("move_ahead"),
   to: v.string(),
-  watches: v.array(v.object({ ...NamedWatchEntries, at: IsoSchema })),
+  watches: v.array(v.object({ ...WatchStatusSchema.entries, moves_at: IsoSchema })),
 });
 export type WatchMoveAheadHead = Output<typeof WatchMoveAheadHeadSchema>;
 
@@ -104,7 +109,7 @@ export const WatchMoveOffHeadSchema = v.object({
   ...ToolEntries,
   type: v.literal("move_off"),
   to: v.string(),
-  watches: v.array(v.object(NamedWatchEntries)),
+  watches: v.array(WatchStatusSchema),
 });
 export type WatchMoveOffHead = Output<typeof WatchMoveOffHeadSchema>;
 
@@ -112,13 +117,7 @@ export const WatchCwdListHeadSchema = v.object({
   ...ToolEntries,
   type: v.literal("cwd_list"),
   cwd: v.string(),
-  watches: v.array(
-    v.object({
-      ...NamedWatchEntries,
-      session_id: v.optional(v.string()),
-      moves_at: v.optional(IsoSchema),
-    }),
-  ),
+  watches: v.array(v.object({ ...WatchStatusSchema.entries, moves_at: v.optional(IsoSchema) })),
 });
 export type WatchCwdListHead = Output<typeof WatchCwdListHeadSchema>;
 

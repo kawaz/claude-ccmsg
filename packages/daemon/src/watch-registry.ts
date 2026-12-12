@@ -63,13 +63,11 @@
 import {
   durationMs,
   WATCH_HANDOFF_DELAY_DEFAULT,
-  type WatchCwdListed,
+  type WatchCwdItem,
   watchCwdListText,
   type WatchEnded,
   watchMoveAheadText,
-  type WatchMovingAt,
   watchMoveOffText,
-  type WatchNamed,
   type WatchRecord,
   type WatchSpec,
   type WatchStopReason,
@@ -283,10 +281,6 @@ interface CwdRegistration {
  * no list, told nothing. */
 function knownTo(runner: WatchRunner): WatchSeen {
   return { owner: runner.owner, sid: runner.sid, listed: true, told: false };
-}
-
-function namedOf(record: WatchRecord): WatchNamed {
-  return { id: record.id, description: record.spec.description };
 }
 
 /** Whether `record`'s `until` is past at `now`: it is not run again (§3). */
@@ -875,13 +869,16 @@ export class WatchRegistry {
     const notes: WatchNote[] = [];
     const ahead = new Map<
       string,
-      { to: WatchRunner; session: WatchOwner; sid: string; ids: string[]; watches: WatchMovingAt[] }
+      {
+        to: WatchRunner;
+        session: WatchOwner;
+        sid: string;
+        ids: string[];
+        watches: (WatchCwdItem & { moves_at: number })[];
+      }
     >();
-    const shown = new Map<
-      string,
-      { run: WatchLiveRun; ids: string[]; watches: WatchCwdListed[] }
-    >();
-    for (const { record, handoff, sid, runner } of this.#cwdRegistrations()) {
+    const shown = new Map<string, { run: WatchLiveRun; ids: string[]; watches: WatchCwdItem[] }>();
+    for (const { record, handoff, runner } of this.#cwdRegistrations()) {
       const seen = [...handoff.seen];
       let changed = false;
       for (const run of open) {
@@ -901,11 +898,7 @@ export class WatchRegistry {
         if (!item.listed) {
           const list = shown.get(ownerKey(owner)) ?? { run, ids: [], watches: [] };
           list.ids.push(record.id);
-          list.watches.push({
-            ...namedOf(record),
-            ...(sid !== undefined ? { session_id: sid } : {}),
-            ...(later ? { moves_at: at } : {}),
-          });
+          list.watches.push(later ? { record, moves_at: at } : { record });
           shown.set(ownerKey(owner), list);
           item = { ...item, listed: true };
         }
@@ -927,7 +920,7 @@ export class WatchRegistry {
                 watches: [],
               };
               group.ids.push(record.id);
-              group.watches.push({ ...namedOf(record), at });
+              group.watches.push({ record, moves_at: at });
               ahead.set(key, group);
             }
           }
@@ -1018,7 +1011,7 @@ export class WatchRegistry {
    * session found started. Asked before processEnded. */
   movesCalledOff(owner: WatchOwner, activity: (sid: string) => WatchActivity): WatchNote[] {
     const now = this.#deps.now();
-    const off = new Map<string, { to: WatchRunner; sid: string; watches: WatchNamed[] }>();
+    const off = new Map<string, { to: WatchRunner; sid: string; watches: WatchRecord[] }>();
     for (const { record, handoff, runner } of this.#cwdRegistrations()) {
       const seen = handoff.seen.find((s) => sameOwner(s.owner, owner));
       if (seen?.told !== true || runner === undefined) continue;
@@ -1027,7 +1020,7 @@ export class WatchRegistry {
       if (activity(runner.sid) !== "recent") continue;
       const key = ownerKey(runner.owner);
       const group = off.get(key) ?? { to: runner, sid: seen.sid, watches: [] };
-      group.watches.push(namedOf(record));
+      group.watches.push(record);
       off.set(key, group);
     }
     this.#forgetSeen(owner);

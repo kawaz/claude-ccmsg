@@ -42,6 +42,8 @@ import {
   type WatchOutputNotice,
   watchOutputNotice,
   watchOutputText,
+  type WatchRecord,
+  watchStatusOf,
   watchFailureClearedText,
 } from "../src/watch.ts";
 import { WatchNoticeHeadSchema, WatchNoticeLineSchema } from "../src/watch-notice.ts";
@@ -57,6 +59,19 @@ function text(body: string, at: number, added?: "before" | "after"): WatchNotice
     ...(added !== undefined ? { extends: added } : {}),
   };
 }
+
+/** A registration of the cwd, as the daemon's texts carry it. */
+const RECORD: WatchRecord = {
+  id: "w1",
+  spec: { description: "CI", cmd: "gh pr checks", restart: { every: "5m" }, owner: "cwd" },
+  registered_at: T,
+  cwd: "/c",
+  dir: "/s",
+  session_id: "s1",
+  runs: 0,
+  failures: 0,
+  fail_noticed: 0,
+};
 
 const bytesOf = (s: string): number => new TextEncoder().encode(s).length;
 
@@ -93,8 +108,8 @@ describe("the notice of the output", () => {
     expect(watchOutputText("w-abc123", EXAMPLE).split("\n")).toEqual([
       JSON.stringify({
         tool: "ccmsg_watch",
-        id: "w-abc123",
         type: "cmd_output",
+        id: "w-abc123",
         message: 10,
         match: 3,
         extend: 7,
@@ -117,8 +132,8 @@ describe("the notice of the output", () => {
     const [head] = watchOutputText("w1", [[text("x\n", T)]]).split("\n");
     expect(JSON.parse(head ?? "")).toEqual({
       tool: "ccmsg_watch",
-      id: "w1",
       type: "cmd_output",
+      id: "w1",
       message: 1,
       match: 1,
       extend: 0,
@@ -239,8 +254,8 @@ describe("a notice whose messages are over 256 KiB", () => {
     expect(filed.split("\n")).toEqual([
       JSON.stringify({
         tool: "ccmsg_watch",
-        id: "w1",
         type: "cmd_output",
+        id: "w1",
         message: 9,
         match: 9,
         extend: 0,
@@ -308,8 +323,8 @@ describe("the other texts", () => {
     expect(watchFailureText("w1", 3, { startedAt: T, code: 2 }, "e1\ne2\n")).toBe(
       JSON.stringify({
         tool: "ccmsg_watch",
-        id: "w1",
         type: "failure",
+        id: "w1",
         failures: 3,
         exit_code: 2,
         stderr_head: "e1\ne2",
@@ -319,49 +334,57 @@ describe("the other texts", () => {
     expect(watchFailureText("w1", 1, { startedAt: T, code: null, error: "no shell" }, "")).toBe(
       JSON.stringify({
         tool: "ccmsg_watch",
-        id: "w1",
         type: "failure",
+        id: "w1",
         failures: 1,
         error: "no shell",
         caution: WATCH_NOTICE_CAUTION,
       }),
     );
     expect(watchFailureClearedText("w1")).toBe(
-      '{"tool":"ccmsg_watch","id":"w1","type":"failure_cleared"}',
+      '{"tool":"ccmsg_watch","type":"failure_cleared","id":"w1"}',
     );
     expect(watchEndText("w1", "until")).toBe(
-      '{"tool":"ccmsg_watch","id":"w1","type":"end","reason":"until"}',
+      '{"tool":"ccmsg_watch","type":"end","id":"w1","reason":"until"}',
     );
   });
 
-  test('the moves of owner "cwd" registrations, told ahead, called off, and listed', () => {
-    expect(JSON.parse(watchMoveAheadText("s2", [{ id: "w1", description: "d", at: T }]))).toEqual({
+  test('the moves of owner "cwd" registrations carry what status answers of each, and when it moves', () => {
+    const other: WatchRecord = { ...RECORD, id: "w2", session_id: "s3" };
+    expect(JSON.parse(watchMoveAheadText("s2", [{ record: RECORD, moves_at: T }]))).toEqual({
       tool: "ccmsg_watch",
       type: "move_ahead",
       to: "s2",
-      watches: [{ id: "w1", description: "d", at: "2026-12-12T01:00:00.000Z" }],
+      watches: [{ ...watchStatusOf(RECORD), moves_at: "2026-12-12T01:00:00.000Z" }],
     });
-    expect(JSON.parse(watchMoveOffText("s2", [{ id: "w1", description: "d" }]))).toEqual({
+    expect(JSON.parse(watchMoveOffText("s2", [RECORD]))).toEqual({
       tool: "ccmsg_watch",
       type: "move_off",
       to: "s2",
-      watches: [{ id: "w1", description: "d" }],
+      watches: [watchStatusOf(RECORD)],
     });
     expect(
-      JSON.parse(
-        watchCwdListText("/c", [
-          { id: "w1", description: "d", session_id: "s1", moves_at: T },
-          { id: "w2", description: "e" },
-        ]),
-      ),
+      JSON.parse(watchCwdListText("/c", [{ record: RECORD, moves_at: T }, { record: other }])),
     ).toEqual({
       tool: "ccmsg_watch",
       type: "cwd_list",
       cwd: "/c",
       watches: [
-        { id: "w1", description: "d", session_id: "s1", moves_at: "2026-12-12T01:00:00.000Z" },
-        { id: "w2", description: "e" },
+        { ...watchStatusOf(RECORD), moves_at: "2026-12-12T01:00:00.000Z" },
+        watchStatusOf(other),
       ],
+    });
+    // Each reads as status reads, without asking status again.
+    const listed = parseWith(
+      WatchNoticeHeadSchema,
+      JSON.parse(watchCwdListText("/c", [{ record: RECORD }])),
+    );
+    expect(listed.ok && listed.value.type === "cwd_list" && listed.value.watches[0]).toMatchObject({
+      id: "w1",
+      description: "CI",
+      kind: "every",
+      phase: "waiting",
+      session_id: "s1",
     });
   });
 
@@ -370,9 +393,9 @@ describe("the other texts", () => {
       watchFailureText("w1", 3, { startedAt: T, code: 2 }, "e\n{x}\n---"),
       watchFailureClearedText("w1"),
       watchEndText("w1", "abort"),
-      watchMoveAheadText("s2", [{ id: "w1", description: "d", at: T }]),
-      watchMoveOffText("s2", [{ id: "w1", description: "d" }]),
-      watchCwdListText("/c", [{ id: "w1", description: "d" }]),
+      watchMoveAheadText("s2", [{ record: RECORD, moves_at: T }]),
+      watchMoveOffText("s2", [RECORD]),
+      watchCwdListText("/c", [{ record: RECORD }]),
     ];
     for (const t of texts) {
       expect(t.split("\n")).toHaveLength(1);

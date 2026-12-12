@@ -142,14 +142,12 @@ describe("a new session of the cwd", () => {
     expect(first.notes).toEqual([
       {
         to: P,
-        text: watchMoveAheadText("s-n", [{ id: record.id, description: "checks", at: 16_000 }]),
+        text: watchMoveAheadText("s-n", [{ record: record, moves_at: 16_000 }]),
         about: { kind: "ahead", session: N.owner, ids: [record.id] },
       },
       {
         to: N,
-        text: watchCwdListText(CWD, [
-          { id: record.id, description: "checks", session_id: "s-p", moves_at: 16_000 },
-        ]),
+        text: watchCwdListText(CWD, [{ record: record, moves_at: 16_000 }]),
         about: { kind: "list", session: N.owner, ids: [record.id] },
       },
     ]);
@@ -203,9 +201,7 @@ describe("a new session of the cwd", () => {
     expect(r.handOffByCwd([live(P), live(N)], IDLE).notes).toEqual([
       {
         to: N,
-        text: watchCwdListText(CWD, [
-          { id: record.id, description: "checks", session_id: "s-p", moves_at: 16_000 },
-        ]),
+        text: watchCwdListText(CWD, [{ record: record, moves_at: 16_000 }]),
         about: { kind: "list", session: N.owner, ids: [record.id] },
       },
     ]);
@@ -221,7 +217,7 @@ describe("a new session of the cwd", () => {
     expect(r.owners()).toEqual([P.owner, N.owner]);
     clock.at = 8_000;
     expect(r.movesCalledOff(N.owner, ACTIVE)).toEqual([
-      { to: P, text: watchMoveOffText("s-n", [{ id: record.id, description: "checks" }]) },
+      { to: P, text: watchMoveOffText("s-n", [record]) },
     ]);
     r.processEnded(N.owner);
     expect(r.owners()).toEqual([P.owner]);
@@ -288,9 +284,7 @@ describe("the word ahead and the list, when not known or not added", () => {
     first.clock.at = 6_500;
     const list: WatchNote = {
       to: N,
-      text: watchCwdListText(CWD, [
-        { id: first.record.id, description: "checks", session_id: "s-p", moves_at: 16_000 },
-      ]),
+      text: watchCwdListText(CWD, [{ record: first.record, moves_at: 16_000 }]),
       about: { kind: "list", session: N.owner, ids: [first.record.id] },
     };
     expect(first.r.handOffByCwd([live(P), live(N)], UNKNOWN).notes).toEqual([list]);
@@ -305,9 +299,7 @@ describe("the word ahead and the list, when not known or not added", () => {
     expect(r.handOffByCwd([live(P), live(N)], ACTIVE).notes).toEqual([
       {
         to: P,
-        text: watchMoveAheadText("s-n", [
-          { id: first.record.id, description: "checks", at: 16_000 },
-        ]),
+        text: watchMoveAheadText("s-n", [{ record: first.record, moves_at: 16_000 }]),
         about: { kind: "ahead", session: N.owner, ids: [first.record.id] },
       },
     ]);
@@ -378,10 +370,12 @@ describe("the end of the process that runs it", () => {
     expect(round.notes).toEqual([
       {
         to: N,
-        text: watchCwdListText(CWD, [{ id: record.id, description: "checks", session_id: "s-n" }]),
+        text: watchCwdListText(CWD, [{ record: r.get(record.id)?.record ?? record }]),
         about: { kind: "list", session: N.owner, ids: [record.id] },
       },
     ]);
+    // The list says the registration is this session's now.
+    expect(round.notes[0]?.text).toContain('"session_id":"s-n"');
   });
 
   test("an older session that takes it is shown the list once, when it first takes it", () => {
@@ -393,7 +387,7 @@ describe("the end of the process that runs it", () => {
     expect(round.notes).toEqual([
       {
         to: O,
-        text: watchCwdListText(CWD, [{ id: record.id, description: "checks", session_id: "s-o" }]),
+        text: watchCwdListText(CWD, [{ record: r.get(record.id)?.record ?? record }]),
         about: { kind: "list", session: O.owner, ids: [record.id] },
       },
     ]);

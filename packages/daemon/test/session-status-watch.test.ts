@@ -117,7 +117,24 @@ describe("watch notices in the Status fold", () => {
     expect(
       foldLine(
         state,
-        noteRow(watchCwdListText("/w", [{ id: "w1", description: "d" }]), { note: "a2" }),
+        noteRow(
+          watchCwdListText("/w", [
+            {
+              record: {
+                id: "w1",
+                spec: { description: "d", cmd: "c", restart: "never", owner: "cwd" },
+                registered_at: T0,
+                cwd: "/w",
+                dir: "/s",
+                session_id: "s1",
+                runs: 0,
+                failures: 0,
+                fail_noticed: 0,
+              },
+            },
+          ]),
+          { note: "a2" },
+        ),
       ),
     ).toBe(false);
     expect(
